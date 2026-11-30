@@ -1,6 +1,6 @@
 # EIP roadmap
 
-The iCode Engineering Intelligence Platform (EIP) roadmap is organised in four phases. Each phase builds on the one before it. There are no numbered milestones; capabilities are grouped by what they make possible.
+The iCode Engineering Intelligence Platform (EIP) roadmap is organised in four phases. Each phase builds on the one before it. Capabilities are grouped by what they make possible.
 
 ---
 
