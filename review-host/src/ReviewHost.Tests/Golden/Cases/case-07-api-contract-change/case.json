@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: the public orders API contract and its client both change. PrRisk flags the interface-change and data/API-dependency dimensions (other dimensions are switched off to keep the case focused).",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/api/contracts/orders.ts",
+    "src/api/ordersClient.ts"
+  ],
+  "unifiedDiff": "diff --git a/src/api/contracts/orders.ts b/src/api/contracts/orders.ts\n--- a/src/api/contracts/orders.ts\n+++ b/src/api/contracts/orders.ts\n@@ -0,0 +1,6 @@\n+export interface OrderDto { id: string; reference: string; totalPence: number; }\n+export interface OrderLineDto { sku: string; qty: number; }\n+export type OrderStatus = 'placed' | 'packed' | 'shipped' | 'cancelled';\n+export enum DeliverySpeed { Standard = 'standard', Express = 'express' }\n+export function toOrderDto(raw: unknown): OrderDto { return raw as OrderDto; }\n+export const ORDERS_API_VERSION = '2';\ndiff --git a/src/api/ordersClient.ts b/src/api/ordersClient.ts\n--- a/src/api/ordersClient.ts\n+++ b/src/api/ordersClient.ts\n@@ -0,0 +1,4 @@\n+export async function getOrder(id: string) {\n+  const res = await fetch(`/api/v2/orders/${id}`);\n+  return res.json();\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfDataApiDependencyFilesOver: 1\n  warnIfRiskScoreOver: 100\n  apiPathIndicators: [api, client, contract]\n  dimensions:\n    analyzers:\n      FilesTouched: { enabled: false }\n      ComponentComplexity: { enabled: false }\n      ConditionalLogic: { enabled: false }\n      BranchingLogic: { enabled: false }\n      CyclomaticComplexity: { enabled: false }\n      DataApiDependency: { enabled: true }\n      TestImpact: { enabled: false }\n      RiskUnknowns: { enabled: false }\n      NestingDepth: { enabled: false }\n      CognitiveComplexity: { enabled: false }\n      OwnershipDispersion: { enabled: false }\n      BlastRadius: { enabled: false }\n      HotspotChurn: { enabled: false }\n      InterfaceChangeRisk: { enabled: true }\n",
+  "expectGatePass": true
+}

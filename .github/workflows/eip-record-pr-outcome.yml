@@ -1,0 +1,57 @@
+# Record EIP outcome when a PR is closed (dismiss/accept tracking).
+# Call this from a job that runs on pull_request closed. The caller must have already
+# uploaded the last EIP run's run-summary as an artifact (e.g. from a previous job that
+# used dawidd6/action-download-artifact to get it from the last run for this PR).
+name: EIP Record PR Outcome
+
+on:
+  workflow_call:
+    inputs:
+      run_summary_artifact_name:
+        description: Name of the artifact containing run-summary.json (uploaded by a previous job in the same run)
+        required: false
+        default: run-summary-for-outcome
+        type: string
+      merged:
+        description: Whether the PR was merged (true) or closed without merge (false)
+        required: true
+        type: boolean
+    secrets:
+      eip-repo-token:
+        description: Token with read access to EIP repo (to checkout script). Pass same as eip-pr-review.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: Record EIP outcome
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download run-summary from previous job
+        uses: actions/download-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.run_summary_artifact_name }}
+
+      - name: Checkout EIP (outcome script)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: master  # EIP default branch; pin a tag or SHA for production
+          path: .eip-repo
+          token: ${{ secrets.eip-repo-token }}
+
+      - name: Build outcome payload
+        env:
+          MERGED: ${{ inputs.merged }}
+          EIP_RUN_SUMMARY_PATH: run-summary.json
+        run: bash .eip-repo/.github/scripts/build-outcome-payload.sh
+
+      - name: Upload outcome artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: eip-outcome
+          path: eip-outcome.json
+          retention-days: 90
+          if-no-files-found: ignore

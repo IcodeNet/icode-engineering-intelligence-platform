@@ -1,0 +1,16 @@
+{
+  "description": "acme-orders-web: a UI component imports the database layer directly. The architecture rule forbids src/ui -> src/server/db, so the gate fails.",
+  "skills": [
+    "ArchitectureBoundary"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/orders/OrderSummary.tsx"
+  ],
+  "files": {
+    "src/ui/orders/OrderSummary.tsx": "import React from 'react';\nimport { findOrderById } from 'src/server/db/ordersRepository';\n\nexport function OrderSummary({ orderId }: { orderId: string }) {\n  const order = findOrderById(orderId);\n  return <section aria-label=\"Order summary\">{order.reference}</section>;\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/ui/orders/OrderSummary.tsx b/src/ui/orders/OrderSummary.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/ui/orders/OrderSummary.tsx\n@@ -0,0 +1,7 @@\n+import React from 'react';\n+import { findOrderById } from 'src/server/db/ordersRepository';\n+\n+export function OrderSummary({ orderId }: { orderId: string }) {\n+  const order = findOrderById(orderId);\n+  return <section aria-label=\"Order summary\">{order.reference}</section>;\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\narchitecture:\n  forbiddenDependencies:\n    - fromPrefix: src/ui\n      toPrefix: src/server/db\n",
+  "expectGatePass": false
+}

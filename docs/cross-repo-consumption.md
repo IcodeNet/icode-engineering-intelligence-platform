@@ -1,0 +1,133 @@
+# Cross-repo EIP consumption guide
+
+This guide explains how any company's GitHub repository consumes the iCode Engineering Intelligence Platform (EIP) reusable workflow, and what to configure when the repository and EIP live in different organisations.
+
+**Short onboarding:** [Add EIP to your repository](add-eip-to-your-repo.md). **Copy-paste workflow:** [workflow-template.yml](workflow-template.yml).
+
+The callee workflow is `IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml`. Examples use the invented repository `acme-co/acme-orders-web`.
+
+---
+
+## 1) Access and trust
+
+| Situation | What to do |
+|-----------|------------|
+| EIP repo is public | Nothing in the EIP repo. The consumer organisation's Actions policy must allow reusable workflows from public repositories. |
+| EIP repo is private, consumer in the same organisation | EIP repo owner: **Settings → Actions → General → Access** → allow repositories in the organisation. |
+| EIP repo is private, consumer in another organisation of the same enterprise account | EIP repo owner: allow access from repositories in the enterprise. |
+| EIP repo is private, consumer in an unrelated organisation | Use a fork or mirror of EIP that the consumer organisation controls, or ask the owner to grant access. |
+| Consumer organisation restricts actions | Add the EIP workflow, pinned to a tag or SHA, to the allow list. |
+
+**PR comments:** EIP posts a sticky PR comment. If it does not appear, enable **Allow GitHub Actions to create and approve pull requests** under **Actions → General → Workflow permissions** in the consumer organisation or repository.
+
+---
+
+## 2) Prerequisites
+
+- Actions enabled in the consumer repository.
+- Caller workflow permissions:
+  - `contents: read`
+  - `pull-requests: write` (sticky PR comment)
+  - `security-events: write` (optional, for SARIF upload to Code Scanning)
+
+---
+
+## 3) Caller workflow example
+
+`.github/workflows/eip-review.yml` in the consumer repository:
+
+```yaml
+name: EIP Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eip:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@v1.0.0
+    with:
+      eip-ref: v1.0.0
+      policy-path: .github/eip/policy.yml
+      advisory-only: true
+      artifact-prefix: eip
+      # Optional, keep in line with .github/eip/policy.yml:
+      test-watch-paths: "src/"
+      test-file-regex: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
+      architecture-scan-prefixes: "src/ui/"
+      architecture-forbidden-text: "src/server/db"
+    secrets:
+      eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # only when cross-organisation and private
+```
+
+**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
+
+---
+
+## 4) How the reusable workflow stays safe across repositories
+
+- It checks out the PR merge ref (`refs/pull/<n>/merge`) in the caller's context.
+- It computes changed files from the PR base and head SHAs.
+- It uploads artefacts in the caller repository.
+- It posts the sticky comment only when the PR head is not from a fork.
+- Repository-specific checks come from inputs and policy, not from a hard-coded layout.
+
+---
+
+## 5) Cross-organisation token
+
+When `eip-ref` is set, the workflow checks out the EIP repo to build the Review Host (the bootstrap path also checks it out for scripts). If the EIP repo is private and in another organisation, the caller's `GITHUB_TOKEN` cannot read it and the checkout fails with "repository not found" (exit 128).
+
+1. Create a fine-grained personal access token, or a GitHub App installation token, restricted to the EIP repo with **Contents: Read-only**.
+2. In the caller repository, add it as the secret `EIP_REPO_READ_TOKEN`.
+3. Pass it under `secrets:` (not `with:`): `eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}`.
+
+Rotate the token regularly and keep its scope to the one repository.
+
+---
+
+## 6) Troubleshooting
+
+- **`workflow was not found`**: check the repository path, workflow path and ref; check that the ref contains the workflow; check the Actions policy allows external reusable workflows.
+- **Access or permission denied for the reusable workflow**: check the EIP repo's Access setting and the consumer organisation's allow list.
+- **`repository ... not found` or git exit code 128 at "Checkout EIP"**: pass `eip-repo-token` as in section 5.
+- **No sticky comment**: expected for fork PRs; otherwise check the workflow permissions setting in section 1.
+
+---
+
+## 7) Recommendations for broad adoption
+
+- The **reusable workflow** is the supported integration.
+- Publish stable tags (`v1`, `v1.0.0`) so consumer repositories pin versions safely.
+- Start every repository in advisory mode; enable blocking per repository once the signal is trusted.
+
+---
+
+## 8) Policy location and overlay
+
+- **Location:** the policy lives in the consumer repository at `policy-path` (default `.github/eip/policy.yml`).
+- **Overlay:** when the Review Host runs, the effective policy is the EIP base (`review-host/policy/policy.yml`, passed as `EIP_BASE_POLICY_PATH`) plus your overrides. Per section (`gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`), your section wins when present; otherwise the base section is used.
+- **Disable overlay:** set `EIP_POLICY_OVERLAY=false` to use only your file.
+- **Company-specific values** such as the Azure DevOps organisation and project belong in your repository policy (or `EIP_AZURE_DEVOPS_ORG` / `EIP_AZURE_DEVOPS_PROJECT`), never in the EIP base policy.
+
+---
+
+## 9) Optional secrets: AI and persistence
+
+| Secret | Purpose | Required |
+|--------|---------|----------|
+| `azure-ai-endpoint` | Azure AI Foundry / Azure OpenAI endpoint for AI code review | No |
+| `azure-ai-key` | Azure AI API key | No |
+| `azure-ai-deployment` | Model deployment name | No |
+| `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
+
+Pass these under `secrets:` in the caller workflow. See [azure-ai-setup.md](azure-ai-setup.md).

@@ -1,0 +1,47 @@
+name: {{WORKFLOW_NAME}}
+
+# Weekly repo health report (iCode Engineering Intelligence Platform, Reporting module).
+# Informational only: never a required check and never touches a pull request, so a bad week here
+# cannot block anyone's merge. Heavy, non-blocking checks (for example a full `pnpm audit` report)
+# belong here rather than in a PR check ({{ISSUE_REF}}).
+#
+# {{CRON_NOTE}}
+on:
+  schedule:
+    - cron: "{{CRON}}"
+  workflow_dispatch: # manual run, e.g. to preview a change to the report
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  health:
+    name: {{JOB_NAME}}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - uses: {{SETUP_ACTION_PATH}}
+      - name: Build report script
+        run: pnpm turbo run build --filter={{REPORT_PACKAGE}}
+      - name: Generate report
+        env:
+          # Optional: the scanner category reads "unavailable" without these. Repo secrets only.
+          {{SCANNER_ID_VAR}}: ${{ secrets.{{SCANNER_ID_VAR}} }}
+          {{SCANNER_SECRET_VAR}}: ${{ secrets.{{SCANNER_SECRET_VAR}} }}
+          # Lets the script read last week's issue for the trend; without it the trend says "no previous data".
+          GH_TOKEN: ${{ github.token }}
+        # --silent keeps pnpm's banner out of stdout so the first line stays the title.
+        run: pnpm run --silent {{REPORT_SCRIPT}} > {{REPORT_FILE}}
+      - name: Open issue and post per-category detail comments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob # no detail files means no comments, not a literal '*.md'
+          TITLE=$(head -n1 {{REPORT_FILE}} | sed 's/^# //')
+          ISSUE_URL=$(gh issue create --title "$TITLE" --body-file {{REPORT_FILE}} --label {{ISSUE_LABEL}})
+          for detail in {{DETAILS_DIR}}/*.md; do
+            gh issue comment "$ISSUE_URL" --body-file "$detail"
+          done

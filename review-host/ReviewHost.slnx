@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ReviewHost.Contracts/ReviewHost.Contracts.csproj" />
+    <Project Path="src/ReviewHost.Core/ReviewHost.Core.csproj" />
+    <Project Path="src/ReviewHost.Plugins.AI/ReviewHost.Plugins.AI.csproj" />
+    <Project Path="src/ReviewHost.Plugins/ReviewHost.Plugins.csproj" />
+    <Project Path="src/ReviewHost.Tests/ReviewHost.Tests.csproj" />
+    <Project Path="src/ReviewHost/ReviewHost.csproj" />
+  </Folder>
+</Solution>

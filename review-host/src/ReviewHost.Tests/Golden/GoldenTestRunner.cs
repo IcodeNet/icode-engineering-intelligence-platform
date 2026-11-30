@@ -1,0 +1,126 @@
+using System.Text.Json;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Tests.Golden;
+
+/// <summary>
+/// Loads golden cases from disk and runs the skills each case names, computing precision and recall
+/// against manually verified expected findings.
+/// </summary>
+public static class GoldenTestRunner
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    /// <summary>
+    /// Base directory for golden cases (set to output dir so Golden/Cases is copied there).
+    /// </summary>
+    public static string GetGoldenBasePath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        return Path.Combine(baseDir, "Golden", "Cases");
+    }
+
+    /// <summary>
+    /// Enumerates case names (subfolder names under Golden/Cases).
+    /// </summary>
+    public static IEnumerable<string> DiscoverCaseNames()
+    {
+        var casesDir = GetGoldenBasePath();
+        if (!Directory.Exists(casesDir))
+            return [];
+
+        return Directory.EnumerateDirectories(casesDir)
+            .Select(Path.GetFileName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .Cast<string>()
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Loads one case by name (reads case.json and expected_findings.json).
+    /// </summary>
+    public static (GoldenCaseInput Input, ExpectedFinding[] Expected)? LoadCase(string caseName)
+    {
+        var casesDir = GetGoldenBasePath();
+        var caseDir = Path.Combine(casesDir, caseName);
+        var casePath = Path.Combine(caseDir, "case.json");
+        var expectedPath = Path.Combine(caseDir, "expected_findings.json");
+
+        if (!File.Exists(casePath) || !File.Exists(expectedPath))
+            return null;
+
+        var inputJson = File.ReadAllText(casePath);
+        var input = JsonSerializer.Deserialize<GoldenCaseInput>(inputJson, JsonOptions);
+        if (input == null)
+            return null;
+
+        var expectedJson = File.ReadAllText(expectedPath);
+        var expected = JsonSerializer.Deserialize<ExpectedFinding[]>(expectedJson, JsonOptions);
+        if (expected == null)
+            return null;
+
+        return (input, expected);
+    }
+
+    /// <summary>
+    /// Runs the skills named by the case (PrRisk when none are named) using a temp policy file from PolicyYaml.
+    /// </summary>
+    public static GoldenRunOutput RunCase(GoldenCaseInput input, List<string> tempFiles) =>
+        GoldenCaseEngine.Run(input, tempFiles);
+
+    /// <summary>
+    /// Matches actual findings to expected (1:1 by Id; optional File/Line).
+    /// TP = matched, FP = actual not matched, FN = expected not matched.
+    /// </summary>
+    public static GoldenCaseResult Compare(string caseName, ExpectedFinding[] expected, IReadOnlyList<Finding> actual,
+        bool? expectedGatePass = null, bool gatePassed = true)
+    {
+        var expectedList = expected.ToList();
+        var matched = 0;
+        foreach (var a in actual)
+        {
+            var idx = expectedList.FindIndex(e =>
+                string.Equals(e.Id, a.Id, StringComparison.Ordinal)
+                && (e.File == null || string.Equals(e.File, a.File, StringComparison.OrdinalIgnoreCase))
+                && (e.Line == null || e.Line == a.Line));
+            if (idx >= 0)
+            {
+                matched++;
+                expectedList.RemoveAt(idx);
+            }
+        }
+        var tp = matched;
+        var fp = actual.Count - matched;
+        var fn = expectedList.Count;
+        return new GoldenCaseResult
+        {
+            CaseName = caseName,
+            ExpectedCount = expected.Length,
+            ActualCount = actual.Count,
+            TruePositives = tp,
+            FalsePositives = fp,
+            FalseNegatives = fn,
+            ExpectedGatePass = expectedGatePass,
+            GatePassed = gatePassed,
+            ActualIds = actual.Select(a => a.Id).ToArray(),
+        };
+    }
+
+    /// <summary>
+    /// Runs one case and returns the comparison result.
+    /// </summary>
+    public static GoldenCaseResult? RunOne(string caseName, List<string> tempFiles)
+    {
+        var loaded = LoadCase(caseName);
+        if (loaded == null)
+            return null;
+        var (input, expected) = loaded.Value;
+        var output = RunCase(input, tempFiles);
+        return Compare(caseName, expected, output.Findings, input.ExpectGatePass, output.GatePassed);
+    }
+}

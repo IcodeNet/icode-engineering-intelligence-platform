@@ -1,0 +1,305 @@
+# iCode Engineering Intelligence Platform (EIP)
+
+<p align="center">
+  <img src="docs/images/eip-tower.svg" width="760" alt="EIP as a tower: a head in profile at the top, human at the front and a network of neurons at the back, above four floors of rooms for checks, gates, repositories and reports. Signals travel from EIP to every room and back.">
+</p>
+
+The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering quality and governance system.
+It builds deterministic inspection, policy enforcement and optional AI-assisted reasoning into the pull request lifecycle of any company's repositories.
+
+EIP is not a bot.
+It is an extensible inspection runtime and policy engine.
+
+---
+
+## Purpose
+
+Modern engineering teams cannot rely on manual review alone to protect architecture, enforce standards and prevent regressions.
+
+EIP provides:
+
+* Deterministic rule enforcement
+* Structured PR findings
+* Merge gating via native GitHub checks
+* Reviewer routing via ownership rules (CODEOWNERS)
+* Optional AI-assisted deep reasoning (advisory only)
+* An extensible plugin architecture
+
+The objective is simple:
+
+> Increase delivery velocity while strengthening engineering discipline.
+
+---
+
+## Architecture overview
+
+```
+Pull Request
+    ↓
+GitHub Actions
+    ↓
+Review Host runtime (.NET)
+    ↓
+Plugins (deterministic + AI)
+    ↓
+Findings artefacts (JSON / Markdown / SARIF / run summary)
+    ↓
+Native GitHub checks, Code Scanning annotations and a sticky PR comment
+    ↓
+Integrations: gh CLI issues, Azure DevOps work items, follow-on workflows, dashboards
+```
+
+Execution stays GitHub-native.
+Inspection stays modular.
+Communication stays structured.
+
+---
+
+## Core principles
+
+### Deterministic first
+
+Static inspection rules form the foundation.
+AI augments reasoning; it does not replace enforcement.
+
+### Diff-scoped intelligence
+
+Full repository visibility, targeted analysis of the changed areas.
+
+### Governance by policy
+
+Rules and thresholds are declarative and version-controlled.
+
+### Extensible plugin runtime
+
+Inspection capabilities are modular and composable.
+
+### Merge safety
+
+Blocking is reserved for high-confidence violations. Rollout starts advisory-only.
+
+---
+
+## Core components
+
+### 1. Review Host
+
+A .NET runtime responsible for:
+
+* Loading repository context and policy
+* Computing diffs
+* Running plugins in parallel, with failure isolation and timeouts
+* Aggregating findings, applying suppressions and computing fingerprints
+* Enforcing gate policy
+* Writing artefacts
+
+### 2. Plugin system
+
+Each plugin implements a strict contract and returns structured findings.
+
+Built-in checks:
+
+* Architecture boundary enforcement
+* Secret detection
+* Test expectations
+* API contract and interface-change risk (part of PR risk)
+* PR risk dimensions (size, complexity, blast radius, test impact and more)
+* Cross-repo boundaries
+* Work-item linkage and incident correlation (advisory)
+* AI code review (advisory only, never gates)
+
+### 3. Policy engine
+
+Controls:
+
+* Severity thresholds
+* Gate behaviour (advisory or blocking)
+* Enforcement modes per plugin
+* Architectural rules
+* Risk scoring
+
+### 4. Native GitHub publishing
+
+* PR comments (one sticky comment, updated in place)
+* Workflow status checks
+* Branch protection gating
+* SARIF upload for inline Code Scanning annotations
+* CODEOWNERS-based reviewer routing
+
+### 5. Integrations
+
+Every run produces a machine-readable run summary, so findings can flow wherever a team already works:
+
+* **GitHub CLI (`gh`)**: turn findings into GitHub issues, labels and comments.
+* **Azure DevOps CLI (`az boards`, `az devops`)**: turn findings into Azure Boards work items and link them back to the PR.
+* **GitHub Actions**: hook follow-on workflows into each run (artefacts, outcomes, weekly trend reports).
+* **Dashboards**: `run-summary.json` (and optional Azure Blob persistence) feeds any dashboard.
+* **n8n (optional extra)**: for teams that already run n8n, the same artefacts can drive n8n workflows.
+
+See [docs/integrations.md](docs/integrations.md).
+
+### 6. Reporting
+
+The [Reporting module](reporting/README.md) holds scheduled reports that run in a target repository and never block a PR:
+
+* **Weekly repo health report** ([reporting/repo-health](reporting/repo-health/README.md)): a workflow rendered from a template that opens a scored GitHub issue, with one comment per category.
+* **Daily delivery digest** ([reporting/daily-delivery-digest](reporting/daily-delivery-digest/README.md)): PRs merged in the last 24 hours, enriched with Azure DevOps work items and AI summaries for product managers, posted as a Teams Adaptive Card through Power Automate.
+* **Playbook** ([reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md](reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md)): how to wire GitHub Actions to Power Automate and Teams.
+
+EIP's own weekly trend report from run summaries (`eip-weekly-report.yml`) is described in [docs/integrations.md](docs/integrations.md#weekly-trend-report).
+
+---
+
+## Repository structure
+
+```
+/review-host
+    /src
+        /ReviewHost              # Main console app
+        /ReviewHost.Contracts    # Finding, Severity, IReviewPlugin, IAIReviewPlugin, IReviewSkill
+        /ReviewHost.Core         # GateLogic, PolicyLoader, PluginRunner, ArtifactWriter, SarifWriter,
+                                 # SuppressionEngine, FingerprintHelper, RunSummaryWriter,
+                                 # BlobPersistenceService, CodeownersParser, DiffService
+        /ReviewHost.Plugins      # Deterministic plugins and the skills they delegate to
+        /ReviewHost.Plugins.AI   # AI plugins (AICodeReviewPlugin, ReasoningStubPlugin)
+        /ReviewHost.Tests        # xUnit tests, including the synthetic golden set
+    /policy                      # Default EIP policy (base for overlay)
+    /tools/BootstrapGolden       # Bootstraps or checks golden-case expectations
+/.github/workflows               # Reusable review workflow, outcome recording, weekly report, CI
+/.github/scripts                 # Comment, trend and outcome helpers
+/docs                            # Onboarding, integrations, Azure AI setup, roadmap
+/reporting                       # Reporting module: weekly repo health, daily delivery digest, Teams playbook
+```
+
+---
+
+## Getting started
+
+### 1. Run locally
+
+```bash
+cd review-host/src/ReviewHost
+dotnet restore
+dotnet run
+```
+
+Run the tests:
+
+```bash
+cd review-host
+dotnet test ReviewHost.slnx
+```
+
+### 2. GitHub integration
+
+The reusable workflow:
+
+* Triggers on `pull_request` events in the calling repository
+* Checks out the merge ref
+* Runs the Review Host
+* Uploads artefacts
+* Publishes a consolidated PR report
+* Blocks the merge if the gate threshold is exceeded (when gating is enabled)
+
+Branch protection should require this workflow to pass.
+
+### 3. Onboarding a repository
+
+Any company's GitHub repository can adopt EIP by adding one workflow file and one policy file:
+
+- [docs/add-eip-to-your-repo.md](docs/add-eip-to-your-repo.md): step-by-step onboarding checklist
+- [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md): access, cross-organisation tokens, inputs and troubleshooting
+- [docs/workflow-template.yml](docs/workflow-template.yml): copy-paste caller workflow
+- [docs/integrations.md](docs/integrations.md): issues, work items, follow-on workflows and dashboards
+- [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
+
+---
+
+## Artefacts
+
+Each PR run produces:
+
+* `findings.json`: machine-readable inspection results (schema v1.1, fingerprints, plugin outcomes)
+* `report.md`: human-readable review summary
+* `results.sarif`: SARIF 2.1.0 for GitHub Code Scanning inline annotations
+* `routing.json`: optional reviewer suggestions (CODEOWNERS-based)
+* `run-summary.json`: lightweight per-run digest for dashboards and integrations
+
+These artefacts provide:
+
+* Auditability and compliance
+* Inline annotations on PR diffs (via SARIF)
+* Dashboard and analytics readiness
+* Optional Azure Blob Storage persistence
+
+---
+
+## Roadmap
+
+The roadmap runs in four phases. Each phase builds on the one before it.
+
+### Phase 1: Deterministic foundation (delivered)
+
+* Deterministic inspection engine (architecture, secrets, tests, PR risk)
+* Merge gating (advisory and blocking modes)
+* PR reporting, sticky comments, artefact upload
+* Reusable workflow and multi-repository onboarding
+
+### Phase 2: Enterprise trust (delivered)
+
+* CODEOWNERS-based reviewer routing
+* Policy overlay (EIP base policy plus repository overrides)
+* SARIF 2.1.0 output for Code Scanning inline annotations
+* Finding suppression (inline and policy-level, with expiry)
+* Fingerprints for de-duplication and analytics
+* Comprehensive automated test suite, including a synthetic golden set
+* Enhanced artefact metadata (schema v1.1)
+
+### Phase 3: Extensibility (delivered)
+
+* Skills framework (portable, testable review logic)
+* Policy-driven plugin enablement and advisory-only plugins
+* AI reasoning plugin framework
+* Multi-assembly split (Contracts, Core, Plugins, Plugins.AI)
+* Cross-repo boundaries, work-item linkage and incident correlation hooks
+
+### Phase 4: AI and analytics (current)
+
+* AI code review plugin (Azure AI Foundry / Azure OpenAI), advisory only
+* Secret redaction before AI calls; cost and token budgets
+* Finding persistence (Azure Blob Storage) and run summaries with trend aggregates
+* Full work-item context from Azure DevOps
+
+### Next
+
+Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, organisation-level policy inheritance, custom rules in policy, AI governance and audit trail, finding lifecycle (new, recurring, resolved), dependency scanning, other CI platforms, a leadership dashboard, suggested fixes, and repository skills as AI context. See [docs/roadmap.md](docs/roadmap.md).
+
+---
+
+## Non-goals
+
+* Replacing human judgement
+* Auto-merging code
+* Acting as a conversational AI reviewer
+* Generating unstructured commentary
+
+Engineers remain accountable.
+The platform provides inspection and signal.
+
+---
+
+## Long-term vision
+
+EIP grows into an engineering quality operating system that:
+
+* Protects architectural boundaries
+* Reduces regression risk
+* Accelerates delivery cycles
+* Scales standards without scaling headcount
+* Enables sustainable engineering growth
+
+---
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,9 @@
+# Build outputs
+bin/
+obj/
+
+# EIP output artefacts (local runs)
+.eip/
+
+# Real PRs exported for private calibration must never be committed (see Golden/README.md)
+src/ReviewHost.Tests/Golden/Cases/pr-*/

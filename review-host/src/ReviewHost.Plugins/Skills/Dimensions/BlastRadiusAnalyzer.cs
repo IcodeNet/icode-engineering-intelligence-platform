@@ -1,0 +1,119 @@
+using System.Text.RegularExpressions;
+using ReviewHost.Contracts;
+using static ReviewHost.Skills.Dimensions.DiffAnalysisHelpers;
+
+namespace ReviewHost.Skills.Dimensions;
+
+/// <summary>
+/// Estimates blast radius by scanning the repo for files that import/reference the changed modules.
+/// Files that import changed modules propagate breakage risk (DRS-OSS change metrics concept).
+/// </summary>
+public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
+{
+    public string Name => "BlastRadius";
+
+    private const int DefaultThreshold = 20;
+
+    public DimensionResult Analyze(ReviewContext context)
+    {
+        var importerCount = EstimateImporterCount(context);
+        var rawScore = NormalizeToUnit(importerCount, DefaultThreshold);
+        var level = DeriveLevel(rawScore);
+        var findings = new List<Finding>();
+
+        if (importerCount >= DefaultThreshold)
+        {
+            findings.Add(new Finding
+            {
+                Id = "PrRisk-BlastRadius",
+                Severity = Severity.Info,
+                Rule = "PrRisk",
+                Message = $"Estimated blast radius: {importerCount} file(s) import changed modules; threshold is {DefaultThreshold}.",
+                File = "",
+                Category = "Risk",
+                Suggestion = "Verify downstream consumers are unaffected or update integration tests accordingly.",
+                Confidence = 0.65,
+                RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-BlastRadius")
+            });
+        }
+
+        return new DimensionResult
+        {
+            Dimension = Name,
+            RawScore = rawScore,
+            Weight = 1.2,
+            Level = level,
+            Summary = $"~{importerCount} downstream importer(s) of changed modules.",
+            Findings = findings
+        };
+    }
+
+    private static int EstimateImporterCount(ReviewContext context)
+    {
+        var changedModuleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in context.ChangedFiles)
+        {
+            var n = NormalizePath(file);
+            if (!IsImportableFile(n))
+                continue;
+            var name = Path.GetFileNameWithoutExtension(n);
+            if (!string.IsNullOrEmpty(name))
+                changedModuleNames.Add(name);
+        }
+
+        if (changedModuleNames.Count == 0)
+            return 0;
+
+        var pattern = string.Join("|", changedModuleNames.Select(Regex.Escape));
+        var importPattern = $@"(?:import\s|require\s*\(|from\s+['""]|using\s).*(?:{pattern})";
+
+        var importerCount = 0;
+        try
+        {
+            var sourceExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { ".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".java" };
+
+            var repoDir = new DirectoryInfo(context.RepoRoot);
+            if (!repoDir.Exists)
+                return 0;
+
+            var changedSet = new HashSet<string>(
+                context.ChangedFiles.Select(f => NormalizePath(f)),
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var fileInfo in repoDir.EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                if (!sourceExtensions.Contains(fileInfo.Extension))
+                    continue;
+                if (fileInfo.FullName.Contains(".git") || fileInfo.FullName.Contains("node_modules") ||
+                    fileInfo.FullName.Contains("bin") || fileInfo.FullName.Contains("obj"))
+                    continue;
+
+                var relativePath = Path.GetRelativePath(context.RepoRoot, fileInfo.FullName).Replace('\\', '/');
+                if (changedSet.Contains(relativePath))
+                    continue;
+
+                if (fileInfo.Length > 512 * 1024)
+                    continue;
+
+                try
+                {
+                    var content = File.ReadAllText(fileInfo.FullName);
+                    if (Regex.IsMatch(content, importPattern, RegexOptions.IgnoreCase))
+                        importerCount++;
+                }
+                catch { }
+
+                if (importerCount >= 100)
+                    break;
+            }
+        }
+        catch { }
+
+        return importerCount;
+    }
+
+    private static bool IsImportableFile(string path) =>
+        path.EndsWith(".cs") || path.EndsWith(".ts") || path.EndsWith(".tsx") ||
+        path.EndsWith(".js") || path.EndsWith(".jsx") || path.EndsWith(".py") || path.EndsWith(".java");
+}

@@ -1,0 +1,53 @@
+namespace ReviewHost.Contracts;
+
+/// <summary>
+/// Plugin contract: returns structured findings.
+/// </summary>
+public interface IReviewPlugin
+{
+    string Name { get; }
+    IReadOnlyList<Finding> Run(ReviewContext context);
+}
+
+/// <summary>
+/// Context passed to plugins (ChangedFiles, UnifiedDiff).
+/// </summary>
+public sealed record ReviewContext
+{
+    public required string RepoRoot { get; init; }
+    public IReadOnlyList<string> ChangedFiles { get; init; } = Array.Empty<string>();
+    /// <summary>Full unified diff (base..head) when base/head refs are available.</summary>
+    public string? UnifiedDiff { get; init; }
+    /// <summary>Path to policy.yml so plugins can load their section.</summary>
+    public string? PolicyPath { get; init; }
+    /// <summary>PR title when running in CI (from EIP_PR_TITLE).</summary>
+    public string? PrTitle { get; init; }
+    /// <summary>PR body/description when running in CI (from EIP_PR_BODY).</summary>
+    public string? PrBody { get; init; }
+    /// <summary>Full work-item context when fetchFullContext enabled and Azure DevOps available (title, description, parent, related, comments).</summary>
+    public LinkedWorkItemSummary? LinkedWorkItemSummary { get; init; }
+}
+
+/// <summary>One work item reference (id, title, type, state, description snippet).</summary>
+public sealed record WorkItemRef(int Id, string? Title, string? Type, string? State, string? DescriptionSnippet);
+
+/// <summary>Related or parent work item (id, title, link type).</summary>
+public sealed record RelatedWorkItemRef(int Id, string? Title, string? LinkType);
+
+/// <summary>One work item comment (text snippet, author, created).</summary>
+public sealed record WorkItemCommentRef(string? TextSnippet, string? Author, DateTimeOffset? Created);
+
+/// <summary>Aggregated context for work items linked from the PR (for plugins and future AI).</summary>
+public sealed record LinkedWorkItemSummary
+{
+    /// <summary>Primary work items parsed from PR (e.g. AB#123).</summary>
+    public IReadOnlyList<WorkItemRef> Primary { get; init; } = [];
+    /// <summary>Parent work items (e.g. parent of a task).</summary>
+    public IReadOnlyList<RelatedWorkItemRef> Parents { get; init; } = [];
+    /// <summary>Related work items (siblings, related, etc.).</summary>
+    public IReadOnlyList<RelatedWorkItemRef> Related { get; init; } = [];
+    /// <summary>Recent comments across primary items (capped, truncated).</summary>
+    public IReadOnlyList<WorkItemCommentRef> RecentComments { get; init; } = [];
+    /// <summary>When not empty, some work item data was truncated; user should be aware (e.g. more linked items or comments than limits).</summary>
+    public IReadOnlyList<string> TruncationWarnings { get; init; } = [];
+}

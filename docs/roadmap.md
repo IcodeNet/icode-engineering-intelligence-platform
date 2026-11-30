@@ -1,0 +1,90 @@
+# EIP roadmap
+
+The iCode Engineering Intelligence Platform (EIP) roadmap is organised in four phases. Each phase builds on the one before it. There are no numbered milestones; capabilities are grouped by what they make possible.
+
+---
+
+## Phase 1: Deterministic foundation (delivered)
+
+The inspection engine and its place in the PR workflow.
+
+- Review Host runtime, finding contract and gate logic
+- Diff- and changed-file-scoped review context
+- Parallel plugin runtime with failure isolation and timeouts
+- Architecture boundary, secret scan, test expectation and PR risk plugins
+- Reusable GitHub Actions workflow on the merge ref, artefact upload and a single sticky PR comment
+- Hardening: size limits, binary skip, pinned actions, fork safety, artefacts on failure
+- Onboarding docs and a workflow template so any company's repository can adopt EIP
+
+## Phase 2: Enterprise trust (delivered)
+
+What makes the output auditable and safe to rely on.
+
+- CODEOWNERS reviewer routing (`routing.json`, optional reviewer requests)
+- Policy overlay: EIP base policy plus repository overrides
+- SARIF 2.1.0 output with inline Code Scanning annotations
+- Suppression engine (inline `eip-ignore` and policy-level with expiry)
+- Stable fingerprints for de-duplication and analytics
+- Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
+
+## Phase 3: Extensibility (delivered)
+
+Room to grow without reworking the core.
+
+- Skills framework (portable, testable review logic)
+- Policy-driven plugin enablement and advisory-only plugins
+- AI reasoning plugin framework (`IAIReviewPlugin`, stub plugin)
+- Multi-assembly split (Contracts, Core, Plugins, Plugins.AI)
+- Cross-repo boundary checks; work-item linkage and incident correlation hooks
+
+## Phase 4: AI and analytics (current)
+
+Deeper signal and the data to act on it.
+
+- AI code review (Azure AI Foundry / Azure OpenAI), advisory only
+- Secret and PII redaction before AI calls; cost and token budgets
+- Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
+- Finding persistence in Azure Blob Storage
+- `run-summary.json` with trend aggregates and a weekly trend report
+- PR title, body and full Azure DevOps work-item context
+
+---
+
+## Candidates for later phases
+
+These are not scheduled. They are ordered by theme, not priority; each organisation adopting EIP can weigh them against its own needs.
+
+### Context and AI
+
+| Capability | What it adds |
+|-----------|--------------|
+| **PR and ticket intent in the AI prompt** | Send the PR title, a truncated body and linked work-item titles with the diff, so AI feedback is judged against the change's goal. |
+| **Repository skills as AI context** | Optionally read `.agents/skills/**` (and `AGENTS.md`) into the AI review prompt, within a character budget. See [plan-repo-skills-context.md](plan-repo-skills-context.md). |
+| **MCP work-item provider** | An alternative `IWorkItemContextProvider` that uses MCP when available, with the same context shape. |
+| **AI governance and audit trail** | Per-run AI usage (tokens, cost), confidence thresholds and an optional human-review-required flag, recorded in an audit artefact. |
+
+### Signal quality and visibility
+
+| Capability | What it adds |
+|-----------|--------------|
+| **Finding lifecycle** | Track findings across runs by fingerprint and report new, recurring and resolved findings. |
+| **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
+| **Leadership dashboard** | Aggregate run summaries across repositories into risk, quality and trend views. |
+| **Suggested fixes** | For a subset of deterministic rules, include a suggested patch or "how to fix" note. |
+
+### Scale and ecosystem
+
+| Capability | What it adds |
+|-----------|--------------|
+| **Organisation-level policy inheritance** | Organisation defaults plus repository overlay, so one policy governs many repositories. |
+| **Custom rules in policy** | Regex or pattern rules with path scope, severity and suggestion, without writing C#. |
+| **Dynamic plugin loading** | Load plugins from a path or manifest at run time. |
+| **Dependency scanning** | Vulnerability data for manifests changed in the PR. |
+| **Other CI platforms** | Run the same host and artefacts from Azure DevOps Pipelines or GitLab CI. |
+| **Compliance and access control** | Audit log of policy changes and gate overrides; access control for any dashboard or API. |
+
+---
+
+## How to use this page
+
+When a candidate is scheduled, describe its scope in a PR, add a verification section to [review-host/VERIFICATION.md](../review-host/VERIFICATION.md), and move it into the phase it belongs to once delivered.

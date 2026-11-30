@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ReviewHost</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>ReviewHost</AssemblyName>
+    <Description>EIP Review Host — policy-driven inspection runtime for PR review.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ReviewHost.Core\ReviewHost.Core.csproj" />
+    <ProjectReference Include="..\ReviewHost.Plugins\ReviewHost.Plugins.csproj" />
+    <ProjectReference Include="..\ReviewHost.Plugins.AI\ReviewHost.Plugins.AI.csproj" />
+  </ItemGroup>
+
+  <!-- Pin to same versions as ReviewHost.Plugins.AI so publish output uses the correct assemblies -->
+  <ItemGroup>
+    <PackageReference Include="Azure.AI.OpenAI" Version="2.8.0-beta.1" />
+    <PackageReference Include="OpenAI" Version="2.8.0" />
+    <PackageReference Include="System.ClientModel" Version="1.8.1" />
+  </ItemGroup>
+
+</Project>

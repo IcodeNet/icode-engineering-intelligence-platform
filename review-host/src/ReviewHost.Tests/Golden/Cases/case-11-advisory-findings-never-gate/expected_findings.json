@@ -1,0 +1,7 @@
+[
+  {
+    "Id": "SecretScan-acme-live-key",
+    "File": "scripts/seed-sandbox.ts",
+    "Line": 2
+  }
+]

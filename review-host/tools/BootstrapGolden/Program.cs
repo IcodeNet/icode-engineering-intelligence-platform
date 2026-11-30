@@ -1,0 +1,132 @@
+using System.Text.Json;
+using ReviewHost.Tests.Golden;
+
+namespace BootstrapGolden;
+
+/// <summary>
+/// Runs EIP on each golden case (the skills each case names; PrRisk when none) and either writes the
+/// actual findings to expected_findings.json (default) or, with --check, reports cases whose actual
+/// findings differ from the committed expectations without changing any file.
+/// </summary>
+internal static class Program
+{
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+
+    static int Main(string[] args)
+    {
+        string? casesDir = null;
+        var check = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if ((args[i] == "--cases" || args[i] == "-c") && i + 1 < args.Length)
+                casesDir = args[++i];
+            else if (args[i] == "--check")
+                check = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(casesDir) || !Directory.Exists(casesDir))
+        {
+            Console.WriteLine("Usage: dotnet run -- --cases <path-to-Golden-Cases> [--check]");
+            Console.WriteLine("  Example: dotnet run -- --cases ../../src/ReviewHost.Tests/Golden/Cases");
+            return 1;
+        }
+
+        var tempPaths = new List<string>();
+        try
+        {
+            var caseDirs = Directory.EnumerateDirectories(casesDir)
+                .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                .ToList();
+
+            if (caseDirs.Count == 0)
+            {
+                Console.WriteLine("No case directories found under " + casesDir);
+                return 0;
+            }
+
+            Console.WriteLine("{0} {1} case(s)...", check ? "Checking" : "Bootstrapping expected_findings.json for", caseDirs.Count);
+            var mismatches = 0;
+            foreach (var caseDir in caseDirs)
+            {
+                var name = Path.GetFileName(caseDir);
+                var casePath = Path.Combine(caseDir, "case.json");
+                var expectedPath = Path.Combine(caseDir, "expected_findings.json");
+                if (!File.Exists(casePath))
+                    continue;
+
+                var input = JsonSerializer.Deserialize<GoldenCaseInput>(File.ReadAllText(casePath), ReadOptions);
+                if (input == null)
+                {
+                    Console.WriteLine("  [{0}] Skip: invalid case.json", name);
+                    continue;
+                }
+
+                var output = GoldenCaseEngine.Run(input, tempPaths);
+                var actual = output.Findings
+                    .Select(f => new ExpectedFinding { Id = f.Id, File = string.IsNullOrEmpty(f.File) ? null : f.File, Line = f.Line })
+                    .ToList();
+                var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
+
+                if (!check)
+                {
+                    File.WriteAllText(expectedPath, actualJson);
+                    Console.WriteLine("  [{0}] Wrote {1} expected finding(s); gate passed={2}", name, actual.Count, output.GatePassed);
+                    continue;
+                }
+
+                ExpectedFinding[] expected = File.Exists(expectedPath)
+                    ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
+                    : [];
+                var result = Compare(name, expected, output, input.ExpectGatePass);
+                if (result)
+                {
+                    Console.WriteLine("  [{0}] OK ({1} finding(s); gate passed={2})", name, actual.Count, output.GatePassed);
+                }
+                else
+                {
+                    mismatches++;
+                    Console.WriteLine("  [{0}] MISMATCH; gate passed={1} (expected {2}). Actual findings:", name, output.GatePassed, input.ExpectGatePass?.ToString() ?? "any");
+                    Console.WriteLine(actualJson);
+                }
+            }
+
+            if (check)
+            {
+                Console.WriteLine(mismatches == 0 ? "All golden cases match." : $"{mismatches} golden case(s) differ from expected_findings.json.");
+                return mismatches == 0 ? 0 : 2;
+            }
+
+            Console.WriteLine("Done. Run: dotnet test --filter GoldenSetTests");
+            return 0;
+        }
+        finally
+        {
+            GoldenCaseEngine.Cleanup(tempPaths);
+        }
+    }
+
+    private static bool Compare(string name, ExpectedFinding[] expected, GoldenRunOutput output, bool? expectGatePass)
+    {
+        var remaining = expected.ToList();
+        var unmatched = 0;
+        foreach (var a in output.Findings)
+        {
+            var idx = remaining.FindIndex(e =>
+                string.Equals(e.Id, a.Id, StringComparison.Ordinal)
+                && (e.File == null || string.Equals(e.File, a.File, StringComparison.OrdinalIgnoreCase))
+                && (e.Line == null || e.Line == a.Line));
+            if (idx >= 0)
+                remaining.RemoveAt(idx);
+            else
+                unmatched++;
+        }
+        var gateOk = expectGatePass == null || expectGatePass == output.GatePassed;
+        return unmatched == 0 && remaining.Count == 0 && gateOk && name.Length > 0;
+    }
+}

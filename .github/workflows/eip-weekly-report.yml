@@ -1,0 +1,36 @@
+# Optional weekly digest from run-summary trend aggregates.
+# Runs on schedule; can be extended to read from Azure Blob (finding persistence) and aggregate multiple runs.
+name: EIP Weekly Report
+
+on:
+  schedule:
+    # Monday 09:00 UTC
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+jobs:
+  report:
+    name: Build trend report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout EIP
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: .eip-repo
+
+      - name: Build trend report from placeholder
+        run: |
+          mkdir -p .eip-out
+          # No run-summary.json in this workflow by default; script writes placeholder.
+          # When run from a caller that has run-summary (e.g. artifact or blob), set EIP_RUN_SUMMARY_PATH.
+          EIP_OUTPUT=".eip-out" bash .eip-repo/.github/scripts/build-trend-report.sh
+          cat .eip-out/trend-report.md
+
+      - name: Upload trend report artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: eip-trend-report
+          path: .eip-out/trend-report.md
+          retention-days: 30
+          if-no-files-found: warn

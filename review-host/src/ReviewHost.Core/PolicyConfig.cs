@@ -1,0 +1,123 @@
+// Plugin-specific policy config types (architecture, secretScan, testExpectation, prRisk).
+
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>One forbidden dependency rule: files under FromPrefix must not reference ToPrefix.</summary>
+public sealed record ArchitectureRule(string FromPrefix, string ToPrefix);
+
+public sealed record ArchitectureConfig
+{
+    public IReadOnlyList<ArchitectureRule> ForbiddenDependencies { get; init; } = Array.Empty<ArchitectureRule>();
+}
+
+public sealed record SecretPattern(string Id, string Regex);
+
+public sealed record SecretScanConfig
+{
+    public bool Enabled { get; init; } = true;
+    public Severity Severity { get; init; } = Severity.Blocker;
+    public IReadOnlyList<SecretPattern> Patterns { get; init; } = Array.Empty<SecretPattern>();
+}
+
+public sealed record TestExpectationConfig
+{
+    public bool Enabled { get; init; }
+    public IReadOnlyList<string> WatchPathPrefixes { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> TestPathPrefixes { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> TestFileNameRegexes { get; init; } = Array.Empty<string>();
+}
+
+public sealed record PrRiskConfig
+{
+    public bool Enabled { get; init; } = true;
+    public int WarnIfChangedFilesOver { get; init; } = 50;
+    public int WarnIfDiffLinesOver { get; init; } = 1500;
+    public IReadOnlyList<string> WarnIfDeletesUnderPaths { get; init; } = Array.Empty<string>();
+    public int WarnIfComponentComplexityOver { get; init; } = 20;
+    public int WarnIfConditionalLogicOver { get; init; } = 20;
+    public int WarnIfBranchingLogicOver { get; init; } = 10;
+    public int WarnIfCyclomaticComplexityOver { get; init; } = 30;
+    public int WarnIfDataApiDependencyFilesOver { get; init; } = 3;
+    public int WarnIfRiskScoreOver { get; init; } = 70;
+    public IReadOnlyList<string> ComponentPathIndicators { get; init; } = new[] { "component", "components", ".tsx", ".jsx" };
+    public IReadOnlyList<string> TestPathIndicators { get; init; } = new[] { "test", "tests", "spec", "__tests__" };
+    public IReadOnlyList<string> ApiPathIndicators { get; init; } = new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" };
+    public IReadOnlyList<string> CriticalPathPrefixes { get; init; } = Array.Empty<string>();
+    /// <summary>Per-dimension enable. Key = analyzer Name (e.g. FilesTouched). Missing or true = enabled.</summary>
+    public IReadOnlyDictionary<string, bool> DimensionAnalyzersEnabled { get; init; } = new Dictionary<string, bool>();
+    public PrRiskDimensionWeights Weights { get; init; } = new();
+}
+
+public sealed record PrRiskDimensionWeights
+{
+    public double ComponentComplexity { get; init; } = 0.12;
+    public double FilesTouched { get; init; } = 0.16;
+    public double ConditionalLogic { get; init; } = 0.12;
+    public double BranchingLogic { get; init; } = 0.10;
+    public double CyclomaticComplexity { get; init; } = 0.14;
+    public double DataApiDependency { get; init; } = 0.12;
+    public double TestImpact { get; init; } = 0.14;
+    public double RiskUnknowns { get; init; } = 0.10;
+}
+
+/// <summary>AI code review plugin configuration.</summary>
+public sealed record AIConfig
+{
+    public bool Enabled { get; init; }
+    public string Deployment { get; init; } = "gpt-4o";
+    public int MaxTokens { get; init; } = 4096;
+    public decimal CostBudgetPerRun { get; init; } = 0.10m;
+    public string PromptVersion { get; init; } = "v1";
+    /// <summary>Tier 2: Optional repo-level system prompt override. When set, replaces the default EIP code-review prompt.</summary>
+    public string? SystemPrompt { get; init; }
+    /// <summary>Tier 2: Optional per-path system prompt overrides. Key = path prefix (e.g. apps/web), value = system prompt. Longest matching prefix wins.</summary>
+    public IReadOnlyDictionary<string, string> SystemPromptOverrides { get; init; } = new Dictionary<string, string>();
+}
+
+/// <summary>Finding persistence configuration (Azure Blob Storage).</summary>
+public sealed record PersistenceConfig
+{
+    public bool Enabled { get; init; }
+    public string ContainerName { get; init; } = "eip-findings";
+}
+
+/// <summary>Cross-repo and architecture drift. One repo entry.</summary>
+public sealed record CrossRepoRepository(string Name, IReadOnlyList<string> DependsOn, IReadOnlyList<string> BoundaryPaths);
+
+/// <summary>One forbidden crossing rule (path or layer).</summary>
+public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
+
+/// <summary>Cross-repo and architecture drift configuration.</summary>
+public sealed record CrossRepoConfig
+{
+    public bool Enabled { get; init; }
+    public IReadOnlyList<CrossRepoRepository> Repositories { get; init; } = Array.Empty<CrossRepoRepository>();
+    public IReadOnlyList<CrossRepoForbiddenCrossing> ForbiddenCrossings { get; init; } = Array.Empty<CrossRepoForbiddenCrossing>();
+}
+
+/// <summary>Business context — work-item linkage (PR ↔ task references). Advisory by default.</summary>
+public sealed record BusinessContextConfig
+{
+    public bool Enabled { get; init; }
+    public bool WorkItemLinkCheckEnabled { get; init; } = true;
+    /// <summary>When true and no work item ref found in PR title/body, emit advisory finding.</summary>
+    public bool WorkItemRequireRef { get; init; }
+    /// <summary>Optional base URL for work item links (e.g. Azure DevOps org/project). When empty, only presence/absence of refs is checked.</summary>
+    public string? WorkItemBaseUrl { get; init; }
+    /// <summary>When true, host fetches full work item context (title, description, parent, related, comments) via Azure DevOps API or MCP.</summary>
+    public bool FetchFullContext { get; init; }
+    /// <summary>Azure DevOps organization (e.g. myorg). Optional; can be set via EIP_AZURE_DEVOPS_ORG.</summary>
+    public string? AzureDevOpsOrg { get; init; }
+    /// <summary>Azure DevOps project (e.g. MyProject). Optional; can be set via EIP_AZURE_DEVOPS_PROJECT.</summary>
+    public string? AzureDevOpsProject { get; init; }
+}
+
+/// <summary>Incident feedback — correlate changes with incident hotspots. Advisory by default.</summary>
+public sealed record IncidentFeedbackConfig
+{
+    public bool Enabled { get; init; }
+    /// <summary>Optional path or URL to incident/hotspot data. When empty, plugin emits no findings.</summary>
+    public string? IncidentDataPath { get; init; }
+}

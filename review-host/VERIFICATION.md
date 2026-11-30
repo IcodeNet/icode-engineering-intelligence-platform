@@ -1,0 +1,141 @@
+# Verifying the EIP Review Host
+
+This page lists what "working" means for each capability of the iCode Engineering Intelligence Platform (EIP) Review Host, and how to check it locally and in CI. It is organised by roadmap phase: **Deterministic foundation**, **Enterprise trust**, **Extensibility**, and **AI and analytics**.
+
+Throughout, the "repository under review" is any company's GitHub repository that calls the EIP reusable workflow. Examples use the invented app `acme-orders-web` in the organisation `acme-co`.
+
+---
+
+## Process
+
+1. Work on a feature branch in the EIP repo.
+2. Run `dotnet build` and `dotnet test` from `review-host/` (warnings are errors).
+3. Run the golden check: `dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golden/Cases --check`.
+4. Open a PR. The repository's own CI (`.github/workflows/ci.yml`) builds, tests and runs the golden check.
+5. Optionally verify end to end on a repository under review (section "CI verification" below).
+
+---
+
+## Deterministic foundation
+
+**Runtime and contracts**
+
+- The host builds and runs with no plugins configured and still writes `findings.json` and `report.md`.
+- `Finding`, `Severity` and `IReviewPlugin` are the plugin contract; the gate compares the worst active finding with `gate.failThreshold`. With `gate.advisoryOnly: true` the gate always passes.
+
+**Diff and context**
+
+- With `EIP_BASE_SHA` and `EIP_HEAD_SHA` set, `ReviewContext` carries `ChangedFiles` and `UnifiedDiff` for the PR.
+
+**Plugin runtime**
+
+- Plugins run in parallel. Each run is limited by `gate.pluginTimeoutSeconds` (default 30).
+- If a plugin throws or times out, the host adds one `PluginFailure` finding (Major) and continues; artefacts are still written.
+
+**Built-in deterministic plugins**
+
+- **ArchitectureBoundary:** a file under `fromPrefix` that references `toPrefix` produces `ArchitectureBoundary-<from>-<to>` (Major).
+- **SecretScan:** an added line matching a configured pattern produces `SecretScan-<pattern-id>` at that file and line.
+- **TestExpectation:** a change under a watched path with no matching test file produces `TestExpectation-MissingTest` (Minor).
+- **PrRisk:** dimension analysers (size, complexity, branching, data/API dependency, interface change, test impact, unknowns, blast radius and more) produce `PrRisk-*` findings and a weighted risk score.
+
+**GitHub Actions, comment and hardening**
+
+- The reusable workflow checks out the merge ref, runs the host, uploads artefacts (also on failure) and upserts one sticky PR comment marked `<!-- REVIEW_HOST_REPORT -->`.
+- Binaries and files over `EIP_MAX_FILE_BYTES` are skipped; job and step timeouts apply; actions are pinned by SHA; fork PRs get no comment.
+
+**Any repository can adopt EIP**
+
+- A repository that adds the caller workflow and a policy file gets the run, the artefacts and the sticky comment without EIP-specific help (see `docs/add-eip-to-your-repo.md`).
+
+---
+
+## Enterprise trust
+
+- **Reviewer routing:** with a CODEOWNERS file that matches changed paths, the host writes `routing.json`; the workflow uploads it; with `request-reviewers: true` (non-fork) reviewers are requested from it.
+- **Policy overlay:** with a repository policy that omits a section (for example `secretScan`), the effective policy uses the EIP base section. `EIP_POLICY_OVERLAY=false` disables the merge.
+- **SARIF:** `results.sarif` is SARIF 2.1.0 with EIP as the tool driver; the workflow uploads it to Code Scanning so findings show inline on the PR diff.
+- **Suppressions:** `// eip-ignore:RULE_ID` on or above the line, or a policy `suppressions:` entry, marks the finding `isSuppressed: true` and keeps it out of the gate. An expired policy suppression no longer applies.
+- **Fingerprints:** the same rule on the same file and line in two runs gives the same fingerprint.
+- **Metadata:** `findings.json` has `schemaVersion: "1.1"`, `pluginOutcomes`, `executionDurationMs`, `baseSha`, `headSha`, `branch` and `changedFileCount`.
+- **Tests:** `dotnet test` passes, including the synthetic golden set.
+
+---
+
+## Extensibility
+
+- **Skills:** each deterministic plugin delegates to an `IReviewSkill` that can be tested on its own.
+- **Plugin enablement:** `plugins.<Name>.enabled: false` removes a plugin from the run; a missing entry means enabled.
+- **Advisory-only plugins:** findings from a plugin with `plugins.<Name>.advisoryOnly: true` appear in every artefact but are excluded from the gate. AI plugins default to advisory-only.
+- **Cross-repo boundaries:** with `crossRepo.enabled: true`, a changed file under `fromPrefix` that references `toPrefix` produces `CrossRepo-BoundaryViolation`.
+- **Business context and incident hooks:** `businessContext` and `incidentFeedback` load from policy; with `workItemRequireRef: true` and no reference such as `#123` or `AB#456` in the PR title or body, `WorkItemLinkage-NoRef` (Info) is reported.
+
+---
+
+## AI and analytics
+
+- **AI code review:** with `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` set and `ai.enabled: true`, the redacted diff is sent to the model and structured findings return with `SourcePlugin: "AICodeReview"`, advisory only. Without credentials the plugin returns no findings and makes no external calls.
+- **Secret redaction:** policy secret patterns and common PII are replaced with `[REDACTED:<pattern-id>]` before any AI call.
+- **Cost control:** `ai.maxTokens` and `ai.costBudgetPerRun` are respected; truncation is noted.
+- **Persistence:** with `AZURE_STORAGE_CONNECTION_STRING` set, artefacts upload to `{repo}/{year-month}/{run-id}/`; without it, persistence is skipped with a console warning.
+- **Run summary and trends:** `run-summary.json` includes counts by severity and rule, gate result, duration and a `Trend` block (`RiskTier`, `RiskScore`, `TopRecurringRules`, `TopFilesByFindings`). `.github/scripts/build-trend-report.sh` turns it into `trend-report.md`.
+- **Work-item context:** with `businessContext.fetchFullContext: true`, Azure DevOps organisation and project set (policy or `EIP_AZURE_DEVOPS_ORG` / `EIP_AZURE_DEVOPS_PROJECT`) and a credential (`EIP_AZURE_DEVOPS_PAT` or `az login`), the host loads the linked work items into `ReviewContext.LinkedWorkItemSummary`.
+
+**Missing optional settings never fail the run.** They are printed under "EIP configuration warnings" and emitted as Info findings (rule `EIP-Config`). Exit code 1 only happens when the gate fails.
+
+---
+
+## Local verification
+
+### 1. Host on its own
+
+```bash
+cd review-host/src/ReviewHost
+dotnet build
+dotnet run
+```
+
+Check that the exit code is 0 and that `.eip/out` (or `EIP_OUTPUT`) contains `findings.json` (schema 1.1), `report.md` and `results.sarif` (version 2.1.0).
+
+### 2. Host against a repository under review
+
+```bash
+export GITHUB_WORKSPACE=/path/to/acme-orders-web
+export EIP_POLICY_PATH=.github/eip/policy.yml
+export EIP_OUTPUT=./.eip/out-acme
+cd review-host/src/ReviewHost
+dotnet run
+```
+
+The policy is loaded from `{GITHUB_WORKSPACE}/{EIP_POLICY_PATH}`, overlaid on the EIP base policy.
+
+---
+
+## CI verification (end to end)
+
+1. In the repository under review, add the caller workflow from `docs/workflow-template.yml`, with `uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<ref>` and the same `<ref>` in `eip-ref`.
+2. Open or update a PR. In the run, check that "Build Review Host" and "Run Review Host" succeed, and use "Log EIP ref and commit" to see which EIP commit ran.
+3. Fetch the sticky comment without a browser:
+
+   ```bash
+   gh api repos/acme-co/acme-orders-web/issues/<PR_NUMBER>/comments \
+     --jq '.[] | select(.body | contains("REVIEW_HOST_REPORT")) | .body'
+   ```
+
+4. Download the artefacts (`gh run download <RUN_ID>`) and confirm `findings.json`, `report.md`, `results.sarif` and `run-summary.json` are present.
+
+**Branch, tag or SHA:** a branch ref picks up new EIP commits on the next run; a pinned tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
+
+### Cross-organisation token
+
+When the repository under review is in a different GitHub organisation from the EIP repo, the default `GITHUB_TOKEN` cannot read the EIP repo and "Checkout EIP" fails with "repository not found". Pass a read token:
+
+1. Create a fine-grained personal access token (or a GitHub App token) restricted to `IcodeNet/icode-engineering-intelligence-platform` with **Contents: Read-only**.
+2. In the repository under review: **Settings → Secrets and variables → Actions → New repository secret**, named `EIP_REPO_READ_TOKEN`.
+3. In the caller workflow, pass it under `secrets:` (not `with:`): `eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}`.
+
+---
+
+## Future capabilities
+
+Candidates for later phases are described in [docs/roadmap.md](../docs/roadmap.md). Each one should add its own section to this page when it is implemented.

@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: a team trials secret scanning in advisory mode. The Major finding is still reported, but because the plugin is advisory-only (as AI plugins are by default) it is excluded from the gate, which passes.",
+  "skills": [
+    "SecretScan",
+    "ReasoningStub"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "scripts/seed-sandbox.ts"
+  ],
+  "unifiedDiff": "diff --git a/scripts/seed-sandbox.ts b/scripts/seed-sandbox.ts\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/seed-sandbox.ts\n@@ -0,0 +1,2 @@\n+// sandbox seeding script\n+const key = 'acme_live_Q7xT2mWk9LpR4vZs8NbY3cHd';\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\nsecretScan:\n  enabled: true\n  severity: Major\n  patterns:\n    - id: acme-live-key\n      regex: \"acme_live_[A-Za-z0-9]{24}\"\n    - id: acme-webhook-secret\n      regex: \"whsec_acme_[a-f0-9]{32}\"\nplugins:\n  SecretScan:\n    enabled: true\n    advisoryOnly: true\n  ReasoningStub:\n    enabled: true\n",
+  "expectGatePass": true
+}

@@ -1,0 +1,80 @@
+# EIP golden test set
+
+## What it is and why it exists
+
+**In one sentence:** a set of synthetic PRs is run through EIP on every build, and the results must match the recorded expectations, so any change to EIP that alters behaviour is caught straight away.
+
+- **Safety net:** each case is a small, invented PR (diff, changed files, optional file contents, PR text and policy) with the findings EIP must report and, where relevant, the gate result.
+- **Coverage of every path:** the cases exercise architecture boundaries, secrets, test expectations, API contracts, PR risk and the AI-advisory path (advisory-only plugins never fail the gate).
+- **No real code:** every case uses an invented app, `acme-orders-web`. Diffs, keys and file names are made up. Never copy code, PR text, branch names or ticket IDs from a real repository into this folder.
+
+## The cases
+
+| Case | Skills | What it proves |
+|------|--------|----------------|
+| `case-01-boundary-violation` | ArchitectureBoundary | A UI file importing the database layer is a Major finding and fails a Major gate. |
+| `case-02-boundary-respected` | ArchitectureBoundary | The same component going through the UI API layer is clean. |
+| `case-03-secret-in-diff` | SecretScan | Hard-coded (invented) key and webhook secret are found at the right file and line; the Blocker gate fails. |
+| `case-04-secret-from-environment` | SecretScan | Reading secrets from the environment is clean. |
+| `case-05-missing-test` | TestExpectation | Logic changes without a matching test give a Minor finding, which does not fail a Major gate. |
+| `case-06-test-included` | TestExpectation | A matching test file satisfies the expectation. |
+| `case-07-api-contract-change` | PrRisk | Public contract changes trigger the interface-change and data/API-dependency dimensions. |
+| `case-08-high-risk-change` | PrRisk | Low thresholds make the complexity, dependency, test-impact and risk-score signals fire; a strict Minor gate fails. |
+| `case-09-deletes-under-critical-path` | PrRisk | A delete under a sensitive path is flagged with the related test-impact and unknowns signals; these are Minor, so a Major gate passes. |
+| `case-10-ai-advisory-stub` | ReasoningStub, WorkItemLinkage | The AI stub adds nothing; a missing work-item reference is Info and advisory; the gate passes. |
+| `case-11-advisory-findings-never-gate` | SecretScan, ReasoningStub | A Major finding from an advisory-only plugin is reported but excluded from the gate. |
+
+## Case format
+
+Each case is a folder under `Cases/` with two files.
+
+**`case.json`**
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `description` | no | What the case shows (documentation only). |
+| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`. Empty means `PrRisk`. |
+| `repoRoot` | no | Repository root (default `"."`). Ignored when `files` is set. |
+| `changedFiles` | yes | Changed file paths. |
+| `files` | no | Map of repository-relative path to file content; written to a temporary repository root (needed by checks that read files, such as ArchitectureBoundary). |
+| `prTitle`, `prBody` | no | PR text (work-item linkage, AI context). |
+| `unifiedDiff` | no | Unified diff, as a string or an array of lines. |
+| `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
+| `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
+
+**`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`. Matching is one-to-one by `Id`; `File` and `Line` are checked when not null.
+
+## Running
+
+```bash
+cd review-host
+dotnet test src/ReviewHost.Tests/ReviewHost.Tests.csproj --filter GoldenSetTests
+```
+
+`GoldenSetTests` checks that every case matches exactly (no unexpected or missing findings, and the expected gate result), that every case names only known skills, and reports precision and recall.
+
+Check or regenerate expectations with the bootstrap tool:
+
+```bash
+# Report any case whose actual findings differ from expected_findings.json (changes nothing)
+dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golden/Cases --check
+
+# Overwrite expected_findings.json with the current output (review the diff before committing)
+dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golden/Cases
+```
+
+## Adding a case
+
+1. Create `Cases/case-NN-short-name/` with a neutral name.
+2. Write `case.json` with invented paths and content (keep to the `acme-orders-web` style).
+3. Write `expected_findings.json` by hand from what the rule should report, then confirm with `--check`.
+4. Run the tests.
+
+## Using real PRs privately
+
+The scripts in `review-host/scripts/` (`export-pr-to-golden.sh`, `export-10-closed-prs.sh` and the PowerShell versions) export real PRs with the GitHub CLI into the same case format. Use them only in a private copy, for calibrating thresholds on your own code. Do not commit exported cases to this repository.
+
+## Precision and recall
+
+- **Precision** = matched actual findings / total actual findings. High precision means few false positives.
+- **Recall** = matched actual findings / total expected findings. High recall means few missed findings.

@@ -1,0 +1,756 @@
+# Daily delivery digest (iCode Engineering Intelligence Platform, Reporting module).
+# PRs merged into the base branch in the last 24 hours, enriched with Azure DevOps work items and
+# Azure OpenAI summaries for product managers. Posts a Teams Adaptive Card through a Power Automate
+# "When a Teams webhook request is received" flow. Copy to .github/workflows/ in the target repository.
+#
+# Secrets (repository):
+#   TEAMS_WEBHOOK_URL          — Power Automate HTTP trigger URL
+#   AZURE_DEVOPS_PAT           — Azure DevOps PAT (Work Items: Read)
+#   AZURE_OPENAI_API_KEY       — Azure OpenAI key (same as in Azure Portal / Foundry)
+#   AZURE_OPENAI_ENDPOINT      — Either:
+#                                - OpenAI-compatible v1: https://<resource>.openai.azure.com/openai/v1
+#                                - Classic: https://<resource>.openai.azure.com (no trailing slash)
+#   AZURE_OPENAI_DEPLOYMENT    — Deployment name (e.g. gpt-4.1); same as `model=` in Python v1 client
+#
+# Variables (optional):
+#   AZURE_DEVOPS_ORG           — your Azure DevOps organisation; work-item enrichment is skipped without it
+#   AZURE_DEVOPS_PROJECT       — your Azure DevOps project; work-item enrichment is skipped without it
+#   AZURE_DEVOPS_WORKITEM_BASE — optional; default https://dev.azure.com/<org>/<project>/_workitems/edit
+#   REPORT_LOGO_URL            — optional PNG/JPG URL shown in the card header; no logo is shown without it
+#   REPORT_BASE_BRANCH         — optional; branch to report on, default is the repository's default branch
+#   REPORT_LOCALE              — optional; date format locale, default en-GB (for example en-US)
+
+name: 'Daily delivery digest'
+
+on:
+  schedule:
+    - cron: '17 20 * * *' # 20:17 UTC daily, off the hour to avoid GitHub's on-the-hour delays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  report:
+    name: 'Build report and notify Teams'
+    runs-on: ubuntu-latest
+    env:
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+      AZURE_DEVOPS_WORKITEM_BASE: ${{ vars.AZURE_DEVOPS_WORKITEM_BASE }}
+      AZURE_DEVOPS_ORG: ${{ vars.AZURE_DEVOPS_ORG }}
+      AZURE_DEVOPS_PROJECT: ${{ vars.AZURE_DEVOPS_PROJECT }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+      AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+      REPORT_LOGO_URL: ${{ vars.REPORT_LOGO_URL }}
+      REPORT_BASE_BRANCH: ${{ vars.REPORT_BASE_BRANCH }}
+      REPORT_LOCALE: ${{ vars.REPORT_LOCALE }}
+    steps:
+      - name: 'Generate report and POST to webhook'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const adoOrg = process.env.AZURE_DEVOPS_ORG || '';
+            const adoProject = process.env.AZURE_DEVOPS_PROJECT || '';
+            const hasAdoConfig = Boolean(adoOrg && adoProject);
+            const base =
+              process.env.AZURE_DEVOPS_WORKITEM_BASE ||
+              (hasAdoConfig
+                ? `https://dev.azure.com/${encodeURIComponent(adoOrg)}/${encodeURIComponent(adoProject)}/_workitems/edit`
+                : '');
+            const baseNormalized = base.replace(/\/$/, '');
+
+            function htmlToText(html) {
+              if (!html || typeof html !== 'string') return '';
+              return html
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            }
+
+            function parentIdFromFields(fields) {
+              const p = fields && fields['System.Parent'];
+              if (p == null) return null;
+              if (typeof p === 'number') return p;
+              if (typeof p === 'string' && /^\d+$/.test(p)) return parseInt(p, 10);
+              if (typeof p === 'object' && p.id != null) return Number(p.id);
+              return null;
+            }
+
+            async function adoBatchWorkItems(pat, org, project, ids) {
+              const unique = [...new Set(ids.map(Number).filter((n) => !Number.isNaN(n)))];
+              if (!unique.length) return new Map();
+              const token = Buffer.from(`:${pat}`, 'utf8').toString('base64');
+              const url = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/wit/workitemsbatch?api-version=7.1-preview.1`;
+              const res = await fetch(url, {
+                method: 'POST',
+                headers: {
+                  Authorization: `Basic ${token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  ids: unique,
+                  fields: [
+                    'System.Id',
+                    'System.Title',
+                    'System.State',
+                    'System.WorkItemType',
+                    'System.Description',
+                    'System.Tags',
+                    'System.AreaPath',
+                    'System.IterationPath',
+                    'System.Parent',
+                  ],
+                }),
+              });
+              if (!res.ok) {
+                const t = await res.text();
+                throw new Error(`ADO workitemsbatch ${res.status}: ${t.slice(0, 400)}`);
+              }
+              const data = await res.json();
+              const map = new Map();
+              for (const item of data.value || []) {
+                map.set(item.id, item.fields || {});
+              }
+              return map;
+            }
+
+            // Scheduled runs carry no repository in the event payload, so ask the API.
+            const baseBranch =
+              (process.env.REPORT_BASE_BRANCH || '').trim() ||
+              context.payload.repository?.default_branch ||
+              (await github.rest.repos.get({ owner, repo })).data.default_branch;
+            const requestedLocale = (process.env.REPORT_LOCALE || '').trim();
+            function resolveLocale(raw) {
+              try {
+                const tag = raw.replace('_', '-');
+                return Intl.DateTimeFormat.supportedLocalesOf([tag]).length ? tag : 'en-GB';
+              } catch {
+                return 'en-GB';
+              }
+            }
+            const locale = resolveLocale(requestedLocale);
+            const serverUrl = context.serverUrl;
+
+            const since = new Date();
+            since.setHours(since.getHours() - 24);
+
+            const pulls = [];
+            for await (const page of github.paginate.iterator(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'closed',
+              base: baseBranch,
+              sort: 'updated',
+              direction: 'desc',
+              per_page: 100,
+            })) {
+              pulls.push(...page.data);
+              const oldestUpdate = new Date(page.data[page.data.length - 1]?.updated_at || 0);
+              if (oldestUpdate <= since) break;
+            }
+
+            const merged = pulls.filter(
+              (pr) => pr.merged_at && new Date(pr.merged_at) > since
+            );
+
+            const ticketRe = /AB#(\d+)/i;
+            const ticketIds = [];
+            for (const pr of merged) {
+              const mt = pr.title ? pr.title.match(ticketRe) : null;
+              const mb = pr.body ? pr.body.match(ticketRe) : null;
+              const id = (mt && mt[1]) || (mb && mb[1]);
+              if (id) ticketIds.push(Number(id));
+            }
+
+            let wiById = new Map();
+            let parentById = new Map();
+            const pat = process.env.AZURE_DEVOPS_PAT;
+            if (ticketIds.length && !hasAdoConfig) {
+              core.warning('AZURE_DEVOPS_ORG / AZURE_DEVOPS_PROJECT not set; skipping work item details.');
+            } else if (ticketIds.length && pat) {
+              try {
+                wiById = await adoBatchWorkItems(pat, adoOrg, adoProject, ticketIds);
+                const parentIds = [];
+                for (const id of ticketIds) {
+                  const f = wiById.get(id);
+                  if (!f) continue;
+                  const pid = parentIdFromFields(f);
+                  if (pid) parentIds.push(pid);
+                }
+                if (parentIds.length) {
+                  parentById = await adoBatchWorkItems(pat, adoOrg, adoProject, parentIds);
+                }
+              } catch (e) {
+                core.warning(`Azure DevOps enrichment failed: ${e.message}`);
+              }
+            } else if (ticketIds.length) {
+              core.warning('AZURE_DEVOPS_PAT not set; skipping work item details.');
+            }
+
+            const prContexts = [];
+            for (const pr of merged) {
+              const mt = pr.title ? pr.title.match(ticketRe) : null;
+              const mb = pr.body ? pr.body.match(ticketRe) : null;
+              const ticketId = (mt && mt[1]) || (mb && mb[1]);
+              const tnum = ticketId ? Number(ticketId) : null;
+              let filesSummary = '';
+              let additions = 0;
+              let deletions = 0;
+              try {
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  per_page: 100,
+                });
+                for (const f of files) {
+                  additions += f.additions || 0;
+                  deletions += f.deletions || 0;
+                }
+                const paths = files.map((f) => f.filename).slice(0, 35);
+                filesSummary = paths.join(', ');
+                if (files.length > 35) filesSummary += ', …';
+              } catch {
+                filesSummary = '(could not list files)';
+              }
+
+              const fields = tnum && wiById.get(tnum);
+              let parentTitle = '';
+              if (fields) {
+                const pid = parentIdFromFields(fields);
+                const pf = pid ? parentById.get(pid) : null;
+                parentTitle = pf && pf['System.Title'] ? String(pf['System.Title']) : '';
+              }
+
+              prContexts.push({
+                prNumber: pr.number,
+                prTitle: pr.title || '',
+                prBodySnippet: (pr.body || '').slice(0, 6000),
+                mergedAt: pr.merged_at,
+                author: pr.user ? pr.user.login : 'Unknown',
+                ticketId: tnum,
+                adoTitle: fields && fields['System.Title'] ? String(fields['System.Title']) : '',
+                adoType: fields && fields['System.WorkItemType'] ? String(fields['System.WorkItemType']) : '',
+                adoState: fields && fields['System.State'] ? String(fields['System.State']) : '',
+                adoArea: fields && fields['System.AreaPath'] ? String(fields['System.AreaPath']) : '',
+                adoIteration: fields && fields['System.IterationPath'] ? String(fields['System.IterationPath']) : '',
+                adoTags: fields && fields['System.Tags'] ? String(fields['System.Tags']) : '',
+                adoDescriptionSnippet: fields
+                  ? htmlToText(String(fields['System.Description'] || '')).slice(0, 3500)
+                  : '',
+                parentFeatureTitle: parentTitle,
+                diffStats: `+${additions} / -${deletions} lines`,
+                samplePaths: filesSummary.slice(0, 4000),
+              });
+            }
+
+            let aiByPr = new Map();
+            const oaiKey = process.env.AZURE_OPENAI_API_KEY;
+            const oaiEndpoint = (process.env.AZURE_OPENAI_ENDPOINT || '').replace(/\/$/, '');
+            const oaiDeploy = process.env.AZURE_OPENAI_DEPLOYMENT;
+            // Python OpenAI SDK: base_url = https://xxx.openai.azure.com/openai/v1 → POST .../openai/v1/chat/completions + body.model
+            const useOpenAiV1 = oaiEndpoint.includes('/openai/v1');
+            if (merged.length && oaiKey && oaiEndpoint && oaiDeploy) {
+              const systemMsg = [
+                'You are a product release assistant for engineering leadership.',
+                'You receive JSON describing merged pull requests (GitHub + optional Azure DevOps fields + file paths).',
+                'Reply with a single JSON object only (no markdown), shape:',
+                '{"summaries":[{"prNumber":number,"userImpact":string,"featureArea":string,"regressionRisk":string,"testingNotes":string}]}',
+                'Rules: One object per input prNumber. userImpact = one sentence, user- or business-facing.',
+                'featureArea = short label (prefer parentFeatureTitle or adoArea when present).',
+                'regressionRisk = one sentence; use "Unknown" if not inferable from text.',
+                'testingNotes = what to validate or "Unknown".',
+                'Do not invent shipped facts not supported by input; say Unknown when unsure.',
+              ].join(' ');
+
+              const userPayload = JSON.stringify({ pullRequests: prContexts });
+              try {
+                const messages = [
+                  { role: 'system', content: systemMsg },
+                  { role: 'user', content: userPayload },
+                ];
+                const oaiUrl = useOpenAiV1
+                  ? `${oaiEndpoint}/chat/completions`
+                  : `${oaiEndpoint}/openai/deployments/${encodeURIComponent(oaiDeploy)}/chat/completions?api-version=2024-08-01-preview`;
+                const body = useOpenAiV1
+                  ? {
+                      model: oaiDeploy,
+                      temperature: 0.2,
+                      max_tokens: 4096,
+                      response_format: { type: 'json_object' },
+                      messages,
+                    }
+                  : {
+                      temperature: 0.2,
+                      max_tokens: 4096,
+                      response_format: { type: 'json_object' },
+                      messages,
+                    };
+                const oaiRes = await fetch(oaiUrl, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'api-key': oaiKey,
+                  },
+                  body: JSON.stringify(body),
+                });
+                if (!oaiRes.ok) {
+                  const errTxt = await oaiRes.text();
+                  core.warning(`Azure OpenAI failed: ${oaiRes.status} ${errTxt.slice(0, 400)}`);
+                } else {
+                  const oaiData = await oaiRes.json();
+                  const content = oaiData.choices && oaiData.choices[0] && oaiData.choices[0].message && oaiData.choices[0].message.content;
+                  if (content) {
+                    const parsed = JSON.parse(content);
+                    const arr = parsed.summaries || parsed.items || [];
+                    for (const row of arr) {
+                      if (row && row.prNumber != null) aiByPr.set(Number(row.prNumber), row);
+                    }
+                  }
+                }
+              } catch (e) {
+                core.warning(`Azure OpenAI request error: ${e.message}`);
+              }
+            } else if (merged.length) {
+              core.warning(
+                'Azure OpenAI secrets incomplete (AZURE_OPENAI_API_KEY, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT); skipping AI summaries.'
+              );
+            }
+
+            function truncate(s, max) {
+              if (!s || s.length <= max) return s || '';
+              return `${s.slice(0, max)}…`;
+            }
+
+            /** Shorten for “At a glance” without cutting mid-word when possible. */
+            function conciseAtWordBoundary(s, max) {
+              if (s == null || !String(s).trim()) return '—';
+              const t = String(s).trim();
+              if (t.length <= max) return t;
+              const soft = t.slice(0, max);
+              const sp = soft.lastIndexOf(' ');
+              if (sp > max * 0.55) return `${soft.slice(0, sp).trim()}…`;
+              return `${soft.trim()}…`;
+            }
+
+            const logoUrl = (process.env.REPORT_LOGO_URL || '').trim();
+
+            function logoColumns(width) {
+              if (!logoUrl) return [];
+              return [
+                {
+                  type: 'Column',
+                  width: 'auto',
+                  verticalContentAlignment: 'Center',
+                  items: [{ type: 'Image', url: logoUrl, width, altText: 'Logo', horizontalAlignment: 'Left' }],
+                },
+              ];
+            }
+
+            function adaptiveCardContent(cardBody) {
+              return {
+                $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+                type: 'AdaptiveCard',
+                version: '1.5',
+                msteams: { width: 'Full' },
+                body: cardBody,
+              };
+            }
+
+            /** Adaptive Card body: branded header + summary + one Container per PR (Teams full width + emphasis). */
+            function buildTeamsCardBody() {
+              const body = [];
+              const now = new Date();
+              const reportDateStr = now.toLocaleDateString(locale, {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+                timeZone: 'UTC',
+              });
+
+              body.push({
+                type: 'ColumnSet',
+                columns: [
+                  ...logoColumns('140px'),
+                  {
+                    type: 'Column',
+                    width: 'stretch',
+                    verticalContentAlignment: 'Center',
+                    items: [
+                      {
+                        type: 'TextBlock',
+                        text: '📊 Daily delivery digest',
+                        weight: 'Bolder',
+                        size: 'Large',
+                        color: 'Accent',
+                        wrap: true,
+                      },
+                      {
+                        type: 'TextBlock',
+                        text: `📅 **Report date:** ${reportDateStr} (UTC)`,
+                        wrap: true,
+                        markdown: true,
+                        spacing: 'Small',
+                      },
+                      {
+                        type: 'TextBlock',
+                        text: `\`${owner}/${repo}\` · ${hasAdoConfig ? `${adoOrg} / ${adoProject} · ` : ''}merges into \`${baseBranch}\` (rolling 24h window ending at run time)`,
+                        isSubtle: true,
+                        wrap: true,
+                        spacing: 'Small',
+                      },
+                    ],
+                  },
+                ],
+              });
+
+              if (merged.length === 0) {
+                body.push({
+                  type: 'TextBlock',
+                  text: `📭 No pull requests were merged into \`${baseBranch}\` in the last 24 hours.`,
+                  wrap: true,
+                  separator: true,
+                });
+                return body;
+              }
+
+              // Teams maps container style `good` to a green strip.
+              const glancePrBlocks = [];
+              let glanceIndex = 0;
+              for (const ctx of prContexts) {
+                glanceIndex += 1;
+                const ai = aiByPr.get(ctx.prNumber);
+                const impactConcise = ai
+                  ? conciseAtWordBoundary(String(ai.userImpact || '').trim(), 420)
+                  : '—';
+                const featureConcise = ai
+                  ? conciseAtWordBoundary(String(ai.featureArea || '').trim(), 200)
+                  : '—';
+                glancePrBlocks.push({
+                  type: 'Container',
+                  separator: glanceIndex > 1,
+                  spacing: 'Medium',
+                  items: [
+                    {
+                      type: 'TextBlock',
+                      text: `**${glanceIndex}. PR #${ctx.prNumber}**`,
+                      wrap: true,
+                      markdown: true,
+                    },
+                    {
+                      type: 'TextBlock',
+                      text: `📝 **User impact:** ${impactConcise}`,
+                      wrap: true,
+                      maxLines: 2,
+                      markdown: true,
+                      spacing: 'Small',
+                    },
+                    {
+                      type: 'TextBlock',
+                      text: `🏷 **Feature area:** ${featureConcise}`,
+                      wrap: true,
+                      maxLines: 2,
+                      markdown: true,
+                      spacing: 'Small',
+                    },
+                  ],
+                });
+              }
+
+              body.push({
+                type: 'Container',
+                style: 'good',
+                bleed: true,
+                separator: true,
+                spacing: 'Medium',
+                items: [
+                  {
+                    type: 'TextBlock',
+                    text: '✨ At a glance',
+                    weight: 'Bolder',
+                    size: 'Medium',
+                    wrap: true,
+                  },
+                  {
+                    type: 'TextBlock',
+                    text: `**${merged.length}** pull request(s) — **User impact** and **Feature area** only (concise).`,
+                    wrap: true,
+                    markdown: true,
+                    spacing: 'Small',
+                  },
+                  ...glancePrBlocks,
+                  {
+                    type: 'TextBlock',
+                    text: '_PM summaries are AI-assisted — verify before external comms._',
+                    isSubtle: true,
+                    size: 'Small',
+                    wrap: true,
+                    spacing: 'Medium',
+                  },
+                ],
+              });
+
+              body.push({
+                type: 'TextBlock',
+                text: '📋 Details by pull request',
+                weight: 'Bolder',
+                size: 'Medium',
+                color: 'Warning',
+                wrap: true,
+                separator: true,
+              });
+
+              for (const ctx of prContexts) {
+                const ticketUrl =
+                  ctx.ticketId != null && baseNormalized
+                    ? `${baseNormalized}/${ctx.ticketId}`
+                    : 'No ticket linked';
+                const ai = aiByPr.get(ctx.prNumber);
+                const prUrl = `${serverUrl}/${owner}/${repo}/pull/${ctx.prNumber}`;
+
+                const items = [
+                  {
+                    type: 'TextBlock',
+                    text: `📦 PR #${ctx.prNumber}`,
+                    weight: 'Bolder',
+                    size: 'Small',
+                    color: 'Attention',
+                    wrap: true,
+                  },
+                  {
+                    type: 'TextBlock',
+                    text: ctx.prTitle,
+                    weight: 'Bolder',
+                    wrap: true,
+                    spacing: 'Small',
+                  },
+                ];
+
+                if (ai) {
+                  items.push({
+                    type: 'TextBlock',
+                    text: `💡 **User impact:** ${truncate(ai.userImpact || '—', 500)}`,
+                    wrap: true,
+                    markdown: true,
+                  });
+                  items.push({
+                    type: 'TextBlock',
+                    text: `🏷️ **Feature area:** ${truncate(ai.featureArea || '—', 300)}`,
+                    wrap: true,
+                    markdown: true,
+                  });
+                  items.push({
+                    type: 'TextBlock',
+                    text: `⚠️ **Regression / risk:** ${truncate(ai.regressionRisk || 'Unknown', 400)}`,
+                    wrap: true,
+                    markdown: true,
+                  });
+                  items.push({
+                    type: 'TextBlock',
+                    text: `🧪 **Testing / validation:** ${truncate(ai.testingNotes || 'Unknown', 400)}`,
+                    wrap: true,
+                    markdown: true,
+                  });
+                } else {
+                  items.push({
+                    type: 'TextBlock',
+                    text: '_No AI summary — check OpenAI secrets or model response._',
+                    isSubtle: true,
+                    wrap: true,
+                  });
+                }
+
+                items.push({
+                  type: 'TextBlock',
+                  text: `👤 **Owner:** ${ctx.author} · 🕐 **Merged:** ${new Date(ctx.mergedAt).toLocaleString(locale, { timeZone: 'UTC' })} UTC`,
+                  wrap: true,
+                  markdown: true,
+                });
+                items.push({
+                  type: 'TextBlock',
+                  text: `🔗 [Open PR on GitHub](${prUrl})`,
+                  wrap: true,
+                });
+                items.push({
+                  type: 'TextBlock',
+                  text:
+                    ticketUrl.startsWith('http')
+                      ? `🎫 **Work item:** [ADO](${ticketUrl})`
+                      : `🎫 **Work item:** ${ticketUrl}`,
+                  wrap: true,
+                  markdown: true,
+                });
+
+                if (ctx.adoTitle || ctx.adoType) {
+                  items.push({
+                    type: 'TextBlock',
+                    text: `📌 **ADO:** ${ctx.adoType || '—'} · **${ctx.adoState || '—'}** · ${truncate(ctx.adoTitle || '—', 200)}`,
+                    wrap: true,
+                    markdown: true,
+                  });
+                  if (ctx.parentFeatureTitle) {
+                    items.push({
+                      type: 'TextBlock',
+                      text: `🎯 **Initiative:** ${truncate(ctx.parentFeatureTitle, 200)}`,
+                      wrap: true,
+                      markdown: true,
+                    });
+                  }
+                  if (ctx.adoArea) {
+                    items.push({
+                      type: 'TextBlock',
+                      text: `📂 **Area:** ${truncate(ctx.adoArea, 200)}`,
+                      wrap: true,
+                    });
+                  }
+                  if (ctx.adoIteration) {
+                    items.push({
+                      type: 'TextBlock',
+                      text: `📅 **Iteration:** ${truncate(ctx.adoIteration, 120)}`,
+                      wrap: true,
+                    });
+                  }
+                  if (ctx.adoTags) {
+                    items.push({
+                      type: 'TextBlock',
+                      text: `🏷 **Tags:** ${truncate(ctx.adoTags, 200)}`,
+                      wrap: true,
+                    });
+                  }
+                }
+                if (ctx.adoDescriptionSnippet) {
+                  items.push({
+                    type: 'TextBlock',
+                    text: `📝 **Work item notes (excerpt):** ${truncate(ctx.adoDescriptionSnippet, 450)}`,
+                    wrap: true,
+                    markdown: true,
+                  });
+                }
+                items.push({
+                  type: 'TextBlock',
+                  text: `📏 **Change size:** ${ctx.diffStats}`,
+                  wrap: true,
+                  markdown: true,
+                });
+
+                body.push({
+                  type: 'Container',
+                  style: 'emphasis',
+                  separator: true,
+                  spacing: 'Medium',
+                  bleed: false,
+                  items,
+                });
+              }
+
+              return body;
+            }
+
+            const teamsUrl = process.env.TEAMS_WEBHOOK_URL;
+            if (!teamsUrl) {
+              core.setFailed('TEAMS_WEBHOOK_URL is not set (Settings → Secrets).');
+              return;
+            }
+
+            let cardBody = buildTeamsCardBody();
+            const payloadJson = JSON.stringify({
+              type: 'message',
+              attachments: [
+                {
+                  contentType: 'application/vnd.microsoft.card.adaptive',
+                  content: adaptiveCardContent(cardBody),
+                },
+              ],
+            });
+            const maxPayload = 240000;
+            if (payloadJson.length > maxPayload) {
+              core.warning(
+                `Card payload large (${payloadJson.length} chars); truncating PR detail sections.`
+              );
+              cardBody = buildTeamsCardBody();
+              const hardCap = Math.min(cardBody.length, 80);
+              if (cardBody.length > hardCap) {
+                cardBody = cardBody.slice(0, hardCap);
+                cardBody.push({
+                  type: 'TextBlock',
+                  text: '_…report truncated (too many PRs or large paths). Reduce scope or increase limits._',
+                  color: 'Warning',
+                  wrap: true,
+                });
+              }
+              // Re-build with simpler path lines if still too big — fallback: summary only + count
+              let payload2 = JSON.stringify({
+                type: 'message',
+                attachments: [
+                  {
+                    contentType: 'application/vnd.microsoft.card.adaptive',
+                    content: adaptiveCardContent(cardBody),
+                  },
+                ],
+              });
+              if (payload2.length > maxPayload) {
+                cardBody = [
+                  {
+                    type: 'ColumnSet',
+                    columns: [
+                      ...logoColumns('120px'),
+                      {
+                        type: 'Column',
+                        width: 'stretch',
+                        items: [
+                          {
+                            type: 'TextBlock',
+                            text: '📊 Daily delivery digest',
+                            weight: 'Bolder',
+                            size: 'Large',
+                            color: 'Accent',
+                            wrap: true,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'TextBlock',
+                    text: `**${merged.length} PR(s)** merged — card too large for Teams. Open GitHub Actions log or reduce merged PRs in the window.`,
+                    wrap: true,
+                    markdown: true,
+                  },
+                ];
+              }
+            }
+
+            const payload = JSON.parse(
+              JSON.stringify({
+                type: 'message',
+                attachments: [
+                  {
+                    contentType: 'application/vnd.microsoft.card.adaptive',
+                    content: adaptiveCardContent(cardBody),
+                  },
+                ],
+              })
+            );
+
+            const res = await fetch(teamsUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+
+            if (!res.ok) {
+              const errText = await res.text();
+              core.setFailed(
+                `Webhook POST failed: ${res.status} ${res.statusText} — ${errText.slice(0, 500)}`
+              );
+              return;
+            }
+
+            core.info('Report posted successfully.');

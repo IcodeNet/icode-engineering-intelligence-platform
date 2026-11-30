@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: checkout logic changes with no matching test file. TestExpectation raises a Minor finding, which does not fail a Major gate.",
+  "skills": [
+    "TestExpectation"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/checkout/basketTotals.ts",
+    "src/checkout/Basket.tsx"
+  ],
+  "unifiedDiff": "diff --git a/src/checkout/basketTotals.ts b/src/checkout/basketTotals.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/checkout/basketTotals.ts\n@@ -0,0 +1,3 @@\n+export function basketTotal(lines: { price: number; qty: number }[]) {\n+  return lines.reduce((sum, l) => sum + l.price * l.qty, 0);\n+}\ndiff --git a/src/checkout/Basket.tsx b/src/checkout/Basket.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/checkout/Basket.tsx\n@@ -0,0 +1,1 @@\n+export const Basket = () => null;\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ntestExpectation:\n  enabled: true\n  watchPathPrefixes: [src/checkout]\n  testPathPrefixes: [src/checkout]\n  testFileNameRegexes: [\"\\\\.test\\\\.tsx?$\"]\n",
+  "expectGatePass": true
+}

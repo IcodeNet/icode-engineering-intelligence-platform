@@ -1,0 +1,154 @@
+# EIP integrations
+
+Every EIP run writes structured artefacts (`findings.json`, `run-summary.json`, `results.sarif`, `report.md`). Integrations read those artefacts and turn findings into work a team already tracks. None of them sit in the critical merge path: if an integration fails, the review and the gate are unaffected.
+
+The main routes are:
+
+1. **GitHub CLI (`gh`)**: findings become GitHub issues, labels or comments.
+2. **Azure DevOps CLI (`az boards`, `az devops`)**: findings become Azure Boards work items linked to the PR.
+3. **GitHub Actions**: follow-on workflows hook into each run.
+4. **Dashboards**: the run summary (and optional Blob persistence) feeds reporting.
+
+**n8n is an optional extra** for teams that already run it (see the end of this page).
+
+---
+
+## Artefact contract
+
+| Artefact | Use it for |
+|----------|-----------|
+| `findings.json` | Run metadata plus a `findings` array. Each finding has `Id`, `severity`, `Rule`, `Message`, `File`, `Line`, `Category`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl` and `IsSuppressed`. |
+| `run-summary.json` | Small digest: repository, PR number, gate result, counts by severity and rule, duration, trend block (`RiskTier`, `RiskScore`, `TopRecurringRules`, `TopFilesByFindings`). |
+| `results.sarif` | Code Scanning and any SARIF consumer. |
+| `report.md` | Human-readable summary (the sticky comment body). |
+
+In the reusable workflow, artefacts are uploaded with the `artifact-prefix` input (for example `eip-findings`, `eip-run-summary`). Download them in a later job or workflow with `actions/download-artifact` or `gh run download`.
+
+Use the finding **fingerprint** as the de-duplication key so the same finding does not open a second issue or work item on the next push.
+
+---
+
+## 1. GitHub issues with the GitHub CLI
+
+Open one issue per new, active finding at or above a chosen severity. Run this in a job after the EIP review job, with `issues: write` permission and `GH_TOKEN: ${{ github.token }}`.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+REPO="${GITHUB_REPOSITORY}"          # e.g. acme-co/acme-orders-web
+PR="${PR_NUMBER}"
+MIN_SEVERITY="${MIN_SEVERITY:-Major}" # Info | Minor | Major | Blocker
+
+jq -c --arg min "$MIN_SEVERITY" '
+  def rank: {"Info":0,"Minor":1,"Major":2,"Blocker":3}[.];
+  .findings[]
+  | select((.IsSuppressed // false) | not)
+  | select((.severity | rank) >= ($min | rank))' findings.json |
+while read -r f; do
+  fp=$(jq -r '.Fingerprint' <<<"$f")
+  # Skip if an issue already carries this fingerprint.
+  if gh issue list -R "$REPO" --state all --search "eip-fp:$fp in:body" --json number -q '.[0].number' | grep -q .; then
+    continue
+  fi
+  title="EIP: $(jq -r '.Rule' <<<"$f") in $(jq -r '.File // "PR"' <<<"$f")"
+  body=$(jq -r --arg pr "$PR" '"\(.Message)\n\nSuggestion: \(.Suggestion // "n/a")\nFile: \(.File // "-") line \(.Line // "-")\nPR: #\($pr)\n\neip-fp:\(.Fingerprint)"' <<<"$f")
+  gh issue create -R "$REPO" --title "$title" --body "$body" --label eip
+done
+```
+
+Other useful `gh` calls:
+
+- `gh pr comment <PR> --body-file report.md` to post the report somewhere other than the sticky comment.
+- `gh pr edit <PR> --add-label eip-risk-high` to label by risk tier from `run-summary.json`.
+
+---
+
+## 2. Azure Boards work items with the Azure DevOps CLI
+
+Requires the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`) and a credential: `AZURE_DEVOPS_EXT_PAT` set from a secret, or `az login` with a federated identity.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+ORG_URL="https://dev.azure.com/<your-org>"
+PROJECT="<your-project>"
+az devops configure --defaults organization="$ORG_URL" project="$PROJECT"
+
+jq -c '.findings[] | select((.IsSuppressed // false) | not) | select(.severity == "Blocker" or .severity == "Major")' findings.json |
+while read -r f; do
+  fp=$(jq -r '.Fingerprint' <<<"$f")
+  existing=$(az boards query --wiql "SELECT [System.Id] FROM WorkItems WHERE [System.Tags] CONTAINS 'eip-fp-$fp'" --query '[0].id' -o tsv)
+  [ -n "$existing" ] && continue
+  az boards work-item create \
+    --type "Bug" \
+    --title "EIP: $(jq -r '.Rule' <<<"$f") in $(jq -r '.File // "PR"' <<<"$f")" \
+    --description "$(jq -r '.Message + "<br/>Suggestion: " + (.Suggestion // "n/a")' <<<"$f")" \
+    --fields "System.Tags=eip; eip-fp-$fp" \
+    --output none
+done
+```
+
+To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and enable `businessContext.fetchFullContext`.
+
+---
+
+## 3. Follow-on GitHub Actions workflows
+
+EIP ships reusable workflows that hook into each run:
+
+- **`eip-pr-review.yml`**: the review itself; uploads all artefacts.
+- **`eip-record-pr-outcome.yml`**: on PR close, combines the last run summary with the merge result into `eip-outcome.json` (see [tracking-dismiss-accept-rate.md](tracking-dismiss-accept-rate.md)).
+- **`eip-weekly-report.yml`**: scheduled trend report (below).
+
+A caller can add its own job after the EIP job:
+
+```yaml
+jobs:
+  eip:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<ref>
+    with:
+      eip-ref: <ref>
+      artifact-prefix: eip
+    secrets: inherit
+
+  findings-to-issues:
+    needs: eip
+    if: ${{ always() && vars.EIP_CREATE_ISSUES == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: eip-findings
+      - name: Create issues for new findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash ./scripts/findings-to-issues.sh   # the script from section 1
+```
+
+Keep integration jobs opt-in (a repository variable such as `EIP_CREATE_ISSUES`) and never make the review job depend on them.
+
+---
+
+## 4. Dashboards
+
+- **Per run:** `run-summary.json` is small and stable; load it into any dashboard or spreadsheet.
+- **Across runs:** set `AZURE_STORAGE_CONNECTION_STRING` and `persistence.enabled: true` to keep artefacts in Azure Blob Storage under `{repo}/{year-month}/{run-id}/`, then point Power BI, Grafana or a notebook at the container.
+
+### Weekly trend report
+
+`.github/scripts/build-trend-report.sh` turns a run summary into `trend-report.md` and `trend-report.json`. The scheduled `eip-weekly-report.yml` workflow runs it and uploads the report as an artefact; set `EIP_RUN_SUMMARY_PATH` to a downloaded or persisted summary to report on real data.
+
+---
+
+## Reporting module
+
+For scheduled reports that run in the target repository (a weekly repo health issue, and a daily delivery digest posted to Teams through Power Automate), see the [Reporting module](../reporting/README.md).
+
+---
+
+## Optional extra: n8n
+
+Teams that already run n8n can use it as a downstream consumer. A typical pattern: a small job after the EIP review posts `run-summary.json` to an n8n webhook, and the n8n workflow fans out to chat, ticketing or reporting tools. Keep it behind a flag (for example `vars.ENABLE_N8N == 'true'`), keep secrets in GitHub secrets, and treat the webhook as best-effort so it can never affect the review. Everything n8n does here can also be done with the `gh` and `az` routes above.

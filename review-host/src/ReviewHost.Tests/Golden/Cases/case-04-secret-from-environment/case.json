@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: the same config reads the key and webhook secret from environment variables. Nothing is flagged; the gate passes.",
+  "skills": [
+    "SecretScan"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/payments/config.ts",
+    "config/webhooks.yml"
+  ],
+  "unifiedDiff": "diff --git a/src/server/payments/config.ts b/src/server/payments/config.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/payments/config.ts\n@@ -0,0 +1,4 @@\n+export const paymentsConfig = {\n+  apiKey: process.env.ACME_PAYMENTS_API_KEY ?? '',\n+  timeoutMs: 5000,\n+};\ndiff --git a/config/webhooks.yml b/config/webhooks.yml\nnew file mode 100644\n--- /dev/null\n+++ b/config/webhooks.yml\n@@ -0,0 +1,2 @@\n+signingSecret: ${ACME_WEBHOOK_SECRET}\n+retries: 3\n",
+  "policyYaml": "gate:\n  failThreshold: Blocker\n  advisoryOnly: false\nsecretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: acme-live-key\n      regex: \"acme_live_[A-Za-z0-9]{24}\"\n    - id: acme-webhook-secret\n      regex: \"whsec_acme_[a-f0-9]{32}\"\n",
+  "expectGatePass": true
+}

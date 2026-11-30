@@ -1,0 +1,236 @@
+// Load policy, populate context, run plugins in parallel, write artefacts, apply gate.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+using ReviewHost.Plugins;
+
+var executionTimer = Stopwatch.StartNew();
+
+var repoRoot = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
+var policyPath = Environment.GetEnvironmentVariable("EIP_POLICY_PATH") ?? "policy/policy.yml";
+var outputDir = Environment.GetEnvironmentVariable("EIP_OUTPUT") ?? Path.Combine(repoRoot, ".eip", "out");
+var baseSha = Environment.GetEnvironmentVariable("EIP_BASE_SHA") ?? Environment.GetEnvironmentVariable("GITHUB_BASE_SHA");
+var headSha = Environment.GetEnvironmentVariable("EIP_HEAD_SHA") ?? Environment.GetEnvironmentVariable("GITHUB_HEAD_SHA");
+
+// Configuration warnings: missing optional settings; emit as Info findings + console; never cause step failure.
+var configWarnings = new List<string>();
+
+// Resolve repo policy path: repo root (Actions) or review-host root (local run from src/ReviewHost).
+var fullRepoPolicyPath = Path.IsPathRooted(policyPath)
+    ? policyPath
+    : Path.Combine(repoRoot, policyPath);
+
+if (!File.Exists(fullRepoPolicyPath) && policyPath.TrimStart('/').Replace('\\', '/').StartsWith("policy/", StringComparison.Ordinal))
+{
+    var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
+    fullRepoPolicyPath = Path.Combine(reviewHostRoot, "policy", Path.GetFileName(policyPath) ?? "policy.yml");
+}
+
+// Resolve base policy path (EIP default). Overlay = base + repo; repo sections override base.
+var basePolicyPath = Environment.GetEnvironmentVariable("EIP_BASE_POLICY_PATH");
+if (string.IsNullOrWhiteSpace(basePolicyPath))
+{
+    var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
+    basePolicyPath = Path.Combine(reviewHostRoot, "policy", "policy.yml");
+}
+var overlayEnabled = Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY")?.Trim().ToLowerInvariant() is not "false";
+var effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
+
+if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPath))
+    configWarnings.Add("Policy file missing or not found; using default gate and plugin config.");
+if (string.IsNullOrWhiteSpace(baseSha) || string.IsNullOrWhiteSpace(headSha))
+    configWarnings.Add("EIP_BASE_SHA or EIP_HEAD_SHA not set; diff and changed files unavailable.");
+
+var gate = PolicyLoader.LoadGate(effectivePolicyPath);
+
+// Populate context with changed files and unified diff when base/head refs available.
+IReadOnlyList<string> changedFiles = Array.Empty<string>();
+string? unifiedDiff = null;
+if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
+{
+    var raw = DiffService.GetChangedFiles(repoRoot, baseSha.Trim(), headSha.Trim());
+    changedFiles = DiffService.FilterForReview(repoRoot, raw);  // skip binaries and files over EIP_MAX_FILE_BYTES
+    unifiedDiff = DiffService.GetUnifiedDiff(repoRoot, baseSha.Trim(), headSha.Trim());
+}
+var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
+var prBody = Environment.GetEnvironmentVariable("EIP_PR_BODY");
+var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PrTitle = prTitle, PrBody = prBody };
+
+// Full work-item context (host + Azure DevOps API or MCP). When fetchFullContext and org/project/credential set, enrich context. Credentials from env (PAT) or az CLI only; never from policy.
+var businessContext = PolicyLoader.LoadBusinessContext(effectivePolicyPath);
+if (businessContext.Enabled && businessContext.FetchFullContext)
+{
+    var org = businessContext.AzureDevOpsOrg?.Trim() ?? Environment.GetEnvironmentVariable("EIP_AZURE_DEVOPS_ORG")?.Trim();
+    var project = businessContext.AzureDevOpsProject?.Trim() ?? Environment.GetEnvironmentVariable("EIP_AZURE_DEVOPS_PROJECT")?.Trim();
+    var credential = AzureDevOpsCredentialResolver.GetCredential(); // PAT from env or az account get-access-token; never log
+    var prText = string.Join("\n", new[] { prTitle, prBody }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    var workItemIds = WorkItemIdParser.ParseAzureDevOpsIds(prText);
+    if (workItemIds.Count > 0 && !string.IsNullOrWhiteSpace(org) && !string.IsNullOrWhiteSpace(project) && credential != null)
+    {
+        IWorkItemContextProvider provider = new AzureDevOpsApiWorkItemProvider();
+        var summary = provider.GetContextAsync(workItemIds, org, project, credential).GetAwaiter().GetResult();
+        if (summary != null)
+        {
+            context = context with { LinkedWorkItemSummary = summary };
+            Console.WriteLine($"Work item context loaded: {summary.Primary.Count} primary ({string.Join(", ", summary.Primary.Select(p => $"#{p.Id}"))}).");
+        }
+        else
+            Console.WriteLine("Work item context: fetch returned no data (check credential and org/project).");
+    }
+    else if (workItemIds.Count > 0)
+    {
+        Console.WriteLine("Work item context skipped: set EIP_AZURE_DEVOPS_ORG and EIP_AZURE_DEVOPS_PROJECT (or policy), and use EIP_AZURE_DEVOPS_PAT or az login.");
+        configWarnings.Add("Work item context skipped: set org/project (policy or env) and EIP_AZURE_DEVOPS_PAT or az login.");
+    }
+}
+
+// Optional config warnings (no step failure; report still generated).
+if (!string.IsNullOrEmpty(effectivePolicyPath) && File.Exists(effectivePolicyPath))
+{
+    var incidentFeedback = PolicyLoader.LoadIncidentFeedback(effectivePolicyPath);
+    if (incidentFeedback.Enabled && string.IsNullOrWhiteSpace(incidentFeedback.IncidentDataPath))
+        configWarnings.Add("incidentFeedback enabled but incidentDataPath is empty; incident correlation will produce no findings.");
+    var aiConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
+    if (aiConfig.Enabled && (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AZURE_AI_ENDPOINT")) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AZURE_AI_KEY"))))
+        configWarnings.Add("AI code review enabled in policy but AZURE_AI_ENDPOINT or AZURE_AI_KEY not set; plugin skipped.");
+}
+
+// V1 plugins. filter by policy plugins.enabled (missing = enabled). AICodeReviewPlugin replaces ReasoningStub.
+var prRiskPlugin = new ReviewHost.Plugins.PrRiskPlugin();
+var allPlugins = new IReviewPlugin[]
+{
+    new ReviewHost.Plugins.ArchitectureBoundaryPlugin(),
+    new ReviewHost.Plugins.SecretScanPlugin(),
+    new ReviewHost.Plugins.TestExpectationPlugin(),
+    prRiskPlugin,
+    new ReviewHost.Plugins.CrossRepoBoundaryPlugin(),
+    new ReviewHost.Plugins.WorkItemLinkagePlugin(),
+    new ReviewHost.Plugins.IncidentCorrelationPlugin(),
+    new ReviewHost.Plugins.AICodeReviewPlugin(),
+    new ReasoningStubPlugin()
+};
+var pluginConfig = PolicyLoader.LoadPluginConfig(effectivePolicyPath);
+var plugins = allPlugins.Where(p => !pluginConfig.TryGetValue(p.Name, out var enabled) || enabled).ToList();
+var pluginTimeout = gate.PluginTimeoutSeconds > 0
+    ? TimeSpan.FromSeconds(gate.PluginTimeoutSeconds)
+    : TimeSpan.FromSeconds(30);
+// Use RunWithOutcomes for per-plugin metadata
+var (rawFindings, pluginOutcomes) = PluginRunner.RunWithOutcomes(plugins, context, pluginTimeout);
+var findings = rawFindings.ToList() as IReadOnlyList<Finding>;
+
+// When work item context was truncated, add advisory findings so the user is warned.
+if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && warnings.Count > 0)
+{
+    var truncationFindings = warnings.Select(w => new Finding
+    {
+        Id = "WorkItemContext-Truncated",
+        Severity = Severity.Info,
+        Rule = "WorkItemContext",
+        Message = w,
+        File = "",
+        Category = "BusinessContext",
+        Confidence = 1.0
+    }).ToList();
+    findings = findings!.Concat(truncationFindings).ToList();
+}
+
+// Configuration warnings as Info findings (no step failure; appear in report).
+if (configWarnings.Count > 0)
+{
+    var configFindings = configWarnings.Select(w => new Finding
+    {
+        Id = "EIP-Config",
+        Severity = Severity.Info,
+        Rule = "EIP-Config",
+        Message = w,
+        File = "",
+        Category = "Configuration",
+        Confidence = 1.0
+    }).ToList();
+    findings = findings!.Concat(configFindings).ToList();
+}
+
+// Apply suppressions (inline eip-ignore + policy-level) before gate and artifact write
+var policySuppressions = PolicyLoader.LoadSuppressions(effectivePolicyPath);
+findings = SuppressionEngine.Apply(findings, repoRoot, changedFiles, policySuppressions).ToList();
+
+// Compute fingerprints for findings that don't already have one
+findings = FingerprintHelper.PopulateFingerprints(findings).ToList();
+
+executionTimer.Stop();
+
+// Enhanced metadata for analytics and dashboards
+var diffLineCount = unifiedDiff != null ? unifiedDiff.Split('\n').Length : 0;
+var metadata = new ArtifactMetadata
+{
+    RunId = Environment.GetEnvironmentVariable("GITHUB_RUN_ID"),
+    Repository = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"),
+    PullRequestNumber = int.TryParse(Environment.GetEnvironmentVariable("GITHUB_EVENT_PULL_REQUEST_NUMBER"), out var pr) ? pr : null,
+    Timestamp = DateTime.UtcNow,
+    ChangedFiles = changedFiles,
+    ChangedFileCount = changedFiles.Count,
+    DiffLineCount = diffLineCount,
+    BaseSha = baseSha?.Trim(),
+    HeadSha = headSha?.Trim(),
+    Branch = Environment.GetEnvironmentVariable("GITHUB_HEAD_REF"),
+    ExecutionDurationMs = executionTimer.ElapsedMilliseconds,
+    PluginOutcomes = pluginOutcomes
+};
+metadata = metadata with
+{
+    PrRiskMetrics = PrRiskMetricsBuilder.Build(
+        findings,
+        metadata.ChangedFileCount ?? 0,
+        metadata.DiffLineCount ?? 0,
+        prRiskPlugin.LastAggregatedResult)
+};
+
+// optional routing.json from CODEOWNERS + changed files
+var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.ChangedFiles);
+ArtifactWriter.Write(outputDir, findings, metadata, routing);
+
+var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
+var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins);
+
+// Write run summary
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed);
+RunSummaryWriter.Write(outputDir, runSummary);
+
+// Persist to Azure Blob Storage (optional, no-op when creds absent)
+var persistenceConfig = PolicyLoader.LoadPersistenceConfig(effectivePolicyPath);
+var storageConnectionString = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONNECTION_STRING");
+if (persistenceConfig.Enabled && string.IsNullOrWhiteSpace(storageConnectionString))
+    configWarnings.Add("Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set; upload skipped.");
+if (persistenceConfig.Enabled || !string.IsNullOrWhiteSpace(storageConnectionString))
+{
+    BlobPersistenceService.UploadAsync(
+        storageConnectionString ?? "",
+        persistenceConfig.ContainerName,
+        outputDir,
+        metadata?.Repository,
+        metadata?.RunId).GetAwaiter().GetResult();
+}
+
+if (!passed)
+{
+    Console.Error.WriteLine($"EIP gate failed: worst severity >= {gate.FailThreshold}");
+    return 1;
+}
+
+if (configWarnings.Count > 0)
+{
+    Console.WriteLine("EIP configuration warnings (optional settings missing; report still generated):");
+    foreach (var w in configWarnings)
+        Console.WriteLine($"  - {w}");
+}
+
+var suppressedCount = findings.Count(f => f.IsSuppressed);
+var suppressedNote = suppressedCount > 0 ? $"; {suppressedCount} suppressed" : "";
+var routingNote = routing.SuggestedReviewers.Count > 0 ? $"; routing.json ({routing.SuggestedReviewers.Count} suggested reviewer(s))" : "";
+Console.WriteLine($"EIP Review Host ({EipVersion.Current}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {context.ChangedFiles.Count} changed file(s); {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
+return 0;

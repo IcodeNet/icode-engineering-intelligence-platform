@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "SecretScan-acme-live-key",
+    "File": "src/server/payments/config.ts",
+    "Line": 2
+  },
+  {
+    "Id": "SecretScan-acme-webhook-secret",
+    "File": "config/webhooks.yml",
+    "Line": 1
+  }
+]

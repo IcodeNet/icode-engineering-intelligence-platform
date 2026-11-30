@@ -1,0 +1,173 @@
+using System.Text.Json;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>
+/// Writes SARIF 2.1.0 output for GitHub Code Scanning integration.
+/// Maps EIP Finding fields to SARIF ruleId, level, physicalLocation, partialFingerprints.
+/// </summary>
+public static class SarifWriter
+{
+    /// <summary>SARIF schema URI (2.1.0).</summary>
+    private const string SchemaUri = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json";
+
+    /// <summary>
+    /// Write a SARIF 2.1.0 JSON file from EIP findings.
+    /// </summary>
+    public static void Write(string outputPath, IReadOnlyList<Finding> findings, string toolVersion)
+    {
+        var rules = BuildRuleDescriptors(findings);
+        var results = findings.Select(f => BuildResult(f, rules)).ToList();
+
+        var sarif = new
+        {
+            @__dollar__schema = SchemaUri,
+            version = "2.1.0",
+            runs = new object[]
+            {
+                new
+                {
+                    tool = new
+                    {
+                        driver = new
+                        {
+                            name = "EIP",
+                            version = toolVersion,
+                            informationUri = "https://github.com/IcodeNet/icode-engineering-intelligence-platform",
+                            rules = rules.Values.OrderBy(r => r.Index).Select(r => new
+                            {
+                                id = r.RuleId,
+                                shortDescription = new { text = r.ShortDescription },
+                                defaultConfiguration = new { level = r.DefaultLevel },
+                                // GitHub Code Scanning requires helpUri to be a string (URI); omit null.
+                                helpUri = string.IsNullOrEmpty(r.HelpUri)
+                                    ? "https://github.com/IcodeNet/icode-engineering-intelligence-platform"
+                                    : r.HelpUri
+                            }).ToList()
+                        }
+                    },
+                    results
+                }
+            }
+        };
+
+        var json = JsonSerializer.Serialize(sarif, new JsonSerializerOptions { WriteIndented = true });
+
+        // Fix the __dollar__schema key to $schema (JsonSerializer doesn't allow $ prefix directly)
+        json = json.Replace("\"__dollar__schema\"", "\"$schema\"");
+
+        File.WriteAllText(outputPath, json);
+    }
+
+    private static Dictionary<string, RuleDescriptor> BuildRuleDescriptors(IReadOnlyList<Finding> findings)
+    {
+        var rules = new Dictionary<string, RuleDescriptor>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var f in findings)
+        {
+            var ruleId = f.Rule;
+            if (!rules.ContainsKey(ruleId))
+            {
+                rules[ruleId] = new RuleDescriptor
+                {
+                    Index = index++,
+                    RuleId = ruleId,
+                    ShortDescription = GetRuleDescription(ruleId),
+                    DefaultLevel = SeverityToLevel(f.Severity),
+                    HelpUri = f.RuleDocUrl
+                };
+            }
+            else if (!string.IsNullOrEmpty(f.RuleDocUrl) && string.IsNullOrEmpty(rules[ruleId].HelpUri))
+                rules[ruleId] = rules[ruleId] with { HelpUri = f.RuleDocUrl };
+        }
+        return rules;
+    }
+
+    private static object BuildResult(Finding f, Dictionary<string, RuleDescriptor> rules)
+    {
+        var ruleIndex = rules.TryGetValue(f.Rule, out var rd) ? rd.Index : 0;
+        var level = SeverityToLevel(f.Severity);
+
+        var result = new Dictionary<string, object>
+        {
+            ["ruleId"] = f.Rule,
+            ["ruleIndex"] = ruleIndex,
+            ["level"] = level,
+            ["message"] = new { text = f.Message }
+        };
+
+        if (!string.IsNullOrEmpty(f.File))
+        {
+            var location = new Dictionary<string, object>
+            {
+                ["physicalLocation"] = BuildPhysicalLocation(f)
+            };
+            result["locations"] = new[] { location };
+        }
+
+        if (!string.IsNullOrEmpty(f.Fingerprint))
+        {
+            result["partialFingerprints"] = new Dictionary<string, string>
+            {
+                ["eip/v1"] = f.Fingerprint
+            };
+        }
+
+        if (!string.IsNullOrEmpty(f.Suggestion))
+        {
+            // Append suggestion to message text (SARIF "fixes" requires "artifactChanges"
+            // with machine-applicable replacements; our suggestions are human-readable advice).
+            result["message"] = new { text = $"{f.Message}\n\nSuggestion: {f.Suggestion}" };
+            result["properties"] = new Dictionary<string, string>
+            {
+                ["eip/suggestion"] = f.Suggestion
+            };
+        }
+
+        return result;
+    }
+
+    private static object BuildPhysicalLocation(Finding f)
+    {
+        var loc = new Dictionary<string, object>
+        {
+            ["artifactLocation"] = new { uri = f.File.Replace('\\', '/') }
+        };
+
+        if (f.Line.HasValue && f.Line.Value > 0)
+        {
+            loc["region"] = new { startLine = f.Line.Value };
+        }
+
+        return loc;
+    }
+
+    private static string SeverityToLevel(Severity severity) => severity switch
+    {
+        Severity.Blocker => "error",
+        Severity.Major => "error",
+        Severity.Minor => "warning",
+        Severity.Info => "note",
+        _ => "note"
+    };
+
+    private static string GetRuleDescription(string ruleId) => ruleId switch
+    {
+        "ArchitectureBoundary" => "Forbidden architectural dependency detected.",
+        "SecretScan" => "Potential secret or credential detected.",
+        "TestExpectation" => "Source changes without corresponding test changes.",
+        "PrRisk" => "Pull request risk heuristic triggered.",
+        "PluginFailure" => "A plugin failed during execution.",
+        _ => $"EIP rule: {ruleId}"
+    };
+
+    private sealed record RuleDescriptor
+    {
+        public int Index { get; init; }
+        public required string RuleId { get; init; }
+        public required string ShortDescription { get; init; }
+        public required string DefaultLevel { get; init; }
+        public string? HelpUri { get; init; }
+    }
+}

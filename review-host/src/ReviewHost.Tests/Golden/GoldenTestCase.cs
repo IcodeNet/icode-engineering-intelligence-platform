@@ -1,0 +1,95 @@
+namespace ReviewHost.Tests.Golden;
+
+/// <summary>
+/// Input for one golden case: simulates a PR (diff + changed files + policy).
+/// Optional fields let a case exercise any built-in skill, not only PrRisk.
+/// </summary>
+public sealed class GoldenCaseInput
+{
+    public string RepoRoot { get; set; } = ".";
+    public string[] ChangedFiles { get; set; } = [];
+
+    /// <summary>Skills/plugins to run, by name (e.g. "ArchitectureBoundary", "SecretScan"). Empty = PrRisk only.</summary>
+    public string[] Skills { get; set; } = [];
+
+    /// <summary>Optional file contents (repo-relative path to content). When set, files are written to a temp repo root.</summary>
+    public Dictionary<string, string> Files { get; set; } = new();
+
+    /// <summary>Optional PR title and body (used by work-item linkage and AI context).</summary>
+    public string? PrTitle { get; set; }
+    public string? PrBody { get; set; }
+
+    /// <summary>Optional expected gate result (evaluated with the case policy's gate and advisory-only plugins).</summary>
+    public bool? ExpectGatePass { get; set; }
+    [System.Text.Json.Serialization.JsonConverter(typeof(UnifiedDiffConverter))]
+    public string? UnifiedDiff { get; set; }
+    public string PolicyYaml { get; set; } = """
+        prRisk:
+          enabled: true
+          warnIfChangedFilesOver: 100
+          warnIfDiffLinesOver: 5000
+          warnIfDeletesUnderPaths: []
+        """;
+}
+
+/// <summary>
+/// Deserializes unifiedDiff as either a string or an array of lines (e.g. from PowerShell export).
+/// </summary>
+internal sealed class UnifiedDiffConverter : System.Text.Json.Serialization.JsonConverter<string?>
+{
+    public override string? Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        if (reader.TokenType == System.Text.Json.JsonTokenType.String)
+            return reader.GetString();
+        if (reader.TokenType == System.Text.Json.JsonTokenType.StartArray)
+        {
+            var lines = new List<string>();
+            while (reader.Read())
+            {
+                if (reader.TokenType == System.Text.Json.JsonTokenType.EndArray)
+                    break;
+                lines.Add(reader.GetString() ?? "");
+            }
+            return string.Join("\n", lines);
+        }
+        return null;
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, string? value, System.Text.Json.JsonSerializerOptions options)
+    {
+        if (value == null)
+            writer.WriteNullValue();
+        else
+            writer.WriteStringValue(value);
+    }
+}
+
+/// <summary>
+/// One expected finding (manually verified as a true positive).
+/// Matching is by Id; optional File/Line for stricter checks.
+/// </summary>
+public sealed class ExpectedFinding
+{
+    public string Id { get; set; } = "";
+    public string? File { get; set; }
+    public int? Line { get; set; }
+}
+
+/// <summary>
+/// Result of running EIP on a golden case and comparing to expected.
+/// </summary>
+public sealed class GoldenCaseResult
+{
+    public string CaseName { get; init; } = "";
+    public int ExpectedCount { get; init; }
+    public int ActualCount { get; init; }
+    public int TruePositives { get; init; }
+    public int FalsePositives { get; init; }
+    public int FalseNegatives { get; init; }
+    public bool? ExpectedGatePass { get; init; }
+    public bool GatePassed { get; init; }
+    public string[] ActualIds { get; init; } = [];
+    public bool GateMatches => ExpectedGatePass == null || ExpectedGatePass == GatePassed;
+    public double Precision => ActualCount == 0 ? 1.0 : (double)TruePositives / ActualCount;
+    public double Recall => ExpectedCount == 0 ? 1.0 : (double)TruePositives / ExpectedCount;
+}

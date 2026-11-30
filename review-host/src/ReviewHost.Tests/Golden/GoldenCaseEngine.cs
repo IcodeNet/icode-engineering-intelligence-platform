@@ -1,0 +1,106 @@
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+using ReviewHost.Plugins;
+using ReviewHost.Skills;
+
+namespace ReviewHost.Tests.Golden;
+
+/// <summary>
+/// Runs the skills named by a golden case against its synthetic PR and evaluates the gate.
+/// Shared by the golden tests and the BootstrapGolden tool (linked source; no test-framework dependency).
+/// </summary>
+public static class GoldenCaseEngine
+{
+    /// <summary>Skills run when a case does not name any (keeps older PrRisk-only cases working).</summary>
+    public static readonly string[] DefaultSkills = ["PrRisk"];
+
+    /// <summary>Known skill/plugin names a case may request.</summary>
+    public static readonly string[] KnownSkills =
+    [
+        "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
+        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub",
+    ];
+
+    /// <summary>
+    /// Runs the case. Temp files and directories created are added to <paramref name="tempPaths"/> for clean-up.
+    /// </summary>
+    public static GoldenRunOutput Run(GoldenCaseInput input, List<string> tempPaths)
+    {
+        var policyPath = Path.Combine(Path.GetTempPath(), $"eip-golden-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(policyPath, input.PolicyYaml);
+        tempPaths.Add(policyPath);
+
+        var repoRoot = input.RepoRoot;
+        if (input.Files.Count > 0)
+        {
+            repoRoot = Path.Combine(Path.GetTempPath(), $"eip-golden-repo-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(repoRoot);
+            tempPaths.Add(repoRoot);
+            foreach (var (relativePath, content) in input.Files)
+            {
+                var fullPath = Path.Combine(repoRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                File.WriteAllText(fullPath, content);
+            }
+        }
+
+        var ctx = new ReviewContext
+        {
+            RepoRoot = repoRoot,
+            ChangedFiles = input.ChangedFiles,
+            UnifiedDiff = input.UnifiedDiff,
+            PolicyPath = policyPath,
+            PrTitle = input.PrTitle,
+            PrBody = input.PrBody,
+        };
+
+        var skills = input.Skills.Length > 0 ? input.Skills : DefaultSkills;
+        var findings = new List<Finding>();
+        foreach (var name in skills)
+        {
+            foreach (var f in Evaluate(name, ctx))
+                findings.Add(f.SourcePlugin == null ? f with { SourcePlugin = name } : f);
+        }
+
+        var gate = PolicyLoader.LoadGate(policyPath);
+        var advisoryOnly = PolicyLoader.LoadAdvisoryOnlyPluginNames(policyPath);
+        var gatePassed = GateLogic.Passes(findings, gate, advisoryOnly);
+
+        return new GoldenRunOutput(findings, gatePassed);
+    }
+
+    /// <summary>Deletes temp files and directories created by <see cref="Run"/>.</summary>
+    public static void Cleanup(List<string> tempPaths)
+    {
+        foreach (var path in tempPaths)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                    Directory.Delete(path, recursive: true);
+                else if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch
+            {
+                // best effort
+            }
+        }
+        tempPaths.Clear();
+    }
+
+    private static IReadOnlyList<Finding> Evaluate(string name, ReviewContext ctx) => name switch
+    {
+        "PrRisk" => new PrRiskSkill().Evaluate(ctx),
+        "ArchitectureBoundary" => new ArchitectureBoundarySkill().Evaluate(ctx),
+        "SecretScan" => new SecretScanSkill().Evaluate(ctx),
+        "TestExpectation" => new TestExpectationSkill().Evaluate(ctx),
+        "CrossRepoBoundary" => new CrossRepoBoundarySkill().Evaluate(ctx),
+        "WorkItemLinkage" => new WorkItemLinkageSkill().Evaluate(ctx),
+        "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
+        _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
+    };
+}
+
+/// <summary>Findings and gate result from one golden case run.</summary>
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed);

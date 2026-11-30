@@ -1,0 +1,310 @@
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+public class SuppressionEngineTests : IDisposable
+{
+    private readonly string _repoRoot;
+
+    public SuppressionEngineTests()
+    {
+        _repoRoot = Path.Combine(Path.GetTempPath(), $"eip-supp-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_repoRoot);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_repoRoot, true); } catch { }
+    }
+
+    private void WriteFile(string relPath, string content)
+    {
+        var full = Path.Combine(_repoRoot, relPath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, content);
+    }
+
+    private static Finding MakeFinding(string rule, string file, int? line = null) => new()
+    {
+        Id = $"{rule}-1", Severity = Severity.Major, Rule = rule,
+        Message = $"Finding from {rule}", File = file, Category = "Test",
+        Line = line
+    };
+
+    // --- Inline suppression tests ---
+
+    [Fact]
+    public void InlineSuppression_SameLine_SuppressesFinding()
+    {
+        WriteFile("src/app.ts", "const secret = 'key'; // eip-ignore:SecretScan\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>());
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+        Assert.Equal("inline", result[0].SuppressionSource);
+        Assert.Contains("eip-ignore:SecretScan", result[0].SuppressionReason);
+    }
+
+    [Fact]
+    public void InlineSuppression_LineAbove_SuppressesFinding()
+    {
+        WriteFile("src/app.ts", "// eip-ignore:SecretScan\nconst secret = 'key';\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 2) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>());
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+    }
+
+    [Fact]
+    public void InlineSuppression_HashComment_SuppressesFinding()
+    {
+        WriteFile("config.yml", "password: hunter2 # eip-ignore:SecretScan\n");
+        var findings = new[] { MakeFinding("SecretScan", "config.yml", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "config.yml" },
+            Array.Empty<PolicySuppression>());
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+    }
+
+    [Fact]
+    public void InlineSuppression_Wildcard_SuppressesAllRules()
+    {
+        WriteFile("src/app.ts", "const x = 1; // eip-ignore:*\n");
+        var findings = new[]
+        {
+            MakeFinding("SecretScan", "src/app.ts", 1),
+            MakeFinding("PrRisk", "src/app.ts", 1)
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>());
+
+        Assert.Equal(2, result.Count);
+        Assert.All(result, f => Assert.True(f.IsSuppressed));
+    }
+
+    [Fact]
+    public void InlineSuppression_WrongRule_DoesNotSuppress()
+    {
+        WriteFile("src/app.ts", "const x = 1; // eip-ignore:PrRisk\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>());
+
+        Assert.Single(result);
+        Assert.False(result[0].IsSuppressed);
+    }
+
+    [Fact]
+    public void InlineSuppression_NoLine_NotSuppressed()
+    {
+        WriteFile("src/app.ts", "// eip-ignore:SecretScan\nconst secret = 'key';\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", line: null) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>());
+
+        Assert.Single(result);
+        Assert.False(result[0].IsSuppressed);
+    }
+
+    // --- Policy-level suppression tests ---
+
+    [Fact]
+    public void PolicySuppression_ExactRule_SuppressesFinding()
+    {
+        var findings = new[] { MakeFinding("SecretScan", "src/config.ts", 5) };
+        var policy = new[]
+        {
+            new PolicySuppression { Rule = "SecretScan", Reason = "Known false positive" }
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, Array.Empty<string>(), policy);
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+        Assert.Equal("policy", result[0].SuppressionSource);
+        Assert.Equal("Known false positive", result[0].SuppressionReason);
+    }
+
+    [Fact]
+    public void PolicySuppression_WithFileGlob_MatchesCorrectFiles()
+    {
+        var findings = new[]
+        {
+            MakeFinding("SecretScan", "docs/examples/config.yml", 1),
+            MakeFinding("SecretScan", "src/real-config.yml", 1)
+        };
+        var policy = new[]
+        {
+            new PolicySuppression { Rule = "SecretScan", FileGlob = "docs/examples/**", Reason = "Example creds" }
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, Array.Empty<string>(), policy);
+
+        Assert.Equal(2, result.Count);
+        Assert.True(result[0].IsSuppressed);   // docs/examples matches
+        Assert.False(result[1].IsSuppressed);   // src/real-config does not
+    }
+
+    [Fact]
+    public void PolicySuppression_Expired_DoesNotSuppress()
+    {
+        var findings = new[] { MakeFinding("SecretScan", "config.yml", 1) };
+        var policy = new[]
+        {
+            new PolicySuppression
+            {
+                Rule = "SecretScan",
+                Reason = "Temporary",
+                Expires = new DateTime(2029, 1, 1)
+            }
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, Array.Empty<string>(), policy,
+            referenceDate: new DateTime(2030, 1, 1));
+
+        Assert.Single(result);
+        Assert.False(result[0].IsSuppressed);
+    }
+
+    [Fact]
+    public void PolicySuppression_NotExpired_SuppressesFinding()
+    {
+        var findings = new[] { MakeFinding("SecretScan", "config.yml", 1) };
+        var policy = new[]
+        {
+            new PolicySuppression
+            {
+                Rule = "SecretScan",
+                Reason = "Temporary",
+                Expires = new DateTime(2031, 6, 1)
+            }
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, Array.Empty<string>(), policy,
+            referenceDate: new DateTime(2030, 1, 1));
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+    }
+
+    [Fact]
+    public void PolicySuppression_WildcardRule_SuppressesAllRules()
+    {
+        var findings = new[]
+        {
+            MakeFinding("SecretScan", "test.ts", 1),
+            MakeFinding("PrRisk", "test.ts", 1)
+        };
+        var policy = new[]
+        {
+            new PolicySuppression { Rule = "*", FileGlob = "test.ts", Reason = "Test file" }
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, Array.Empty<string>(), policy);
+
+        Assert.All(result, f => Assert.True(f.IsSuppressed));
+    }
+
+    // --- Priority: inline over policy ---
+
+    [Fact]
+    public void InlineSuppression_TakesPriorityOverPolicy()
+    {
+        WriteFile("src/app.ts", "const x = 1; // eip-ignore:SecretScan\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 1) };
+        var policy = new[]
+        {
+            new PolicySuppression { Rule = "SecretScan", Reason = "Policy reason" }
+        };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" }, policy);
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+        Assert.Equal("inline", result[0].SuppressionSource); // inline wins
+    }
+
+    // --- Gate logic integration ---
+
+    [Fact]
+    public void GateLogic_IgnoresSuppressedFindings()
+    {
+        var findings = new[]
+        {
+            new Finding
+            {
+                Id = "S1", Severity = Severity.Blocker, Rule = "SecretScan",
+                Message = "Token", File = "a.ts", Category = "Sec",
+                IsSuppressed = true, SuppressionReason = "test", SuppressionSource = "policy"
+            }
+        };
+        var gate = new GateConfig { FailThreshold = Severity.Blocker, AdvisoryOnly = false };
+
+        Assert.True(GateLogic.Passes(findings, gate));
+    }
+
+    [Fact]
+    public void GateLogic_ActiveFindingsStillFail()
+    {
+        var findings = new[]
+        {
+            new Finding
+            {
+                Id = "S1", Severity = Severity.Blocker, Rule = "SecretScan",
+                Message = "Token", File = "a.ts", Category = "Sec"
+            }
+        };
+        var gate = new GateConfig { FailThreshold = Severity.Blocker, AdvisoryOnly = false };
+
+        Assert.False(GateLogic.Passes(findings, gate));
+    }
+
+    // --- Empty cases ---
+
+    [Fact]
+    public void EmptyFindings_ReturnsEmpty()
+    {
+        var result = SuppressionEngine.Apply(Array.Empty<Finding>(), _repoRoot,
+            Array.Empty<string>(), Array.Empty<PolicySuppression>());
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void NoSuppressions_FindingsUnchanged()
+    {
+        var findings = new[] { MakeFinding("SecretScan", "a.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot,
+            Array.Empty<string>(), Array.Empty<PolicySuppression>());
+
+        Assert.Single(result);
+        Assert.False(result[0].IsSuppressed);
+    }
+
+    // --- Glob matching ---
+
+    [Theory]
+    [InlineData("docs/**", "docs/examples/config.yml", true)]
+    [InlineData("docs/**", "src/config.yml", false)]
+    [InlineData("*.yml", "config.yml", true)]
+    [InlineData("*.yml", "src/config.yml", false)]
+    [InlineData("src/**/*.ts", "src/deep/app.ts", true)]
+    [InlineData("src/**/*.ts", "lib/app.ts", false)]
+    public void GlobMatches_CorrectBehavior(string pattern, string path, bool expected)
+    {
+        Assert.Equal(expected, SuppressionEngine.GlobMatches(pattern, path));
+    }
+}

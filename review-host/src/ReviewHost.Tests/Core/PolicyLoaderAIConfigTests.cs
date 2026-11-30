@@ -1,0 +1,168 @@
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+public class PolicyLoaderAIConfigTests
+{
+    [Fact]
+    public void LoadAIConfig_NoFile_ReturnsDefaults()
+    {
+        var config = PolicyLoader.LoadAIConfig("/nonexistent/policy.yml");
+
+        Assert.False(config.Enabled);
+        Assert.Equal("gpt-4o", config.Deployment);
+        Assert.Equal(4096, config.MaxTokens);
+        Assert.Equal(0.10m, config.CostBudgetPerRun);
+        Assert.Equal("v1", config.PromptVersion);
+    }
+
+    [Fact]
+    public void LoadAIConfig_Enabled_ParsesAllFields()
+    {
+        var yaml = """
+            schemaVersion: "1.0"
+            gate:
+              advisoryOnly: true
+            ai:
+              enabled: true
+              deployment: gpt-4.1
+              maxTokens: 8192
+              costBudgetPerRun: 0.25
+              promptVersion: v2
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+
+            Assert.True(config.Enabled);
+            Assert.Equal("gpt-4.1", config.Deployment);
+            Assert.Equal(8192, config.MaxTokens);
+            Assert.Equal(0.25m, config.CostBudgetPerRun);
+            Assert.Equal("v2", config.PromptVersion);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAIConfig_NoSection_ReturnsDefaults()
+    {
+        var yaml = """
+            schemaVersion: "1.0"
+            gate:
+              advisoryOnly: true
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+            Assert.False(config.Enabled);
+            Assert.Equal("gpt-4o", config.Deployment);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAIConfig_SystemPrompt_ParsesOverride()
+    {
+        var yaml = """
+            schemaVersion: "1.0"
+            gate:
+              advisoryOnly: true
+            ai:
+              enabled: true
+              systemPrompt: |
+                You are a React/TypeScript specialist. Focus on hooks and component patterns.
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+            Assert.NotNull(config.SystemPrompt);
+            Assert.Contains("React/TypeScript", config.SystemPrompt);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAIConfig_SystemPromptOverrides_ParsesMap()
+    {
+        var yaml = """
+            schemaVersion: "1.0"
+            gate:
+              advisoryOnly: true
+            ai:
+              enabled: true
+              systemPromptOverrides:
+                "apps/web": "Review as React/TS frontend."
+                "orders-api/": "Review as .NET C# backend."
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+            Assert.Equal(2, config.SystemPromptOverrides.Count);
+            Assert.True(config.SystemPromptOverrides.ContainsKey("apps/web"));
+            Assert.Equal("Review as React/TS frontend.", config.SystemPromptOverrides["apps/web"]);
+            Assert.True(config.SystemPromptOverrides.ContainsKey("orders-api/"));
+            Assert.Equal("Review as .NET C# backend.", config.SystemPromptOverrides["orders-api/"]);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadPersistenceConfig_NoFile_ReturnsDefaults()
+    {
+        var config = PolicyLoader.LoadPersistenceConfig("/nonexistent/policy.yml");
+        Assert.False(config.Enabled);
+        Assert.Equal("eip-findings", config.ContainerName);
+    }
+
+    [Fact]
+    public void LoadPersistenceConfig_Enabled_ParsesFields()
+    {
+        var yaml = """
+            schemaVersion: "1.0"
+            gate:
+              advisoryOnly: true
+            persistence:
+              enabled: true
+              containerName: my-custom-container
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var config = PolicyLoader.LoadPersistenceConfig(path);
+            Assert.True(config.Enabled);
+            Assert.Equal("my-custom-container", config.ContainerName);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAdvisoryOnlyPluginNames_AICodeReview_DefaultsToAdvisoryOnly()
+    {
+        var yaml = """
+            schemaVersion: "1.0"
+            gate:
+              advisoryOnly: true
+            plugins:
+              AICodeReview:
+                enabled: true
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var names = PolicyLoader.LoadAdvisoryOnlyPluginNames(path);
+            Assert.Contains("AICodeReview", names);
+        }
+        finally { File.Delete(path); }
+    }
+
+    private static string WriteTempPolicy(string yaml)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eip-test-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(path, yaml);
+        return path;
+    }
+}

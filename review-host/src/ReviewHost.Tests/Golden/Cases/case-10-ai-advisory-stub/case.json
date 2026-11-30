@@ -1,0 +1,16 @@
+{
+  "description": "acme-orders-web: the AI reasoning stub runs beside the advisory work-item check. The stub adds no findings, the missing work-item reference is reported as Info, and advisory plugins never fail the gate.",
+  "skills": [
+    "ReasoningStub",
+    "WorkItemLinkage"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/basket/BasketPage.module.css"
+  ],
+  "prTitle": "Tidy basket page spacing",
+  "prBody": "Small styling clean-up on the basket page.",
+  "unifiedDiff": "diff --git a/src/ui/basket/BasketPage.module.css b/src/ui/basket/BasketPage.module.css\n--- a/src/ui/basket/BasketPage.module.css\n+++ b/src/ui/basket/BasketPage.module.css\n@@ -0,0 +1,1 @@\n+.basket { gap: 1rem; }\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\nbusinessContext:\n  enabled: true\n  workItemLinkCheckEnabled: true\n  workItemRequireRef: true\nplugins:\n  ReasoningStub:\n    enabled: true\n  WorkItemLinkage:\n    enabled: true\n    advisoryOnly: true\n",
+  "expectGatePass": true
+}

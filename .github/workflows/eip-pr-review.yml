@@ -1,0 +1,438 @@
+name: EIP PR Review (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      policy-path:
+        description: Path to repo-specific EIP policy
+        required: false
+        default: .github/eip/policy.yml
+        type: string
+      test-watch-paths:
+        description: Comma-separated source path prefixes that should trigger a test expectation check
+        required: false
+        default: ""
+        type: string
+      test-file-regex:
+        description: Regex to identify test file paths when watched source paths change
+        required: false
+        default: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
+        type: string
+      architecture-scan-prefixes:
+        description: Comma-separated code path prefixes to scan for forbidden architecture text patterns
+        required: false
+        default: ""
+        type: string
+      architecture-forbidden-text:
+        description: Regex text pattern to flag inside files under architecture-scan-prefixes
+        required: false
+        default: ""
+        type: string
+      secret-regex-overrides:
+        description: Optional JSON array of objects [{\"pattern\":\"...\",\"label\":\"...\"}] to replace built-in secret patterns
+        required: false
+        default: ""
+        type: string
+      advisory-only:
+        description: If true, findings do not fail the job
+        required: false
+        default: true
+        type: boolean
+      artifact-prefix:
+        description: Prefix for uploaded artifacts
+        required: false
+        default: eip
+        type: string
+      eip-ref:
+        description: EIP repo ref to run .NET Review Host (branch, tag or commit SHA, e.g. v1.0.0). If set, run Review Host; else run bootstrap Python.
+        required: false
+        default: ""
+        type: string
+      request-reviewers:
+        description: If true, set PR reviewers from routing.json (CODEOWNERS-based). Off by default; only when not a fork.
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo (required when calling from another org — needed for Review Host checkout when eip-ref is set, or scripts checkout when eip-ref is empty). Pass from caller as secrets.eip-repo-token (e.g. secrets.EIP_REPO_READ_TOKEN).
+        required: false
+      azure-ai-endpoint:
+        description: Azure AI Foundry / OpenAI endpoint URL for the AI code review plugin. When absent, AI plugin returns empty findings.
+        required: false
+      azure-ai-key:
+        description: Azure AI Foundry / OpenAI API key. When absent, AI plugin returns empty findings.
+        required: false
+      azure-ai-deployment:
+        description: Deployment name (e.g. gpt-4o). When absent, plugin uses policy ai.deployment default. Set this if you get HTTP 404 DeploymentNotFound.
+        required: false
+      azure-storage-connection-string:
+        description: Azure Blob Storage connection string for finding persistence. When absent, persistence is skipped.
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write          # Required for PR labels (issues API: get/update labels on PR)
+  security-events: write   # upload-sarif for Code Scanning
+  # actions:read is not requested; GITHUB_TOKEN scopes are kept to the minimum.
+  # CodeQL upload-sarif emits telemetry warnings about this; they are harmless.
+  # The SARIF upload itself only needs security-events:write.
+
+jobs:
+  review:
+    name: EIP deterministic review
+    if: ${{ github.event.pull_request.number != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15  # cap job duration
+
+    steps:
+      # --- Checkout & diff ---
+      - name: Checkout PR merge ref
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          fetch-depth: 0
+
+      - name: Collect changed files
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${BASE_SHA}" && -n "${HEAD_SHA}" ]]; then
+            # Ensure both PR endpoints are available before diffing.
+            git fetch --no-tags origin "${BASE_SHA}" "${HEAD_SHA}" || true
+            # Use two-ref diff (no merge base required); same as "changed in PR".
+            git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" > .eip_changed_files.txt
+          else
+            # Fallback for non-standard payloads.
+            git diff --name-only HEAD^1 HEAD > .eip_changed_files.txt
+          fi
+          echo "Changed files:"
+          cat .eip_changed_files.txt
+
+      # --- Review Host path (when eip-ref set) ---
+      - name: Checkout EIP (Review Host)
+        if: ${{ inputs.eip-ref != '' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          token: ${{ secrets.eip-repo-token }}
+
+      - name: Log EIP ref and commit (verify which EIP version runs)
+        if: ${{ inputs.eip-ref != '' }}
+        run: |
+          echo "EIP ref (input): ${{ inputs.eip-ref }}"
+          cd .eip-repo && echo "EIP commit SHA: $(git rev-parse HEAD)" && git log -1 --oneline && cd ..
+
+      # --- Bootstrap path: get EIP scripts when not using Review Host ---
+      - name: Checkout EIP (scripts for bootstrap path)
+        if: ${{ inputs.eip-ref == '' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: master  # EIP default branch; pin a tag or SHA for production
+          path: .eip-repo
+          token: ${{ secrets.eip-repo-token }}
+
+      - name: Setup .NET
+        if: ${{ inputs.eip-ref != '' }}
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Review Host
+        if: ${{ inputs.eip-ref != '' }}
+        run: |
+          dotnet build .eip-repo/review-host/ReviewHost.slnx -c Release
+          dotnet publish .eip-repo/review-host/src/ReviewHost/ReviewHost.csproj -c Release -o .eip-repo/review-host/publish
+
+      - name: Run Review Host
+        if: ${{ inputs.eip-ref != '' }}
+        timeout-minutes: 10  # cap host run
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_BASE_POLICY_PATH: ${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml
+          EIP_OUTPUT: ${{ github.workspace }}/.eip-out
+          EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
+          EIP_PR_TITLE: ${{ github.event.pull_request.title }}
+          EIP_PR_BODY: ${{ github.event.pull_request.body }}
+          AZURE_AI_ENDPOINT: ${{ secrets.azure-ai-endpoint }}
+          AZURE_AI_KEY: ${{ secrets.azure-ai-key }}
+          AZURE_AI_DEPLOYMENT: ${{ secrets.azure-ai-deployment }}
+          AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
+        run: |
+          mkdir -p "$EIP_OUTPUT"
+          # truncate PR body to avoid env size limits (first 8K chars)
+          if [[ -n "${EIP_PR_BODY:-}" && ${#EIP_PR_BODY} -gt 8192 ]]; then
+            export EIP_PR_BODY="${EIP_PR_BODY:0:8192}"
+          fi
+          dotnet "$GITHUB_WORKSPACE/.eip-repo/review-host/publish/ReviewHost.dll"
+        # when advisory-only, do not fail the job on gate failure; when gate enabled, host exit 1 fails the job.
+        continue-on-error: ${{ inputs.advisory-only == 'true' }}
+
+      - name: Copy Review Host artefacts to workspace root
+        if: ${{ inputs.eip-ref != '' }}
+        run: |
+          cp .eip-out/findings.json findings.json
+          cp .eip-out/report.md report.md
+          cp .eip-out/results.sarif results.sarif 2>/dev/null || true
+          cp .eip-out/routing.json routing.json 2>/dev/null || true
+          cp .eip-out/run-summary.json run-summary.json 2>/dev/null || true
+
+      # --- Bootstrap path (when eip-ref empty) ---
+      - name: Run bootstrap deterministic checks
+        if: ${{ inputs.eip-ref == '' }}
+        id: bootstrap-review
+        shell: bash
+        env:
+          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_TEST_WATCH_PATHS: ${{ inputs.test-watch-paths }}
+          EIP_TEST_FILE_REGEX: ${{ inputs.test-file-regex }}
+          EIP_ARCHITECTURE_SCAN_PREFIXES: ${{ inputs.architecture-scan-prefixes }}
+          EIP_ARCHITECTURE_FORBIDDEN_TEXT: ${{ inputs.architecture-forbidden-text }}
+          EIP_SECRET_REGEX_OVERRIDES: ${{ inputs.secret-regex-overrides }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_ADVISORY_ONLY: ${{ inputs.advisory-only }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python .eip-repo/.github/scripts/eip-bootstrap-review.py
+
+      # --- Artefacts & PR comment ---
+      # upload artefacts even when job fails (so failed runs still leave findings/report for inspection)
+      - name: Upload findings artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-findings
+          path: findings.json
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-report
+          path: report.md
+          retention-days: 14
+          if-no-files-found: warn
+
+      # optional routing.json (suggested reviewers from CODEOWNERS)
+      - name: Upload routing artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-routing
+          path: routing.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # run-summary.json for dashboards and n8n
+      - name: Upload run-summary artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-run-summary
+          path: run-summary.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Upload SARIF to GitHub Code Scanning (only for Review Host path, not forks)
+      - name: Upload SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-sarif
+          path: results.sarif
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload SARIF to Code Scanning
+        if: ${{ inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
+          category: eip-review
+          wait-for-processing: false  # Skip GET /actions/runs call that needs actions:read (org policy caps it)
+        continue-on-error: true  # Code Scanning may be disabled for the repo
+
+      # optionally set PR reviewers from routing.json (off by default; fork-safe)
+      # GitHub API 422: cannot request the PR author as reviewer — we exclude the author from the list.
+      - name: Request reviewers from routing.json
+        if: ${{ inputs.request-reviewers == true && github.event.pull_request.head.repo.fork == false && always() }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const fs = require("fs");
+            const maxReviewers = 5;
+            if (!fs.existsSync("routing.json")) {
+              console.log("No routing.json; skipping request reviewers.");
+              return;
+            }
+            const data = JSON.parse(fs.readFileSync("routing.json", "utf8"));
+            const suggested = data.suggestedReviewers || [];
+            const authorLogin = (context.payload.pull_request.user && context.payload.pull_request.user.login) ? context.payload.pull_request.user.login.toLowerCase() : "";
+            let logins = suggested.filter(r => r.login).map(r => r.login).filter(l => l && l.toLowerCase() !== authorLogin).slice(0, maxReviewers);
+            let teams = suggested.filter(r => r.team).map(r => r.team.replace(/^@/, "")).slice(0, Math.max(0, maxReviewers - logins.length));
+            if (logins.length === 0 && teams.length === 0) {
+              console.log("No suggested reviewers after excluding PR author (or none in routing.json).");
+              return;
+            }
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            try {
+              await github.rest.pulls.requestReviewers({ owner, repo, pull_number, reviewers: logins, team_reviewers: teams });
+              console.log("Requested reviewers:", logins.join(", ") || "(none)", "teams:", teams.join(", ") || "(none)");
+            } catch (err) {
+              console.error("Request reviewers failed:", err.message);
+              if (err.response) console.error("Status:", err.response.status);
+              throw err;
+            }
+
+      # Build full body once (marker + "What is EIP?" + report + artifact link); use for both job summary and PR comment.
+      - name: Prepare PR comment body
+        if: always()
+        shell: bash
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: bash .eip-repo/.github/scripts/build-pr-comment.sh
+
+      # Apply EIP risk label so it appears in PR list (not only in comment)
+      - name: Apply EIP risk label to PR
+        if: ${{ github.event.pull_request.head.repo.fork == false && always() }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const fs = require("fs");
+            const labelName = fs.existsSync(".eip-risk-label")
+              ? fs.readFileSync(".eip-risk-label", "utf8").trim() || "eip-risk-low"
+              : "eip-risk-low";
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const allowed = ["eip-risk-low", "eip-risk-medium", "eip-risk-high"];
+            const applied = allowed.includes(labelName) ? labelName : "eip-risk-low";
+            // Same colors as report badge: green low, orange medium, red high
+            const color = applied === "eip-risk-high" ? "d73a49" : applied === "eip-risk-medium" ? "fb8c00" : "2ea043";
+
+            // Ensure the label exists with the correct color (so PR list matches report styling)
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: applied });
+              await github.rest.issues.updateLabel({ owner, repo, name: applied, color });
+            } catch (e) {
+              if (e.response && e.response.status === 404) {
+                await github.rest.issues.createLabel({ owner, repo, name: applied, color });
+              } else {
+                throw e;
+              }
+            }
+
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number });
+            const current = (issue.labels || []).map((l) => l.name);
+            const withoutEipRisk = current.filter((n) => !n.startsWith("eip-risk-"));
+            const newLabels = [...withoutEipRisk, applied];
+
+            try {
+              await github.rest.issues.update({ owner, repo, issue_number, labels: newLabels });
+              try { require("@actions/core").summary.addRaw(`EIP risk label applied: **${applied}** (visible in PR list).`).write(); } catch (_) {}
+              console.log("EIP risk label set:", applied);
+            } catch (err) {
+              const core = require("@actions/core");
+              if (core && core.warning) core.warning("EIP risk label update failed: " + err.message);
+              console.error("Update labels failed:", err.message);
+            }
+
+      - name: Add report to workflow summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            if [[ -f pr-comment.md ]]; then
+              cat pr-comment.md >> "${GITHUB_STEP_SUMMARY}"
+            elif [[ -f report.md ]]; then
+              cat report.md >> "${GITHUB_STEP_SUMMARY}"
+            fi
+          fi
+
+      # Fork-safe: skip posting comment when PR is from a fork (no write access to fork PRs).
+      # Single sticky comment: update the oldest EIP comment and delete any others so only one remains.
+      - name: Upsert sticky PR comment
+        if: ${{ github.event.pull_request.head.repo.fork == false && always() }}
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- REVIEW_HOST_REPORT -->";
+            const legacySignature = "EIP Review Report";
+            const pr = context.payload.pull_request;
+            console.log("Sticky comment upsert: head.repo.fork =", pr.head.repo.fork, "| repo =", context.repo.owner + "/" + context.repo.repo, "| PR #", pr.number);
+            if (!fs.existsSync("pr-comment.md")) {
+              console.log("No pr-comment.md; skipping sticky comment.");
+              return;
+            }
+            const body = fs.readFileSync("pr-comment.md", "utf8");
+            if (!body.includes(marker)) {
+              console.log("Comment body missing marker; skipping.");
+              return;
+            }
+            if (!body.includes("What is EIP?")) {
+              console.log("Comment body missing 'What is EIP?'; skipping to avoid posting minimal report.");
+              return;
+            }
+            const runId = process.env.GITHUB_RUN_ID || context.runId || "";
+            const hasOldFooter = body.includes("**Artifacts:**") && body.trimEnd().endsWith("report.md`");
+            console.log("Comment body length:", body.length, "| Run ID in body:", runId, "| Has old Artifacts footer:", hasOldFooter);
+            const { owner, repo } = context.repo;
+            const issue_number = pr.number;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100
+            });
+
+            const isEip = (c) => c.body && (c.body.includes(marker) || (c.user && c.user.type === "Bot" && c.body.includes(legacySignature)));
+            const eipComments = comments.filter(isEip).sort((a, b) => a.id - b.id);
+            const toUpdate = eipComments[0];
+            const toDelete = eipComments.slice(1);
+
+            try {
+              if (toUpdate) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: toUpdate.id, body });
+                console.log("Updated existing EIP comment (id " + toUpdate.id + "). New Run link in comment points to this run.");
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number, body });
+                console.log("Created new EIP comment.");
+              }
+              for (const c of toDelete) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
+                console.log("Deleted duplicate EIP comment (id " + c.id + ").");
+              }
+            } catch (err) {
+              console.error("Upsert failed:", err.message);
+              if (err.response) console.error("Status:", err.response.status, "data:", JSON.stringify(err.response.data));
+              throw err;
+            }
+
+      # --- Gate (bootstrap path only) ---
+      - name: Enforce gate (non-advisory mode)
+        if: ${{ steps.bootstrap-review.outputs.should_fail == 'true' }}
+        shell: bash
+        run: |
+          echo "Blocking findings detected in non-advisory mode."
+          exit 1

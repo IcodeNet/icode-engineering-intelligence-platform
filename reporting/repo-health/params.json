@@ -1,0 +1,15 @@
+{
+  "WORKFLOW_NAME": "Repo health report",
+  "JOB_NAME": "Repo Health",
+  "ISSUE_REF": "see <tracking-issue>",
+  "CRON": "15 22 * * 0",
+  "CRON_NOTE": "Sundays at 22:15 UTC, off the hour to avoid the on-the-hour cron pile-up.",
+  "SETUP_ACTION_PATH": "./.github/actions/setup-pnpm",
+  "REPORT_PACKAGE": "@acme/report-tools",
+  "REPORT_SCRIPT": "report:repo-health",
+  "REPORT_FILE": "repo-health-report.md",
+  "DETAILS_DIR": "health-details",
+  "ISSUE_LABEL": "repo-health",
+  "SCANNER_ID_VAR": "SCANNER_CLIENT_ID",
+  "SCANNER_SECRET_VAR": "SCANNER_CLIENT_SECRET"
+}

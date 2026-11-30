@@ -1,0 +1,98 @@
+# Default EIP policy for Review Host.
+# Per-repo overrides: .github/eip/policy.yml or path passed via EIP_POLICY_PATH.
+schemaVersion: "1.0"
+
+gate:
+  failThreshold: Blocker
+  advisoryOnly: true
+  # max seconds per plugin run; failure produces PluginFailure finding (Major).
+  pluginTimeoutSeconds: 30
+
+# fromPrefix/toPrefix = files under fromPrefix must not reference (contain) toPrefix.
+architecture:
+  forbiddenDependencies: []  # e.g. [ { fromPrefix: "client", toPrefix: "server" } ]
+
+secretScan:
+  enabled: true
+  severity: Blocker
+  patterns:
+    - id: aws-access-key
+      regex: "AKIA[0-9A-Z]{16}"
+    - id: github-pat
+      regex: "ghp_[A-Za-z0-9]{36,}"
+    - id: slack-token
+      regex: "xox[baprs]-[A-Za-z0-9-]{10,}"
+    - id: private-key
+      regex: "-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----"
+
+testExpectation:
+  enabled: false
+  watchPathPrefixes: []
+  testPathPrefixes: []
+  testFileNameRegexes: []
+
+prRisk:
+  enabled: true
+  warnIfChangedFilesOver: 50
+  warnIfDiffLinesOver: 1500
+  warnIfDeletesUnderPaths: []
+  warnIfComponentComplexityOver: 20
+  warnIfConditionalLogicOver: 20
+  warnIfBranchingLogicOver: 10
+  warnIfCyclomaticComplexityOver: 30
+  warnIfDataApiDependencyFilesOver: 3
+  warnIfRiskScoreOver: 70
+  componentPathIndicators: [component, components, .tsx, .jsx]
+  testPathIndicators: [test, tests, spec, __tests__]
+  apiPathIndicators: [api, client, controller, endpoint, contract, swagger, openapi]
+  criticalPathPrefixes: []
+  # Enable/disable dimension analyzers by name. Omitted = enabled.
+  dimensions:
+    analyzers:
+      BlastRadius: { enabled: true }
+      HotspotChurn: { enabled: true }
+  weights:
+    componentComplexity: 0.12
+    filesTouched: 0.16
+    conditionalLogic: 0.12
+    branchingLogic: 0.10
+    cyclomaticComplexity: 0.14
+    dataApiDependency: 0.12
+    testImpact: 0.14
+    riskUnknowns: 0.10
+
+# AI code review (Azure AI Foundry / Azure OpenAI). Credentials via env vars.
+ai:
+  enabled: false
+  deployment: gpt-4o
+  maxTokens: 4096
+  costBudgetPerRun: 0.10
+  promptVersion: v1
+
+# Finding persistence (Azure Blob Storage). Credentials via env vars.
+persistence:
+  enabled: false
+  containerName: eip-findings
+
+# Cross-repo and architecture drift. When enabled, checks dependency
+# boundaries and forbidden crossings across declared repos/layers.
+crossRepo:
+  enabled: true
+  repositories: []
+  forbiddenCrossings: []
+
+# Business context (work-item linkage, full context). Advisory by default.
+businessContext:
+  enabled: true
+  workItemLinkCheckEnabled: true
+  workItemRequireRef: true  # when true, emit advisory finding if no work item ref (#123 or AB#456) in PR title/body
+  # workItemBaseUrl: "https://dev.azure.com/<your-org>/<your-project>"  # set in your repo policy
+  fetchFullContext: true  # when true, host fetches full WI context via Azure DevOps API or MCP (set org/project + credential in env)
+  # Set these in your repo policy, or via EIP_AZURE_DEVOPS_ORG / EIP_AZURE_DEVOPS_PROJECT. When unset, full context is skipped.
+  # azureDevOpsOrg: "<your-org>"
+  # azureDevOpsProject: "<your-project>"
+  # Credential: env only — EIP_AZURE_DEVOPS_PAT or az login. Never put PAT in policy.
+
+incidentFeedback:
+  enabled: true
+  incidentDataPath: ""  # optional path or URL to incident/hotspot data; when empty, plugin emits no findings

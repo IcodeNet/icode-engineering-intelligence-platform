@@ -1,0 +1,47 @@
+[
+  {
+    "Id": "PrRisk-ComponentComplexity",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-ConditionalLogic",
+    "File": "src/components/OrderWidget.tsx",
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-BranchingLogic",
+    "File": "src/components/OrderWidget.tsx",
+    "Line": 1
+  },
+  {
+    "Id": "PrRisk-CyclomaticComplexity",
+    "File": "src/components/OrderWidget.tsx",
+    "Line": 1
+  },
+  {
+    "Id": "PrRisk-DataApiDependency",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-TestImpactGap",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-RiskUnknowns",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-CognitiveComplexity",
+    "File": "src/components/OrderWidget.tsx",
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-RiskScore",
+    "File": null,
+    "Line": null
+  }
+]

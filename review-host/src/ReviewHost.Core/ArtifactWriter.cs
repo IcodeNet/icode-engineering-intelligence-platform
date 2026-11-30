@@ -1,0 +1,253 @@
+using System.Text.Json;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>
+/// Writes findings.json, report.md, results.sarif, and optional routing.json (PRD §8.3).
+/// </summary>
+public static class ArtifactWriter
+{
+    public const string SchemaVersion = "1.1";
+
+    public static void Write(
+        string outputDir,
+        IReadOnlyList<Finding> findings,
+        ArtifactMetadata? metadata = null,
+        RoutingResult? routing = null)
+    {
+        Directory.CreateDirectory(outputDir);
+
+        var findingsPath = Path.Combine(outputDir, "findings.json");
+        var reportPath = Path.Combine(outputDir, "report.md");
+        var sarifPath = Path.Combine(outputDir, "results.sarif");
+
+        WriteFindingsJson(findingsPath, findings, metadata);
+        WriteReportMd(reportPath, findings, metadata);
+        SarifWriter.Write(sarifPath, findings, EipVersion.Current);
+        if (routing != null)
+            WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
+    }
+
+    /// <summary>
+    /// Writes routing.json (PRD §8.3, §15.1.4).
+    /// </summary>
+    public static void WriteRoutingJson(string path, RoutingResult routing)
+    {
+        var payload = new
+        {
+            schemaVersion = SchemaVersion,
+            suggestedReviewers = routing.SuggestedReviewers.Select(r => new
+            {
+                login = r.Login,
+                team = r.Team
+            }).Where(x => x.login != null || x.team != null).ToList()
+        };
+
+        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(path, json);
+    }
+
+    private static void WriteFindingsJson(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata)
+    {
+        var payload = new
+        {
+            schemaVersion = SchemaVersion,
+            runId = metadata?.RunId,
+            repository = metadata?.Repository,
+            pullRequest = metadata?.PullRequestNumber,
+            timestamp = metadata?.Timestamp ?? DateTime.UtcNow,
+            // Enhanced metadata
+            baseSha = metadata?.BaseSha,
+            headSha = metadata?.HeadSha,
+            branch = metadata?.Branch,
+            changedFileCount = metadata?.ChangedFileCount,
+            diffLineCount = metadata?.DiffLineCount,
+            executionDurationMs = metadata?.ExecutionDurationMs,
+            changedFiles = metadata?.ChangedFiles,
+            pluginOutcomes = metadata?.PluginOutcomes?.Select(o => new
+            {
+                o.Name, o.Status, o.FindingCount, o.DurationMs
+            }).ToList(),
+            prRiskMetrics = metadata?.PrRiskMetrics,
+            findings = findings.Select(f => new
+            {
+                f.Id,
+                severity = f.Severity.ToString(),
+                f.Rule,
+                f.Message,
+                f.File,
+                f.Category,
+                f.Line,
+                f.Suggestion,
+                f.Confidence,
+                f.Fingerprint,
+                f.RuleDocUrl,
+                f.IsSuppressed,
+                f.SuppressionReason,
+                f.SuppressionSource
+            }).ToList()
+        };
+
+        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(path, json);
+    }
+
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata)
+    {
+        var suppressedCount = findings.Count(f => f.IsSuppressed);
+        var activeCount = findings.Count - suppressedCount;
+        var lines = new List<string>
+        {
+            "# EIP Review Report",
+            "",
+            $"**Schema version:** {SchemaVersion}",
+            $"**Findings count:** {findings.Count}",
+        };
+        if (suppressedCount > 0)
+            lines.Add($"**Suppressed findings:** {suppressedCount}");
+        lines.Add("");
+
+        if (metadata?.RunId != null)
+            lines.Add($"**Run ID:** {metadata.RunId}");
+        if (metadata?.Repository != null)
+            lines.Add($"**Repository:** {metadata.Repository}");
+        if (metadata?.PullRequestNumber != null)
+            lines.Add($"**PR:** #{metadata.PullRequestNumber}");
+        lines.Add("");
+
+        if (metadata?.PrRiskMetrics != null)
+        {
+            lines.Add("<details>");
+            lines.Add("<summary><strong>Dimensions</strong></summary>");
+            lines.Add("");
+            lines.Add($"**Risk tier:** {metadata.PrRiskMetrics.RiskTier}");
+            if (metadata.PrRiskMetrics.RiskScore.HasValue)
+                lines.Add($"**Risk score:** {metadata.PrRiskMetrics.RiskScore}/100");
+            lines.Add("");
+            if (metadata.PrRiskMetrics.DimensionScores.Count > 0)
+            {
+                lines.Add("| Dimension | Score | Level | Summary |");
+                lines.Add("|-----------|-------|-------|---------|");
+                foreach (var d in metadata.PrRiskMetrics.DimensionScores)
+                {
+                    var levelCell = FormatDimensionLevel(d.Level);
+                    lines.Add($"| {d.Name} | {d.RawScore:F2} | {levelCell} | {d.Summary} |");
+                }
+                lines.Add("");
+            }
+            lines.Add("</details>");
+            lines.Add("");
+        }
+
+        if (findings.Count == 0)
+        {
+            lines.Add("No findings.");
+        }
+        else
+        {
+            lines.Add("<details>");
+            lines.Add($"<summary><strong>Findings ({activeCount})</strong></summary>");
+            lines.Add("");
+            var blobBase = BuildGitHubBlobBaseUrl(metadata);
+            foreach (var f in findings.OrderByDescending(x => x.Severity).ThenBy(x => x.File))
+            {
+                var fileRef = FormatFindingFileRef(f, blobBase);
+                lines.Add($"- **{f.Severity}** | {f.Rule}{fileRef}");
+                lines.Add($"  {f.Message}");
+                if (!string.IsNullOrEmpty(f.Suggestion))
+                    lines.Add($"  Suggestion: {f.Suggestion}");
+                if (!string.IsNullOrEmpty(f.RuleDocUrl))
+                    lines.Add($"  Docs: [Rule documentation]({f.RuleDocUrl})");
+                lines.Add("");
+            }
+            lines.Add("</details>");
+        }
+
+        File.WriteAllText(path, string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>Build GitHub blob base URL when repo and ref are available (e.g. https://github.com/owner/repo/blob/abc123).</summary>
+    private static string? BuildGitHubBlobBaseUrl(ArtifactMetadata? metadata)
+    {
+        if (metadata == null || string.IsNullOrWhiteSpace(metadata.Repository) || string.IsNullOrWhiteSpace(metadata.HeadSha))
+            return null;
+        var repo = metadata.Repository.Trim();
+        var sha = metadata.HeadSha.Trim();
+        return $"https://github.com/{repo}/blob/{sha}";
+    }
+
+    /// <summary>Format file/line for report: plain text or markdown link when blob base URL is set.</summary>
+    private static string FormatFindingFileRef(Finding f, string? blobBaseUrl)
+    {
+        if (string.IsNullOrEmpty(f.File))
+            return "";
+        var display = f.Line.HasValue ? $"`{f.File}` (line {f.Line})" : $"`{f.File}`";
+        if (string.IsNullOrEmpty(blobBaseUrl))
+            return " | " + display;
+        var pathEncoded = string.Join("/", f.File.Split('/').Select(s => Uri.EscapeDataString(s)));
+        var url = f.Line.HasValue
+            ? $"{blobBaseUrl}/{pathEncoded}#L{f.Line}"
+            : $"{blobBaseUrl}/{pathEncoded}";
+        return " | [" + display + "](" + url + ")";
+    }
+
+    /// <summary>Format dimension level for report: Critical/High = red, Medium = orange, Low = green. Uses shields.io badge so color renders in GitHub PR comments (inline styles in tables are often stripped).</summary>
+    private static string FormatDimensionLevel(string level)
+    {
+        if (string.IsNullOrEmpty(level))
+            return "";
+        var color = level.ToLowerInvariant() switch
+        {
+            "critical" => "c32600",
+            "high" => "c32600",
+            "medium" => "e67700",
+            "low" => "2e7d32",
+            _ => "6c757d"
+        };
+        var label = Uri.EscapeDataString(level);
+        var url = $"https://img.shields.io/badge/eip-{label}-{color}?style=flat-square";
+        return $"![{level}]({url})";
+    }
+}
+
+/// <summary>Enhanced artifact metadata for analytics and dashboards.</summary>
+public sealed record ArtifactMetadata
+{
+    public string? RunId { get; init; }
+    public string? Repository { get; init; }
+    public int? PullRequestNumber { get; init; }
+    public DateTime? Timestamp { get; init; }
+
+    // Enhanced metadata additions
+    public IReadOnlyList<string>? ChangedFiles { get; init; }
+    public int? ChangedFileCount { get; init; }
+    public int? DiffLineCount { get; init; }
+    public string? BaseSha { get; init; }
+    public string? HeadSha { get; init; }
+    public string? Branch { get; init; }
+    public long? ExecutionDurationMs { get; init; }
+    public IReadOnlyList<PluginOutcome>? PluginOutcomes { get; init; }
+    public PrRiskMetricsSummary? PrRiskMetrics { get; init; }
+}
+
+public sealed record PrRiskMetricsSummary
+{
+    public int? RiskScore { get; init; }
+    public string RiskTier { get; init; } = "Low";
+    public int ActivePrRiskFindings { get; init; }
+    public IReadOnlyList<string> TriggeredSignals { get; init; } = Array.Empty<string>();
+    public IReadOnlyDictionary<string, int> SignalCounts { get; init; } = new Dictionary<string, int>();
+    public int ChangedFileCount { get; init; }
+    public int DiffLineCount { get; init; }
+    public bool HasTestImpactGap { get; init; }
+    public IReadOnlyList<DimensionScoreEntry> DimensionScores { get; init; } = Array.Empty<DimensionScoreEntry>();
+}
+
+public sealed record DimensionScoreEntry
+{
+    public required string Name { get; init; }
+    public double RawScore { get; init; }
+    public string Level { get; init; } = "Low";
+    public string Summary { get; init; } = "";
+}

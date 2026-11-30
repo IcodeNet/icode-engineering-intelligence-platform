@@ -1,0 +1,299 @@
+using System.ClientModel;
+using System.Text.Json;
+using Azure.AI.OpenAI;
+using Azure.AI.OpenAI.Chat;
+using OpenAI.Chat;
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+
+namespace ReviewHost.Plugins;
+
+/// <summary>
+/// Real AI code review plugin. Sends redacted PR diff to Azure AI Foundry / Azure OpenAI,
+/// receives structured findings via JSON schema response format. Always advisory-only.
+/// Graceful degradation: returns empty findings when credentials are absent.
+/// Tier 2: PR/ticket intent (PrTitle, PrBody, LinkedWorkItemSummary) is included in the user message when present.
+/// </summary>
+public sealed class AICodeReviewPlugin : IAIReviewPlugin
+{
+    public string Name => "AICodeReview";
+
+    /// <summary>Max characters for the combined PR intent block (title + body + work items) to leave room for diff.</summary>
+    private const int MaxPrIntentChars = 8192;
+
+    private const string SystemPromptV1 = """
+        You are an expert code reviewer for an engineering intelligence platform. 
+        Analyze the PR diff provided and return structured findings.
+        
+        You MUST respond with a single JSON object only. No markdown, no explanation. Format:
+        {"findings": [ {"rule": "...", "severity": "Info|Minor|Major|Blocker", "message": "...", "file": "...", "line": <int or null>, "suggestion": "...", "category": "...", "confidence": <0-1>}, ... ]}
+        Use category: Security, BugRisk, Performance, Maintainability, Style. Use rule IDs like AI-Security, AI-BugRisk, etc.
+        
+        Focus on:
+        - Security vulnerabilities (SQL injection, XSS, path traversal, hardcoded secrets)
+        - Bug risks (null references, race conditions, resource leaks, off-by-one errors)
+        - Performance issues (N+1 queries, unnecessary allocations, blocking async)
+        - Maintainability concerns (dead code, duplicated logic, overly complex methods)
+        
+        Rules:
+        - Only report issues you are confident about (confidence >= 0.7).
+        - Use the exact file paths from the diff.
+        - Line numbers should reference the new file (lines starting with +).
+        - Be concise in messages; include a concrete suggestion for each finding.
+        - If no issues found, return {"findings": []}.
+        - Do NOT report removed lines (starting with -) as issues.
+        """;
+
+    public IReadOnlyList<Finding> Run(ReviewContext context)
+    {
+        var endpoint = Environment.GetEnvironmentVariable("AZURE_AI_ENDPOINT");
+        var apiKey = Environment.GetEnvironmentVariable("AZURE_AI_KEY");
+
+        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(apiKey))
+        {
+            Console.WriteLine("AICodeReview: skipped (no AZURE_AI_ENDPOINT / AZURE_AI_KEY).");
+            return [];
+        }
+
+        if (string.IsNullOrWhiteSpace(context.UnifiedDiff))
+        {
+            Console.WriteLine("AICodeReview: skipped (no diff available).");
+            return [];
+        }
+
+        var aiConfig = string.IsNullOrEmpty(context.PolicyPath)
+            ? new AIConfig()
+            : PolicyLoader.LoadAIConfig(context.PolicyPath);
+
+        if (!aiConfig.Enabled)
+        {
+            Console.WriteLine("AICodeReview: disabled in policy (ai.enabled: false).");
+            return [];
+        }
+
+        var deploymentEnv = Environment.GetEnvironmentVariable("AZURE_AI_DEPLOYMENT");
+        var deployment = !string.IsNullOrWhiteSpace(deploymentEnv) ? deploymentEnv : aiConfig.Deployment;
+
+        var secretPatterns = string.IsNullOrEmpty(context.PolicyPath)
+            ? Array.Empty<SecretPattern>()
+            : PolicyLoader.LoadSecretScan(context.PolicyPath).Patterns;
+        var redactedDiff = SecretRedactionService.Redact(context.UnifiedDiff, secretPatterns);
+
+        var estimatedInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(SystemPromptV1);
+        var estimatedInputCost = EstimateCost(estimatedInputTokens, isInput: true);
+        if (estimatedInputCost > aiConfig.CostBudgetPerRun)
+        {
+            var maxChars = (int)(redactedDiff.Length * ((double)aiConfig.CostBudgetPerRun / (double)estimatedInputCost));
+            redactedDiff = redactedDiff[..Math.Max(maxChars, 500)];
+            Console.WriteLine($"AICodeReview: diff truncated to {maxChars} chars to stay within cost budget (${aiConfig.CostBudgetPerRun}).");
+        }
+
+        Console.WriteLine($"AICodeReview: using deployment '{deployment}' at {new Uri(endpoint).Host}");
+
+        var systemPrompt = GetEffectiveSystemPrompt(aiConfig, context);
+        var prIntent = BuildPrIntentSection(context);
+        var userMessage = string.IsNullOrWhiteSpace(prIntent)
+            ? $"Review the following PR diff and return findings:\n\n```diff\n{redactedDiff}\n```"
+            : $"Context (PR and linked work items):\n{prIntent}\n\nReview the following PR diff and return findings. Consider the PR intent when judging relevance of issues:\n\n```diff\n{redactedDiff}\n```";
+
+        try
+        {
+            var azureClient = new AzureOpenAIClient(new Uri(endpoint), new ApiKeyCredential(apiKey));
+            var chatClient = azureClient.GetChatClient(deployment);
+
+            var messages = new List<ChatMessage>
+            {
+                new SystemChatMessage(systemPrompt),
+                new UserChatMessage(userMessage)
+            };
+
+            var options = new ChatCompletionOptions
+            {
+                // Use JSON object mode (no schema) to avoid SDK issues with strict schema on gpt-5.x models.
+                // We enforce structure via system prompt and ParseFindings.
+                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat(),
+                MaxOutputTokenCount = aiConfig.MaxTokens
+            };
+#pragma warning disable AOAI001 // Evaluation-only API
+            // gpt-5.x rejects max_tokens; this routes MaxOutputTokenCount → max_completion_tokens.
+            // In Azure.AI.OpenAI 2.8.0-beta.1+ this uses options.Patch and no longer throws (fixed from 2.1.0 bug).
+            options.SetNewMaxCompletionTokensPropertyEnabled(true);
+#pragma warning restore AOAI001
+
+            var completion = chatClient.CompleteChat(messages, options);
+            var responseText = completion.Value.Content[0].Text;
+
+            var usage = completion.Value.Usage;
+            Console.WriteLine($"AICodeReview: tokens used — input: {usage.InputTokenCount}, output: {usage.OutputTokenCount}, total: {usage.TotalTokenCount}");
+
+            return ParseFindings(StripJsonFromResponse(responseText));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"AICodeReview: API call failed ({ex.Message}). Returning empty findings.");
+            return [];
+        }
+    }
+
+    public static IReadOnlyList<Finding> ParseFindings(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            if (!root.TryGetProperty("findings", out var findingsArray))
+                return [];
+
+            var results = new List<Finding>();
+            var index = 0;
+
+            foreach (var item in findingsArray.EnumerateArray())
+            {
+                var rule = item.GetProperty("rule").GetString() ?? "AI-General";
+                var severityStr = item.GetProperty("severity").GetString() ?? "Info";
+                var message = item.GetProperty("message").GetString() ?? "";
+                var file = item.GetProperty("file").GetString() ?? "";
+                var category = item.GetProperty("category").GetString() ?? "AI";
+                var confidence = item.TryGetProperty("confidence", out var confEl) ? confEl.GetDouble() : 0.5;
+
+                int? line = null;
+                if (item.TryGetProperty("line", out var lineEl) && lineEl.ValueKind == JsonValueKind.Number)
+                    line = lineEl.GetInt32();
+
+                var suggestion = item.TryGetProperty("suggestion", out var sugEl) ? sugEl.GetString() : null;
+
+                if (!Enum.TryParse<Severity>(severityStr, ignoreCase: true, out var severity))
+                    severity = Severity.Info;
+
+                results.Add(new Finding
+                {
+                    Id = $"AICodeReview-{index++}",
+                    Severity = severity,
+                    Rule = rule,
+                    Message = message,
+                    File = file,
+                    Line = line,
+                    Category = category,
+                    Suggestion = suggestion,
+                    Confidence = confidence
+                });
+            }
+
+            return results;
+        }
+        catch (JsonException ex)
+        {
+            Console.WriteLine($"AICodeReview: failed to parse response ({ex.Message}).");
+            return [];
+        }
+    }
+
+    /// <summary>Strip optional markdown code fence (e.g. ```json ... ```) from model response.</summary>
+    private static string StripJsonFromResponse(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return text;
+        var t = text.Trim();
+        if (t.StartsWith("```"))
+        {
+            var first = t.IndexOf('\n');
+            if (first > 0 && t.EndsWith("```"))
+                return t[(first + 1)..(t.LastIndexOf("```", StringComparison.Ordinal))].Trim();
+        }
+        return t;
+    }
+
+    /// <summary>Resolve system prompt: path-prefix overrides (longest match) &gt; repo systemPrompt &gt; default.</summary>
+    internal static string GetEffectiveSystemPrompt(AIConfig aiConfig, ReviewContext context)
+    {
+        if (aiConfig.SystemPromptOverrides.Count > 0 && context.ChangedFiles.Count > 0)
+        {
+            // Longest matching path prefix wins.
+            var ordered = aiConfig.SystemPromptOverrides.OrderByDescending(kv => NormalizePathPrefix(kv.Key).Length).ToList();
+            foreach (var (pathPrefix, prompt) in ordered)
+            {
+                var prefix = NormalizePathPrefix(pathPrefix);
+                if (string.IsNullOrEmpty(prefix))
+                    continue;
+                foreach (var file in context.ChangedFiles)
+                {
+                    var p = NormalizePath(file);
+                    if (p.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase) || string.Equals(p, prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine($"AICodeReview: using system prompt override for path prefix '{pathPrefix}'.");
+                        return string.IsNullOrWhiteSpace(prompt) ? SystemPromptV1 : prompt;
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(aiConfig.SystemPrompt))
+        {
+            Console.WriteLine("AICodeReview: using repo-level system prompt override.");
+            return aiConfig.SystemPrompt!;
+        }
+
+        return SystemPromptV1;
+    }
+
+    private static string NormalizePath(string path) => path.Replace('\\', '/').Trim();
+    private static string NormalizePathPrefix(string prefix) => prefix.Replace('\\', '/').TrimEnd('/');
+
+    /// <summary>Build PR/ticket intent section for the AI user message (title, body, linked work items). Capped at <see cref="MaxPrIntentChars"/>.</summary>
+    internal static string BuildPrIntentSection(ReviewContext context)
+    {
+        var parts = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(context.PrTitle))
+            parts.Add($"PR title: {Truncate(context.PrTitle!, 500)}");
+
+        if (!string.IsNullOrWhiteSpace(context.PrBody))
+            parts.Add($"PR description:\n{Truncate(context.PrBody!, 4096)}");
+
+        if (context.LinkedWorkItemSummary is { } summary)
+        {
+            var wiLines = new List<string>();
+            foreach (var p in summary.Primary)
+                wiLines.Add($"  - AB#{p.Id}: {p.Title} ({p.Type}, {p.State})");
+            if (summary.Parents.Count > 0)
+            {
+                wiLines.Add("  Parents:");
+                foreach (var p in summary.Parents.Take(5))
+                    wiLines.Add($"    - AB#{p.Id}: {p.Title}");
+            }
+            if (summary.Related.Count > 0)
+            {
+                wiLines.Add("  Related:");
+                foreach (var r in summary.Related.Take(5))
+                    wiLines.Add($"    - AB#{r.Id}: {r.Title}");
+            }
+            if (summary.RecentComments.Count > 0)
+            {
+                wiLines.Add("  Recent comments:");
+                foreach (var c in summary.RecentComments.Take(3))
+                    wiLines.Add($"    - [{c.Author}]: {Truncate(c.TextSnippet ?? "", 200)}");
+            }
+            if (wiLines.Count > 0)
+                parts.Add("Linked work items:\n" + string.Join("\n", wiLines));
+        }
+
+        if (parts.Count == 0) return "";
+
+        var combined = string.Join("\n\n", parts);
+        return Truncate(combined, MaxPrIntentChars);
+    }
+
+    private static string Truncate(string value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= maxLength) return value ?? "";
+        return value[..maxLength] + "\n[... truncated]";
+    }
+
+    private static int EstimateTokens(string text) => text.Length / 4;
+
+    private static decimal EstimateCost(int tokens, bool isInput)
+    {
+        var rate = isInput ? 2.50m / 1_000_000m : 10.00m / 1_000_000m;
+        return tokens * rate;
+    }
+}

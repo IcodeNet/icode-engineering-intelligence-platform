@@ -1,0 +1,13 @@
+{
+  "description": "acme-orders-web: a file is deleted under the payments path, which the policy marks as sensitive. PrRisk flags the delete, the missing test change and the resulting unknowns. PrRisk findings are Minor, so a Major gate still passes.",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/payments/legacyRefunds.ts"
+  ],
+  "unifiedDiff": "diff --git a/src/payments/legacyRefunds.ts b/src/payments/legacyRefunds.ts\ndeleted file mode 100644\n--- a/src/payments/legacyRefunds.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-export const legacyRefundsEnabled = false;\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfChangedFilesOver: 50\n  warnIfDiffLinesOver: 1500\n  warnIfDeletesUnderPaths: [src/payments]\n",
+  "expectGatePass": true
+}

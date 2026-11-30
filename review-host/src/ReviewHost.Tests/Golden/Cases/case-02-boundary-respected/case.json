@@ -1,0 +1,18 @@
+{
+  "description": "acme-orders-web: the same component goes through the UI API hook instead of the database layer. No boundary finding; the gate passes.",
+  "skills": [
+    "ArchitectureBoundary"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/orders/OrderSummary.tsx",
+    "src/ui/api/useOrder.ts"
+  ],
+  "files": {
+    "src/ui/orders/OrderSummary.tsx": "import React from 'react';\nimport { useOrder } from 'src/ui/api/useOrder';\n\nexport function OrderSummary({ orderId }: { orderId: string }) {\n  const order = useOrder(orderId);\n  return <section aria-label=\"Order summary\">{order?.reference}</section>;\n}\n",
+    "src/ui/api/useOrder.ts": "export function useOrder(id: string) { return { reference: `ORD-${id}` }; }\n"
+  },
+  "unifiedDiff": "diff --git a/src/ui/orders/OrderSummary.tsx b/src/ui/orders/OrderSummary.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/ui/orders/OrderSummary.tsx\n@@ -0,0 +1,7 @@\n+import React from 'react';\n+import { useOrder } from 'src/ui/api/useOrder';\n+\n+export function OrderSummary({ orderId }: { orderId: string }) {\n+  const order = useOrder(orderId);\n+  return <section aria-label=\"Order summary\">{order?.reference}</section>;\n+}\ndiff --git a/src/ui/api/useOrder.ts b/src/ui/api/useOrder.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/ui/api/useOrder.ts\n@@ -0,0 +1,1 @@\n+export function useOrder(id: string) { return { reference: `ORD-${id}` }; }\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\narchitecture:\n  forbiddenDependencies:\n    - fromPrefix: src/ui\n      toPrefix: src/server/db\n",
+  "expectGatePass": true
+}

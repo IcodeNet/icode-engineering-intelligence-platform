@@ -1,0 +1,192 @@
+# EIP Review Host
+
+.NET 10 console runtime for the iCode Engineering Intelligence Platform (EIP): loads policy, runs deterministic and AI plugins in parallel, writes findings, report, SARIF, routing, and run summary artefacts.
+
+## Structure
+
+```
+review-host/
+├── src/
+│   ├── ReviewHost/              # Main console app (Program.cs entry point)
+│   ├── ReviewHost.Contracts/    # Finding, Severity, IReviewPlugin, IAIReviewPlugin, IReviewSkill, ReviewContext
+│   ├── ReviewHost.Core/         # GateLogic, PolicyLoader, PluginRunner, ArtifactWriter, SarifWriter,
+│   │                            # SuppressionEngine, FingerprintHelper, RunSummaryWriter,
+│   │                            # BlobPersistenceService, CodeownersParser, DiffService
+│   ├── ReviewHost.Plugins/      # V1 deterministic plugins + skills
+│   │   ├── Plugins/             # ArchitectureBoundary, SecretScan, TestExpectation, PrRisk
+│   │   └── Skills/              # Extracted skill logic
+│   ├── ReviewHost.Plugins.AI/   # AI plugins: AICodeReviewPlugin, ReasoningStubPlugin
+│   │                            # SecretRedactionService
+│   └── ReviewHost.Tests/        # xUnit tests and the synthetic golden set
+├── policy/
+│   └── policy.yml               # Default EIP policy (base for overlay)
+├── ReviewHost.slnx              # Solution file
+└── VERIFICATION.md              # Verification criteria per capability
+```
+
+## Run locally
+
+```bash
+cd review-host/src/ReviewHost
+dotnet build
+dotnet run
+```
+
+### Where the host finds the policy file
+
+- **Locally** from `review-host/src/ReviewHost`: resolves `policy/policy.yml` relative to the review-host folder.
+- **In GitHub Actions**: `GITHUB_WORKSPACE` is the repo root; `EIP_POLICY_PATH` points to the repo's policy (e.g. `.github/eip/policy.yml`).
+- **Policy overlay**: effective policy = EIP default (base) merged with repo policy. Per section, repo wins when present; missing sections inherit from base.
+
+Set `EIP_POLICY_PATH` to override the policy path in any environment.
+
+### Where the host writes artefacts
+
+Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:
+
+- `findings.json` — machine-readable findings (schema v1.1)
+- `report.md` — human-readable summary
+- `results.sarif` — SARIF 2.1.0 for GitHub Code Scanning inline annotations
+- `routing.json` — suggested reviewers from CODEOWNERS
+- `run-summary.json` — lightweight per-run digest for dashboards and integrations
+
+### Environment variables
+
+| Variable | Purpose |
+|----------|---------|
+| `GITHUB_WORKSPACE` | Repo root for analysis |
+| `EIP_POLICY_PATH` | Path to repo policy file |
+| `EIP_BASE_POLICY_PATH` | Path to base policy (for policy overlay) |
+| `EIP_OUTPUT` | Output directory for artefacts |
+| `EIP_BASE_SHA` / `EIP_HEAD_SHA` | Git refs for diff computation |
+| `EIP_POLICY_OVERLAY` | Set `false` to disable overlay |
+| `EIP_MAX_FILE_BYTES` | File size limit (default 1 MiB) |
+| `EIP_RULE_DOC_BASE_URL` | Base URL for PrRisk rule documentation (e.g. wiki); when set, findings include `RuleDocUrl` and report.md/SARIF show a docs link per rule |
+| `AZURE_AI_ENDPOINT` | Azure AI Foundry / OpenAI endpoint |
+| `AZURE_AI_KEY` | Azure AI API key |
+| `AZURE_AI_DEPLOYMENT` | Model deployment name (default: gpt-4o) |
+| `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob Storage for persistence |
+| `EIP_AZURE_DEVOPS_ORG` | Azure DevOps organisation (or in policy) |
+| `EIP_AZURE_DEVOPS_PROJECT` | Azure DevOps project (or in policy) |
+| `EIP_AZURE_DEVOPS_PAT` / `AZURE_DEVOPS_PAT` | Azure DevOps PAT for work-item context; if unset, host uses `az account get-access-token` when available |
+| `EIP_INCIDENT_API_KEY` | API key of your incident tool (for example incident.io) for the **job** that builds the incident hotspot file; not read by the Review Host itself. See VERIFICATION.md for setup. |
+
+### Secrets (do not commit or log)
+
+- **Credentials are only read from environment variables** (or CI secrets mapped to env). Never put PATs, API keys, or connection strings in `policy.yml` or any committed file.
+- **Azure DevOps:** Use `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT` in CI; locally you can rely on `az login` and the host will use `az account get-access-token` when PAT is not set. Org/project may be in policy (they are not secret).
+- **Azure AI:** `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY` from env only.
+- **Persistence:** `AZURE_STORAGE_CONNECTION_STRING` from env only.
+- The host never logs or writes credentials to artifacts (findings.json, report.md, run-summary.json).
+- **Incident data (hotspot job):** `EIP_INCIDENT_API_KEY` is used by the **pipeline or script** that calls your incident tool's API and writes the file at `incidentDataPath`. The Review Host only reads that file; it does not use this key. Store the key as a secret where that job runs (e.g. GitHub Actions secret, Azure Key Vault reference).
+
+### Credentials: how they work and how to set them up
+
+EIP follows a **secrets-outside-config** model so credentials are not in policy or code and are not logged or written to any artifact.
+
+| Concern | Source | Used for | Never |
+|--------|--------|----------|--------|
+| **Azure DevOps (work items)** | Env: `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`; or `az account get-access-token` when PAT not set | Setting `Authorization` on REST calls to Azure DevOps (work items, relations, comments) | Policy, logs, findings, report, SARIF, run-summary |
+| **Azure AI (code review)** | Env: `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY` | Calling the AI model with a redacted diff | Policy, logs (only token counts), artifacts |
+| **Persistence (Blob)** | Env: `AZURE_STORAGE_CONNECTION_STRING` | Uploading findings/run-summary to Azure Blob | Policy, logs, artifacts |
+
+**Flow (Azure DevOps example):**
+
+1. **Resolve** — At startup, the host calls `AzureDevOpsCredentialResolver.GetCredential()`: read PAT from env, or run `az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798` and use the token. No credential is ever logged or printed.
+2. **Use** — The credential object is passed only into the work-item provider. It is used solely to call `ApplyTo(HttpRequestMessage)`, which sets the `Authorization` header (Basic for PAT, Bearer for `az` token). The token is never serialized or written to disk.
+3. **When missing** — If no credential is available, work-item context is skipped (console message suggests setting PAT or `az login`). No crash; other plugins still run.
+
+**Setup:**
+
+- **Local:** Either set `EIP_AZURE_DEVOPS_PAT` (or `AZURE_DEVOPS_PAT`) in your environment, or run `az login` and leave PAT unset — the host will use the Azure CLI token. Org/project can come from policy (`businessContext.azureDevOpsOrg` / `azureDevOpsProject`) or from `EIP_AZURE_DEVOPS_ORG` / `EIP_AZURE_DEVOPS_PROJECT`.
+- **CI (e.g. GitHub Actions):** Add a repo or org secret for the PAT (e.g. `EIP_AZURE_DEVOPS_PAT`), map it to the same env var in the workflow, and pass it into the job that runs the host. Do not put the PAT in the workflow YAML or in policy.
+
+**Security alignment:**
+
+- **No secrets in config** — Policy files may contain org/project names and URLs; they must not contain PATs, API keys, or connection strings.
+- **No secrets in artifacts** — findings.json, report.md, results.sarif, run-summary.json, and routing.json never include credentials.
+- **No credential logging** — The host does not log the PAT, the `az` token, or any part of them. Only presence/absence of credential can be inferred from messages like "Work item context skipped" or "fetch returned no data".
+- **Short-lived tokens** — When using `az`, the token is from `get-access-token` and is short-lived; when using a PAT, use a PAT with the minimum scope needed (e.g. Work Items Read) and rotate it regularly.
+
+```bash
+dotnet build ReviewHost.slnx -c Release
+```
+
+Uses `TreatWarningsAsErrors=true` across all projects.
+
+## Tests
+
+```bash
+dotnet test ReviewHost.slnx
+```
+
+xUnit tests cover all plugins, skills, core services, SARIF, suppressions, fingerprints, AI parsing, secret redaction, run summary, trend aggregates, work-item linkage, full work-item context and policy loading.
+
+The **golden set** (`src/ReviewHost.Tests/Golden/Cases/`) holds synthetic PRs from an invented app (`acme-orders-web`) that exercise the architecture, secrets, test-expectation, API-contract, risk and AI-advisory paths end to end. Check that the committed expectations still match with:
+
+```bash
+dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golden/Cases --check
+```
+
+## Capabilities by roadmap phase
+
+- **Deterministic foundation:** runnable host and policy file; `Finding`, `Severity`, `IReviewPlugin` contracts; `ArtifactWriter` and gate logic; `DiffService` and `ReviewContext`; `PluginRunner` (parallel, isolated, time-limited); architecture, secret, test-expectation and PR-risk plugins; GitHub Actions workflow, sticky PR comment, hardening and the reusable workflow for any repository.
+- **Enterprise trust:** `routing.json` from CODEOWNERS; policy overlay; SARIF 2.1.0 and Code Scanning; suppression engine; fingerprints; schema v1.1 metadata; automated tests and the golden set.
+- **Extensibility:** `IReviewSkill` and extracted skills; policy-driven plugin enablement; advisory-only plugins and `Finding.SourcePlugin`; `ReasoningStubPlugin`; multi-assembly split; `crossRepo:` boundaries; `businessContext:` and `incidentFeedback:` hooks.
+- **AI and analytics:** `AICodeReviewPlugin` with secret redaction and cost limits; Azure Blob persistence; `run-summary.json` with trend aggregates and the weekly trend report; PR title/body in context; full Azure DevOps work-item context.
+
+Future candidates are listed in [docs/roadmap.md](../docs/roadmap.md).
+
+## Policy
+
+See `policy/policy.yml` for schema. Key sections: `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
+
+### PR Risk dimensions (deterministic)
+
+`prRisk` now supports dimension-style signals and weighted scoring for advisory review:
+
+- `warnIfComponentComplexityOver` (component-focused complexity proxy)
+- `warnIfChangedFilesOver` / `warnIfDiffLinesOver` (scope and size)
+- `warnIfConditionalLogicOver` / `warnIfBranchingLogicOver` (branch growth)
+- `warnIfCyclomaticComplexityOver` (cyclomatic proxy from diff additions)
+- `warnIfDataApiDependencyFilesOver` (API/data dependency touch count)
+- `warnIfRiskScoreOver` (aggregate weighted score threshold)
+- `componentPathIndicators`, `testPathIndicators`, `apiPathIndicators`, `criticalPathPrefixes`
+- `weights` for `componentComplexity`, `filesTouched`, `conditionalLogic`, `branchingLogic`, `cyclomaticComplexity`, `dataApiDependency`, `testImpact`, `riskUnknowns`
+
+Example:
+
+```yaml
+prRisk:
+  enabled: true
+  warnIfChangedFilesOver: 50
+  warnIfDiffLinesOver: 1500
+  warnIfComponentComplexityOver: 20
+  warnIfConditionalLogicOver: 20
+  warnIfBranchingLogicOver: 10
+  warnIfCyclomaticComplexityOver: 30
+  warnIfDataApiDependencyFilesOver: 3
+  warnIfRiskScoreOver: 70
+  componentPathIndicators: [component, components, .tsx, .jsx]
+  testPathIndicators: [test, tests, spec, __tests__]
+  apiPathIndicators: [api, client, controller, endpoint, contract, swagger, openapi]
+  criticalPathPrefixes: [src/security, src/payments]
+  weights:
+    componentComplexity: 0.12
+    filesTouched: 0.16
+    conditionalLogic: 0.12
+    branchingLogic: 0.10
+    cyclomaticComplexity: 0.14
+    dataApiDependency: 0.12
+    testImpact: 0.14
+    riskUnknowns: 0.10
+```
+
+### Best-practice alignment
+
+EIP's deterministic PR risk model intentionally aligns with common industry patterns:
+
+- **Diff-aware signal scope** (Semgrep diff-aware scans, CodeQL incremental PR analysis): evaluate what changed in the PR, not full-repo noise.
+- **Complexity + change risk** (Sonar-style new-code focus, CodeScene hotspot thinking): surface branch and complexity growth where review effort is highest.
+- **Maintainability deltas** (PyDriller OS-DMM concepts): treat complexity/size/interfacing changes as measurable risk indicators.
+- **PR governance automation** (Danger/reviewdog-style practices): keep review feedback actionable and visible directly in PR checks/comments.

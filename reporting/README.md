@@ -1,0 +1,45 @@
+# Reporting
+
+The Reporting module of the iCode Engineering Intelligence Platform (EIP) holds scheduled reports that run in a target repository's GitHub Actions. They sit beside the PR review: they inform people, and they never block a pull request.
+
+It has three parts.
+
+| Part | Folder | What it does |
+|------|--------|--------------|
+| **Weekly repo health report** | [`repo-health/`](repo-health/) | A workflow rendered from a template. Each week it runs your report script, opens a scored GitHub issue, and posts one comment per category with the detailed findings. |
+| **Daily delivery digest** | [`daily-delivery-digest/`](daily-delivery-digest/) | A ready-to-copy workflow. Each day it lists the PRs merged in the last 24 hours, adds Azure DevOps work items and AI summaries for product managers, and posts a Teams Adaptive Card through Power Automate. |
+| **Playbook** | [`WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md`](WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md) | How to wire GitHub Actions to Power Automate and Teams, plus further notification patterns. |
+
+Tests for the template renderer are in [`tests/`](tests/).
+
+## How it fits with the rest of EIP
+
+The reports follow the same integration routes as the rest of the platform:
+
+- **GitHub CLI (`gh`)**: the repo health report opens its issue and comments with `gh`.
+- **Azure DevOps (REST API)**: the daily digest calls the Azure DevOps Work Items REST API directly (no CLI needed) to read work items linked from PRs with `AB#<id>`. To turn findings into work items with `az boards`, see [docs/integrations.md](../docs/integrations.md).
+- **GitHub Actions**: both reports are scheduled workflows (with a manual "Run workflow" option), so they hook in beside the EIP review workflow.
+- **Dashboards and chat**: the digest posts to Teams through Power Automate; EIP's `run-summary.json` and the weekly trend report can feed the same channels.
+
+n8n is an optional extra for teams that already run it; nothing here needs it.
+
+## Placeholders
+
+Every value that identifies a company is a placeholder. Replace them with your own:
+
+- `<org>`, `<repo>`, `<your-ado-organisation>`, `<your-ado-project>`, `<your-environment-id>`, `<resource>`, `<deployment-name>`, `<team-name>`.
+- Package names use the dummy scope `@acme/...` (for example `@acme/report-tools`).
+- Issue references use `<tracking-issue>`.
+
+## Quick start
+
+1. **Weekly repo health:** edit `repo-health/params.json`, run `repo-health/render.py > repo-health.yml`, copy the result to `.github/workflows/` in the target repository, and create the issue label. See [repo-health/README.md](repo-health/README.md).
+2. **Daily delivery digest:** copy `daily-delivery-digest/daily-delivery-digest.yml` to `.github/workflows/` in the target repository and set its secrets and variables. See [daily-delivery-digest/README.md](daily-delivery-digest/README.md).
+3. **Teams wiring:** follow the 30-minute quick start in the [playbook](WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md).
+
+## Running the tests
+
+```bash
+python3 -m pip install pyyaml
+python3 -m unittest discover -s reporting/tests -v
+```

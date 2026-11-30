@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: a small but logic-dense component change with deliberately low thresholds, so the complexity, dependency, test-impact and overall risk-score signals all fire. With a strict Minor gate, these risk findings fail the gate.",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/components/OrderWidget.tsx",
+    "src/api/ordersClient.ts"
+  ],
+  "unifiedDiff": "+++ b/src/components/OrderWidget.tsx\n+if (a && b) { return value; }\n+switch(kind) { case 1: break; default: break; }\n+if (x || y) { throw new Error(); }\n",
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfChangedFilesOver: 100\n  warnIfDiffLinesOver: 5000\n  warnIfDeletesUnderPaths: []\n  warnIfComponentComplexityOver: 1\n  warnIfConditionalLogicOver: 1\n  warnIfBranchingLogicOver: 1\n  warnIfCyclomaticComplexityOver: 2\n  warnIfDataApiDependencyFilesOver: 0\n  warnIfRiskScoreOver: 10\n",
+  "expectGatePass": false
+}

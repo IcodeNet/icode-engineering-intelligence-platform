@@ -1,0 +1,88 @@
+using ReviewHost.Core;
+using ReviewHost.Plugins;
+
+namespace ReviewHost.Tests.Plugins;
+
+public class SecretRedactionServiceTests
+{
+    [Fact]
+    public void Redact_AwsKey_IsRedacted()
+    {
+        var patterns = new List<SecretPattern>
+        {
+            new("aws-access-key", "AKIA[0-9A-Z]{16}")
+        };
+
+        var content = "config.key = AKIAIOSFODNN7EXAMPLE";
+        var result = SecretRedactionService.Redact(content, patterns);
+
+        Assert.Contains("[REDACTED:aws-access-key]", result);
+        Assert.DoesNotContain("AKIAIOSFODNN7EXAMPLE", result);
+    }
+
+    [Fact]
+    public void Redact_GithubPat_IsRedacted()
+    {
+        var patterns = new List<SecretPattern>
+        {
+            new("github-pat", "ghp_[A-Za-z0-9]{36,}")
+        };
+
+        var content = "token = ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
+        var result = SecretRedactionService.Redact(content, patterns);
+
+        Assert.Contains("[REDACTED:github-pat]", result);
+        Assert.DoesNotContain("ghp_", result);
+    }
+
+    [Fact]
+    public void Redact_Email_IsRedacted()
+    {
+        var content = "contact user@example.com for help";
+        var result = SecretRedactionService.Redact(content, Array.Empty<SecretPattern>());
+
+        Assert.Contains("[REDACTED:email]", result);
+        Assert.DoesNotContain("user@example.com", result);
+    }
+
+    [Fact]
+    public void Redact_IpAddress_IsRedacted()
+    {
+        var content = "server at 192.168.1.100";
+        var result = SecretRedactionService.Redact(content, Array.Empty<SecretPattern>());
+
+        Assert.Contains("[REDACTED:ipv4]", result);
+        Assert.DoesNotContain("192.168.1.100", result);
+    }
+
+    [Fact]
+    public void Redact_NoSecrets_ReturnsSameContent()
+    {
+        var content = "normal code without secrets";
+        var result = SecretRedactionService.Redact(content, Array.Empty<SecretPattern>());
+
+        Assert.Equal(content, result);
+    }
+
+    [Fact]
+    public void Redact_EmptyContent_ReturnsEmpty()
+    {
+        Assert.Equal("", SecretRedactionService.Redact("", Array.Empty<SecretPattern>()));
+    }
+
+    [Fact]
+    public void Redact_MultiplePatterns_AllRedacted()
+    {
+        var patterns = new List<SecretPattern>
+        {
+            new("aws-access-key", "AKIA[0-9A-Z]{16}"),
+            new("github-pat", "ghp_[A-Za-z0-9]{36,}")
+        };
+
+        var content = "aws = AKIAIOSFODNN7EXAMPLE, gh = ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
+        var result = SecretRedactionService.Redact(content, patterns);
+
+        Assert.Contains("[REDACTED:aws-access-key]", result);
+        Assert.Contains("[REDACTED:github-pat]", result);
+    }
+}

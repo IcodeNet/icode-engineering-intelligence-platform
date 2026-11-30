@@ -1,0 +1,137 @@
+using System.Text.Json;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>
+/// Writes run-summary.json — a lightweight per-run digest for dashboard and n8n consumption.
+/// </summary>
+public static class RunSummaryWriter
+{
+    public static void Write(string outputDir, RunSummary summary)
+    {
+        Directory.CreateDirectory(outputDir);
+        var path = Path.Combine(outputDir, "run-summary.json");
+        var json = JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(path, json);
+    }
+
+    public static RunSummary Build(
+        IReadOnlyList<Finding> findings,
+        ArtifactMetadata? metadata,
+        bool gatePassed)
+    {
+        var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
+        var countsBySeverity = activeFindingsList
+            .GroupBy(f => f.Severity.ToString())
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var countsByRule = activeFindingsList
+            .GroupBy(f => f.Rule)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var pluginSummaries = metadata?.PluginOutcomes?.Select(o => new PluginOutcomeSummary
+        {
+            Name = o.Name,
+            Status = o.Status,
+            FindingCount = o.FindingCount,
+            DurationMs = o.DurationMs
+        }).ToList() ?? [];
+
+        var prRisk = metadata?.PrRiskMetrics ?? PrRiskMetricsBuilder.Build(
+            findings,
+            metadata?.ChangedFileCount ?? 0,
+            metadata?.DiffLineCount ?? 0);
+
+        // Trend-friendly aggregates (risk tier/score, top rules, top files by finding count)
+        var topRecurringRules = countsByRule
+            .OrderByDescending(kv => kv.Value)
+            .Take(10)
+            .Select(kv => new RuleCount(kv.Key, kv.Value))
+            .ToList();
+        var topFilesByFindings = activeFindingsList
+            .Where(f => !string.IsNullOrEmpty(f.File))
+            .GroupBy(f => f.File!)
+            .OrderByDescending(g => g.Count())
+            .Take(10)
+            .Select(g => new FileCount(g.Key, g.Count()))
+            .ToList();
+
+        var trend = new TrendAggregates
+        {
+            RiskTier = prRisk.RiskTier,
+            RiskScore = prRisk.RiskScore,
+            TopRecurringRules = topRecurringRules,
+            TopFilesByFindings = topFilesByFindings
+        };
+
+        return new RunSummary
+        {
+            SchemaVersion = "1.0",
+            Repository = metadata?.Repository,
+            PullRequestNumber = metadata?.PullRequestNumber,
+            Branch = metadata?.Branch,
+            BaseSha = metadata?.BaseSha,
+            HeadSha = metadata?.HeadSha,
+            Timestamp = metadata?.Timestamp ?? DateTime.UtcNow,
+            RunId = metadata?.RunId,
+            GatePassed = gatePassed,
+            TotalFindings = findings.Count,
+            ActiveFindings = activeFindingsList.Count,
+            SuppressedFindings = findings.Count - activeFindingsList.Count,
+            CountsBySeverity = countsBySeverity,
+            CountsByRule = countsByRule,
+            ChangedFileCount = metadata?.ChangedFileCount ?? 0,
+            DiffLineCount = metadata?.DiffLineCount ?? 0,
+            ExecutionDurationMs = metadata?.ExecutionDurationMs ?? 0,
+            PluginOutcomes = pluginSummaries,
+            PrRiskMetrics = prRisk,
+            Trend = trend
+        };
+    }
+}
+
+public sealed record RunSummary
+{
+    public required string SchemaVersion { get; init; }
+    public string? Repository { get; init; }
+    public int? PullRequestNumber { get; init; }
+    public string? Branch { get; init; }
+    public string? BaseSha { get; init; }
+    public string? HeadSha { get; init; }
+    public DateTime Timestamp { get; init; }
+    public string? RunId { get; init; }
+    public bool GatePassed { get; init; }
+    public int TotalFindings { get; init; }
+    public int ActiveFindings { get; init; }
+    public int SuppressedFindings { get; init; }
+    public Dictionary<string, int> CountsBySeverity { get; init; } = new();
+    public Dictionary<string, int> CountsByRule { get; init; } = new();
+    public int ChangedFileCount { get; init; }
+    public int DiffLineCount { get; init; }
+    public long ExecutionDurationMs { get; init; }
+    public List<PluginOutcomeSummary> PluginOutcomes { get; init; } = [];
+    public PrRiskMetricsSummary? PrRiskMetrics { get; init; }
+    /// <summary>Trend-friendly aggregates for dashboards and weekly digest.</summary>
+    public TrendAggregates? Trend { get; init; }
+}
+
+/// <summary>Per-run trend aggregates for reporting and dashboards.</summary>
+public sealed record TrendAggregates
+{
+    public string RiskTier { get; init; } = "Low";
+    public int? RiskScore { get; init; }
+    public IReadOnlyList<RuleCount> TopRecurringRules { get; init; } = [];
+    public IReadOnlyList<FileCount> TopFilesByFindings { get; init; } = [];
+}
+
+public sealed record RuleCount(string Rule, int Count);
+public sealed record FileCount(string File, int Count);
+
+public sealed record PluginOutcomeSummary
+{
+    public required string Name { get; init; }
+    public required string Status { get; init; }
+    public int FindingCount { get; init; }
+    public long DurationMs { get; init; }
+}
