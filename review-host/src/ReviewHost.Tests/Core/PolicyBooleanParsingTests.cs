@@ -85,7 +85,7 @@ public class PolicyBooleanParsingTests : IDisposable
     {
         var path = WriteTempYaml("inlineSuppressions:\n  enabled: nope\n");
         Assert.True(PolicyLoader.LoadInlineSuppressionsEnabled(path));
-        Assert.Equal(["inlineSuppressions.enabled: 'nope' is not a boolean; using true"], PolicyLoader.GetBooleanWarnings(path));
+        Assert.Equal("inlineSuppressions.enabled: 'nope' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
     }
 
     [Theory]
@@ -105,7 +105,7 @@ public class PolicyBooleanParsingTests : IDisposable
     {
         var path = WriteTempYaml("gate:\n  advisoryOnly: fasle\n");
         Assert.True(PolicyLoader.LoadGate(path).AdvisoryOnly);
-        Assert.Equal(["gate.advisoryOnly: 'fasle' is not a boolean; using true"], PolicyLoader.GetBooleanWarnings(path));
+        Assert.Equal("gate.advisoryOnly: 'fasle' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public class PolicyBooleanParsingTests : IDisposable
         Assert.Contains("PrRisk", advisory);
         Assert.DoesNotContain("ArchitectureBoundary", advisory);
         Assert.Contains("AICodeReview", advisory);
-        Assert.Equal(["AICodeReview"], PolicyLoader.LoadIgnoredAIAdvisoryOverrides(path));
+        Assert.Equal("AICodeReview", Assert.Single(PolicyLoader.LoadIgnoredAIAdvisoryOverrides(path)));
         Assert.Empty(PolicyLoader.GetBooleanWarnings(path));
     }
 
