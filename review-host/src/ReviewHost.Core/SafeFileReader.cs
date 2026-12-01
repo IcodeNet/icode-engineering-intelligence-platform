@@ -178,17 +178,16 @@ public static class SafeFileReader
 
 /// <summary>
 /// Counts the files a run skipped because they were not safe to read, so a run reports one note instead of one per file.
-/// A missing file is not counted: a deleted file is a normal change.
+/// Only symbolic links and oversize files are counted. A missing file (a deleted file), a directory (a submodule) and a path outside
+/// the repository are skipped without a note.
 /// </summary>
 public sealed class SafeReadSkips
 {
     private int _links;
-    private int _notRegular;
     private int _tooLarge;
-    private int _outside;
 
     /// <summary>The number of files skipped.</summary>
-    public int Count => _links + _notRegular + _tooLarge + _outside;
+    public int Count => _links + _tooLarge;
 
     /// <summary>Records the status of one read.</summary>
     public void Record(SafeReadStatus status)
@@ -196,9 +195,7 @@ public sealed class SafeReadSkips
         switch (status)
         {
             case SafeReadStatus.SymbolicLink: _links++; break;
-            case SafeReadStatus.NotRegularFile: _notRegular++; break;
             case SafeReadStatus.TooLarge: _tooLarge++; break;
-            case SafeReadStatus.OutsideRepository: _outside++; break;
         }
     }
 
@@ -212,10 +209,6 @@ public sealed class SafeReadSkips
             parts.Add($"{_links} a symbolic link or under one");
         if (_tooLarge > 0)
             parts.Add($"{_tooLarge} larger than {MaxMegabytes} MB");
-        if (_notRegular > 0)
-            parts.Add($"{_notRegular} not a regular file");
-        if (_outside > 0)
-            parts.Add($"{_outside} outside the repository");
         return $"{prefix}: {Count} changed file(s) were not read ({string.Join(", ", parts)})";
     }
 

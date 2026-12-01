@@ -131,11 +131,13 @@ public class SafeFileReaderTests : IDisposable
     }
 
     [Fact]
-    public void Skips_GiveOneNotePerRun_AndIgnoreMissingFiles()
+    public void Skips_GiveOneNotePerRun_AndIgnoreMissingFilesAndDirectories()
     {
         var skips = new SafeReadSkips();
         skips.Record(SafeReadStatus.Ok);
         skips.Record(SafeReadStatus.Missing);
+        skips.Record(SafeReadStatus.NotRegularFile);
+        skips.Record(SafeReadStatus.OutsideRepository);
         Assert.Null(skips.ToNote("x"));
 
         skips.Record(SafeReadStatus.SymbolicLink);
