@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Downloads the prebuilt Review Host for a release tag, verifies it and extracts the executable.
+# Fails closed: any checksum, archive-shape or attestation problem stops the run before anything
+# from the archive executes.
+#
+# Environment:
+#   EIP_VERSION            release tag, for example v1.1.0 (required)
+#   EIP_REPOSITORY         <owner>/<repo> that publishes the release (required unless EIP_LOCAL_ASSET_DIR)
+#   EIP_DEST_DIR           directory that receives the ReviewHost executable (required)
+#   GH_TOKEN               token for gh (required unless EIP_LOCAL_ASSET_DIR)
+#   EIP_EXPECTED_COMMIT    full commit SHA of the release tag; the attestation must be bound to it
+#                          (required while attestation verification is on)
+#   EIP_VERIFY_ATTESTATION true (default) verifies build provenance with `gh attestation verify`
+#                          (source ref, source commit, hosted runner); false skips it (tests only).
+#                          A missing `gh attestation` command is an error.
+#   EIP_LOCAL_ASSET_DIR    test hook: read the two assets from this directory instead of the release
+set -euo pipefail
+
+asset="eip-review-host-linux-x64.tar.gz"
+version="${EIP_VERSION:?EIP_VERSION is required}"
+dest="${EIP_DEST_DIR:?EIP_DEST_DIR is required}"
+verify_attestation="${EIP_VERIFY_ATTESTATION:-true}"
+
+if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+  echo "::error::eip-version must look like v1.2.3, got '${version}'"
+  exit 1
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+if [[ -n "${EIP_LOCAL_ASSET_DIR:-}" ]]; then
+  cp -- "${EIP_LOCAL_ASSET_DIR}/${asset}" "${EIP_LOCAL_ASSET_DIR}/${asset}.sha256" "${work}/" \
+    || { echo "::error::assets not found in ${EIP_LOCAL_ASSET_DIR}"; exit 1; }
+else
+  repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
+  gh release download "${version}" --repo "${repo}" \
+    --pattern "${asset}" --pattern "${asset}.sha256" --dir "${work}" \
+    || { echo "::error::could not download ${asset} and its checksum from release ${version} of ${repo}. Check that the release exists and has binaries attached."; exit 1; }
+fi
+
+# Checksum: the .sha256 file holds "<64 hex>  <name>"; compare the hash to the archive's own.
+expected="$(awk 'NR==1 {print tolower($1)}' "${work}/${asset}.sha256")"
+if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::${asset}.sha256 does not start with a SHA-256 hash"
+  exit 1
+fi
+actual="$(sha256sum "${work}/${asset}" | awk '{print $1}')"
+if [[ "${expected}" != "${actual}" ]]; then
+  echo "::error::checksum mismatch for ${asset}: expected ${expected}, got ${actual}"
+  exit 1
+fi
+echo "Checksum verified: ${actual}"
+
+# Provenance: proves the archive was built by this repository's release workflow, run from the
+# release tag, at the tag's commit, on a GitHub-hosted runner. Fails closed.
+if [[ "${verify_attestation}" == "true" ]]; then
+  repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
+  commit="${EIP_EXPECTED_COMMIT:-}"
+  if [[ ! "${commit}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "::error::EIP_EXPECTED_COMMIT must be the full 40-character commit SHA of ${version}"
+    exit 1
+  fi
+  if ! gh attestation verify --help >/dev/null 2>&1; then
+    echo "::error::gh attestation is not available; cannot verify build provenance"
+    exit 1
+  fi
+  gh attestation verify "${work}/${asset}" --repo "${repo}" \
+    --signer-workflow "${repo}/.github/workflows/release.yml" \
+    --source-ref "refs/tags/${version}" \
+    --source-digest "${commit}" \
+    --deny-self-hosted-runners \
+    || { echo "::error::build provenance verification failed for ${asset}"; exit 1; }
+  echo "Build provenance verified"
+fi
+
+# The archive holds exactly one entry, ReviewHost. Anything else is refused before extraction.
+entries="$(tar -tzf "${work}/${asset}")"
+if [[ "${entries}" != "ReviewHost" ]]; then
+  echo "::error::${asset} must contain exactly one entry named ReviewHost"
+  exit 1
+fi
+
+# The entry must be a regular file: a symlink, hardlink or directory is refused.
+kind="$(tar -tvzf "${work}/${asset}" | cut -c1)"
+if [[ "${kind}" != "-" ]]; then
+  echo "::error::the ReviewHost entry in ${asset} is not a regular file"
+  exit 1
+fi
+
+mkdir -p -- "${dest}"
+tar -xzf "${work}/${asset}" -C "${dest}" --no-same-owner --no-same-permissions ReviewHost
+chmod 0755 "${dest}/ReviewHost"
+echo "Review Host ${version} extracted to ${dest}/ReviewHost"

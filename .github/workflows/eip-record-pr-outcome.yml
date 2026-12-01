@@ -12,6 +12,11 @@ on:
         required: false
         default: run-summary-for-outcome
         type: string
+      eip-ref:
+        description: EIP repo ref (tag or commit SHA) to take the outcome script from. Empty uses the EIP default branch; set it to pin.
+        required: false
+        default: ""
+        type: string
       merged:
         description: Whether the PR was merged (true) or closed without merge (false)
         required: true
@@ -30,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download run-summary from previous job
-        uses: actions/download-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ inputs.run_summary_artifact_name }}
 
@@ -38,7 +43,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
-          ref: master  # EIP default branch; pin a tag or SHA for production
+          ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
 

@@ -53,6 +53,11 @@ on:
         required: false
         default: ""
         type: string
+      eip-version:
+        description: "Release tag of a published EIP release, for example v1.1.0. When set (with eip-ref), the workflow downloads the prebuilt Review Host binary from that release, verifies its checksum and build provenance, and runs it instead of building from source. eip-ref must resolve to the commit of the same tag. Empty (default) builds the Review Host from eip-ref."
+        required: false
+        default: ""
+        type: string
       request-reviewers:
         description: If true, set PR reviewers from routing.json (CODEOWNERS-based, read from the PR base commit when eip-ref is set). Off by default; only when not a fork.
         required: false
@@ -256,9 +261,42 @@ jobs:
         if: ${{ inputs.eip-ref != '' }}
         env:
           EIP_REF: ${{ inputs.eip-ref }}
+          EIP_VERSION: ${{ inputs.eip-version }}
         run: |
           echo "EIP ref (input): ${EIP_REF}"
+          echo "EIP version (input): ${EIP_VERSION:-<none: build from source>}"
           cd .eip-repo && echo "EIP commit SHA: $(git rev-parse HEAD)" && git log -1 --oneline && cd ..
+
+      # eip-version selects a prebuilt binary, so the scripts the workflow runs (eip-ref) and the binary
+      # (eip-version) must be the same commit. Checked in the fresh checkout, before it moves, because
+      # the checkout's git credentials are tied to its original path.
+      - name: Check eip-ref matches eip-version
+        id: tagcheck
+        if: ${{ inputs.eip-version != '' }}
+        shell: bash
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_VERSION: ${{ inputs.eip-version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${EIP_REF}" ]]; then
+            echo "::error::eip-version requires eip-ref (use the same tag or its commit SHA)"
+            exit 1
+          fi
+          if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::eip-version must look like v1.2.3, got '${EIP_VERSION}'"
+            exit 1
+          fi
+          cd .eip-repo
+          git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
+          tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
+          head_sha="$(git rev-parse HEAD)"
+          if [[ "${tag_sha}" != "${head_sha}" ]]; then
+            echo "::error::eip-ref (${head_sha}) is not the commit of ${EIP_VERSION} (${tag_sha}); set eip-ref to ${EIP_VERSION} or that commit"
+            exit 1
+          fi
+          echo "eip-ref ${EIP_REF} is ${EIP_VERSION} (${tag_sha})"
+          echo "tag-sha=${tag_sha}" >> "${GITHUB_OUTPUT}"
 
       # actions/checkout only writes inside the workspace, so EIP lands in .eip-repo beneath the PR files.
       # MSBuild, NuGet and the .NET SDK probe parent directories for Directory.Build.*, nuget.config and
@@ -277,24 +315,43 @@ jobs:
           ln -s "${EIP_DIR}" .eip-repo
 
       # --- Bootstrap path: get EIP scripts when not using Review Host ---
+      # eip-ref is empty on this path, so the checkout takes the EIP default branch. Set eip-ref to pin it.
       - name: Checkout EIP (scripts for bootstrap path)
         if: ${{ inputs.eip-ref == '' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
-          ref: master  # EIP default branch; pin a tag or SHA for production
+          ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
 
+      - name: Warn that the bootstrap path is not pinned
+        if: ${{ inputs.eip-ref == '' }}
+        run: echo "::warning title=EIP not pinned::eip-ref is empty, so the bootstrap scripts come from the EIP default branch. Set eip-ref to a release tag or full commit SHA to pin them."
+
+      # --- Prebuilt binary (eip-version) ---
+      # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
+      - name: Download and verify prebuilt Review Host
+        if: ${{ inputs.eip-ref != '' && inputs.eip-version != '' }}
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
+          EIP_DEST_DIR: ${{ runner.temp }}/eip-host
+          GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-review-host.sh
+        run: bash "${EIP_SCRIPT}"
+
       - name: Setup .NET
-        if: ${{ inputs.eip-ref != '' }}
+        if: ${{ inputs.eip-ref != '' && inputs.eip-version == '' }}
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: "10.0.x"
 
       # Runs from runner.temp with real (non-symlink) paths so that no probing reaches the PR workspace.
       - name: Build Review Host
-        if: ${{ inputs.eip-ref != '' }}
+        if: ${{ inputs.eip-ref != '' && inputs.eip-version == '' }}
         working-directory: ${{ runner.temp }}/eip-repo/review-host
         run: |
           dotnet build ReviewHost.slnx -c Release
@@ -308,6 +365,7 @@ jobs:
           EIP_POLICY_PATH: ${{ steps.policy.outputs.path }}
           EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
           EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
+          EIP_HOST_BIN: ${{ inputs.eip-version != '' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
           EIP_OUTPUT: ${{ github.workspace }}/.eip-out
           EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -327,7 +385,11 @@ jobs:
           if [[ -n "${EIP_PR_BODY:-}" && ${#EIP_PR_BODY} -gt 8192 ]]; then
             export EIP_PR_BODY="${EIP_PR_BODY:0:8192}"
           fi
-          dotnet "$EIP_HOST_DLL"
+          if [[ -n "${EIP_HOST_BIN}" ]]; then
+            "${EIP_HOST_BIN}"
+          else
+            dotnet "${EIP_HOST_DLL}"
+          fi
         # advisory-only is a boolean input: when true, a gate failure (host exit 1) does not fail the job.
         continue-on-error: ${{ inputs.advisory-only }}
 
