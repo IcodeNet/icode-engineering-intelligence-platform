@@ -61,9 +61,9 @@ Each run uploads `findings.json` and `report.md`, and can also upload `results.s
 
 * **Your code stays in your tenant.** The review runs on your runners. Outbound calls happen only for features you switch on: your Azure OpenAI endpoint, your Azure Blob Storage account and Azure DevOps.
 * **Rules decide; AI advises.** Deterministic checks decide the gate. AI findings never gate a merge, whatever the policy says.
-* **Policy is code you review.** One YAML file in your repository, changed by pull request, with suppressions that carry a reason and an expiry date.
+* **Policy is code you review.** One YAML file in your repository, changed by pull request, with policy suppressions that carry a reason and an expiry date, and inline markers that are visible in review.
 * **Results appear where you already work.** A sticky comment, a risk label, Code Scanning annotations and a native check.
-* **Every run leaves evidence.** Five artefacts per run, including failed runs, with stable fingerprints.
+* **Every run leaves evidence.** Five artefacts per run, including runs where the gate fails, with stable fingerprints.
 * **Open source, no seat licence.** MIT licensed. You pay for Actions minutes and any Azure usage you choose.
 
 Read [Why EIP for enterprises](docs/why-eip.md), then follow the staged adoption path in the [wiki](docs/wiki/Home.md).

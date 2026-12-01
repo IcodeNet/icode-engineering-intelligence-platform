@@ -165,7 +165,7 @@ plugins:
     enabled: false
 ```
 
-Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `IncidentCorrelation`, `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
+Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
 
 ## Risk thresholds and critical paths
 

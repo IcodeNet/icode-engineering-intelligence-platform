@@ -57,7 +57,7 @@ Only leaked secrets block at this level, with the default patterns.
 
 ## Step b: block at `Major`
 
-After two weeks at step a with no false block left unresolved:
+After about two weeks at step a (a rule of thumb) with no false block left unresolved:
 
 ```yaml
 gate:
@@ -90,7 +90,7 @@ A plugin with `advisoryOnly: true` still reports findings in every artefact. The
 
 1. Open the sticky comment. Each finding names the file, the line and a suggestion.
 2. Fix the code, or
-3. Suppress a confirmed false positive with a reason and an expiry date, in a separate reviewed change to the policy or as an inline marker. See [Policy cookbook: suppressions](Policy-cookbook.md#suppressions-with-expiry).
+3. Suppress a confirmed false positive, in a separate reviewed change. A policy suppression takes a reason and an expiry date; an inline marker carries neither, so use the policy route when you need an expiry. See [Policy cookbook: suppressions](Policy-cookbook.md#suppressions-with-expiry).
 
 Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource`, so the audit trail keeps them.
 
@@ -118,8 +118,8 @@ Track time from a failed gate to the next passing run yourself, from the run tim
 
 ## Exit criteria
 
-- Two weeks at each step with no false block left unresolved.
-- Every suppression carries a reason and an expiry date.
+- About two weeks at each step (a rule of thumb) with no false block left unresolved.
+- Every policy suppression carries a reason and an expiry date, and a code owner reviews inline markers.
 - Changes to the policy go through code owner review.
 
 Move on to [Adoption 3: Organisation](Adoption-3-Organisation.md).

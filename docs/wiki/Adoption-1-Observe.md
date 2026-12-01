@@ -62,6 +62,8 @@ incidentFeedback:
   enabled: false
 ```
 
+Replace the example paths (`src/ui`, `src/server/db`, `src`, `tests`) with yours before you commit.
+
 What each section does:
 
 - `gate.advisoryOnly: true` means the gate always passes. Findings are still reported.
@@ -98,7 +100,7 @@ jq '{pr: .PullRequestNumber, active: .ActiveFindings, suppressed: .SuppressedFin
 
 ## Exit criteria
 
-- About 20 pull requests have run with all plugins reporting `success`.
+- About 20 pull requests (a rule of thumb) have run with all plugins reporting `success`.
 - Each rule's findings have been reviewed once.
 - Noisy rules are tuned, or suppressed with a reason and an expiry date.
 - The team agrees that `Blocker` findings (leaked secrets by default) are trustworthy.

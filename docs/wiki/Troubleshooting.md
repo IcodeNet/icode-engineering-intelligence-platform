@@ -11,7 +11,7 @@ Work through these in order:
 1. **Fork pull request.** The comment step is skipped for forks. Read the report in the job summary or the `eip-report` artefact.
 2. **Read-only token.** Dependabot pull requests and some organisation defaults give the job a read-only `GITHUB_TOKEN`. Grant `pull-requests: write` in the caller workflow. For Dependabot, either skip the job with `github.actor != 'dependabot[bot]'` in the job `if:` or accept the missing comment.
 3. **Missing permission in the caller.** A called workflow gets at most the permissions its caller grants. The caller needs all four: `contents: read`, `pull-requests: write`, `issues: write`, `security-events: write`.
-4. **Organisation setting.** Enable **Allow GitHub Actions to create and approve pull requests** under **Settings, Actions, General, Workflow permissions**.
+4. **Read-only default token.** The organisation or repository default token is read-only and the caller grants no write permissions. Grant the four permissions in the caller. If the organisation caps the maximum token permission, ask an administrator to allow them.
 5. **Draft pull request.** The template skips drafts (`!github.event.pull_request.draft`). Mark the pull request ready for review.
 
 The log line `Sticky comment upsert: head.repo.fork = ...` shows which branch the step took.

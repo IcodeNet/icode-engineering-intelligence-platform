@@ -48,7 +48,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 ### 2. Rules decide; AI advises
 
-**What it means.** Deterministic plugins are functions of the diff, the changed files and the policy. AI findings never gate a merge, whatever the policy says.
+**What it means.** Deterministic plugins use only the diff, the checked-out repository (files, git history, `CODEOWNERS`) and the policy. They make no network calls and use no model. AI findings never gate a merge, whatever the policy says.
 
 - `IAIReviewPlugin` marks AI plugins and `AIPluginNames` lists them (`AICodeReview`, `ReasoningStub`).
 - `GateLogic.Passes` drops every finding whose source plugin is in `AIPluginNames` before it compares severity with the threshold.
@@ -59,7 +59,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 ### 3. Policy is code you review
 
-**What it means.** The policy is a YAML file in your repository, so a change to a threshold or a rule goes through the same pull request review as code. The effective policy is the EIP base policy plus your repository policy. A section in your repository policy replaces the whole base section; sections you omit use the base. Suppressions carry a reason and an optional expiry.
+**What it means.** The policy is a YAML file in your repository, so a change to a threshold or a rule goes through the same pull request review as code. The effective policy is the EIP base policy plus your repository policy. A section in your repository policy replaces the whole base section; sections you omit use the base. Policy suppressions take a reason and an optional expiry date; inline `eip-ignore` markers carry neither and are reviewed as code.
 
 **Planned, not built.** Organisation-level policy inheritance (one policy governing many repositories) is on the [roadmap](roadmap.md). Today each repository carries its own policy file.
 

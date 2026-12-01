@@ -1,6 +1,6 @@
 # EIP wiki
 
-The iCode Engineering Intelligence Platform (EIP) reviews every pull request with deterministic rules and optional advisory AI, publishes the result through native GitHub checks, comments and Code Scanning, and writes structured artefacts for every run.
+The iCode Engineering Intelligence Platform (EIP) reviews every pull request with deterministic rules and optional advisory AI, publishes the result as a job status that a branch rule can require, a sticky comment and Code Scanning annotations, and writes structured artefacts for every run.
 
 - It runs in your GitHub Actions, on your runners, with a policy file in your repository.
 - Deterministic rules decide the gate. AI findings never gate a merge.
