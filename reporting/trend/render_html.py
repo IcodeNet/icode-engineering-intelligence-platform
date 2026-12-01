@@ -10,6 +10,7 @@ import hashlib
 import html
 
 from aggregate import DEGRADED_REASONS, SKIP_REASONS
+from outcomes import EXCLUDE_REASONS
 from render_markdown import clean
 
 STYLE = """
@@ -106,6 +107,53 @@ def bar_chart(label, rows, key):
         parts.append('<text x="{}" y="{}">{}</text>'.format(name_w + 12 + length, y + 14, row["findings"]))
     parts.append("</svg>")
     return "\n".join(parts)
+
+
+def rate(value, low):
+    return pct(value) + (" (few)" if low and value is not None else "")
+
+
+def outcomes_html(out):
+    """HTML fragments for the per-finding outcomes section."""
+    prs, found = out["pullRequests"], out["findings"]
+    parts = ["<h2>Per-finding outcomes</h2>"]
+    if prs["seen"] == 0:
+        parts.append("<p>No pull request data was found. <code>fetch</code> records it beside each run; a folder "
+                     "of runs that you collected yourself needs a <code>run-meta.json</code> in each run folder.</p>")
+        return parts
+    parts.append(table("Per-finding outcomes", ["Measure", "Value"], [
+        ["Pull requests with outcomes", prs["analysed"]],
+        ["Merged", prs["merged"]], ["Closed without merge", prs["closed"]],
+        ["Open", prs["open"]], ["State unknown", prs["unknown"]],
+        ["Findings tracked", found["raised"]],
+        ["Fixed", found["fixed"]], ["Suppressed", found["suppressed"]],
+        ["Present at merge", found["presentAtMerge"]], ["Present at close", found["presentAtClose"]],
+        ["In open or unknown pull requests", found["unsettled"]],
+        ["Advisory (included above)", found["advisory"]],
+        ["Already on the baseline (not tracked)", found["existingExcluded"]],
+        ["Fix rate", rate(found["fixRate"], found["lowSample"])],
+        ["Suppression rate", rate(found["suppressionRate"], found["lowSample"])],
+        ["Present-at-merge rate", rate(found["presentAtMergeRate"], found["lowSample"])]], numeric=(1,)))
+    parts.append("<p>Rates cover the {} findings of merged and closed pull requests. The fix rate is the share "
+                 "that was absent from the last review. It is a proxy, not precision: a finding also disappears "
+                 "when its code is removed or a rule is changed. A rate marked (few) rests on fewer than 5 "
+                 "findings.</p>".format(found["settled"]))
+    if prs["v1Only"] or prs["singleRun"]:
+        parts.append("<p>Pull requests matched by the line-dependent fingerprint: {}. Pull requests with a single "
+                     "run: {}.</p>".format(prs["v1Only"], prs["singleRun"]))
+    if out["rules"]["top"]:
+        parts.append(table("Outcomes per rule",
+                           ["Rule", "Raised", "Fixed", "Suppressed", "At merge", "At close", "Open or unknown",
+                            "Advisory", "Fix rate", "Suppression rate"],
+                           [[esc(r["rule"]), r["raised"], r["fixed"], r["suppressed"], r["presentAtMerge"],
+                             r["presentAtClose"], r["unsettled"], r["advisory"], rate(r["fixRate"], r["lowSample"]),
+                             rate(r["suppressionRate"], r["lowSample"])] for r in out["rules"]["top"]],
+                           numeric=(1, 2, 3, 4, 5, 6, 7, 8, 9), text=(0,)))
+    if prs["excluded"]:
+        parts.append(table("Pull requests left out", ["Reason", "Pull requests"],
+                           [[html.escape(EXCLUDE_REASONS[e["reason"]]), e["pullRequests"]] for e in prs["excluded"]],
+                           numeric=(1,)))
+    return parts
 
 
 def render(report, title="EIP trend report", repository=None):
@@ -215,6 +263,8 @@ def render(report, title="EIP trend report", repository=None):
                              ["Measure", "Findings"],
                              [["New", base["new"]], ["Existing", base["existing"]], ["Resolved", base["resolved"]]],
                              numeric=(1,)))
+
+        out += outcomes_html(report["outcomes"])
 
     if runs["skipped"] or runs["summaryOnly"]:
         out.append("<h2>Data quality</h2>")

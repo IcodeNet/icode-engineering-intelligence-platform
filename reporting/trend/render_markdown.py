@@ -9,6 +9,7 @@ interpreted. Numbers are formatted from integers and decimals.
 import unicodedata
 
 from aggregate import DEGRADED_REASONS, SKIP_REASONS
+from outcomes import EXCLUDE_REASONS
 
 MAX_CELL = 120
 MAX_BODY_BYTES = 60000
@@ -44,6 +45,56 @@ def table(headers, rows):
     lines = ["| " + " | ".join(headers) + " |", "|" + "|".join(" --- " for _ in headers) + "|"]
     for row in rows:
         lines.append("| " + " | ".join(str(c) for c in row) + " |")
+    return lines
+
+
+def rate(value, low):
+    return pct(value) + (" (few)" if low and value is not None else "")
+
+
+def outcomes_lines(out):
+    """Markdown lines for the per-finding outcomes section."""
+    prs, found = out["pullRequests"], out["findings"]
+    lines = ["## Per-finding outcomes", ""]
+    if prs["seen"] == 0:
+        lines += ["No pull request data was found. `fetch` records it beside each run; a folder of runs that you "
+                  "collected yourself needs a `run-meta.json` in each run folder.", ""]
+        return lines
+    lines += table(["Measure", "Value"], [
+        ["Pull requests with outcomes", prs["analysed"]],
+        ["Merged", prs["merged"]], ["Closed without merge", prs["closed"]],
+        ["Open", prs["open"]], ["State unknown", prs["unknown"]],
+        ["Findings tracked", found["raised"]],
+        ["Fixed", found["fixed"]], ["Suppressed", found["suppressed"]],
+        ["Present at merge", found["presentAtMerge"]], ["Present at close", found["presentAtClose"]],
+        ["In open or unknown pull requests", found["unsettled"]],
+        ["Advisory (included above)", found["advisory"]],
+        ["Already on the baseline (not tracked)", found["existingExcluded"]],
+        ["Fix rate", rate(found["fixRate"], found["lowSample"])],
+        ["Suppression rate", rate(found["suppressionRate"], found["lowSample"])],
+        ["Present-at-merge rate", rate(found["presentAtMergeRate"], found["lowSample"])],
+    ])
+    lines.append("")
+    lines.append("Rates cover the {} findings of merged and closed pull requests. The fix rate is the share that "
+                 "was absent from the last review. It is a proxy, not precision: a finding also disappears when "
+                 "its code is removed or a rule is changed. A rate marked (few) rests on fewer than 5 findings."
+                 .format(found["settled"]))
+    if prs["v1Only"] or prs["singleRun"]:
+        lines.append("")
+        lines.append("Pull requests matched by the line-dependent fingerprint: {}. Pull requests with a single run: {}."
+                     .format(prs["v1Only"], prs["singleRun"]))
+    lines.append("")
+    if out["rules"]["top"]:
+        lines += table(["Rule", "Raised", "Fixed", "Suppressed", "At merge", "At close", "Open or unknown",
+                        "Advisory", "Fix rate", "Suppression rate"],
+                       [[code(r["rule"]), r["raised"], r["fixed"], r["suppressed"], r["presentAtMerge"],
+                         r["presentAtClose"], r["unsettled"], r["advisory"], rate(r["fixRate"], r["lowSample"]),
+                         rate(r["suppressionRate"], r["lowSample"])] for r in out["rules"]["top"]])
+        lines.append("")
+    if prs["excluded"]:
+        lines += table(["Reason", "Pull requests"],
+                       [[EXCLUDE_REASONS[e["reason"]], e["pullRequests"]] for e in prs["excluded"]])
+        lines.append("")
     return lines
 
 
@@ -154,6 +205,8 @@ def render(report, title="EIP trend report", repository=None):
             lines.append("")
             lines.append("Totals over {} runs that compared against a baseline.".format(base["runs"]))
             lines.append("")
+
+        lines += outcomes_lines(report["outcomes"])
 
     if runs["skipped"] or runs["summaryOnly"]:
         lines += ["## Data quality", ""]
