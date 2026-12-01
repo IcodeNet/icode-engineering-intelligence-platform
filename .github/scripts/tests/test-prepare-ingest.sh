@@ -67,7 +67,7 @@ else echo "FAIL - validate empties the directory"; failures=$((failures + 1)); f
 
 finish() { # finish <names> [download outcome]
   : > "${root}/gh-output"
-  EIP_INGEST_DOWNLOAD_OUTCOME="${2:-success}" EIP_INGEST_NAMES="$1" EIP_INGEST_DIR="${root}/ingest" GITHUB_WORKSPACE="${root}/ws" \
+  EIP_INGEST_DOWNLOAD_OUTCOME="${2:-success}" EIP_INGEST_NAMES="$1" EIP_INGEST_DIR="${root}/ingest" GITHUB_WORKSPACE="${root}/ws" RUNNER_TEMP="${root}" \
     GITHUB_OUTPUT="${root}/gh-output" bash "${script}" finish > "${root}/out.log" 2>&1
   rc=$?
 }
