@@ -26,16 +26,34 @@ TEST_FILE = re.compile(r"(^test_.*\.py$)|(_test\.\w+$)|(\.(test|spec)\.\w+$)")
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
 
 
+def children(folder):
+    """Return the entries of folder in name order, or an empty list when folder is unreadable."""
+    try:
+        return sorted(folder.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+
+
 def walk(root):
-    """Yield every file under root in sorted order, skipping vendored and build folders."""
-    for entry in sorted(root.iterdir(), key=lambda p: p.name):
-        if entry.is_symlink():
+    """Yield every file under root in sorted order, skipping vendored and build folders.
+
+    The walk is iterative, so a very deep tree cannot exhaust the recursion limit. Symlinks are
+    never followed, and an unreadable folder is skipped on its own.
+    """
+    # The root itself must be readable; only folders below it are skipped on error.
+    stack = sorted(root.iterdir(), key=lambda p: p.name, reverse=True)
+    while stack:
+        entry = stack.pop()
+        try:
+            if entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if entry.name not in SKIP_DIRS:
+                    stack.extend(reversed(children(entry)))
+            elif entry.is_file():
+                yield entry
+        except OSError:
             continue
-        if entry.is_dir():
-            if entry.name not in SKIP_DIRS:
-                yield from walk(entry)
-        elif entry.is_file():
-            yield entry
 
 
 def check(cid, title, status, detail):
@@ -62,9 +80,16 @@ def documentation(root, _files):
 
 def workflow_files(root):
     folder = root / ".github" / "workflows"
-    if not folder.is_dir():
+    if folder.is_symlink() or not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.suffix in (".yml", ".yaml") and p.is_file())
+    return sorted(p for p in children(folder)
+                  if p.suffix in (".yml", ".yaml") and not p.is_symlink() and p.is_file())
+
+
+def read_workflow(path):
+    """Read at most LARGE_FILE_BYTES of a workflow file as text."""
+    with path.open("rb") as handle:
+        return handle.read(LARGE_FILE_BYTES).decode("utf-8", errors="replace")
 
 
 def ci(root, _files):
@@ -77,7 +102,11 @@ def ci(root, _files):
         return results
     unpinned = []
     for path in workflows:
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        try:
+            text = read_workflow(path)
+        except OSError:
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
             match = USES.match(line)
             if not match:
                 continue
@@ -194,7 +223,7 @@ def main(argv):
             sys.stdout.write(json.dumps(report, indent=2) + "\n")
         else:
             sys.stdout.write(markdown(report))
-    except OSError as err:
+    except Exception as err:  # noqa: BLE001 - the report never fails, whatever goes wrong
         # The report never blocks a pull request: describe the problem in the report and exit 0.
         sys.stdout.write(f"# Repo health: report unavailable\n\nThe generator could not read the repository: {err}\n")
     return 0
