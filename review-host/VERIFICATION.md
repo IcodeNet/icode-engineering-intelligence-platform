@@ -125,6 +125,8 @@ The policy is loaded from `{GITHUB_WORKSPACE}/{EIP_POLICY_PATH}`, overlaid on th
 
 4. Download the artefacts (`gh run download <RUN_ID>`) and confirm `findings.json`, `report.md`, `results.sarif` and `run-summary.json` are present.
 
+The EIP repository runs this end to end on its own PRs: `.github/workflows/eip-self-test.yml` calls the reusable workflow with `eip-ref` set to the PR head and the fixture policy `.github/eip-self-test/policy.yml`, then checks that the findings and run-summary artefacts exist and parse.
+
 **Branch, tag or SHA:** a branch ref picks up new EIP commits on the next run; a pinned tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
 
 ### Cross-organisation token

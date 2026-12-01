@@ -33,7 +33,7 @@ python3 -m unittest discover -s reporting/tests -v
 
 Warnings are errors in the .NET build. Run the golden drift check whenever plugin output or golden cases change.
 
-Changes to `.github/workflows/eip-pr-review.yml` are exercised by the runs of consumer repositories that call it. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
+The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/workflows/eip-pr-review.yml` from the same pull request with the fixture policy `.github/eip-self-test/policy.yml`, builds the Review Host from the PR head and asserts that `findings.json` and `run-summary.json` are uploaded and parse. It runs on PRs that touch the workflow, its scripts, `review-host/` or the fixture, and skips fork PRs. Consumer repositories that call the workflow exercise it further. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
 
 ## Rules
 

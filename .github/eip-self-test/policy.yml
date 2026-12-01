@@ -1,0 +1,33 @@
+# Fixture policy for the reusable workflow self-test (.github/workflows/eip-self-test.yml).
+# The policy overlay applies: sections that are missing inherit from review-host/policy/policy.yml.
+# AI review, finding persistence, incident feedback and work-item context fetches are off, so the
+# run needs no credentials.
+schemaVersion: "1.0"
+
+gate:
+  failThreshold: Blocker
+  advisoryOnly: true
+  pluginTimeoutSeconds: 30
+
+secretScan:
+  enabled: true
+  severity: Blocker
+
+prRisk:
+  enabled: true
+  warnIfChangedFilesOver: 50
+
+ai:
+  enabled: false
+
+persistence:
+  enabled: false
+
+businessContext:
+  enabled: true
+  workItemLinkCheckEnabled: false
+  workItemRequireRef: false
+  fetchFullContext: false
+
+incidentFeedback:
+  enabled: false

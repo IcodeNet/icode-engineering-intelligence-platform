@@ -1,0 +1,70 @@
+# Self-test for the reusable workflow: calls .github/workflows/eip-pr-review.yml from this
+# repository, so a pull request runs its own version of the workflow end to end, with the Review
+# Host built from the PR head. The assert job then checks the uploaded artefacts.
+name: EIP reusable workflow self-test
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - .github/workflows/eip-pr-review.yml
+      - .github/workflows/eip-self-test.yml
+      - .github/scripts/**
+      - .github/eip-self-test/**
+      - review-host/**
+  workflow_dispatch:
+
+# A called workflow gets at most the permissions its caller grants.
+permissions:
+  contents: read           # check out the PR merge ref
+  pull-requests: write     # sticky PR comment
+  issues: write            # EIP risk label (labels use the issues API)
+  security-events: write   # SARIF upload to Code Scanning
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Reusable review (self-test)
+    # Fork PRs get a read-only token, so the comment, label and SARIF steps cannot run there.
+    # The reusable workflow itself runs its review job for pull request events only.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/eip-pr-review.yml
+    with:
+      eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      policy-path: .github/eip-self-test/policy.yml
+      advisory-only: true
+      artifact-prefix: eip-self-test
+    secrets:
+      # The reusable workflow passes this to actions/checkout, which requires a non-empty token.
+      eip-repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+  assert:
+    name: Assert artefacts
+    needs: review
+    # Artefacts exist only when the reusable review job ran, which needs a pull request event.
+    if: ${{ github.event_name == 'pull_request' && needs.review.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Download findings and run-summary artefacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: eip-self-test-*
+          merge-multiple: true
+          path: artefacts
+
+      - name: Check artefacts exist and parse
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l artefacts
+          for f in findings.json run-summary.json; do
+            test -s "artefacts/${f}" || { echo "::error::artefacts/${f} is missing or empty"; exit 1; }
+            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
+            echo "${f} parses"
+          done
