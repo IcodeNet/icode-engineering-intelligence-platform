@@ -65,7 +65,7 @@ public class BlastRadiusAnalyzerTests : IDisposable
         Assert.Equal("~1 downstream importer(s) of changed modules.", Summary(root));
     }
 
-    [Fact]
+    [SymlinkFact]
     public void DoesNotFollowSymlinkedDirectory()
     {
         var root = CreateWorkspace();
@@ -75,19 +75,12 @@ public class BlastRadiusAnalyzerTests : IDisposable
         WriteImporter(external, "lib/a.ts");
         WriteImporter(external, "lib/b.ts");
 
-        try
-        {
-            Directory.CreateSymbolicLink(Path.Combine(root, "linked-eip"), external);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            return; // symlink creation not permitted in this environment
-        }
+        Directory.CreateSymbolicLink(Path.Combine(root, "linked-eip"), external);
 
         Assert.Equal("~1 downstream importer(s) of changed modules.", Summary(root));
     }
 
-    [Fact]
+    [SymlinkFact]
     public void DoesNotFollowEipRepoSymlink()
     {
         var root = CreateWorkspace();
@@ -96,14 +89,7 @@ public class BlastRadiusAnalyzerTests : IDisposable
         WriteImporter(root, "src/checkout.ts");
         WriteImporter(external, "review-host/a.ts");
 
-        try
-        {
-            Directory.CreateSymbolicLink(Path.Combine(root, ".eip-repo"), external);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            return; // symlink creation not permitted in this environment
-        }
+        Directory.CreateSymbolicLink(Path.Combine(root, ".eip-repo"), external);
 
         Assert.Equal("~1 downstream importer(s) of changed modules.", Summary(root));
     }
