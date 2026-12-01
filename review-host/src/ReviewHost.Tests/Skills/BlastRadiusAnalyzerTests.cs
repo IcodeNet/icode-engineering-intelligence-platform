@@ -93,4 +93,36 @@ public class BlastRadiusAnalyzerTests : IDisposable
 
         Assert.Equal("~1 downstream importer(s) of changed modules.", Summary(root));
     }
+
+    [Fact]
+    public void OmitsSkippedNoteWhenAllDirectoriesAreReadable()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "src/acme-orders-web.ts", "export const x = 1;\n");
+        WriteImporter(root, "src/checkout.ts");
+
+        Assert.DoesNotContain("could not be read", Summary(root));
+    }
+
+    [UnreadableDirectoryFact]
+    public void ReportsDirectoriesSkippedBecauseTheyCannotBeRead()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "src/acme-orders-web.ts", "export const x = 1;\n");
+        WriteImporter(root, "src/checkout.ts");
+        WriteImporter(root, "locked/a.ts");
+        var locked = Path.Combine(root, "locked");
+
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            Assert.Equal(
+                "~1 downstream importer(s) of changed modules. 1 directory could not be read and was skipped.",
+                Summary(root));
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
 }
