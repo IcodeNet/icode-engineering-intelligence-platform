@@ -35,6 +35,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 **Built-in deterministic plugins**
 
 - **ArchitectureBoundary:** a file under `fromPrefix` that references `toPrefix` produces `ArchitectureBoundary-<from>-<to>` (Major).
+- **Path prefixes:** `fromPrefix` (ArchitectureBoundary and cross-repo boundaries), `watchPathPrefixes` and `testPathPrefixes` (TestExpectation), `criticalPathPrefixes` and `warnIfDeletesUnderPaths` (PrRisk) match whole path segments, case-insensitively. `packages/web/src` matches `packages/web/src/a.ts` and `packages/web/src`, not `packages/web/src-legacy/a.ts`; trailing `/` and `\` separators are normalised.
 - **SecretScan:** an added line matching a configured pattern produces `SecretScan-<pattern-id>` at that file and line.
 - **TestExpectation:** a change under a watched path with no matching test file produces `TestExpectation-MissingTest` (Minor).
 - **PrRisk:** dimension analysers (size, complexity, branching, data/API dependency, interface change, test impact, unknowns, blast radius and more) produce `PrRisk-*` findings and a weighted risk score.

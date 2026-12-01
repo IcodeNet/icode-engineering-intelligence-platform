@@ -35,8 +35,7 @@ public sealed class CrossRepoBoundarySkill : IReviewSkill
 
             foreach (var file in context.ChangedFiles)
             {
-                var normalizedFile = file.Replace('\\', '/');
-                if (!normalizedFile.StartsWith(fromPrefix, StringComparison.OrdinalIgnoreCase))
+                if (!PathPrefix.Matches(file, fromPrefix))
                     continue;
 
                 var fullPath = Path.Combine(repoRoot, file);
