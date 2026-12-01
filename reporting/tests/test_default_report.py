@@ -95,6 +95,36 @@ class DefaultReportTests(unittest.TestCase):
                          {"large-files": "fail", "todos": "fail"})
         self.assertEqual(hygiene["score"], 0)
 
+    def test_unreadable_file_is_skipped_and_the_report_is_still_produced(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "README.md").write_text("# acme\n", encoding="utf-8")
+            (root / "good.txt").write_text("TODO one\n", encoding="utf-8")
+            (root / "broken.txt").write_text("TODO two\nTODO three\n", encoding="utf-8")
+            real_stat = pathlib.Path.stat
+
+            def flaky_stat(self, *args, **kwargs):
+                if self.name == "broken.txt":
+                    raise OSError("entry vanished")
+                return real_stat(self, *args, **kwargs)
+
+            original = pathlib.Path.stat
+            pathlib.Path.stat = flaky_stat
+            try:
+                report = module.build(root)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = module.main(["default_report.py", "--repo", str(root)])
+            finally:
+                pathlib.Path.stat = original
+        self.assertEqual(code, 0)
+        self.assertNotIn("unavailable", out.getvalue())
+        self.assertTrue(out.getvalue().startswith("# Repo health:"))
+        hygiene = next(c for c in report["categories"] if c["id"] == "hygiene")
+        todos = next(c for c in hygiene["checks"] if c["id"] == "todos")
+        self.assertEqual(todos["detail"], "1 marker(s)")
+
     def test_symlinked_workflow_file_is_not_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / "repo"

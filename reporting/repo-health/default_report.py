@@ -134,16 +134,22 @@ def testing(root, files):
 
 
 def hygiene(root, files):
-    large = sorted(f"{p.relative_to(root)} ({p.stat().st_size // 1024} KiB)"
-                   for p in files if p.stat().st_size > LARGE_FILE_BYTES)
+    large = []
     todos = 0
     for path in files:
-        if path.stat().st_size > LARGE_FILE_BYTES:
+        # A file that cannot be inspected is skipped on its own; the rest of the report stands.
+        try:
+            size = path.stat().st_size
+            if size > LARGE_FILE_BYTES:
+                large.append(f"{path.relative_to(root)} ({size // 1024} KiB)")
+                continue
+            data = path.read_bytes()
+        except OSError:
             continue
-        data = path.read_bytes()
         if b"\0" in data:
             continue
         todos += len(TODO.findall(data.decode("utf-8", errors="replace")))
+    large.sort()
     return [
         check("large-files", "No files over 1 MB", "fail" if large else "pass",
               "; ".join(large) if large else "none"),
