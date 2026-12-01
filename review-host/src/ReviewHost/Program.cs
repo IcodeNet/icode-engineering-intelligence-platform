@@ -115,6 +115,8 @@ var allPlugins = new IReviewPlugin[]
     new ReasoningStubPlugin()
 };
 var pluginConfig = PolicyLoader.LoadPluginConfig(effectivePolicyPath);
+foreach (var ignoredAi in PolicyLoader.LoadIgnoredAIAdvisoryOverrides(effectivePolicyPath))
+    configWarnings.Add($"plugins.{ignoredAi}.advisoryOnly: false is ignored; AI findings never gate a merge.");
 var plugins = allPlugins.Where(p => !pluginConfig.TryGetValue(p.Name, out var enabled) || enabled).ToList();
 var pluginTimeout = gate.PluginTimeoutSeconds > 0
     ? TimeSpan.FromSeconds(gate.PluginTimeoutSeconds)

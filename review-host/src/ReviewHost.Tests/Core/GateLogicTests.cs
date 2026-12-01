@@ -107,4 +107,52 @@ public class GateLogicTests
         Assert.False(GateLogic.Passes(findings, gate, null));
         Assert.False(GateLogic.Passes(findings, gate, new HashSet<string>()));
     }
+
+    [Theory]
+    [InlineData("AICodeReview")]
+    [InlineData("ReasoningStub")]
+    [InlineData("aicodereview")]
+    public void AIFinding_Blocker_NeverGates_WithNoPluginsSection(string plugin)
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker };
+        var findings = new[] { MakeFinding(Severity.Blocker, plugin) };
+        Assert.True(GateLogic.Passes(findings, gate));
+        Assert.True(GateLogic.Passes(findings, gate, new HashSet<string>()));
+    }
+
+    [Fact]
+    public void AIFinding_Blocker_NeverGates_WhenPolicyDeclaresAdvisoryOnlyFalse()
+    {
+        var yaml = "gate:\n  advisoryOnly: false\nplugins:\n  AICodeReview:\n    advisoryOnly: false\n";
+        var path = Path.Combine(Path.GetTempPath(), $"eip-gate-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(path, yaml);
+        try
+        {
+            var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker };
+            var names = PolicyLoader.LoadAdvisoryOnlyPluginNames(path);
+            var findings = new[] { MakeFinding(Severity.Blocker, "AICodeReview") };
+            Assert.True(GateLogic.Passes(findings, gate, names));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void DeterministicBlocker_StillFails_AlongsideAIFinding()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker };
+        var findings = new[]
+        {
+            MakeFinding(Severity.Blocker, "AICodeReview"),
+            MakeFinding(Severity.Blocker, "SecretScan")
+        };
+        Assert.False(GateLogic.Passes(findings, gate));
+    }
+
+    [Fact]
+    public void DeterministicPlugin_AdvisoryOnlyStillApplies()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker };
+        var findings = new[] { MakeFinding(Severity.Blocker, "SecretScan") };
+        Assert.True(GateLogic.Passes(findings, gate, new HashSet<string> { "SecretScan" }));
+    }
 }

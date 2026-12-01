@@ -422,13 +422,13 @@ public class PolicyLoaderTests : IDisposable
     {
         var yaml = """
             plugins:
-              ReasoningStub:
+              SecretScan:
                 enabled: true
                 advisoryOnly: false
             """;
         var path = WriteTempYaml(yaml);
         var set = PolicyLoader.LoadAdvisoryOnlyPluginNames(path);
-        Assert.DoesNotContain("ReasoningStub", set);
+        Assert.DoesNotContain("SecretScan", set);
     }
 
     [Fact]
@@ -458,7 +458,7 @@ public class PolicyLoaderTests : IDisposable
     }
 
     [Fact]
-    public void LoadAdvisoryOnlyPluginNames_ReasoningStub_ExplicitFalse_Excluded()
+    public void LoadAdvisoryOnlyPluginNames_ReasoningStub_ExplicitFalse_StillAdvisoryOnly()
     {
         var yaml = """
             plugins:
@@ -468,7 +468,7 @@ public class PolicyLoaderTests : IDisposable
             """;
         var path = WriteTempYaml(yaml);
         var set = PolicyLoader.LoadAdvisoryOnlyPluginNames(path);
-        Assert.DoesNotContain("ReasoningStub", set);
+        Assert.Contains("ReasoningStub", set);
     }
 
     [Fact]

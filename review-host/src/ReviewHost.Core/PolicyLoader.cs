@@ -339,10 +339,11 @@ public static class PolicyLoader
         return result;
     }
 
-    /// <summary>Plugin names that default to advisoryOnly: true when not specified in policy.</summary>
-    private static readonly HashSet<string> DefaultAdvisoryOnlyPluginNames = new(StringComparer.OrdinalIgnoreCase) { "ReasoningStub", "AICodeReview" };
-
-    /// <summary>Returns plugin names with advisoryOnly: true. Those findings are excluded from the gate. Default for ReasoningStub (and built-in AI plugins) is true when not specified.</summary>
+    /// <summary>
+    /// Returns plugin names with advisoryOnly: true. Those findings are excluded from the gate.
+    /// AI plugins (<see cref="AIPluginNames"/>) are always advisory-only: an entry for one is included
+    /// whatever its advisoryOnly value, and the gate excludes AI findings even without an entry.
+    /// </summary>
     public static IReadOnlySet<string> LoadAdvisoryOnlyPluginNames(string policyPath)
     {
         if (!File.Exists(policyPath))
@@ -363,11 +364,36 @@ public static class PolicyLoader
                 var ao = GetString(pluginEntry, "advisoryOnly");
                 var isExplicitFalse = ao?.Trim().ToLowerInvariant() is "false" or "0";
                 var isExplicitTrue = ao?.Trim().ToLowerInvariant() is "true" or "1";
+                if (AIPluginNames.IsAIPlugin(name))
+                {
+                    result.Add(name);
+                    continue;
+                }
                 if (isExplicitFalse)
                     continue;
-                if (isExplicitTrue || (string.IsNullOrWhiteSpace(ao) && DefaultAdvisoryOnlyPluginNames.Contains(name)))
+                if (isExplicitTrue)
                     result.Add(name);
             }
+        }
+        return result;
+    }
+
+    /// <summary>Returns AI plugin names whose policy entry sets advisoryOnly: false. The setting is ignored because AI findings never gate.</summary>
+    public static IReadOnlyList<string> LoadIgnoredAIAdvisoryOverrides(string policyPath)
+    {
+        var result = new List<string>();
+        if (!File.Exists(policyPath))
+            return result;
+        var section = GetSection(DeserializeRoot(policyPath), "plugins");
+        if (section == null)
+            return result;
+        foreach (var kv in section)
+        {
+            var name = kv.Key?.ToString();
+            if (!AIPluginNames.IsAIPlugin(name) || kv.Value is not Dictionary<object, object> entry)
+                continue;
+            if (GetString(entry, "advisoryOnly")?.Trim().ToLowerInvariant() is "false" or "0")
+                result.Add(name!);
         }
         return result;
     }

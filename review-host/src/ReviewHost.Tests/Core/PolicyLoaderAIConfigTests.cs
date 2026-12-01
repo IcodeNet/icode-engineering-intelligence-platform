@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 
 namespace ReviewHost.Tests.Core;
@@ -157,6 +158,53 @@ public class PolicyLoaderAIConfigTests
             Assert.Contains("AICodeReview", names);
         }
         finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAdvisoryOnlyPluginNames_AICodeReview_ExplicitFalse_StillAdvisoryOnly()
+    {
+        var yaml = """
+            plugins:
+              AICodeReview:
+                enabled: true
+                advisoryOnly: false
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            Assert.Contains("AICodeReview", PolicyLoader.LoadAdvisoryOnlyPluginNames(path));
+            Assert.Equal(new[] { "AICodeReview" }, PolicyLoader.LoadIgnoredAIAdvisoryOverrides(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadIgnoredAIAdvisoryOverrides_IgnoresDeterministicPluginsAndTrueValues()
+    {
+        var yaml = """
+            plugins:
+              SecretScan:
+                advisoryOnly: false
+              AICodeReview:
+                advisoryOnly: true
+            """;
+        var path = WriteTempPolicy(yaml);
+        try { Assert.Empty(PolicyLoader.LoadIgnoredAIAdvisoryOverrides(path)); }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void AIPluginNames_CoverEveryIAIReviewPluginInTheHostAssemblies()
+    {
+        var aiTypes = typeof(ReviewHost.Plugins.AICodeReviewPlugin).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IAIReviewPlugin).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) != null)
+            .ToList();
+        Assert.NotEmpty(aiTypes);
+        foreach (var t in aiTypes)
+        {
+            var plugin = (IAIReviewPlugin)Activator.CreateInstance(t)!;
+            Assert.True(AIPluginNames.IsAIPlugin(plugin.Name), $"{t.Name} ({plugin.Name}) is missing from AIPluginNames.All");
+        }
     }
 
     private static string WriteTempPolicy(string yaml)
