@@ -63,6 +63,21 @@ on:
         required: false
         default: false
         type: boolean
+      use-baseline:
+        description: "If true, a pull request run downloads the newest unexpired baseline artefact (<artifact-prefix>-baseline) that a default-branch run uploaded, to a path outside the checkout, and gives it to the Review Host as EIP_BASELINE_PATH, so findings already on the default branch are marked existing and gate.newFindingsOnly can ignore them. Needs actions: read in the caller. When no baseline is found or the download fails, the run logs a notice and continues without one. Requires eip-ref."
+        required: false
+        default: false
+        type: boolean
+      publish-baseline:
+        description: "If true, a run that is not a pull request reviews the whole checked-out tree and uploads baseline.json as the <artifact-prefix>-baseline artefact. A push to the repository's default branch publishes without this input. Pull request runs never publish. Requires eip-ref."
+        required: false
+        default: false
+        type: boolean
+      baseline-retention-days:
+        description: Days to keep the published baseline artefact (1 to 90). Pull requests can use a baseline only while it is retained, so keep it longer than the gap between default-branch pushes.
+        required: false
+        default: 30
+        type: number
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -98,8 +113,8 @@ permissions:
   pull-requests: write
   issues: write          # Required for PR labels (issues API: get/update labels on PR)
   security-events: write   # upload-sarif for Code Scanning
-  # actions:read is not requested; GITHUB_TOKEN scopes are kept to the minimum.
-  # CodeQL upload-sarif emits telemetry warnings about this; they are harmless.
+  actions: read            # use-baseline lists and downloads the default-branch baseline artefact (REST, read only)
+  # CodeQL upload-sarif emits telemetry warnings about its own actions:read check; they are harmless.
   # The SARIF upload itself only needs security-events:write.
 
 jobs:
@@ -371,6 +386,23 @@ jobs:
           dotnet build ReviewHost.slnx -c Release
           dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
 
+      # Opt-in (use-baseline). Looks up the newest unexpired baseline artefact from the default branch and extracts
+      # baseline.json to runner.temp, outside the checkout (the host refuses a baseline inside it). Any failure
+      # is a notice and the run continues without a baseline; the step never fails the job.
+      - name: Fetch default-branch baseline
+        id: baseline
+        if: ${{ inputs.eip-ref != '' && inputs.use-baseline == true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_BASELINE_NAME: ${{ inputs.artifact-prefix }}-baseline
+          EIP_DEST_DIR: ${{ runner.temp }}/eip-baseline
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-baseline.sh
+        run: bash "${EIP_SCRIPT}"
+        continue-on-error: true
+
       - name: Run Review Host
         if: ${{ inputs.eip-ref != '' }}
         timeout-minutes: 10  # cap host run
@@ -389,6 +421,8 @@ jobs:
           EIP_OUTPUT: ${{ github.workspace }}/.eip-out
           EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Empty unless use-baseline found a default-branch baseline; the path is outside the checkout.
+          EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
@@ -694,3 +728,136 @@ jobs:
         run: |
           echo "Blocking findings detected in non-advisory mode."
           exit 1
+
+  # Publishes the default-branch baseline. Runs for a push to the default branch and, with publish-baseline, for any
+  # other event except a pull request, so a pull request cannot publish a baseline. The review job above is skipped
+  # on these events (it needs a pull request). The whole tree is reviewed (empty tree against HEAD) with the
+  # repository's own policy from the checkout, which is the default branch after the push. No AI or storage secret
+  # is passed. baseline.json holds only fingerprints of active deterministic findings.
+  publish-baseline:
+    name: EIP publish baseline
+    if: >-
+      ${{ inputs.eip-ref != ''
+      && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+      && (inputs.publish-baseline == true
+          || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Checkout EIP (Review Host)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          token: ${{ secrets.eip-repo-token || github.token }}
+
+      - name: Log EIP ref and commit
+        id: eipref
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+        run: |
+          echo "EIP ref (input): ${EIP_REF}"
+          cd .eip-repo && echo "EIP commit SHA: $(git rev-parse HEAD)"
+          echo "commit=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check eip-ref matches eip-version
+        id: tagcheck
+        if: ${{ inputs.eip-version != '' }}
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::eip-version must look like v1.2.3, got '${EIP_VERSION}'"
+            exit 1
+          fi
+          cd .eip-repo
+          git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
+          tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
+          head_sha="$(git rev-parse HEAD)"
+          if [[ "${tag_sha}" != "${head_sha}" ]]; then
+            echo "::error::eip-ref (${head_sha}) is not the commit of ${EIP_VERSION} (${tag_sha}); set eip-ref to ${EIP_VERSION} or that commit"
+            exit 1
+          fi
+          echo "tag-sha=${tag_sha}" >> "${GITHUB_OUTPUT}"
+
+      # Same isolation as the review job: EIP builds outside the workspace, which holds repository files.
+      - name: Move EIP outside the workspace
+        shell: bash
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-repo "${EIP_DIR}"
+          ln -s "${EIP_DIR}" .eip-repo
+
+      - name: Download and verify prebuilt Review Host
+        if: ${{ inputs.eip-version != '' }}
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
+          EIP_DEST_DIR: ${{ runner.temp }}/eip-host
+          GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-review-host.sh
+        run: bash "${EIP_SCRIPT}"
+
+      - name: Setup .NET
+        if: ${{ inputs.eip-version == '' }}
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Review Host
+        if: ${{ inputs.eip-version == '' }}
+        working-directory: ${{ runner.temp }}/eip-repo/review-host
+        run: |
+          dotnet build ReviewHost.slnx -c Release
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
+
+      # The empty tree as the base makes every file in the tree a reviewed file. The gate result is not used here:
+      # the host writes baseline.json before it exits, so a failing gate does not stop the upload.
+      - name: Run Review Host over the whole tree
+        timeout-minutes: 10
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_POLICY_SOURCE: head
+          EIP_ADVISORY_ONLY: true
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
+          EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
+          EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
+          EIP_HOST_BIN: ${{ inputs.eip-version != '' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
+          EIP_OUTPUT: ${{ runner.temp }}/eip-baseline-out
+          EIP_BASE_SHA: 4b825dc642cb6eb9a060e54bf8d69288fbee4904  # the empty tree
+          EIP_HEAD_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_HEAD_REF: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$EIP_OUTPUT"
+          if [[ -n "${EIP_HOST_BIN}" ]]; then
+            "${EIP_HOST_BIN}"
+          else
+            dotnet "${EIP_HOST_DLL}"
+          fi
+        continue-on-error: true
+
+      - name: Upload baseline artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-baseline
+          path: ${{ runner.temp }}/eip-baseline-out/baseline.json
+          retention-days: ${{ inputs.baseline-retention-days }}
+          if-no-files-found: error
