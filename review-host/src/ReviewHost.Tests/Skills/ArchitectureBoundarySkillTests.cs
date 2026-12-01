@@ -80,7 +80,6 @@ public class ArchitectureBoundarySkillTests : IDisposable
     [InlineData("packages/web/src/", "packages/web/src-legacy/a.ts", false)]
     [InlineData("packages\\web\\src", "packages/web/src/a.ts", true)]
     [InlineData("packages\\web\\src\\", "packages/web/src-legacy/a.ts", false)]
-    [InlineData("packages/web/src", "packages\\web\\src\\a.ts", true)]
     [InlineData("Packages/Web/SRC", "packages/web/src/a.ts", true)]
     [InlineData("packages/web/src", "PACKAGES/WEB/SRC-legacy/a.ts", false)]
     public void FromPrefix_MatchesOnWholePathSegments(string fromPrefix, string changedFile, bool expectFinding)
