@@ -1,0 +1,62 @@
+# AGENTS.md
+
+Rules for any agent (or person) working in this repository.
+
+## What this repository is
+
+The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering quality and governance system. A .NET Review Host runs deterministic checks, with optional advisory AI review, on pull requests. It writes structured findings artefacts, publishes a sticky PR comment and Code Scanning annotations, and gates merges through native GitHub checks. Reporting workflows add scheduled reports.
+
+## Layout
+
+| Path | Contents |
+|------|----------|
+| `review-host/` | .NET solution `ReviewHost.slnx`: console host, contracts, core, deterministic plugins, AI plugins, tests (including the synthetic golden set), default policy, `VERIFICATION.md` |
+| `reporting/` | Python reporting module: weekly repo health, daily delivery digest, Teams playbook, unit tests in `reporting/tests` |
+| `.github/workflows/` | Reusable review workflow (`eip-pr-review.yml`), outcome recording, weekly report and the repository's own CI (`ci.yml`) |
+| `.github/scripts/` | Helpers for the PR comment, trend report and outcome payload |
+| `docs/` | Onboarding, integrations, Azure AI setup, roadmap, workflow template |
+
+## Build and test
+
+Run these from the repository root. They are the commands CI runs.
+
+```bash
+dotnet build review-host/ReviewHost.slnx -c Release
+dotnet run --project review-host/tools/BootstrapGolden -c Release -- --cases review-host/src/ReviewHost.Tests/Golden/Cases --check
+dotnet test review-host/ReviewHost.slnx -c Release --no-build --logger "console;verbosity=normal"
+```
+
+```bash
+python3 -m pip install pyyaml   # only if `import yaml` fails
+python3 -m unittest discover -s reporting/tests -v
+```
+
+Warnings are errors in the .NET build. Run the golden drift check whenever plugin output or golden cases change.
+
+Changes to `.github/workflows/eip-pr-review.yml` are exercised by the runs of consumer repositories that call it. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
+
+## Rules
+
+- **Deterministic first.** Deterministic checks decide. AI review is advisory only and never gates a merge.
+- **Small PRs.** Keep each PR small and focused on one change.
+- **Pin actions.** Pin every third-party GitHub Action to a full commit SHA and add the version as a comment, for example `uses: owner/action@<full-sha> # v1.2.3`.
+- **No secrets.** Never commit secrets, tokens, keys, connection strings or personal email addresses. Credentials are read from environment variables or CI secrets only, and are never logged or written to artefacts.
+- **Contracts need tests.** A change to the findings schema or to an artefact (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `run-summary.json`) needs tests and an entry in `review-host/VERIFICATION.md`.
+- **Roadmap.** When a candidate capability is delivered, update `docs/roadmap.md` in the same PR.
+
+## Writing rules for this public repository
+
+- **Present tense.** Describe what exists now. Do not narrate change over time: no "used to", "no longer", "now does X rather than Y", and no references to old commits or earlier names. Planned work appears only as clearly labelled plans.
+- **Examples are synthetic.** All examples, test cases, fixtures and docs use generic, invented names, for example the app `acme-orders-web` in the organisation `acme-co`. Do not name or hint at real companies, clients, employers, pull request numbers, ticket keys, milestone numbering, or internal repository or branch names. Use placeholders such as `<org>` and `<repo>` where a value is needed.
+- **Style.** Write plain, concise British English.
+
+## Integrations
+
+EIP connects to the tools teams already use:
+
+- **GitHub CLI (`gh`)** opens issues and comments.
+- **Azure DevOps CLI (`az boards`)** creates and reads work items.
+- **GitHub Actions workflows** carry the review and reports, and the run summary (`run-summary.json`) feeds dashboards and follow-on workflows.
+- **n8n** is an optional extra for teams that already run it. Nothing in the platform needs it.
+
+See `docs/integrations.md` for the details.
