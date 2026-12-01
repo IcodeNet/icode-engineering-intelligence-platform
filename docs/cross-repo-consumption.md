@@ -84,7 +84,7 @@ jobs:
 - It computes changed files from the PR base and head SHAs.
 - It uploads artefacts in the caller repository.
 - It posts the sticky comment, applies the risk label and uploads SARIF only when the PR head is not from a fork.
-- It builds the Review Host from a copy of EIP in `runner.temp`, outside the PR workspace. MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
+- It moves the EIP checkout to `runner.temp/eip-repo`, outside the PR workspace, leaves a symlink at `.eip-repo`, and builds the Review Host from the moved checkout. MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
 - `advisory-only` is a boolean input. With `true`, a gate failure is reported but does not fail the job; with `false`, a gate failure fails the job.
 - Repository-specific checks come from inputs and policy, not from a hard-coded layout.
 

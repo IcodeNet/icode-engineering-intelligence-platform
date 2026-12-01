@@ -133,9 +133,9 @@ jobs:
 
       # actions/checkout only writes inside the workspace, so EIP lands in .eip-repo beneath the PR files.
       # MSBuild, NuGet and the .NET SDK probe parent directories for Directory.Build.*, nuget.config and
-      # global.json, so a PR could inject build settings. The Review Host therefore builds from a copy of
-      # EIP in runner.temp, whose parent directories hold no PR files. .eip-repo becomes a symlink to it
-      # so later steps keep their paths.
+      # global.json, so a PR could inject build settings. The EIP checkout is therefore moved to
+      # runner.temp/eip-repo, whose parent directories hold no PR files, and the Review Host builds there.
+      # A symlink at .eip-repo points to the moved checkout so later steps keep their paths.
       - name: Move EIP outside the PR workspace
         if: ${{ inputs.eip-ref != '' }}
         shell: bash
