@@ -1,16 +1,17 @@
-# Publishes the prebuilt Review Host for a release: a self-contained single-file linux-x64 binary,
-# its SHA-256 checksum and a build provenance attestation. The owner publishes the release (tag);
-# this workflow attaches the assets to it. Consumers select the binary with `eip-version` in
-# eip-pr-review.yml (see docs/cross-repo-consumption.md).
+# Publishes a release with the prebuilt Review Host: a self-contained single-file linux-x64 binary,
+# its SHA-256 checksum and a build provenance attestation. Releases are immutable once published,
+# so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
+# pushes the version tag; the workflow does the rest. Consumers select the binary with
+# `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md).
 name: EIP release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build and attach assets to (for example v1.1.0). Run the workflow from the same tag (--ref <tag>).
+        description: Version tag to build and release (for example v1.1.1). Run the workflow from the same tag (--ref <tag>). The release must not be published yet.
         required: true
         type: string
 
@@ -18,7 +19,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -37,11 +38,11 @@ jobs:
         id: tag
         shell: bash
         env:
-          EVENT_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          tag="${EVENT_TAG:-${INPUT_TAG}}"
+          tag="${INPUT_TAG:-${REF_NAME}}"
           if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "::error::release tag must look like v1.2.3 or v1.2.3-rc.1, got '${tag}'"
             exit 1
@@ -105,12 +106,12 @@ jobs:
           if-no-files-found: error
 
   upload:
-    name: Attach assets to the release
+    name: Attach assets and publish the release
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write  # gh release upload
+      contents: write  # create the draft release, upload assets, publish
     steps:
       - name: Download build output
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -118,7 +119,7 @@ jobs:
           name: eip-review-host-linux-x64
           path: dist
 
-      - name: Upload assets to the release
+      - name: Create or reuse the draft release, attach assets, publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,7 +127,16 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release upload "${TAG}" \
-            dist/eip-review-host-linux-x64.tar.gz \
-            dist/eip-review-host-linux-x64.tar.gz.sha256 \
-            --clobber  # replaces assets only when a manual run repeats a tag; not needed on a first publish
+          assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256)
+          if state="$(gh release view "${TAG}" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [[ "${state}" != "true" ]]; then
+              echo "::error::release ${TAG} is already published. Published releases are immutable, so assets cannot be added. Push a new version tag instead."
+              exit 1
+            fi
+            # A draft from an earlier attempt: replace its assets before publishing.
+            gh release upload "${TAG}" "${assets[@]}" --clobber
+          else
+            gh release create "${TAG}" "${assets[@]}" --draft --verify-tag --title "${TAG}" --generate-notes
+          fi
+          gh release edit "${TAG}" --draft=false
+          gh release view "${TAG}" --json tagName,isDraft,assets --jq '{tag: .tagName, draft: .isDraft, assets: [.assets[].name]}'

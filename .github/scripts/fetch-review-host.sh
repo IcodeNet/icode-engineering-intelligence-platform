@@ -4,7 +4,7 @@
 # from the archive executes.
 #
 # Environment:
-#   EIP_VERSION            release tag, for example v1.1.0 (required)
+#   EIP_VERSION            release tag, for example v1.1.1 (required)
 #   EIP_REPOSITORY         <owner>/<repo> that publishes the release (required unless EIP_LOCAL_ASSET_DIR)
 #   EIP_DEST_DIR           directory that receives the ReviewHost executable (required)
 #   GH_TOKEN               token for gh (required unless EIP_LOCAL_ASSET_DIR)
