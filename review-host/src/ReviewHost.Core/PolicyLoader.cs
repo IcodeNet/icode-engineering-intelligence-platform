@@ -654,6 +654,8 @@ public static class PolicyLoader
             Provider = string.IsNullOrEmpty(provider) ? "azure-openai" : provider,
             BaseUrl = string.IsNullOrEmpty(baseUrl) ? null : baseUrl,
             AllowPrivateNetwork = GetBool(section, "allowPrivateNetwork", false),
+            AllowedHosts = GetStringList(section, "allowedHosts").Select(h => h.Trim()).Where(h => h.Length > 0).ToList(),
+            ResponseFormat = AiResponseFormats.Normalise(GetString(section, "responseFormat")),
             TimeoutSeconds = timeoutSeconds,
             MaxTokens = maxTokens,
             CostBudgetPerRun = budget,
@@ -711,6 +713,9 @@ public static class PolicyLoader
 
         if (GetInt(section, "timeoutSeconds") is { } timeout && (timeout < 1 || timeout > MaxAiTimeoutSeconds))
             warnings.Add($"ai.timeoutSeconds: {timeout.ToString(System.Globalization.CultureInfo.InvariantCulture)} is outside 1 to {MaxAiTimeoutSeconds}; using {LimitTimeoutSeconds(timeout).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+
+        if (GetString(section, "responseFormat") is { } format && !AiResponseFormats.IsKnown(format.Trim().ToLowerInvariant()))
+            warnings.Add($"ai.responseFormat: '{SanitiseForMessage(format)}' is not json-schema, json-object or none; using json-object");
 
         foreach (var key in new[] { "costPerMillionInputTokens", "costPerMillionOutputTokens" })
         {

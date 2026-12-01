@@ -214,4 +214,45 @@ public class AiAuditBuilderTests
         Assert.False(AiAuditBuilder.IsAiFinding(Ai("f", 0.5, rule: PluginRunner.PluginFailureRule)));
         Assert.False(AiAuditBuilder.IsAiFinding(Ai("a", 0.5) with { SourcePlugin = "SecretScan" }));
     }
+
+    [Fact]
+    public void Build_CopiesAttemptsFormatFinishReasonAndValidationCounts_FromTheCall()
+    {
+        var call = Usage() with
+        {
+            Attempts = 3,
+            ResponseFormat = "json-object",
+            ResponseFormatFallback = true,
+            FinishReason = "stop",
+            OutputTruncated = false,
+            Validation = new AiValidationCounts(1, 2, 3, 4, 5)
+        };
+
+        var audit = AiAuditBuilder.Build(new AIConfig { Enabled = true }, call, 4, 0);
+
+        Assert.Equal(3, audit.Attempts);
+        Assert.Equal("json-object", audit.ResponseFormat);
+        Assert.True(audit.ResponseFormatFallback);
+        Assert.Equal("stop", audit.FinishReason);
+        Assert.False(audit.OutputTruncated);
+        Assert.Equal(new AiValidationCounts(1, 2, 3, 4, 5), audit.Validation);
+    }
+
+    [Fact]
+    public void Build_WithoutTheNewFields_LeavesThemNull_AndAFailedCallKeepsItsReason()
+    {
+        var plain = AiAuditBuilder.Build(new AIConfig { Enabled = true }, Usage(), 0, 0);
+        var failed = AiAuditBuilder.Build(new AIConfig { Enabled = true }, Usage(null, null, AiAuditStatus.Failed) with { Reason = AiAuditReasons.ForHttpStatus(429) }, 0, 0);
+
+        Assert.Null(plain.Attempts);
+        Assert.Null(plain.ResponseFormat);
+        Assert.Null(plain.ResponseFormatFallback);
+        Assert.Null(plain.FinishReason);
+        Assert.Null(plain.OutputTruncated);
+        Assert.Null(plain.Validation);
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal("http-429", failed.Reason);
+        Assert.Null(AiAuditBuilder.Disabled.Attempts);
+        Assert.Null(AiAuditBuilder.Disabled.Validation);
+    }
 }

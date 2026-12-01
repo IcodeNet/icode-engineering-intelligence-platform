@@ -62,6 +62,24 @@ public sealed record PrRiskDimensionWeights
     public double RiskUnknowns { get; init; } = 0.10;
 }
 
+/// <summary>The values of <c>ai.responseFormat</c>.</summary>
+public static class AiResponseFormats
+{
+    public const string JsonSchema = "json-schema";
+    public const string JsonObject = "json-object";
+    public const string None = "none";
+
+    /// <summary>True for one of the three values, in lower case.</summary>
+    public static bool IsKnown(string? value) => value is JsonSchema or JsonObject or None;
+
+    /// <summary>The value in canonical form (trimmed, lower case); a missing or unknown value is <see cref="JsonObject"/>.</summary>
+    public static string Normalise(string? value)
+    {
+        var text = value?.Trim().ToLowerInvariant();
+        return IsKnown(text) ? text! : JsonObject;
+    }
+}
+
 /// <summary>AI code review plugin configuration.</summary>
 public sealed record AIConfig
 {
@@ -76,6 +94,16 @@ public sealed record AIConfig
     public string? BaseUrl { get; init; }
     /// <summary>When true, <see cref="BaseUrl"/> may name a loopback or private-network host (<c>ai.allowPrivateNetwork</c>). Link-local addresses stay refused.</summary>
     public bool AllowPrivateNetwork { get; init; }
+    /// <summary>
+    /// Host names that <see cref="BaseUrl"/> may name (<c>ai.allowedHosts</c>), exact names without scheme, port or path, compared without regard to case.
+    /// <c>openai-compatible</c> needs the host of <c>ai.baseUrl</c> in this list; for <c>openai</c> and <c>azure-openai</c> a non-empty list is checked the same way.
+    /// </summary>
+    public IReadOnlyList<string> AllowedHosts { get; init; } = Array.Empty<string>();
+    /// <summary>
+    /// How the reply is constrained (<c>ai.responseFormat</c>): <c>json-object</c> (the default), <c>json-schema</c> (the findings schema; one fall back to
+    /// <c>json-object</c> when the provider answers HTTP 400) or <c>none</c> (the prompt only). See <see cref="AiResponseFormats"/>.
+    /// </summary>
+    public string ResponseFormat { get; init; } = AiResponseFormats.JsonObject;
     /// <summary>Seconds one provider call may take before it is cancelled (<c>ai.timeoutSeconds</c>, 1 to 600, default 60).</summary>
     public int TimeoutSeconds { get; init; } = 60;
     public int MaxTokens { get; init; } = 4096;

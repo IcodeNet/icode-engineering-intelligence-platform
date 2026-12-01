@@ -53,10 +53,10 @@ Room to grow without reworking the core.
 
 Deeper signal and the data to act on it.
 
-- AI code review (Azure AI Foundry / Azure OpenAI), advisory only
-- Provider-neutral AI client: `ai.provider` (`azure-openai`), `ai.model`, `ai.timeoutSeconds` and an endpoint guard for `ai.baseUrl`; the Azure client uses the stable OpenAI SDK against the Azure OpenAI v1 API in JSON object mode
+- AI code review (Azure AI Foundry / Azure OpenAI, OpenAI, or an OpenAI-compatible server), advisory only
+- Provider-neutral AI client: `ai.provider` (`azure-openai`, `openai`, `openai-compatible`), `ai.model`, `ai.timeoutSeconds`, an endpoint guard and the `ai.allowedHosts` allow-list for `ai.baseUrl`, and `ai.responseFormat` (`json-object` by default); the clients use the stable OpenAI SDK, never follow redirects, and a host-side validator checks every AI finding against the diff (file, line, severity cap, text lengths); see [ai-providers.md](ai-providers.md)
 - Secret and PII redaction before AI calls, covering the diff, the pull request title and body and work-item text; cost and token budgets
-- AI audit block in `run-summary.json` (schema 1.2): deployment, prompt hash and version, tokens, estimated cost from policy rates, truncation, redaction counts and finding counts; `ai.minConfidence` applied by the host
+- AI audit block in `run-summary.json` (schema 1.2): deployment, prompt hash and version, tokens, estimated cost from policy rates, truncation, redaction counts, finding counts, request attempts, response format, finish reason and the validator's drop counts; `ai.minConfidence` applied by the host
 - Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
 - Finding persistence in Azure Blob Storage
 - `run-summary.json` with trend aggregates and a weekly trend report

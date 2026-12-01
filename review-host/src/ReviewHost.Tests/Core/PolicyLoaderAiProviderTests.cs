@@ -230,4 +230,97 @@ public class PolicyLoaderAiProviderTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void AllowedHostsAndResponseFormat_DefaultToNoHostsAndJsonObject()
+    {
+        var config = new AIConfig();
+        var loaded = Load("""
+            schemaVersion: "1.0"
+            ai:
+              enabled: true
+            """);
+
+        Assert.Empty(config.AllowedHosts);
+        Assert.Equal("json-object", config.ResponseFormat);
+        Assert.Empty(loaded.AllowedHosts);
+        Assert.Equal("json-object", loaded.ResponseFormat);
+    }
+
+    [Fact]
+    public void LoadAIConfig_ReadsAllowedHostsAndResponseFormat()
+    {
+        var config = Load("""
+            schemaVersion: "1.0"
+            ai:
+              enabled: true
+              provider: openai-compatible
+              baseUrl: https://gateway.acme-co.example/v1
+              allowedHosts:
+                - gateway.acme-co.example
+                - "  models.acme-co.example  "
+                - ""
+              responseFormat: JSON-Schema
+            """);
+
+        Assert.Equal("openai-compatible", config.Provider);
+        Assert.Equal(new[] { "gateway.acme-co.example", "models.acme-co.example" }, config.AllowedHosts.ToArray());
+        Assert.Equal("json-schema", config.ResponseFormat);
+    }
+
+    [Fact]
+    public void LoadAIConfig_AnUnknownResponseFormat_IsJsonObject_WithOneNote()
+    {
+        var path = WriteTempPolicy("""
+            ai:
+              enabled: true
+              responseFormat: yaml
+            """);
+        try
+        {
+            Assert.Equal("json-object", PolicyLoader.LoadAIConfig(path).ResponseFormat);
+            var warning = Assert.Single(PolicyLoader.GetAIConfigWarnings(path));
+            Assert.StartsWith("ai.responseFormat:", warning);
+            Assert.EndsWith("using json-object", warning);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("json-schema")]
+    [InlineData("json-object")]
+    [InlineData("none")]
+    [InlineData("  None ")]
+    public void GetAIConfigWarnings_AKnownResponseFormat_HasNoWarning(string value)
+    {
+        var path = WriteTempPolicy($"ai:\n  responseFormat: \"{value}\"\n");
+        try
+        {
+            Assert.Empty(PolicyLoader.GetAIConfigWarnings(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Validator_KnowsTheNewKeys_AndTypesTheAllowedHostsAsAList()
+    {
+        var good = WriteTempPolicy("ai:\n  allowedHosts: [gateway.acme-co.example]\n  responseFormat: json-object\n");
+        var bad = WriteTempPolicy("ai:\n  allowedHosts:\n    host: gateway.acme-co.example\n");
+        try
+        {
+            Assert.Empty(PolicyValidator.Validate(good));
+            Assert.Contains("ai.allowedHosts: expected a list, found a map; using the default", PolicyValidator.Validate(bad));
+        }
+        finally
+        {
+            File.Delete(good);
+            File.Delete(bad);
+        }
+    }
 }
