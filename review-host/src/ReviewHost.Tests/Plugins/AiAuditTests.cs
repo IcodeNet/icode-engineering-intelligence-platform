@@ -111,7 +111,33 @@ public class AiAuditTests
     public void BuildPrIntentSection_WithoutPatterns_LeavesTextAsWritten()
     {
         var context = Context(body: $"see {FakeKey}");
-        Assert.Contains(FakeKey, AICodeReviewPlugin.BuildPrIntentSection(context));
+        Assert.Contains(FakeKey, AICodeReviewPlugin.BuildPrIntentSection(context, []));
+    }
+
+    [Fact]
+    public void BuildPrIntentSection_WithPatterns_RedactsTheText()
+    {
+        var context = Context(body: $"see {FakeKey}");
+        var intent = AICodeReviewPlugin.BuildPrIntentSection(context, [new SecretPattern("aws-access-key", "AKIA[0-9A-Z]{16}")]);
+        Assert.DoesNotContain("AKIA", intent);
+        Assert.Contains("[REDACTED:aws-access-key]", intent);
+    }
+
+    [Fact]
+    public void Review_RedactionTimeoutInThePrBody_SendsOnlyTheMarkerAndCountsTheTimeout()
+    {
+        var stub = new StubChatClient();
+        var hostileBody = new string('a', 60) + "!";
+        var context = Context(body: hostileBody);
+        IReadOnlyList<SecretPattern> patterns = [new SecretPattern("slow", "^(a|aa)+$")];
+
+        new AICodeReviewPlugin().Review(context, new AIConfig { Enabled = true }, "gpt-test", patterns, stub);
+
+        Assert.Contains(SecretRedactionService.TimeoutMarker, stub.LastUserMessage);
+        Assert.DoesNotContain("aaaa", stub.LastUserMessage);
+        var counts = context.AiAudit.Call!.Redactions;
+        Assert.Equal(1, counts.Timeouts);
+        Assert.Equal(0, counts.Diff);
     }
 
     [Fact]

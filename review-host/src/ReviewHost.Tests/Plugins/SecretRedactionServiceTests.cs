@@ -112,4 +112,46 @@ public class SecretRedactionServiceTests
 
         Assert.Equal(SecretRedactionService.RedactCounted(content, patterns).Text, SecretRedactionService.Redact(content, patterns));
     }
+
+    private const string Backtracking = "^(a|aa)+$";
+    private static readonly string Hostile = new string('a', 60) + "!";
+
+    [Fact]
+    public void RedactCounted_PatternTimeout_ReplacesTheWholeInputAndCountsIt()
+    {
+        var patterns = new List<SecretPattern> { new("slow", Backtracking) };
+
+        var result = SecretRedactionService.RedactCounted(Hostile, patterns, TimeSpan.FromMilliseconds(50));
+
+        Assert.Equal(SecretRedactionService.TimeoutMarker, result.Text);
+        Assert.Equal(1, result.Timeouts);
+        Assert.DoesNotContain("aaaa", result.Text);
+    }
+
+    [Fact]
+    public void RedactCounted_TimeoutAfterEarlierReplacements_StillSendsNoneOfTheText()
+    {
+        var patterns = new List<SecretPattern>
+        {
+            new("aws-access-key", "AKIA[0-9A-Z]{16}"),
+            new("slow", "^(a|aa)+$")
+        };
+        var content = new string('a', 60) + "!";
+
+        var result = SecretRedactionService.RedactCounted(content, patterns, TimeSpan.FromMilliseconds(50));
+
+        Assert.Equal(SecretRedactionService.TimeoutMarker, result.Text);
+        Assert.Equal(1, result.Timeouts);
+    }
+
+    [Fact]
+    public void RedactCounted_NoTimeout_ReportsZeroTimeouts()
+    {
+        var patterns = new List<SecretPattern> { new("aws-access-key", "AKIA[0-9A-Z]{16}") };
+
+        var result = SecretRedactionService.RedactCounted("k = AKIAIOSFODNN7EXAMPLE", patterns);
+
+        Assert.Equal(0, result.Timeouts);
+        Assert.Equal(1, result.Count);
+    }
 }

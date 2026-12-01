@@ -134,7 +134,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         var diffResult = SecretRedactionService.RedactCounted(context.UnifiedDiff ?? "", secretPatterns);
         var redactedDiff = diffResult.Text;
-        tally.Add(AiRedactionSource.Diff, diffResult.Count);
+        tally.Add(AiRedactionSource.Diff, diffResult);
 
         var systemPrompt = GetEffectiveSystemPrompt(aiConfig, context);
 
@@ -235,7 +235,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
                 var message = item.GetProperty("message").GetString() ?? "";
                 var file = item.GetProperty("file").GetString() ?? "";
                 var category = item.GetProperty("category").GetString() ?? "AI";
-                var confidence = item.TryGetProperty("confidence", out var confEl) ? confEl.GetDouble() : 0.5;
+                // A missing or non-numeric confidence stays null; ai.minConfidence counts null as 0.
+                double? confidence = item.TryGetProperty("confidence", out var confEl) && confEl.ValueKind == JsonValueKind.Number ? confEl.GetDouble() : null;
 
                 int? line = null;
                 if (item.TryGetProperty("line", out var lineEl) && lineEl.ValueKind == JsonValueKind.Number)
@@ -283,7 +284,11 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         return t;
     }
 
-    /// <summary>Resolve system prompt: path-prefix overrides (longest match) &gt; repo systemPrompt &gt; default.</summary>
+    /// <summary>
+    /// Resolve system prompt: path-prefix overrides (longest match) &gt; repo systemPrompt &gt; default. The prompts are policy text,
+    /// not PR content: they are sent as written and are not redacted. The policy is read from the base branch by default
+    /// (<c>policy-source: base</c>), so a pull request cannot change them. They must not hold secrets.
+    /// </summary>
     internal static string GetEffectiveSystemPrompt(AIConfig aiConfig, ReviewContext context)
     {
         if (aiConfig.SystemPromptOverrides.Count > 0 && context.ChangedFiles.Count > 0)
@@ -319,22 +324,19 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     private static string NormalizePath(string path) => path.Replace('\\', '/').Trim();
     private static string NormalizePathPrefix(string prefix) => prefix.Replace('\\', '/').TrimEnd('/');
 
-    /// <summary>Build the PR intent section without redaction (title, body, linked work items). Capped at <see cref="MaxPrIntentChars"/>.</summary>
-    internal static string BuildPrIntentSection(ReviewContext context) => BuildPrIntentSection(context, null, null);
-
     /// <summary>
     /// Build PR/ticket intent section for the AI user message (title, body, linked work items). Each text passes through
     /// <see cref="SecretRedactionService"/> before it is truncated, and the replacements are counted by source in
-    /// <paramref name="tally"/>. A null <paramref name="secretPatterns"/> skips redaction. Capped at <see cref="MaxPrIntentChars"/>.
+    /// <paramref name="tally"/>. Capped at <see cref="MaxPrIntentChars"/>.
     /// </summary>
-    internal static string BuildPrIntentSection(ReviewContext context, IReadOnlyList<SecretPattern>? secretPatterns, AiRedactionTally? tally)
+    internal static string BuildPrIntentSection(ReviewContext context, IReadOnlyList<SecretPattern> secretPatterns, AiRedactionTally? tally = null)
     {
         string Scrub(string? text, AiRedactionSource source)
         {
-            if (string.IsNullOrEmpty(text) || secretPatterns == null)
+            if (string.IsNullOrEmpty(text))
                 return text ?? "";
             var result = SecretRedactionService.RedactCounted(text, secretPatterns);
-            tally?.Add(source, result.Count);
+            tally?.Add(source, result);
             return result.Text;
         }
 
@@ -407,12 +409,14 @@ internal enum AiRedactionSource
 /// <summary>Counts redactions by source and notes whether anything was truncated, for one review call.</summary>
 internal sealed class AiRedactionTally
 {
-    private int _diff, _prTitle, _prBody, _workItems;
+    private int _diff, _prTitle, _prBody, _workItems, _timeouts;
 
     public bool Truncated { get; set; }
 
-    public void Add(AiRedactionSource source, int count)
+    public void Add(AiRedactionSource source, RedactionResult result)
     {
+        var count = result.Count;
+        _timeouts += result.Timeouts;
         switch (source)
         {
             case AiRedactionSource.Diff: _diff += count; break;
@@ -422,5 +426,5 @@ internal sealed class AiRedactionTally
         }
     }
 
-    public AiRedactionCounts ToCounts() => new(_diff, _prTitle, _prBody, _workItems);
+    public AiRedactionCounts ToCounts() => new(_diff, _prTitle, _prBody, _workItems, _timeouts);
 }
