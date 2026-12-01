@@ -86,8 +86,10 @@ public sealed record AIConfig
     public bool Enabled { get; init; }
     /// <summary>The provider that serves the call (<c>ai.provider</c>), lower-case. Default <c>azure-openai</c>.</summary>
     public string Provider { get; init; } = "azure-openai";
-    /// <summary>The model or deployment name: <c>ai.model</c>, else <c>ai.deployment</c>, else <c>gpt-4o</c>.</summary>
-    public string Deployment { get; init; } = "gpt-4o";
+    /// <summary>The model name that applies when the policy names none (<c>gpt-4o</c>). A provider that needs an explicit model, such as <c>anthropic</c>, treats it as not set.</summary>
+    public const string DefaultModel = "gpt-4o";
+    /// <summary>The model or deployment name: <c>ai.model</c>, else <c>ai.deployment</c>, else <see cref="DefaultModel"/>.</summary>
+    public string Deployment { get; init; } = DefaultModel;
     /// <summary>The model or deployment name; the same value as <see cref="Deployment"/>.</summary>
     public string Model => Deployment;
     /// <summary>Optional <c>ai.baseUrl</c> override. It must pass the endpoint guard: https, and no loopback, link-local or private address unless <see cref="AllowPrivateNetwork"/>.</summary>
