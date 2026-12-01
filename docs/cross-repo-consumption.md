@@ -218,3 +218,19 @@ Both parts need `eip-ref` (the Review Host path). The artefact is named `<artifa
 The whole-tree run also evaluates the PR-shape rules (file count, diff size and test expectations) over every file. Those findings are Info or Minor, so they matter only when `gate.failThreshold` is `Minor` or lower.
 
 **Reading the result.** The whole-tree baseline lists every active finding of the default branch. On a pull request, `run-summary.json` `Baseline.ResolvedCount` therefore counts baseline findings in files the pull request does not touch as well as findings it fixes; use `NewFindings` and `ExistingFindings` to judge the change.
+
+---
+
+## 11) Ingest scanner results
+
+The `ingest-artifacts` input reads SARIF files that scanner jobs of the same workflow run uploaded, under the `ingest:` section of the policy. The full guide, with a caller example, is [Ingest scanner results](wiki/Ingest-scanner-results.md#use-the-reusable-workflow).
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `ingest-artifacts` | empty | Comma-separated artefact names, at most 10, each of at most 64 characters (letters, digits, `.`, `_`, `-`). Each artefact is downloaded to `$RUNNER_TEMP/eip-ingest/<name>`, outside the checkout, and `EIP_INGEST_DIR` is set to `$RUNNER_TEMP/eip-ingest` for the Review Host. Needs `eip-ref`. |
+
+- The job that calls the workflow lists the scanner jobs in `needs`, so the artefacts exist when the review starts.
+- An invalid name fails the step. A missing artefact is a notice: an advisory source reports an Info note and a source with `advisory: false` reports `<name>.ingest-incomplete`.
+- **Permission.** None beyond the four scopes in section 3. The download reads artefacts of the current run only and uses the runner's own artefact credential, not a `GITHUB_TOKEN` scope, so the caller does not grant `actions: read` and passes no token.
+- The directory is emptied before the download, and a symbolic link inside an artefact is removed.
+- **Trust boundary.** On a `pull_request` event the caller workflow file comes from the merge ref, so a pull request can change `ingest-artifacts` or the scanner jobs, or add a job that uploads a listed name first (the first upload of a name wins in a run). The artefacts are as trusted as the caller workflow and the scanner jobs. Keep scanner configuration on the base branch, protect the caller workflow (a required workflow or ruleset, or CODEOWNERS on `.github/workflows/`), and keep ingest sources `advisory: true` unless the caller workflow is protected. See [Ingest scanner results](wiki/Ingest-scanner-results.md#use-the-reusable-workflow).

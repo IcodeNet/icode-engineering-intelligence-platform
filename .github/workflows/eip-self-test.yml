@@ -25,13 +25,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Stands in for a caller's scanner job: uploads one synthetic SARIF file, which the review job ingests
+  # through ingest-artifacts. The result sits on README.md and is reported as an advisory finding.
+  scanner:
+    name: Synthetic scanner
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Write a synthetic SARIF file
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p scan-out
+          cat > scan-out/results.sarif <<'SARIF'
+          {
+            "version": "2.1.0",
+            "runs": [
+              {
+                "tool": { "driver": { "name": "example-scanner", "version": "1.0.0" } },
+                "results": [
+                  {
+                    "ruleId": "SELFTEST-0001",
+                    "level": "warning",
+                    "message": { "text": "Synthetic result for the ingest-artifacts self-test." },
+                    "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "README.md" }, "region": { "startLine": 1 } } } ]
+                  }
+                ]
+              }
+            ]
+          }
+          SARIF
+          python3 -c 'import json; json.load(open("scan-out/results.sarif"))'
+
+      - name: Upload the synthetic scanner artefact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: selftest-scan
+          path: scan-out/results.sarif
+          retention-days: 1
+
   review:
     name: Reusable review (self-test)
     # Fork PRs get a read-only token, so the comment, label and SARIF steps cannot run there.
     # Same-repo Dependabot PRs get a read-only token too, so they are skipped as well.
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    needs: scanner
     uses: ./.github/workflows/eip-pr-review.yml
     with:
+      ingest-artifacts: selftest-scan
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       policy-path: .github/eip-self-test/policy.yml
       policy-source: base
@@ -40,7 +84,7 @@ jobs:
 
   assert:
     name: Assert artefacts
-    needs: review
+    needs: [scanner, review]
     # Artefacts exist only when the review job ran and succeeded.
     if: ${{ needs.review.result == 'success' }}
     runs-on: ubuntu-latest
@@ -134,4 +178,30 @@ jobs:
           assert os.environ["ACTIVE_FINDINGS"].isdigit(), os.environ["ACTIVE_FINDINGS"]
           assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
           print("workflow outputs match run-summary.json")
+          PY
+
+      # The review job ingests the scanner job's artefact through ingest-artifacts. The fixture policy is read
+      # from the base commit, so a pull request that adds the ingest source to it is judged by the older copy.
+      # The check therefore runs when the base policy has the source, and logs a notice otherwise.
+      - name: Check the ingested scanner result
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${GITHUB_REPOSITORY}/contents/.github/eip-self-test/policy.yml?ref=${BASE_SHA}" > base-policy.yml
+          if ! grep -q '^ingest:' base-policy.yml; then
+            echo "::notice title=ingest self-test::The base commit's fixture policy has no ingest source yet, so the ingested result is not checked in this run."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json
+          findings = json.load(open("artefacts/findings.json"))["findings"]
+          ingested = [f for f in findings if f.get("sourcePlugin") == "SarifIngest"]
+          assert ingested, "no SarifIngest finding: ingest-artifacts did not reach the Review Host"
+          assert any(str(f.get("rule") or f.get("Rule") or "").startswith("selftest.") for f in ingested), ingested
+          print(f"{len(ingested)} SarifIngest finding(s) from the downloaded scanner artefact")
           PY

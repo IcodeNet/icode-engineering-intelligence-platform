@@ -31,3 +31,11 @@ businessContext:
 
 incidentFeedback:
   enabled: false
+
+# One advisory source reads the synthetic SARIF file that the self-test's scanner job uploads. The file
+# arrives through the ingest-artifacts input as selftest-scan/results.sarif.
+ingest:
+  - name: selftest
+    path: selftest-scan/*.sarif
+    advisory: true
+    scope: all

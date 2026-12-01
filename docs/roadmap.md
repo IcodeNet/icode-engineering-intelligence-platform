@@ -47,7 +47,7 @@ Room to grow without reworking the core.
 - Multi-assembly split (Contracts, Core, Plugins, Plugins.AI)
 - Cross-repo boundary checks; work-item linkage and incident correlation hooks
 - Custom rules in policy: regex rules with a path scope, severity, message, suggestion and an added-lines or whole-file scope, run with a match timeout through the same suppression, fingerprint and SARIF path as the built-in checks
-- SARIF ingest: the `ingest` policy section reads SARIF 2.1.0 files from the directory in `EIP_INGEST_DIR` (outside the checkout), maps scanner levels to EIP severities and reports the results as findings with a per-source advisory switch, scope and suppression setting. See [Ingest scanner results](wiki/Ingest-scanner-results.md). A reusable-workflow input that downloads scanner artefacts into that directory is planned.
+- SARIF ingest: the `ingest` policy section reads SARIF 2.1.0 files from the directory in `EIP_INGEST_DIR` (outside the checkout), maps scanner levels to EIP severities and reports the results as findings with a per-source advisory switch, scope and suppression setting. See [Ingest scanner results](wiki/Ingest-scanner-results.md). The `ingest-artifacts` input of the reusable workflow downloads scanner artefacts of the same run into that directory.
 
 ## Phase 4: AI and analytics (current)
 
