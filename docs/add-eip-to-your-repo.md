@@ -32,6 +32,13 @@ In your repository, create `.github/workflows/eip-review.yml` from the [workflow
 
 Use the same pinned ref in `uses: ...@<ref>` and in `eip-ref:`.
 
+Keep the template's `permissions:` block as it is. A called workflow gets at most the permissions its caller grants, and EIP needs all four:
+
+- `contents: read` to check out the PR merge ref.
+- `pull-requests: write` for the sticky PR comment and optional reviewer requests.
+- `issues: write` for the `eip-risk-*` label, because GitHub manages PR labels through the issues API.
+- `security-events: write` to upload SARIF to Code Scanning.
+
 ---
 
 ## 3. Add the policy file

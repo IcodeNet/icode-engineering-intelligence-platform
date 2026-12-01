@@ -125,9 +125,27 @@ jobs:
 
       - name: Log EIP ref and commit (verify which EIP version runs)
         if: ${{ inputs.eip-ref != '' }}
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
         run: |
-          echo "EIP ref (input): ${{ inputs.eip-ref }}"
+          echo "EIP ref (input): ${EIP_REF}"
           cd .eip-repo && echo "EIP commit SHA: $(git rev-parse HEAD)" && git log -1 --oneline && cd ..
+
+      # actions/checkout only writes inside the workspace, so EIP lands in .eip-repo beneath the PR files.
+      # MSBuild, NuGet and the .NET SDK probe parent directories for Directory.Build.*, nuget.config and
+      # global.json, so a PR could inject build settings. The Review Host therefore builds from a copy of
+      # EIP in runner.temp, whose parent directories hold no PR files. .eip-repo becomes a symlink to it
+      # so later steps keep their paths.
+      - name: Move EIP outside the PR workspace
+        if: ${{ inputs.eip-ref != '' }}
+        shell: bash
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-repo "${EIP_DIR}"
+          ln -s "${EIP_DIR}" .eip-repo
 
       # --- Bootstrap path: get EIP scripts when not using Review Host ---
       - name: Checkout EIP (scripts for bootstrap path)
@@ -145,11 +163,13 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # Runs from runner.temp with real (non-symlink) paths so that no probing reaches the PR workspace.
       - name: Build Review Host
         if: ${{ inputs.eip-ref != '' }}
+        working-directory: ${{ runner.temp }}/eip-repo/review-host
         run: |
-          dotnet build .eip-repo/review-host/ReviewHost.slnx -c Release
-          dotnet publish .eip-repo/review-host/src/ReviewHost/ReviewHost.csproj -c Release -o .eip-repo/review-host/publish
+          dotnet build ReviewHost.slnx -c Release
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
 
       - name: Run Review Host
         if: ${{ inputs.eip-ref != '' }}
@@ -157,7 +177,8 @@ jobs:
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
           EIP_POLICY_PATH: ${{ inputs.policy-path }}
-          EIP_BASE_POLICY_PATH: ${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml
+          EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
+          EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
           EIP_OUTPUT: ${{ github.workspace }}/.eip-out
           EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -177,9 +198,9 @@ jobs:
           if [[ -n "${EIP_PR_BODY:-}" && ${#EIP_PR_BODY} -gt 8192 ]]; then
             export EIP_PR_BODY="${EIP_PR_BODY:0:8192}"
           fi
-          dotnet "$GITHUB_WORKSPACE/.eip-repo/review-host/publish/ReviewHost.dll"
-        # when advisory-only, do not fail the job on gate failure; when gate enabled, host exit 1 fails the job.
-        continue-on-error: ${{ inputs.advisory-only == 'true' }}
+          dotnet "$EIP_HOST_DLL"
+        # advisory-only is a boolean input: when true, a gate failure (host exit 1) does not fail the job.
+        continue-on-error: ${{ inputs.advisory-only }}
 
       - name: Copy Review Host artefacts to workspace root
         if: ${{ inputs.eip-ref != '' }}
@@ -260,7 +281,7 @@ jobs:
 
       - name: Upload SARIF to Code Scanning
         if: ${{ inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: results.sarif
           category: eip-review
