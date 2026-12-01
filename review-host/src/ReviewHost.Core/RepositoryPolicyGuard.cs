@@ -1,3 +1,5 @@
+using ReviewHost.Contracts;
+
 namespace ReviewHost.Core;
 
 /// <summary>

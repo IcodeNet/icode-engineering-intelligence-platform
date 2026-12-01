@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Tests.Skills;
 
