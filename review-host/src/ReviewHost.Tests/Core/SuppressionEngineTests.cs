@@ -403,6 +403,12 @@ public class SuppressionEngineTests : IDisposable
     [InlineData("*.yml", "src/config.yml", false)]
     [InlineData("src/**/*.ts", "src/deep/app.ts", true)]
     [InlineData("src/**/*.ts", "lib/app.ts", false)]
+    [InlineData("src/**/*.ts", "src/app.ts", true)]
+    [InlineData("**/*.yml", "config.yml", true)]
+    [InlineData("src/?.ts", "src/a.ts", true)]
+    [InlineData("src/?.ts", "src/?.ts", true)]
+    [InlineData("src/?.ts", "src/ab.ts", false)]
+    [InlineData("./docs/**", "docs/a.md", true)]
     public void GlobMatches_CorrectBehavior(string pattern, string path, bool expected)
     {
         Assert.Equal(expected, SuppressionEngine.GlobMatches(pattern, path));

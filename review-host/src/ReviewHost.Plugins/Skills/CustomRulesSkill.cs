@@ -17,6 +17,25 @@ namespace ReviewHost.Skills;
 /// </summary>
 public sealed class CustomRulesSkill : IReviewSkill
 {
+    private readonly CustomRuleBudget? _budget;
+    private readonly Func<TimeSpan> _clock;
+    private readonly Func<string?> _policySource;
+
+    /// <summary>Uses the default budgets, the monotonic clock and <c>EIP_POLICY_SOURCE</c>.</summary>
+    public CustomRulesSkill() : this(null, null, null)
+    {
+    }
+
+    /// <param name="budget">Time budgets; null picks <see cref="CustomRuleBudget.Head"/> when the policy source is <c>head</c> or <c>head-fallback</c>, otherwise <see cref="CustomRuleBudget.Default"/>.</param>
+    /// <param name="clock">Monotonic elapsed time; null uses a stopwatch. Tests pass a fake clock.</param>
+    /// <param name="policySource">The policy source (<c>base</c>, <c>head</c> or <c>head-fallback</c>); null reads <c>EIP_POLICY_SOURCE</c>.</param>
+    public CustomRulesSkill(CustomRuleBudget? budget, Func<TimeSpan>? clock, Func<string?>? policySource)
+    {
+        _budget = budget;
+        _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetElapsedTime(0));
+        _policySource = policySource ?? (() => Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE"));
+    }
+
     public string Name => "CustomRules";
     public string Version => "1.0";
 
@@ -34,14 +53,22 @@ public sealed class CustomRulesSkill : IReviewSkill
         var warnings = new List<string>(config.Warnings);
         var findings = new List<Finding>();
         if (config.Rules.Count > 0)
-            Scan(context, config.Rules, findings, warnings);
+        {
+            var source = _policySource()?.Trim();
+            var fromHead = string.Equals(source, "head", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(source, "head-fallback", StringComparison.OrdinalIgnoreCase);
+            var budget = _budget ?? (fromHead ? CustomRuleBudget.Head : CustomRuleBudget.Default);
+            if (fromHead)
+                warnings.Add($"customRules: the policy comes from the pull request head (policy source '{source}'); rules run with a stricter budget of {budget.RuleTime.TotalSeconds:0.#} s per rule and {budget.TotalTime.TotalSeconds:0.#} s in total");
+            Scan(context, config.Rules, budget, findings, warnings);
+        }
 
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
         result.AddRange(findings);
         return result;
     }
 
-    private static void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, List<Finding> findings, List<string> warnings)
+    private void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, CustomRuleBudget budget, List<Finding> findings, List<string> warnings)
     {
         var hasDiff = !string.IsNullOrEmpty(context.UnifiedDiff);
         var added = ParseAddedLines(context.UnifiedDiff);
@@ -49,7 +76,31 @@ public sealed class CustomRulesSkill : IReviewSkill
 
         var stopped = new HashSet<CustomRule>();
         var capNoted = new HashSet<CustomRule>();
+        var used = new Dictionary<CustomRule, TimeSpan>();
+        var readNotes = new HashSet<string>();
         var linesCapNoted = false;
+        var scanStart = _clock();
+
+        bool RunBudgetSpent()
+        {
+            if (_clock() - scanStart <= budget.TotalTime)
+                return false;
+            warnings.Add($"customRules: the rules used more than {budget.TotalTime.TotalSeconds:0.#} s in total; the remaining rules are skipped");
+            return true;
+        }
+
+        // Adds the time since the last mark to the rule's total and reports whether the rule is over budget.
+        bool RuleOverBudget(CustomRule rule, ref TimeSpan mark)
+        {
+            var now = _clock();
+            used[rule] = used.GetValueOrDefault(rule) + (now - mark);
+            mark = now;
+            if (used[rule] <= budget.RuleTime)
+                return false;
+            stopped.Add(rule);
+            warnings.Add($"customRules rule '{rule.Id}': the rule used more than {budget.RuleTime.TotalSeconds:0.#} s; it is skipped for the rest of the run");
+            return true;
+        }
 
         foreach (var rawFile in files)
         {
@@ -63,6 +114,10 @@ public sealed class CustomRulesSkill : IReviewSkill
             IReadOnlyList<ScanLine>? wholeFile = null;
             foreach (var rule in applicable)
             {
+                if (RunBudgetSpent())
+                    return;
+                var mark = _clock();
+
                 IReadOnlyList<ScanLine> lines;
                 if (rule.AddedLinesOnly && hasDiff)
                 {
@@ -73,7 +128,7 @@ public sealed class CustomRulesSkill : IReviewSkill
                 }
                 else
                 {
-                    wholeFile ??= ReadLines(context.RepoRoot, file);
+                    wholeFile ??= ReadLines(context.RepoRoot, file, readNotes, warnings);
                     lines = wholeFile;
                 }
 
@@ -89,6 +144,14 @@ public sealed class CustomRulesSkill : IReviewSkill
                             warnings.Add($"customRules: a file has more than {CustomRuleLimits.MaxLinesPerFile} lines to scan; only the first {CustomRuleLimits.MaxLinesPerFile} are scanned");
                         }
                         break;
+                    }
+
+                    if (scanned % CustomRuleLimits.BudgetCheckInterval == 0)
+                    {
+                        if (RuleOverBudget(rule, ref mark))
+                            break;
+                        if (RunBudgetSpent())
+                            return;
                     }
 
                     var text = line.Text.Length > CustomRuleLimits.MaxLineLength ? line.Text[..CustomRuleLimits.MaxLineLength] : line.Text;
@@ -119,6 +182,9 @@ public sealed class CustomRulesSkill : IReviewSkill
                         break;
                     }
                 }
+
+                if (!stopped.Contains(rule))
+                    RuleOverBudget(rule, ref mark);
             }
         }
     }
@@ -244,31 +310,103 @@ public sealed class CustomRulesSkill : IReviewSkill
         return path.Length == 0 ? null : path;
     }
 
-    /// <summary>Reads every line of a changed file (at most <see cref="CustomRuleLimits.MaxLinesPerFile"/> + 1). A missing or unreadable file, or a path outside the repository, gives no lines.</summary>
-    private static IReadOnlyList<ScanLine> ReadLines(string repoRoot, string file)
+    /// <summary>
+    /// Reads the lines of a changed file for whole-file rules. The path must stay inside the repository, no component of it may be a
+    /// symbolic link or reparse point, and it must be a regular file of at most <see cref="CustomRuleLimits.MaxFileBytes"/> bytes
+    /// (a git checkout holds only regular files, symbolic links and submodule directories). Anything else gives no lines, with one
+    /// note per kind in <paramref name="warnings"/>. Lines split on <c>\n</c> only, as git counts them, and the reader keeps at most
+    /// <see cref="CustomRuleLimits.MaxLineLength"/> characters of a line, so a very long line is never held in memory.
+    /// </summary>
+    internal static IReadOnlyList<ScanLine> ReadLines(string repoRoot, string file, HashSet<string> notes, List<string> warnings)
     {
+        void Note(string text)
+        {
+            if (notes.Add(text))
+                warnings.Add(text);
+        }
+
         try
         {
             var root = Path.GetFullPath(repoRoot);
             var full = Path.GetFullPath(Path.Combine(root, file.Replace('/', Path.DirectorySeparatorChar)));
             var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(rootWithSeparator, StringComparison.Ordinal) || !File.Exists(full))
+            if (!full.StartsWith(rootWithSeparator, StringComparison.Ordinal))
                 return [];
 
-            var lines = new List<ScanLine>();
-            var number = 0;
-            foreach (var text in File.ReadLines(full))
+            var current = root;
+            foreach (var part in Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar))
             {
-                number++;
-                lines.Add(new ScanLine(number, text));
-                if (number > CustomRuleLimits.MaxLinesPerFile)
-                    break;
+                current = Path.Combine(current, part);
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(current);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return [];
+                }
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    Note("customRules: a changed file is a symbolic link or is under one; whole-file rules skip it");
+                    return [];
+                }
             }
+
+            var attrs = File.GetAttributes(full);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.Device)) != 0)
+                return [];
+            if (new FileInfo(full).Length > CustomRuleLimits.MaxFileBytes)
+            {
+                Note($"customRules: a changed file is larger than {CustomRuleLimits.MaxFileBytes / (1024 * 1024)} MB; whole-file rules skip it");
+                return [];
+            }
+
+            var lines = new List<ScanLine>();
+            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+            var buffer = new char[4096];
+            var line = new System.Text.StringBuilder();
+            var number = 1;
+            var charsRead = 0L;
+            int read;
+            while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                charsRead += read;
+                if (charsRead > CustomRuleLimits.MaxFileBytes)
+                {
+                    Note($"customRules: a changed file is larger than {CustomRuleLimits.MaxFileBytes / (1024 * 1024)} MB; whole-file rules skip it");
+                    return [];
+                }
+                for (var i = 0; i < read; i++)
+                {
+                    var c = buffer[i];
+                    if (c == '\n')
+                    {
+                        lines.Add(new ScanLine(number++, Finish(line)));
+                        if (number > CustomRuleLimits.MaxLinesPerFile + 1)
+                            return lines;
+                    }
+                    else if (line.Length < CustomRuleLimits.MaxLineLength + 1)
+                    {
+                        line.Append(c);
+                    }
+                }
+            }
+            if (line.Length > 0)
+                lines.Add(new ScanLine(number, Finish(line)));
             return lines;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return [];
         }
+    }
+
+    private static string Finish(System.Text.StringBuilder line)
+    {
+        var text = line.ToString().TrimEnd('\r');
+        line.Clear();
+        return text;
     }
 }

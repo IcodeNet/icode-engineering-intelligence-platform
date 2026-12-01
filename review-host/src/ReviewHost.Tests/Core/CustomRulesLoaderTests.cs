@@ -334,4 +334,33 @@ public class CustomRulesLoaderTests : IDisposable
         Assert.False(rule.AppliesTo("scripts/a.ts"));
         Assert.False(rule.AppliesTo("src/a.test.ts"));
     }
+
+    [Fact]
+    public void SimplePattern_UsesTheNonBacktrackingEngine()
+    {
+        var rule = Assert.Single(Load(OneRule("simple", "console\\.log\\(")).Rules);
+        Assert.True((rule.Pattern.Options & System.Text.RegularExpressions.RegexOptions.NonBacktracking) != 0);
+        Assert.Equal(CustomRuleLimits.MatchTimeout, rule.Pattern.MatchTimeout);
+    }
+
+    [Theory]
+    [InlineData("TODO(?!\\()")]
+    [InlineData("(a)\\1")]
+    [InlineData("(?>a+)b")]
+    public void PatternWithLookaroundOrBackreference_FallsBackToTheBacktrackingEngine(string pattern)
+    {
+        var config = Load(OneRule("fallback", pattern));
+        var rule = Assert.Single(config.Rules);
+        Assert.Equal(System.Text.RegularExpressions.RegexOptions.None, rule.Pattern.Options & System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+        Assert.Empty(config.Warnings);
+    }
+
+    [Fact]
+    public void MessageAndSuggestion_LoseBidiZeroWidthAndControlCharacters()
+    {
+        var config = Load(OneRule("text", "x", "      message: \"a\\u202Eb\\u200Bc\\nd\"\n      suggestion: \"\\uFEFFfix\\u2028it\"\n"));
+        var rule = Assert.Single(config.Rules);
+        Assert.Equal("abc d", rule.Message);
+        Assert.Equal("fixit", rule.Suggestion);
+    }
 }

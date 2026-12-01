@@ -182,11 +182,18 @@ Safety limits, because the policy can come from a pull request:
 | Pattern length | 500 characters |
 | Globs | 20 per list, 200 characters each |
 | Match timeout | 250 ms per line, with culture-invariant matching |
+| Time per rule | 5 s in total per run; a rule over budget is skipped for the rest of the run, with one `EIP-Config` note |
+| Time for all rules | 30 s per run; the remaining rules are skipped, with one `EIP-Config` note |
+| Whole-file reads | Regular files of at most 2 MB inside the repository; a symbolic link, or a file under one, is skipped with a note |
 | Findings per rule and file | 20, with one `EIP-Config` note |
 | Lines scanned per file | 20 000, with one `EIP-Config` note |
 | Characters matched per line | The first 2 000 |
 | Custom findings per run | 500 |
-| Message and suggestion | Cut to 500 characters |
+| Message and suggestion | Cut to 500 characters; control characters become spaces, and bidirectional and zero-width characters are removed |
+
+Patterns that the linear-time (non-backtracking) regular expression engine supports run on it. Patterns with lookarounds, backreferences or atomic groups, such as `todo-without-ticket` below, run on the backtracking engine, where the match timeout and the time budgets are the protection.
+
+When the policy comes from the pull request head (`policy-source: head`, or the advisory `head-fallback`), the author of the pull request writes the rules. The host then runs them with a stricter budget of 1 s per rule and 10 s in total, and reports one Info `EIP-Config` note that says so. The budgets, the match timeout and the file containment are the protections in that mode; use the default `policy-source: base` for gating runs.
 
 More rules, each a complete section to copy:
 
@@ -215,7 +222,9 @@ customRules:
 
 ## Suppressions with expiry
 
-A policy suppression matches a finding by rule and, optionally, by file glob. The glob supports `**` (any path) and `*` (any characters except `/`). A suppression with `expires` stops matching after that date (the expiry day itself still matches). Always write `reason` and `expires` as a quoted ISO date: an unparseable date is read as no expiry.
+A policy suppression matches a finding by rule and, optionally, by file glob. The glob supports `**` (any path) and `*` (any characters except `/`). The `file` glob uses the same dialect as custom rules (see [Custom rules](#custom-rules)): `**/` also matches no directory, so `src/**/*.ts` matches `src/app.ts` as well as `src/deep/app.ts`; `?` matches one character, not a literal `?`; and a leading `./` is ignored. The examples below do not change meaning.
+
+A suppression with `expires` stops matching after that date (the expiry day itself still matches). Always write `reason` and `expires` as a quoted ISO date: an unparseable date is read as no expiry.
 
 ```yaml
 suppressions:

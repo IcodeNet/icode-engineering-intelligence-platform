@@ -256,7 +256,8 @@ public class CustomRulesSkillTests : IDisposable
     public void SlowPattern_TimesOutOnce_AsAConfigFinding_AndTheRuleStops()
     {
         // A pattern with nested quantifiers backtracks exponentially on this line, so the 250 ms match timeout fires.
-        var policy = Rule("slow", "^(([a-z])+.)+[A-Z]([a-z])+$");
+        // The lookahead keeps the pattern on the backtracking engine, which is the one that can time out.
+        var policy = Rule("slow", "^(?=a)(([a-z])+.)+[A-Z]([a-z])+$");
         var slowLine = new string('a', 40) + ".";
         var diff = Diff(
             "+++ b/src/a.ts", "@@ -0,0 +1,1 @@", "+" + slowLine,
@@ -329,5 +330,148 @@ public class CustomRulesSkillTests : IDisposable
             ChangedFiles = ["src/a.ts"]
         });
         Assert.Single(findings);
+    }
+
+    private IReadOnlyList<Finding> RunWith(CustomRulesSkill skill, string policyYaml, string diff, string[] changed, string? repoRoot = null) =>
+        skill.Evaluate(new ReviewContext
+        {
+            RepoRoot = repoRoot ?? MakeRepo(),
+            PolicyPath = WritePolicy(policyYaml),
+            UnifiedDiff = diff,
+            ChangedFiles = changed
+        });
+
+    private static Func<TimeSpan> StepClock(TimeSpan step)
+    {
+        var now = TimeSpan.Zero;
+        return () => now += step;
+    }
+
+    private static string Added(string file, IEnumerable<string> lines)
+    {
+        var list = lines.ToList();
+        return Diff(new[] { $"+++ b/{file}", $"@@ -0,0 +1,{list.Count} @@" }.Concat(list.Select(l => "+" + l)).ToArray());
+    }
+
+    [Fact]
+    public void RuleBudget_SkipsASlowRuleForTheRestOfTheRun_WithOneNote()
+    {
+        var skill = new CustomRulesSkill(
+            new CustomRuleBudget(TimeSpan.FromSeconds(1), TimeSpan.FromHours(1)), StepClock(TimeSpan.FromSeconds(1)), () => null);
+        var quiet = Enumerable.Repeat("plain", 1000);
+        var diff = Added("src/a.ts", quiet) + Added("src/b.ts", new[] { "needle" });
+
+        var findings = RunWith(skill, Rule("needle", "needle"), diff, ["src/a.ts", "src/b.ts"]);
+
+        var f = Assert.Single(findings);
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Equal(Severity.Info, f.Severity);
+        Assert.Contains("'needle'", f.Message);
+        Assert.Contains("used more than 1 s", f.Message);
+    }
+
+    [Fact]
+    public void RunBudget_SkipsTheRemainingRules_WithOneNote()
+    {
+        var skill = new CustomRulesSkill(
+            new CustomRuleBudget(TimeSpan.FromHours(1), TimeSpan.FromSeconds(2)), StepClock(TimeSpan.FromSeconds(1)), () => null);
+        var policy = "customRules:\n  rules:\n    - id: first\n      pattern: 'zzz'\n    - id: second\n      pattern: 'needle'\n";
+
+        var findings = RunWith(skill, policy, Added("src/a.ts", new[] { "needle" }), ["src/a.ts"]);
+
+        var f = Assert.Single(findings);
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Contains("in total; the remaining rules are skipped", f.Message);
+    }
+
+    [Fact]
+    public void DefaultBudgets_DoNotStopAnOrdinaryRun()
+    {
+        var skill = new CustomRulesSkill(null, null, () => "base");
+        var findings = RunWith(skill, ConsoleRule, Added("src/a.ts", new[] { "console.log(1);" }), ["src/a.ts"]);
+        Assert.Equal("Custom-no-console-log", Assert.Single(findings).Rule);
+    }
+
+    [Theory]
+    [InlineData("head")]
+    [InlineData("head-fallback")]
+    public void HeadPolicy_UsesTheStricterBudget_AndSaysSo(string source)
+    {
+        var skill = new CustomRulesSkill(null, null, () => source);
+        var findings = RunWith(skill, ConsoleRule, Added("src/a.ts", new[] { "console.log(1);" }), ["src/a.ts"]);
+
+        var note = Assert.Single(findings, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Contains($"policy source '{source}'", note.Message);
+        Assert.Contains("1 s per rule and 10 s in total", note.Message);
+        Assert.Single(findings, f => f.Rule == "Custom-no-console-log");
+    }
+
+    [Fact]
+    public void BasePolicy_HasNoHeadNote()
+    {
+        var skill = new CustomRulesSkill(null, null, () => "base");
+        var findings = RunWith(skill, ConsoleRule, Added("src/a.ts", new[] { "console.log(1);" }), ["src/a.ts"]);
+        Assert.DoesNotContain(findings, f => f.Rule == GateLogic.ConfigurationRule);
+    }
+
+    [SymlinkFact]
+    public void WholeFile_SymlinkedFile_IsNotRead()
+    {
+        var repo = MakeRepo(("src/real.ts", "console.log(1);\n"));
+        File.CreateSymbolicLink(Path.Combine(repo, "src", "link.ts"), Path.Combine(repo, "src", "real.ts"));
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+
+        var findings = Run(policy, null, ["src/link.ts"], repo);
+
+        var f = Assert.Single(findings);
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Contains("symbolic link", f.Message);
+    }
+
+    [SymlinkFact]
+    public void WholeFile_FileUnderASymlinkedDirectory_IsNotRead()
+    {
+        var outside = MakeRepo(("secret.ts", "console.log(1);\n"));
+        var repo = MakeRepo();
+        Directory.CreateSymbolicLink(Path.Combine(repo, "docs"), outside);
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+
+        var findings = Run(policy, null, ["docs/secret.ts"], repo);
+
+        var f = Assert.Single(findings);
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Contains("symbolic link", f.Message);
+    }
+
+    [Fact]
+    public void WholeFile_OversizeFile_IsSkippedWithANote()
+    {
+        var repo = MakeRepo(("src/big.ts", new string('x', (int)CustomRuleLimits.MaxFileBytes + 10) + "\nconsole.log(1);\n"));
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+
+        var f = Assert.Single(Run(policy, null, ["src/big.ts"], repo));
+
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Contains("larger than 2 MB", f.Message);
+    }
+
+    [Fact]
+    public void WholeFile_VeryLongLine_IsCutAndLaterLinesKeepTheirNumbers()
+    {
+        var repo = MakeRepo(("src/long.ts", new string('a', 500_000) + "\nconsole.log(1);\n"));
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+
+        var f = Assert.Single(Run(policy, null, ["src/long.ts"], repo));
+
+        Assert.Equal("Custom-no-console-log", f.Rule);
+        Assert.Equal(2, f.Line);
+    }
+
+    [Fact]
+    public void WholeFile_Directory_GivesNoLines()
+    {
+        var repo = MakeRepo(("src/sub/a.ts", "console.log(1);\n"));
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+        Assert.Empty(Run(policy, null, ["src/sub"], repo));
     }
 }

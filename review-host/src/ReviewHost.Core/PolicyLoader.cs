@@ -818,8 +818,7 @@ public static class PolicyLoader
             System.Text.RegularExpressions.Regex regex;
             try
             {
-                regex = new System.Text.RegularExpressions.Regex(
-                    pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant, CustomRuleLimits.MatchTimeout);
+                regex = CompileCustomPattern(pattern);
             }
             catch (ArgumentException ex)
             {
@@ -865,9 +864,48 @@ public static class PolicyLoader
         return new CustomRulesConfig { Enabled = true, Rules = rules, Warnings = warnings };
     }
 
+    /// <summary>
+    /// Compiles a rule pattern culture-invariant with the match timeout. The linear-time non-backtracking engine is used when the
+    /// pattern supports it; patterns with lookarounds, backreferences, atomic groups or similar fall back to the backtracking engine.
+    /// A pattern that is not valid throws <see cref="ArgumentException"/>.
+    /// </summary>
+    internal static System.Text.RegularExpressions.Regex CompileCustomPattern(string pattern)
+    {
+        const System.Text.RegularExpressions.RegexOptions invariant = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
+        try
+        {
+            return new System.Text.RegularExpressions.Regex(
+                pattern, invariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking, CustomRuleLimits.MatchTimeout);
+        }
+        catch (NotSupportedException)
+        {
+            return new System.Text.RegularExpressions.Regex(pattern, invariant, CustomRuleLimits.MatchTimeout);
+        }
+    }
+
+    /// <summary>
+    /// Removes characters that can disguise or reshape text from a policy string: control characters (including newlines)
+    /// become spaces, and format characters (bidirectional controls, zero-width characters, byte order mark) and line or
+    /// paragraph separators are dropped. Unlike <see cref="SanitiseForMessage"/> it does not shorten the text.
+    /// </summary>
+    public static string StripUnsafeCharacters(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return "";
+        var sb = new System.Text.StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (char.IsControl(c))
+                sb.Append(' ');
+            else if (!IsUnsafeForMessage(c))
+                sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
     private static string? CleanText(string? value)
     {
-        var text = value?.Trim();
+        var text = StripUnsafeCharacters(value).Trim();
         if (string.IsNullOrEmpty(text))
             return null;
         return text.Length > CustomRuleLimits.MaxTextLength ? text[..CustomRuleLimits.MaxTextLength] : text;

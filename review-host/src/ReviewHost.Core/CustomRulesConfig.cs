@@ -27,6 +27,18 @@ public static class CustomRuleLimits
     public const int MaxLineLength = 2000;
     /// <summary>Custom rule findings reported per run.</summary>
     public const int MaxFindings = 500;
+    /// <summary>Total time one rule may spend scanning in one run. A rule over budget is skipped for the rest of the run.</summary>
+    public static readonly TimeSpan MaxRuleTime = TimeSpan.FromSeconds(5);
+    /// <summary>Total time all rules may spend scanning in one run. Remaining rules are skipped when it is spent.</summary>
+    public static readonly TimeSpan MaxTotalTime = TimeSpan.FromSeconds(30);
+    /// <summary>Per-rule budget when the policy comes from the pull request head (policy source <c>head</c> or <c>head-fallback</c>).</summary>
+    public static readonly TimeSpan HeadRuleTime = TimeSpan.FromSeconds(1);
+    /// <summary>Run budget when the policy comes from the pull request head.</summary>
+    public static readonly TimeSpan HeadTotalTime = TimeSpan.FromSeconds(10);
+    /// <summary>Largest file read in whole-file mode, in bytes. Larger files are skipped with a note.</summary>
+    public const long MaxFileBytes = 2 * 1024 * 1024;
+    /// <summary>Lines scanned between two budget checks.</summary>
+    public const int BudgetCheckInterval = 256;
     /// <summary>Time one glob may spend on one path.</summary>
     public static readonly TimeSpan GlobTimeout = TimeSpan.FromMilliseconds(100);
 }
@@ -72,6 +84,13 @@ public sealed record CustomRule
     }
 }
 
+/// <summary>Time budgets for a custom rules run.</summary>
+public sealed record CustomRuleBudget(TimeSpan RuleTime, TimeSpan TotalTime)
+{
+    public static CustomRuleBudget Default { get; } = new(CustomRuleLimits.MaxRuleTime, CustomRuleLimits.MaxTotalTime);
+    public static CustomRuleBudget Head { get; } = new(CustomRuleLimits.HeadRuleTime, CustomRuleLimits.HeadTotalTime);
+}
+
 /// <summary>The <c>customRules</c> section after validation. <see cref="Warnings"/> describe skipped rules and ignored values.</summary>
 public sealed record CustomRulesConfig
 {
@@ -87,7 +106,25 @@ public static class CustomRuleGlob
     /// Compiles a glob that matches the whole repository-relative path, case-insensitively. <c>**/</c> also matches no directory,
     /// so <c>**/*.ts</c> matches <c>a.ts</c> and <c>src/a.ts</c>.
     /// </summary>
-    public static Regex ToRegex(string glob)
+    public static Regex ToRegex(string glob) => Build(glob);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> Cache = new();
+
+    /// <summary>True when <paramref name="glob"/> matches the whole <paramref name="path"/>. A glob that exceeds its timeout does not match.</summary>
+    public static bool Matches(string glob, string path)
+    {
+        var regex = Cache.Count > 256 ? Build(glob) : Cache.GetOrAdd(glob, Build);
+        try
+        {
+            return regex.IsMatch(path.Replace('\\', '/'));
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static Regex Build(string glob)
     {
         var g = glob.Replace('\\', '/');
         while (g.StartsWith("./", StringComparison.Ordinal))
