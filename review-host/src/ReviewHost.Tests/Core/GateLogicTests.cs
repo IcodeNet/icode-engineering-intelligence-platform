@@ -155,4 +155,27 @@ public class GateLogicTests
         var findings = new[] { MakeFinding(Severity.Blocker, "SecretScan") };
         Assert.True(GateLogic.Passes(findings, gate, new HashSet<string> { "SecretScan" }));
     }
+
+    [Fact]
+    public void ConfigurationFinding_NeverGates_EvenAtInfoThreshold()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Info };
+        var findings = new[] { MakeFinding(Severity.Info) with { Rule = GateLogic.ConfigurationRule } };
+        Assert.True(GateLogic.Passes(findings, gate));
+    }
+
+    [Fact]
+    public void DeterministicInfoFinding_Gates_AtInfoThreshold()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Info };
+        var findings = new[] { MakeFinding(Severity.Info, "SecretScan") };
+        Assert.False(GateLogic.Passes(findings, gate));
+    }
+
+    [Fact]
+    public void NoActiveFindings_Passes_AtInfoThreshold()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Info };
+        Assert.True(GateLogic.Passes(Array.Empty<Finding>(), gate));
+    }
 }
