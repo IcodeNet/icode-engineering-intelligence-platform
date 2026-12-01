@@ -1,0 +1,54 @@
+# EIP wiki
+
+The iCode Engineering Intelligence Platform (EIP) reviews every pull request with deterministic rules and optional advisory AI, publishes the result as a job status that a branch rule can require, a sticky comment and Code Scanning annotations, and writes structured artefacts for every run.
+
+- It runs in your GitHub Actions, on your runners, with a policy file in your repository.
+- Deterministic rules decide the gate. AI findings never gate a merge.
+- Each run leaves `findings.json`, `report.md`, `results.sarif`, `routing.json` and `run-summary.json`.
+- Adoption is staged: observe first, enforce when the signal is trusted.
+
+Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](../../README.md).
+
+## Fastest path to a first run
+
+1. Add the caller workflow and a policy file: [Add EIP to your repository](../add-eip-to-your-repo.md) (the workflow is [workflow-template.yml](../workflow-template.yml)).
+2. Open a pull request. Read the sticky comment and download the `eip-run-summary` artefact.
+3. Follow [Adoption 1: Observe](Adoption-1-Observe.md).
+
+## Page index
+
+| Page | Use it to |
+|------|-----------|
+| [Adoption 1: Observe](Adoption-1-Observe.md) | Run EIP advisory-only on one repository, tune the rules and decide what to trust |
+| [Adoption 2: Enforce](Adoption-2-Enforce.md) | Turn on the gate in two steps and require the check |
+| [Adoption 3: Organisation](Adoption-3-Organisation.md) | Roll EIP out across many repositories with pinned versions and cross-boundary rules |
+| [Adoption 4: AI-assisted](Adoption-4-AI-assisted.md) | Add advisory AI review in your own Azure subscription |
+| [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
+| [FAQ](FAQ.md) | Data flow, permissions, forks, cost, pinning |
+| [Troubleshooting](Troubleshooting.md) | Fix missing comments, skipped SARIF uploads, ignored policy and read-only tokens |
+
+## Stages at a glance
+
+| Stage | Gate | AI | Goal |
+|-------|------|----|------|
+| 1. Observe | Advisory | Off | Learn which rules are accurate for your code |
+| 2. Enforce | Blocks at `Blocker`, then `Major` | Off | Stop the violations the team trusts EIP to find |
+| 3. Organisation | Per repository | Optional | Many repositories at stage 2 on one pinned version |
+| 4. AI-assisted | Unchanged | Advisory | Extra signal for reviewers, never a gate |
+
+Stages 3 and 4 are independent: a single team can reach stage 4 without stage 3.
+
+## Reading the policy
+
+The policy is YAML. The base file is [review-host/policy/policy.yml](../../review-host/policy/policy.yml); your repository adds `.github/eip/policy.yml`. A section in your file replaces the whole base section, so every snippet in this wiki is a complete section. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
+
+## Capabilities that are planned
+
+These are not built. Pages mark them as planned wherever they matter.
+
+- Organisation-level policy inheritance
+- Finding lifecycle (new, recurring, resolved)
+- Custom rules written in policy
+- A leadership dashboard across repositories
+
+See the [roadmap](../roadmap.md).

@@ -1,0 +1,127 @@
+# Adoption 2: Enforce
+
+Turn the gate on in two steps, then require the check. Deterministic findings can block a merge. AI findings never can.
+
+[Wiki home](Home.md) | Previous: [Adoption 1: Observe](Adoption-1-Observe.md) | Next: [Adoption 3: Organisation](Adoption-3-Organisation.md)
+
+## Entry criteria
+
+- The [Adoption 1](Adoption-1-Observe.md) exit criteria are met.
+- Branch protection or a repository ruleset can require a status check.
+- Changes to `.github/eip/` are owned in `CODEOWNERS` (see the caution below).
+
+## How the gate works
+
+The gate compares the worst active finding with `gate.failThreshold`. The order is `Info`, `Minor`, `Major`, `Blocker`. The run fails the gate when the worst severity is at or above the threshold.
+
+These findings are not active and never count: suppressed findings, findings from AI plugins, findings from plugins marked `advisoryOnly: true`, and `EIP-Config` findings (EIP's own configuration warnings). A run with no active findings passes at every threshold, including `Info`.
+
+A deterministic plugin that crashes or times out produces a `Major` `PluginFailure` finding, which gates. An AI plugin failure stays advisory.
+
+Default severities of the built-in checks:
+
+| Check | Severity |
+|-------|----------|
+| `SecretScan` | `Blocker` (set by `secretScan.severity`) |
+| `ArchitectureBoundary` | `Major` |
+| `PluginFailure` (a plugin crashed or timed out) | `Major` |
+| `TestExpectation` | `Minor` |
+| `CrossRepo-BoundaryViolation` | `Minor` |
+| `PrRisk` findings | `Minor` or `Info` |
+
+Two switches must both be off for a gate failure to fail the job:
+
+1. `gate.advisoryOnly: false` in the policy makes the Review Host exit with code 1 when the gate fails.
+2. `advisory-only: false` in the caller workflow stops the job ignoring that exit code.
+
+## Step a: block at `Blocker`
+
+Policy:
+
+```yaml
+gate:
+  failThreshold: Blocker
+  advisoryOnly: false
+  pluginTimeoutSeconds: 30
+```
+
+Workflow, in the caller's `with:` block:
+
+```yaml
+    with:
+      eip-ref: <eip-commit-sha>
+      policy-path: .github/eip/policy.yml
+      advisory-only: false
+      artifact-prefix: eip
+```
+
+Only leaked secrets block at this level, with the default patterns.
+
+## Step b: block at `Major`
+
+After about two weeks at step a (a rule of thumb) with no false block left unresolved:
+
+```yaml
+gate:
+  failThreshold: Major
+  advisoryOnly: false
+  pluginTimeoutSeconds: 30
+```
+
+Architecture violations and plugin failures now block as well. Keep exploratory plugins advisory:
+
+```yaml
+plugins:
+  PrRisk:
+    enabled: true
+    advisoryOnly: true
+  CrossRepoBoundary:
+    enabled: true
+    advisoryOnly: true
+```
+
+A plugin with `advisoryOnly: true` still reports findings in every artefact. They are excluded from the gate only.
+
+## Require the check
+
+1. Open a pull request so the workflow runs once.
+2. In branch protection or a ruleset, require the status check from the EIP job. GitHub lists it after the first run, as the caller job followed by the called job `EIP deterministic review`.
+3. Keep the required Code Scanning results optional until SARIF uploads work in your repository (see [Troubleshooting](Troubleshooting.md#sarif-upload-is-skipped-or-fails)).
+
+## When a pull request is blocked
+
+1. Open the sticky comment. Each finding names the file, the line and a suggestion.
+2. Fix the code, or
+3. Suppress a confirmed false positive, in a separate reviewed change. A policy suppression takes a reason and an expiry date; an inline marker carries neither, so use the policy route when you need an expiry. See [Policy cookbook: suppressions](Policy-cookbook.md#suppressions-with-expiry).
+
+Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource`, so the audit trail keeps them.
+
+## Caution: a pull request reads its own policy
+
+The workflow checks out the pull request merge ref and reads the policy from it. A pull request that edits `.github/eip/policy.yml` is reviewed under its own edited policy. Protect the policy and the workflow with `CODEOWNERS` and a required code owner review:
+
+```text
+/.github/eip/  @acme-co/platform-owners
+/.github/workflows/eip-review.yml  @acme-co/platform-owners
+```
+
+## What to measure
+
+From `run-summary.json` across runs:
+
+| Question | Field |
+|----------|-------|
+| Gate pass rate | `GatePassed` |
+| Suppression rate | `SuppressedFindings` against `TotalFindings` |
+| Which rules block most | `CountsByRule` on runs where `GatePassed` is false |
+| Run time | `ExecutionDurationMs` |
+
+Track time from a failed gate to the next passing run yourself, from the run timestamps (`Timestamp`) of the same pull request. Track findings found after merge in your own incident or bug tracker.
+
+## Exit criteria
+
+- About two weeks at each step (a rule of thumb) with no false block left unresolved.
+- Every policy suppression carries a reason and an expiry date, and a code owner reviews inline markers.
+- Changes to the policy go through code owner review.
+
+Move on to [Adoption 3: Organisation](Adoption-3-Organisation.md).

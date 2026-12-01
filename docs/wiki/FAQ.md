@@ -1,0 +1,70 @@
+# FAQ
+
+[Wiki home](Home.md)
+
+## Does our code leave our tenant?
+
+The Review Host runs on your runner and reads the diff and working tree there. It calls out only for features you turn on: your Azure OpenAI endpoint (AI review, with a redacted diff), your Azure Blob Storage account (persistence) and the Azure DevOps API for your organisation (work-item context). It contains no telemetry code. The build downloads NuGet packages. See [Why EIP](../why-eip.md#1-it-runs-in-your-ci).
+
+## Can AI block a merge?
+
+No. Findings from the AI plugins (`AICodeReview`, `ReasoningStub`) are excluded from the gate whatever the policy says. A policy line `plugins.AICodeReview.advisoryOnly: false` is ignored and reported as an `EIP-Config` finding.
+
+## What does the policy overlay do?
+
+The effective policy is the base policy plus your repository policy. A section in your file replaces the whole base section; keys are not merged, and a missing key takes the reader's default, not the base value. Sections you leave out use the base. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
+
+## Which permissions does the workflow need?
+
+The caller grants four, because a called workflow gets at most what its caller grants:
+
+| Permission | Used for |
+|------------|----------|
+| `contents: read` | Checking out the pull request merge ref |
+| `pull-requests: write` | The sticky comment and optional reviewer requests |
+| `issues: write` | The `eip-risk-*` label |
+| `security-events: write` | The SARIF upload to Code Scanning |
+
+## What happens on pull requests from forks?
+
+The review runs and uploads artefacts. The sticky comment, the risk label, the SARIF upload and reviewer requests are skipped, because a fork pull request has a read-only token. Secrets are not available to fork runs, so AI review and persistence do not run.
+
+## Can a pull request weaken its own policy?
+
+Yes, unless you protect the policy. The workflow reads the policy from the pull request merge ref. Put `.github/eip/` and the caller workflow under `CODEOWNERS` and require code owner review. See [Adoption 2](Adoption-2-Enforce.md#caution-a-pull-request-reads-its-own-policy).
+
+## How do I pin a version?
+
+Use the same full commit SHA (or a tag) in `uses:` and in `eip-ref:`. A branch name moves on every EIP commit. See [Troubleshooting](Troubleshooting.md#eip-ref-and-version-pinning).
+
+## Does it work with a private mirror of EIP?
+
+Yes. Point `uses:` and the checkout at the mirror, and pass `eip-repo-token` when the caller's token cannot read it. See [cross-repo-consumption.md](../cross-repo-consumption.md#5-cross-organisation-token).
+
+## What does it cost?
+
+GitHub Actions minutes for the review job (it has a 15-minute timeout), plus Azure usage in your subscription if you turn on AI review, persistence or work-item context. There is no seat licence; EIP is MIT licensed.
+
+## Which languages does it support?
+
+The secret scan, architecture, test expectation and cross-boundary checks work on any text file, because they match prefixes and text. The PR risk dimensions that measure complexity per function parse C# (`.cs`), TypeScript (`.ts`, `.tsx`), JavaScript (`.js`, `.jsx`), Python (`.py`) and Java (`.java`); other files still count towards size, scope and test-impact signals. Binary files and files over 1 MiB (`EIP_MAX_FILE_BYTES`) are skipped.
+
+## Why does the architecture check not see my import?
+
+It checks whether a changed file contains the text in `toPrefix`. It does not resolve imports or project references. Choose text that appears in the import line, such as a package name or a path fragment.
+
+## Can I turn a check off?
+
+Yes: `plugins.<Name>.enabled: false`, or the section's own `enabled: false` for `secretScan`, `testExpectation`, `prRisk` and `crossRepo`. See [Policy cookbook](Policy-cookbook.md#advisory-versus-gating).
+
+## Can one policy govern many repositories?
+
+Not built. Organisation-level policy inheritance is planned. Each repository holds its own sections; see [Adoption 3](Adoption-3-Organisation.md).
+
+## Does EIP track a finding across pull requests?
+
+Not built. Each finding carries a stable fingerprint, but new, recurring and resolved tracking (finding lifecycle) is planned.
+
+## Where do the results go?
+
+A sticky comment, an `eip-risk-*` label, Code Scanning annotations and five run artefacts. See [Why EIP](../why-eip.md#5-every-run-leaves-evidence).
