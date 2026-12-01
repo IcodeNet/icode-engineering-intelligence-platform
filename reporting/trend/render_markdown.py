@@ -1,0 +1,169 @@
+"""Render the trend report data as GitHub-flavoured Markdown (Python 3 standard library only).
+
+Every value that comes from a run artefact (rule ids, file paths, reason codes, currencies, repository
+names) is untrusted. ``code()`` is the only way such a value reaches the output: control and format
+characters are replaced, the text is shortened, backticks and pipes are neutralised and the result sits
+in an inline code span, where Markdown, HTML, @mentions, issue references and autolinks are not
+interpreted. Numbers are formatted from integers and decimals.
+"""
+import unicodedata
+
+from aggregate import DEGRADED_REASONS, SKIP_REASONS
+
+MAX_CELL = 120
+MAX_BODY_BYTES = 60000
+
+
+def clean(text, limit=MAX_CELL):
+    """Replace control, format and line-separator characters with spaces, collapse spaces, shorten."""
+    text = str(text)
+    replaced = "".join(
+        " " if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn") else ch for ch in text
+    )
+    replaced = " ".join(replaced.split())
+    if len(replaced) > limit:
+        replaced = replaced[: limit - 1] + "…"
+    return replaced
+
+
+def code(text, limit=MAX_CELL):
+    """Return text as a safe inline code span for a paragraph, list item or table cell."""
+    value = clean(text, limit).replace("`", "'").replace("|", "\\|")
+    return "`" + value + "`" if value else "(none)"
+
+
+def cell(value):
+    return "–" if value is None else str(value)
+
+
+def pct(value):
+    return "–" if value is None else "{:.1f}%".format(value)
+
+
+def table(headers, rows):
+    lines = ["| " + " | ".join(headers) + " |", "|" + "|".join(" --- " for _ in headers) + "|"]
+    for row in rows:
+        lines.append("| " + " | ".join(str(c) for c in row) + " |")
+    return lines
+
+
+def render(report, title="EIP trend report", repository=None):
+    """Return the Markdown report for the aggregate data."""
+    runs = report["runs"]
+    gate = report["gate"]
+    lines = ["# " + title, ""]
+    if repository:
+        lines += ["Repository: " + code(repository), ""]
+    window = "the last {} days".format(report["windowDays"]) if report["windowDays"] else "all downloaded runs"
+    lines.append("Generated {} from {} of {} runs ({}).".format(
+        report["generatedAt"], runs["analysed"], runs["seen"], window))
+    lines.append("")
+
+    if runs["analysed"] == 0:
+        lines += ["No run summaries were found in this window. Check that the review workflow ran and that its "
+                  "artefacts are still retained.", ""]
+    else:
+        lines += table(["Measure", "Value"], [
+            ["Runs analysed", runs["analysed"]],
+            ["Gate passed", gate["passed"]],
+            ["Gate failed", gate["failed"]],
+            ["Gate pass rate", pct(gate["passRate"])],
+            ["Active findings", report["rules"]["total"]],
+            ["Suppressed findings", report["suppression"]["suppressed"]],
+        ])
+        lines.append("")
+
+        lines += ["## Gate result by week", ""]
+        lines += table(["Week starting (Monday, UTC)", "Runs", "Passed", "Failed", "Pass rate", "Active findings"],
+                       [[w["weekStart"], w["runs"], w["passed"], w["failed"], pct(w["passRate"]),
+                         w["activeFindings"]] for w in report["weeks"]])
+        lines.append("")
+
+        lines += ["## Risk tiers", ""]
+        lines += table(["Tier", "Runs", "Average score"],
+                       [[code(t["tier"], 32), t["runs"], cell(t["averageScore"])] for t in report["riskTiers"]])
+        lines.append("")
+
+        if report["severities"]:
+            lines += ["## Active findings by severity", ""]
+            lines += table(["Severity", "Findings"],
+                           [[code(s["severity"], 32), s["findings"]] for s in report["severities"]])
+            lines.append("")
+
+        rules = report["rules"]
+        lines += ["## Top rules", ""]
+        if rules["top"]:
+            lines.append("{} distinct rules, {} active findings.".format(rules["distinct"], rules["total"]))
+            lines.append("")
+            lines += table(["Rule", "Findings", "Runs affected"],
+                           [[code(r["rule"]), r["findings"], r["runs"]] for r in rules["top"]])
+        else:
+            lines.append("No active findings.")
+        lines.append("")
+
+        files = report["files"]
+        lines += ["## Top files", ""]
+        if files["top"]:
+            lines.append("{} distinct files, {} active findings.".format(files["distinct"], files["total"]))
+            if files["partialRuns"]:
+                lines.append("{} runs have no findings detail, so their files come from the run summary's "
+                             "own top-file list.".format(files["partialRuns"]))
+            lines.append("")
+            lines += table(["File", "Findings", "Runs affected"],
+                           [[code(f["file"]), f["findings"], f["runs"]] for f in files["top"]])
+        else:
+            lines.append("No active findings in files.")
+        lines.append("")
+
+        sup = report["suppression"]
+        lines += ["## Suppressions and advisory findings", ""]
+        lines += table(["Measure", "Value"], [
+            ["Suppressed findings", sup["suppressed"]],
+            ["Advisory active findings", sup["advisory"]],
+            ["Gating active findings", sup["gating"]],
+            ["Runs with findings detail", sup["detailRuns"]],
+        ])
+        lines.append("")
+        lines.append("Advisory and gating counts cover the runs with findings detail only.")
+        lines.append("")
+        if sup["suppressedBySource"]:
+            lines += table(["Suppression source", "Findings"],
+                           [[code(s["source"], 64), s["findings"]] for s in sup["suppressedBySource"]])
+            lines.append("")
+
+        ai = report["ai"]
+        lines += ["## AI review", ""]
+        lines += table(["Status", "Runs"], [[code(s["status"], 32), s["runs"]] for s in ai["status"]])
+        lines.append("")
+        if ai["reasons"]:
+            lines += table(["Status", "Reason", "Runs"],
+                           [[code(r["status"], 32), code(r["reason"], 64), r["runs"]] for r in ai["reasons"]])
+            lines.append("")
+        if ai["cost"]:
+            lines += table(["Currency", "Estimated cost", "Runs with a cost"],
+                           [[code(c["currency"], 8), c["total"], c["runs"]] for c in ai["cost"]])
+            lines.append("")
+        lines.append("Tokens: {} in, {} out.".format(ai["inputTokens"], ai["outputTokens"]))
+        lines.append("")
+
+        base = report["baseline"]
+        if base["runs"]:
+            lines += ["## Baseline comparison", ""]
+            lines += table(["Measure", "Findings"], [
+                ["New", base["new"]], ["Existing", base["existing"]], ["Resolved", base["resolved"]]])
+            lines.append("")
+            lines.append("Totals over {} runs that compared against a baseline.".format(base["runs"]))
+            lines.append("")
+
+    if runs["skipped"] or runs["summaryOnly"]:
+        lines += ["## Data quality", ""]
+        rows = [[SKIP_REASONS[s["reason"]], "skipped", s["runs"]] for s in runs["skipped"]]
+        rows += [[DEGRADED_REASONS[s["reason"]], "summary only", s["runs"]] for s in runs["summaryOnly"]]
+        lines += table(["Reason", "Effect", "Runs"], rows)
+        lines.append("")
+
+    body = "\n".join(lines).rstrip() + "\n"
+    raw = body.encode("utf-8")
+    if len(raw) > MAX_BODY_BYTES:
+        body = raw[:MAX_BODY_BYTES].decode("utf-8", "ignore").rsplit("\n", 1)[0] + "\n"
+    return body

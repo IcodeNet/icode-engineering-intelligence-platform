@@ -1,0 +1,46 @@
+{
+  "SchemaVersion": "1.3",
+  "Repository": "acme-co/acme-orders-web",
+  "Branch": "feature/synthetic",
+  "Timestamp": "2026-11-12T12:00:00Z",
+  "RunId": "1011",
+  "GatePassed": true,
+  "TotalFindings": 1,
+  "ActiveFindings": 1,
+  "SuppressedFindings": 0,
+  "CountsBySeverity": {
+    "Minor": 1
+  },
+  "CountsByRule": {
+    "TestExpectation": 1
+  },
+  "ChangedFileCount": 6,
+  "DiffLineCount": 120,
+  "ExecutionDurationMs": 4200,
+  "PluginOutcomes": [],
+  "PrRiskMetrics": {
+    "RiskScore": 14,
+    "RiskTier": "Low"
+  },
+  "Trend": {
+    "RiskTier": "Low",
+    "RiskScore": 14,
+    "TopRecurringRules": [],
+    "TopFilesByFindings": [
+      {
+        "File": "src/ui/checkout.tsx",
+        "Count": 1
+      }
+    ]
+  },
+  "Ai": {
+    "Enabled": true,
+    "Status": "skipped",
+    "Reason": "no-diff",
+    "Provider": null,
+    "InputTokens": null,
+    "OutputTokens": null,
+    "EstimatedCost": null,
+    "Currency": null
+  }
+}
