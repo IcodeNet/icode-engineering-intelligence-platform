@@ -61,7 +61,7 @@ jobs:
           python3 -c 'import json; json.load(open("scan-out/results.sarif"))'
 
       - name: Upload the synthetic scanner artefact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: selftest-scan
           path: scan-out/results.sarif

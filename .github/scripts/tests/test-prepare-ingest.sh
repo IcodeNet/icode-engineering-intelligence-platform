@@ -13,7 +13,7 @@ mkdir -p "${root}/ws"
 
 validate() { # validate <names> [dir]  -> sets rc; output in out.log and gh-output
   : > "${root}/gh-output"
-  EIP_INGEST_ARTIFACTS="$1" EIP_INGEST_DIR="${2:-${root}/ingest}" GITHUB_WORKSPACE="${root}/ws" \
+  EIP_INGEST_ARTIFACTS="$1" EIP_INGEST_DIR="${2:-${root}/ingest}" GITHUB_WORKSPACE="${root}/ws" RUNNER_TEMP="${root}" \
     GITHUB_OUTPUT="${root}/gh-output" bash "${script}" validate > "${root}/out.log" 2>&1
   rc=$?
 }
@@ -42,6 +42,8 @@ expect_error "an empty name fails" "a1,,b2"
 expect_error "a trailing comma fails" "a1,"
 expect_error "an empty list fails" ""
 expect_error "a slash fails" "../x"
+expect_error "two dots fail" ".."
+expect_error "a dot dot name with letters fails" "a/../b"
 expect_error "a glob character fails" "scan*"
 expect_error "a brace fails" "{a,b}"
 expect_error "a space inside a name fails" "scan deps"
@@ -51,6 +53,11 @@ expect_error "a newline fails" $'a1\nb2'
 expect_error "a dollar sign fails" 'a$(id)'
 expect_error "a directory inside the checkout fails" "a1" "${root}/ws/ingest"
 expect_error "a directory that contains the checkout fails" "a1" "${root}"
+expect_error "the root directory fails" "a1" "/"
+mkdir -p "${root}/tmp"
+if RUNNER_TEMP="${root}/tmp" EIP_INGEST_ARTIFACTS=a1 EIP_INGEST_DIR="${root}/elsewhere" GITHUB_WORKSPACE="${root}/ws" bash "${script}" validate > "${root}/out.log" 2>&1; then
+  echo "FAIL - a directory outside RUNNER_TEMP fails"; failures=$((failures + 1))
+else echo "ok   - a directory outside RUNNER_TEMP fails"; fi
 
 # validate empties a directory that already holds files.
 mkdir -p "${root}/ingest/old"; echo x > "${root}/ingest/old/file.sarif"
@@ -58,9 +65,9 @@ validate "a1"
 if [[ ${rc} -eq 0 && ! -e "${root}/ingest/old" ]]; then echo "ok   - validate empties the directory"
 else echo "FAIL - validate empties the directory"; failures=$((failures + 1)); fi
 
-finish() { # finish <names>
+finish() { # finish <names> [download outcome]
   : > "${root}/gh-output"
-  EIP_INGEST_NAMES="$1" EIP_INGEST_DIR="${root}/ingest" GITHUB_WORKSPACE="${root}/ws" \
+  EIP_INGEST_DOWNLOAD_OUTCOME="${2:-success}" EIP_INGEST_NAMES="$1" EIP_INGEST_DIR="${root}/ingest" GITHUB_WORKSPACE="${root}/ws" \
     GITHUB_OUTPUT="${root}/gh-output" bash "${script}" finish > "${root}/out.log" 2>&1
   rc=$?
 }
@@ -93,6 +100,21 @@ if [[ ${rc} -eq 0 && -d "${root}/ingest" ]] && grep -qxF "dir=${root}/ingest" "$
 else
   echo "FAIL - finish with no artefact"; cat "${root}/out.log"; failures=$((failures + 1))
 fi
+
+# A failed download step is a warning that says so, and the script still exits 0.
+finish "scan-deps" failure
+if [[ ${rc} -eq 0 ]] && grep -q "::warning title=ingest-artifacts::The artefact download step ended with 'failure'" "${root}/out.log"; then
+  echo "ok   - finish reports a download failure"
+else
+  echo "FAIL - finish reports a download failure"; cat "${root}/out.log"; failures=$((failures + 1))
+fi
+
+# GITHUB_WORKSPACE unset is refused and nothing is deleted.
+mkdir -p "${root}/keep"; echo x > "${root}/keep/f"
+if env -u GITHUB_WORKSPACE EIP_INGEST_ARTIFACTS=a1 EIP_INGEST_DIR="${root}/keep" bash "${script}" validate > "${root}/out.log" 2>&1; then
+  echo "FAIL - unset GITHUB_WORKSPACE is refused"; failures=$((failures + 1))
+elif [[ -f "${root}/keep/f" ]]; then echo "ok   - unset GITHUB_WORKSPACE is refused and nothing is deleted"
+else echo "FAIL - directory was deleted"; failures=$((failures + 1)); fi
 
 if [[ ${failures} -ne 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all prepare-ingest tests passed"

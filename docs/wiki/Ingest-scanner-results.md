@@ -26,13 +26,17 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The pull request head is what gets scanned.
+      - uses: actions/checkout@<full-sha> # vX.Y.Z
+      # Scanner configuration, rule sets and ignore files come from the base commit, in a separate path.
       - uses: actions/checkout@<full-sha> # vX.Y.Z
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-      # Run the scanner with the base commit's configuration and write SARIF.
+          path: base-config
       - run: |
           mkdir -p scan-out
-          <scanner command> --format sarif --output scan-out/dependencies.sarif
+          <scanner command> --config base-config/<config file> --ignore-file base-config/<ignore file> \
+            --format sarif --output scan-out/dependencies.sarif .
       - uses: actions/upload-artifact@<full-sha> # vX.Y.Z
         with:
           name: scan-deps
@@ -64,6 +68,10 @@ ingest:
 - The download reads only artefacts of the current run. It needs no scope beyond the four the caller already grants (`contents`, `pull-requests`, `issues`, `security-events`): the action reads same-run artefacts with the runner's own artefact credential, not the `GITHUB_TOKEN` scopes. A caller needs no `actions: read` for it.
 - The directory is emptied before the download, so only the named artefacts are read. Artefacts are extracted as files, and any symbolic link that an artefact contains is removed before the Review Host runs; the Review Host also refuses a symbolic link.
 - The artefact content is written by the scanner job, which usually scans the pull request. See [Scanners run on the pull request](#scanners-run-on-the-pull-request); the scanner job, not the review job, is where the boundary matters. Do not give the scanner job write access to anything beyond its artefact.
+- **The artefacts are as trusted as the caller workflow and the scanner jobs.** On a `pull_request` event the caller workflow file comes from the pull request's merge ref, so a pull request can change `ingest-artifacts`, remove or edit a scanner job, or add a job that uploads an artefact under a listed name. Artefact names are unique within a run and the first upload wins, so a job of the pull request that runs before the real scanner can supply the content. A fork pull request has no secrets, but the review still ingests what its same-run jobs produced. To keep the boundary meaningful:
+  - Keep scanner configuration, rule sets and ignore files on the base branch, as in the example above.
+  - Protect the caller workflow so a pull request cannot change which jobs run or what they upload: a required workflow or a ruleset that requires the workflow from the base branch, and CODEOWNERS on `.github/workflows/` with required code-owner review.
+  - Leave a source `advisory: true` unless the caller workflow is protected. Set `advisory: false` only for a source whose artefact comes from a protected scanner job.
 - The workflow's own artefacts use the `artifact-prefix` (`eip-findings`, `eip-report` and so on); choose scanner artefact names that do not start with it.
 
 ## Policy

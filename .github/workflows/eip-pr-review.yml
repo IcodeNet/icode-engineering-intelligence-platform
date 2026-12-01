@@ -440,6 +440,7 @@ jobs:
       # A pattern always extracts into <path>/<artefact name>/, and an artefact that does not exist matches nothing
       # and does not fail the step. The action extracts the zip as plain files; the next step removes any symbolic link.
       - name: Download ingest artefacts
+        id: ingestdownload
         if: ${{ steps.ingestnames.outcome == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -453,6 +454,7 @@ jobs:
         shell: bash
         env:
           EIP_INGEST_NAMES: ${{ steps.ingestnames.outputs.names }}
+          EIP_INGEST_DOWNLOAD_OUTCOME: ${{ steps.ingestdownload.outcome }}
           EIP_INGEST_DIR: ${{ runner.temp }}/eip-ingest
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
         run: bash "${EIP_SCRIPT}" finish

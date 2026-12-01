@@ -14,7 +14,9 @@
 #   EIP_INGEST_ARTIFACTS   comma-separated artefact names (validate)
 #   EIP_INGEST_NAMES       the names written by validate (finish)
 #   EIP_INGEST_DIR         directory the artefacts are downloaded to; outside the checkout
-#   GITHUB_WORKSPACE       the checkout; EIP_INGEST_DIR must not lie inside it
+#   EIP_INGEST_DOWNLOAD_OUTCOME  outcome of the download step (finish); anything but success is a warning
+#   GITHUB_WORKSPACE       the checkout (required); EIP_INGEST_DIR must not lie inside it
+#   RUNNER_TEMP            when set, EIP_INGEST_DIR must lie under it
 #   GITHUB_OUTPUT          receives the step outputs
 set -euo pipefail
 
@@ -27,7 +29,18 @@ max_length=64
 # The directory must be outside the checkout, as the Review Host requires.
 check_outside_workspace() {
   local ws
-  [[ -n "${GITHUB_WORKSPACE:-}" ]] || return 0
+  if [[ -z "${dir}" || "${dir}" == "/" ]]; then
+    echo "::error::The ingest directory must not be empty or /"
+    exit 1
+  fi
+  if [[ -z "${GITHUB_WORKSPACE:-}" ]]; then
+    echo "::error::GITHUB_WORKSPACE is required to check that the ingest directory is outside the checkout"
+    exit 1
+  fi
+  if [[ -n "${RUNNER_TEMP:-}" && "$(realpath -m -- "${dir}")" != "$(realpath -m -- "${RUNNER_TEMP}")/"* ]]; then
+    echo "::error::The ingest directory ${dir} must be under RUNNER_TEMP"
+    exit 1
+  fi
   ws="$(realpath -m -- "${GITHUB_WORKSPACE}")"
   local resolved
   resolved="$(realpath -m -- "${dir}")"
@@ -105,6 +118,10 @@ case "${mode}" in
       echo "::warning title=ingest-artifacts::${links} symbolic link(s) in the downloaded artefacts were removed"
       find "${dir}" -type l -exec rm -f -- {} +
     fi
+    outcome="${EIP_INGEST_DOWNLOAD_OUTCOME:-success}"
+    if [[ "${outcome}" != "success" ]]; then
+      echo "::warning title=ingest-artifacts::The artefact download step ended with '${outcome}'. This is a download failure, not only a missing artefact; the artefacts below may be incomplete."
+    fi
     IFS=',' read -r -a names <<< "${joined}"
     for name in "${names[@]+"${names[@]}"}"; do
       [[ -n "${name}" ]] || continue
@@ -112,7 +129,7 @@ case "${mode}" in
         count="$(find "${dir}/${name}" -type f | wc -l | tr -d ' ')"
         echo "Ingest artefact ${name}: ${count} file(s) in ${dir}/${name}"
       else
-        echo "::notice title=ingest artefact not found::The artefact '${name}' was not found in this run. A gating ingest source that reads it reports <source>.ingest-incomplete; an advisory source reports an Info note. Check that the scanner job uploaded it and that the review job lists it in needs."
+        echo "::notice title=ingest artefact not found::The artefact '${name}' was not found in this run (download step: ${outcome}). A gating ingest source that reads it reports <source>.ingest-incomplete; an advisory source reports an Info note. Check that the scanner job uploaded it and that the review job lists it in needs."
       fi
     done
     echo "dir=${dir}" >> "${out}"
