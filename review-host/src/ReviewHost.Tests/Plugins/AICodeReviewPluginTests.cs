@@ -104,6 +104,22 @@ public class AICodeReviewPluginTests
     }
 
     [Fact]
+    public void ParseFindings_MissingConfidence_IsNull_AndCountsAsZeroForMinConfidence()
+    {
+        var json = """
+        { "findings": [ { "rule": "AI-Style", "severity": "Minor", "message": "m", "file": "src/a.cs", "line": 1, "category": "Style" } ] }
+        """;
+
+        var findings = AICodeReviewPlugin.ParseFindings(json);
+
+        Assert.Null(Assert.Single(findings).Confidence);
+        var kept = AiAuditBuilder.DropBelowMinConfidence(
+            findings.Select(f => f with { SourcePlugin = "AICodeReview" }).ToList(), 0.1, out var dropped);
+        Assert.Empty(kept);
+        Assert.Equal(1, dropped);
+    }
+
+    [Fact]
     public void ParseFindings_EmptyFindings_ReturnsEmpty()
     {
         var json = """{ "findings": [] }""";
@@ -135,7 +151,7 @@ public class AICodeReviewPluginTests
             PrBody = "Implements AB#123. Adds email/password form and validation."
         };
 
-        var intent = AICodeReviewPlugin.BuildPrIntentSection(context);
+        var intent = AICodeReviewPlugin.BuildPrIntentSection(context, []);
 
         Assert.Contains("PR title: feat: add login screen", intent);
         Assert.Contains("PR description:", intent);
@@ -162,7 +178,7 @@ public class AICodeReviewPluginTests
             }
         };
 
-        var intent = AICodeReviewPlugin.BuildPrIntentSection(context);
+        var intent = AICodeReviewPlugin.BuildPrIntentSection(context, []);
 
         Assert.Contains("PR title: fix: null ref in parser", intent);
         Assert.Contains("Linked work items:", intent);
@@ -176,7 +192,7 @@ public class AICodeReviewPluginTests
     public void BuildPrIntentSection_EmptyContext_ReturnsEmpty()
     {
         var context = new ReviewContext { RepoRoot = "." };
-        var intent = AICodeReviewPlugin.BuildPrIntentSection(context);
+        var intent = AICodeReviewPlugin.BuildPrIntentSection(context, []);
         Assert.Empty(intent);
     }
 

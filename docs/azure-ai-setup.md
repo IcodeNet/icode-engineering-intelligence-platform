@@ -199,7 +199,7 @@ EIP sends the PR diff, the pull request title and body, and linked work-item tex
 | Large (500-1500 lines) | ~15,000 | ~$0.05-0.15 |
 | Very large (1500+ lines) | Truncated to budget | <= `costBudgetPerRun` |
 
-The `costBudgetPerRun` policy setting caps the estimated input cost per run. The estimate uses `ai.costPerMillionInputTokens`; when the policy sets no input rate, the budget check uses a planning rate of 2.50 per million input tokens, which is never written as a cost. When the diff would exceed the budget, the plugin truncates the diff and sets `Truncated` in the audit block.
+The `costBudgetPerRun` policy setting caps the estimated input cost per run. The estimate uses `ai.costPerMillionInputTokens`; when the policy sets no input rate, the budget check uses a planning rate of 2.50 per million input tokens, which is never written as a cost. The input rate therefore also drives diff truncation, and a rate of 0 makes the estimated input cost 0, which disables truncation. When the diff would exceed the budget, the plugin truncates the diff and sets `Truncated` in the audit block.
 
 Token usage is logged in the console output and recorded in the `Ai` block of `run-summary.json`. The estimated cost is recorded only when both rates are set.
 
@@ -223,7 +223,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
     "EstimatedCost": 0.06,
     "Currency": "USD",
     "Truncated": false,
-    "Redactions": { "Diff": 1, "PrTitle": 0, "PrBody": 2, "WorkItems": 0 },
+    "Redactions": { "Diff": 1, "PrTitle": 0, "PrBody": 2, "WorkItems": 0, "Timeouts": 0 },
     "FindingsReturned": 6,
     "FindingsKept": 4,
     "MinConfidence": 0.7,
@@ -243,7 +243,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | `InputTokens`, `OutputTokens` | From the response usage; null when no response arrived |
 | `EstimatedCost`, `Currency` | Tokens times the policy rates (`ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`, set for the configured model), divided by one million. Null unless both rates are set and the response reported usage |
 | `Truncated` | True when the diff or the PR context was cut to fit a limit |
-| `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems` |
+| `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems`. `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` because a redaction pattern timed out (two seconds per pattern), so nothing of that text reaches the model |
 | `FindingsReturned`, `FindingsKept` | AI findings before and after `ai.minConfidence` |
 | `MinConfidence`, `FindingsBelowMinConfidence` | The threshold that applied and the number of findings it dropped |
 
@@ -251,7 +251,7 @@ When `ai.enabled` is false the block is `{ "Enabled": false, "Status": "disabled
 
 ### Confidence threshold
 
-Redaction and `ai.minConfidence` run in the host, independent of the model client, and the block uses provider-neutral names. The host applies `ai.minConfidence`. An AI finding with a confidence below the value is dropped from `findings.json`, the report and the SARIF file, and is counted in `FindingsBelowMinConfidence`. A finding without a confidence counts as 0. A value outside 0 to 1 is limited to that range and reported as a configuration note.
+Redaction and `ai.minConfidence` run in the host, independent of the model client, and the block uses provider-neutral names. The host applies `ai.minConfidence`. An AI finding with a confidence below the value is dropped from `findings.json`, the report and the SARIF file, and is counted in `FindingsBelowMinConfidence`. A finding without a confidence counts as 0 for this threshold and is dropped when `minConfidence` is above 0; it keeps a null confidence in the output. A value outside 0 to 1 is limited to that range and reported as a configuration note.
 
 ---
 

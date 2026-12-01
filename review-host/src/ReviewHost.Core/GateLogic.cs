@@ -11,10 +11,10 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class GateLogic
 {
-    /// <summary>Rule id of the host's configuration warnings. They describe EIP's setup, not the code under review, so they never gate.</summary>
     /// <summary>Plugin whose findings <see cref="GateConfig.NewFindingsOnly"/> never exempts: a secret gates by the threshold whatever its status, because "existing" is a text match and a swapped secret of the same pattern in the same file matches.</summary>
     public const string SecretScanPluginName = "SecretScan";
 
+    /// <summary>Rule id of the host's configuration warnings. They describe EIP's setup, not the code under review, so they never gate.</summary>
     public const string ConfigurationRule = "EIP-Config";
 
     /// <summary>
