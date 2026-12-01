@@ -96,13 +96,13 @@ A plugin with `advisoryOnly: true` still reports findings in every artefact. The
 
 Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource`, so the audit trail keeps them.
 
-## Caution: a pull request reads its own policy
+## Caution: a pull request can change the caller workflow
 
-The workflow checks out the pull request merge ref and reads the policy from it. A pull request that edits `.github/eip/policy.yml` is reviewed under its own edited policy. Protect the policy and the workflow with `CODEOWNERS` and a required code owner review:
+With `policy-source: base` (the default) the policy is read from the base commit, so editing `.github/eip/policy.yml` does not change the policy for that pull request. That holds only while the caller workflow is out of the pull request's reach. On a `pull_request` trigger the caller workflow file comes from the merge ref, so a pull request can change `policy-source`, `advisory-only` or `policy-path` in it and still report the same check name. Before gating, protect the policy and the workflow with `CODEOWNERS` and a required code owner review under branch protection, or require the workflow through an organisation ruleset (required workflows). A gating run (`advisory-only: false`) fails when the base has no policy file, so merge the policy with an advisory run first.
 
 ```text
 /.github/eip/  @acme-co/platform-owners
-/.github/workflows/eip-review.yml  @acme-co/platform-owners
+/.github/workflows/  @acme-co/platform-owners
 ```
 
 ## What to measure

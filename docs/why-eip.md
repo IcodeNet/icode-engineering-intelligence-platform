@@ -61,7 +61,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 ### 3. Policy is code you review
 
-**What it means.** The policy is a YAML file in your repository, so a change to a threshold or a rule goes through the same pull request review as code. The effective policy is the EIP base policy plus your repository policy. A section in your repository policy replaces the whole base section; sections you omit use the base. Policy suppressions take a reason and an optional expiry date; inline `eip-ignore` markers carry neither and are reviewed as code.
+**What it means.** The policy is a YAML file in your repository, so a change to a threshold or a rule goes through the same pull request review as code. The effective policy is the EIP base policy plus your repository policy. A section in your repository policy replaces the whole base section; sections you omit use the base. Policy suppressions take a reason and an optional expiry date; inline `eip-ignore` markers carry neither and are reviewed as code. By default the workflow reads the repository policy from the pull request base commit, which holds only while a pull request cannot change the caller workflow. On a `pull_request` trigger the caller workflow comes from the merge ref, so before gating protect `.github/workflows/` and `.github/eip/` with `CODEOWNERS` and branch protection, or require the workflow through an organisation ruleset.
 
 **Planned, not built.** Organisation-level policy inheritance (one policy governing many repositories) is on the [roadmap](roadmap.md). Today each repository carries its own policy file.
 
