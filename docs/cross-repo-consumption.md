@@ -86,20 +86,22 @@ Each EIP release carries a self-contained single-file Review Host for linux-x64:
 | `eip-review-host-linux-x64.tar.gz` | One entry, the `ReviewHost` executable. |
 | `eip-review-host-linux-x64.tar.gz.sha256` | SHA-256 of the archive. |
 
-The release workflow (`release.yml`) builds them when a release is published, attaches them with `GITHUB_TOKEN` and records a build provenance attestation. Publishing the release (creating the tag) is done by the EIP owner.
+The release workflow (`release.yml`) builds them when a release is published, attaches them with `GITHUB_TOKEN` and records a build provenance attestation. Publishing the release (creating the tag) is done by the EIP owner. The workflow fails unless it runs from the release tag; a manual run for an existing tag is `gh workflow run release.yml --ref <tag> -f tag=<tag>`. The upload uses `--clobber` only so that a manual re-run can replace assets. The owner enables immutable releases for the repository before publishing the first binary, so a published release's assets and tag cannot change; with that on, a re-run needs a new tag.
 
-To use the binary, set `eip-version` to the release tag and `eip-ref` to the same tag:
+To use the binary, set `eip-version` to the release tag and pin `eip-ref` and `uses:` to the full 40-character commit SHA of that tag (add the tag as a comment):
 
 ```yaml
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@v1.1.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.1.0
     with:
-      eip-ref: v1.1.0
+      eip-ref: <tag-commit-sha>
       eip-version: v1.1.0
 ```
 
+With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary together and the tag check still passes. With the commit SHA, a moved tag fails the check.
+
 - **Detection.** The binary is used only when `eip-version` is set. With `eip-version` empty, the workflow builds the Review Host from `eip-ref`, which is also what the repository's self-test runs.
 - **Same commit.** The workflow fetches the `eip-version` tag and fails unless it points at the commit that `eip-ref` checked out, so the scripts and the binary are one version.
-- **Fail closed.** The download uses `gh release download`. The archive's SHA-256 must match the `.sha256` asset, the archive must hold exactly one entry named `ReviewHost`, and `gh attestation verify` must confirm that `release.yml` of the EIP repository produced it. A mismatch or a missing asset fails the job before anything runs. When the runner's `gh` has no attestation command, the workflow logs a warning and relies on the checksum.
+- **Fail closed.** The download uses `gh release download`. The archive's SHA-256 must match the `.sha256` asset, the archive must hold exactly one entry named `ReviewHost`, and `gh attestation verify` must confirm that `release.yml` of the EIP repository produced it, run from `refs/tags/<eip-version>`, at the tag's commit, on a GitHub-hosted runner. The entry must be a regular file. A mismatch, a missing asset or a runner whose `gh` has no attestation command fails the job before anything runs.
 - **What stays the same.** Policy resolution, the base-commit policy and CODEOWNERS handling, artefacts, the PR comment and SARIF upload are identical on both paths. The repository default policy and the comment scripts still come from the `eip-ref` checkout.
 - **Private EIP.** The download uses `eip-repo-token` when it is set, otherwise the run's own token.
 

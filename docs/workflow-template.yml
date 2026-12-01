@@ -27,8 +27,8 @@ jobs:
     with:
       eip-ref: EIP_REF
       # Optional. A release tag (for example v1.1.0) that has the prebuilt Review Host attached.
-      # Set it with EIP_REF equal to the same tag to download, verify and run the binary instead of
-      # building from source. Leave it out to build from eip-ref.
+      # Set it, with EIP_REF (and uses:) pinned to the full commit SHA of that tag, to download, verify
+      # and run the binary instead of building from source. Leave it out to build from eip-ref.
       # eip-version: v1.1.0
       policy-path: .github/eip/policy.yml
       # base (default): read the policy from the PR base commit, so a PR cannot change the policy

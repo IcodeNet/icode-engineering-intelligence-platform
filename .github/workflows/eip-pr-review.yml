@@ -271,6 +271,7 @@ jobs:
       # (eip-version) must be the same commit. Checked in the fresh checkout, before it moves, because
       # the checkout's git credentials are tied to its original path.
       - name: Check eip-ref matches eip-version
+        id: tagcheck
         if: ${{ inputs.eip-version != '' }}
         shell: bash
         env:
@@ -295,6 +296,7 @@ jobs:
             exit 1
           fi
           echo "eip-ref ${EIP_REF} is ${EIP_VERSION} (${tag_sha})"
+          echo "tag-sha=${tag_sha}" >> "${GITHUB_OUTPUT}"
 
       # actions/checkout only writes inside the workspace, so EIP lands in .eip-repo beneath the PR files.
       # MSBuild, NuGet and the .NET SDK probe parent directories for Directory.Build.*, nuget.config and
@@ -335,6 +337,7 @@ jobs:
         env:
           EIP_VERSION: ${{ inputs.eip-version }}
           EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
           EIP_DEST_DIR: ${{ runner.temp }}/eip-host
           GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-review-host.sh

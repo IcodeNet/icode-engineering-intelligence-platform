@@ -8,8 +8,11 @@
 #   EIP_REPOSITORY         <owner>/<repo> that publishes the release (required unless EIP_LOCAL_ASSET_DIR)
 #   EIP_DEST_DIR           directory that receives the ReviewHost executable (required)
 #   GH_TOKEN               token for gh (required unless EIP_LOCAL_ASSET_DIR)
-#   EIP_VERIFY_ATTESTATION true (default) verifies build provenance with `gh attestation verify`;
-#                          false skips it. When true and gh has no attestation command, a warning is logged.
+#   EIP_EXPECTED_COMMIT    full commit SHA of the release tag; the attestation must be bound to it
+#                          (required while attestation verification is on)
+#   EIP_VERIFY_ATTESTATION true (default) verifies build provenance with `gh attestation verify`
+#                          (source ref, source commit, hosted runner); false skips it (tests only).
+#                          A missing `gh attestation` command is an error.
 #   EIP_LOCAL_ASSET_DIR    test hook: read the two assets from this directory instead of the release
 set -euo pipefail
 
@@ -49,16 +52,26 @@ if [[ "${expected}" != "${actual}" ]]; then
 fi
 echo "Checksum verified: ${actual}"
 
-# Provenance: proves the archive came from this repository's release workflow.
-if [[ "${verify_attestation}" == "true" && -z "${EIP_LOCAL_ASSET_DIR:-}" ]]; then
-  if gh attestation verify --help >/dev/null 2>&1; then
-    gh attestation verify "${work}/${asset}" --repo "${EIP_REPOSITORY}" \
-      --signer-workflow "${EIP_REPOSITORY}/.github/workflows/release.yml" \
-      || { echo "::error::build provenance verification failed for ${asset}"; exit 1; }
-    echo "Build provenance verified"
-  else
-    echo "::warning::gh attestation is not available on this runner; build provenance was not verified (the checksum was)"
+# Provenance: proves the archive was built by this repository's release workflow, run from the
+# release tag, at the tag's commit, on a GitHub-hosted runner. Fails closed.
+if [[ "${verify_attestation}" == "true" ]]; then
+  repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
+  commit="${EIP_EXPECTED_COMMIT:-}"
+  if [[ ! "${commit}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "::error::EIP_EXPECTED_COMMIT must be the full 40-character commit SHA of ${version}"
+    exit 1
   fi
+  if ! gh attestation verify --help >/dev/null 2>&1; then
+    echo "::error::gh attestation is not available; cannot verify build provenance"
+    exit 1
+  fi
+  gh attestation verify "${work}/${asset}" --repo "${repo}" \
+    --signer-workflow "${repo}/.github/workflows/release.yml" \
+    --source-ref "refs/tags/${version}" \
+    --source-digest "${commit}" \
+    --deny-self-hosted-runners \
+    || { echo "::error::build provenance verification failed for ${asset}"; exit 1; }
+  echo "Build provenance verified"
 fi
 
 # The archive holds exactly one entry, ReviewHost. Anything else is refused before extraction.
@@ -68,7 +81,14 @@ if [[ "${entries}" != "ReviewHost" ]]; then
   exit 1
 fi
 
+# The entry must be a regular file: a symlink, hardlink or directory is refused.
+kind="$(tar -tvzf "${work}/${asset}" | cut -c1)"
+if [[ "${kind}" != "-" ]]; then
+  echo "::error::the ReviewHost entry in ${asset} is not a regular file"
+  exit 1
+fi
+
 mkdir -p -- "${dest}"
-tar -xzf "${work}/${asset}" -C "${dest}" ReviewHost
+tar -xzf "${work}/${asset}" -C "${dest}" --no-same-owner --no-same-permissions ReviewHost
 chmod 0755 "${dest}/ReviewHost"
 echo "Review Host ${version} extracted to ${dest}/ReviewHost"
