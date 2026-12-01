@@ -161,7 +161,7 @@ ai:
 plugins:
   AICodeReview:
     enabled: true
-    advisoryOnly: true       # AI findings never gate merges
+    advisoryOnly: true       # AI findings never gate merges; false is ignored with a warning
 ```
 
 Environment variables override policy values:

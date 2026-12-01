@@ -68,7 +68,7 @@ CODEOWNERS parsing produces `routing.json` so the right reviewers are suggested.
 
 ### Extensibility: room to grow
 
-Plugin logic lives in portable skills that are tested independently. Plugins can be enabled or disabled per repository via policy. The `advisoryOnly` flag lets a plugin (including every AI plugin) report findings without ever blocking a merge.
+Plugin logic lives in portable skills that are tested independently. Plugins can be enabled or disabled per repository via policy. The `advisoryOnly` flag lets a deterministic plugin report findings without blocking a merge. AI plugins are always advisory: their findings never gate, whatever the policy says.
 
 ### AI and analytics: deeper signal, and the data to act on it
 
