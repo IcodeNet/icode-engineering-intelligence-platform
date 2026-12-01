@@ -16,7 +16,8 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
 
     public DimensionResult Analyze(ReviewContext context)
     {
-        var importerCount = EstimateImporterCount(context);
+        var skippedDirectories = new SkippedDirectoryCounter();
+        var importerCount = EstimateImporterCount(context, skippedDirectories);
         var rawScore = NormalizeToUnit(importerCount, DefaultThreshold);
         var level = DeriveLevel(rawScore);
         var findings = new List<Finding>();
@@ -43,12 +44,21 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
             RawScore = rawScore,
             Weight = 1.2,
             Level = level,
-            Summary = $"~{importerCount} downstream importer(s) of changed modules.",
+            Summary = $"~{importerCount} downstream importer(s) of changed modules." + SkippedNote(skippedDirectories.Count),
             Findings = findings
         };
     }
 
-    private static int EstimateImporterCount(ReviewContext context)
+    // The note appears only when at least one directory is skipped, so the score and the usual summary are unchanged.
+    private static string SkippedNote(int skipped) =>
+        skipped > 0 ? $" {skipped} {(skipped == 1 ? "directory" : "directories")} could not be read and {(skipped == 1 ? "was" : "were")} skipped." : "";
+
+    private sealed class SkippedDirectoryCounter
+    {
+        public int Count { get; set; }
+    }
+
+    private static int EstimateImporterCount(ReviewContext context, SkippedDirectoryCounter skippedDirectories)
     {
         var changedModuleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in context.ChangedFiles)
@@ -81,7 +91,7 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
                 context.ChangedFiles.Select(f => NormalizePath(f)),
                 StringComparer.OrdinalIgnoreCase);
 
-            foreach (var fileInfo in EnumerateWorkspaceFiles(repoDir))
+            foreach (var fileInfo in EnumerateWorkspaceFiles(repoDir, skippedDirectories))
             {
                 if (!sourceExtensions.Contains(fileInfo.Extension))
                     continue;
@@ -115,9 +125,10 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
 
     /// <summary>
     /// Walks the workspace without entering skipped directories (EIP's own checkout and output, build and VCS folders)
-    /// or symlinked / reparse-point directories.
+    /// or symlinked / reparse-point directories. Directories that fail with an IO or permission error are skipped
+    /// and counted in <paramref name="skippedDirectories"/>.
     /// </summary>
-    private static IEnumerable<FileInfo> EnumerateWorkspaceFiles(DirectoryInfo root)
+    private static IEnumerable<FileInfo> EnumerateWorkspaceFiles(DirectoryInfo root, SkippedDirectoryCounter skippedDirectories)
     {
         var pending = new Stack<DirectoryInfo>();
         pending.Push(root);
@@ -133,6 +144,7 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                skippedDirectories.Count++;
                 continue;
             }
 
