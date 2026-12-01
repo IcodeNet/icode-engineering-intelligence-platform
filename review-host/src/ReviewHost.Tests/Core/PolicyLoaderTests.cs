@@ -76,6 +76,40 @@ public class PolicyLoaderTests : IDisposable
         Assert.Equal("src/backend", config.ForbiddenDependencies[0].ToPrefix);
     }
 
+    [Theory]
+    [InlineData("imports", ArchitectureMatchMode.Imports)]
+    [InlineData("Imports", ArchitectureMatchMode.Imports)]
+    [InlineData("substring", ArchitectureMatchMode.Substring)]
+    public void LoadArchitecture_MatchMode_IsParsed(string text, ArchitectureMatchMode expected)
+    {
+        var path = WriteTempYaml($"architecture:\n  matchMode: {text}\n  forbiddenDependencies:\n    - fromPrefix: a\n      toPrefix: b\n");
+
+        var config = PolicyLoader.LoadArchitecture(path);
+
+        Assert.Equal(expected, config.MatchMode);
+        Assert.Empty(config.Warnings);
+        Assert.Single(config.ForbiddenDependencies);
+    }
+
+    [Fact]
+    public void LoadArchitecture_MatchModeAbsent_IsSubstring()
+    {
+        var path = WriteTempYaml("architecture:\n  forbiddenDependencies:\n    - fromPrefix: a\n      toPrefix: b\n");
+
+        Assert.Equal(ArchitectureMatchMode.Substring, PolicyLoader.LoadArchitecture(path).MatchMode);
+    }
+
+    [Fact]
+    public void LoadArchitecture_UnknownMatchMode_WarnsAndUsesSubstring()
+    {
+        var path = WriteTempYaml("architecture:\n  matchMode: strict\n  forbiddenDependencies: []\n");
+
+        var config = PolicyLoader.LoadArchitecture(path);
+
+        Assert.Equal(ArchitectureMatchMode.Substring, config.MatchMode);
+        Assert.Contains("architecture.matchMode: 'strict' is not substring or imports; using substring", config.Warnings);
+    }
+
     [Fact]
     public void LoadSecretScan_Disabled_ReturnsDisabled()
     {

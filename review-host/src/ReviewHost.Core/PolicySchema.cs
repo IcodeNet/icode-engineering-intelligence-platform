@@ -47,6 +47,7 @@ public static class PolicySchema
         S("schemaVersion"),
         Obj("gate", S("failThreshold"), B("advisoryOnly"), B("newFindingsOnly"), I("pluginTimeoutSeconds")),
         Obj("architecture",
+            S("matchMode"),
             Items("forbiddenDependencies", S("fromPathPrefix"), S("fromPrefix"), S("from"), S("toPrefix"), S("forbiddenTextPattern"), S("to"))),
         Obj("secretScan", B("enabled"), S("severity"), Items("patterns", S("id"), S("regex"))),
         Obj("customRules",

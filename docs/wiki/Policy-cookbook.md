@@ -68,10 +68,37 @@ Pin the URL to a release tag or commit SHA to match the `eip-ref` you run. A loc
 
 ## Architecture boundaries
 
-`fromPrefix` selects changed files by whole path segments, case-insensitively. `toPrefix` is plain text: a file is flagged when its content contains that exact, case-sensitive text. The check does not resolve imports.
+`fromPrefix` selects changed files by whole path segments, case-insensitively. `architecture.matchMode` chooses how a reference to `toPrefix` is found.
+
+- `substring` (the default): a file is flagged when its content contains the exact, case-sensitive `toPrefix` text anywhere, comments and strings included. The finding has no line number.
+- `imports`: the import statements of C#, TypeScript, JavaScript, Python and Java files are read, and an import on an added line that names `toPrefix` is flagged at that line. Comments and string literals that are not import specifiers are ignored. Files of other languages are checked as text, as in `substring` mode.
+
+`toPrefix` in `imports` mode matches whole segments of the import, split on `/`, `\` and `.`, case-sensitively and anywhere in it: `src/server/db` matches `src/server/db/orders`, not `src/server/dbx`, and `Acme.Server.Db` matches `Acme.Server.Db.Orders`. Write it as the import says it (for example `Microsoft.EntityFrameworkCore` or `node:fs`), not as a fragment of source text.
+
+What `imports` mode reads:
+
+- C#: `using X;`, `global using X;`, `using static X;` and `using A = X.Y;` (the alias target and any type name inside it are checked).
+- TypeScript and JavaScript: `import ... from '...'`, `import '...'`, `export ... from '...'`, `import x = require('...')`, `require('...')` and `import('...')` with a literal specifier, including multi-line imports and `import * as x`.
+- Python: `import a.b`, `import a.b as c`, `from a.b import c` (checked as `a.b.c`) and relative imports.
+- Java: `import a.b.C;`, `import a.b.*;` and `import static a.b.C.m;`.
+
+A relative import is resolved against the folder of the importing file before it is matched, so `../../server/db/orders` in `src/ui/orders/View.ts` is `src/server/db/orders`. A TypeScript or JavaScript import is also resolved through the `baseUrl` and `paths` of the nearest `tsconfig.json` at or above the file (read from the checkout; `extends` is not followed), so `@db/orders` is caught when `@db/*` maps to `src/server/db/*`. The finding message carries the resolved import and, when it differs, the specifier as written and the alias. Imports that a pattern cannot see (a computed `require(name)`, a `<script>` tag, a project or package reference) are not found.
+
+Only added lines are checked in `imports` mode: an import is reported when one of its lines is added by the pull request, at the first such line. When the diff is not available for a file, the whole file is checked. An `eip-ignore:ArchitectureBoundary` marker on that line suppresses the finding.
 
 ```yaml
 architecture:
+  matchMode: imports
+  forbiddenDependencies:
+    - fromPrefix: src/ui
+      toPrefix: src/server/db
+```
+
+A rule that matches text rather than an import, such as `from "node:`, belongs in `substring` mode:
+
+```yaml
+architecture:
+  matchMode: substring
   forbiddenDependencies:
     - fromPrefix: src/ui
       toPrefix: src/server/db

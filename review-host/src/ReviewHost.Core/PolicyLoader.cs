@@ -342,7 +342,7 @@ public static class PolicyLoader
         return null;
     }
 
-    /// <summary>Load architecture section (forbiddenDependencies).</summary>
+    /// <summary>Load architecture section (matchMode, forbiddenDependencies).</summary>
     public static ArchitectureConfig LoadArchitecture(string policyPath)
     {
         if (!File.Exists(policyPath))
@@ -351,9 +351,19 @@ public static class PolicyLoader
         var section = GetSection(root, "architecture");
         if (section == null)
             return new ArchitectureConfig();
+        var warnings = new List<string>();
+        var mode = ArchitectureMatchMode.Substring;
+        var modeText = GetString(section, "matchMode");
+        if (!string.IsNullOrWhiteSpace(modeText))
+        {
+            if (string.Equals(modeText.Trim(), "imports", StringComparison.OrdinalIgnoreCase))
+                mode = ArchitectureMatchMode.Imports;
+            else if (!string.Equals(modeText.Trim(), "substring", StringComparison.OrdinalIgnoreCase))
+                warnings.Add($"architecture.matchMode: '{SanitiseForMessage(modeText)}' is not substring or imports; using substring");
+        }
         var list = GetList(section, "forbiddenDependencies");
         if (list == null || list.Count == 0)
-            return new ArchitectureConfig();
+            return new ArchitectureConfig { MatchMode = mode, Warnings = warnings };
         var rules = new List<ArchitectureRule>();
         foreach (var item in list)
         {
@@ -365,7 +375,7 @@ public static class PolicyLoader
                     rules.Add(new ArchitectureRule(from, to));
             }
         }
-        return new ArchitectureConfig { ForbiddenDependencies = rules };
+        return new ArchitectureConfig { ForbiddenDependencies = rules, MatchMode = mode, Warnings = warnings };
     }
 
     /// <summary>Load secretScan section (enabled, severity, patterns).</summary>

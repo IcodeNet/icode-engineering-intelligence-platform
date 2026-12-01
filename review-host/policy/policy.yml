@@ -8,8 +8,12 @@ gate:
   # max seconds per plugin run; failure produces PluginFailure finding (Major).
   pluginTimeoutSeconds: 30
 
-# fromPrefix/toPrefix = files under fromPrefix must not reference (contain) toPrefix.
+# fromPrefix/toPrefix = files under fromPrefix must not reference toPrefix.
+# matchMode: substring (default) flags a file that contains the toPrefix text anywhere.
+# imports flags only an import statement on an added line that names toPrefix (C#, TypeScript,
+# JavaScript, Python and Java; comments and strings are ignored). Other languages use substring.
 architecture:
+  matchMode: substring
   forbiddenDependencies: []  # e.g. [ { fromPrefix: "client", toPrefix: "server" } ]
 
 secretScan:

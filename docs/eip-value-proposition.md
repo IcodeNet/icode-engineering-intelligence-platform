@@ -6,7 +6,7 @@ The iCode Engineering Intelligence Platform (EIP) runs on every pull request as 
 
 | Check | What it catches | Example |
 |-------|----------------|---------|
-| **Architecture boundary** | A changed file that contains text it must not contain | Files under `src/ui` must not mention `src/server/db`, so a layer crossing is flagged in the pull request that introduces it |
+| **Architecture boundary** | A changed file that contains text it must not contain, or an added import that names a forbidden module (`matchMode: imports`) | Files under `src/ui` must not mention `src/server/db`, so a layer crossing is flagged in the pull request that introduces it |
 | **Secret scan** | Credentials in added lines | The default patterns cover AWS access keys, GitHub tokens, Slack tokens and private keys; you add your own patterns |
 | **Test expectation** | Source changes without a test change | A change under `src/` must be accompanied by a change to a test file |
 | **PR risk** | Large or risky pull requests | A weighted score over 14 deterministic dimensions |

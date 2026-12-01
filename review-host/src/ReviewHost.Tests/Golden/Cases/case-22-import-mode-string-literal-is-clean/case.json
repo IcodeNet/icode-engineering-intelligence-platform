@@ -1,0 +1,16 @@
+{
+  "description": "acme-orders-web: with matchMode imports, string literals, a template literal and a regular expression that mention src/server/db are not imports. The gate passes.",
+  "skills": [
+    "ArchitectureBoundary"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/orders/OrderSummary.tsx"
+  ],
+  "files": {
+    "src/ui/orders/OrderSummary.tsx": "import React from 'react';\n\nconst hint = 'Orders live in src/server/db/ordersRepository.';\nconst help = `Do not import src/server/db from the UI: ${hint}`;\nconst pattern = /src\\/server\\/db/;\n\nexport function OrderSummary({ orderId }: { orderId: string }) {\n  console.log(\"see src/server/db\", pattern, help);\n  return <section aria-label=\"Order summary\">{orderId}</section>;\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/ui/orders/OrderSummary.tsx b/src/ui/orders/OrderSummary.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/ui/orders/OrderSummary.tsx\n@@ -0,0 +1,10 @@\n+import React from 'react';\n+\n+const hint = 'Orders live in src/server/db/ordersRepository.';\n+const help = `Do not import src/server/db from the UI: ${hint}`;\n+const pattern = /src\\/server\\/db/;\n+\n+export function OrderSummary({ orderId }: { orderId: string }) {\n+  console.log(\"see src/server/db\", pattern, help);\n+  return <section aria-label=\"Order summary\">{orderId}</section>;\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\narchitecture:\n  matchMode: imports\n  forbiddenDependencies:\n    - fromPrefix: src/ui\n      toPrefix: src/server/db\n",
+  "expectGatePass": true
+}

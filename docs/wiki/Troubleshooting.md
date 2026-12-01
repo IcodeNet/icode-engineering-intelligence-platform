@@ -66,7 +66,7 @@ The job fails only when both switches allow it and an active finding reaches the
 
 - Open the report and read the worst finding.
 - A `PluginFailure` finding (`Major`) means a plugin crashed or exceeded `gate.pluginTimeoutSeconds` (default 30). Check `PluginOutcomes` in `run-summary.json`: `failure` or `timeout`. Raise the timeout for a large repository.
-- An `ArchitectureBoundary` finding is a text match. Check that `toPrefix` is not a common substring.
+- An `ArchitectureBoundary` finding in `substring` mode is a text match. Check that `toPrefix` is not a common substring, or set `architecture.matchMode: imports` to match import statements only. A finding in `imports` mode names the resolved import in its message.
 
 ## EIP ref and version pinning
 

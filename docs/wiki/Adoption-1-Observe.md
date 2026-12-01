@@ -68,7 +68,7 @@ What each section does:
 
 - `gate.advisoryOnly: true` means the gate always passes. Findings are still reported.
 - `secretScan` matches the patterns against added lines. Keep the `patterns` list: without it the scan finds nothing.
-- `architecture` flags a changed file under `fromPrefix` whose content contains the text `toPrefix`. Start with one or two rules.
+- `architecture` flags a changed file under `fromPrefix` whose content contains the text `toPrefix`, or, with `matchMode: imports`, an added import that names `toPrefix`. Start with one or two rules.
 - `testExpectation` raises a `Minor` finding when a change under a watched path has no matching test file change.
 - `prRisk` scores the pull request on 14 deterministic dimensions and adds a risk label.
 - AI, persistence, work-item checks and incident feedback stay off.

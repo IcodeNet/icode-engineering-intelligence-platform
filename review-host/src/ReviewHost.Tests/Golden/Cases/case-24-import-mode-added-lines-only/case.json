@@ -1,0 +1,16 @@
+{
+  "description": "acme-orders-web: with matchMode imports, only added lines are checked. The import of src/server/db was already in the file and the change adds a UI import, so there is no finding. The gate passes.",
+  "skills": [
+    "ArchitectureBoundary"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/orders/OrderSummary.tsx"
+  ],
+  "files": {
+    "src/ui/orders/OrderSummary.tsx": "import { findOrderById } from 'src/server/db/ordersRepository';\nimport { formatReference } from 'src/ui/format';\n\nexport const label = (id: string) => formatReference(findOrderById(id));\n"
+  },
+  "unifiedDiff": "diff --git a/src/ui/orders/OrderSummary.tsx b/src/ui/orders/OrderSummary.tsx\n--- a/src/ui/orders/OrderSummary.tsx\n+++ b/src/ui/orders/OrderSummary.tsx\n@@ -1,3 +1,4 @@\n import { findOrderById } from 'src/server/db/ordersRepository';\n+import { formatReference } from 'src/ui/format';\n \n-export const label = (id: string) => findOrderById(id);\n+export const label = (id: string) => formatReference(findOrderById(id));\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\narchitecture:\n  matchMode: imports\n  forbiddenDependencies:\n    - fromPrefix: src/ui\n      toPrefix: src/server/db\n",
+  "expectGatePass": true
+}
