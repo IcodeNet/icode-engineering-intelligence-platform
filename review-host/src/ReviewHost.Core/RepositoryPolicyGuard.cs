@@ -3,11 +3,11 @@ using ReviewHost.Contracts;
 namespace ReviewHost.Core;
 
 /// <summary>
-/// Decides whether the repository policy file of a run is safe to read. When the policy comes from the pull request head
-/// (policy source <c>head</c> or <c>head-fallback</c>) the file is part of the pull request checkout, so it must pass the same checks
-/// as every other file read from the checkout: no symbolic link or reparse point in the path, a regular file, and at most
-/// <see cref="MaxBytes"/> bytes. A policy from the base commit is written under the runner's temporary directory, outside the
-/// checkout, and the EIP base policy ships with EIP; neither is checked.
+/// Decides whether the repository policy file of a run is safe to read. A policy path inside the checkout is part of the pull request,
+/// so it must pass the same checks as every other file read from the checkout: no symbolic link or reparse point in the path, a regular
+/// file, and at most <see cref="MaxBytes"/> bytes. This applies to the policy sources <c>head</c> and <c>head-fallback</c> and to an unset
+/// or unrecognised source. Only the source <c>base</c> is exempt: that policy is written under the runner's temporary directory, outside
+/// the checkout. A path outside the checkout is never checked, and neither is the EIP base policy that ships with EIP.
 /// </summary>
 public static class RepositoryPolicyGuard
 {
@@ -19,15 +19,34 @@ public static class RepositoryPolicyGuard
         string.Equals(policySource?.Trim(), "head", StringComparison.OrdinalIgnoreCase)
         || string.Equals(policySource?.Trim(), "head-fallback", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>True when the policy source is <c>base</c>, a policy the workflow writes outside the checkout.</summary>
+    public static bool IsBaseCommitPolicy(string? policySource) =>
+        string.Equals(policySource?.Trim(), "base", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when <c>EIP_ADVISORY_ONLY</c> is <c>true</c> (any case). An unset or unrecognised value is a gating run, so a refused
+    /// policy fails the run unless the caller says it is advisory.
+    /// </summary>
+    public static bool ParseAdvisoryOnly(string? value) =>
+        string.Equals(value?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when a refused repository policy (<paramref name="refusalNote"/> is not null) must fail the run: a gating run does not
+    /// fall back to the base policy, because that would let a pull request choose a weaker gate than its own policy sets.
+    /// </summary>
+    public static bool FailsRun(string? refusalNote, bool advisoryOnly) => refusalNote != null && !advisoryOnly;
+
     /// <summary>
     /// Returns <paramref name="repositoryPolicyPath"/> when it may be read, or an empty string, meaning no repository policy, when the
-    /// policy comes from the pull request head and the file is unsafe. <paramref name="note"/> is then one sentence for an Info
-    /// <c>EIP-Config</c> finding; otherwise it is null. A missing file is not unsafe: the caller reports it as it does for any run.
+    /// path is inside the checkout, the source is not <c>base</c> and the file is unsafe. <paramref name="note"/> is then one sentence for
+    /// an Info <c>EIP-Config</c> finding; otherwise it is null. In a gating run (<paramref name="advisoryOnly"/> false) the note says the
+    /// run fails; in an advisory run it says the run uses the EIP base policy. A missing file is not unsafe: the caller reports it as it
+    /// does for any run.
     /// </summary>
-    public static string Resolve(string repoRoot, string repositoryPolicyPath, string? policySource, out string? note)
+    public static string Resolve(string repoRoot, string repositoryPolicyPath, string? policySource, out string? note, bool advisoryOnly = true)
     {
         note = null;
-        if (!IsPullRequestControlled(policySource) || string.IsNullOrWhiteSpace(repositoryPolicyPath))
+        if (IsBaseCommitPolicy(policySource) || string.IsNullOrWhiteSpace(repositoryPolicyPath))
             return repositoryPolicyPath;
 
         var root = Path.GetFullPath(repoRoot);
@@ -46,7 +65,9 @@ public static class RepositoryPolicyGuard
         if (reason == null)
             return repositoryPolicyPath;
 
-        note = $"Repository policy: the file from the pull request head is not read because {reason}; the run uses the EIP base policy";
+        note = advisoryOnly
+            ? $"Repository policy: the file in the pull request checkout is not read because {reason}; the run uses the EIP base policy"
+            : $"Repository policy: the file in the pull request checkout is not read because {reason}; a gating run does not fall back to the EIP base policy, so the run fails";
         return "";
     }
 }
