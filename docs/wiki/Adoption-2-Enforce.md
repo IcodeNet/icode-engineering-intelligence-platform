@@ -29,10 +29,40 @@ Default severities of the built-in checks:
 | `CrossRepo-BoundaryViolation` | `Minor` |
 | `PrRisk` findings | `Minor` or `Info` |
 
-Two switches must both be off for a gate failure to fail the job:
+## One way to enforce
+
+Enforcing means setting both switches off, in the policy and in the caller workflow, and requiring the review job under branch protection:
 
 1. `gate.advisoryOnly: false` in the policy makes the Review Host exit with code 1 when the gate fails.
 2. `advisory-only: false` in the caller workflow stops the job ignoring that exit code.
+3. Add the job (`EIP deterministic review`) to the required status checks of the protected branch.
+
+The two switches combine like this:
+
+| Policy `gate.advisoryOnly` | Caller `advisory-only` | Gate fails the job? | `gate-passed` output |
+|----------------------------|------------------------|---------------------|----------------------|
+| `true` (default) | `true` (default) | No | `true` |
+| `true` | `false` | No: the host exits 0 | `true` |
+| `false` | `true` | No: the job ignores the host's exit code | `true` or `false` |
+| `false` | `false` | Yes | `false` |
+
+Only the last row blocks a merge. A gating run (`advisory-only: false`) also fails when the base commit has no policy file.
+
+The workflow outputs `gate-passed`, `risk-tier` (`Low`, `Medium` or `High`) and `active-findings` come from `run-summary.json`, so a follow-on job can act on them without downloading an artefact. They report the gate result whichever way the switches are set:
+
+```yaml
+jobs:
+  review:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<eip-ref>
+    with:
+      eip-ref: <eip-ref>
+  report:
+    needs: review
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "gate-passed=${{ needs.review.outputs.gate-passed }} risk-tier=${{ needs.review.outputs.risk-tier }} active-findings=${{ needs.review.outputs.active-findings }}"
+```
 
 ## Step a: block at `Blocker`
 

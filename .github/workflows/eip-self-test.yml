@@ -75,3 +75,50 @@ jobs:
             python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"
           done
+
+      # The stamp ties each artefact to the policy and EIP build that produced it.
+      - name: Check the policy and EIP stamp
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          expected = os.environ["EXPECTED_COMMIT"]
+          findings = json.load(open("artefacts/findings.json"))
+          summary = json.load(open("artefacts/run-summary.json"))
+          assert findings["schemaVersion"] == "1.2", findings["schemaVersion"]
+          for name, doc, keys in (("findings.json", findings, ("policy", "eip")), ("run-summary.json", summary, ("Policy", "Eip"))):
+              policy, eip = doc[keys[0]], doc[keys[1]]
+              sha, source = (policy["sha256"], policy["source"]) if name == "findings.json" else (policy["Sha256"], policy["Source"])
+              version, commit = (eip["version"], eip["commit"]) if name == "findings.json" else (eip["Version"], eip["Commit"])
+              assert re.fullmatch(r"[0-9a-f]{64}", sha or ""), f"{name}: policy sha256 {sha!r}"
+              assert source == "base", f"{name}: policy source {source!r}"
+              assert version, f"{name}: eip version is empty"
+              assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
+          assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
+          print("policy and EIP stamp present and consistent")
+          PY
+
+      # The workflow outputs come from run-summary.json.
+      - name: Check the workflow outputs match run-summary.json
+        shell: bash
+        env:
+          GATE_PASSED: ${{ needs.review.outputs.gate-passed }}
+          RISK_TIER: ${{ needs.review.outputs.risk-tier }}
+          ACTIVE_FINDINGS: ${{ needs.review.outputs.active-findings }}
+        run: |
+          set -euo pipefail
+          echo "gate-passed=${GATE_PASSED} risk-tier=${RISK_TIER} active-findings=${ACTIVE_FINDINGS}"
+          python3 - <<'PY'
+          import json, os
+          summary = json.load(open("artefacts/run-summary.json"))
+          # The fixture policy is advisory, so the gate passes.
+          assert os.environ["GATE_PASSED"] == "true", os.environ["GATE_PASSED"]
+          assert os.environ["GATE_PASSED"] == str(summary["GatePassed"]).lower()
+          assert os.environ["RISK_TIER"] in ("Low", "Medium", "High"), os.environ["RISK_TIER"]
+          assert os.environ["RISK_TIER"] == summary["PrRiskMetrics"]["RiskTier"]
+          assert os.environ["ACTIVE_FINDINGS"].isdigit(), os.environ["ACTIVE_FINDINGS"]
+          assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
+          print("workflow outputs match run-summary.json")
+          PY

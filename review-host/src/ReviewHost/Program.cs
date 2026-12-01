@@ -50,6 +50,8 @@ if (string.IsNullOrWhiteSpace(baseSha) || string.IsNullOrWhiteSpace(headSha))
     configWarnings.Add("EIP_BASE_SHA or EIP_HEAD_SHA not set; diff and changed files unavailable.");
 
 configWarnings.AddRange(PolicyLoader.GetBooleanWarnings(effectivePolicyPath));
+// Unknown sections and keys and wrong types in the effective (merged) policy; reported once, never thrown.
+configWarnings.AddRange(PolicyValidator.Validate(effectivePolicyPath));
 var gate = PolicyLoader.LoadGate(effectivePolicyPath);
 
 // Populate context with changed files and unified diff when base/head refs available.
@@ -177,7 +179,14 @@ var metadata = new ArtifactMetadata
     HeadSha = headSha?.Trim(),
     Branch = Environment.GetEnvironmentVariable("GITHUB_HEAD_REF"),
     ExecutionDurationMs = executionTimer.ElapsedMilliseconds,
-    PluginOutcomes = pluginOutcomes
+    PluginOutcomes = pluginOutcomes,
+    // Audit stamp: effective-policy hash, policy source and EIP build (the workflow sets EIP_POLICY_SOURCE, EIP_COMMIT and EIP_REF).
+    Stamp = RunStampBuilder.Build(
+        effectivePolicyPath,
+        Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE"),
+        Environment.GetEnvironmentVariable("EIP_COMMIT"),
+        Environment.GetEnvironmentVariable("EIP_REF"),
+        System.Reflection.Assembly.GetExecutingAssembly())
 };
 metadata = metadata with
 {

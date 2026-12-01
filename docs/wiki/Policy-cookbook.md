@@ -45,6 +45,25 @@ One parser reads every policy boolean, and the `EIP_POLICY_OVERLAY` environment 
 
 A missing key, a key with no value (`enabled:`), and an unset or blank `EIP_POLICY_OVERLAY` take the documented default and produce no finding. The documented default for `inlineSuppressions.enabled` is `true`. The finding echoes at most 40 characters of the value, with control characters, newlines, bidirectional and zero-width characters and line separators shown as `?`, because the policy can come from a pull request.
 
+## Validation and editor completion
+
+The host checks the merged policy once per run against the list of sections and keys it reads. Each problem becomes one Info `EIP-Config` finding, never a failure, and the loaders read the policy as before:
+
+- `Policy: unknown section 'secretScann'; ignored`
+- `secretScan.enabeld: unknown key; ignored`
+- `gate: expected a map, found a list; using the default`
+- `prRisk.warnIfRiskScoreOver: 'high' is not a whole number; using the default`
+
+Boolean text that is not a boolean is reported as described under [Booleans](#booleans). Echoed names and values are cut to 40 characters and stripped of control characters.
+
+[review-host/policy/policy.schema.json](../../review-host/policy/policy.schema.json) is a JSON Schema (draft 2020-12) of the same sections and keys. With the YAML extension for VS Code (`redhat.vscode-yaml`), add a modeline as the first line of `.github/eip/policy.yml` for completion, hover text and underlining of unknown keys:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/review-host/policy/policy.schema.json
+```
+
+Pin the URL to a release tag or commit SHA to match the `eip-ref` you run. A local copy works too: `# yaml-language-server: $schema=../../path/to/policy.schema.json`.
+
 ## Architecture boundaries
 
 `fromPrefix` selects changed files by whole path segments, case-insensitively. `toPrefix` is plain text: a file is flagged when its content contains that exact, case-sensitive text. The check does not resolve imports.

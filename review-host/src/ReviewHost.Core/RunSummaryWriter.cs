@@ -67,7 +67,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.0",
+            SchemaVersion = "1.1",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -86,7 +86,9 @@ public static class RunSummaryWriter
             ExecutionDurationMs = metadata?.ExecutionDurationMs ?? 0,
             PluginOutcomes = pluginSummaries,
             PrRiskMetrics = prRisk,
-            Trend = trend
+            Trend = trend,
+            Policy = metadata?.Stamp?.Policy,
+            Eip = metadata?.Stamp?.Eip
         };
     }
 }
@@ -114,6 +116,10 @@ public sealed record RunSummary
     public PrRiskMetricsSummary? PrRiskMetrics { get; init; }
     /// <summary>Trend-friendly aggregates for dashboards and weekly digest.</summary>
     public TrendAggregates? Trend { get; init; }
+    /// <summary>SHA-256 of the effective policy and where the repository policy was read from (schema 1.1).</summary>
+    public PolicyStamp? Policy { get; init; }
+    /// <summary>EIP version and commit that produced the run (schema 1.1).</summary>
+    public EipStamp? Eip { get; init; }
 }
 
 /// <summary>Per-run trend aggregates for reporting and dashboards.</summary>

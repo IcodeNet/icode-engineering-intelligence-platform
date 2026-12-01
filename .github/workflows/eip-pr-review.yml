@@ -67,6 +67,15 @@ on:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
         value: ${{ jobs.review.outputs.policy-source-used }}
+      gate-passed:
+        description: "true when the Review Host gate passed, false when it failed. Empty when no run-summary.json was written (for example the bootstrap path). With advisory-only true a false value does not fail the job."
+        value: ${{ jobs.review.outputs.gate-passed }}
+      risk-tier:
+        description: "PR risk tier from run-summary.json: Low, Medium or High. Empty when no run-summary.json was written."
+        value: ${{ jobs.review.outputs.risk-tier }}
+      active-findings:
+        description: "Number of active (not suppressed) findings in run-summary.json. Empty when no run-summary.json was written."
+        value: ${{ jobs.review.outputs.active-findings }}
     secrets:
       eip-repo-token:
         description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read (for example secrets.EIP_REPO_READ_TOKEN). When absent, the EIP checkouts use the run's own token.
@@ -101,6 +110,9 @@ jobs:
     timeout-minutes: 15  # cap job duration
     outputs:
       policy-source-used: ${{ steps.policy.outputs.source-used }}
+      gate-passed: ${{ steps.summary.outputs.gate-passed }}
+      risk-tier: ${{ steps.summary.outputs.risk-tier }}
+      active-findings: ${{ steps.summary.outputs.active-findings }}
 
     steps:
       # --- Checkout & diff ---
@@ -258,6 +270,7 @@ jobs:
           token: ${{ secrets.eip-repo-token || github.token }}
 
       - name: Log EIP ref and commit (verify which EIP version runs)
+        id: eipref
         if: ${{ inputs.eip-ref != '' }}
         env:
           EIP_REF: ${{ inputs.eip-ref }}
@@ -265,7 +278,8 @@ jobs:
         run: |
           echo "EIP ref (input): ${EIP_REF}"
           echo "EIP version (input): ${EIP_VERSION:-<none: build from source>}"
-          cd .eip-repo && echo "EIP commit SHA: $(git rev-parse HEAD)" && git log -1 --oneline && cd ..
+          cd .eip-repo && echo "EIP commit SHA: $(git rev-parse HEAD)" && git log -1 --oneline
+          echo "commit=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
       # eip-version selects a prebuilt binary, so the scripts the workflow runs (eip-ref) and the binary
       # (eip-version) must be the same commit. Checked in the fresh checkout, before it moves, because
@@ -363,6 +377,10 @@ jobs:
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
           EIP_POLICY_PATH: ${{ steps.policy.outputs.path }}
+          # Stamped into findings.json and run-summary.json so a run can be tied to its policy and EIP build.
+          EIP_POLICY_SOURCE: ${{ steps.policy.outputs.source-used }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
           EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
           EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
           EIP_HOST_BIN: ${{ inputs.eip-version != '' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
@@ -401,6 +419,27 @@ jobs:
           cp .eip-out/results.sarif results.sarif 2>/dev/null || true
           cp .eip-out/routing.json routing.json 2>/dev/null || true
           cp .eip-out/run-summary.json run-summary.json 2>/dev/null || true
+
+      # Workflow outputs gate-passed, risk-tier and active-findings. The Review Host writes run-summary.json
+      # before it exits, so a failed gate (host exit 1, advisory-only false) still reports gate-passed=false here.
+      # jq's // operator treats false as missing, so values are converted with tostring instead.
+      - name: Expose run summary as workflow outputs
+        id: summary
+        if: ${{ inputs.eip-ref != '' && always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=.eip-out/run-summary.json
+          [[ -s "${f}" ]] || f=run-summary.json
+          if [[ -s "${f}" ]] && jq -e . "${f}" > /dev/null 2>&1; then
+            {
+              echo "gate-passed=$(jq -r 'if .GatePassed == null then "" else (.GatePassed | tostring) end' "${f}")"
+              echo "risk-tier=$(jq -r '(.PrRiskMetrics.RiskTier // .Trend.RiskTier // "")' "${f}")"
+              echo "active-findings=$(jq -r 'if .ActiveFindings == null then "" else (.ActiveFindings | tostring) end' "${f}")"
+            } >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::No readable run-summary.json; gate-passed, risk-tier and active-findings are empty."
+          fi
 
       # --- Bootstrap path (when eip-ref empty) ---
       - name: Run bootstrap deterministic checks
