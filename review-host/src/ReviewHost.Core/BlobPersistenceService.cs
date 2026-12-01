@@ -5,10 +5,17 @@ namespace ReviewHost.Core;
 /// <summary>
 /// Uploads EIP artifacts (findings.json, run-summary.json, results.sarif) to Azure Blob Storage.
 /// Container path: {repo}/{year-month}/{run-id}/
-/// Graceful degradation: when credentials are absent, persistence is skipped.
+/// Uploads only when the policy has persistence.enabled: true and a connection string is present;
+/// otherwise persistence is skipped.
 /// </summary>
 public static class BlobPersistenceService
 {
+    /// <summary>
+    /// Upload happens only when the effective policy enables persistence and a connection string is present.
+    /// </summary>
+    public static bool ShouldPersist(PersistenceConfig config, bool connectionStringPresent)
+        => config.Enabled && connectionStringPresent;
+
     public static async Task UploadAsync(
         string connectionString,
         string containerName,

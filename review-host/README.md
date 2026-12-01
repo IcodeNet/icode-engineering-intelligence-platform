@@ -65,7 +65,7 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 | `AZURE_AI_ENDPOINT` | Azure AI Foundry / OpenAI endpoint |
 | `AZURE_AI_KEY` | Azure AI API key |
 | `AZURE_AI_DEPLOYMENT` | Model deployment name (default: gpt-4o) |
-| `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob Storage for persistence |
+| `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob Storage for persistence; used only when the policy sets `persistence.enabled: true` |
 | `EIP_AZURE_DEVOPS_ORG` | Azure DevOps organisation (or in policy) |
 | `EIP_AZURE_DEVOPS_PROJECT` | Azure DevOps project (or in policy) |
 | `EIP_AZURE_DEVOPS_PAT` / `AZURE_DEVOPS_PAT` | Azure DevOps PAT for work-item context; if unset, host uses `az account get-access-token` when available |
@@ -76,7 +76,7 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 - **Credentials are only read from environment variables** (or CI secrets mapped to env). Never put PATs, API keys, or connection strings in `policy.yml` or any committed file.
 - **Azure DevOps:** Use `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT` in CI; locally you can rely on `az login` and the host will use `az account get-access-token` when PAT is not set. Org/project may be in policy (they are not secret).
 - **Azure AI:** `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY` from env only.
-- **Persistence:** `AZURE_STORAGE_CONNECTION_STRING` from env only.
+- **Persistence:** `AZURE_STORAGE_CONNECTION_STRING` from env only. Artefacts upload only when the policy has `persistence.enabled: true` and the variable is set; with persistence off the variable is ignored.
 - The host never logs or writes credentials to artifacts (findings.json, report.md, run-summary.json).
 - **Incident data (hotspot job):** `EIP_INCIDENT_API_KEY` is used by the **pipeline or script** that calls your incident tool's API and writes the file at `incidentDataPath`. The Review Host only reads that file; it does not use this key. Store the key as a secret where that job runs (e.g. GitHub Actions secret, Azure Key Vault reference).
 

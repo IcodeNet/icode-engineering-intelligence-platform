@@ -137,4 +137,4 @@ Rotate the token regularly and keep its scope to the one repository.
 | `azure-ai-deployment` | Model deployment name | No |
 | `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
 
-Pass these under `secrets:` in the caller workflow. See [azure-ai-setup.md](azure-ai-setup.md).
+Pass these under `secrets:` in the caller workflow. Persistence also needs `persistence.enabled: true` in the policy; without it the connection string is ignored. See [azure-ai-setup.md](azure-ai-setup.md).

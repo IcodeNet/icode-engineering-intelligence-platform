@@ -140,6 +140,29 @@ public class PolicyLoaderAIConfigTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    public void ShouldPersist_RequiresPolicyEnabledAndConnectionString(bool enabled, bool connectionStringPresent, bool expected)
+    {
+        var config = new PersistenceConfig { Enabled = enabled };
+        Assert.Equal(expected, BlobPersistenceService.ShouldPersist(config, connectionStringPresent));
+    }
+
+    [Fact]
+    public void ShouldPersist_NoPersistenceSection_DoesNotPersistEvenWithConnectionString()
+    {
+        var path = WriteTempPolicy("schemaVersion: \"1.0\"\ngate:\n  advisoryOnly: true\n");
+        try
+        {
+            var config = PolicyLoader.LoadPersistenceConfig(path);
+            Assert.False(BlobPersistenceService.ShouldPersist(config, connectionStringPresent: true));
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void LoadAdvisoryOnlyPluginNames_AICodeReview_DefaultsToAdvisoryOnly()
     {
