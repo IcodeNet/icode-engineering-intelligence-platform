@@ -113,8 +113,50 @@ public class UnifiedDiffLinesTests
     }
 
     [Fact]
-    public void AddedLinesOutsideAHunk_AreIgnored()
+    public void AddedLinesOutsideAHunk_MarkTheFileUnparsed()
     {
-        Assert.Empty(UnifiedDiffLines.ParseAddedLines("+++ b/a.ts\n+orphan\n").Order);
+        var added = UnifiedDiffLines.ParseAddedLines("+++ b/a.ts\n+orphan\n");
+
+        Assert.Empty(added.Order);
+        Assert.Contains("a.ts", added.UnparsedFiles);
+    }
+
+    [Fact]
+    public void WellFormedDiff_HasNoUnparsedFiles()
+    {
+        var diff = Diff("diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,2 @@", " c", "+n",
+            "diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1,1 +1,1 @@", "-x", "+y");
+
+        Assert.Empty(UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+    }
+
+    [Fact]
+    public void CombinedDiff_MarksTheFileUnparsed()
+    {
+        var diff = Diff("diff --cc a.ts", "--- a/a.ts", "+++ b/a.ts", "@@@ -1,2 -1,2 +1,3 @@@", "  c", "++merged", "  d");
+
+        Assert.Contains("a.ts", UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+    }
+
+    [Fact]
+    public void HunkCountTooLarge_DoesNotSwallowTheNextFile_AndMarksTheFirstUnparsed()
+    {
+        var diff = Diff("diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,5 @@", " c", "+n2",
+            "diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1,1 +1,2 @@", " c", "+secret3");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Contains("a.ts", added.UnparsedFiles);
+        Assert.DoesNotContain("b.ts", added.UnparsedFiles);
+        Assert.Equal(new[] { (2, "n2") }, added.ByFile["a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+        Assert.Equal(new[] { (2, "secret3") }, added.ByFile["b.ts"].Select(l => (l.Number, l.Text)).ToArray());
+    }
+
+    [Fact]
+    public void TruncatedDiff_MarksTheFileUnparsed()
+    {
+        var diff = Diff("--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,9 @@", " c", "+n2");
+
+        Assert.Contains("a.ts", UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
     }
 }

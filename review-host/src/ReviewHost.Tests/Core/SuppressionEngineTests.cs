@@ -466,11 +466,11 @@ public class SuppressionEngineTests : IDisposable
     [Fact]
     public void FileMarker_SuppressesFindingsOnAnyLine_ForTheListedRulesOnly()
     {
-        var findings = new[] { MakeFinding("SecretScan", "src/a.ts", 400), MakeFinding("PrRisk", "src/a.ts", 400) };
+        var findings = new[] { MakeFinding("Custom-no-console-log", "src/a.ts", 400), MakeFinding("PrRisk", "src/a.ts", 400) };
 
-        var result = ApplyFile("# eip-ignore-file: SecretScan\nconst a = 1;\n", findings);
+        var result = ApplyFile("# eip-ignore-file: Custom-no-console-log\nconst a = 1;\n", findings);
 
-        Assert.True(result.First(f => f.Rule == "SecretScan").IsSuppressed);
+        Assert.True(result.First(f => f.Rule == "Custom-no-console-log").IsSuppressed);
         Assert.False(result.First(f => f.Rule == "PrRisk").IsSuppressed);
     }
 
@@ -612,6 +612,50 @@ public class SuppressionEngineTests : IDisposable
         var result = ApplyFile("// eip-ignore-file: TestExpectation\nconst a = 1;\nconst k = 'x'; // eip-ignore:SecretScan\n", findings);
 
         Assert.All(result, f => Assert.True(f.IsSuppressed));
+    }
+
+    [Fact]
+    public void FileMarker_SecretScan_IsNotHonoured_AndIsReported()
+    {
+        var findings = new[] { MakeFinding("SecretScan", "src/a.ts", 400), MakeFinding("TestExpectation", "src/a.ts") };
+
+        var result = ApplyFile("// eip-ignore-file: SecretScan, TestExpectation\n", findings);
+
+        Assert.False(result.First(f => f.Rule == "SecretScan").IsSuppressed);
+        Assert.True(result.First(f => f.Rule == "TestExpectation").IsSuppressed);
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(Severity.Info, note.Severity);
+        Assert.Contains("SecretScan", note.Message);
+        Assert.Contains("policy suppression", note.Message);
+    }
+
+    [Fact]
+    public void FileMarker_SecretScan_PolicySuppressionStillApplies()
+    {
+        var policy = new[] { new PolicySuppression { Rule = "SecretScan", FileGlob = "src/**", Reason = "Fixture" } };
+
+        var result = ApplyFile("// eip-ignore-file: secretscan\n", [MakeFinding("SecretScan", "src/a.ts", 3)], policy: policy);
+
+        Assert.Equal("policy", result.First(f => f.Rule == "SecretScan").SuppressionSource);
+    }
+
+    [Fact]
+    public void FileMarker_DroppedEntry_IsReportedWithAHintAboutTheReason()
+    {
+        var result = ApplyFile("// eip-ignore-file: TestExpectation because the module is a prototype\n", [MakeFinding("TestExpectation", "src/a.ts")]);
+
+        Assert.False(result.First(f => f.Rule == "TestExpectation").IsSuppressed);
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Contains("1 eip-ignore-file entry(ies) were not valid rule ids", note.Message);
+        Assert.Contains("own comment line", note.Message);
+    }
+
+    [Fact]
+    public void FileMarker_ValidMarker_ProducesNoNote()
+    {
+        var result = ApplyFile("// eip-ignore-file: TestExpectation, PrRisk\n", [MakeFinding("TestExpectation", "src/a.ts")]);
+
+        Assert.DoesNotContain(result, f => f.Rule == GateLogic.ConfigurationRule);
     }
 
     [Fact]

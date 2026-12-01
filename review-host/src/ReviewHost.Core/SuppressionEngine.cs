@@ -120,6 +120,26 @@ public static class SuppressionEngine
         if (suppressedCount > 0)
             Console.WriteLine($"Suppression engine: {suppressedCount} finding(s) suppressed ({result.Count(r => r is { IsSuppressed: true, SuppressionSource: "inline" })} inline, {result.Count(r => r is { IsSuppressed: true, SuppressionSource: "policy" })} policy).");
 
+        if (markers.SecretScanEntries > 0 || markers.DroppedEntries > 0)
+        {
+            var parts = new List<string>();
+            if (markers.SecretScanEntries > 0)
+                parts.Add($"{markers.SecretScanEntries} eip-ignore-file entry(ies) named SecretScan and were not honoured; use a policy suppression with a file glob, which is read from the base commit");
+            if (markers.DroppedEntries > 0)
+                parts.Add($"{markers.DroppedEntries} eip-ignore-file entry(ies) were not valid rule ids and were ignored ('*' is not accepted, and a reason belongs on its own comment line)");
+            Console.WriteLine($"Suppression engine: {string.Join("; ", parts)}.");
+            result.Add(new Finding
+            {
+                Id = GateLogic.ConfigurationRule,
+                Severity = Severity.Info,
+                Rule = GateLogic.ConfigurationRule,
+                Message = $"File-level suppression markers: {string.Join("; ", parts)}.",
+                File = "",
+                Category = "Configuration",
+                Confidence = 1.0
+            });
+        }
+
         if (ignoredMarkers > 0)
         {
             Console.WriteLine($"Suppression engine: inline suppressions are disabled; {ignoredMarkers} eip-ignore marker(s) ignored.");
@@ -167,7 +187,16 @@ public static class SuppressionEngine
 
         /// <summary>normalizedFile -> rule ids suppressed for the whole file.</summary>
         public Dictionary<string, HashSet<string>> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>File-marker entries naming <see cref="SecretScanRule"/>, which a file marker does not suppress.</summary>
+        public int SecretScanEntries { get; set; }
+
+        /// <summary>File-marker entries that are not valid rule ids (<c>*</c> and a reason on the same line among them).</summary>
+        public int DroppedEntries { get; set; }
     }
+
+    /// <summary>The rule that a file-level marker never suppresses: a pull request could hide every secret it adds with one comment.</summary>
+    public const string SecretScanRule = "SecretScan";
 
     /// <summary>
     /// Scans changed files for <c>eip-ignore</c> and <c>eip-ignore-file</c> markers.
@@ -204,8 +233,14 @@ public static class SuppressionEngine
                 {
                     foreach (Match m in FileMarkerPattern.Matches(line.Text))
                     {
-                        foreach (var id in ParseFileMarkerRules(m.Groups["rules"].Value))
-                            wholeFile.Add(id);
+                        foreach (var id in ParseFileMarkerRules(m.Groups["rules"].Value, out var dropped))
+                        {
+                            if (string.Equals(id, SecretScanRule, StringComparison.OrdinalIgnoreCase))
+                                result.SecretScanEntries++;
+                            else
+                                wholeFile.Add(id);
+                        }
+                        result.DroppedEntries += dropped;
                     }
                 }
             }
@@ -224,8 +259,12 @@ public static class SuppressionEngine
     /// Reads the rule list of a file-level marker: ids separated by commas, up to a closing <c>*/</c>. An entry that is not a valid
     /// rule id, <c>*</c> included, is dropped and the other entries still apply, so a typo never widens a suppression.
     /// </summary>
-    internal static IReadOnlyList<string> ParseFileMarkerRules(string text)
+    internal static IReadOnlyList<string> ParseFileMarkerRules(string text) => ParseFileMarkerRules(text, out _);
+
+    /// <summary>As <see cref="ParseFileMarkerRules(string)"/>, and reports in <paramref name="dropped"/> how many non-empty entries were not valid ids.</summary>
+    internal static IReadOnlyList<string> ParseFileMarkerRules(string text, out int dropped)
     {
+        dropped = 0;
         var end = text.IndexOf("*/", StringComparison.Ordinal);
         if (end >= 0)
             text = text[..end];
@@ -235,6 +274,8 @@ public static class SuppressionEngine
             var id = part.Trim();
             if (RuleIdPattern.IsMatch(id))
                 ids.Add(id);
+            else if (id.Length > 0)
+                dropped++;
         }
         return ids;
     }

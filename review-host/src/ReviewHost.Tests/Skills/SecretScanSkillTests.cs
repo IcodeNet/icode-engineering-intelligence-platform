@@ -127,6 +127,58 @@ public class SecretScanSkillTests : IDisposable
         Assert.Empty(Scan(diff, "a.ts"));
     }
 
+    private IReadOnlyList<Finding> ScanWithFiles(string diff, Dictionary<string, string> files)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"eip-skill-secret-unparsed-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (var (name, content) in files)
+                File.WriteAllText(Path.Combine(dir, name), content);
+            var ctx = new ReviewContext { RepoRoot = dir, PolicyPath = WriteTempPolicy(AwsPolicy), UnifiedDiff = diff, ChangedFiles = files.Keys.ToArray() };
+            return new SecretScanSkill().Evaluate(ctx);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void CombinedDiff_StillFindsTheSecret_ByReadingTheWholeFile()
+    {
+        var diff = string.Join("\n", "diff --cc a.ts", "--- a/a.ts", "+++ b/a.ts", "@@@ -1,2 -1,2 +1,3 @@@", "  c", "++key AKIA1234567890ABCDEF", "  d", "");
+
+        var finding = Assert.Single(ScanWithFiles(diff, new() { ["a.ts"] = "c\nkey AKIA1234567890ABCDEF\nd\n" }));
+
+        Assert.Equal("a.ts", finding.File);
+        Assert.Equal(2, finding.Line);
+    }
+
+    [Fact]
+    public void HunkCountOneTooLarge_StillFindsASecretInTheNextFile()
+    {
+        var diff = string.Join("\n",
+            "diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,3 @@", " c", "+safe",
+            "diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1,1 +1,2 @@", " c", "+key AKIA1234567890ABCDEF", "");
+
+        var findings = ScanWithFiles(diff, new() { ["a.ts"] = "c\nsafe\n", ["b.ts"] = "c\nkey AKIA1234567890ABCDEF\n" });
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("b.ts", finding.File);
+        Assert.Equal(2, finding.Line);
+    }
+
+    [Fact]
+    public void TruncatedDiff_StillFindsTheSecret_AndDoesNotReportItTwice()
+    {
+        var diff = string.Join("\n", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,9 @@", " c", "+key AKIA1234567890ABCDEF", "");
+
+        var finding = Assert.Single(ScanWithFiles(diff, new() { ["a.ts"] = "c\nkey AKIA1234567890ABCDEF\n" }));
+
+        Assert.Equal(2, finding.Line);
+    }
+
     private static string FallbackPolicy(string dir)
     {
         var path = Path.Combine(dir, "policy.yml");
