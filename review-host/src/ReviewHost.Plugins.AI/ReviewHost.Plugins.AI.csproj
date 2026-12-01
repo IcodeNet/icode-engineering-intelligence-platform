@@ -17,8 +17,13 @@
     <ProjectReference Include="..\ReviewHost.Core\ReviewHost.Core.csproj" />
   </ItemGroup>
 
+  <!-- Stable releases only. Microsoft.Extensions.AI.OpenAI 11.0.1 depends on Microsoft.Extensions.AI.Abstractions 11.0.1 and OpenAI 2.15.0;
+       OpenAI 2.15.0 depends on System.ClientModel 1.16.0. All four are pinned to the same set so that one version of each is restored. -->
   <ItemGroup>
-    <PackageReference Include="Azure.AI.OpenAI" Version="2.8.0-beta.1" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
+    <PackageReference Include="OpenAI" Version="2.15.0" />
+    <PackageReference Include="System.ClientModel" Version="1.16.0" />
   </ItemGroup>
 
 </Project>

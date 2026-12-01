@@ -7,9 +7,9 @@ using ReviewHost.Core;
 namespace ReviewHost.Plugins;
 
 /// <summary>
-/// Real AI code review plugin. Sends redacted PR diff to Azure AI Foundry / Azure OpenAI,
-/// receives structured findings via JSON schema response format. Always advisory-only.
-/// Graceful degradation: returns empty findings when credentials are absent.
+/// Real AI code review plugin. Sends the redacted PR diff to the model behind <c>ai.provider</c> (built by <see cref="AiClientFactory"/>),
+/// asks for a JSON object (JSON object mode, no schema) and parses the findings tolerantly. Always advisory-only.
+/// Graceful degradation: returns empty findings when credentials are absent or the provider is not supported.
 /// Tier 2: PR/ticket intent (PrTitle, PrBody, LinkedWorkItemSummary) is included in the user message when present.
 /// The diff, the PR title, the PR body and the work-item text pass through <see cref="SecretRedactionService"/> before truncation.
 /// What each call used is recorded on <see cref="ReviewContext.AiAudit"/> for the run summary.
@@ -27,13 +27,13 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     /// </summary>
     internal const decimal FallbackBudgetInputRatePerMillion = 2.50m;
 
-    private readonly Func<string, string, IAiChatClient> _clientFactory;
+    private readonly Func<AiProviderConfig, IAiChatClient> _clientFactory;
 
-    public AICodeReviewPlugin() : this(static (endpoint, key) => new AzureOpenAiChatClient(endpoint, key))
+    public AICodeReviewPlugin() : this(AiClientFactory.Create)
     {
     }
 
-    internal AICodeReviewPlugin(Func<string, string, IAiChatClient> clientFactory)
+    internal AICodeReviewPlugin(Func<AiProviderConfig, IAiChatClient> clientFactory)
     {
         _clientFactory = clientFactory;
     }
@@ -72,15 +72,6 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
     public IReadOnlyList<Finding> Run(ReviewContext context)
     {
-        var endpoint = Environment.GetEnvironmentVariable("AZURE_AI_ENDPOINT");
-        var apiKey = Environment.GetEnvironmentVariable("AZURE_AI_KEY");
-
-        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(apiKey))
-        {
-            Console.WriteLine("AICodeReview: skipped (no AZURE_AI_ENDPOINT / AZURE_AI_KEY).");
-            return [];
-        }
-
         if (string.IsNullOrWhiteSpace(context.UnifiedDiff))
         {
             Console.WriteLine("AICodeReview: skipped (no diff available).");
@@ -97,8 +88,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             return [];
         }
 
-        var deploymentEnv = Environment.GetEnvironmentVariable("AZURE_AI_DEPLOYMENT");
-        var deployment = !string.IsNullOrWhiteSpace(deploymentEnv) ? deploymentEnv : aiConfig.Deployment;
+        var deployment = AiClientFactory.ResolveModel(aiConfig);
 
         var secretPatterns = string.IsNullOrEmpty(context.PolicyPath)
             ? Array.Empty<SecretPattern>()
@@ -107,7 +97,18 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         IAiChatClient client;
         try
         {
-            client = _clientFactory(endpoint, apiKey);
+            client = _clientFactory(new AiProviderConfig(
+                aiConfig.Provider,
+                deployment,
+                TimeSpan.FromSeconds(aiConfig.TimeoutSeconds),
+                aiConfig.BaseUrl,
+                aiConfig.AllowPrivateNetwork));
+        }
+        catch (AiConfigurationException ex)
+        {
+            // The message is written by EIP and holds no key, endpoint or policy text.
+            Console.WriteLine($"AICodeReview: skipped ({ex.Message}).");
+            return [];
         }
         catch (Exception ex)
         {
@@ -161,7 +162,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         AiChatResponse response;
         try
         {
-            response = client.Complete(deployment, systemPrompt, userMessage, aiConfig.MaxTokens);
+            response = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage, aiConfig.MaxTokens, TimeSpan.FromSeconds(aiConfig.TimeoutSeconds)));
         }
         catch (Exception ex)
         {

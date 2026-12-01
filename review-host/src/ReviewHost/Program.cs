@@ -113,8 +113,8 @@ if (!string.IsNullOrEmpty(effectivePolicyPath) && File.Exists(effectivePolicyPat
         configWarnings.Add("incidentFeedback enabled but incidentDataPath is empty; incident correlation will produce no findings.");
     configWarnings.AddRange(PolicyLoader.GetAIConfigWarnings(effectivePolicyPath));
     var aiConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
-    if (aiConfig.Enabled && (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AZURE_AI_ENDPOINT")) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AZURE_AI_KEY"))))
-        configWarnings.Add("AI code review enabled in policy but AZURE_AI_ENDPOINT or AZURE_AI_KEY not set; plugin skipped.");
+    if (aiConfig.Enabled)
+        configWarnings.AddRange(ReviewHost.Plugins.AiClientFactory.GetConfigWarnings(aiConfig));
 }
 
 // V1 plugins. filter by policy plugins.enabled (missing = enabled). AICodeReviewPlugin replaces ReasoningStub.
@@ -140,6 +140,11 @@ var plugins = allPlugins.Where(p => !pluginConfig.TryGetValue(p.Name, out var en
 var pluginTimeout = gate.PluginTimeoutSeconds > 0
     ? TimeSpan.FromSeconds(gate.PluginTimeoutSeconds)
     : TimeSpan.FromSeconds(30);
+// The AI call is cancelled after ai.timeoutSeconds. The plugin may run that long plus a margin, so the runner never reports a
+// timeout for a call that is still within its own limit.
+var aiTimeoutConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
+if (aiTimeoutConfig.Enabled)
+    pluginTimeout = TimeSpan.FromSeconds(Math.Max(pluginTimeout.TotalSeconds, aiTimeoutConfig.TimeoutSeconds + 5));
 // Use RunWithOutcomes for per-plugin metadata
 var (rawFindings, pluginOutcomes) = PluginRunner.RunWithOutcomes(plugins, context, pluginTimeout);
 
