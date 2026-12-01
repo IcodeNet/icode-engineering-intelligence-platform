@@ -46,6 +46,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 - The reusable workflow checks out the merge ref, runs the host, uploads artefacts (also on failure) and upserts one sticky PR comment marked `<!-- REVIEW_HOST_REPORT -->`.
 - Binaries and files over `EIP_MAX_FILE_BYTES` are skipped; job and step timeouts apply; actions are pinned by SHA; fork PRs get no comment.
 
+- `report.md` and the PR comment escape untrusted text (finding messages, suggestions, file paths, rule ids, dimension summaries, risk signals): backticks, pipes, links, images, `<!--` and `</details>` render as literal text, file links percent-encode each path segment, and `MarkdownTextTests` covers each token.
 **Any repository can adopt EIP**
 
 - A repository that adds the caller workflow and a policy file gets the run, the artefacts and the sticky comment without EIP-specific help (see `docs/add-eip-to-your-repo.md`).

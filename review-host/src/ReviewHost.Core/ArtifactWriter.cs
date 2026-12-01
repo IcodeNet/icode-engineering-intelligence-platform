@@ -109,9 +109,9 @@ public static class ArtifactWriter
         lines.Add("");
 
         if (metadata?.RunId != null)
-            lines.Add($"**Run ID:** {metadata.RunId}");
+            lines.Add($"**Run ID:** {MarkdownText.Escape(metadata.RunId)}");
         if (metadata?.Repository != null)
-            lines.Add($"**Repository:** {metadata.Repository}");
+            lines.Add($"**Repository:** {MarkdownText.Escape(metadata.Repository)}");
         if (metadata?.PullRequestNumber != null)
             lines.Add($"**PR:** #{metadata.PullRequestNumber}");
         lines.Add("");
@@ -121,7 +121,7 @@ public static class ArtifactWriter
             lines.Add("<details>");
             lines.Add("<summary><strong>Dimensions</strong></summary>");
             lines.Add("");
-            lines.Add($"**Risk tier:** {metadata.PrRiskMetrics.RiskTier}");
+            lines.Add($"**Risk tier:** {MarkdownText.Escape(metadata.PrRiskMetrics.RiskTier)}");
             if (metadata.PrRiskMetrics.RiskScore.HasValue)
                 lines.Add($"**Risk score:** {metadata.PrRiskMetrics.RiskScore}/100");
             lines.Add("");
@@ -132,7 +132,7 @@ public static class ArtifactWriter
                 foreach (var d in metadata.PrRiskMetrics.DimensionScores)
                 {
                     var levelCell = FormatDimensionLevel(d.Level);
-                    lines.Add($"| {d.Name} | {d.RawScore:F2} | {levelCell} | {d.Summary} |");
+                    lines.Add($"| {MarkdownText.EscapeTableCell(d.Name)} | {d.RawScore:F2} | {levelCell} | {MarkdownText.EscapeTableCell(d.Summary)} |");
                 }
                 lines.Add("");
             }
@@ -153,12 +153,13 @@ public static class ArtifactWriter
             foreach (var f in findings.OrderByDescending(x => x.Severity).ThenBy(x => x.File))
             {
                 var fileRef = FormatFindingFileRef(f, blobBase);
-                lines.Add($"- **{f.Severity}** | {f.Rule}{fileRef}");
-                lines.Add($"  {f.Message}");
+                lines.Add($"- **{f.Severity}** | {MarkdownText.Escape(f.Rule)}{fileRef}");
+                lines.Add($"  {MarkdownText.Escape(f.Message)}");
                 if (!string.IsNullOrEmpty(f.Suggestion))
-                    lines.Add($"  Suggestion: {f.Suggestion}");
-                if (!string.IsNullOrEmpty(f.RuleDocUrl))
-                    lines.Add($"  Docs: [Rule documentation]({f.RuleDocUrl})");
+                    lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
+                var docUrl = MarkdownText.SafeUrl(f.RuleDocUrl);
+                if (docUrl != null)
+                    lines.Add($"  Docs: [Rule documentation]({docUrl})");
                 lines.Add("");
             }
             lines.Add("</details>");
@@ -172,8 +173,8 @@ public static class ArtifactWriter
     {
         if (metadata == null || string.IsNullOrWhiteSpace(metadata.Repository) || string.IsNullOrWhiteSpace(metadata.HeadSha))
             return null;
-        var repo = metadata.Repository.Trim();
-        var sha = metadata.HeadSha.Trim();
+        var repo = MarkdownText.EncodePath(metadata.Repository.Trim());
+        var sha = Uri.EscapeDataString(metadata.HeadSha.Trim());
         return $"https://github.com/{repo}/blob/{sha}";
     }
 
@@ -182,10 +183,11 @@ public static class ArtifactWriter
     {
         if (string.IsNullOrEmpty(f.File))
             return "";
-        var display = f.Line.HasValue ? $"`{f.File}` (line {f.Line})" : $"`{f.File}`";
+        var code = MarkdownText.CodeSpan(f.File);
+        var display = f.Line.HasValue ? $"{code} (line {f.Line})" : code;
         if (string.IsNullOrEmpty(blobBaseUrl))
             return " | " + display;
-        var pathEncoded = string.Join("/", f.File.Split('/').Select(s => Uri.EscapeDataString(s)));
+        var pathEncoded = MarkdownText.EncodePath(f.File);
         var url = f.Line.HasValue
             ? $"{blobBaseUrl}/{pathEncoded}#L{f.Line}"
             : $"{blobBaseUrl}/{pathEncoded}";
@@ -207,7 +209,7 @@ public static class ArtifactWriter
         };
         var label = Uri.EscapeDataString(level);
         var url = $"https://img.shields.io/badge/eip-{label}-{color}?style=flat-square";
-        return $"![{level}]({url})";
+        return $"![{MarkdownText.Escape(level)}]({url})";
     }
 }
 
