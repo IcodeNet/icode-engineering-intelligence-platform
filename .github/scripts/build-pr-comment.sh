@@ -18,6 +18,23 @@ marker='<!-- REVIEW_HOST_REPORT -->'
 import json
 import os
 
+def md_escape(text):
+    out = []
+    for ch in str(text):
+        if ch in "\r\n\t":
+            out.append(" ")
+        elif ch == "&":
+            out.append("&amp;")
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch in "\\`*_{}[]()#+!|~":
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
 def read_json(path):
     if not os.path.exists(path):
         return {}
@@ -38,7 +55,7 @@ reasons = []
 if tier:
     if triggered:
         for sig in triggered:
-            reasons.append(f"Triggered: {sig}.")
+            reasons.append(f"Triggered: {md_escape(sig)}.")
     if not reasons:
         score = pr_metrics.get("RiskScore")
         if score is not None:
@@ -95,9 +112,9 @@ tier = tier or "Low"
 if not reasons:
     reasons.append("No elevated deterministic risk signals were detected above configured thresholds.")
 
-print(tier)
+print("".join(ch for ch in tier if ch.isalpha()) or "Low")
 for r in reasons:
-    print(r)
+    print(r.replace("\n", " "))
 PY
 )"
     if [[ -n "${risk_payload:-}" ]]; then
