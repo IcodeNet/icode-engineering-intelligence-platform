@@ -146,9 +146,9 @@ if (configWarnings.Count > 0)
 {
     var configFindings = configWarnings.Select(w => new Finding
     {
-        Id = "EIP-Config",
+        Id = GateLogic.ConfigurationRule,
         Severity = Severity.Info,
-        Rule = "EIP-Config",
+        Rule = GateLogic.ConfigurationRule,
         Message = w,
         File = "",
         Category = "Configuration",

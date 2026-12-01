@@ -196,12 +196,28 @@ public class PolicyLoaderAIConfigTests
     [Fact]
     public void AIPluginNames_CoverEveryIAIReviewPluginInTheHostAssemblies()
     {
-        var aiTypes = typeof(ReviewHost.Plugins.AICodeReviewPlugin).Assembly.GetTypes()
-            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IAIReviewPlugin).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) != null)
+        // Anchor types force every host assembly to be loaded before scanning.
+        var anchors = new[]
+        {
+            typeof(IAIReviewPlugin).Assembly,
+            typeof(GateLogic).Assembly,
+            typeof(ReviewHost.Plugins.SecretScanPlugin).Assembly,
+            typeof(ReviewHost.Plugins.AICodeReviewPlugin).Assembly
+        };
+        var assemblies = AppDomain.CurrentDomain.GetAssemblies()
+            .Concat(anchors)
+            .Where(a => a.GetName().Name?.StartsWith("ReviewHost.", StringComparison.Ordinal) == true && !a.GetName().Name!.EndsWith(".Tests", StringComparison.Ordinal))
+            .Distinct()
+            .ToList();
+
+        var aiTypes = assemblies.SelectMany(a => a.GetTypes())
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IAIReviewPlugin).IsAssignableFrom(t))
             .ToList();
         Assert.NotEmpty(aiTypes);
         foreach (var t in aiTypes)
         {
+            Assert.True(t.GetConstructor(Type.EmptyTypes) != null,
+                $"{t.FullName} implements IAIReviewPlugin but has no public parameterless constructor, so its name cannot be checked against AIPluginNames.All. Add one or extend this test.");
             var plugin = (IAIReviewPlugin)Activator.CreateInstance(t)!;
             Assert.True(AIPluginNames.IsAIPlugin(plugin.Name), $"{t.Name} ({plugin.Name}) is missing from AIPluginNames.All");
         }

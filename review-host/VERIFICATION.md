@@ -70,6 +70,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 - **Plugin enablement:** `plugins.<Name>.enabled: false` removes a plugin from the run; a missing entry means enabled.
 - **Advisory-only plugins:** findings from a plugin with `plugins.<Name>.advisoryOnly: true` appear in every artefact but are excluded from the gate.
 - **AI never gates:** findings from AI plugins (`AICodeReview`, `ReasoningStub`) never affect the gate, whatever the policy says. `plugins.<Name>.advisoryOnly: false` is ignored for them and reported as a configuration warning.
+- **Configuration findings never gate:** findings with rule `EIP-Config` describe EIP's setup, not the code under review, so they are excluded from the gate even with `gate.failThreshold: info`.
 - **Cross-repo boundaries:** with `crossRepo.enabled: true`, a changed file under `fromPrefix` that references `toPrefix` produces `CrossRepo-BoundaryViolation`.
 - **Business context and incident hooks:** `businessContext` and `incidentFeedback` load from policy; with `workItemRequireRef: true` and no reference such as `#123` or `AB#456` in the PR title or body, `WorkItemLinkage-NoRef` (Info) is reported.
 
