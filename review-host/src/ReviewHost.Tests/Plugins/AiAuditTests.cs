@@ -47,7 +47,7 @@ public class AiAuditTests
     private static ReviewContext Context(string? body = null, string? title = null, LinkedWorkItemSummary? workItems = null, string? diff = null) => new()
     {
         RepoRoot = ".",
-        UnifiedDiff = diff ?? "+++ b/src/a.cs\n+var x = 1;\n",
+        UnifiedDiff = diff ?? "+++ b/src/a.cs\n+var x = 1;\n+++ b/src/b.cs\n+var y = 2;\n",
         PrTitle = title,
         PrBody = body,
         LinkedWorkItemSummary = workItems

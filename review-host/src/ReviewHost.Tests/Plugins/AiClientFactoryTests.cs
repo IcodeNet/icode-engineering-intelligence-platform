@@ -392,7 +392,7 @@ public class AiClientFactoryTests
         var client = new MeaiAiChatClient("azure-openai", StubChatClient.Hanging(), TimeSpan.FromSeconds(60));
         var timer = Stopwatch.StartNew();
 
-        Assert.Throws<TimeoutException>(() =>
+        Assert.ThrowsAny<TimeoutException>(() =>
         {
             client.Complete(new AiChatRequest("m", "s", "u", 10, TimeSpan.FromMilliseconds(200)));
         });
@@ -406,7 +406,7 @@ public class AiClientFactoryTests
         var client = new MeaiAiChatClient("azure-openai", StubChatClient.Deaf(), TimeSpan.FromSeconds(60));
         var timer = Stopwatch.StartNew();
 
-        Assert.Throws<TimeoutException>(() =>
+        Assert.ThrowsAny<TimeoutException>(() =>
         {
             client.Complete(new AiChatRequest("m", "s", "u", 10, TimeSpan.FromMilliseconds(200)));
         });
@@ -451,7 +451,7 @@ public class AiClientFactoryTests
         var source = new TaskCompletionSource<ChatResponse>();
         var client = new MeaiAiChatClient("azure-openai", new StubChatClient((_, _, _) => source.Task), TimeSpan.FromSeconds(60));
 
-        Assert.Throws<TimeoutException>(() =>
+        Assert.ThrowsAny<TimeoutException>(() =>
         {
             client.Complete(new AiChatRequest("m", "s", "u", 10, TimeSpan.FromMilliseconds(100)));
         });

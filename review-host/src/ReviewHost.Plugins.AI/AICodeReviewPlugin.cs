@@ -8,7 +8,8 @@ namespace ReviewHost.Plugins;
 
 /// <summary>
 /// Real AI code review plugin. Sends the redacted PR diff to the model behind <c>ai.provider</c> (built by <see cref="AiClientFactory"/>),
-/// asks for a JSON object (JSON object mode, no schema) and parses the findings tolerantly. Always advisory-only.
+/// asks for a JSON object (or the findings schema, see <c>ai.responseFormat</c>), reads the findings one by one and validates them against the
+/// diff (<see cref="AiFindingValidator"/>). A reply that is not JSON is requested once more with a short instruction; no call is repeated otherwise. Always advisory-only.
 /// Graceful degradation: returns empty findings when credentials are absent or the provider is not supported.
 /// Tier 2: PR/ticket intent (PrTitle, PrBody, LinkedWorkItemSummary) is included in the user message when present.
 /// The diff, the PR title, the PR body and the work-item text pass through <see cref="SecretRedactionService"/> before truncation.
@@ -102,7 +103,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
                 deployment,
                 TimeSpan.FromSeconds(aiConfig.TimeoutSeconds),
                 aiConfig.BaseUrl,
-                aiConfig.AllowPrivateNetwork));
+                aiConfig.AllowPrivateNetwork,
+                AllowedHosts: aiConfig.AllowedHosts));
         }
         catch (AiConfigurationException ex)
         {
@@ -121,7 +123,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     }
 
     /// <summary>
-    /// Redacts the diff and the PR context, builds the prompt, calls the client once and records the usage on
+    /// Redacts the diff and the PR context, builds the prompt, calls the client (once more when the reply is not JSON) and records the call on
     /// <see cref="ReviewContext.AiAudit"/>. Takes no environment or policy input so that a stub client can drive it.
     /// All texts of the run share one redaction time budget (<paramref name="redactionBudget"/>, default
     /// <see cref="RedactionBudget.DefaultTotal"/>). When the diff itself is replaced by the timeout marker the call is skipped and the
@@ -181,51 +183,136 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             ? UserPlainHead + redactedDiff + UserTail
             : UserContextHead + prIntent + UserContextMid + redactedDiff + UserTail;
 
+        var timeout = TimeSpan.FromSeconds(aiConfig.TimeoutSeconds);
+        var format = AiResponseFormatNames.FromText(aiConfig.ResponseFormat);
+        // One deadline of ai.timeoutSeconds covers the first call, a format fallback and the repair call.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
         AiChatResponse response;
         try
         {
-            response = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage, aiConfig.MaxTokens, TimeSpan.FromSeconds(aiConfig.TimeoutSeconds)));
+            response = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage, aiConfig.MaxTokens, timeout, format));
         }
         catch (Exception ex)
         {
-            // Only the exception type is printed: an SDK message can echo the request URL.
-            Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
-            context.AiAudit.Record(new AiCallRecord
-            {
-                Status = AiAuditStatus.Failed,
-                Provider = client.Provider,
-                Model = deployment,
-                PromptVersion = PromptVersion,
-                PromptSha256 = promptSha256,
-                Truncated = tally.Truncated,
-                Redactions = tally.ToCounts()
-            });
-            return [];
+            return RecordFailure(context, client, deployment, promptSha256, tally, ex, null, 0, format, null, null);
         }
 
-        Console.WriteLine($"AICodeReview: tokens used — input: {response.Usage.InputTokens?.ToString() ?? "unknown"}, output: {response.Usage.OutputTokens?.ToString() ?? "unknown"}");
+        var attempts = response.Attempts;
+        var usage = response.Usage;
+        var parsed = AiReplyParser.Parse(response.Text);
+        if (!parsed.IsValid && !response.HitOutputLimit)
+        {
+            // The reply is not the JSON the prompt asks for. Ask once more, with the same prompts and a short instruction; never a third time.
+            Console.WriteLine("AICodeReview: the reply is not valid JSON; asking once more.");
+            try
+            {
+                var remaining = timeout - clock.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    throw new AiTimeoutException(timeout, 0);
+                var repair = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage + RepairFollowUp, aiConfig.MaxTokens, remaining, response.ResponseFormat));
+                attempts += repair.Attempts;
+                usage = AddUsage(usage, repair.Usage);
+                response = repair;
+                parsed = AiReplyParser.Parse(repair.Text);
+            }
+            catch (Exception ex)
+            {
+                return RecordFailure(context, client, deployment, promptSha256, tally, ex, usage, attempts, response.ResponseFormat, response.FinishReason, response.HitOutputLimit);
+            }
+        }
 
-        context.AiAudit.Record(new AiCallRecord
+        Console.WriteLine($"AICodeReview: tokens used — input: {usage.InputTokens?.ToString() ?? "unknown"}, output: {usage.OutputTokens?.ToString() ?? "unknown"}");
+
+        var completed = new AiCallRecord
         {
             Status = AiAuditStatus.Completed,
             Provider = client.Provider,
             Model = deployment,
             PromptVersion = PromptVersion,
             PromptSha256 = promptSha256,
-            Usage = response.Usage,
+            Usage = usage,
             Truncated = tally.Truncated,
-            Redactions = tally.ToCounts()
-        });
+            Redactions = tally.ToCounts(),
+            Attempts = attempts,
+            ResponseFormat = AiResponseFormatNames.ToText(response.ResponseFormat),
+            ResponseFormatFallback = response.ResponseFormatFallback,
+            FinishReason = response.FinishReason,
+            OutputTruncated = response.HitOutputLimit
+        };
 
-        try
+        if (!parsed.IsValid)
         {
-            return ParseFindings(StripJsonFromResponse(response.Text));
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"AICodeReview: response could not be read ({ex.GetType().Name}). Returning empty findings.");
+            // A reply cut off by the output limit is not repaired (a second call would stop at the same place); raise ai.maxTokens.
+            var reason = response.HitOutputLimit ? AiAuditReasons.OutputTruncated : AiAuditReasons.ReplyNotJson;
+            Console.WriteLine($"AICodeReview: response could not be read ({reason}). Returning empty findings.");
+            context.AiAudit.Record(completed with { Status = AiAuditStatus.Failed, Reason = reason });
             return [];
         }
+
+        var validated = new AiFindingValidator(context.UnifiedDiff).Validate(parsed.Findings, parsed.Malformed);
+        var counts = validated.Counts;
+        var dropped = counts.Malformed + counts.FileNotInDiff + counts.LineNotInDiff;
+        if (dropped > 0)
+            Console.WriteLine($"AICodeReview: the validator dropped {dropped} finding(s): {counts.Malformed} unreadable, {counts.FileNotInDiff} for a file outside the diff, {counts.LineNotInDiff} for a line outside the changed hunks.");
+
+        context.AiAudit.Record(completed with { Validation = counts });
+        return validated.Findings;
+    }
+
+    /// <summary>The instruction appended to the user message for the one repair call.</summary>
+    internal const string RepairFollowUp = "\n\nYour previous reply was not valid JSON. Reply again with one valid JSON object only, in the format given above, with no other text.";
+
+    /// <summary>Records a call that threw as <c>failed</c> with a reason code and returns no findings. Only the exception type and, for an HTTP error, its status are used: a message can echo the endpoint.</summary>
+    private static IReadOnlyList<Finding> RecordFailure(
+        ReviewContext context,
+        IAiChatClient client,
+        string deployment,
+        string promptSha256,
+        AiRedactionTally tally,
+        Exception ex,
+        AiUsage? usage,
+        int attemptsBefore,
+        AiResponseFormat format,
+        string? finishReason,
+        bool? outputTruncated)
+    {
+        // Only the exception type is printed: an SDK message can echo the request URL.
+        Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
+        var (reason, attempts) = ex switch
+        {
+            AiProviderException provider => (AiAuditReasons.ForHttpStatus(provider.Status), provider.Attempts),
+            AiTimeoutException timedOut => (AiAuditReasons.Timeout, timedOut.Attempts),
+            TimeoutException => (AiAuditReasons.Timeout, 1),
+            _ => (AiAuditReasons.ProviderError, 1)
+        };
+        context.AiAudit.Record(new AiCallRecord
+        {
+            Status = AiAuditStatus.Failed,
+            Reason = reason,
+            Provider = client.Provider,
+            Model = deployment,
+            PromptVersion = PromptVersion,
+            PromptSha256 = promptSha256,
+            Usage = usage,
+            Truncated = tally.Truncated,
+            Redactions = tally.ToCounts(),
+            Attempts = attemptsBefore + attempts,
+            ResponseFormat = AiResponseFormatNames.ToText(format),
+            FinishReason = finishReason,
+            OutputTruncated = outputTruncated
+        });
+        return [];
+    }
+
+    private static AiUsage AddUsage(AiUsage first, AiUsage second) =>
+        new(Sum(first.InputTokens, second.InputTokens), Sum(first.OutputTokens, second.OutputTokens));
+
+    private static int? Sum(int? first, int? second)
+    {
+        if (first is null && second is null)
+            return null;
+        return (int)Math.Min((long)(first ?? 0) + (second ?? 0), int.MaxValue);
     }
 
     /// <summary>
@@ -291,20 +378,6 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             Console.WriteLine($"AICodeReview: failed to parse response ({ex.Message}).");
             return [];
         }
-    }
-
-    /// <summary>Strip optional markdown code fence (e.g. ```json ... ```) from model response.</summary>
-    private static string StripJsonFromResponse(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return text;
-        var t = text.Trim();
-        if (t.StartsWith("```"))
-        {
-            var first = t.IndexOf('\n');
-            if (first > 0 && t.EndsWith("```"))
-                return t[(first + 1)..(t.LastIndexOf("```", StringComparison.Ordinal))].Trim();
-        }
-        return t;
     }
 
     /// <summary>

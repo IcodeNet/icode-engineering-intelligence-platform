@@ -11,9 +11,9 @@ public sealed record AiAudit
 {
     /// <summary>The value of <c>ai.enabled</c> in the effective policy.</summary>
     public bool Enabled { get; init; }
-    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c>, a diff that could not be redacted in time or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
+    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c>, a diff that could not be redacted in time or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, the reply could not be read, or the plugin timed out or threw).</summary>
     public string Status { get; init; } = AiAuditStatus.Disabled;
-    /// <summary>A short reason code when the plugin recorded <c>skipped</c> after it had set up the call (see <see cref="AiAuditReasons"/>); null otherwise.</summary>
+    /// <summary>A short reason code when the plugin recorded <c>skipped</c> after it had set up the call, or <c>failed</c> with a known cause (see <see cref="AiAuditReasons"/>); null otherwise.</summary>
     public string? Reason { get; init; }
     /// <summary>The provider that served the call, for example <c>azure-openai</c>. Never an endpoint URL or a key.</summary>
     public string? Provider { get; init; }
@@ -43,6 +43,18 @@ public sealed record AiAudit
     public double? MinConfidence { get; init; }
     /// <summary>AI findings dropped because their confidence was below <see cref="MinConfidence"/>.</summary>
     public int? FindingsBelowMinConfidence { get; init; }
+    /// <summary>Calls made to the model: 1, plus one for a response-format fallback and one for the repair retry. Null when no call was made.</summary>
+    public int? Attempts { get; init; }
+    /// <summary>The response format of the last call: <c>json-schema</c>, <c>json-object</c> or <c>none</c>.</summary>
+    public string? ResponseFormat { get; init; }
+    /// <summary>True when a <c>json-schema</c> request was refused with HTTP 400 and the call was repeated in <c>json-object</c> mode.</summary>
+    public bool? ResponseFormatFallback { get; init; }
+    /// <summary>The finish reason the provider reported for the last reply, in lower case. Null when it reported none.</summary>
+    public string? FinishReason { get; init; }
+    /// <summary>True when the last reply stopped at the output token limit.</summary>
+    public bool? OutputTruncated { get; init; }
+    /// <summary>What the finding validator dropped (unreadable, file not in the diff, line outside the hunks) and changed (severity cap, shortened text) before <see cref="FindingsReturned"/> was counted.</summary>
+    public AiValidationCounts? Validation { get; init; }
 }
 
 /// <summary>The values of <see cref="AiAudit.Status"/>.</summary>
@@ -59,6 +71,17 @@ public static class AiAuditReasons
 {
     /// <summary>The diff could not be redacted before the time limit, so no part of it was sent and no call was made.</summary>
     public const string DiffRedactionTimedOut = "diff-redaction-timed-out";
+    /// <summary>The call did not finish within <c>ai.timeoutSeconds</c>.</summary>
+    public const string Timeout = "timeout";
+    /// <summary>The provider stopped the reply at the output token limit and nothing in it could be read.</summary>
+    public const string OutputTruncated = "output-truncated";
+    /// <summary>The reply was not the JSON object the prompt asks for, also after the repair retry.</summary>
+    public const string ReplyNotJson = "reply-not-json";
+    /// <summary>The call failed for a reason that is not one of the others (a network error, for example).</summary>
+    public const string ProviderError = "provider-error";
+
+    /// <summary>The reason for a call that ended with an HTTP error status, for example <c>http-429</c>. The status is a number the provider sent, never text.</summary>
+    public static string ForHttpStatus(int status) => $"http-{status.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 }
 
 /// <summary>Builds the <see cref="AiAudit"/> of a run and filters AI findings by confidence.</summary>
@@ -102,7 +125,13 @@ public static class AiAuditBuilder
             EstimatedCost = cost,
             Currency = cost.HasValue ? config.CostCurrency : null,
             Truncated = call.Truncated,
-            Redactions = call.Redactions
+            Redactions = call.Redactions,
+            Attempts = call.Attempts,
+            ResponseFormat = call.ResponseFormat,
+            ResponseFormatFallback = call.ResponseFormatFallback,
+            FinishReason = call.FinishReason,
+            OutputTruncated = call.OutputTruncated,
+            Validation = call.Validation
         };
     }
 

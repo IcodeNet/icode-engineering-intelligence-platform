@@ -8,6 +8,14 @@ namespace ReviewHost.Contracts;
 /// <param name="Timeouts">Texts replaced whole by <c>[REDACTED:timeout]</c> because a redaction pattern timed out or the run's redaction time budget was used up. Such a text adds nothing to the other counts.</param>
 public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems, int Timeouts = 0);
 
+/// <summary>
+/// What the host-side finding validator did to the findings of one reply. A finding is dropped when it cannot be read
+/// (<paramref name="Malformed"/>), names a file that is not in the diff (<paramref name="FileNotInDiff"/>) or a line outside every changed
+/// hunk of its file (<paramref name="LineNotInDiff"/>). The other two count findings that were kept and changed: the severity lowered to the cap
+/// (<paramref name="SeverityCapped"/>) and a text cut to its length limit (<paramref name="TextShortened"/>).
+/// </summary>
+public sealed record AiValidationCounts(int Malformed, int FileNotInDiff, int LineNotInDiff, int SeverityCapped, int TextShortened);
+
 /// <summary>Token counts a model client reports for one call, whatever the provider. A count the provider does not report is null.</summary>
 public sealed record AiUsage(int? InputTokens, int? OutputTokens);
 
@@ -35,6 +43,18 @@ public sealed record AiCallRecord
     public bool Truncated { get; init; }
     /// <summary>Redaction counts by source, taken before truncation.</summary>
     public required AiRedactionCounts Redactions { get; init; }
+    /// <summary>Calls made to the model for this review: 1, plus one for a response-format fallback and one for the repair retry. Null when no call was made.</summary>
+    public int? Attempts { get; init; }
+    /// <summary>The response format of the last call: <c>json-schema</c>, <c>json-object</c> or <c>none</c>. Null when no call was made.</summary>
+    public string? ResponseFormat { get; init; }
+    /// <summary>True when a <c>json-schema</c> request was refused with HTTP 400 and the call was repeated in <c>json-object</c> mode.</summary>
+    public bool? ResponseFormatFallback { get; init; }
+    /// <summary>The finish reason the provider reported for the last reply, in lower case, for example <c>stop</c> or <c>length</c>. Null when it reported none.</summary>
+    public string? FinishReason { get; init; }
+    /// <summary>True when the last reply stopped at the output token limit.</summary>
+    public bool? OutputTruncated { get; init; }
+    /// <summary>What the finding validator dropped and changed. Null when no reply was read.</summary>
+    public AiValidationCounts? Validation { get; init; }
 }
 
 /// <summary>Holds the <see cref="AiCallRecord"/> of a run. One instance is shared by every plugin of a run; it is safe to share between threads.</summary>

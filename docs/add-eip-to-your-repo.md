@@ -176,7 +176,7 @@ The full file also sets `businessContext` for a repository that tracks work in G
 
 ## Next steps
 
-- **Turn on AI review.** Add the Azure OpenAI secrets and set `ai: { enabled: true }`. AI findings stay advisory. See [azure-ai-setup.md](azure-ai-setup.md).
+- **Turn on AI review.** Add the Azure OpenAI secrets and set `ai: { enabled: true }`. AI findings stay advisory. See [azure-ai-setup.md](azure-ai-setup.md); [ai-providers.md](ai-providers.md) covers OpenAI and OpenAI-compatible servers.
 - **Move from advisory to gating.** When the signal is trusted, set `advisoryOnly: false` in the policy and `advisory-only: false` in the workflow, keep `policy-source: base`, then require the check in branch protection. Deterministic checks decide; AI never gates.
 - **Turn on work-item checks.** The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off, so no work-item findings appear and no Azure DevOps calls are made. Opt in from your policy:
 

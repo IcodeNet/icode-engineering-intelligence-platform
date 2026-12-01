@@ -5,11 +5,20 @@ namespace ReviewHost.Core;
 /// <summary>One line to match and its 1-based number in the new file.</summary>
 public readonly record struct ScanLine(int Number, string Text);
 
+/// <summary>A range of new-file line numbers, both ends included.</summary>
+public readonly record struct LineRange(int Start, int End);
+
 /// <summary>Added lines per file (new-file line numbers) and the files in diff order.</summary>
 public sealed class AddedLines
 {
     public Dictionary<string, List<ScanLine>> ByFile { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> Order { get; } = [];
+
+    /// <summary>Every file the diff names with a <c>+++</c> header or a <c>rename to</c> header, deleted files excluded, whether or not it has a hunk.</summary>
+    public HashSet<string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The new-file line range of each hunk (context lines included) per file. A hunk that adds no new-file line has no range.</summary>
+    public Dictionary<string, List<LineRange>> Hunks { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Files whose diff the parser could not follow: an added line outside a hunk, a hunk whose counts do not match its lines,
@@ -86,12 +95,23 @@ public static class UnifiedDiffLines
             else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
             {
                 file = ParseFileHeader(raw[4..]);
+                if (file != null)
+                    result.Files.Add(file);
+            }
+            else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                // A pure rename has no +++ header; its new path still counts as a file of the diff (file-level findings only, it has no hunk).
+                var renamed = raw["rename to ".Length..].Trim();
+                if (renamed.Length > 0 && renamed[0] != '"')
+                    result.Files.Add(renamed);
             }
             else if (HunkHeader.Match(raw) is { Success: true } m)
             {
                 oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
                 newLine = int.Parse(m.Groups[2].Value);
                 newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
+                if (file != null && newRemaining > 0)
+                    AddHunk(result, file, newLine, newLine + newRemaining - 1);
             }
             else if (file != null && (raw.StartsWith("@@@", StringComparison.Ordinal) || raw.StartsWith('+')))
             {
@@ -104,6 +124,16 @@ public static class UnifiedDiffLines
         if ((oldRemaining > 0 || newRemaining > 0) && file != null)
             result.UnparsedFiles.Add(file);
         return result;
+    }
+
+    private static void AddHunk(AddedLines result, string file, int start, int end)
+    {
+        if (!result.Hunks.TryGetValue(file, out var list))
+        {
+            list = [];
+            result.Hunks[file] = list;
+        }
+        list.Add(new LineRange(start, end));
     }
 
     private static void Add(AddedLines result, string file, int number, string text)

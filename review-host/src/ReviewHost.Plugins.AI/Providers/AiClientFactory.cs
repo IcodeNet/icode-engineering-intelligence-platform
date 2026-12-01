@@ -8,20 +8,35 @@ namespace ReviewHost.Plugins;
 
 /// <summary>
 /// Builds the <see cref="IAiChatClient"/> for the <c>ai.provider</c> of the policy. The plugin knows only this factory and the
-/// interface: a new provider is one more case in <see cref="Create"/> and <see cref="GetConfigWarnings"/>, plus a builder that returns
+/// interface: a new provider is one more case in <see cref="Create(AiProviderConfig)"/> and <see cref="GetConfigWarnings"/>, plus a builder that returns
 /// a Microsoft.Extensions.AI <see cref="IChatClient"/>. A provider that is not listed is a configuration note and no AI call.
+/// <c>openai</c> and <c>openai-compatible</c> use the same OpenAI client as <c>azure-openai</c> with another endpoint and key.
 /// </summary>
 public static class AiClientFactory
 {
     /// <summary>The label of the Azure OpenAI and Azure AI Foundry provider (the default).</summary>
     public const string AzureOpenAi = "azure-openai";
 
+    /// <summary>The label of the OpenAI API provider (<c>https://api.openai.com/v1/</c>, key from <c>OPENAI_API_KEY</c>).</summary>
+    public const string OpenAi = "openai";
+
+    /// <summary>The label of any server that serves the OpenAI chat completions API at <c>ai.baseUrl</c> (key from <c>EIP_AI_API_KEY</c>, optional).</summary>
+    public const string OpenAiCompatible = "openai-compatible";
+
+    internal const string OpenAiKeyVariable = "OPENAI_API_KEY";
+    internal const string CompatibleKeyVariable = "EIP_AI_API_KEY";
+
+    /// <summary>The bearer value sent to an <c>openai-compatible</c> server when <c>EIP_AI_API_KEY</c> is not set. The SDK needs a value; a server that needs no key ignores it.</summary>
+    internal const string NoKeyPlaceholder = "unused";
+
+    internal static readonly Uri OpenAiDefaultBaseUrl = new("https://api.openai.com/v1/");
+
     private const string AzureEndpointVariable = "AZURE_AI_ENDPOINT";
     private const string AzureKeyVariable = "AZURE_AI_KEY";
     private const string AzureDeploymentVariable = "AZURE_AI_DEPLOYMENT";
 
     /// <summary>The provider labels the factory can build.</summary>
-    public static IReadOnlyList<string> SupportedProviders { get; } = [AzureOpenAi];
+    public static IReadOnlyList<string> SupportedProviders { get; } = [AzureOpenAi, OpenAi, OpenAiCompatible];
 
     /// <summary>The provider label in canonical form: trimmed and lower-case; an empty value is the default, <c>azure-openai</c>.</summary>
     public static string NormaliseProvider(string? provider) =>
@@ -50,13 +65,19 @@ public static class AiClientFactory
     /// Builds the client. Throws <see cref="AiConfigurationException"/> for an unsupported provider, a rejected <c>ai.baseUrl</c>
     /// or missing credentials; the message is safe to print.
     /// </summary>
-    public static IAiChatClient Create(AiProviderConfig config)
+    public static IAiChatClient Create(AiProviderConfig config) => Create(config, null);
+
+    /// <summary>As <see cref="Create(AiProviderConfig)"/>; a test passes <paramref name="handler"/> to stand in for the network.</summary>
+    internal static IAiChatClient Create(AiProviderConfig config, HttpMessageHandler? handler)
     {
         var provider = NormaliseProvider(config.Provider);
         switch (provider)
         {
             case AzureOpenAi:
-                return new MeaiAiChatClient(AzureOpenAi, BuildAzureOpenAi(config), config.Timeout);
+                return new MeaiAiChatClient(AzureOpenAi, BuildAzureOpenAi(config, handler), config.Timeout);
+            case OpenAi:
+            case OpenAiCompatible:
+                return new MeaiAiChatClient(provider, BuildOpenAiCompatible(provider, config, handler), config.Timeout);
             default:
                 throw new AiConfigurationException(UnsupportedProviderMessage());
         }
@@ -80,11 +101,11 @@ public static class AiClientFactory
             return warnings;
         }
 
-        if (!string.IsNullOrWhiteSpace(config.BaseUrl) && !AiEndpointGuard.TryValidate(config.BaseUrl, config.AllowPrivateNetwork, out _, out var reason))
-            warnings.Add($"ai.baseUrl: not allowed ({reason}); AI review skipped.");
-
         if (provider == AzureOpenAi)
         {
+            if (!string.IsNullOrWhiteSpace(config.BaseUrl) && !AiEndpointGuard.TryValidate(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts, requireAllowList: false, out _, out var azureReason))
+                warnings.Add($"ai.baseUrl: not allowed ({azureReason}); AI review skipped.");
+
             // A base URL from the policy replaces the endpoint variable, so the variable is needed only without one.
             var needsEndpoint = string.IsNullOrWhiteSpace(config.BaseUrl);
             var endpointMissing = needsEndpoint && string.IsNullOrWhiteSpace(getVariable(AzureEndpointVariable));
@@ -94,7 +115,29 @@ public static class AiClientFactory
                 var names = needsEndpoint ? $"{AzureEndpointVariable} or {AzureKeyVariable}" : AzureKeyVariable;
                 warnings.Add($"AI code review enabled in policy but {names} not set; plugin skipped.");
             }
+
+            return warnings;
         }
+
+        // openai and openai-compatible.
+        if (provider == OpenAi && !string.IsNullOrWhiteSpace(config.BaseUrl))
+        {
+            warnings.Add("ai.baseUrl: provider openai always uses its own host; use provider openai-compatible for another host; AI review skipped.");
+        }
+        else if (string.IsNullOrWhiteSpace(config.BaseUrl))
+        {
+            if (provider == OpenAiCompatible)
+                warnings.Add("ai.baseUrl: this provider needs a base URL; AI review skipped.");
+            else if (config.AllowedHosts is { Count: > 0 } hosts && !AiEndpointGuard.IsAllowedHost(OpenAiDefaultBaseUrl.Host, hosts))
+                warnings.Add("ai.allowedHosts: the default host of this provider is not listed; AI review skipped.");
+        }
+        else if (!AiEndpointGuard.TryValidate(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts, requireAllowList: true, out _, out var reason))
+        {
+            warnings.Add($"ai.baseUrl: not allowed ({reason}); AI review skipped.");
+        }
+
+        if (provider == OpenAi && string.IsNullOrWhiteSpace(getVariable(OpenAiKeyVariable)))
+            warnings.Add($"AI code review enabled in policy but {OpenAiKeyVariable} not set; plugin skipped.");
 
         return warnings;
     }
@@ -102,16 +145,62 @@ public static class AiClientFactory
     private static string UnsupportedProviderMessage() =>
         $"the provider is not supported (supported: {string.Join(", ", SupportedProviders)})";
 
-    private static IChatClient BuildAzureOpenAi(AiProviderConfig config)
+    private static IChatClient BuildAzureOpenAi(AiProviderConfig config, HttpMessageHandler? handler)
     {
         var apiKey = config.ApiKey ?? Environment.GetEnvironmentVariable(AzureKeyVariable);
         var endpoint = config.Endpoint ?? Environment.GetEnvironmentVariable(AzureEndpointVariable);
         if (string.IsNullOrWhiteSpace(apiKey) || (string.IsNullOrWhiteSpace(endpoint) && string.IsNullOrWhiteSpace(config.BaseUrl)))
             throw new AiConfigurationException("no AZURE_AI_ENDPOINT / AZURE_AI_KEY");
 
-        var options = BuildClientOptions(ResolveAzureBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, endpoint), config.Timeout);
+        var options = BuildClientOptions(ResolveAzureBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, endpoint, config.AllowedHosts), config.Timeout, handler);
         var client = new OpenAIClient(new ApiKeyCredential(apiKey), options);
         return client.GetChatClient(config.Model).AsIChatClient();
+    }
+
+    /// <summary>
+    /// The client for <c>openai</c> and <c>openai-compatible</c>: the OpenAI SDK against <see cref="ResolveOpenAiBaseUrl"/>, with the key from
+    /// <c>OPENAI_API_KEY</c> (required) or <c>EIP_AI_API_KEY</c> (optional; <see cref="NoKeyPlaceholder"/> is sent without it).
+    /// </summary>
+    private static IChatClient BuildOpenAiCompatible(string provider, AiProviderConfig config, HttpMessageHandler? handler)
+    {
+        var apiKey = config.ApiKey ?? Environment.GetEnvironmentVariable(provider == OpenAi ? OpenAiKeyVariable : CompatibleKeyVariable);
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            if (provider == OpenAi)
+                throw new AiConfigurationException($"no {OpenAiKeyVariable}");
+            apiKey = NoKeyPlaceholder;
+        }
+
+        var options = BuildClientOptions(ResolveOpenAiBaseUrl(provider, config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts), config.Timeout, handler);
+        var client = new OpenAIClient(new ApiKeyCredential(apiKey.Trim()), options);
+        return client.GetChatClient(config.Model).AsIChatClient();
+    }
+
+    /// <summary>
+    /// The base URL of the OpenAI chat completions API. <c>openai</c> is always <see cref="OpenAiDefaultBaseUrl"/> (an <c>ai.baseUrl</c> is refused: another host needs <c>openai-compatible</c>); with a non-empty
+    /// <c>ai.allowedHosts</c> that list must name its host. Every <c>openai-compatible</c> endpoint must pass
+    /// <see cref="AiEndpointGuard"/> and have its host in <c>ai.allowedHosts</c>. The path is kept as written and ends in a slash; a query and a fragment are dropped.
+    /// </summary>
+    internal static Uri ResolveOpenAiBaseUrl(string provider, string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string>? allowedHosts)
+    {
+        if (provider == OpenAi && !string.IsNullOrWhiteSpace(baseUrl))
+            throw new AiConfigurationException("ai.baseUrl is not used by provider openai; use provider openai-compatible for another host");
+
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            if (provider == OpenAiCompatible)
+                throw new AiConfigurationException("ai.baseUrl is required for this provider");
+            if (allowedHosts is { Count: > 0 } && !AiEndpointGuard.IsAllowedHost(OpenAiDefaultBaseUrl.Host, allowedHosts))
+                throw new AiConfigurationException("ai.allowedHosts does not list the default host of this provider");
+            return OpenAiDefaultBaseUrl;
+        }
+
+        if (!AiEndpointGuard.TryValidate(baseUrl, allowPrivateNetwork, allowedHosts, requireAllowList: true, out var guarded, out var reason) || guarded == null)
+            throw new AiConfigurationException($"ai.baseUrl is not allowed ({reason})");
+
+        var builder = new UriBuilder(guarded) { Query = string.Empty, Fragment = string.Empty };
+        builder.Path = builder.Path.TrimEnd('/') + "/";
+        return builder.Uri;
     }
 
     /// <summary>Slack added to the SDK network timeout, so that <see cref="MeaiAiChatClient"/> ends a call at <c>ai.timeoutSeconds</c> and the SDK limit never does first.</summary>
@@ -125,24 +214,38 @@ public static class AiClientFactory
     /// default is 100 seconds, which would cut a longer <c>ai.timeoutSeconds</c> short); and a retry policy of at most
     /// <see cref="MaxSdkRetries"/> retries.
     /// </summary>
-    internal static OpenAIClientOptions BuildClientOptions(Uri baseUrl, TimeSpan timeout) => new()
+    internal static OpenAIClientOptions BuildClientOptions(Uri baseUrl, TimeSpan timeout, HttpMessageHandler? handler = null) => new()
     {
         Endpoint = baseUrl,
         NetworkTimeout = (timeout > TimeSpan.Zero ? timeout : MeaiAiChatClient.FallbackTimeout) + NetworkTimeoutMargin,
-        RetryPolicy = new ClientRetryPolicy(MaxSdkRetries)
+        RetryPolicy = new ClientRetryPolicy(MaxSdkRetries),
+        Transport = CreateTransport(handler)
     };
 
     /// <summary>
-    /// The base URL of the Azure OpenAI v1 API: <c>ai.baseUrl</c> when set (validated by <see cref="AiEndpointGuard"/>), else the
+    /// The HTTP handler of every client: a redirect is never followed, so a key and a diff cannot be sent on to a host the policy and the
+    /// allow-list did not name. A 3xx answer is an HTTP error status like any other (the audit records <c>http-30x</c>).
+    /// </summary>
+    internal static HttpMessageHandler CreateHandler() => new SocketsHttpHandler { AllowAutoRedirect = false };
+
+    /// <summary>
+    /// The transport over <paramref name="handler"/> (<see cref="CreateHandler"/> when null). The HttpClient has no timeout of its own: the SDK
+    /// <c>NetworkTimeout</c> and the adapter's cancellation end a call.
+    /// </summary>
+    private static HttpClientPipelineTransport CreateTransport(HttpMessageHandler? handler) =>
+        new(new HttpClient(handler ?? CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan });
+
+    /// <summary>
+    /// The base URL of the Azure OpenAI v1 API: <c>ai.baseUrl</c> when set (validated by <see cref="AiEndpointGuard"/>, and by <c>ai.allowedHosts</c> when that list is not empty), else the
     /// endpoint from <c>AZURE_AI_ENDPOINT</c>, with <c>/openai/v1/</c> appended unless it is already there. The deployment name travels
     /// as the model in the request, so no deployment path and no <c>api-version</c> are needed.
     /// </summary>
-    internal static Uri ResolveAzureBaseUrl(string? baseUrl, bool allowPrivateNetwork, string? endpoint)
+    internal static Uri ResolveAzureBaseUrl(string? baseUrl, bool allowPrivateNetwork, string? endpoint, IReadOnlyList<string>? allowedHosts = null)
     {
         Uri uri;
         if (!string.IsNullOrWhiteSpace(baseUrl))
         {
-            if (!AiEndpointGuard.TryValidate(baseUrl, allowPrivateNetwork, out var guarded, out var reason) || guarded == null)
+            if (!AiEndpointGuard.TryValidate(baseUrl, allowPrivateNetwork, allowedHosts, requireAllowList: false, out var guarded, out var reason) || guarded == null)
                 throw new AiConfigurationException($"ai.baseUrl is not allowed ({reason})");
             uri = guarded;
         }

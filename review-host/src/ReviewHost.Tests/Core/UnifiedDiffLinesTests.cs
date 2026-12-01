@@ -159,4 +159,55 @@ public class UnifiedDiffLinesTests
 
         Assert.Contains("a.ts", UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
     }
+
+    [Fact]
+    public void Hunks_AreTheNewFileRangesIncludingContext_AndFilesListsEveryChangedFile()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -10,3 +10,4 @@ function f() {",
+            " keep10",
+            "+new11",
+            " keep12",
+            " keep13",
+            "@@ -40,2 +41,2 @@ function g() {",
+            "-old41",
+            "+new41",
+            " keep42",
+            "diff --git a/src/gone.ts b/src/gone.ts",
+            "--- a/src/gone.ts",
+            "+++ /dev/null",
+            "@@ -1,1 +0,0 @@",
+            "-removed",
+            "diff --git a/src/b.ts b/src/b.ts",
+            "--- /dev/null",
+            "+++ b/src/b.ts",
+            "@@ -0,0 +1,2 @@",
+            "+one",
+            "+two");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(new[] { new LineRange(10, 13), new LineRange(41, 42) }, added.Hunks["src/a.ts"].ToArray());
+        Assert.Equal(new[] { new LineRange(1, 2) }, added.Hunks["src/b.ts"].ToArray());
+        Assert.DoesNotContain("src/gone.ts", added.Hunks.Keys);
+        Assert.Equal(2, added.Files.Count);
+        Assert.Contains("src/a.ts", added.Files);
+        Assert.Contains("src/b.ts", added.Files);
+        Assert.Empty(added.UnparsedFiles);
+    }
+
+    [Fact]
+    public void Hunks_AreCaseInsensitiveByFile()
+    {
+        var diff = Diff("--- a/Src/A.ts", "+++ b/Src/A.ts", "@@ -1,1 +1,2 @@", " c", "+n");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.True(added.Files.TryGetValue("src/a.ts", out var actual));
+        Assert.Equal("Src/A.ts", actual);
+        Assert.Equal(new[] { new LineRange(1, 2) }, added.Hunks["src/a.ts"].ToArray());
+    }
 }

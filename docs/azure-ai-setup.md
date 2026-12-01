@@ -2,7 +2,7 @@
 
 This guide covers provisioning Azure AI resources for the EIP AI code review plugin. The `AICodeReviewPlugin` calls Azure AI Foundry (or Azure OpenAI) to perform semantic code review on PR diffs and return structured findings. Secrets are redacted from the diff before sending to the model.
 
-The plugin reaches the model through a provider-neutral client built from `ai.provider` (`azure-openai` is the default and the only supported provider). The `azure-openai` client uses the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI .NET SDK; the deployment name is sent as the model. EIP asks for a JSON object (JSON object mode, no JSON schema) and reads the findings from it.
+The plugin reaches the model through a provider-neutral client built from `ai.provider` (`azure-openai` is the default; `openai` and `openai-compatible` are described in [ai-providers.md](ai-providers.md)). The `azure-openai` client uses the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI .NET SDK; the deployment name is sent as the model. EIP asks for a JSON object (JSON object mode, no JSON schema) and reads the findings from it.
 
 ---
 
@@ -155,7 +155,7 @@ The AI plugin is configured via the `ai:` section in `policy.yml`:
 ```yaml
 ai:
   enabled: true
-  provider: azure-openai    # the default and the only supported provider; an unknown value skips AI review with an EIP-Config note
+  provider: azure-openai    # the default; openai and openai-compatible are in ai-providers.md; an unknown value skips AI review with an EIP-Config note
   model: gpt-4o             # model deployment name; deployment is an alias, and model wins when both are set
   timeoutSeconds: 60        # one provider call is cancelled after this long (1 to 600, default 60)
   maxTokens: 4096           # max completion tokens
@@ -202,7 +202,7 @@ What the guard does not cover:
 
 A refused `ai.baseUrl` skips AI review and adds one Info `EIP-Config` finding that names the reason and never the URL.
 
-`ai.timeoutSeconds` bounds one provider call (1 to 600, default 60). The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding.
+`ai.timeoutSeconds` bounds the AI step (1 to 600, default 60): one deadline covers the first call, a format repeat and the repair call. The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding.
 
 The OpenAI SDK has its own network timeout, which EIP sets to `ai.timeoutSeconds` plus 5 seconds so that the SDK never ends a call before EIP does. The SDK retries a call at most twice, after a transient failure such as a 429 or 5xx response or a network error. Every attempt and every wait between attempts falls inside `ai.timeoutSeconds`, because EIP cancels the whole call when that time passes.
 
@@ -266,8 +266,8 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | Field | Meaning |
 |-------|---------|
 | `Enabled` | The value of `ai.enabled` in the effective policy |
-| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, an unsupported `ai.provider`, a refused `ai.baseUrl`, a diff that could not be redacted in time, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
-| `Reason` | A short code when the plugin skipped the call after it had set it up: `diff-redaction-timed-out`. Null otherwise |
+| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, an unsupported `ai.provider`, a refused `ai.baseUrl`, a diff that could not be redacted in time, or the plugin is off), `completed`, or `failed` (the call threw, the reply could not be read, or the plugin timed out or threw) |
+| `Reason` | A short code: `diff-redaction-timed-out` when the plugin skipped the call after it had set it up; for a failed call `http-<status>`, `timeout`, `reply-not-json`, `output-truncated` or `provider-error`. Null otherwise |
 | `Provider` | A short label from the client factory for the provider that served the call (`azure-openai` for the Azure client). Never an endpoint URL |
 | `Model` | The model or deployment name from the configuration (`ai.model` or `AZURE_AI_DEPLOYMENT`). The endpoint and key are never recorded |
 | `PromptVersion` | The version of the built-in prompt templates |
@@ -278,6 +278,10 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems`. `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` because a redaction pattern timed out (two seconds per pattern) or the run's redaction time budget (ten seconds) was used up, so nothing of that text reaches the model. Such a text adds nothing to the other counts |
 | `FindingsReturned`, `FindingsKept` | AI findings before and after `ai.minConfidence` |
 | `MinConfidence`, `FindingsBelowMinConfidence` | The threshold that applied and the number of findings it dropped |
+| `Attempts` | Requests made to the model: 1, plus one for a `json-schema` request that was repeated in `json-object` mode and one for the repeat after a reply that was not JSON. Null when no call was made |
+| `ResponseFormat`, `ResponseFormatFallback` | The response format of the last request (`json-schema`, `json-object` or `none`) and whether a `json-schema` request was repeated in `json-object` mode |
+| `FinishReason`, `OutputTruncated` | The finish reason the provider reported for the last reply, and whether the reply stopped at the output token limit |
+| `Validation` | What the host dropped (`Malformed`, `FileNotInDiff`, `LineNotInDiff`) or changed (`SeverityCapped`, `TextShortened`) before `FindingsReturned` was counted. See [ai-providers.md](ai-providers.md#reply-format) |
 
 When `ai.enabled` is false the block is `{ "Enabled": false, "Status": "disabled" }` and every other property is null. A run where the AI plugin made no call has `Status: "skipped"` and no token, cost, prompt or redaction values.
 
@@ -304,7 +308,7 @@ Redaction and `ai.minConfidence` run in the host, independent of the model clien
 | Plugin returns empty findings | Check that `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` are set, that `ai.provider` is `azure-openai` and that `ai.baseUrl` (if set) passes the endpoint guard; check console output and the `EIP-Config` findings |
 | `PluginFailure` finding for AICodeReview | Check the endpoint is the resource root (`https://<resource>.openai.azure.com/`); check API key is valid; check model deployment name |
 | High cost | Reduce `maxTokens`; reduce `costBudgetPerRun`; large PRs are truncated automatically |
-| Timeout | One call is cancelled after `ai.timeoutSeconds` (default 60) and recorded as `failed`; the plugin timeout is the larger of `gate.pluginTimeoutSeconds` (default 30) and `ai.timeoutSeconds` plus 5; Azure AI Foundry typically responds in 5-15s |
+| Timeout | The AI step is cancelled after `ai.timeoutSeconds` (default 60) and recorded as `failed`; the plugin timeout is the larger of `gate.pluginTimeoutSeconds` (default 30) and `ai.timeoutSeconds` plus 5; Azure AI Foundry typically responds in 5-15s |
 | "Model not found" error | Verify `AZURE_AI_DEPLOYMENT` matches the deployment name in Azure portal (not the model name) |
 
 ---

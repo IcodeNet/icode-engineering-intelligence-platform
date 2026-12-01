@@ -78,7 +78,7 @@ public static class PolicySchema
             new PolicyNode("severityMap", PolicyKind.StringMap)),
         Named("plugins", B("enabled"), B("advisoryOnly")),
         Obj("ai",
-            B("enabled"), S("provider"), S("model"), S("deployment"), S("baseUrl"), B("allowPrivateNetwork"), I("timeoutSeconds"),
+            B("enabled"), S("provider"), S("model"), S("deployment"), S("baseUrl"), B("allowPrivateNetwork"), L("allowedHosts"), S("responseFormat"), I("timeoutSeconds"),
             I("maxTokens"), N("costBudgetPerRun"), S("promptVersion"), S("systemPrompt"),
             N("minConfidence"), N("costPerMillionInputTokens"), N("costPerMillionOutputTokens"), S("costCurrency"),
             new PolicyNode("systemPromptOverrides", PolicyKind.StringMap)),

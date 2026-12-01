@@ -16,6 +16,7 @@ namespace ReviewHost.Plugins;
 /// <c>inet_aton</c> (decimal, octal with a leading 0, hexadecimal with 0x, and one to four parts), so <c>0x7f.1</c> and <c>2130706433</c>
 /// are the loopback address; a numeric host that cannot be read that way is refused.
 /// The check reads the URL as written. It does not resolve host names, so a public name that resolves to a private address is not caught.
+/// The overload with an allow-list also requires the host to be one of the names in <c>ai.allowedHosts</c> (exact names, compared without regard to case).
 /// </summary>
 internal static class AiEndpointGuard
 {
@@ -26,6 +27,9 @@ internal static class AiEndpointGuard
     internal const string PrivateAddress = "loopback, private and local addresses need ai.allowPrivateNetwork: true";
     internal const string EmbeddedAddress = "IPv6 addresses in the IPv4-compatible, Teredo and local-use NAT64 forms are not allowed";
     internal const string InvalidNumericHost = "a host that ends in a number must be a valid IPv4 address";
+
+    internal const string NotInAllowList = "the host is not listed in ai.allowedHosts";
+    internal const string NoAllowList = "ai.allowedHosts must list the host";
 
     private static readonly string[] LocalSuffixes = [".localhost", ".local", ".internal", ".localdomain"];
 
@@ -110,6 +114,51 @@ internal static class AiEndpointGuard
 
         uri = parsed;
         return true;
+    }
+
+    /// <summary>
+    /// As <see cref="TryValidate(string?, bool, out Uri?, out string?)"/>, and the host must also be in <paramref name="allowedHosts"/> when that list is not
+    /// empty. With <paramref name="requireAllowList"/> an empty or missing list refuses every URL (<see cref="NoAllowList"/>).
+    /// </summary>
+    public static bool TryValidate(string? url, bool allowPrivateNetwork, IReadOnlyList<string>? allowedHosts, bool requireAllowList, out Uri? uri, out string? reason)
+    {
+        if (!TryValidate(url, allowPrivateNetwork, out uri, out reason))
+            return false;
+
+        if (allowedHosts is not { Count: > 0 })
+        {
+            if (!requireAllowList)
+                return true;
+            uri = null;
+            reason = NoAllowList;
+            return false;
+        }
+
+        if (!IsAllowedHost(uri!.DnsSafeHost, allowedHosts))
+        {
+            uri = null;
+            reason = NotInAllowList;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="host"/> equals one of <paramref name="allowedHosts"/>: exact host names, compared without regard to case, a trailing dot ignored.
+    /// An entry with a scheme, a port, a path or a wildcard is not a host name and matches nothing.
+    /// </summary>
+    public static bool IsAllowedHost(string host, IReadOnlyList<string> allowedHosts)
+    {
+        var wanted = host.Trim().TrimEnd('.');
+        foreach (var entry in allowedHosts)
+        {
+            var name = entry.Trim().TrimEnd('.');
+            if (name.Length > 0 && string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     private enum EmbeddedForm
