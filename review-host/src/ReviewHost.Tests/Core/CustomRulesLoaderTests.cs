@@ -84,7 +84,7 @@ public class CustomRulesLoaderTests : IDisposable
         Assert.Equal(2, rule.Exclude.Count);
         Assert.Equal(CustomRuleLimits.MatchTimeout, rule.Pattern.MatchTimeout);
         Assert.True((rule.Pattern.Options & System.Text.RegularExpressions.RegexOptions.CultureInvariant) != 0);
-        Assert.True(rule.Pattern.IsMatch("console.log('x')"));
+        Assert.Matches(rule.Pattern, "console.log('x')");
     }
 
     [Fact]
