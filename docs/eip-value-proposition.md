@@ -24,7 +24,7 @@ PR risk is deterministic and policy driven. The dimensions are files touched, co
 
 - **One sticky pull request comment**, updated in place on each push.
 - **SARIF to GitHub Code Scanning**, so findings appear as annotations on the diff.
-- **Run artefacts**: `findings.json` (schema v1.2), `report.md`, `results.sarif`, `routing.json` and `run-summary.json`.
+- **Run artefacts**: `findings.json` (schema v1.3), `report.md`, `results.sarif`, `routing.json` and `run-summary.json`.
 - **Reviewer routing** from `CODEOWNERS`, written to `routing.json`, with optional reviewer requests.
 - **A merge gate**: advisory by default. Set `advisoryOnly: false` in the policy and `advisory-only: false` in the workflow to block, then require the check in branch protection.
 

@@ -10,6 +10,10 @@ The Review Host runs on your runner and reads the diff and working tree there. I
 
 No. Findings from the AI plugins (`AICodeReview`, `ReasoningStub`) are excluded from the gate whatever the policy says. A policy line `plugins.AICodeReview.advisoryOnly: false` is ignored and reported as an `EIP-Config` finding.
 
+## How do I tell AI findings apart from deterministic ones?
+
+Each finding in `findings.json` (schema 1.3) carries `sourcePlugin`, the name of the plugin that produced it (`null` for host and configuration findings), and `advisoryOnly`. `advisoryOnly` is `true` when the finding can never affect the gate: it comes from an AI plugin, it is an `EIP-Config` finding, or its plugin is in the policy's advisory-only set. Filter on `advisoryOnly` or `sourcePlugin` rather than on the `Id` prefix. `results.sarif` carries `sourcePlugin` in each result's `properties`. A suppressed finding keeps its own `advisoryOnly` value and is shown by `isSuppressed`. A policy with `gate.advisoryOnly: true` makes the whole run advisory and does not change the per-finding value.
+
 ## What does the policy overlay do?
 
 The effective policy is the base policy plus your repository policy. A section in your file replaces the whole base section; keys are not merged, and a missing key takes the reader's default, not the base value. Sections you leave out use the base. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).

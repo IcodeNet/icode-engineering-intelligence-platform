@@ -189,4 +189,21 @@ public class SarifWriterTests : IDisposable
             Message = $"Test {id}", File = "test.ts", Category = "Test"
         };
     }
+
+    [Fact]
+    public void Write_SourcePlugin_IsAResultProperty_WhenPresent()
+    {
+        var findings = new[]
+        {
+            new Finding { Id = "A", Severity = Severity.Minor, Rule = "SecretScan", Message = "m", File = "a.ts", Category = "Sec", SourcePlugin = "SecretScan", Suggestion = "fix" },
+            new Finding { Id = "B", Severity = Severity.Info, Rule = "EIP-Config", Message = "m", File = "", Category = "Config" }
+        };
+        SarifWriter.Write(OutputPath, findings, "1.0.0");
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var results = doc.RootElement.GetProperty("runs")[0].GetProperty("results");
+        var props = results[0].GetProperty("properties");
+        Assert.Equal("SecretScan", props.GetProperty("sourcePlugin").GetString());
+        Assert.Equal("fix", props.GetProperty("eip/suggestion").GetString());
+        Assert.False(results[1].TryGetProperty("properties", out _));
+    }
 }

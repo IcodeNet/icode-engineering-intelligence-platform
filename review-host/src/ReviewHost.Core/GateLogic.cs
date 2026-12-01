@@ -25,17 +25,29 @@ public static class GateLogic
             return true;
 
         var activeFindings = findings
-            .Where(f => !f.IsSuppressed && !AIPluginNames.IsAIPlugin(f.SourcePlugin) && f.Rule != ConfigurationRule)
+            .Where(f => !f.IsSuppressed && IsGating(f, advisoryOnlyPluginNames))
             .ToList();
-
-        if (advisoryOnlyPluginNames != null && advisoryOnlyPluginNames.Count > 0)
-            activeFindings = activeFindings.Where(f => f.SourcePlugin == null || !advisoryOnlyPluginNames.Contains(f.SourcePlugin)).ToList();
 
         if (activeFindings.Count == 0)
             return true;
 
         var worst = WorstSeverity(activeFindings);
         return (int)worst < (int)gate.FailThreshold;
+    }
+
+    /// <summary>
+    /// Returns true when the finding can count towards the gate by its source: it is not from an AI plugin,
+    /// not an EIP configuration finding and not from a plugin in <paramref name="advisoryOnlyPluginNames"/>.
+    /// Suppression is separate (<see cref="Finding.IsSuppressed"/>). <see cref="Passes"/> and the
+    /// <c>advisoryOnly</c> field in findings.json both use this method, so they cannot drift.
+    /// </summary>
+    public static bool IsGating(Finding finding, IReadOnlySet<string>? advisoryOnlyPluginNames = null)
+    {
+        if (AIPluginNames.IsAIPlugin(finding.SourcePlugin) || finding.Rule == ConfigurationRule)
+            return false;
+        return finding.SourcePlugin == null
+            || advisoryOnlyPluginNames == null
+            || !advisoryOnlyPluginNames.Contains(finding.SourcePlugin);
     }
 
     public static Severity WorstSeverity(IReadOnlyList<Finding> findings)
