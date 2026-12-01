@@ -116,7 +116,7 @@ A plugin with `advisoryOnly: true` still reports findings in every artefact. The
 
 A repository with existing findings can gate on the findings a pull request adds. Three settings work together:
 
-1. In the caller workflow, add a `push` trigger for the default branch. A merge then publishes `baseline.json` as the `eip-baseline` artefact (`publish-baseline` publishes from other events).
+1. In the caller workflow, add a `push` trigger for the default branch and set `publish-baseline: true` under `with:`. A merge then publishes `baseline.json` as the `eip-baseline` artefact. Without `publish-baseline: true` nothing is published. Keep the `push` and `pull_request` triggers in the same caller workflow file: the publishing run and the pull request runs must come from the same file, and a separate push-only workflow file publishes a baseline that pull request runs ignore.
 2. Under `with:`, set `use-baseline: true`. A pull request run downloads the latest baseline from the default branch and marks findings already in it as `existing`. For a private repository, also pass the `baseline-token` secret (a token with Actions read access).
 3. In the policy, set `gate.newFindingsOnly: true`.
 

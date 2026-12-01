@@ -69,7 +69,7 @@ on:
         default: false
         type: boolean
       publish-baseline:
-        description: "If true, a run that is not a pull request reviews the whole checked-out tree and uploads baseline.json as the <artifact-prefix>-baseline artefact. A push to the repository's default branch publishes without this input. Pull request runs never publish. Requires eip-ref."
+        description: "If true, a run that is not a pull request reviews the whole checked-out tree and uploads baseline.json as the <artifact-prefix>-baseline artefact. The job runs only on the repository's default branch and never for pull request events, and it is off unless this input is true. Requires eip-ref."
         required: false
         default: false
         type: boolean
@@ -401,6 +401,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.baseline-token || github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EIP_BASELINE_NAME: ${{ inputs.artifact-prefix }}-baseline
           EIP_DEST_DIR: ${{ runner.temp }}/eip-baseline
@@ -734,24 +735,36 @@ jobs:
           echo "Blocking findings detected in non-advisory mode."
           exit 1
 
-  # Publishes the default-branch baseline. Runs for a push to the default branch and, with publish-baseline, for any
-  # other event except a pull request, so a pull request cannot publish a baseline. The review job above is skipped
-  # on these events (it needs a pull request). The whole tree is reviewed (empty tree against HEAD) with the
-  # repository's own policy from the checkout, which is the default branch after the push. No AI or storage secret
-  # is passed. baseline.json holds only fingerprints of active deterministic findings.
+  # Publishes the default-branch baseline. Strictly opt-in: it runs only when publish-baseline is true, the run is on
+  # the repository's default branch, and the event is not a pull request event of any kind (pull_request,
+  # pull_request_target, pull_request_review, pull_request_review_comment). A caller that does not set
+  # publish-baseline gets no extra job. The review job above is skipped on these events (it needs a pull request).
+  # The whole tree is reviewed (empty tree against HEAD) with the repository's own policy from the checkout, which
+  # is the default branch. No AI or storage secret is passed. baseline.json holds only fingerprints of active
+  # deterministic findings.
   publish-baseline:
     name: EIP publish baseline
     if: >-
       ${{ inputs.eip-ref != ''
-      && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
-      && (inputs.publish-baseline == true
-          || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+      && inputs.publish-baseline == true
+      && !startsWith(github.event_name, 'pull_request')
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
+      - name: Validate baseline-retention-days
+        shell: bash
+        env:
+          EIP_RETENTION_DAYS: ${{ inputs.baseline-retention-days }}
+        run: |
+          if [[ ! "${EIP_RETENTION_DAYS}" =~ ^[0-9]+$ ]] || (( ${#EIP_RETENTION_DAYS} > 3 )) || (( 10#${EIP_RETENTION_DAYS} < 1 || 10#${EIP_RETENTION_DAYS} > 90 )); then
+            echo "::error::baseline-retention-days must be an integer from 1 to 90, got '${EIP_RETENTION_DAYS}'"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 

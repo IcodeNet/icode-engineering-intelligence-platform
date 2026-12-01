@@ -37,11 +37,13 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip
-      # Optional — keep in sync with your .github/eip/policy.yml:
-      # Optional. New findings only: also add `push: branches: [<default-branch>]` under `on:`, then set
-      # use-baseline: true here and gate.newFindingsOnly: true in the policy. Private repositories also pass
-      # the baseline-token secret (a token with Actions read access). See docs/cross-repo-consumption.md.
+      # Optional. New findings only (off until you set these): add `push: branches: [<default-branch>]` under `on:`,
+      # then set publish-baseline: true and use-baseline: true here and gate.newFindingsOnly: true in the policy.
+      # Private repositories also pass the baseline-token secret (a token with Actions read access).
+      # See docs/cross-repo-consumption.md.
+      # publish-baseline: true
       # use-baseline: true
+      # Optional — keep in sync with your .github/eip/policy.yml:
       # test-watch-paths: "src/"
       # test-file-regex: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
       # architecture-scan-prefixes: "src/ui/"
