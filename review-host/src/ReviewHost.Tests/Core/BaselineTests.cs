@@ -123,7 +123,7 @@ public class BaselineTests : IDisposable
     {
         var findings = Prepare(Make("a", "a.ts", 3));
         var (applied, summary) = BaselineStore.Apply(findings, new HashSet<string> { "resolved-one" });
-        var run = RunSummaryWriter.Build(applied, null, gatePassed: true, summary);
+        var run = RunSummaryWriter.Build(applied, null, gatePassed: true, baseline: summary);
         Assert.NotNull(run.Baseline);
         Assert.Equal(1, run.Baseline!.ResolvedCount);
         Assert.Equal(new[] { "resolved-one" }, run.Baseline.ResolvedFingerprints);
