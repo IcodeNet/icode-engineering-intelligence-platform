@@ -263,6 +263,7 @@ Each PR run produces:
 * `report.md`: human-readable review summary
 * `results.sarif`: SARIF 2.1.0 for GitHub Code Scanning inline annotations
 * `routing.json`: optional reviewer suggestions (CODEOWNERS-based)
+* `baseline.json`: fingerprints of the active findings; the reusable workflow uploads it from the default branch as `eip-baseline` (`publish-baseline`) and gives it to pull requests (`use-baseline`)
 * `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.3, with an `Ai` audit block and a `Baseline` comparison)
 
 These artefacts provide:
