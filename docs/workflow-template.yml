@@ -8,9 +8,12 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+# A called workflow gets at most the permissions its caller grants, so grant all four.
 permissions:
-  contents: read
-  pull-requests: write
+  contents: read           # check out the PR merge ref
+  pull-requests: write     # sticky PR comment and optional reviewer requests
+  issues: write            # EIP risk label (labels use the issues API)
+  security-events: write   # SARIF upload to Code Scanning
 
 concurrency:
   group: '${{ github.workflow }}-${{ github.head_ref || github.ref }}'

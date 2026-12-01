@@ -25,10 +25,14 @@ The callee workflow is `IcodeNet/icode-engineering-intelligence-platform/.github
 ## 2) Prerequisites
 
 - Actions enabled in the consumer repository.
-- Caller workflow permissions:
-  - `contents: read`
-  - `pull-requests: write` (sticky PR comment)
-  - `security-events: write` (optional, for SARIF upload to Code Scanning)
+- Caller workflow permissions. A called workflow gets at most the permissions its caller grants, so the caller grants all four:
+
+  | Permission | Why EIP needs it |
+  |------------|------------------|
+  | `contents: read` | Check out the PR merge ref. |
+  | `pull-requests: write` | Post the sticky PR comment and, when `request-reviewers` is on, request reviewers. |
+  | `issues: write` | Create and apply the `eip-risk-*` label; GitHub manages PR labels through the issues API. |
+  | `security-events: write` | Upload `results.sarif` to Code Scanning. The upload step continues on error when Code Scanning is off for the repository. |
 
 ---
 
@@ -46,6 +50,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  issues: write
   security-events: write
 
 concurrency:
@@ -78,7 +83,9 @@ jobs:
 - It checks out the PR merge ref (`refs/pull/<n>/merge`) in the caller's context.
 - It computes changed files from the PR base and head SHAs.
 - It uploads artefacts in the caller repository.
-- It posts the sticky comment only when the PR head is not from a fork.
+- It posts the sticky comment, applies the risk label and uploads SARIF only when the PR head is not from a fork.
+- It builds the Review Host from a copy of EIP in `runner.temp`, outside the PR workspace. MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
+- `advisory-only` is a boolean input. With `true`, a gate failure is reported but does not fail the job; with `false`, a gate failure fails the job.
 - Repository-specific checks come from inputs and policy, not from a hard-coded layout.
 
 ---
