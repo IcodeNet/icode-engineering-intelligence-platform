@@ -379,6 +379,8 @@ jobs:
           EIP_POLICY_PATH: ${{ steps.policy.outputs.path }}
           # Stamped into findings.json and run-summary.json so a run can be tied to its policy and EIP build.
           EIP_POLICY_SOURCE: ${{ steps.policy.outputs.source-used }}
+          # A gating run (false) fails when the repository policy is refused; an advisory run falls back to the base policy.
+          EIP_ADVISORY_ONLY: ${{ inputs.advisory-only }}
           EIP_REF: ${{ inputs.eip-ref }}
           EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
           EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
