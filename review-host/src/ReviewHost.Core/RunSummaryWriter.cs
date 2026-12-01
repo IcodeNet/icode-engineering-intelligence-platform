@@ -20,7 +20,8 @@ public static class RunSummaryWriter
         IReadOnlyList<Finding> findings,
         ArtifactMetadata? metadata,
         bool gatePassed,
-        AiAudit? ai = null)
+        AiAudit? ai = null,
+        BaselineSummary? baseline = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -68,7 +69,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.2",
+            SchemaVersion = "1.3",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -90,7 +91,8 @@ public static class RunSummaryWriter
             Trend = trend,
             Policy = metadata?.Stamp?.Policy,
             Eip = metadata?.Stamp?.Eip,
-            Ai = ai ?? AiAuditBuilder.Disabled
+            Ai = ai ?? AiAuditBuilder.Disabled,
+            Baseline = baseline
         };
     }
 }
@@ -124,6 +126,8 @@ public sealed record RunSummary
     public EipStamp? Eip { get; init; }
     /// <summary>AI usage audit (schema 1.2): deployment, prompt hash, tokens, estimated cost, redaction counts and finding counts. Always present; <c>{ Enabled: false, Status: "disabled" }</c> when <c>ai.enabled</c> is false.</summary>
     public AiAudit? Ai { get; init; }
+    /// <summary>New, existing and resolved counts against the baseline; additive, null when the run did not compare.</summary>
+    public BaselineSummary? Baseline { get; init; }
 }
 
 /// <summary>Per-run trend aggregates for reporting and dashboards.</summary>

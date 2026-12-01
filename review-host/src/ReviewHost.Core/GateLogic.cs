@@ -7,10 +7,14 @@ namespace ReviewHost.Core;
 /// Gate evaluation: compare worst finding severity to policy threshold (PRD §9).
 /// Findings from AI plugins (<see cref="AIPluginNames"/>) and EIP's own configuration findings
 /// (<see cref="ConfigurationRule"/>) never gate, whatever the policy says.
+/// With <see cref="GateConfig.NewFindingsOnly"/> a finding whose status is <see cref="FindingStatus.Existing"/> is also excluded, except findings from <see cref="SecretScanPluginName"/>; the other exclusions still apply.
 /// </summary>
 public static class GateLogic
 {
     /// <summary>Rule id of the host's configuration warnings. They describe EIP's setup, not the code under review, so they never gate.</summary>
+    /// <summary>Plugin whose findings <see cref="GateConfig.NewFindingsOnly"/> never exempts: a secret gates by the threshold whatever its status, because "existing" is a text match and a swapped secret of the same pattern in the same file matches.</summary>
+    public const string SecretScanPluginName = "SecretScan";
+
     public const string ConfigurationRule = "EIP-Config";
 
     /// <summary>
@@ -26,6 +30,7 @@ public static class GateLogic
 
         var activeFindings = findings
             .Where(f => !f.IsSuppressed && IsGating(f, advisoryOnlyPluginNames))
+            .Where(f => !gate.NewFindingsOnly || f.Status != FindingStatus.Existing || f.SourcePlugin == SecretScanPluginName)
             .ToList();
 
         if (activeFindings.Count == 0)

@@ -628,4 +628,18 @@ public class PolicyLoaderTests : IDisposable
         Assert.True(config.Enabled);
         Assert.Equal("/path/to/incidents.json", config.IncidentDataPath);
     }
+
+    [Fact]
+    public void LoadGate_ReadsNewFindingsOnly_DefaultingToFalse()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eip-gate-nfo-{Guid.NewGuid():N}.yml");
+        try
+        {
+            File.WriteAllText(path, "gate:\n  advisoryOnly: false\n");
+            Assert.False(PolicyLoader.LoadGate(path).NewFindingsOnly);
+            File.WriteAllText(path, "gate:\n  advisoryOnly: false\n  newFindingsOnly: true\n");
+            Assert.True(PolicyLoader.LoadGate(path).NewFindingsOnly);
+        }
+        finally { File.Delete(path); }
+    }
 }

@@ -207,7 +207,7 @@ Token usage is logged in the console output and recorded in the `Ai` block of `r
 
 ## Audit trail
 
-Every `run-summary.json` (schema 1.2) carries an `Ai` block, so each run's AI use can be checked without reading logs. The block never holds the endpoint, the key, a prompt or any PR content.
+Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each run's AI use can be checked without reading logs. The block never holds the endpoint, the key, a prompt or any PR content.
 
 ```json
 {

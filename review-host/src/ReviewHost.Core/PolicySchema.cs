@@ -45,7 +45,7 @@ public static class PolicySchema
     /// <summary>The policy file itself: <c>schemaVersion</c> and the sections.</summary>
     public static PolicyNode Root { get; } = Obj("",
         S("schemaVersion"),
-        Obj("gate", S("failThreshold"), B("advisoryOnly"), I("pluginTimeoutSeconds")),
+        Obj("gate", S("failThreshold"), B("advisoryOnly"), B("newFindingsOnly"), I("pluginTimeoutSeconds")),
         Obj("architecture",
             Items("forbiddenDependencies", S("fromPathPrefix"), S("fromPrefix"), S("from"), S("toPrefix"), S("forbiddenTextPattern"), S("to"))),
         Obj("secretScan", B("enabled"), S("severity"), Items("patterns", S("id"), S("regex"))),

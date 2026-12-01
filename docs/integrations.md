@@ -17,7 +17,7 @@ The main routes are:
 
 | Artefact | Use it for |
 |----------|-----------|
-| `findings.json` | Run metadata plus a `findings` array. Each finding has `Id`, `severity`, `Rule`, `Message`, `File`, `Line`, `Category`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl` and `IsSuppressed`. |
+| `findings.json` | Run metadata plus a `findings` array. Each finding has `Id`, `severity`, `Rule`, `Message`, `File`, `Line`, `Category`, `Suggestion`, `Confidence`, `Fingerprint`, `fingerprintV2`, `status` (`new` or `existing`), `RuleDocUrl` and `IsSuppressed`. |
 | `run-summary.json` | Small digest: repository, PR number, gate result, counts by severity and rule, duration, trend block (`RiskTier`, `RiskScore`, `TopRecurringRules`, `TopFilesByFindings`). |
 | `results.sarif` | Code Scanning and any SARIF consumer. |
 | `report.md` | Human-readable summary (the sticky comment body). |

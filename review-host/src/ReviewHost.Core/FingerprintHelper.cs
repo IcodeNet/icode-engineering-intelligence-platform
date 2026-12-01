@@ -57,6 +57,45 @@ public static class FingerprintHelper
     }
 
     /// <summary>
+    /// Populate <see cref="Finding.FingerprintV2"/> on every finding (the list order is kept).
+    /// Algorithm: SHA256("v2:" + rule + ":" + normalisedFile + ":" + SHA256(normalisedMatchedText) + ":" + occurrenceIndex),
+    /// truncated to 32 hex chars. It has no line number, so a finding keeps its fingerprint when lines shift.
+    /// The matched text is the finding message with numbers, hashes and GUIDs replaced and whitespace collapsed
+    /// (never a source snippet, so a secret value cannot enter the input), and it is hashed before it is combined.
+    /// The occurrence index is the zero-based position of the finding among findings with the same rule, file and
+    /// normalised text, ordered by line (findings without a line first) and then by their order in the list, so identical
+    /// findings in one file stay distinct.
+    /// </summary>
+    public static IReadOnlyList<Finding> PopulateFingerprintsV2(IReadOnlyList<Finding> findings)
+    {
+        var order = Enumerable.Range(0, findings.Count)
+            .OrderBy(i => findings[i].Line ?? -1)
+            .ThenBy(i => i)
+            .ToList();
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var result = new Finding[findings.Count];
+        foreach (var i in order)
+        {
+            var f = findings[i];
+            var file = (f.File ?? "").Replace('\\', '/');
+            var textHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormaliseText(f.Message)))).ToLowerInvariant();
+            var key = $"{f.Rule}:{file}:{textHash}";
+            seen.TryGetValue(key, out var occurrence);
+            seen[key] = occurrence + 1;
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"v2:{key}:{occurrence}"));
+            result[i] = f with { FingerprintV2 = Convert.ToHexString(hash)[..32].ToLowerInvariant() };
+        }
+        return result;
+    }
+
+    /// <summary>Normalised matched text for v2: variable parts replaced, whitespace collapsed, at most 200 characters.</summary>
+    public static string NormaliseText(string? message)
+    {
+        var text = Regex.Replace(StabilizeMessage(message ?? "", 400), @"\s+", " ").Trim();
+        return text.Length > 200 ? text[..200] : text;
+    }
+
+    /// <summary>
     /// Stabilize a message by replacing variable parts (numbers, hex strings, GUIDs) with placeholders,
     /// then truncating to maxLength.
     /// </summary>

@@ -18,6 +18,12 @@ public sealed record Finding
     public double? Confidence { get; init; }
     public string? Fingerprint { get; init; }
 
+    /// <summary>Line-independent fingerprint (rule, file, normalised message, occurrence index); see <c>FingerprintHelper.ComputeV2</c>.</summary>
+    public string? FingerprintV2 { get; init; }
+
+    /// <summary>Lifecycle status against the baseline: <see cref="FindingStatus.New"/> or <see cref="FindingStatus.Existing"/>. Null until the host assigns it; a null status counts as new.</summary>
+    public string? Status { get; init; }
+
     /// <summary>Optional URL to rule documentation (wiki or help page) for reviewers.</summary>
     public string? RuleDocUrl { get; init; }
 

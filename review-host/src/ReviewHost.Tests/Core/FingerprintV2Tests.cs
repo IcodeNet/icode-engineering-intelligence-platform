@@ -1,0 +1,80 @@
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+public class FingerprintV2Tests
+{
+    private static Finding Make(string rule = "SecretScan", string file = "src/app.ts", int? line = 10, string message = "Potential secret detected (pattern: acme-key).") => new()
+    {
+        Id = "F", Severity = Severity.Major, Rule = rule, Message = message, File = file, Category = "Test", Line = line
+    };
+
+    private static string V2(Finding f) => FingerprintHelper.PopulateFingerprintsV2(new[] { f })[0].FingerprintV2!;
+
+    [Fact]
+    public void V2_HasThirtyTwoHexCharacters_AndIsRepeatable()
+    {
+        var a = V2(Make());
+        Assert.Matches("^[0-9a-f]{32}$", a);
+        Assert.Equal(a, V2(Make()));
+    }
+
+    [Fact]
+    public void V2_IsStableWhenTheLineShifts_ButV1Moves()
+    {
+        var a = Make(line: 10);
+        var b = Make(line: 55);
+        Assert.Equal(V2(a), V2(b));
+        Assert.NotEqual(FingerprintHelper.Compute(a), FingerprintHelper.Compute(b));
+    }
+
+    [Fact]
+    public void V2_IgnoresNumbersAndWhitespaceInTheMessage()
+    {
+        Assert.Equal(V2(Make(message: "Complexity 12 over  limit 10")), V2(Make(message: "Complexity 31 over limit 25")));
+    }
+
+    [Fact]
+    public void V2_DiffersByRuleFileAndMessage()
+    {
+        var baseV2 = V2(Make());
+        Assert.NotEqual(baseV2, V2(Make(rule: "PrRisk")));
+        Assert.NotEqual(baseV2, V2(Make(file: "src/other.ts")));
+        Assert.NotEqual(baseV2, V2(Make(message: "Something else.")));
+    }
+
+    [Fact]
+    public void V2_NormalisesPathSeparators()
+    {
+        Assert.Equal(V2(Make(file: "src/a/b.ts")), V2(Make(file: "src\\a\\b.ts")));
+    }
+
+    [Fact]
+    public void V2_DistinguishesIdenticalFindingsInOneFile_ByOccurrenceIndex()
+    {
+        var list = new[] { Make(line: 30), Make(line: 5), Make(line: 18) };
+        var result = FingerprintHelper.PopulateFingerprintsV2(list);
+        Assert.Equal(3, result.Select(f => f.FingerprintV2).Distinct().Count());
+        // Occurrence follows line order, not list order, and the result keeps the list order.
+        Assert.Equal(30, result[0].Line);
+
+        var shifted = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(line: 40), Make(line: 15), Make(line: 28) });
+        Assert.Equal(result.Select(f => f.FingerprintV2), shifted.Select(f => f.FingerprintV2));
+    }
+
+    [Fact]
+    public void V2_DoesNotUseTheLine_WhenTheLineIsMissing()
+    {
+        Assert.Equal(V2(Make(line: null)), V2(Make(line: 7)));
+    }
+
+    [Fact]
+    public void V2_IsDerivedFromAHashOfTheText_NotTheTextItself()
+    {
+        // The fingerprint is a hash, so a value in the message cannot be read back from it.
+        var f = V2(Make(message: "acme_live_Q7xT2mWk9LpR4vZs8NbY3cHd"));
+        Assert.DoesNotContain("acme", f);
+        Assert.Equal(32, f.Length);
+    }
+}

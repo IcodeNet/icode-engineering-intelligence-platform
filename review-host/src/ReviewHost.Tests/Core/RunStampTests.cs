@@ -95,7 +95,7 @@ public class RunStampTests : IDisposable
         var stamp = new RunStamp(new PolicyStamp(new string('a', 64), "base", new string('c', 64)), new EipStamp("1.0.0+abc", "abc123"));
         ArtifactWriter.Write(_dir, Array.Empty<Finding>(), new ArtifactMetadata { Stamp = stamp });
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_dir, "findings.json")));
-        Assert.Equal("1.3", doc.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.Equal("1.4", doc.RootElement.GetProperty("schemaVersion").GetString());
         var policy = doc.RootElement.GetProperty("policy");
         Assert.Equal(new string('a', 64), policy.GetProperty("sha256").GetString());
         Assert.Equal(new string('c', 64), policy.GetProperty("repoSha256").GetString());
@@ -119,7 +119,7 @@ public class RunStampTests : IDisposable
     {
         var stamp = new RunStamp(new PolicyStamp(new string('b', 64), "head-fallback", new string('d', 64)), new EipStamp("1.0.0", "def456"));
         var summary = RunSummaryWriter.Build(Array.Empty<Finding>(), new ArtifactMetadata { Stamp = stamp }, gatePassed: true);
-        Assert.Equal("1.2", summary.SchemaVersion);
+        Assert.Equal("1.3", summary.SchemaVersion);
         RunSummaryWriter.Write(_dir, summary);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_dir, "run-summary.json")));
         Assert.Equal(new string('b', 64), doc.RootElement.GetProperty("Policy").GetProperty("Sha256").GetString());

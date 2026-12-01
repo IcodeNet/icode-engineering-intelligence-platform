@@ -87,7 +87,7 @@ jobs:
           expected = os.environ["EXPECTED_COMMIT"]
           findings = json.load(open("artefacts/findings.json"))
           summary = json.load(open("artefacts/run-summary.json"))
-          assert findings["schemaVersion"] == "1.3", findings["schemaVersion"]
+          assert findings["schemaVersion"] == "1.4", findings["schemaVersion"]
           for f in findings["findings"]:
               assert "sourcePlugin" in f and isinstance(f["advisoryOnly"], bool), f"finding {f.get('id', f.get('Id'))}: missing sourcePlugin or advisoryOnly"
           for name, doc, keys in (("findings.json", findings, ("policy", "eip")), ("run-summary.json", summary, ("Policy", "Eip"))):
@@ -101,11 +101,16 @@ jobs:
               assert version, f"{name}: eip version is empty"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.2", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.3", summary["SchemaVersion"]
           # The fixture policy turns AI off, so the audit block is the documented disabled shape.
           assert summary["Ai"]["Enabled"] is False and summary["Ai"]["Status"] == "disabled", summary["Ai"]
           assert all(v is None for k, v in summary["Ai"].items() if k not in ("Enabled", "Status")), summary["Ai"]
           print("policy and EIP stamp present and consistent; AI audit block is the disabled shape")
+          for f in findings["findings"]:
+              assert re.fullmatch(r"[0-9a-f]{32}", f["fingerprintV2"] or ""), f"finding {f['Id']}: fingerprintV2 {f['fingerprintV2']!r}"
+              assert f["status"] in ("new", "existing"), f"finding {f['Id']}: status {f['status']!r}"
+          assert summary["Baseline"]["Provided"] is False, "run-summary.json Baseline.Provided should be false without EIP_BASELINE_PATH"
+          print("fingerprint v2, status and baseline summary present")
           PY
 
       # The workflow outputs come from run-summary.json.

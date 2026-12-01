@@ -93,7 +93,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`inline` or `policy`). The workflow keeps artefacts for 14 days; Azure Blob persistence keeps them longer.
 
-**Not built.** EIP does not track a finding across runs as new, recurring or resolved. That is planned (finding lifecycle on the [roadmap](roadmap.md)); fingerprints are the key it will use.
+**Partly built.** With a baseline file, each finding is `new` or `existing` and the run summary lists resolved findings, keyed by a line-independent fingerprint (`eip/v2`). Trends across runs and a baseline published automatically from the default branch are planned (finding lifecycle on the [roadmap](roadmap.md)).
 
 **Verify it.** Read `FingerprintHelper.cs`, `ArtifactWriter.cs`, `RunSummaryWriter.cs` and `SuppressionEngine.cs`, then download the artefacts from any run.
 

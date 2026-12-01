@@ -142,7 +142,7 @@ public class ArtifactWriterTests : IDisposable
     [Fact]
     public void Write_SchemaVersion_Is13()
     {
-        Assert.Equal("1.3", ArtifactWriter.SchemaVersion);
+        Assert.Equal("1.4", ArtifactWriter.SchemaVersion);
     }
 
     [Fact]

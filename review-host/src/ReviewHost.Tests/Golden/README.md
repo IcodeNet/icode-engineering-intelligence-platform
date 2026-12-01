@@ -29,6 +29,7 @@
 | `case-15-custom-rule-bad-regex` | CustomRules | A rule with an invalid regular expression is an `EIP-Config` finding and is skipped; a valid rule in the same policy still reports. |
 | `case-16-file-level-suppression` | ArchitectureBoundary | An `eip-ignore-file: ArchitectureBoundary` marker in the first lines of the file suppresses a finding that has no line number; the gate passes. |
 | `case-17-secret-in-modified-file` | SecretScan | A secret added to an existing file is reported at its line in the file at the pull request head, not at its position among the added lines; the Blocker gate fails. |
+| `case-18-line-shift-fingerprint` | SecretScan | The key of case 17 at line 42 (`case.json`) and at line 45 (`case.shifted.json`): the line moves, the v1 fingerprint changes and the v2 fingerprint holds. `GoldenSetTests` runs both files; the drift check reads `case.json`. |
 
 ## Case format
 

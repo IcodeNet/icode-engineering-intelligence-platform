@@ -203,4 +203,58 @@ public class GateLogicTests
         Assert.Equal(advisoryOnly, !GateLogic.IsGating(f, advisory));
         Assert.Equal(advisoryOnly, GateLogic.Passes(new[] { f }, gate, advisory));
     }
+
+    [Fact]
+    public void NewFindingsOnly_IgnoresExistingFindings()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Major, NewFindingsOnly = true };
+        var existing = MakeFinding(Severity.Blocker) with { Status = FindingStatus.Existing };
+        Assert.True(GateLogic.Passes(new[] { existing }, gate));
+        Assert.False(GateLogic.Passes(new[] { existing, MakeFinding(Severity.Major) with { Status = FindingStatus.New } }, gate));
+    }
+
+    [Fact]
+    public void NewFindingsOnly_TreatsAMissingStatusAsNew()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Major, NewFindingsOnly = true };
+        Assert.False(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker) }, gate));
+    }
+
+    [Fact]
+    public void ExistingFindingsStillGate_WhenNewFindingsOnlyIsOff()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Major };
+        Assert.False(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker) with { Status = FindingStatus.Existing } }, gate));
+    }
+
+    [Fact]
+    public void NewFindingsOnly_KeepsTheAiAndConfigurationInvariants()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Info, NewFindingsOnly = true };
+        var ai = MakeFinding(Severity.Blocker, AIPluginNames.AICodeReview) with { Status = FindingStatus.New };
+        var config = MakeFinding(Severity.Blocker) with { Rule = GateLogic.ConfigurationRule, Status = FindingStatus.New };
+        var suppressed = MakeFinding(Severity.Blocker) with { IsSuppressed = true, Status = FindingStatus.New };
+        Assert.True(GateLogic.Passes(new[] { ai, config, suppressed }, gate));
+        Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker, "TestExpectation") with { Status = FindingStatus.New } }, gate, new HashSet<string> { "TestExpectation" }));
+    }
+
+    [Fact]
+    public void NewFindingsOnly_AdvisoryOnlyStillAlwaysPasses()
+    {
+        var gate = new GateConfig { AdvisoryOnly = true, NewFindingsOnly = true };
+        Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker) }, gate));
+    }
+
+    [Fact]
+    public void NewFindingsOnly_NeverExemptsSecretScanFindings()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker, NewFindingsOnly = true };
+        var secret = MakeFinding(Severity.Blocker, "SecretScan") with { Status = FindingStatus.Existing };
+        Assert.False(GateLogic.Passes(new[] { secret }, gate));
+        // The threshold still applies, and a different plugin's existing finding is still exempt.
+        Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Major, "SecretScan") with { Status = FindingStatus.Existing } }, gate));
+        Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker, "PrRisk") with { Status = FindingStatus.Existing } }, gate));
+        // Advisory-only plugin settings still win.
+        Assert.True(GateLogic.Passes(new[] { secret }, gate, new HashSet<string> { "SecretScan" }));
+    }
 }

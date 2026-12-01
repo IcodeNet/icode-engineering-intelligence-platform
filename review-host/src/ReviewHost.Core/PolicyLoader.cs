@@ -97,6 +97,7 @@ public static class PolicyLoader
         var failThreshold = Severity.Blocker;
         var advisoryOnly = true;
         var pluginTimeoutSeconds = 30;
+        var newFindingsOnly = GetBool(gate, "newFindingsOnly", false);
 
         if (GetString(gate, "failThreshold") is { } ftStr && Enum.TryParse<Severity>(ftStr, ignoreCase: true, out var sev))
             failThreshold = sev;
@@ -104,7 +105,7 @@ public static class PolicyLoader
         if (GetInt(gate, "pluginTimeoutSeconds") is { } pt)
             pluginTimeoutSeconds = pt > 0 ? pt : 30;
 
-        return new GateConfig { FailThreshold = failThreshold, AdvisoryOnly = advisoryOnly, PluginTimeoutSeconds = pluginTimeoutSeconds };
+        return new GateConfig { FailThreshold = failThreshold, AdvisoryOnly = advisoryOnly, NewFindingsOnly = newFindingsOnly, PluginTimeoutSeconds = pluginTimeoutSeconds };
     }
 
     private static readonly string[] TrueSpellings = ["true", "yes", "on", "1"];
@@ -199,6 +200,7 @@ public static class PolicyLoader
     private static readonly (string Section, string Key, bool Default)[] BooleanKeys =
     [
         ("gate", "advisoryOnly", true),
+        ("gate", "newFindingsOnly", false),
         ("secretScan", "enabled", true),
         ("customRules", "enabled", true),
         ("testExpectation", "enabled", false),

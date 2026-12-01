@@ -29,7 +29,7 @@ public class RunSummaryWriterTests
 
         var summary = RunSummaryWriter.Build(findings, metadata, gatePassed: true);
 
-        Assert.Equal("1.2", summary.SchemaVersion);
+        Assert.Equal("1.3", summary.SchemaVersion);
         Assert.Equal("org/repo", summary.Repository);
         Assert.Equal(42, summary.PullRequestNumber);
         Assert.Equal("feature/test", summary.Branch);
