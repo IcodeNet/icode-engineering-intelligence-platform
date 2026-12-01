@@ -24,6 +24,7 @@ TREND = ROOT / "reporting" / "trend"
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs"
 SAMPLES = ROOT / "docs" / "samples"
 WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-report.yml"
+ISSUE_WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-issue.yml"
 NOW = "2026-11-23T09:00:00Z"
 SAMPLE_ARGS = ["--days", "42", "--now", NOW, "--repository", "acme-co/acme-orders-web"]
 
@@ -482,30 +483,47 @@ class WorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = WORKFLOW.read_text(encoding="utf-8")
         cls.data = yaml.safe_load(cls.text)
+        cls.issue_text = ISSUE_WORKFLOW.read_text(encoding="utf-8")
+        cls.issue_data = yaml.safe_load(cls.issue_text)
 
-    def test_permissions_are_minimal_and_per_job(self):
+    def test_report_workflow_needs_no_write_scope(self):
         self.assertEqual(self.data["permissions"], {"contents": "read"})
-        jobs = self.data["jobs"]
-        self.assertEqual(jobs["report"]["permissions"], {"contents": "read", "actions": "read"})
-        self.assertEqual(jobs["issue"]["permissions"], {"issues": "write"})
-
-    def test_issue_creation_is_off_by_default(self):
+        self.assertEqual(list(self.data["jobs"]), ["report"])
+        self.assertEqual(self.data["jobs"]["report"]["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotRegex(self.text, r"(?m)^\s+[a-z-]+: write\s*$")
         for trigger in ("workflow_call", "workflow_dispatch"):
-            self.assertIs(self.data[True][trigger]["inputs"]["create-issue"]["default"], False)
-        self.assertIn("create-issue", self.text)
-        self.assertEqual(self.data["jobs"]["issue"]["if"], "${{ inputs.create-issue == true }}")
+            self.assertNotIn("create-issue", self.data[True][trigger]["inputs"])
+
+    def test_issue_workflow_permissions_and_inputs(self):
+        self.assertEqual(self.issue_data["permissions"], {})
+        job = self.issue_data["jobs"]["issue"]
+        self.assertEqual(job["permissions"], {"issues": "write", "actions": "read"})
+        self.assertEqual(list(self.issue_data[True]), ["workflow_call"])
+        self.assertEqual(list(self.issue_data[True]["workflow_call"]["inputs"]), ["artifact-prefix"])
+
+    def test_issue_body_comes_only_from_the_escaped_report_file(self):
+        self.assertEqual(self.issue_text.count("--body-file"), 2)
+        self.assertNotIn("--body ", self.issue_text)
+        self.assertNotIn("--body\n", self.issue_text)
+        self.assertIn("! -L", self.issue_text)
+        self.assertIn("trend-report.md", self.issue_text)
+        self.assertEqual(self.issue_text.count("gh issue edit"), 1)
+        self.assertIn("gh issue create", self.issue_text)
+        self.assertIn('select(.title == \\"${EIP_TITLE}\\")', self.issue_text)
 
     def test_third_party_actions_are_pinned_by_full_sha(self):
-        uses = re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", self.text, re.M)
-        self.assertTrue(uses)
-        for item in uses:
-            self.assertRegex(item, r"^[\w./-]+@[0-9a-f]{40}$")
+        for text in (self.text, self.issue_text):
+            uses = re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", text, re.M)
+            self.assertTrue(uses)
+            for item in uses:
+                self.assertRegex(item, r"^[\w./-]+@[0-9a-f]{40}$")
 
     def test_scripts_run_isolated_and_inputs_reach_them_through_env(self):
         self.assertIn("python3 -I .eip-repo/reporting/trend/trend_report.py fetch", self.text)
-        self.assertNotRegex(self.text, r"run:[^\n]*\$\{\{\s*inputs\.")
-        for block in re.findall(r"run: \|\n((?:        .*\n)+)", self.text):
-            self.assertNotIn("${{", block)
+        for text in (self.text, self.issue_text):
+            self.assertNotRegex(text, r"run:[^\n]*\$\{\{\s*inputs\.")
+            for block in re.findall(r"run: \|\n((?:          .*\n)+)", text):
+                self.assertNotIn("${{", block)
 
 
 if __name__ == "__main__":

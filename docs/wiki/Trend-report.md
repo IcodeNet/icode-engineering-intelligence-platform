@@ -21,7 +21,9 @@ A run counts when its `run-summary.json` has a supported schema (major version 1
 
 ## Run it from a workflow
 
-`eip-trend-report.yml` is a reusable workflow. Call it on a schedule from the repository that runs the review:
+`eip-trend-report.yml` is a reusable workflow. Call it on a schedule from the repository that runs the review.
+
+**Report only.** The calling job needs no write scope.
 
 ```yaml
 name: EIP trend report
@@ -37,31 +39,53 @@ jobs:
       eip-ref: <ref>
       days: 28
       artifact-prefix: eip
-      create-issue: false
     permissions:
       contents: read
       actions: read
-      issues: write
 ```
 
-| Input | Default | Meaning |
-|-------|---------|---------|
+**Report and issue.** `eip-trend-issue.yml` is a second, small reusable workflow. It downloads the report artefact of the same run and opens or updates one issue. Call it in a second job with `needs:`.
+
+```yaml
+jobs:
+  trend:
+    uses: <org>/<eip-repo>/.github/workflows/eip-trend-report.yml@<ref>
+    with:
+      eip-ref: <ref>
+    permissions:
+      contents: read
+      actions: read
+
+  issue:
+    needs: trend
+    uses: <org>/<eip-repo>/.github/workflows/eip-trend-issue.yml@<ref>
+    with:
+      artifact-prefix: eip
+    permissions:
+      issues: write
+      actions: read
+```
+
+| Input of `eip-trend-report.yml` | Default | Meaning |
+|---------------------------------|---------|---------|
 | `days` | `28` | Days of runs to report on (1 to 90) |
 | `artifact-prefix` | `eip` | The `artifact-prefix` of the review workflow; the report reads `<prefix>-run-summary` and `<prefix>-findings` |
-| `create-issue` | `false` | Open an issue with the Markdown report |
 | `eip-ref` | empty | Tag or commit SHA that the report scripts are taken from; use the same value as in `uses:` |
 
-Without `create-issue`, the Markdown report goes to the job summary and the workflow uploads the `<prefix>-trend-report` artefact with `trend-report.md`, `trend-report.html` and `trend-report.json` for 30 days. Download it and open the HTML file in a browser.
+The report workflow writes the Markdown report to the job summary and uploads the `<prefix>-trend-report` artefact with `trend-report.md`, `trend-report.html` and `trend-report.json` for 30 days. Download it and open the HTML file in a browser.
+
+`eip-trend-issue.yml` takes `artifact-prefix` (default `eip`, the same value as for the report). It edits the open issue titled `EIP trend report`, or creates it when none is open, so the repository holds one current report. The issue body is the file `trend-report.md` from the artefact and nothing else, and that file holds only escaped values.
 
 ### Permissions
 
-| Permission | Why |
-|------------|-----|
-| `actions: read` | Lists and downloads the artefacts of the repository's earlier runs. It is the only scope the `report` job needs besides `contents: read`. |
-| `contents: read` | Checks out the report scripts. |
-| `issues: write` | Declared by the optional `issue` job that opens the issue. GitHub checks the permissions that a called workflow requests when it starts, so the calling job grants `issues: write` even while `create-issue` is `false`. A repository that cannot grant it can leave `create-issue` off and read the job summary and artefact only. |
+| Workflow | Permission | Why |
+|----------|------------|-----|
+| `eip-trend-report.yml` | `actions: read` | Lists and downloads the artefacts of the repository's earlier runs |
+| `eip-trend-report.yml` | `contents: read` | Checks out the report scripts |
+| `eip-trend-issue.yml` | `issues: write` | Opens or edits the issue |
+| `eip-trend-issue.yml` | `actions: read` | Reads the report artefact |
 
-The `report` job holds no write scope. The `issue` job holds `issues: write` only.
+The report workflow holds no write scope, so a repository that does not want issues grants nothing more.
 
 ### Retention
 

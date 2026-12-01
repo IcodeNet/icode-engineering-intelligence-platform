@@ -139,7 +139,7 @@ Keep integration jobs opt-in (a repository variable such as `EIP_CREATE_ISSUES`)
 
 ### Weekly trend report
 
-The reusable `eip-trend-report.yml` workflow lists the repository's `<artifact-prefix>-run-summary` and `<artifact-prefix>-findings` artefacts from the last days (28 by default) through the Actions artefact REST API, aggregates them and writes a Markdown report to the job summary, plus an artefact holding the Markdown, a static HTML dashboard and a JSON file. `create-issue: true` also opens an issue. The calling job needs `actions: read` and `issues: write`. See [Trend report](wiki/Trend-report.md) for the sections, inputs, permissions and safety rules.
+The reusable `eip-trend-report.yml` workflow lists the repository's `<artifact-prefix>-run-summary` and `<artifact-prefix>-findings` artefacts from the last days (28 by default) through the Actions artefact REST API, aggregates them and writes a Markdown report to the job summary, plus an artefact holding the Markdown, a static HTML dashboard and a JSON file. The calling job needs `actions: read` and `contents: read`. The separate `eip-trend-issue.yml` workflow opens or updates one issue from the report artefact and needs `issues: write` and `actions: read`. See [Trend report](wiki/Trend-report.md) for the sections, inputs, permissions and safety rules.
 
 ---
 

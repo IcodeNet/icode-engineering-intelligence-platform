@@ -1,0 +1,73 @@
+# Opens or updates one issue with the Markdown trend report that eip-trend-report.yml uploads.
+#
+# Call it in a second job with needs: on the job that calls eip-trend-report.yml, so the artefact
+# "<artifact-prefix>-trend-report" exists in the same workflow run. The issue body is the file
+# trend-report.md from that artefact and nothing else; the file is built with every value from the
+# analysed artefacts escaped.
+#
+# The calling job grants these permissions:
+#   issues: write    opens or edits the issue
+#   actions: read    reads the artefact
+# One open issue titled "EIP trend report" is edited in place each time; it is created when none is open.
+name: EIP Trend Report Issue
+
+on:
+  workflow_call:
+    inputs:
+      artifact-prefix:
+        description: "The artifact-prefix that eip-trend-report.yml ran with (letters, digits, '.', '_' and '-')."
+        required: false
+        default: eip
+        type: string
+    outputs:
+      issue-number:
+        description: "Number of the issue that was created or updated."
+        value: ${{ jobs.issue.outputs.issue-number }}
+
+permissions: {}
+
+jobs:
+  issue:
+    name: Open or update trend report issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: read
+    outputs:
+      issue-number: ${{ steps.issue.outputs.issue-number }}
+    env:
+      EIP_PREFIX: ${{ inputs.artifact-prefix || 'eip' }}
+    steps:
+      - name: Check artifact prefix
+        run: |
+          set -euo pipefail
+          [[ "${EIP_PREFIX}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "::error::artifact-prefix is not valid"; exit 1; }
+
+      - name: Download trend report artefact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ env.EIP_PREFIX }}-trend-report
+          path: ${{ runner.temp }}/eip-trend-out
+
+      - name: Create or update issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPO: ${{ github.repository }}
+          EIP_TITLE: EIP trend report
+        run: |
+          set -euo pipefail
+          body="${RUNNER_TEMP}/eip-trend-out/trend-report.md"
+          [[ -f "${body}" && ! -L "${body}" ]] || { echo "::error::trend-report.md is missing"; exit 1; }
+          [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::trend-report.md is larger than 60000 bytes"; exit 1; }
+          existing="$(gh issue list --repo "${EIP_REPO}" --state open --search "\"${EIP_TITLE}\" in:title" \
+            --json number,title --limit 100 \
+            --jq "[.[] | select(.title == \"${EIP_TITLE}\")] | sort_by(.number) | first | .number // empty")"
+          if [[ -n "${existing}" ]]; then
+            gh issue edit "${existing}" --repo "${EIP_REPO}" --body-file "${body}"
+            echo "issue-number=${existing}" >> "${GITHUB_OUTPUT}"
+          else
+            url="$(gh issue create --repo "${EIP_REPO}" --title "${EIP_TITLE}" --body-file "${body}")"
+            echo "issue-number=${url##*/}" >> "${GITHUB_OUTPUT}"
+          fi

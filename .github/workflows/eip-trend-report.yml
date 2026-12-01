@@ -5,13 +5,11 @@
 # files, risk tiers, suppressions, AI status and cost) and writes:
 #   - the Markdown report to the job summary,
 #   - "<artifact-prefix>-trend-report" (trend-report.md, trend-report.html, trend-report.json) as an artefact,
-#   - optionally a GitHub issue with the Markdown report (create-issue: true).
 #
 # Callers call it on a schedule and grant these permissions on the calling job:
-#   actions: read    lists and downloads artefacts (always needed)
-#   issues: write    needed because the called workflow declares it for the optional issue job; GitHub checks
-#                    the permissions of a called workflow when it starts, whether or not create-issue is true
+#   actions: read    lists and downloads artefacts
 #   contents: read   checks out the EIP scripts
+# To also keep an issue up to date, call eip-trend-issue.yml in a second job with needs: on this one.
 # Artefacts are kept for the retention that the review workflow sets, so a window longer than that
 # retention reports only the runs that remain.
 name: EIP Trend Report
@@ -29,11 +27,6 @@ on:
         required: false
         default: eip
         type: string
-      create-issue:
-        description: "If true, open an issue with the Markdown report. Off by default, so the report goes to the job summary and the artefact only."
-        required: false
-        default: false
-        type: boolean
       eip-ref:
         description: "Tag or commit SHA of the EIP repository to take the report scripts from. Use the same value as in the caller's uses: line. Empty uses the default branch."
         required: false
@@ -62,11 +55,6 @@ on:
         required: false
         default: eip
         type: string
-      create-issue:
-        description: "Open an issue with the Markdown report."
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -127,30 +115,3 @@ jobs:
           path: ${{ runner.temp }}/eip-trend/out/
           retention-days: 30
           if-no-files-found: error
-
-  issue:
-    name: Open trend report issue
-    needs: report
-    if: ${{ inputs.create-issue == true }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - name: Download trend report artefact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: ${{ inputs.artifact-prefix || 'eip' }}-trend-report
-          path: ${{ runner.temp }}/eip-trend-out
-
-      - name: Create issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EIP_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          body="${RUNNER_TEMP}/eip-trend-out/trend-report.md"
-          [[ -f "${body}" && ! -L "${body}" ]] || { echo "::error::trend-report.md is missing"; exit 1; }
-          gh issue create --repo "${EIP_REPO}" \
-            --title "EIP trend report $(date -u +%Y-%m-%d)" \
-            --body-file "${body}"
