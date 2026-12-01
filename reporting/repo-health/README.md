@@ -2,10 +2,18 @@
 
 A GitHub Actions workflow template, part of the EIP Reporting module. Each week it runs a report script and opens a GitHub issue with the scores. It then posts one comment per category with the detailed findings. It never blocks a pull request.
 
+## Two ways to produce the report
+
+- **Default generator, no pnpm.** `default_report.py` is a dependency-free Python 3 script that inspects the repository and prints the report. Render the workflow with `./render.py --default`. This variant uses `repo-health-default.template.yml` and `params-default.json`.
+- **Your own pnpm script.** Keep `repo-health.template.yml` and `params.json`, and supply a `REPORT_SCRIPT` as described below.
+
 ## Files
 
 - `repo-health.template.yml`: the workflow, with `{{PLACEHOLDER}}` values.
 - `params.json`: the value for each placeholder. Edit this.
+- `repo-health-default.template.yml` and `params-default.json`: the variant that runs `REPORT_COMMAND` (no pnpm, no setup action, no build step). Render it with `./render.py --default [params.json]`.
+- `default_report.py`: the default report generator (see below).
+- `sample-report.json`: a synthetic sample of the generator's JSON output.
 - `render.py`: fills in the placeholders and prints the finished workflow. It writes `WORKFLOW_NAME` and `JOB_NAME` as quoted YAML strings, so characters such as `"` or `: ` are safe. It stops with a clear error, and prints nothing, if the params file is missing or invalid, if a value is missing (it names them), or if a value spans more than one line.
 
 ## Set up
@@ -26,9 +34,34 @@ A GitHub Actions workflow template, part of the EIP Reporting module. Each week 
 5. (Optional) Add the scanner secrets under **Settings → Secrets and variables → Actions**. Without them, the scanner category reads "unavailable".
 6. Commit and push. Then run it once by hand: **Actions** tab → the workflow → **Run workflow**. There is no need to wait for Sunday.
 
-## What the target repository must already have
+## Default generator
 
-This template does not include the report script. The target repository needs all of these:
+Copy `default_report.py` into the target repository (for example to `tools/default_report.py`) and set `REPORT_COMMAND` in `params-default.json` to match, for example `python3 tools/default_report.py --details-dir health-details`. The workflow has no extra checkout of EIP, so the copy is the only file the consumer needs.
+
+    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
+
+It uses the Python 3 standard library only, makes no network calls, and always exits 0. The Markdown report goes to standard output with the title on line 1. `--details-dir` writes one numbered file per category (`01-documentation.md` and so on). `--format json` prints the same report as structured data.
+
+Each category score is the percentage of its checks that pass. The overall score is the mean of the category scores. A check marked `skipped` is left out of the score.
+
+| Category | Checks |
+|----------|--------|
+| Documentation | README, LICENSE, CODEOWNERS and SECURITY.md are present. |
+| CI | Workflows exist in `.github/workflows`, and every third-party action is pinned to a full commit SHA (skipped when there are no workflows). |
+| Testing | A test folder (`test`, `tests`, `__tests__`, `spec`) or test-named files exist. |
+| Hygiene | No file is larger than 1 MB, and the repository holds at most 10 `TODO` or `FIXME` markers. |
+
+`.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `bin` and `obj` are not scanned.
+
+### Sample output
+
+`sample-report.json` is a **synthetic sample**. It is the JSON output of `default_report.py` run against the invented fixture `reporting/tests/fixtures/acme-orders-web/`, and it does not describe a real repository. A test fails if the file differs from what the generator produces. To refresh it:
+
+    python3 default_report.py --repo ../tests/fixtures/acme-orders-web --format json > sample-report.json
+
+## What the target repository must already have (pnpm variant)
+
+The pnpm template does not include a report script. The target repository needs all of these:
 
 - A pnpm workspace with a package named `REPORT_PACKAGE`, built by `turbo`.
 - A pnpm script named `REPORT_SCRIPT` in that package or at the root. It must:
@@ -85,3 +118,5 @@ Each parameter is a key in `params.json`. The "Example" is the default shipped i
 ## Tests
 
 `reporting/tests/test_render.py` checks that `render.py` fails cleanly on a missing parameter, a missing params file or a multi-line value; that names containing `"` or `: ` stay valid YAML; and that the shipped `params.json` renders a valid workflow with pinned actions and a loop that tolerates an empty details folder.
+
+`reporting/tests/test_default_report.py` checks the generator against the fixture (categories, scores, numbered detail files), the large-file, TODO and empty-repository cases, the exit code, that the rendered `--default` workflow is valid and has no pnpm step, and that `sample-report.json` matches the generator output.

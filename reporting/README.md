@@ -6,7 +6,7 @@ It has three parts.
 
 | Part | Folder | What it does |
 |------|--------|--------------|
-| **Weekly repo health report** | [`repo-health/`](repo-health/) | A workflow rendered from a template. Each week it runs your report script, opens a scored GitHub issue, and posts one comment per category with the detailed findings. |
+| **Weekly repo health report** | [`repo-health/`](repo-health/) | A workflow rendered from a template. Each week it runs your report script or the bundled dependency-free `default_report.py`, opens a scored GitHub issue, and posts one comment per category with the detailed findings. |
 | **Daily delivery digest** | [`daily-delivery-digest/`](daily-delivery-digest/) | A ready-to-copy workflow. Each day it lists the PRs merged in the last 24 hours, adds Azure DevOps work items and AI summaries for product managers, and posts a Teams Adaptive Card through Power Automate. |
 | **Playbook** | [`WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md`](WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md) | How to wire GitHub Actions to Power Automate and Teams, plus further notification patterns. |
 

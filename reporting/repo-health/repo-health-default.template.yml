@@ -1,0 +1,38 @@
+name: {{WORKFLOW_NAME}}
+
+# Weekly repo health report (iCode Engineering Intelligence Platform, Reporting module).
+# Informational only: never a required check and never touches a pull request, so a bad week here
+# cannot block anyone's merge. Heavy, non-blocking checks belong here
+# rather than in a PR check ({{ISSUE_REF}}).
+#
+# {{CRON_NOTE}}
+on:
+  schedule:
+    - cron: "{{CRON}}"
+  workflow_dispatch: # manual run, e.g. to preview a change to the report
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  health:
+    name: {{JOB_NAME}}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false # nothing here pushes
+      - name: Generate report
+        # The command prints the report to stdout (title on line 1) and writes detail files to {{DETAILS_DIR}}.
+        run: {{REPORT_COMMAND}} > {{REPORT_FILE}}
+      - name: Open issue and post per-category detail comments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob # no detail files means no comments, not a literal '*.md'
+          TITLE=$(head -n1 {{REPORT_FILE}} | sed 's/^# //')
+          ISSUE_URL=$(gh issue create --title "$TITLE" --body-file {{REPORT_FILE}} --label {{ISSUE_LABEL}})
+          for detail in {{DETAILS_DIR}}/*.md; do
+            gh issue comment "$ISSUE_URL" --body-file "$detail"
+          done

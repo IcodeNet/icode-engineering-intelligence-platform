@@ -1,0 +1,11 @@
+{
+  "WORKFLOW_NAME": "Repo health report",
+  "JOB_NAME": "Repo Health",
+  "ISSUE_REF": "see <tracking-issue>",
+  "CRON": "15 22 * * 0",
+  "CRON_NOTE": "Sundays at 22:15 UTC, off the hour to avoid the on-the-hour cron pile-up.",
+  "REPORT_COMMAND": "python3 tools/default_report.py --details-dir health-details",
+  "REPORT_FILE": "repo-health-report.md",
+  "DETAILS_DIR": "health-details",
+  "ISSUE_LABEL": "repo-health"
+}

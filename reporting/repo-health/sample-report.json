@@ -1,0 +1,89 @@
+{
+  "title": "Repo health: acme-orders-web (69/100)",
+  "repository": "acme-orders-web",
+  "score": 69,
+  "categories": [
+    {
+      "id": "documentation",
+      "name": "Documentation",
+      "score": 25,
+      "checks": [
+        {
+          "id": "readme",
+          "title": "README present",
+          "status": "pass",
+          "detail": "found"
+        },
+        {
+          "id": "license",
+          "title": "LICENSE present",
+          "status": "fail",
+          "detail": "none of: LICENSE, LICENSE.md, LICENSE.txt"
+        },
+        {
+          "id": "codeowners",
+          "title": "CODEOWNERS present",
+          "status": "fail",
+          "detail": "none of: CODEOWNERS, .github/CODEOWNERS, docs/CODEOWNERS"
+        },
+        {
+          "id": "security",
+          "title": "SECURITY.md present",
+          "status": "fail",
+          "detail": "none of: SECURITY.md, .github/SECURITY.md"
+        }
+      ]
+    },
+    {
+      "id": "ci",
+      "name": "CI",
+      "score": 50,
+      "checks": [
+        {
+          "id": "workflows",
+          "title": "CI workflows present",
+          "status": "pass",
+          "detail": "1 workflow file(s)"
+        },
+        {
+          "id": "pinned",
+          "title": "Third-party actions pinned to full SHAs",
+          "status": "fail",
+          "detail": "unpinned: ci.yml:8 actions/setup-python@v5"
+        }
+      ]
+    },
+    {
+      "id": "testing",
+      "name": "Testing",
+      "score": 100,
+      "checks": [
+        {
+          "id": "tests",
+          "title": "Tests present",
+          "status": "pass",
+          "detail": "found: tests"
+        }
+      ]
+    },
+    {
+      "id": "hygiene",
+      "name": "Hygiene",
+      "score": 100,
+      "checks": [
+        {
+          "id": "large-files",
+          "title": "No files over 1 MB",
+          "status": "pass",
+          "detail": "none"
+        },
+        {
+          "id": "todos",
+          "title": "At most 10 TODO/FIXME markers",
+          "status": "pass",
+          "detail": "1 marker(s)"
+        }
+      ]
+    }
+  ]
+}
