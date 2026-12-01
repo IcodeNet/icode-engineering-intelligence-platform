@@ -44,7 +44,7 @@ Set `EIP_POLICY_PATH` to override the policy path in any environment.
 
 Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:
 
-- `findings.json` — machine-readable findings (schema v1.2)
+- `findings.json` — machine-readable findings (schema v1.3)
 - `report.md` — human-readable summary
 - `results.sarif` — SARIF 2.1.0 for GitHub Code Scanning inline annotations
 - `routing.json` — suggested reviewers from CODEOWNERS
