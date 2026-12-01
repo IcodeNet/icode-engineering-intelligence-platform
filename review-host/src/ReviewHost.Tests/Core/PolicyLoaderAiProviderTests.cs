@@ -315,7 +315,7 @@ public class PolicyLoaderAiProviderTests
         try
         {
             Assert.Empty(PolicyValidator.Validate(good));
-            Assert.Contains("ai.allowedHosts: expected a list, found a map; using the default", PolicyValidator.Validate(bad));
+            Assert.Contains("ai.allowedHosts: expected a list, found a map; AI review skipped", PolicyValidator.Validate(bad));
         }
         finally
         {

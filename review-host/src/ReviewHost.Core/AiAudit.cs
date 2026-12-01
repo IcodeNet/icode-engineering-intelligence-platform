@@ -11,7 +11,7 @@ public sealed record AiAudit
 {
     /// <summary>The value of <c>ai.enabled</c> in the effective policy.</summary>
     public bool Enabled { get; init; }
-    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c>, a diff that could not be redacted in time or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, the reply could not be read, or the plugin timed out or threw).</summary>
+    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c>, a diff that could not be redacted in time, a provider, model or host that the policy does not allow, a cost cap, or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, the reply could not be read, or the plugin timed out or threw).</summary>
     public string Status { get; init; } = AiAuditStatus.Disabled;
     /// <summary>A short reason code when the plugin recorded <c>skipped</c> after it had set up the call, or <c>failed</c> with a known cause (see <see cref="AiAuditReasons"/>); null otherwise.</summary>
     public string? Reason { get; init; }
@@ -57,6 +57,11 @@ public sealed record AiAudit
     public bool? OutputTruncated { get; init; }
     /// <summary>What the finding validator dropped (unreadable, file not in the diff, line outside the hunks) and changed (severity cap, shortened text) before <see cref="FindingsReturned"/> was counted.</summary>
     public AiValidationCounts? Validation { get; init; }
+    /// <summary>
+    /// The providers the run went through when <c>ai.fallback</c> is set and a call was attempted: one entry per provider in order, each with the provider label, the model and an outcome
+    /// (<c>completed</c> or a reason code). <see cref="Provider"/> and <see cref="Model"/> name the provider that served the run, or the last one tried. Null otherwise.
+    /// </summary>
+    public IReadOnlyList<AiChainEntry>? Chain { get; init; }
 }
 
 /// <summary>The values of <see cref="AiAudit.Status"/>.</summary>
@@ -81,6 +86,25 @@ public static class AiAuditReasons
     public const string ReplyNotJson = "reply-not-json";
     /// <summary>The call failed for a reason that is not one of the others (a network error, for example).</summary>
     public const string ProviderError = "provider-error";
+    /// <summary>No call was made: <c>ai.allowedProviders</c> is not empty and does not list the provider.</summary>
+    public const string ProviderNotAllowed = "provider-not-allowed";
+    /// <summary>No call was made: <c>ai.allowedModels</c> is not empty and has no entry that matches the model.</summary>
+    public const string ModelNotAllowed = "model-not-allowed";
+    /// <summary>No call was made: the host of the endpoint is not in <c>ai.allowedHosts</c>.</summary>
+    public const string HostNotAllowed = "host-not-allowed";
+    /// <summary><c>ai.maxCostPerRun</c> would be exceeded: no call was made, or the run stopped before the next call (a fallback provider or the repair call).</summary>
+    public const string CostCap = "cost-cap";
+    /// <summary><c>ai.maxCostPerRun</c> is set without both cost rates, so a call cannot be priced and none is made.</summary>
+    public const string CostRatesMissing = "cost-rates-missing";
+    /// <summary>A fallback provider could not be set up (no credentials, a refused <c>baseUrl</c>), so it was not called. Appears in <see cref="AiAudit.Chain"/> only.</summary>
+    public const string NotConfigured = "not-configured";
+    /// <summary>No time was left of the single <c>ai.timeoutSeconds</c> deadline for a fallback provider. Appears in <see cref="AiAudit.Chain"/> only.</summary>
+    public const string Deadline = "deadline";
+    /// <summary>The <see cref="AiChainEntry.Outcome"/> of the provider whose reply was read.</summary>
+    public const string Completed = "completed";
+
+    /// <summary>The policy sets <c>ai.allowedProviders</c>, <c>ai.allowedModels</c>, <c>ai.allowedHosts</c> or <c>ai.maxCostPerRun</c> with a value that cannot be read, so no call is made.</summary>
+    public const string GovernanceInvalid = "governance-invalid";
 
     /// <summary>The reason for a call that ended with an HTTP error status, for example <c>http-429</c>. The status is a number the provider sent, never text.</summary>
     public static string ForHttpStatus(int status) => $"http-{status.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
@@ -134,7 +158,8 @@ public static class AiAuditBuilder
             ResponseFormatFallback = call.ResponseFormatFallback,
             FinishReason = call.FinishReason,
             OutputTruncated = call.OutputTruncated,
-            Validation = call.Validation
+            Validation = call.Validation,
+            Chain = call.Chain
         };
     }
 

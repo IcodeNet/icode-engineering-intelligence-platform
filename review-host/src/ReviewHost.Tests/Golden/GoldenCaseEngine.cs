@@ -18,7 +18,7 @@ public static class GoldenCaseEngine
     public static readonly string[] KnownSkills =
     [
         "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
-        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules",
+        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview",
     ];
 
     /// <summary>
@@ -99,6 +99,20 @@ public static class GoldenCaseEngine
         tempPaths.Clear();
     }
 
+    /// <summary>
+    /// The AI review as the host runs it: the configuration notes (<c>EIP-Config</c>, as <c>Program.cs</c> adds them when <c>ai.enabled</c> is true) and then the plugin. A case that the
+    /// policy refuses (a provider, model or host outside its allow-list) makes no call and needs no credentials, so the result does not depend on the environment.
+    /// </summary>
+    private static IReadOnlyList<Finding> EvaluateAiReview(ReviewContext ctx)
+    {
+        var findings = new List<Finding>();
+        var aiConfig = PolicyLoader.LoadAIConfig(ctx.PolicyPath ?? "");
+        if (aiConfig.Enabled)
+            findings.AddRange(ConfigFindings.FromWarnings(AiClientFactory.GetConfigWarnings(aiConfig)));
+        findings.AddRange(new AICodeReviewPlugin().Run(ctx));
+        return findings;
+    }
+
     private static IReadOnlyList<Finding> Evaluate(string name, ReviewContext ctx) => name switch
     {
         "PrRisk" => new PrRiskSkill().Evaluate(ctx),
@@ -109,6 +123,7 @@ public static class GoldenCaseEngine
         "WorkItemLinkage" => new WorkItemLinkageSkill().Evaluate(ctx),
         "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
         "CustomRules" => new CustomRulesSkill().Evaluate(ctx),
+        "AICodeReview" => EvaluateAiReview(ctx),
         _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
     };
 }

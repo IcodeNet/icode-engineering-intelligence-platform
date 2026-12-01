@@ -23,6 +23,13 @@ public sealed record AiValidationCounts(int Malformed, int FileNotInDiff, int Li
 public sealed record AiUsage(int? InputTokens, int? OutputTokens, int? CachedInputTokens = null);
 
 /// <summary>
+/// One provider of the <c>ai.fallback</c> chain as the run used it. <paramref name="Provider"/> and <paramref name="Model"/> are the policy values (a short label, never an endpoint or a key);
+/// <paramref name="Outcome"/> is <c>completed</c> when this provider's reply was read, otherwise the reason code that ended it or kept it from being called, for example <c>http-503</c>,
+/// <c>timeout</c>, <c>provider-not-allowed</c>, <c>model-not-allowed</c>, <c>host-not-allowed</c>, <c>not-configured</c>, <c>cost-cap</c> or <c>deadline</c>.
+/// </summary>
+public sealed record AiChainEntry(string Provider, string Model, string Outcome);
+
+/// <summary>
 /// What one AI review call used. The AI plugin records it on <see cref="ReviewContext.AiAudit"/>; the host turns it into the
 /// <c>Ai</c> block of <c>run-summary.json</c>. It never holds the endpoint, the key or any prompt content.
 /// </summary>
@@ -58,6 +65,8 @@ public sealed record AiCallRecord
     public bool? OutputTruncated { get; init; }
     /// <summary>What the finding validator dropped and changed. Null when no reply was read.</summary>
     public AiValidationCounts? Validation { get; init; }
+    /// <summary>The providers the run went through, in order, when <c>ai.fallback</c> is set and a call was attempted; null otherwise.</summary>
+    public IReadOnlyList<AiChainEntry>? Chain { get; init; }
 }
 
 /// <summary>Holds the <see cref="AiCallRecord"/> of a run. One instance is shared by every plugin of a run; it is safe to share between threads.</summary>

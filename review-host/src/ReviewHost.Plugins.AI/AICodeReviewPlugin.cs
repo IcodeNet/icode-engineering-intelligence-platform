@@ -29,14 +29,38 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     internal const decimal FallbackBudgetInputRatePerMillion = 2.50m;
 
     private readonly Func<AiProviderConfig, IAiChatClient> _clientFactory;
+    private readonly Func<AIConfig, AiFallbackEntry, bool> _isConfigured;
 
-    public AICodeReviewPlugin() : this(AiClientFactory.Create)
+    public AICodeReviewPlugin() : this(AiClientFactory.Create, (config, entry) => AiClientFactory.IsConfigured(config, entry))
     {
     }
 
-    internal AICodeReviewPlugin(Func<AiProviderConfig, IAiChatClient> clientFactory)
+    /// <param name="clientFactory">Builds the client of a provider.</param>
+    /// <param name="isConfigured">
+    /// Tells whether an <c>ai.fallback</c> entry can be built (its key and endpoint are present), without building it; the deadline keeps a reserve only for entries that can run.
+    /// A test that drives the plugin with a stub factory leaves it out: every entry is then counted as configured.
+    /// </param>
+    internal AICodeReviewPlugin(Func<AiProviderConfig, IAiChatClient> clientFactory, Func<AIConfig, AiFallbackEntry, bool>? isConfigured = null)
     {
         _clientFactory = clientFactory;
+        _isConfigured = isConfigured ?? ((_, _) => true);
+    }
+
+    /// <summary>The most time that is held back for one later <c>ai.fallback</c> entry: 10 seconds, or a fifth of <c>ai.timeoutSeconds</c> when that is less.</summary>
+    internal static TimeSpan FallbackReserve(TimeSpan timeout) =>
+        TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(10).Ticks, timeout.Ticks / 5));
+
+    /// <summary>
+    /// The time one call of the chain may use: all that is left of the deadline (<paramref name="left"/>) less <see cref="FallbackReserve"/> for each of the <paramref name="later"/> entries that can still run.
+    /// The provider is not cut to an equal share, because it is the one the policy prefers; with no later entry it gets everything that is left. When the reserves would use up the time, the time
+    /// is divided equally between this call and the later ones instead.
+    /// </summary>
+    internal static TimeSpan CallShare(TimeSpan timeout, TimeSpan left, int later)
+    {
+        if (later <= 0)
+            return left;
+        var share = left - TimeSpan.FromTicks(FallbackReserve(timeout).Ticks * later);
+        return share > TimeSpan.Zero ? share : TimeSpan.FromTicks(left.Ticks / (later + 1));
     }
 
     // User-message templates. The PR content goes between the pieces; the pieces are what the prompt hash covers.
@@ -95,6 +119,12 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             ? Array.Empty<SecretPattern>()
             : PolicyLoader.LoadSecretScan(context.PolicyPath).Patterns;
 
+        if (AiGovernance.Check(aiConfig, aiConfig.Provider, deployment, aiConfig.BaseUrl) is { } refusal)
+        {
+            RecordRefusal(context, aiConfig, deployment, refusal);
+            return [];
+        }
+
         IAiChatClient client;
         try
         {
@@ -137,6 +167,12 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         IAiChatClient client,
         TimeSpan? redactionBudget = null)
     {
+        if (AiGovernance.Check(aiConfig, aiConfig.Provider, deployment, aiConfig.BaseUrl) is { } refusal)
+        {
+            RecordRefusal(context, aiConfig, deployment, refusal);
+            return [];
+        }
+
         var tally = new AiRedactionTally();
         var budget = new RedactionBudget(redactionBudget ?? RedactionBudget.DefaultTotal);
 
@@ -165,8 +201,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             return [];
         }
 
-        var estimatedInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(systemPrompt);
-        var estimatedInputCost = EstimateInputCost(estimatedInputTokens, aiConfig);
+        var budgetInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(systemPrompt);
+        var estimatedInputCost = EstimateInputCost(budgetInputTokens, aiConfig);
         if (estimatedInputCost > aiConfig.CostBudgetPerRun)
         {
             var maxChars = (int)(redactedDiff.Length * ((double)aiConfig.CostBudgetPerRun / (double)estimatedInputCost));
@@ -185,21 +221,84 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         var timeout = TimeSpan.FromSeconds(aiConfig.TimeoutSeconds);
         var format = AiResponseFormatNames.FromText(aiConfig.ResponseFormat);
-        // One deadline of ai.timeoutSeconds covers the first call, a format fallback and the repair call.
+        // One deadline of ai.timeoutSeconds covers every call of the run: each provider of the chain, a format fallback and the repair call.
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        AiChatResponse response;
-        try
+        var capped = aiConfig.MaxCostPerRun.HasValue;
+        var spent = 0m;
+        var estimatedInputTokens = EstimateTokens(systemPrompt) + EstimateTokens(userMessage);
+        if (capped)
         {
-            response = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage, aiConfig.MaxTokens, timeout, format));
-        }
-        catch (Exception ex)
-        {
-            return RecordFailure(context, client, deployment, promptSha256, tally, ex, null, 0, format, null, null);
+            if (!AiGovernance.RatesKnown(aiConfig))
+                return RecordSkippedAfterSetup(context, client.Provider, deployment, promptSha256, tally, AiAuditReasons.CostRatesMissing);
+            if (AiGovernance.EstimateCallCost(aiConfig, estimatedInputTokens) > aiConfig.MaxCostPerRun!.Value)
+            {
+                Console.WriteLine("AICodeReview: skipped (the estimated cost of the call is above ai.maxCostPerRun).");
+                return RecordSkippedAfterSetup(context, client.Provider, deployment, promptSha256, tally, AiAuditReasons.CostCap);
+            }
         }
 
-        var attempts = response.Attempts;
+        // The chain: the provider of the policy, then each ai.fallback entry in order. Fallback entries are tried only after a failure that AiGovernance.IsFallbackTrigger accepts.
+        var hasChain = aiConfig.Fallback.Count > 0;
+        var chain = new List<AiChainEntry>();
+        var nextEntry = 0;
+        var active = client;
+        var activeModel = deployment;
+        var activeProvider = client.Provider;
+        var activeModelLabel = deployment;
+        var attemptsBefore = 0;
+        AiChatResponse response;
+
+        while (true)
+        {
+            // The provider that is called now gets what is left of the deadline less a reserve for each later entry that can run (one that the policy allows and that has its key).
+            var later = aiConfig.Fallback.Skip(nextEntry).Count(e => AiGovernance.Check(aiConfig, e.Provider, e.Model, e.BaseUrl) == null && _isConfigured(aiConfig, e));
+            var left = chain.Count == 0 ? timeout : timeout - clock.Elapsed;
+            var share = CallShare(timeout, left, later);
+            var callCost = capped ? AiGovernance.EstimateCallCost(aiConfig, estimatedInputTokens) : 0m;
+
+            try
+            {
+                response = active.Complete(new AiChatRequest(activeModel, systemPrompt, userMessage, aiConfig.MaxTokens, share, format));
+                break;
+            }
+            catch (Exception ex)
+            {
+                var (reason, failedAttempts) = Classify(ex);
+                attemptsBefore += failedAttempts;
+                chain.Add(new AiChainEntry(activeProvider, activeModelLabel, reason));
+                // A call that timed out may still be billed, so it counts at its estimate; an HTTP error status or a network failure counts nothing.
+                if (capped && reason == AiAuditReasons.Timeout)
+                    spent += callCost;
+
+                if (AiGovernance.IsFallbackTrigger(ex))
+                {
+                    var next = NextProvider(aiConfig, nextEntry, chain, clock, timeout, capped, spent, estimatedInputTokens, out var stopReason);
+                    if (next is { } found)
+                    {
+                        nextEntry = found.Index + 1;
+                        Console.WriteLine($"AICodeReview: the provider failed ({reason}); trying the next entry of ai.fallback.");
+                        active = found.Client;
+                        activeModel = found.Entry.Model;
+                        activeProvider = found.Label;
+                        activeModelLabel = found.Entry.Model;
+                        continue;
+                    }
+
+                    // The cost cap ends the run with its own reason; every other way the chain ends reports the failure of the last provider.
+                    if (stopReason == AiAuditReasons.CostCap)
+                        reason = AiAuditReasons.CostCap;
+                }
+
+                Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
+                return RecordFailed(context, activeProvider, activeModelLabel, promptSha256, tally, reason, null, attemptsBefore, format, null, null, hasChain ? chain : null);
+            }
+        }
+
+        var attempts = attemptsBefore + response.Attempts;
         var usage = response.Usage;
+        if (capped)
+            spent += AiGovernance.ActualCallCost(aiConfig, usage, estimatedInputTokens);
         var parsed = AiReplyParser.Parse(response.Text);
         if (!parsed.IsValid && !response.HitOutputLimit)
         {
@@ -210,15 +309,28 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
                 var remaining = timeout - clock.Elapsed;
                 if (remaining <= TimeSpan.Zero)
                     throw new AiTimeoutException(timeout, 0);
-                var repair = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage + RepairFollowUp, aiConfig.MaxTokens, remaining, response.ResponseFormat));
+                var repairMessage = userMessage + RepairFollowUp;
+                if (capped && spent + AiGovernance.EstimateCallCost(aiConfig, EstimateTokens(systemPrompt) + EstimateTokens(repairMessage)) > aiConfig.MaxCostPerRun!.Value)
+                {
+                    Console.WriteLine("AICodeReview: the repair call would exceed ai.maxCostPerRun; it is not made.");
+                    chain.Add(new AiChainEntry(activeProvider, activeModelLabel, AiAuditReasons.ReplyNotJson));
+                    return RecordFailed(context, activeProvider, activeModelLabel, promptSha256, tally, AiAuditReasons.CostCap, usage, attempts, response.ResponseFormat, response.FinishReason, response.HitOutputLimit, hasChain ? chain : null);
+                }
+
+                var repair = active.Complete(new AiChatRequest(activeModel, systemPrompt, repairMessage, aiConfig.MaxTokens, remaining, response.ResponseFormat));
                 attempts += repair.Attempts;
                 usage = AddUsage(usage, repair.Usage);
+                if (capped)
+                    spent += AiGovernance.ActualCallCost(aiConfig, repair.Usage, estimatedInputTokens);
                 response = repair;
                 parsed = AiReplyParser.Parse(repair.Text);
             }
             catch (Exception ex)
             {
-                return RecordFailure(context, client, deployment, promptSha256, tally, ex, usage, attempts, response.ResponseFormat, response.FinishReason, response.HitOutputLimit);
+                var (failReason, failAttempts) = Classify(ex);
+                Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
+                chain.Add(new AiChainEntry(activeProvider, activeModelLabel, failReason));
+                return RecordFailed(context, activeProvider, activeModelLabel, promptSha256, tally, failReason, usage, attempts + failAttempts, response.ResponseFormat, response.FinishReason, response.HitOutputLimit, hasChain ? chain : null);
             }
         }
 
@@ -227,8 +339,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         var completed = new AiCallRecord
         {
             Status = AiAuditStatus.Completed,
-            Provider = client.Provider,
-            Model = deployment,
+            Provider = activeProvider,
+            Model = activeModelLabel,
             PromptVersion = PromptVersion,
             PromptSha256 = promptSha256,
             Usage = usage,
@@ -246,7 +358,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             // A reply cut off by the output limit is not repaired (a second call would stop at the same place); raise ai.maxTokens.
             var reason = response.HitOutputLimit ? AiAuditReasons.OutputTruncated : AiAuditReasons.ReplyNotJson;
             Console.WriteLine($"AICodeReview: response could not be read ({reason}). Returning empty findings.");
-            context.AiAudit.Record(completed with { Status = AiAuditStatus.Failed, Reason = reason });
+            chain.Add(new AiChainEntry(activeProvider, activeModelLabel, reason));
+            context.AiAudit.Record(completed with { Status = AiAuditStatus.Failed, Reason = reason, Chain = hasChain ? chain : null });
             return [];
         }
 
@@ -256,51 +369,158 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         if (dropped > 0)
             Console.WriteLine($"AICodeReview: the validator dropped {dropped} finding(s): {counts.Malformed} unreadable, {counts.FileNotInDiff} for a file outside the diff, {counts.LineNotInDiff} for a line outside the changed hunks.");
 
-        context.AiAudit.Record(completed with { Validation = counts });
+        chain.Add(new AiChainEntry(activeProvider, activeModelLabel, AiAuditReasons.Completed));
+        context.AiAudit.Record(completed with { Validation = counts, Chain = hasChain ? chain : null });
         return validated.Findings;
     }
 
     /// <summary>The instruction appended to the user message for the one repair call.</summary>
     internal const string RepairFollowUp = "\n\nYour previous reply was not valid JSON. Reply again with one valid JSON object only, in the format given above, with no other text.";
 
-    /// <summary>Records a call that threw as <c>failed</c> with a reason code and returns no findings. Only the exception type and, for an HTTP error, its status are used: a message can echo the endpoint.</summary>
-    private static IReadOnlyList<Finding> RecordFailure(
+    /// <summary>A fallback entry that is ready to be called.</summary>
+    private sealed record NextProviderInfo(int Index, AiFallbackEntry Entry, IAiChatClient Client, string Label);
+
+    /// <summary>
+    /// Finds the next fallback entry that can be called, starting at <paramref name="start"/>, and adds every entry it passes over to <paramref name="chain"/> with the reason it was not used:
+    /// refused by the allow-lists or the host list, not configured (the client cannot be built), no time left, or over <c>ai.maxCostPerRun</c>. Returns null when there is none; then
+    /// <paramref name="stopReason"/> is the cost cap or deadline reason when that is what ended the search, and null when the entries ran out or were refused.
+    /// </summary>
+    private NextProviderInfo? NextProvider(
+        AIConfig aiConfig,
+        int start,
+        List<AiChainEntry> chain,
+        System.Diagnostics.Stopwatch clock,
+        TimeSpan timeout,
+        bool capped,
+        decimal spent,
+        int estimatedInputTokens,
+        out string? stopReason)
+    {
+        stopReason = null;
+        for (var i = start; i < aiConfig.Fallback.Count; i++)
+        {
+            var entry = aiConfig.Fallback[i];
+            var provider = SafeLabel(AiClientFactory.NormaliseProvider(entry.Provider));
+            var model = SafeLabel(entry.Model);
+
+            if (AiGovernance.Check(aiConfig, entry.Provider, entry.Model, entry.BaseUrl) is { } refusal)
+            {
+                chain.Add(new AiChainEntry(provider, model, refusal.Reason));
+                continue;
+            }
+
+            var left = timeout - clock.Elapsed;
+            if (left <= TimeSpan.Zero)
+            {
+                stopReason = AiAuditReasons.Deadline;
+                for (var j = i; j < aiConfig.Fallback.Count; j++)
+                    chain.Add(new AiChainEntry(SafeLabel(AiClientFactory.NormaliseProvider(aiConfig.Fallback[j].Provider)), SafeLabel(aiConfig.Fallback[j].Model), AiAuditReasons.Deadline));
+                return null;
+            }
+
+            if (capped && spent + AiGovernance.EstimateCallCost(aiConfig, estimatedInputTokens) > aiConfig.MaxCostPerRun!.Value)
+            {
+                stopReason = AiAuditReasons.CostCap;
+                for (var j = i; j < aiConfig.Fallback.Count; j++)
+                    chain.Add(new AiChainEntry(SafeLabel(AiClientFactory.NormaliseProvider(aiConfig.Fallback[j].Provider)), SafeLabel(aiConfig.Fallback[j].Model), AiAuditReasons.CostCap));
+                return null;
+            }
+
+            try
+            {
+                // The key comes from the entry's own provider variable, never from the provider that failed.
+                var built = _clientFactory(new AiProviderConfig(entry.Provider, entry.Model, left, entry.BaseUrl, aiConfig.AllowPrivateNetwork, AllowedHosts: aiConfig.AllowedHosts));
+                return new NextProviderInfo(i, entry, built, built.Provider);
+            }
+            catch (Exception ex)
+            {
+                // Only the exception type is printed: a message can echo an endpoint.
+                Console.WriteLine($"AICodeReview: a fallback entry could not be set up ({ex.GetType().Name}); skipping it.");
+                chain.Add(new AiChainEntry(provider, model, AiAuditReasons.NotConfigured));
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The label for a policy value in the audit: control characters removed and long text cut, because the policy can come from a pull request.</summary>
+    private static string SafeLabel(string? value) => PolicyLoader.SanitiseForMessage(value);
+
+    /// <summary>Records a skipped call that the policy refused before any request was built (provider, model or host not allowed) and writes the console line.</summary>
+    private static void RecordRefusal(ReviewContext context, AIConfig aiConfig, string model, AiRefusal refusal)
+    {
+        Console.WriteLine($"AICodeReview: skipped ({refusal.Reason}).");
+        context.AiAudit.Record(new AiCallRecord
+        {
+            Status = AiAuditStatus.Skipped,
+            Reason = refusal.Reason,
+            Provider = SafeLabel(AiClientFactory.NormaliseProvider(aiConfig.Provider)),
+            Model = SafeLabel(model),
+            PromptVersion = PromptVersion,
+            PromptSha256 = ComputePromptSha256(GetEffectiveSystemPrompt(aiConfig, context)),
+            Truncated = false,
+            Redactions = new AiRedactionCounts(0, 0, 0, 0)
+        });
+    }
+
+    /// <summary>Records a call skipped after the prompt was built (cost cap) and returns no findings.</summary>
+    private static IReadOnlyList<Finding> RecordSkippedAfterSetup(ReviewContext context, string provider, string model, string promptSha256, AiRedactionTally tally, string reason)
+    {
+        context.AiAudit.Record(new AiCallRecord
+        {
+            Status = AiAuditStatus.Skipped,
+            Reason = reason,
+            Provider = provider,
+            Model = model,
+            PromptVersion = PromptVersion,
+            PromptSha256 = promptSha256,
+            Truncated = tally.Truncated,
+            Redactions = tally.ToCounts()
+        });
+        return [];
+    }
+
+    /// <summary>The reason code of a failed call and the requests it had sent. Only the exception type and, for an HTTP error, its status are used: a message can echo the endpoint.</summary>
+    private static (string Reason, int Attempts) Classify(Exception ex) => ex switch
+    {
+        AiProviderException provider when provider.Status <= 0 => (AiAuditReasons.ProviderError, provider.Attempts),
+        AiProviderException provider => (AiAuditReasons.ForHttpStatus(provider.Status), provider.Attempts),
+        AiTimeoutException timedOut => (AiAuditReasons.Timeout, timedOut.Attempts),
+        TimeoutException => (AiAuditReasons.Timeout, 1),
+        _ => (AiAuditReasons.ProviderError, 1)
+    };
+
+    /// <summary>Records a run that ended without findings as <c>failed</c> with a reason code, and returns no findings.</summary>
+    private static IReadOnlyList<Finding> RecordFailed(
         ReviewContext context,
-        IAiChatClient client,
-        string deployment,
+        string provider,
+        string model,
         string promptSha256,
         AiRedactionTally tally,
-        Exception ex,
+        string reason,
         AiUsage? usage,
-        int attemptsBefore,
+        int attempts,
         AiResponseFormat format,
         string? finishReason,
-        bool? outputTruncated)
+        bool? outputTruncated,
+        IReadOnlyList<AiChainEntry>? chain)
     {
-        // Only the exception type is printed: an SDK message can echo the request URL.
-        Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
-        var (reason, attempts) = ex switch
-        {
-            AiProviderException provider => (AiAuditReasons.ForHttpStatus(provider.Status), provider.Attempts),
-            AiTimeoutException timedOut => (AiAuditReasons.Timeout, timedOut.Attempts),
-            TimeoutException => (AiAuditReasons.Timeout, 1),
-            _ => (AiAuditReasons.ProviderError, 1)
-        };
         context.AiAudit.Record(new AiCallRecord
         {
             Status = AiAuditStatus.Failed,
             Reason = reason,
-            Provider = client.Provider,
-            Model = deployment,
+            Provider = provider,
+            Model = model,
             PromptVersion = PromptVersion,
             PromptSha256 = promptSha256,
             Usage = usage,
             Truncated = tally.Truncated,
             Redactions = tally.ToCounts(),
-            Attempts = attemptsBefore + attempts,
+            Attempts = attempts,
             ResponseFormat = AiResponseFormatNames.ToText(format),
             FinishReason = finishReason,
-            OutputTruncated = outputTruncated
+            OutputTruncated = outputTruncated,
+            Chain = chain
         });
         return [];
     }
@@ -486,7 +706,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         return value[..maxLength] + "\n[... truncated]";
     }
 
-    private static int EstimateTokens(string text) => text.Length / 4;
+    internal static int EstimateTokens(string text) => text.Length / 4;
 
     /// <summary>Estimated input cost used to enforce the per-run budget: the policy input rate, else <see cref="FallbackBudgetInputRatePerMillion"/>.</summary>
     private static decimal EstimateInputCost(int tokens, AIConfig aiConfig) =>

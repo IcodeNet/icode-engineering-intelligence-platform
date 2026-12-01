@@ -1,0 +1,15 @@
+{
+  "description": "acme-orders-web: the policy writes allowedProviders as one value instead of a list. A restriction that cannot be read is not read as no restriction, so the AI review is skipped before any request is built: one Info EIP-Config note that names the key, no AI findings, and the strictest gate (Info threshold, not advisory) still passes because configuration notes never gate.",
+  "skills": [
+    "AICodeReview"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/basket/BasketPage.module.css"
+  ],
+  "prTitle": "Tidy basket page spacing",
+  "prBody": "Small styling clean-up on the basket page.",
+  "unifiedDiff": "diff --git a/src/ui/basket/BasketPage.module.css b/src/ui/basket/BasketPage.module.css\n--- a/src/ui/basket/BasketPage.module.css\n+++ b/src/ui/basket/BasketPage.module.css\n@@ -0,0 +1,1 @@\n+.basket { gap: 1rem; }\n",
+  "policyYaml": "gate:\n  failThreshold: Info\n  advisoryOnly: false\nai:\n  enabled: true\n  provider: azure-openai\n  model: gpt-4o\n  allowedProviders: anthropic\n",
+  "expectGatePass": true
+}

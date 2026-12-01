@@ -70,11 +70,19 @@ ai:
   enabled: false
   provider: azure-openai    # azure-openai | openai | openai-compatible | anthropic (see docs/ai-providers.md); an unknown value skips AI review with an EIP-Config note
   model: gpt-4o             # model or deployment name (deployment is an alias; model wins when both are set)
-  timeoutSeconds: 60        # one provider call is cancelled after this long (1 to 600)
+  timeoutSeconds: 60        # one deadline for the whole AI step, a fallback chain included (1 to 600); raise it with a fallback
   # baseUrl: https://gateway.acme-co.example/azure   # optional endpoint override (required for openai-compatible; a hosted Claude for anthropic): https only, no loopback, link-local or private host
   # allowedHosts: [gateway.acme-co.example]          # exact host names baseUrl may name; openai-compatible and anthropic with a baseUrl need it
   # allowPrivateNetwork: false                       # true lets baseUrl name a loopback or private-network host
   # responseFormat: json-object                      # json-object (default) | json-schema | none
+  # Governance. Put these in the policy that is read from the base commit (policy-source: base); see docs/ai-providers.md.
+  # A governance key that cannot be read (not a list, only blank entries, a cap that is not a number of at least 0) skips AI review; [] restricts nothing (use enabled: false to allow nothing).
+  # allowedProviders: [azure-openai, anthropic]      # a provider that is not listed makes no call (provider and every fallback entry)
+  # allowedModels: ["gpt-4o*", claude-example-model] # exact names, or a trailing * for a prefix; unlisted models make no call
+  # fallback:                                        # tried in order on a timeout, HTTP 429, HTTP 5xx or network failure only; at most 3 entries
+  #   - provider: anthropic
+  #     model: claude-example-model
+  # maxCostPerRun: 0.50                              # no call when the estimate would take the run over this (needs both cost rates below)
   maxTokens: 4096
   costBudgetPerRun: 0.10
   promptVersion: v1

@@ -30,12 +30,14 @@
 | `case-16-file-level-suppression` | ArchitectureBoundary | An `eip-ignore-file: ArchitectureBoundary` marker in the first lines of the file suppresses a finding that has no line number; the gate passes. |
 | `case-17-secret-in-modified-file` | SecretScan | A secret added to an existing file is reported at its line in the file at the pull request head, not at its position among the added lines; the Blocker gate fails. |
 | `case-18-line-shift-fingerprint` | SecretScan | The key of case 17 at line 42 (`case.json`) and at line 45 (`case.shifted.json`): the line moves, the v1 fingerprint changes and the v2 fingerprint holds. `GoldenSetTests` runs both files; the drift check reads `case.json`. |
-| `case-19-import-mode-comment-is-clean` | ArchitectureBoundary | With `matchMode: imports`, a component that only mentions `src/server/db` in comments is clean. |
-| `case-20-import-mode-aliased-import-caught` | ArchitectureBoundary | A namespace import aliased as `ordersDb` is caught at its line; the Major gate fails. |
-| `case-21-import-mode-tsconfig-path-alias-caught` | ArchitectureBoundary | The tsconfig path alias `@db/*` resolves to `src/server/db`, so `@db/ordersRepository` is caught; `@ui/*` is not. |
-| `case-22-import-mode-string-literal-is-clean` | ArchitectureBoundary | String literals, a template literal and a regular expression that mention `src/server/db` are not imports. |
-| `case-23-import-mode-substring-fallback` | ArchitectureBoundary | A Ruby file has no import reader, so imports mode falls back to substring matching and reports the file without a line. |
-| `case-24-import-mode-added-lines-only` | ArchitectureBoundary | A forbidden import that is not on an added line is not reported. |
+| `case-19-ai-refused-by-allow-list` | AICodeReview | The policy lets only `anthropic` serve the AI review and asks for `azure-openai`: the provider is refused before any request is built, the run adds one Info `EIP-Config` note and no AI finding, and the gate (threshold `Info`, not advisory) passes. |
+| `case-20-ai-unreadable-allow-list` | AICodeReview | The policy writes `allowedProviders` as one value instead of a list: the unreadable restriction skips the AI review before any request is built, the run adds one Info `EIP-Config` note that names the key and no AI finding, and the gate (threshold `Info`, not advisory) passes. |
+| `case-21-import-mode-comment-is-clean` | ArchitectureBoundary | With `matchMode: imports`, a component that only mentions `src/server/db` in comments is clean. |
+| `case-22-import-mode-aliased-import-caught` | ArchitectureBoundary | A namespace import aliased as `ordersDb` is caught at its line; the Major gate fails. |
+| `case-23-import-mode-tsconfig-path-alias-caught` | ArchitectureBoundary | The tsconfig path alias `@db/*` resolves to `src/server/db`, so `@db/ordersRepository` is caught; `@ui/*` is not. |
+| `case-24-import-mode-string-literal-is-clean` | ArchitectureBoundary | String literals, a template literal and a regular expression that mention `src/server/db` are not imports. |
+| `case-25-import-mode-substring-fallback` | ArchitectureBoundary | A Ruby file has no import reader, so imports mode falls back to substring matching and reports the file without a line. |
+| `case-26-import-mode-added-lines-only` | ArchitectureBoundary | A forbidden import that is not on an added line is not reported. |
 
 ## Case format
 
@@ -46,7 +48,7 @@ Each case is a folder under `Cases/` with two files.
 | Field | Required | Meaning |
 |-------|----------|---------|
 | `description` | no | What the case shows (documentation only). |
-| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`. Empty means `PrRisk`. |
+| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`, `AICodeReview`. Empty means `PrRisk`. |
 | `repoRoot` | no | Repository root (default `"."`). Ignored when `files` is set. |
 | `changedFiles` | yes | Changed file paths. |
 | `files` | no | Map of repository-relative path to file content; written to a temporary repository root (needed by checks that read files, such as ArchitectureBoundary). |
