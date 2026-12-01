@@ -31,6 +31,32 @@ The objective is simple:
 
 ---
 
+## What a review looks like
+
+EIP posts one sticky comment on every pull request and updates it on each push. The images below are rendered from real comments: the first two from the [Icode Workshop](https://github.com/IcodeNet/Icode-workshop), which runs EIP in advisory mode ([the run's PR](https://github.com/IcodeNet/Icode-workshop/pull/67)), and the third from EIP reviewing one of its own pull requests.
+
+**The PR comment:** risk label, why the PR got that risk level, and the findings, each with a file link and a suggestion.
+
+<p align="center">
+  <img src="docs/images/report-pr-comment.png" width="720" alt="EIP sticky PR comment: an eip-risk-low label, an explanation that the risk level comes from deterministic PR signals with PrRisk-HotspotChurn triggered, and one Info finding on README.md, a file with 15 commits in 90 days, with a suggestion to prioritise review.">
+</p>
+
+**Risk dimensions:** each PR is scored on 14 deterministic dimensions, from files touched and complexity to ownership spread, hotspot churn and public interface changes.
+
+<p align="center">
+  <img src="docs/images/report-dimensions.png" width="720" alt="EIP risk dimensions table: risk tier Low, risk score 25 of 100, with a score, a Low, Medium or Critical level and a one-line summary for each of 14 dimensions, including NestingDepth Medium, OwnershipDispersion Medium and HotspotChurn Critical.">
+</p>
+
+**Findings on code:** complexity findings name the file, line and function, with the measured value and the policy threshold. The first four of twelve findings are shown.
+
+<p align="center">
+  <img src="docs/images/report-findings.png" width="720" alt="EIP findings list: four Minor PrRisk findings on BlastRadiusAnalyzer.cs at lines 61 and 131, reporting conditional and branching logic above their thresholds for the functions EstimateImporterCount and EnumerateWorkspaceFiles, each with a suggestion to split the function and add focused tests.">
+</p>
+
+The same run also uploads `findings.json`, `report.md`, `results.sarif` (shown as Code Scanning annotations on the diff), `routing.json` and `run-summary.json`. See [Artefacts](#artefacts).
+
+---
+
 ## Architecture overview
 
 ```
