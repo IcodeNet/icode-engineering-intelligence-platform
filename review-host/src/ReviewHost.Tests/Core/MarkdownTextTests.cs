@@ -23,6 +23,8 @@ public class MarkdownTextTests : IDisposable
     [InlineData("<!-- REVIEW_HOST_REPORT -->", "&lt;\\!-- REVIEW\\_HOST\\_REPORT --&gt;")]
     [InlineData("<img src=x>", "&lt;img src=x&gt;")]
     [InlineData("Tom & Jerry", "Tom &amp; Jerry")]
+    [InlineData("ping @acme-co/reviewers and @alice", "ping &#64;acme-co/reviewers and &#64;alice")]
+    [InlineData("https://example.test/a", "https://example.test/a")]
     [InlineData("**bold** _it_ # h + x", "\\*\\*bold\\*\\* \\_it\\_ \\# h \\+ x")]
     public void Escape_MakesDangerousTokensInert(string input, string expected) =>
         Assert.Equal(expected, MarkdownText.Escape(input));

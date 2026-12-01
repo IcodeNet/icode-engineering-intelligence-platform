@@ -93,6 +93,8 @@ jobs:
               sha, source = (policy["sha256"], policy["source"]) if name == "findings.json" else (policy["Sha256"], policy["Source"])
               version, commit = (eip["version"], eip["commit"]) if name == "findings.json" else (eip["Version"], eip["Commit"])
               assert re.fullmatch(r"[0-9a-f]{64}", sha or ""), f"{name}: policy sha256 {sha!r}"
+              repo_sha = policy["repoSha256"] if name == "findings.json" else policy["RepoSha256"]
+              assert re.fullmatch(r"[0-9a-f]{64}", repo_sha or ""), f"{name}: policy repoSha256 {repo_sha!r}"
               assert source == "base", f"{name}: policy source {source!r}"
               assert version, f"{name}: eip version is empty"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"

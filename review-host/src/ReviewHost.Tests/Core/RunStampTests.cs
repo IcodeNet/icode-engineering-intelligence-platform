@@ -45,6 +45,25 @@ public class RunStampTests : IDisposable
     }
 
     [Fact]
+    public void Build_RepoSha256_IsTheHashOfTheRepositoryPolicyFile_NotTheMergedOne()
+    {
+        var merged = WritePolicy("gate:\n  advisoryOnly: true\nsecretScan:\n  enabled: true\n");
+        var repo = WritePolicy("secretScan:\n  enabled: true\n");
+        var expected = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(repo))).ToLowerInvariant();
+        var stamp = RunStampBuilder.Build(merged, "head", null, null, null, repo);
+        Assert.Equal(expected, stamp.Policy.RepoSha256);
+        Assert.NotEqual(stamp.Policy.Sha256, stamp.Policy.RepoSha256);
+    }
+
+    [Fact]
+    public void Build_RepoSha256_IsNullWhenTheRepositoryPolicyIsMissingOrNotGiven()
+    {
+        var merged = WritePolicy("gate:\n  advisoryOnly: true\n");
+        Assert.Null(RunStampBuilder.Build(merged, null, null, null).Policy.RepoSha256);
+        Assert.Null(RunStampBuilder.Build(merged, null, null, null, null, Path.Combine(_dir, "missing.yml")).Policy.RepoSha256);
+    }
+
+    [Fact]
     public void Build_MissingPolicy_HasNoHash()
     {
         Assert.Null(RunStampBuilder.Build(Path.Combine(_dir, "missing.yml"), null, null, null).Policy.Sha256);
@@ -73,12 +92,13 @@ public class RunStampTests : IDisposable
     [Fact]
     public void FindingsJson_CarriesThePolicyAndEipStamp()
     {
-        var stamp = new RunStamp(new PolicyStamp(new string('a', 64), "base"), new EipStamp("1.0.0+abc", "abc123"));
+        var stamp = new RunStamp(new PolicyStamp(new string('a', 64), "base", new string('c', 64)), new EipStamp("1.0.0+abc", "abc123"));
         ArtifactWriter.Write(_dir, Array.Empty<Finding>(), new ArtifactMetadata { Stamp = stamp });
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_dir, "findings.json")));
         Assert.Equal("1.2", doc.RootElement.GetProperty("schemaVersion").GetString());
         var policy = doc.RootElement.GetProperty("policy");
         Assert.Equal(new string('a', 64), policy.GetProperty("sha256").GetString());
+        Assert.Equal(new string('c', 64), policy.GetProperty("repoSha256").GetString());
         Assert.Equal("base", policy.GetProperty("source").GetString());
         var eip = doc.RootElement.GetProperty("eip");
         Assert.Equal("1.0.0+abc", eip.GetProperty("version").GetString());
@@ -97,12 +117,13 @@ public class RunStampTests : IDisposable
     [Fact]
     public void RunSummary_CarriesThePolicyAndEipStamp()
     {
-        var stamp = new RunStamp(new PolicyStamp(new string('b', 64), "head-fallback"), new EipStamp("1.0.0", "def456"));
+        var stamp = new RunStamp(new PolicyStamp(new string('b', 64), "head-fallback", new string('d', 64)), new EipStamp("1.0.0", "def456"));
         var summary = RunSummaryWriter.Build(Array.Empty<Finding>(), new ArtifactMetadata { Stamp = stamp }, gatePassed: true);
         Assert.Equal("1.1", summary.SchemaVersion);
         RunSummaryWriter.Write(_dir, summary);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_dir, "run-summary.json")));
         Assert.Equal(new string('b', 64), doc.RootElement.GetProperty("Policy").GetProperty("Sha256").GetString());
+        Assert.Equal(new string('d', 64), doc.RootElement.GetProperty("Policy").GetProperty("RepoSha256").GetString());
         Assert.Equal("head-fallback", doc.RootElement.GetProperty("Policy").GetProperty("Source").GetString());
         Assert.Equal("1.0.0", doc.RootElement.GetProperty("Eip").GetProperty("Version").GetString());
         Assert.Equal("def456", doc.RootElement.GetProperty("Eip").GetProperty("Commit").GetString());

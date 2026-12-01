@@ -59,7 +59,7 @@ if tier:
     if not reasons:
         score = pr_metrics.get("RiskScore")
         if score is not None:
-            reasons.append(f"PR risk score: {score}/100.")
+            reasons.append(f"PR risk score: {md_escape(score)}/100.")
     if not reasons:
         reasons.append("Risk tier from EIP dimension aggregation.")
 

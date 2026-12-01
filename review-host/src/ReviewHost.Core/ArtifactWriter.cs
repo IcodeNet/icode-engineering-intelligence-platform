@@ -71,7 +71,7 @@ public static class ArtifactWriter
             }).ToList(),
             prRiskMetrics = metadata?.PrRiskMetrics,
             // Audit stamp (schema 1.2): which policy and which EIP build produced this run.
-            policy = (metadata?.Stamp is { } stamp) ? new { sha256 = stamp.Policy.Sha256, source = stamp.Policy.Source } : null,
+            policy = (metadata?.Stamp is { } stamp) ? new { sha256 = stamp.Policy.Sha256, repoSha256 = stamp.Policy.RepoSha256, source = stamp.Policy.Source } : null,
             eip = (metadata?.Stamp is { } eipStamp) ? new { version = eipStamp.Eip.Version, commit = eipStamp.Eip.Commit } : null,
             findings = findings.Select(f => new
             {

@@ -216,7 +216,7 @@ public static class PolicyLoader
     /// <summary>
     /// Returns one warning per policy boolean whose value is present but not a recognised boolean, for example
     /// <c>secretScan.enabled: 'off-ish' is not a boolean; using true</c>. The loaders apply the documented
-    /// default for those keys (false for <c>inlineSuppressions.enabled</c>). The echoed value is passed through <see cref="SanitiseForMessage"/>. A missing file, section or key produces no warning.
+    /// default for those keys (false for <c>inlineSuppressions.enabled</c>). The echoed value is passed through <see cref="SanitiseForMessage"/>. A map or list value is left to <see cref="PolicyValidator"/>, so a container on a boolean key produces one warning in total. A missing file, section or key produces no warning.
     /// </summary>
     public static IReadOnlyList<string> GetBooleanWarnings(string policyPath)
     {
@@ -227,6 +227,9 @@ public static class PolicyLoader
 
         void Check(Dictionary<object, object> dict, string path, string key, bool defaultValue)
         {
+            // A map or list is a wrong-type problem that PolicyValidator reports once; it is not boolean text.
+            if (dict.TryGetValue(key, out var value) && value is not null and not string && value is System.Collections.IEnumerable)
+                return;
             var raw = GetString(dict, key);
             if (raw == null)
                 return;
@@ -302,7 +305,7 @@ public static class PolicyLoader
             return i;
         if (v is long l)
             return l;
-        if (v is string s && double.TryParse(s, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+        if (v is string s && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
             return parsed;
         return null;
     }
@@ -630,7 +633,7 @@ public static class PolicyLoader
         var deployment = GetString(section, "deployment") ?? "gpt-4o";
         var maxTokens = GetInt(section, "maxTokens") ?? 4096;
         var budget = 0.10m;
-        if (GetString(section, "costBudgetPerRun") is { } budgetStr && decimal.TryParse(budgetStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var b))
+        if (GetString(section, "costBudgetPerRun") is { } budgetStr && decimal.TryParse(budgetStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var b))
             budget = b;
         var promptVersion = GetString(section, "promptVersion") ?? "v1";
         var systemPrompt = GetString(section, "systemPrompt");
