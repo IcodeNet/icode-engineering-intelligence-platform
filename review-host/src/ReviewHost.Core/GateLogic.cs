@@ -31,6 +31,9 @@ public static class GateLogic
         if (advisoryOnlyPluginNames != null && advisoryOnlyPluginNames.Count > 0)
             activeFindings = activeFindings.Where(f => f.SourcePlugin == null || !advisoryOnlyPluginNames.Contains(f.SourcePlugin)).ToList();
 
+        if (activeFindings.Count == 0)
+            return true;
+
         var worst = WorstSeverity(activeFindings);
         return (int)worst < (int)gate.FailThreshold;
     }

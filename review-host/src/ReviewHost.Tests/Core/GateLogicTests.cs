@@ -171,4 +171,11 @@ public class GateLogicTests
         var findings = new[] { MakeFinding(Severity.Info, "SecretScan") };
         Assert.False(GateLogic.Passes(findings, gate));
     }
+
+    [Fact]
+    public void NoActiveFindings_Passes_AtInfoThreshold()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Info };
+        Assert.True(GateLogic.Passes(Array.Empty<Finding>(), gate));
+    }
 }
