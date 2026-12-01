@@ -8,6 +8,11 @@ on:
         required: false
         default: .github/eip/policy.yml
         type: string
+      policy-source:
+        description: "Where the repository policy is read from. base: the PR base commit, so a pull request cannot change the policy it is judged by (falls back to the PR head copy, with a notice, when the base has no policy file). head: the PR merge ref, so policy edits in the PR apply to that PR."
+        required: false
+        default: base
+        type: string
       test-watch-paths:
         description: Comma-separated source path prefixes that should trigger a test expectation check
         required: false
@@ -53,6 +58,10 @@ on:
         required: false
         default: false
         type: boolean
+    outputs:
+      policy-source-used:
+        description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
+        value: ${{ jobs.review.outputs.policy-source-used }}
     secrets:
       eip-repo-token:
         description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read (for example secrets.EIP_REPO_READ_TOKEN). When absent, the EIP checkouts use the run's own token.
@@ -85,6 +94,8 @@ jobs:
     if: ${{ github.event.pull_request.number != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 15  # cap job duration
+    outputs:
+      policy-source-used: ${{ steps.policy.outputs.source-used }}
 
     steps:
       # --- Checkout & diff ---
@@ -112,6 +123,66 @@ jobs:
           fi
           echo "Changed files:"
           cat .eip_changed_files.txt
+
+      # --- Resolve the repository policy ---
+      # The checkout is the PR merge ref, so a policy file read from it is the PR's own copy and a PR
+      # could loosen the policy it is judged by. With policy-source "base" the file is read as data
+      # from the base commit (git show), written outside the workspace, and passed to the Review Host
+      # by absolute path. Nothing from the PR is executed. Values reach the script through env only.
+      - name: Resolve repository policy
+        id: policy
+        shell: bash
+        env:
+          POLICY_SOURCE: ${{ inputs.policy-source }}
+          POLICY_PATH: ${{ inputs.policy-path }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          OUT_FILE: ${{ runner.temp }}/eip-policy.yml
+        run: |
+          set -euo pipefail
+          case "${POLICY_SOURCE}" in
+            base|head) ;;
+            *) echo "::error::policy-source must be 'base' or 'head', got '${POLICY_SOURCE}'"; exit 1 ;;
+          esac
+
+          # Notice when the PR edits the policy file itself.
+          if grep -Fxq -- "${POLICY_PATH}" .eip_changed_files.txt; then
+            if [[ "${POLICY_SOURCE}" == "base" ]]; then
+              echo "::notice title=EIP policy changed::This pull request changes ${POLICY_PATH}. Policy changes take effect after merge; this run uses the policy from the base branch."
+            else
+              echo "::notice title=EIP policy changed::This pull request changes ${POLICY_PATH} and policy-source is 'head', so this run uses the edited policy."
+            fi
+          fi
+
+          if [[ "${POLICY_SOURCE}" == "head" ]]; then
+            echo "path=${POLICY_PATH}" >> "${GITHUB_OUTPUT}"
+            echo "source-used=head" >> "${GITHUB_OUTPUT}"
+            echo "EIP policy source: head (${POLICY_PATH} from the PR merge ref)"
+            exit 0
+          fi
+
+          # policy-source base: the path must be a plain relative path inside the repository.
+          if [[ "${POLICY_PATH}" == /* || "${POLICY_PATH}" == *..* ]]; then
+            echo "::error::policy-path must be a relative path without '..' when policy-source is 'base'"
+            exit 1
+          fi
+
+          git fetch --no-tags origin "${BASE_SHA}" || true
+          mode="$(git ls-tree "${BASE_SHA}" -- "${POLICY_PATH}" | awk '{print $1}')"
+          if [[ -z "${mode}" ]]; then
+            echo "::notice title=EIP policy not on base::${POLICY_PATH} does not exist on the base commit, so this run uses the copy from the pull request. After this pull request merges, later runs read the policy from the base branch."
+            echo "path=${POLICY_PATH}" >> "${GITHUB_OUTPUT}"
+            echo "source-used=head-fallback" >> "${GITHUB_OUTPUT}"
+            echo "EIP policy source: head-fallback (no ${POLICY_PATH} on base ${BASE_SHA})"
+            exit 0
+          fi
+          if [[ "${mode}" != "100644" && "${mode}" != "100755" ]]; then
+            echo "::error::${POLICY_PATH} on the base commit is not a regular file (mode ${mode})"
+            exit 1
+          fi
+          git show "${BASE_SHA}:${POLICY_PATH}" > "${OUT_FILE}"
+          echo "path=${OUT_FILE}" >> "${GITHUB_OUTPUT}"
+          echo "source-used=base" >> "${GITHUB_OUTPUT}"
+          echo "EIP policy source: base (${POLICY_PATH} at ${BASE_SHA}, written to ${OUT_FILE})"
 
       # --- Review Host path (when eip-ref set) ---
       - name: Checkout EIP (Review Host)
@@ -176,7 +247,7 @@ jobs:
         timeout-minutes: 10  # cap host run
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
-          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_POLICY_PATH: ${{ steps.policy.outputs.path }}
           EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
           EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
           EIP_OUTPUT: ${{ github.workspace }}/.eip-out
@@ -217,7 +288,7 @@ jobs:
         id: bootstrap-review
         shell: bash
         env:
-          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_POLICY_PATH: ${{ steps.policy.outputs.path }}
           EIP_TEST_WATCH_PATHS: ${{ inputs.test-watch-paths }}
           EIP_TEST_FILE_REGEX: ${{ inputs.test-file-regex }}
           EIP_ARCHITECTURE_SCAN_PREFIXES: ${{ inputs.architecture-scan-prefixes }}

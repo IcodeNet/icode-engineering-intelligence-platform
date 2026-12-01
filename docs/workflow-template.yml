@@ -27,6 +27,9 @@ jobs:
     with:
       eip-ref: EIP_REF
       policy-path: .github/eip/policy.yml
+      # base (default): read the policy from the PR base commit, so a PR cannot change the policy
+      # it is judged by. head: read it from the PR merge ref (policy edits apply to that PR).
+      policy-source: base
       advisory-only: true
       artifact-prefix: eip
       # Optional — keep in sync with your .github/eip/policy.yml:

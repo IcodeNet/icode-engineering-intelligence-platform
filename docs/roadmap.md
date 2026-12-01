@@ -26,6 +26,7 @@ What makes the output auditable and safe to rely on.
 
 - CODEOWNERS reviewer routing (`routing.json`, optional reviewer requests)
 - Policy overlay: EIP base policy plus repository overrides
+- Policy read from the pull request base commit by default (`policy-source`), so a pull request cannot change the policy it is judged by
 - SARIF 2.1.0 output with inline Code Scanning annotations
 - Suppression engine (inline `eip-ignore` and policy-level with expiry)
 - Stable fingerprints for de-duplication and analytics

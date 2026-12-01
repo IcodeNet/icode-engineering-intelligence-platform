@@ -41,11 +41,13 @@ jobs:
     with:
       eip-ref: <eip-commit-sha>
       policy-path: .github/eip/policy.yml
+      policy-source: base
       advisory-only: true
       artifact-prefix: eip
 ```
 
 - **Pin both to the same full commit SHA.** Replace `<eip-commit-sha>` in `uses:` and in `eip-ref:` with one full 40-character commit SHA from the EIP `master` branch. A pinned SHA changes only when you change it.
+- **Policy comes from the base branch.** `policy-source` is `base` by default: the workflow reads `policy-path` from the pull request's base commit, so a pull request cannot loosen the policy it is judged by. A change to the policy file takes effect after the pull request merges, and the run logs a notice when a pull request edits it. When the base branch has no policy file yet (the pull request that adds EIP), the run uses the pull request's copy and logs a notice. Set `policy-source: head` only to test policy edits on the pull request that makes them; do it for advisory runs, not gating runs.
 - **Grant all four permissions.** A called workflow gets at most the permissions its caller grants. `contents: read` checks out the PR merge ref, `pull-requests: write` posts the comment, `issues: write` applies the risk label (GitHub manages PR labels through the issues API) and `security-events: write` uploads SARIF. Dependabot PRs in the same repository get a read-only `GITHUB_TOKEN`, so those steps can fail there; a caller may add `github.actor != 'dependabot[bot]'` to its job `if:` to skip them.
 - **No secret is needed for public EIP.** Pass `eip-repo-token` under `secrets:` only when EIP is private, or in another organisation that the caller's token cannot read. See [cross-repo-consumption.md](cross-repo-consumption.md#1-access-and-trust).
 
@@ -123,6 +125,7 @@ jobs:
     with:
       eip-ref: <eip-commit-sha>
       policy-path: .github/eip/policy.yml
+      policy-source: base
       advisory-only: true
       artifact-prefix: eip
 ```
@@ -171,7 +174,7 @@ The full file also sets `businessContext` for a repository that tracks work in G
 ## Next steps
 
 - **Turn on AI review.** Add the Azure OpenAI secrets and set `ai: { enabled: true }`. AI findings stay advisory. See [azure-ai-setup.md](azure-ai-setup.md).
-- **Move from advisory to gating.** When the signal is trusted, set `advisoryOnly: false` in the policy and `advisory-only: false` in the workflow, then require the check in branch protection. Deterministic checks decide; AI never gates.
+- **Move from advisory to gating.** When the signal is trusted, set `advisoryOnly: false` in the policy and `advisory-only: false` in the workflow, keep `policy-source: base`, then require the check in branch protection. Deterministic checks decide; AI never gates.
 - **Turn on work-item checks.** The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off, so no work-item findings appear and no Azure DevOps calls are made. Opt in from your policy:
 
   ```yaml

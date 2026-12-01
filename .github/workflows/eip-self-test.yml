@@ -34,6 +34,7 @@ jobs:
     with:
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       policy-path: .github/eip-self-test/policy.yml
+      policy-source: base
       advisory-only: true
       artifact-prefix: eip-self-test
 
@@ -53,6 +54,16 @@ jobs:
           pattern: eip-self-test-*
           merge-multiple: true
           path: artefacts
+
+      # The fixture policy exists on the base branch, so the run reads it from the base commit.
+      - name: Check the policy was read from the base commit
+        shell: bash
+        env:
+          POLICY_SOURCE_USED: ${{ needs.review.outputs.policy-source-used }}
+        run: |
+          set -euo pipefail
+          echo "policy-source-used: ${POLICY_SOURCE_USED}"
+          test "${POLICY_SOURCE_USED}" = "base" || { echo "::error::expected policy-source-used=base, got '${POLICY_SOURCE_USED}'"; exit 1; }
 
       - name: Check artefacts exist and parse
         shell: bash
