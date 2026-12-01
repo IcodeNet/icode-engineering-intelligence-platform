@@ -69,4 +69,39 @@ public class ArchitectureBoundarySkillTests : IDisposable
         Assert.Equal("ArchitectureBoundary", findings[0].Rule);
         Assert.Equal(Severity.Major, findings[0].Severity);
     }
+
+    [Theory]
+    [InlineData("packages/web/src", "packages/web/src/a.ts", true)]
+    [InlineData("packages/web/src", "packages/web/src/nested/a.ts", true)]
+    [InlineData("packages/web/src", "packages/web/src", true)]
+    [InlineData("packages/web/src", "packages/web/src-legacy/a.ts", false)]
+    [InlineData("packages/web/src", "packages/web/srcs", false)]
+    [InlineData("packages/web/src/", "packages/web/src/a.ts", true)]
+    [InlineData("packages/web/src/", "packages/web/src-legacy/a.ts", false)]
+    [InlineData("packages\\web\\src", "packages/web/src/a.ts", true)]
+    [InlineData("packages\\web\\src\\", "packages/web/src-legacy/a.ts", false)]
+    [InlineData("Packages/Web/SRC", "packages/web/src/a.ts", true)]
+    [InlineData("packages/web/src", "PACKAGES/WEB/SRC-legacy/a.ts", false)]
+    public void FromPrefix_MatchesOnWholePathSegments(string fromPrefix, string changedFile, bool expectFinding)
+    {
+        var policy = WriteTempPolicy($$"""
+            architecture:
+              forbiddenDependencies:
+                - fromPrefix: '{{fromPrefix}}'
+                  toPrefix: forbidden-module
+            """);
+        var repoFile = changedFile.Replace('\\', '/');
+        WriteRepoFile(repoFile, "import x from 'forbidden-module';");
+
+        var skill = new ArchitectureBoundarySkill();
+        var ctx = new ReviewContext
+        {
+            RepoRoot = _repoRoot,
+            ChangedFiles = new[] { changedFile },
+            PolicyPath = policy
+        };
+
+        var findings = skill.Evaluate(ctx);
+        Assert.Equal(expectFinding ? 1 : 0, findings.Count);
+    }
 }

@@ -90,7 +90,6 @@ public sealed class FilesTouchedAnalyzer : IDimensionAnalyzer
 
     private static bool HasDeletesUnderPath(string unifiedDiff, string pathPrefix)
     {
-        var prefix = pathPrefix + "/";
         string? currentFile = null;
         foreach (var line in unifiedDiff.Split('\n'))
         {
@@ -99,8 +98,7 @@ public sealed class FilesTouchedAnalyzer : IDimensionAnalyzer
             else if (line.StartsWith("-") && !line.StartsWith("---") && currentFile != null)
             {
                 var normalized = currentFile.Replace('\\', '/');
-                if (normalized.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase) ||
-                    normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                if (PathPrefix.Matches(normalized, pathPrefix))
                     return true;
             }
         }

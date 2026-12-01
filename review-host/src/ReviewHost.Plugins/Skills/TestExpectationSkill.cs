@@ -30,8 +30,7 @@ public sealed class TestExpectationSkill : IReviewSkill
             var n = file.Replace('\\', '/');
             foreach (var prefix in config.WatchPathPrefixes)
             {
-                var p = prefix.Replace('\\', '/').TrimEnd('/');
-                if (!string.IsNullOrEmpty(p) && n.StartsWith(p, System.StringComparison.OrdinalIgnoreCase))
+                if (PathPrefix.Matches(n, prefix))
                 {
                     hasWatchChange = true;
                     break;
@@ -49,8 +48,7 @@ public sealed class TestExpectationSkill : IReviewSkill
             var n = file.Replace('\\', '/');
             foreach (var prefix in config.TestPathPrefixes)
             {
-                var p = prefix.Replace('\\', '/').TrimEnd('/');
-                if (string.IsNullOrEmpty(p) || !n.StartsWith(p, System.StringComparison.OrdinalIgnoreCase))
+                if (!PathPrefix.Matches(n, prefix))
                     continue;
                 var fileName = System.IO.Path.GetFileName(n);
                 if (config.TestFileNameRegexes.Count == 0)

@@ -75,7 +75,7 @@ incidentFeedback:
 ```
 
 - `advisoryOnly: true` keeps findings from failing the job.
-- `fromPrefix` is the path prefix of the changed files to scan. A file is scanned when its repository-relative path starts with it (case-insensitive).
+- `fromPrefix` is the path prefix of the changed files to scan. A file is scanned when its repository-relative path equals the prefix or lies beneath it. The prefix matches whole path segments (case-insensitive), so `packages/web/src` matches `packages/web/src/a.ts` but not `packages/web/src-legacy/a.ts`.
 - `toPrefix` is plain text, not a path. A scanned file is flagged when its content contains that exact text (case-sensitive), for example `from "node:` or a package name.
 - Both values use `/` separators and a trailing `/` is trimmed before matching, so `src/ui/` matches the same files as `src/ui`.
 - AI review, persistence and incident feedback stay off until you configure them (see Next steps).

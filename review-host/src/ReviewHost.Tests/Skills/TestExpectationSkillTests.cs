@@ -63,4 +63,23 @@ public class TestExpectationSkillTests : IDisposable
         Assert.Equal("TestExpectation-MissingTest", findings[0].Id);
         Assert.Equal(Severity.Minor, findings[0].Severity);
     }
+
+    [Fact]
+    public void WatchPrefix_DoesNotMatchSiblingDirectoryWithSharedStem()
+    {
+        var policy = WriteTempPolicy("""
+            testExpectation:
+              enabled: true
+              watchPathPrefixes: [apps/web/src]
+              testPathPrefixes: [apps/web/tests]
+            """);
+        var skill = new TestExpectationSkill();
+        var ctx = new ReviewContext
+        {
+            RepoRoot = "/tmp",
+            PolicyPath = policy,
+            ChangedFiles = new[] { "apps/web/src-legacy/old.ts" }
+        };
+        Assert.Empty(skill.Evaluate(ctx));
+    }
 }

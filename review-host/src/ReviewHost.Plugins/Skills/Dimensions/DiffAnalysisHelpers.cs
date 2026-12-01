@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
+using ReviewHost.Core;
 
 namespace ReviewHost.Skills.Dimensions;
 
@@ -26,13 +27,9 @@ internal static class DiffAnalysisHelpers
 
     internal static bool MatchesAnyPrefix(string path, IReadOnlyList<string> prefixes)
     {
-        var n = NormalizePath(path);
         foreach (var prefix in prefixes)
         {
-            var p = NormalizePath(prefix).TrimEnd('/');
-            if (string.IsNullOrEmpty(p))
-                continue;
-            if (n.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+            if (PathPrefix.Matches(path, NormalizePath(prefix)))
                 return true;
         }
         return false;
