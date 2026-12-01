@@ -68,7 +68,7 @@ testExpectation:
 
 ## 4. Cross-organisation token (only if needed)
 
-If your repository is in a different GitHub organisation from the EIP repo and the EIP repo is private, the workflow needs a read token to check out EIP:
+The `eip-repo-token` secret is optional. Without it, the workflow checks out EIP with the run's own token. It is needed only when the EIP repo is private or in another organisation that the caller's token cannot read:
 
 1. Create a fine-grained personal access token (or GitHub App token) with **Contents: Read-only** on the EIP repo.
 2. In your repository: **Settings → Secrets and variables → Actions → New repository secret**, named `EIP_REPO_READ_TOKEN`.
@@ -114,7 +114,7 @@ Turn findings into GitHub issues (`gh`) or Azure Boards work items (`az boards`)
 | 1 | Make sure your repository can call the EIP reusable workflow. |
 | 2 | Add `.github/workflows/eip-review.yml` from the [workflow template](workflow-template.yml). |
 | 3 | Add your policy file (for example `.github/eip/policy.yml`). |
-| 4 | If cross-organisation and private, add `EIP_REPO_READ_TOKEN` and pass `eip-repo-token`. |
+| 4 | Only if the caller's token cannot read EIP (private or another organisation), add `EIP_REPO_READ_TOKEN` and pass `eip-repo-token`. |
 | 5 | Open a PR and confirm the run and the sticky comment. |
 | 6 | Optionally add Azure AI and Azure Storage secrets. |
 | 7 | Optionally wire up integrations. |

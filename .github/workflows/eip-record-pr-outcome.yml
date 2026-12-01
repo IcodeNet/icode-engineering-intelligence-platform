@@ -18,7 +18,7 @@ on:
         type: boolean
     secrets:
       eip-repo-token:
-        description: Token with read access to EIP repo (to checkout script). Pass same as eip-pr-review.
+        description: Token with read access to the EIP repo (to check out the script). Needed only when EIP is private or in another organisation that the caller's token cannot read; pass the same value as for eip-pr-review. When absent, the checkout uses the run's own token.
         required: false
 
 permissions:
@@ -40,7 +40,7 @@ jobs:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: master  # EIP default branch; pin a tag or SHA for production
           path: .eip-repo
-          token: ${{ secrets.eip-repo-token }}
+          token: ${{ secrets.eip-repo-token || github.token }}
 
       - name: Build outcome payload
         env:

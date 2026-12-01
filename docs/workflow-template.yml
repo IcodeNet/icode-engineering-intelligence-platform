@@ -35,6 +35,7 @@ jobs:
       # architecture-scan-prefixes: "src/ui/"
       # architecture-forbidden-text: "src/server/db"
       # secret-regex-overrides: '[{"pattern":"...","label":"..."}]'
-    secrets:
-      # Required only when your repository is in a different organisation from a private EIP repo.
-      eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
+    # Optional. Needed only when EIP is private or in another organisation that this
+    # repository's token cannot read. Without it, the workflow uses the run's own token.
+    # secrets:
+    #   eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}

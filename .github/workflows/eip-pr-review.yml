@@ -55,7 +55,7 @@ on:
         type: boolean
     secrets:
       eip-repo-token:
-        description: Token with read access to the EIP repo (required when calling from another org — needed for Review Host checkout when eip-ref is set, or scripts checkout when eip-ref is empty). Pass from caller as secrets.eip-repo-token (e.g. secrets.EIP_REPO_READ_TOKEN).
+        description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read (for example secrets.EIP_REPO_READ_TOKEN). When absent, the EIP checkouts use the run's own token.
         required: false
       azure-ai-endpoint:
         description: Azure AI Foundry / OpenAI endpoint URL for the AI code review plugin. When absent, AI plugin returns empty findings.
@@ -121,7 +121,7 @@ jobs:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
-          token: ${{ secrets.eip-repo-token }}
+          token: ${{ secrets.eip-repo-token || github.token }}
 
       - name: Log EIP ref and commit (verify which EIP version runs)
         if: ${{ inputs.eip-ref != '' }}
@@ -155,7 +155,7 @@ jobs:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: master  # EIP default branch; pin a tag or SHA for production
           path: .eip-repo
-          token: ${{ secrets.eip-repo-token }}
+          token: ${{ secrets.eip-repo-token || github.token }}
 
       - name: Setup .NET
         if: ${{ inputs.eip-ref != '' }}

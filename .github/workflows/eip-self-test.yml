@@ -37,9 +37,6 @@ jobs:
       policy-path: .github/eip-self-test/policy.yml
       advisory-only: true
       artifact-prefix: eip-self-test
-    secrets:
-      # The reusable workflow passes this to actions/checkout, which requires a non-empty token.
-      eip-repo-token: ${{ secrets.GITHUB_TOKEN }}
 
   assert:
     name: Assert artefacts
