@@ -64,7 +64,7 @@ prRisk:
 # AI code review (Azure AI Foundry / Azure OpenAI). Credentials via env vars.
 ai:
   enabled: false
-  provider: azure-openai    # the only provider today; an unknown value skips AI review with an EIP-Config note
+  provider: azure-openai    # azure-openai is the only supported provider; an unknown value skips AI review with an EIP-Config note
   model: gpt-4o             # model or deployment name (deployment is an alias; model wins when both are set)
   timeoutSeconds: 60        # one provider call is cancelled after this long (1 to 600)
   # baseUrl: https://gateway.acme-co.example/azure   # optional endpoint override: https only, no loopback, link-local or private host

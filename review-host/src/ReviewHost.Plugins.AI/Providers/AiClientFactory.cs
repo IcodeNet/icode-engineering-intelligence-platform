@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using Microsoft.Extensions.AI;
 using OpenAI;
 using ReviewHost.Core;
@@ -65,7 +66,11 @@ public static class AiClientFactory
     /// Notes for the run when AI is enabled and cannot run as configured: an unsupported <c>ai.provider</c>, a rejected
     /// <c>ai.baseUrl</c>, or missing credentials. The host adds each as an Info <c>EIP-Config</c> finding. No note echoes a policy value.
     /// </summary>
-    public static IReadOnlyList<string> GetConfigWarnings(AIConfig config)
+    public static IReadOnlyList<string> GetConfigWarnings(AIConfig config) =>
+        GetConfigWarnings(config, Environment.GetEnvironmentVariable);
+
+    /// <summary>As <see cref="GetConfigWarnings(AIConfig)"/>, reading the environment variables through <paramref name="getVariable"/>.</summary>
+    internal static IReadOnlyList<string> GetConfigWarnings(AIConfig config, Func<string, string?> getVariable)
     {
         var warnings = new List<string>();
         var provider = NormaliseProvider(config.Provider);
@@ -78,10 +83,18 @@ public static class AiClientFactory
         if (!string.IsNullOrWhiteSpace(config.BaseUrl) && !AiEndpointGuard.TryValidate(config.BaseUrl, config.AllowPrivateNetwork, out _, out var reason))
             warnings.Add($"ai.baseUrl: not allowed ({reason}); AI review skipped.");
 
-        if (provider == AzureOpenAi
-            && (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(AzureEndpointVariable))
-                || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(AzureKeyVariable))))
-            warnings.Add("AI code review enabled in policy but AZURE_AI_ENDPOINT or AZURE_AI_KEY not set; plugin skipped.");
+        if (provider == AzureOpenAi)
+        {
+            // A base URL from the policy replaces the endpoint variable, so the variable is needed only without one.
+            var needsEndpoint = string.IsNullOrWhiteSpace(config.BaseUrl);
+            var endpointMissing = needsEndpoint && string.IsNullOrWhiteSpace(getVariable(AzureEndpointVariable));
+            var keyMissing = string.IsNullOrWhiteSpace(getVariable(AzureKeyVariable));
+            if (endpointMissing || keyMissing)
+            {
+                var names = needsEndpoint ? $"{AzureEndpointVariable} or {AzureKeyVariable}" : AzureKeyVariable;
+                warnings.Add($"AI code review enabled in policy but {names} not set; plugin skipped.");
+            }
+        }
 
         return warnings;
     }
@@ -96,10 +109,28 @@ public static class AiClientFactory
         if (string.IsNullOrWhiteSpace(apiKey) || (string.IsNullOrWhiteSpace(endpoint) && string.IsNullOrWhiteSpace(config.BaseUrl)))
             throw new AiConfigurationException("no AZURE_AI_ENDPOINT / AZURE_AI_KEY");
 
-        var options = new OpenAIClientOptions { Endpoint = ResolveAzureBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, endpoint) };
+        var options = BuildClientOptions(ResolveAzureBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, endpoint), config.Timeout);
         var client = new OpenAIClient(new ApiKeyCredential(apiKey), options);
         return client.GetChatClient(config.Model).AsIChatClient();
     }
+
+    /// <summary>Slack added to the SDK network timeout, so that <see cref="MeaiAiChatClient"/> ends a call at <c>ai.timeoutSeconds</c> and the SDK limit never does first.</summary>
+    internal static readonly TimeSpan NetworkTimeoutMargin = TimeSpan.FromSeconds(5);
+
+    /// <summary>Retries the SDK makes after a 429, a 5xx response or a network error. Every attempt and every wait between attempts stays inside <c>ai.timeoutSeconds</c>, because the adapter cancels the whole call then.</summary>
+    internal const int MaxSdkRetries = 2;
+
+    /// <summary>
+    /// The SDK options: the base URL; a network timeout of <paramref name="timeout"/> plus <see cref="NetworkTimeoutMargin"/> (the SDK
+    /// default is 100 seconds, which would cut a longer <c>ai.timeoutSeconds</c> short); and a retry policy of at most
+    /// <see cref="MaxSdkRetries"/> retries.
+    /// </summary>
+    internal static OpenAIClientOptions BuildClientOptions(Uri baseUrl, TimeSpan timeout) => new()
+    {
+        Endpoint = baseUrl,
+        NetworkTimeout = (timeout > TimeSpan.Zero ? timeout : MeaiAiChatClient.FallbackTimeout) + NetworkTimeoutMargin,
+        RetryPolicy = new ClientRetryPolicy(MaxSdkRetries)
+    };
 
     /// <summary>
     /// The base URL of the Azure OpenAI v1 API: <c>ai.baseUrl</c> when set (validated by <see cref="AiEndpointGuard"/>), else the
