@@ -5,7 +5,8 @@ namespace ReviewHost.Contracts;
 /// <param name="PrTitle">Replacements in the pull request title.</param>
 /// <param name="PrBody">Replacements in the pull request body.</param>
 /// <param name="WorkItems">Replacements in linked work-item text (titles, types, states, comment authors and comment text).</param>
-public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems);
+/// <param name="Timeouts">Texts replaced whole by <c>[REDACTED:timeout]</c> because a redaction pattern timed out.</param>
+public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems, int Timeouts = 0);
 
 /// <summary>Token counts a model client reports for one call, whatever the provider. A count the provider does not report is null.</summary>
 public sealed record AiUsage(int? InputTokens, int? OutputTokens);

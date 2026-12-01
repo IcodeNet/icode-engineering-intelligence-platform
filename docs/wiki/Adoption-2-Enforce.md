@@ -112,6 +112,16 @@ plugins:
 
 A plugin with `advisoryOnly: true` still reports findings in every artefact. They are excluded from the gate only.
 
+## Block only new findings
+
+A repository with existing findings can gate on the findings a pull request adds. Three settings work together:
+
+1. In the caller workflow, add a `push` trigger for the default branch. A merge then publishes `baseline.json` as the `eip-baseline` artefact (`publish-baseline` publishes from other events).
+2. Under `with:`, set `use-baseline: true`. A pull request run downloads the latest baseline from the default branch and marks findings already in it as `existing`. For a private repository, also pass the `baseline-token` secret (a token with Actions read access).
+3. In the policy, set `gate.newFindingsOnly: true`.
+
+`SecretScan` findings always gate. Until the first push has published a baseline, every finding is `new`. See [cross-repo consumption, section 10](../cross-repo-consumption.md#10-baseline-for-new-findings-only) for retention, permissions and trust.
+
 ## Require the check
 
 1. Open a pull request so the workflow runs once.
