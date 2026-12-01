@@ -1,0 +1,149 @@
+# Why EIP for enterprises
+
+The iCode Engineering Intelligence Platform (EIP) reviews every pull request with deterministic rules, publishes the result through native GitHub surfaces and leaves evidence of every run. This page lists the properties that matter to an engineering organisation that has to answer for what ships, and shows how to check each one yourself.
+
+Every claim names the file or artefact that backs it. Planned work is labelled as planned.
+
+Adoption path: [wiki home](wiki/Home.md). Set-up: [Add EIP to your repository](add-eip-to-your-repo.md).
+
+---
+
+## The problem
+
+- Review load grows with team size, and mechanical checks (a leaked credential, a layer crossing, a source change without a test) are the first thing a tired reviewer misses.
+- Governance needs evidence: what was checked, what was found, who accepted it and why.
+- Tools that send code to a third party, or that put a model in the merge path, are hard to approve.
+
+## How EIP is built
+
+```
+Pull request
+    -> GitHub Actions (your runner, your repository)
+    -> Review Host (.NET): policy, plugins, suppressions, fingerprints, gate
+    -> Artefacts: findings.json, report.md, results.sarif, routing.json, run-summary.json
+    -> GitHub: sticky PR comment, risk label, Code Scanning annotations, check result
+```
+
+The reusable workflow is [`.github/workflows/eip-pr-review.yml`](../.github/workflows/eip-pr-review.yml). The host is under [`review-host/`](../review-host/).
+
+---
+
+## Six properties
+
+### 1. It runs in your CI
+
+**What it means.** The workflow checks out the pull request and a pinned EIP ref on the runner, builds the Review Host there and runs it there. The checks read the diff and the working tree on that runner.
+
+**Optional outbound calls.** The Review Host makes a network call only when you turn the matching feature on:
+
+| Feature | Destination | Code |
+|---------|-------------|------|
+| AI review | Your Azure OpenAI or Azure AI Foundry endpoint | `AICodeReviewPlugin.cs` |
+| Finding persistence | Your Azure Blob Storage account | `BlobPersistenceService.cs` |
+| Work-item context | Azure DevOps REST API for your organisation | `AzureDevOpsApiWorkItemProvider.cs` |
+
+The host contains no telemetry or usage-reporting code. The build downloads NuGet packages, as any .NET build does. On GitHub-hosted runners the code is on GitHub infrastructure, which already hosts it.
+
+**Verify it.** Read the workflow file, then search `review-host/src` for `HttpClient` and the Azure client constructors: the three files above are the only matches.
+
+### 2. Rules decide; AI advises
+
+**What it means.** Deterministic plugins are functions of the diff, the changed files and the policy. AI findings never gate a merge, whatever the policy says.
+
+- `IAIReviewPlugin` marks AI plugins and `AIPluginNames` lists them (`AICodeReview`, `ReasoningStub`).
+- `GateLogic.Passes` drops every finding whose source plugin is in `AIPluginNames` before it compares severity with the threshold.
+- `plugins.<AI plugin>.advisoryOnly: false` in a policy is ignored and reported as an `EIP-Config` finding.
+- Deterministic plugins can also be marked advisory-only per plugin.
+
+**Verify it.** Read `review-host/src/ReviewHost.Contracts/IAIReviewPlugin.cs` and `review-host/src/ReviewHost.Core/GateLogic.cs`. The tests `AIFinding_Blocker_NeverGates_WithNoPluginsSection` and `AIFinding_Blocker_NeverGates_WhenPolicyDeclaresAdvisoryOnlyFalse` in `GateLogicTests.cs` cover it, and golden case `case-11-advisory-findings-never-gate` covers advisory-only plugins end to end.
+
+### 3. Policy is code you review
+
+**What it means.** The policy is a YAML file in your repository, so a change to a threshold or a rule goes through the same pull request review as code. The effective policy is the EIP base policy plus your repository policy. A section in your repository policy replaces the whole base section; sections you omit use the base. Suppressions carry a reason and an optional expiry.
+
+**Planned, not built.** Organisation-level policy inheritance (one policy governing many repositories) is on the [roadmap](roadmap.md). Today each repository carries its own policy file.
+
+**Verify it.** Read `PolicyLoader.GetEffectivePolicyPath` and the [default policy](../review-host/policy/policy.yml). The run log prints which sections come from the repository and which from the base.
+
+### 4. Results appear where you already work
+
+**What it means.** EIP uses native GitHub surfaces:
+
+- One sticky comment, updated on each push.
+- An `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label.
+- SARIF 2.1.0 uploaded to Code Scanning, so findings annotate the diff. Each result carries a `partialFingerprints` entry (`eip/v1`).
+- The job result, which branch protection or a ruleset can require.
+- Reviewer suggestions from `CODEOWNERS` in `routing.json`, with optional reviewer requests.
+
+**Verify it.** Read `SarifWriter.cs` and the upload, comment, label and reviewer steps in `eip-pr-review.yml`.
+
+### 5. Every run leaves evidence
+
+**What it means.** Each run writes five artefacts. The workflow uploads them with `if: always()`, so a failed run still leaves its findings.
+
+| Artefact | Content |
+|----------|---------|
+| `findings.json` | Every finding, with a SHA-256 based fingerprint, the plugin outcomes and the suppression metadata |
+| `report.md` | The human-readable report |
+| `results.sarif` | Code Scanning input |
+| `routing.json` | Suggested reviewers from `CODEOWNERS` |
+| `run-summary.json` | Gate result, counts by severity and rule, duration, plugin outcomes and trend block |
+
+Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`inline` or `policy`). The workflow keeps artefacts for 14 days; Azure Blob persistence keeps them longer.
+
+**Not built.** EIP does not track a finding across runs as new, recurring or resolved. That is planned (finding lifecycle on the [roadmap](roadmap.md)); fingerprints are the key it will use.
+
+**Verify it.** Read `FingerprintHelper.cs`, `ArtifactWriter.cs`, `RunSummaryWriter.cs` and `SuppressionEngine.cs`, then download the artefacts from any run.
+
+### 6. Optional AI in your own Azure subscription
+
+**What it means.** AI review is off by default (`ai.enabled: false`). When you turn it on, the endpoint, key and deployment come from your repository secrets and point at resources you own.
+
+- The diff is redacted before the call: every `secretScan.patterns` regex, email addresses and IPv4 addresses are replaced with `[REDACTED:<id>]`.
+- `ai.costBudgetPerRun` caps the estimated input cost; a larger diff is truncated.
+- Without an endpoint and key the plugin makes no call and returns no findings.
+- AI findings are advisory (property 2).
+
+Redaction applies to the diff. The pull request title, the pull request body and linked work-item text are sent as written, each truncated to a fixed size. Decide what you are willing to send before you turn AI on; see [Adoption 4](wiki/Adoption-4-AI-assisted.md).
+
+**Verify it.** Read `AICodeReviewPlugin.cs` and `SecretRedactionService.cs`.
+
+---
+
+## Open source, no seat licence
+
+EIP is MIT licensed ([LICENSE](../LICENSE)). There is no per-seat or per-repository fee. You can read, fork and pin every line that runs on your runners.
+
+## Built for untrusted pull requests
+
+- Every third-party action is pinned to a full commit SHA.
+- The workflow requests four permissions and no more: `contents: read`, `pull-requests: write`, `issues: write`, `security-events: write`.
+- The EIP checkout is moved outside the pull request workspace before the build, so a pull request cannot inject build settings such as a `Directory.Build.props` file.
+- The comment, label, SARIF upload and reviewer steps skip pull requests from forks.
+
+**Verify it.** Read the `Move EIP outside the PR workspace` step and the `if:` conditions in `eip-pr-review.yml`.
+
+## Tested against its own golden set
+
+The synthetic golden set under `review-host/src/ReviewHost.Tests/Golden/Cases` holds 11 cases for the deterministic checks. A drift check in CI fails when plugin output differs from the expected findings. There is no evaluation set for AI review.
+
+---
+
+## What EIP is not
+
+- Not a linter, a test runner or a replacement for human review.
+- Not a full secret scanner: the secret scan matches the regexes in your policy against added lines.
+- Not a conversational reviewer.
+- Not a hosted dashboard. Run summaries feed the dashboard you already use ([integrations](integrations.md)).
+- Architecture rules check whether a file contains given text. They do not resolve imports.
+
+## What it costs
+
+- GitHub Actions minutes for the review job, which has a 15-minute timeout.
+- Azure usage in your subscription if you turn on AI review, persistence or work-item context.
+
+Nothing else.
+
+## How to start
+
+Start in advisory mode on one repository: [Adoption 1: Observe](wiki/Adoption-1-Observe.md). The [wiki home](wiki/Home.md) maps the four stages.
