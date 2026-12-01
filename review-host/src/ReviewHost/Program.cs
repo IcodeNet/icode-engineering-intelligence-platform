@@ -38,7 +38,7 @@ if (string.IsNullOrWhiteSpace(basePolicyPath))
     var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
     basePolicyPath = Path.Combine(reviewHostRoot, "policy", "policy.yml");
 }
-var overlayEnabled = Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY")?.Trim().ToLowerInvariant() is not "false";
+var overlayEnabled = PolicyLoader.ParseOverlayEnabled(Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY"));
 var effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
 
 if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPath))
@@ -145,16 +145,7 @@ if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && war
 // Configuration warnings as Info findings (no step failure; appear in report).
 if (configWarnings.Count > 0)
 {
-    var configFindings = configWarnings.Select(w => new Finding
-    {
-        Id = GateLogic.ConfigurationRule,
-        Severity = Severity.Info,
-        Rule = GateLogic.ConfigurationRule,
-        Message = w,
-        File = "",
-        Category = "Configuration",
-        Confidence = 1.0
-    }).ToList();
+    var configFindings = ConfigFindings.FromWarnings(configWarnings).ToList();
     findings = findings!.Concat(configFindings).ToList();
 }
 
