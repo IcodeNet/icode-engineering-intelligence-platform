@@ -141,6 +141,73 @@ public class AiAuditTests
     }
 
     [Fact]
+    public void Review_ADiffThatTimesOutInRedaction_SkipsTheCall_AndAuditsSkippedWithAReason()
+    {
+        var stub = new StubChatClient();
+        var context = Context(diff: new string('a', 60) + "!");
+        IReadOnlyList<SecretPattern> patterns = [new SecretPattern("slow", "^(a|aa)+$")];
+
+        // The budget bounds the match, so the test does not wait for the two-second match timeout.
+        var findings = new AICodeReviewPlugin().Review(context, new AIConfig { Enabled = true }, "gpt-test", patterns, stub, TimeSpan.FromMilliseconds(150));
+
+        Assert.Empty(findings);
+        Assert.Equal(0, stub.Calls);
+        var call = context.AiAudit.Call!;
+        Assert.Equal(AiAuditStatus.Skipped, call.Status);
+        Assert.Equal(AiAuditReasons.DiffRedactionTimedOut, call.Reason);
+        Assert.Equal("stub-provider", call.Provider);
+        Assert.Equal("gpt-test", call.Model);
+        Assert.Null(call.Usage);
+        Assert.Equal(1, call.Redactions.Timeouts);
+        Assert.Equal(0, call.Redactions.Diff);
+
+        var audit = AiAuditBuilder.Build(new AIConfig { Enabled = true }, call, 0, 0);
+        Assert.Equal("skipped", audit.Status);
+        Assert.Equal("diff-redaction-timed-out", audit.Reason);
+        Assert.Equal("stub-provider", audit.Provider);
+        Assert.Null(audit.InputTokens);
+        Assert.Null(audit.EstimatedCost);
+    }
+
+    [Fact]
+    public void Review_AnExhaustedRedactionBudget_SkipsTheCall_WithoutSendingAnyText()
+    {
+        var stub = new StubChatClient();
+        var context = Context(body: $"see {FakeKey}", title: "fix the build");
+
+        var findings = new AICodeReviewPlugin().Review(context, new AIConfig { Enabled = true }, "gpt-test", Patterns, stub, TimeSpan.Zero);
+
+        Assert.Empty(findings);
+        Assert.Equal(0, stub.Calls);
+        Assert.Null(stub.LastUserMessage);
+        var call = context.AiAudit.Call!;
+        Assert.Equal(AiAuditStatus.Skipped, call.Status);
+        Assert.Equal(AiAuditReasons.DiffRedactionTimedOut, call.Reason);
+        Assert.Equal(1, call.Redactions.Timeouts);
+    }
+
+    [Fact]
+    public void BuildPrIntentSection_WithAnExhaustedBudget_ReplacesEveryTextWhole_AndCountsEachTimeout()
+    {
+        var workItems = new LinkedWorkItemSummary { Primary = [new WorkItemRef(7, $"Rotate {FakeKey}", "Task", "Active", null)] };
+        var context = Context(body: $"see {FakeKey}", title: "fix the build", workItems: workItems);
+        var tally = new AiRedactionTally();
+
+        var intent = AICodeReviewPlugin.BuildPrIntentSection(context, Patterns, tally, new RedactionBudget(TimeSpan.Zero));
+
+        Assert.DoesNotContain("AKIA", intent);
+        Assert.DoesNotContain("fix the build", intent);
+        Assert.DoesNotContain("Rotate", intent);
+        Assert.Contains(SecretRedactionService.TimeoutMarker, intent);
+        var counts = tally.ToCounts();
+        Assert.Equal(0, counts.PrTitle);
+        Assert.Equal(0, counts.PrBody);
+        Assert.Equal(0, counts.WorkItems);
+        // The title, the body and the three work-item texts (title, type, state) are each replaced whole and counted once.
+        Assert.Equal(5, counts.Timeouts);
+    }
+
+    [Fact]
     public void Review_FillsTheAuditFromTheStubUsage()
     {
         var stub = new StubChatClient { InputTokens = 1200, OutputTokens = 300 };

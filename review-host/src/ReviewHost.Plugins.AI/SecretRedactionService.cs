@@ -1,27 +1,68 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using ReviewHost.Core;
 
 namespace ReviewHost.Plugins;
 
-/// <summary>The redacted text, the number of replacements made and the number of patterns that timed out.</summary>
-/// <param name="Text">The redacted text. When a pattern times out this is <see cref="SecretRedactionService.TimeoutMarker"/> alone.</param>
-/// <param name="Count">Replacements made.</param>
-/// <param name="Timeouts">Patterns whose match timed out; each one replaces the whole input.</param>
+/// <summary>The redacted text, the number of replacements made and the number of texts that were replaced whole after a timeout.</summary>
+/// <param name="Text">The redacted text. When a pattern times out, or the time budget is used up, this is <see cref="SecretRedactionService.TimeoutMarker"/> alone.</param>
+/// <param name="Count">Replacements made in the text that is returned. It is 0 when the text is the timeout marker, because nothing of the original text remains.</param>
+/// <param name="Timeouts">1 when the whole text was replaced by the marker (a pattern timed out or the budget was used up), else 0.</param>
 public readonly record struct RedactionResult(string Text, int Count, int Timeouts = 0);
+
+/// <summary>
+/// The wall-clock time one review run may spend redacting, shared by every text of the run (the diff, the title, the body and each
+/// work-item field). When the time is used up, every text that is still to be redacted is replaced by
+/// <see cref="SecretRedactionService.TimeoutMarker"/>. One instance belongs to one run.
+/// </summary>
+public sealed class RedactionBudget
+{
+    /// <summary>Total time for one run.</summary>
+    public static readonly TimeSpan DefaultTotal = TimeSpan.FromSeconds(10);
+
+    private readonly long _startTimestamp = Stopwatch.GetTimestamp();
+    private readonly TimeSpan _total;
+    private volatile bool _exhausted;
+
+    public RedactionBudget(TimeSpan total)
+    {
+        _total = total > TimeSpan.Zero ? total : TimeSpan.Zero;
+    }
+
+    /// <summary>Time left; <see cref="TimeSpan.Zero"/> once the budget is used up.</summary>
+    public TimeSpan Remaining
+    {
+        get
+        {
+            if (_exhausted)
+                return TimeSpan.Zero;
+            var left = _total - Stopwatch.GetElapsedTime(_startTimestamp);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>
+    /// Marks the budget as used up. A match that was limited to the time left and timed out has used all of it, even when the timer
+    /// that ended the match ran a little ahead of the clock that measures the budget.
+    /// </summary>
+    internal void Exhaust() => _exhausted = true;
+}
 
 /// <summary>
 /// Redacts secrets and PII from diff content before sending to AI models.
 /// Uses the repo's secretScan.patterns from policy plus built-in PII patterns.
 /// A pattern whose match times out fails safe: the whole input is replaced by <see cref="TimeoutMarker"/>, so text that the
-/// pattern could not be checked against is never sent.
+/// pattern could not be checked against is never sent. A <see cref="RedactionBudget"/> bounds the time of a whole run the same way.
 /// </summary>
 public static class SecretRedactionService
 {
-    /// <summary>Replaces the whole input when a pattern times out.</summary>
+    /// <summary>Replaces the whole input when a pattern times out or the run's time budget is used up.</summary>
     public const string TimeoutMarker = "[REDACTED:timeout]";
 
     /// <summary>Time allowed for one pattern over one input.</summary>
     public static readonly TimeSpan DefaultMatchTimeout = TimeSpan.FromSeconds(2);
+
+    private static readonly TimeSpan MinimumMatchTimeout = TimeSpan.FromMilliseconds(1);
 
     private static readonly (string Id, string Pattern)[] BuiltInPiiPatterns =
     [
@@ -34,13 +75,17 @@ public static class SecretRedactionService
 
     /// <summary>
     /// Redacts like <see cref="Redact"/> and counts every replacement, across the policy patterns and the built-in PII patterns.
-    /// A pattern that times out replaces the whole input with <see cref="TimeoutMarker"/> and counts one timeout.
+    /// A pattern that times out replaces the whole input with <see cref="TimeoutMarker"/>; the result then has a count of 0 and one timeout.
     /// </summary>
     public static RedactionResult RedactCounted(string content, IReadOnlyList<SecretPattern> secretPatterns) =>
         RedactCounted(content, secretPatterns, DefaultMatchTimeout);
 
-    /// <summary>As <see cref="RedactCounted(string, IReadOnlyList{SecretPattern})"/> with an explicit per-pattern match timeout.</summary>
-    public static RedactionResult RedactCounted(string content, IReadOnlyList<SecretPattern> secretPatterns, TimeSpan matchTimeout)
+    /// <summary>
+    /// As <see cref="RedactCounted(string, IReadOnlyList{SecretPattern})"/> with an explicit per-pattern match timeout and an optional
+    /// time budget shared by the texts of one run. A pattern runs for at most the smaller of the match timeout and the time left in
+    /// the budget. With no time left the whole input is replaced by <see cref="TimeoutMarker"/> without a match.
+    /// </summary>
+    public static RedactionResult RedactCounted(string content, IReadOnlyList<SecretPattern> secretPatterns, TimeSpan matchTimeout, RedactionBudget? budget = null)
     {
         if (string.IsNullOrEmpty(content))
             return new RedactionResult(content ?? "", 0);
@@ -54,18 +99,43 @@ public static class SecretRedactionService
 
         foreach (var (id, regex) in patterns)
         {
+            var timeout = matchTimeout;
+            var limitedByBudget = false;
+            if (budget != null)
+            {
+                var remaining = budget.Remaining;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    // Time is up for the whole run: this text cannot be checked, so none of it is sent.
+                    Console.WriteLine("SecretRedaction: the redaction time budget is used up; the whole text is replaced.");
+                    return new RedactionResult(TimeoutMarker, 0, 1);
+                }
+
+                if (remaining < timeout)
+                {
+                    timeout = remaining;
+                    limitedByBudget = true;
+                }
+            }
+
+            if (timeout < MinimumMatchTimeout)
+                timeout = MinimumMatchTimeout;
+
             var replacement = $"[REDACTED:{id}]";
             var replaced = 0;
             try
             {
-                result = Regex.Replace(result, regex, _ => { replaced++; return replacement; }, RegexOptions.None, matchTimeout);
+                result = Regex.Replace(result, regex, _ => { replaced++; return replacement; }, RegexOptions.None, timeout);
                 count += replaced;
             }
             catch (RegexMatchTimeoutException)
             {
                 // The pattern could not be applied, so any secret it targets may remain: send nothing of this text.
-                Console.WriteLine($"SecretRedaction: pattern '{id}' timed out; the whole text is replaced.");
-                return new RedactionResult(TimeoutMarker, count, 1);
+                // Earlier replacements are discarded with the text, so they are not counted.
+                if (limitedByBudget)
+                    budget?.Exhaust();
+                Console.WriteLine($"SecretRedaction: pattern '{PolicyLoader.SanitiseForMessage(id)}' timed out; the whole text is replaced.");
+                return new RedactionResult(TimeoutMarker, 0, 1);
             }
         }
 

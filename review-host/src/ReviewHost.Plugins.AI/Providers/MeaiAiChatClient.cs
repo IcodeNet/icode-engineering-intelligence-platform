@@ -11,6 +11,9 @@ namespace ReviewHost.Plugins;
 /// </summary>
 internal sealed class MeaiAiChatClient : IAiChatClient
 {
+    /// <summary>The call timeout used when the configuration gives none (zero or less).</summary>
+    internal static readonly TimeSpan FallbackTimeout = TimeSpan.FromSeconds(60);
+
     private readonly IChatClient _client;
     private readonly TimeSpan _defaultTimeout;
 
@@ -18,7 +21,7 @@ internal sealed class MeaiAiChatClient : IAiChatClient
     {
         Provider = provider;
         _client = client;
-        _defaultTimeout = defaultTimeout > TimeSpan.Zero ? defaultTimeout : TimeSpan.FromSeconds(60);
+        _defaultTimeout = defaultTimeout > TimeSpan.Zero ? defaultTimeout : FallbackTimeout;
     }
 
     public string Provider { get; }
@@ -46,8 +49,15 @@ internal sealed class MeaiAiChatClient : IAiChatClient
         using var cts = new CancellationTokenSource(timeout);
         try
         {
+            var task = _client.GetResponseAsync(messages, options, cts.Token);
+            // A client that ignores the token can fault after the wait below has given up. Observe that fault so it never goes unobserved.
+            _ = task.ContinueWith(
+                static t => { _ = t.Exception; },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             // WaitAsync returns when the token is cancelled even if the client ignores it, so a hung call cannot outlive the timeout.
-            var response = _client.GetResponseAsync(messages, options, cts.Token).WaitAsync(cts.Token).GetAwaiter().GetResult();
+            var response = task.WaitAsync(cts.Token).GetAwaiter().GetResult();
             return new AiChatResponse(response.Text, MapUsage(response.Usage));
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)

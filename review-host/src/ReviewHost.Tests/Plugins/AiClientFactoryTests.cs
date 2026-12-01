@@ -1,5 +1,7 @@
+using System.ClientModel.Primitives;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
@@ -226,6 +228,39 @@ public class AiClientFactoryTests
         Assert.DoesNotContain(warnings, w => w.StartsWith("ai.baseUrl:", StringComparison.Ordinal));
     }
 
+    private static Func<string, string?> Env(string? endpoint, string? key) =>
+        name => name switch
+        {
+            "AZURE_AI_ENDPOINT" => endpoint,
+            "AZURE_AI_KEY" => key,
+            _ => null
+        };
+
+    [Fact]
+    public void GetConfigWarnings_AValidBaseUrl_NeedsOnlyTheKey_SoAMissingEndpointVariableIsNoNote()
+    {
+        var config = new AIConfig { Enabled = true, BaseUrl = "https://gateway.acme-co.example/azure" };
+
+        Assert.Empty(AiClientFactory.GetConfigWarnings(config, Env(endpoint: null, key: "test-key")));
+
+        var noKey = Assert.Single(AiClientFactory.GetConfigWarnings(config, Env(endpoint: null, key: null)));
+        Assert.Contains("AZURE_AI_KEY", noKey);
+        Assert.DoesNotContain("AZURE_AI_ENDPOINT", noKey);
+    }
+
+    [Fact]
+    public void GetConfigWarnings_WithoutABaseUrl_NeedsTheEndpointAndTheKey()
+    {
+        var config = new AIConfig { Enabled = true };
+
+        Assert.Empty(AiClientFactory.GetConfigWarnings(config, Env("https://acme-eip-ai.openai.azure.com/", "test-key")));
+
+        var noEndpoint = Assert.Single(AiClientFactory.GetConfigWarnings(config, Env(endpoint: " ", key: "test-key")));
+        Assert.Contains("AZURE_AI_ENDPOINT or AZURE_AI_KEY not set", noEndpoint);
+        var noKey = Assert.Single(AiClientFactory.GetConfigWarnings(config, Env(endpoint: "https://acme-eip-ai.openai.azure.com/", key: null)));
+        Assert.Contains("AZURE_AI_ENDPOINT or AZURE_AI_KEY not set", noKey);
+    }
+
     [Fact]
     public void ResolveModel_TakesTheDeploymentVariableForAzureOpenAi_ElseThePolicyModel()
     {
@@ -248,6 +283,30 @@ public class AiClientFactoryTests
         {
             Environment.SetEnvironmentVariable("AZURE_AI_DEPLOYMENT", previous);
         }
+    }
+
+    // ----- SDK options: network timeout and retries -----
+
+    [Fact]
+    public void BuildClientOptions_SetsTheEndpoint_ANetworkTimeoutAboveTheCallTimeout_AndABoundedRetryPolicy()
+    {
+        var baseUrl = new Uri("https://acme-eip-ai.openai.azure.com/openai/v1/");
+
+        var options = AiClientFactory.BuildClientOptions(baseUrl, TimeSpan.FromSeconds(300));
+
+        Assert.Equal(baseUrl, options.Endpoint);
+        Assert.Equal(TimeSpan.FromSeconds(300) + AiClientFactory.NetworkTimeoutMargin, options.NetworkTimeout);
+        Assert.True(options.NetworkTimeout > TimeSpan.FromSeconds(300));
+        Assert.IsType<ClientRetryPolicy>(options.RetryPolicy);
+        Assert.Equal(2, AiClientFactory.MaxSdkRetries);
+    }
+
+    [Fact]
+    public void BuildClientOptions_AZeroTimeout_UsesTheFallbackTimeoutOfTheAdapter()
+    {
+        var options = AiClientFactory.BuildClientOptions(new Uri("https://acme-eip-ai.openai.azure.com/openai/v1/"), TimeSpan.Zero);
+
+        Assert.Equal(MeaiAiChatClient.FallbackTimeout + AiClientFactory.NetworkTimeoutMargin, options.NetworkTimeout);
     }
 
     // ----- Adapter: request mapping, usage, timeout -----
@@ -356,6 +415,51 @@ public class AiClientFactoryTests
     }
 
     [Fact]
+    public void Complete_ALateFaultAfterTheTimeout_IsObserved()
+    {
+        var marker = $"late-fault-{Guid.NewGuid():N}";
+        var unobserved = new List<string>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            lock (unobserved)
+                unobserved.Add(e.Exception.ToString());
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            TimeOutThenFault(marker);
+            for (var i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            lock (unobserved)
+                Assert.DoesNotContain(unobserved, text => text.Contains(marker, StringComparison.Ordinal));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    /// <summary>Runs in its own frame so that no local keeps the abandoned task alive when the caller collects garbage.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TimeOutThenFault(string marker)
+    {
+        var source = new TaskCompletionSource<ChatResponse>();
+        var client = new MeaiAiChatClient("azure-openai", new StubChatClient((_, _, _) => source.Task), TimeSpan.FromSeconds(60));
+
+        Assert.Throws<TimeoutException>(() =>
+        {
+            client.Complete(new AiChatRequest("m", "s", "u", 10, TimeSpan.FromMilliseconds(100)));
+        });
+
+        source.SetException(new InvalidOperationException(marker));
+    }
+
+    [Fact]
     public void Complete_AnErrorFromTheClient_PassesThrough()
     {
         var stub = new StubChatClient((_, _, _) => throw new InvalidOperationException("boom"));
@@ -389,6 +493,46 @@ public class AiClientFactoryTests
         var options = stub.LastOptions!;
         Assert.Equal("configured-model", options.ModelId);
         Assert.Equal(4096, options.MaxOutputTokens);
+    }
+
+    [Fact]
+    public void Review_ThroughTheAdapter_ASeededSecretNeverReachesTheRequest()
+    {
+        // Built from two parts so that no complete key sits in the source.
+        var awsKey = "AKIA" + "IOSFODNN7EXAMPLE";
+        var token = "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
+        IReadOnlyList<SecretPattern> patterns =
+        [
+            new SecretPattern("aws-access-key", "AKIA[0-9A-Z]{16}"),
+            new SecretPattern("github-pat", "ghp_[A-Za-z0-9]{36,}")
+        ];
+        var stub = StubChatClient.Replying("""{"findings": []}""");
+        var client = new MeaiAiChatClient("azure-openai", stub, TimeSpan.FromSeconds(30));
+        var context = new ReviewContext
+        {
+            RepoRoot = ".",
+            UnifiedDiff = $"+++ b/src/a.cs\n+var key = \"{awsKey}\";\n+var mail = \"dev@acme-co.example\";\n",
+            PrTitle = $"Rotate {awsKey}",
+            PrBody = $"The token {token} was pasted here",
+            LinkedWorkItemSummary = new LinkedWorkItemSummary
+            {
+                Primary = [new WorkItemRef(42, $"Leaked {token}", "Bug", "Active", null)],
+                RecentComments = [new WorkItemCommentRef($"The old key was {awsKey}", "alice", DateTimeOffset.UtcNow)]
+            }
+        };
+
+        new AICodeReviewPlugin().Review(context, new AIConfig { Enabled = true }, "configured-model", patterns, client);
+
+        Assert.Equal(1, stub.Calls);
+        var everythingSent = string.Join("\n", stub.LastMessages.Select(m => m.Text));
+        Assert.DoesNotContain(awsKey, everythingSent);
+        Assert.DoesNotContain("IOSFODNN7EXAMPLE", everythingSent);
+        Assert.DoesNotContain(token, everythingSent);
+        Assert.DoesNotContain("ABCDEFGHIJKLMNOPQRSTUVWXYZ", everythingSent);
+        Assert.DoesNotContain("dev@acme-co.example", everythingSent);
+        Assert.Contains("[REDACTED:aws-access-key]", everythingSent);
+        Assert.Contains("[REDACTED:github-pat]", everythingSent);
+        Assert.Contains("[REDACTED:email]", everythingSent);
     }
 
     [Fact]

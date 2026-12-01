@@ -145,6 +145,71 @@ public class SecretRedactionServiceTests
     }
 
     [Fact]
+    public void RedactCounted_TimeoutAfterEarlierReplacements_CountsNoReplacements()
+    {
+        // The first pattern replaces a key, then the second one times out and the whole text becomes the marker: nothing was kept.
+        var patterns = new List<SecretPattern>
+        {
+            new("aws-access-key", "AKIA[0-9A-Z]{16}"),
+            new("slow", "(a|aa)+$")
+        };
+        var content = "AKIA" + "IOSFODNN7EXAMPLE " + new string('a', 60) + "!";
+
+        var result = SecretRedactionService.RedactCounted(content, patterns, TimeSpan.FromMilliseconds(50));
+
+        Assert.Equal(new RedactionResult(SecretRedactionService.TimeoutMarker, 0, 1), result);
+    }
+
+    [Fact]
+    public void RedactCounted_AnExhaustedBudget_ReplacesTheWholeInputWithoutMatching()
+    {
+        var patterns = new List<SecretPattern> { new("aws-access-key", "AKIA[0-9A-Z]{16}") };
+        var budget = new RedactionBudget(TimeSpan.Zero);
+
+        var result = SecretRedactionService.RedactCounted("plain text with no secret", patterns, SecretRedactionService.DefaultMatchTimeout, budget);
+
+        Assert.Equal(new RedactionResult(SecretRedactionService.TimeoutMarker, 0, 1), result);
+        Assert.Equal(TimeSpan.Zero, budget.Remaining);
+    }
+
+    [Fact]
+    public void RedactCounted_AnEmptyInput_NeedsNoBudget()
+    {
+        var result = SecretRedactionService.RedactCounted("", [], SecretRedactionService.DefaultMatchTimeout, new RedactionBudget(TimeSpan.Zero));
+
+        Assert.Equal(new RedactionResult("", 0), result);
+    }
+
+    [Fact]
+    public void RedactCounted_AnUnusedBudget_ChangesNothing()
+    {
+        var patterns = new List<SecretPattern> { new("aws-access-key", "AKIA[0-9A-Z]{16}") };
+        var budget = new RedactionBudget(RedactionBudget.DefaultTotal);
+
+        var result = SecretRedactionService.RedactCounted("k = AKIA" + "IOSFODNN7EXAMPLE", patterns, SecretRedactionService.DefaultMatchTimeout, budget);
+
+        Assert.Equal(new RedactionResult("k = [REDACTED:aws-access-key]", 1), result);
+        Assert.True(budget.Remaining > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void RedactCounted_TheBudgetIsSharedByTheTexts_SoLaterTextsAreRedactedWholeOnceItIsUsedUp()
+    {
+        var patterns = new List<SecretPattern> { new("slow", Backtracking) };
+        var budget = new RedactionBudget(TimeSpan.FromMilliseconds(200));
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        // The match timeout alone would allow 30 seconds for each text; the budget cuts the first one short and leaves nothing for the rest.
+        var first = SecretRedactionService.RedactCounted(Hostile, patterns, TimeSpan.FromSeconds(30), budget);
+        var second = SecretRedactionService.RedactCounted("an ordinary second text", patterns, TimeSpan.FromSeconds(30), budget);
+        var third = SecretRedactionService.RedactCounted("an ordinary third text", patterns, TimeSpan.FromSeconds(30), budget);
+
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(20), "the budget must stop the first match, not the 30 second match timeout");
+        foreach (var result in new[] { first, second, third })
+            Assert.Equal(new RedactionResult(SecretRedactionService.TimeoutMarker, 0, 1), result);
+    }
+
+    [Fact]
     public void RedactCounted_NoTimeout_ReportsZeroTimeouts()
     {
         var patterns = new List<SecretPattern> { new("aws-access-key", "AKIA[0-9A-Z]{16}") };

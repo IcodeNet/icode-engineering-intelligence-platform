@@ -31,6 +31,18 @@ public class AiAuditBuilderTests
     };
 
     [Fact]
+    public void Build_ASkippedCallWithAReason_CarriesTheReason_AndACompletedOneHasNone()
+    {
+        var skipped = AiAuditBuilder.Build(new AIConfig { Enabled = true }, Usage(null, null, AiAuditStatus.Skipped) with { Reason = AiAuditReasons.DiffRedactionTimedOut }, 0, 0);
+        var completed = AiAuditBuilder.Build(new AIConfig { Enabled = true }, Usage(), 0, 0);
+
+        Assert.Equal("skipped", skipped.Status);
+        Assert.Equal("diff-redaction-timed-out", skipped.Reason);
+        Assert.Null(completed.Reason);
+        Assert.Null(AiAuditBuilder.Disabled.Reason);
+    }
+
+    [Fact]
     public void Disabled_IsTheDocumentedShape()
     {
         var audit = AiAuditBuilder.Build(new AIConfig { Enabled = false }, Usage(), 5, 1);

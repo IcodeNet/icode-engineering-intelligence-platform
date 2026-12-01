@@ -107,7 +107,7 @@ Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionRea
 - Without an endpoint and key the plugin makes no call and returns no findings.
 - AI findings are advisory (property 2).
 
-Redaction applies to the diff. The pull request title, the pull request body and linked work-item text are sent as written, each truncated to a fixed size. Decide what you are willing to send before you turn AI on; see [Adoption 4](wiki/Adoption-4-AI-assisted.md).
+Redaction applies to the diff, the pull request title, the pull request body and linked work-item text, each truncated to a fixed size after redaction. A pattern that times out replaces the whole text with `[REDACTED:timeout]`. Decide what you are willing to send before you turn AI on; see [Adoption 4](wiki/Adoption-4-AI-assisted.md).
 
 **Verify it.** Read `AICodeReviewPlugin.cs` and `SecretRedactionService.cs`.
 

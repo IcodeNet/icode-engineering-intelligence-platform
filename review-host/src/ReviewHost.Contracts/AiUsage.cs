@@ -5,7 +5,7 @@ namespace ReviewHost.Contracts;
 /// <param name="PrTitle">Replacements in the pull request title.</param>
 /// <param name="PrBody">Replacements in the pull request body.</param>
 /// <param name="WorkItems">Replacements in linked work-item text (titles, types, states, comment authors and comment text).</param>
-/// <param name="Timeouts">Texts replaced whole by <c>[REDACTED:timeout]</c> because a redaction pattern timed out.</param>
+/// <param name="Timeouts">Texts replaced whole by <c>[REDACTED:timeout]</c> because a redaction pattern timed out or the run's redaction time budget was used up. Such a text adds nothing to the other counts.</param>
 public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems, int Timeouts = 0);
 
 /// <summary>Token counts a model client reports for one call, whatever the provider. A count the provider does not report is null.</summary>
@@ -17,8 +17,10 @@ public sealed record AiUsage(int? InputTokens, int? OutputTokens);
 /// </summary>
 public sealed record AiCallRecord
 {
-    /// <summary><c>completed</c> when the model answered, <c>failed</c> when the call threw.</summary>
+    /// <summary><c>completed</c> when the model answered, <c>failed</c> when the call threw, <c>skipped</c> when the plugin chose not to call (see <see cref="Reason"/>).</summary>
     public required string Status { get; init; }
+    /// <summary>Why no call was made when <see cref="Status"/> is <c>skipped</c>; null otherwise.</summary>
+    public string? Reason { get; init; }
     /// <summary>The provider that served the call, for example <c>azure-openai</c>. Never an endpoint URL.</summary>
     public required string Provider { get; init; }
     /// <summary>The model or deployment name that was called.</summary>

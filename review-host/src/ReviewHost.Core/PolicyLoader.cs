@@ -637,7 +637,7 @@ public static class PolicyLoader
         var deployment = GetString(section, "model") ?? GetString(section, "deployment") ?? "gpt-4o";
         var provider = GetString(section, "provider")?.Trim().ToLowerInvariant();
         var baseUrl = GetString(section, "baseUrl")?.Trim();
-        var timeoutSeconds = GetInt(section, "timeoutSeconds") is { } rawTimeout && rawTimeout > 0 ? Math.Min(rawTimeout, 600) : 60;
+        var timeoutSeconds = GetInt(section, "timeoutSeconds") is { } rawTimeout ? LimitTimeoutSeconds(rawTimeout) : 60;
         var maxTokens = GetInt(section, "maxTokens") ?? 4096;
         var budget = 0.10m;
         if (GetString(section, "costBudgetPerRun") is { } budgetStr && decimal.TryParse(budgetStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var b))
@@ -666,6 +666,13 @@ public static class PolicyLoader
             CostCurrency = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant()
         };
     }
+
+    private const int DefaultAiTimeoutSeconds = 60;
+    private const int MaxAiTimeoutSeconds = 600;
+
+    /// <summary><c>ai.timeoutSeconds</c> in effect: 1 to 600; zero or less is the default of 60; a larger value is 600.</summary>
+    private static int LimitTimeoutSeconds(int value) =>
+        value <= 0 ? DefaultAiTimeoutSeconds : Math.Min(value, MaxAiTimeoutSeconds);
 
     /// <summary>A confidence threshold limited to 0 to 1; a missing or non-numeric value is 0.</summary>
     private static double ClampConfidence(double? value)
@@ -701,6 +708,9 @@ public static class PolicyLoader
 
         if (GetDouble(section, "minConfidence") is { } min && !double.IsNaN(min) && (min < 0 || min > 1))
             warnings.Add($"ai.minConfidence: '{SanitiseForMessage(GetString(section, "minConfidence"))}' is outside 0 to 1; using {ClampConfidence(min).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+
+        if (GetInt(section, "timeoutSeconds") is { } timeout && (timeout < 1 || timeout > MaxAiTimeoutSeconds))
+            warnings.Add($"ai.timeoutSeconds: {timeout.ToString(System.Globalization.CultureInfo.InvariantCulture)} is outside 1 to {MaxAiTimeoutSeconds}; using {LimitTimeoutSeconds(timeout).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
 
         foreach (var key in new[] { "costPerMillionInputTokens", "costPerMillionOutputTokens" })
         {

@@ -2,7 +2,7 @@
 
 This guide covers provisioning Azure AI resources for the EIP AI code review plugin. The `AICodeReviewPlugin` calls Azure AI Foundry (or Azure OpenAI) to perform semantic code review on PR diffs and return structured findings. Secrets are redacted from the diff before sending to the model.
 
-The plugin reaches the model through a provider-neutral client built from `ai.provider` (`azure-openai`, the default and the only provider today). The `azure-openai` client uses the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI .NET SDK; the deployment name is sent as the model. EIP asks for a JSON object (JSON object mode, no JSON schema) and reads the findings from it.
+The plugin reaches the model through a provider-neutral client built from `ai.provider` (`azure-openai` is the default and the only supported provider). The `azure-openai` client uses the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI .NET SDK; the deployment name is sent as the model. EIP asks for a JSON object (JSON object mode, no JSON schema) and reads the findings from it.
 
 ---
 
@@ -155,7 +155,7 @@ The AI plugin is configured via the `ai:` section in `policy.yml`:
 ```yaml
 ai:
   enabled: true
-  provider: azure-openai    # the only provider today (default); an unknown value skips AI review with an EIP-Config note
+  provider: azure-openai    # the default and the only supported provider; an unknown value skips AI review with an EIP-Config note
   model: gpt-4o             # model deployment name; deployment is an alias, and model wins when both are set
   timeoutSeconds: 60        # one provider call is cancelled after this long (1 to 600, default 60)
   maxTokens: 4096           # max completion tokens
@@ -186,15 +186,25 @@ Environment variables override policy values:
 
 The client calls `https://<resource>.openai.azure.com/openai/v1/`. `AZURE_AI_ENDPOINT` is the resource root; EIP appends `/openai/v1/` unless the endpoint already ends with it. No `api-version` is sent.
 
-`ai.baseUrl`, when set, replaces the endpoint from `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`). The endpoint guard accepts it only when:
+`ai.baseUrl`, when set, replaces the endpoint from `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`, and `AZURE_AI_ENDPOINT` is then not needed). EIP appends `/openai/v1/` to it in the same way as to the endpoint (a path that already ends with `/openai/v1` is kept, and one that ends with `/openai` gets `/v1`), so it cannot name a gateway with another path layout. The endpoint guard accepts it only when:
 
 - the URL is absolute, uses `https` and carries no user information;
 - the host is not `localhost`, a name ending in `.localhost`, `.local`, `.internal` or `.localdomain`, a single-label name, or a loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), carrier-grade NAT (`100.64.0.0/10`), unspecified, multicast or unique-local address, unless `ai.allowPrivateNetwork: true`;
-- the host is not a link-local address such as the cloud metadata address `169.254.169.254`, which `ai.allowPrivateNetwork` does not allow.
+- the host is not a link-local address such as the cloud metadata address `169.254.169.254`, which `ai.allowPrivateNetwork` does not allow;
+- an IPv6 address that carries an IPv4 address is checked as that IPv4 address (IPv4-mapped `::ffff:a.b.c.d`, IPv4-translated `::ffff:0:a.b.c.d`, NAT64 `64:ff9b::/96` and 6to4 `2002::/16`), so `[64:ff9b::7f00:1]` is the loopback address; the IPv4-compatible form `::a.b.c.d`, Teredo (`2001::/32`) and the local-use NAT64 prefix (`64:ff9b:1::/48`) are refused with every setting;
+- a host that ends in a number is read as an IPv4 address in its legacy forms (decimal, octal with a leading `0`, hexadecimal with `0x`, one to four parts), so `0x7f.1` and `2130706433` are the loopback address, and a numeric host that cannot be read that way is refused. A trailing dot on a host is ignored, and a punycode name (`xn--...`) is an ordinary public name.
 
-The guard reads the URL as written and does not resolve names. A refused `ai.baseUrl` skips AI review and adds one Info `EIP-Config` finding that names the reason and never the URL. With the default `policy-source: base` the policy comes from the pull request base commit, so a pull request cannot change where its own diff is sent.
+What the guard does not cover:
 
-`ai.timeoutSeconds` bounds one provider call. The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`.
+- The guard reads the URL as written and does not resolve names. A public name that resolves to a private address is not caught.
+- It applies to `ai.baseUrl` only. `AZURE_AI_ENDPOINT` is set by you, as a secret or a variable, and is not guarded: EIP checks only that it is an absolute `http` or `https` URL, so plain `http` is accepted.
+- With `policy-source: head` (or the advisory `head-fallback`) the policy comes from the pull request, so a pull request can set `ai.baseUrl` to any public `https` host and send `AZURE_AI_KEY` and the redacted diff there; the guard blocks only private and link-local ranges. The default `policy-source: base` reads the policy from the pull request base commit, so a pull request cannot change where its own diff is sent. Use `base` for any repository that has AI review on, and especially for gating runs.
+
+A refused `ai.baseUrl` skips AI review and adds one Info `EIP-Config` finding that names the reason and never the URL.
+
+`ai.timeoutSeconds` bounds one provider call (1 to 600, default 60). The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding.
+
+The OpenAI SDK has its own network timeout, which EIP sets to `ai.timeoutSeconds` plus 5 seconds so that the SDK never ends a call before EIP does. The SDK retries a call at most twice, after a transient failure such as a 429 or 5xx response or a network error. Every attempt and every wait between attempts falls inside `ai.timeoutSeconds`, because EIP cancels the whole call when that time passes.
 
 The two rates are examples, not a price list: set them from your own Azure price list. With no rates, the run records no estimated cost. See [Audit trail](#audit-trail).
 
@@ -234,6 +244,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
   "Ai": {
     "Enabled": true,
     "Status": "completed",
+    "Reason": null,
     "Provider": "azure-openai",
     "Model": "gpt-4o",
     "PromptVersion": "review-v1",
@@ -255,7 +266,8 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | Field | Meaning |
 |-------|---------|
 | `Enabled` | The value of `ai.enabled` in the effective policy |
-| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, an unsupported `ai.provider`, a refused `ai.baseUrl`, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
+| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, an unsupported `ai.provider`, a refused `ai.baseUrl`, a diff that could not be redacted in time, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
+| `Reason` | A short code when the plugin skipped the call after it had set it up: `diff-redaction-timed-out`. Null otherwise |
 | `Provider` | A short label from the client factory for the provider that served the call (`azure-openai` for the Azure client). Never an endpoint URL |
 | `Model` | The model or deployment name from the configuration (`ai.model` or `AZURE_AI_DEPLOYMENT`). The endpoint and key are never recorded |
 | `PromptVersion` | The version of the built-in prompt templates |
@@ -263,7 +275,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | `InputTokens`, `OutputTokens` | From the response usage; null when no response arrived |
 | `EstimatedCost`, `Currency` | Tokens times the policy rates (`ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`, set for the configured model), divided by one million. Null unless both rates are set and the response reported usage |
 | `Truncated` | True when the diff or the PR context was cut to fit a limit |
-| `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems`. `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` because a redaction pattern timed out (two seconds per pattern), so nothing of that text reaches the model |
+| `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems`. `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` because a redaction pattern timed out (two seconds per pattern) or the run's redaction time budget (ten seconds) was used up, so nothing of that text reaches the model. Such a text adds nothing to the other counts |
 | `FindingsReturned`, `FindingsKept` | AI findings before and after `ai.minConfidence` |
 | `MinConfidence`, `FindingsBelowMinConfidence` | The threshold that applied and the number of findings it dropped |
 
@@ -277,7 +289,7 @@ Redaction and `ai.minConfidence` run in the host, independent of the model clien
 
 ## Security
 
-- **Secret redaction:** Before sending anything to Azure, EIP redacts all patterns matched by `secretScan.patterns` (AWS keys, GitHub PATs, private keys, etc.) and common PII (emails, IP addresses). This covers the diff, the pull request title and body, and linked work-item text, and runs before any text is truncated. Redacted content is replaced with `[REDACTED:<pattern-id>]`, and the number of replacements per source is recorded in the audit block.
+- **Secret redaction:** Before sending anything to Azure, EIP redacts all patterns matched by `secretScan.patterns` (AWS keys, GitHub PATs, private keys, etc.) and common PII (emails, IP addresses). This covers the diff, the pull request title and body, and linked work-item text, and runs before any text is truncated. Redacted content is replaced with `[REDACTED:<pattern-id>]`, and the number of replacements per source is recorded in the audit block. A pattern that exceeds its two-second match timeout, or a run that exceeds its ten-second redaction time budget (shared by every text of the run), replaces the whole text it was applied to with `[REDACTED:timeout]`, so nothing of that text is sent. When the diff itself is replaced this way, EIP makes no model call and records `Status: "skipped"` with `Reason: "diff-redaction-timed-out"`.
 - **No endpoint or key in output:** The console log, the artefacts and the audit block never contain the endpoint, the key or an exception message from the service; a failed call logs only the exception type.
 - **API key storage:** Store API keys in GitHub Actions secrets or environment variables. Never commit them to policy.yml or code.
 - **Network:** Calls go to your Azure endpoint over HTTPS. No data is sent to third-party services. An `ai.baseUrl` override must pass the endpoint guard (https, no loopback, link-local or private address unless `ai.allowPrivateNetwork` is true).
