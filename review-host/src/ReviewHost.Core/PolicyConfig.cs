@@ -100,7 +100,7 @@ public sealed record AIConfig
     public string Model => Deployment;
     /// <summary>Optional <c>ai.baseUrl</c> override. It must pass the endpoint guard: https, and no loopback, link-local or private address unless <see cref="AllowPrivateNetwork"/>.</summary>
     public string? BaseUrl { get; init; }
-    /// <summary>When true, <see cref="BaseUrl"/> may name a loopback or private-network host (<c>ai.allowPrivateNetwork</c>). Link-local addresses stay refused.</summary>
+    /// <summary>When true, <see cref="BaseUrl"/> may name a loopback or private-network host (<c>ai.allowPrivateNetwork</c>). Link-local addresses stay refused. With <c>ollama</c> it also allows plain http for a loopback host.</summary>
     public bool AllowPrivateNetwork { get; init; }
     /// <summary>
     /// Host names that <see cref="BaseUrl"/> may name (<c>ai.allowedHosts</c>), exact names without scheme, port or path, compared without regard to case.

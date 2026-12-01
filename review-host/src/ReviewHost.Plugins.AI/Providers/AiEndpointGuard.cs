@@ -28,6 +28,8 @@ internal static class AiEndpointGuard
     internal const string EmbeddedAddress = "IPv6 addresses in the IPv4-compatible, Teredo and local-use NAT64 forms are not allowed";
     internal const string InvalidNumericHost = "a host that ends in a number must be a valid IPv4 address";
 
+    internal const string PlainHttpNeedsLoopback = "http is allowed only for a loopback host (localhost, 127.0.0.0/8 or ::1) together with ai.allowPrivateNetwork: true";
+
     internal const string NotInAllowList = "the host is not listed in ai.allowedHosts";
     internal const string NoAllowList = "ai.allowedHosts must list the host";
 
@@ -142,6 +144,94 @@ internal static class AiEndpointGuard
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The endpoint rules of the <c>ollama</c> provider. They are those of <see cref="TryValidate(string?, bool, out Uri?, out string?)"/> with one exception: a plain <c>http</c> URL is accepted when
+    /// <paramref name="allowPrivateNetwork"/> is true and the host is a loopback name or address (<c>localhost</c>, 127.0.0.0/8, <c>::1</c>, in the forms the guard reads), because a model server on the
+    /// same machine as the review has no TLS. Any other <c>http</c> URL is refused (<see cref="PlainHttpNeedsLoopback"/>), and user information, link-local addresses and the other address rules apply to both
+    /// schemes. The URL is read as written; no name is resolved.
+    /// </summary>
+    public static bool TryValidateOllamaAddress(string? url, bool allowPrivateNetwork, out Uri? uri, out string? reason)
+    {
+        uri = null;
+        reason = null;
+
+        var candidate = url;
+        Uri? plainHttp = null;
+        if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var parsed) && string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrEmpty(parsed.UserInfo))
+            {
+                reason = HasUserInfo;
+                return false;
+            }
+
+            if (!allowPrivateNetwork || !IsLoopbackHost(parsed.DnsSafeHost))
+            {
+                reason = PlainHttpNeedsLoopback;
+                return false;
+            }
+
+            // The other rules are checked on the same address as https.
+            plainHttp = parsed;
+            candidate = "https://" + parsed.Authority + parsed.PathAndQuery;
+        }
+
+        if (!TryValidate(candidate, allowPrivateNetwork, out var guarded, out reason) || guarded == null)
+            return false;
+
+        uri = plainHttp ?? guarded;
+        return true;
+    }
+
+    /// <summary>
+    /// As <see cref="TryValidateOllamaAddress"/>, and the host must be in <paramref name="allowedHosts"/> when that list is not empty. A host that is not a loopback host needs the list; a loopback host
+    /// does not, because the request never leaves the machine.
+    /// </summary>
+    public static bool TryValidateOllama(string? url, bool allowPrivateNetwork, IReadOnlyList<string>? allowedHosts, out Uri? uri, out string? reason)
+    {
+        if (!TryValidateOllamaAddress(url, allowPrivateNetwork, out uri, out reason))
+            return false;
+
+        if (allowedHosts is not { Count: > 0 })
+        {
+            if (IsLoopbackHost(uri!.DnsSafeHost))
+                return true;
+            uri = null;
+            reason = NoAllowList;
+            return false;
+        }
+
+        if (!IsAllowedHost(uri!.DnsSafeHost, allowedHosts))
+        {
+            uri = null;
+            reason = NotInAllowList;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>True when <paramref name="host"/> is <c>localhost</c> or a loopback address (127.0.0.0/8, <c>::1</c>, an IPv4-mapped loopback), read in the forms <see cref="TryValidate(string?, bool, out Uri?, out string?)"/> reads.</summary>
+    internal static bool IsLoopbackHost(string host)
+    {
+        var name = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (name == "localhost")
+            return true;
+
+        IPAddress? address;
+        if (!name.Contains(':') && EndsInNumber(name))
+        {
+            if (!TryParseLegacyIPv4(name, out address))
+                return false;
+        }
+        else if (!IPAddress.TryParse(name, out address))
+        {
+            return false;
+        }
+
+        return address != null && IPAddress.IsLoopback(Unmap(address));
     }
 
     /// <summary>
