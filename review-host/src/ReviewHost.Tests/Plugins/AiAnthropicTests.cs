@@ -564,7 +564,7 @@ public class AiAnthropicTests
             {
                 ApiKey = TestKey,
                 BaseUrl = $"http://127.0.0.1:{port}",
-                HttpClient = AiClientFactory.CreateHttpClient(null),
+                HttpClient = AiClientFactory.CreateAnthropicHttpClient(null),
                 MaxRetries = AiClientFactory.MaxSdkRetries,
                 Timeout = TimeSpan.FromSeconds(15)
             };

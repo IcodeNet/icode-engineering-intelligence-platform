@@ -189,8 +189,10 @@ public static class AiClientFactory
     /// <summary>
     /// The client for <c>anthropic</c>: the official Anthropic client against <see cref="ResolveAnthropicBaseUrl"/>, with the key from
     /// <c>ANTHROPIC_API_KEY</c> (required), adapted to <see cref="IChatClient"/> with <c>AsIChatClient</c>. The base URL, the key, the HTTP
-    /// client (no redirects), the retries and the timeout are all set here, so the SDK reads no credential or base URL from its own environment
-    /// variables (<c>ANTHROPIC_AUTH_TOKEN</c>, <c>ANTHROPIC_BASE_URL</c>, profiles).
+    /// client (no redirects), the retries and the timeout are set here. An explicit key and an explicit base URL take precedence over the SDK's own
+    /// environment variables (<c>ANTHROPIC_AUTH_TOKEN</c> is ignored when a key is passed, <c>ANTHROPIC_BASE_URL</c> when a base URL is passed;
+    /// <c>AiAnthropicEnvironmentTests</c> checks both on the wire). <see cref="AnthropicHeaderFilter"/> removes any other header, such as one injected
+    /// through <c>ANTHROPIC_CUSTOM_HEADERS</c>.
     /// </summary>
     private static IChatClient BuildAnthropic(AiProviderConfig config, HttpMessageHandler? handler)
     {
@@ -206,7 +208,7 @@ public static class AiClientFactory
         {
             ApiKey = apiKey.Trim(),
             BaseUrl = baseUrl.ToString(),
-            HttpClient = CreateHttpClient(handler),
+            HttpClient = CreateAnthropicHttpClient(handler),
             MaxRetries = MaxSdkRetries,
             Timeout = (config.Timeout > TimeSpan.Zero ? config.Timeout : MeaiAiChatClient.FallbackTimeout) + NetworkTimeoutMargin
         };
@@ -325,6 +327,10 @@ public static class AiClientFactory
     /// </summary>
     private static HttpClientPipelineTransport CreateTransport(HttpMessageHandler? handler) =>
         new(CreateHttpClient(handler));
+
+    /// <summary>The HTTP client of the Anthropic client: <see cref="CreateHttpClient"/> behind <see cref="AnthropicHeaderFilter"/>.</summary>
+    internal static HttpClient CreateAnthropicHttpClient(HttpMessageHandler? handler) =>
+        new(new AnthropicHeaderFilter(handler ?? CreateHandler())) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>The HTTP client of a provider SDK: over <paramref name="handler"/> (<see cref="CreateHandler"/> when null) and with no timeout of its own.</summary>
     internal static HttpClient CreateHttpClient(HttpMessageHandler? handler) =>
