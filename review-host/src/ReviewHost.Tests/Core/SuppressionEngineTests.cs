@@ -1,5 +1,6 @@
 using ReviewHost.Contracts;
 using ReviewHost.Core;
+using ReviewHost.Tests.Skills;
 
 namespace ReviewHost.Tests.Core;
 
@@ -31,6 +32,49 @@ public class SuppressionEngineTests : IDisposable
         Message = $"Finding from {rule}", File = file, Category = "Test",
         Line = line
     };
+
+    // --- Unsafe changed files ---
+
+    [SymlinkFact]
+    public void InlineSuppression_SymlinkedChangedFile_IsNotReadAndIsNotedOnce()
+    {
+        WriteFile("real.ts", "const secret = 'key'; // eip-ignore:SecretScan\n");
+        File.CreateSymbolicLink(Path.Combine(_repoRoot, "link.ts"), Path.Combine(_repoRoot, "real.ts"));
+        File.CreateSymbolicLink(Path.Combine(_repoRoot, "link2.ts"), Path.Combine(_repoRoot, "real.ts"));
+        var findings = new[] { MakeFinding("SecretScan", "link.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, ["link.ts", "link2.ts"], []);
+
+        Assert.False(result.First(f => f.Rule == "SecretScan").IsSuppressed);
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(Severity.Info, note.Severity);
+        Assert.Contains("2 changed file(s) were not read", note.Message);
+    }
+
+    [SymlinkFact]
+    public void InlineSuppressionsDisabled_SymlinkedChangedFile_IsNotCounted()
+    {
+        WriteFile("real.ts", "// eip-ignore:SecretScan\n");
+        File.CreateSymbolicLink(Path.Combine(_repoRoot, "link.ts"), Path.Combine(_repoRoot, "real.ts"));
+
+        var result = SuppressionEngine.Apply([], _repoRoot, ["link.ts"], [], allowInline: false);
+
+        var note = Assert.Single(result);
+        Assert.Contains("symbolic link", note.Message);
+        Assert.DoesNotContain("marker(s) in changed files were ignored", note.Message);
+    }
+
+    [Fact]
+    public void InlineSuppression_OversizeChangedFile_IsNotRead()
+    {
+        WriteFile("big.ts", "// eip-ignore:SecretScan\n" + new string('x', (int)CustomRuleLimits.MaxFileBytes + 10));
+        var findings = new[] { MakeFinding("SecretScan", "big.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, ["big.ts"], []);
+
+        Assert.False(result.First(f => f.Rule == "SecretScan").IsSuppressed);
+        Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+    }
 
     // --- Inline suppression tests ---
 

@@ -60,7 +60,10 @@ public sealed class CustomRulesSkill : IReviewSkill
             var budget = _budget ?? (fromHead ? CustomRuleBudget.Head : CustomRuleBudget.Default);
             if (fromHead)
                 warnings.Add($"customRules: the policy comes from the pull request head (policy source '{source}'); rules run with a stricter budget of {budget.RuleTime.TotalSeconds:0.#} s per rule and {budget.TotalTime.TotalSeconds:0.#} s in total");
-            Scan(context, config.Rules, budget, findings, warnings);
+            var skips = new SafeReadSkips();
+            Scan(context, config.Rules, budget, findings, warnings, skips);
+            if (skips.ToNote("customRules") is { } skipNote)
+                warnings.Add(skipNote + "; whole-file rules skip them");
         }
 
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
@@ -68,7 +71,7 @@ public sealed class CustomRulesSkill : IReviewSkill
         return result;
     }
 
-    private void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, CustomRuleBudget budget, List<Finding> findings, List<string> warnings)
+    private void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, CustomRuleBudget budget, List<Finding> findings, List<string> warnings, SafeReadSkips skips)
     {
         var hasDiff = !string.IsNullOrEmpty(context.UnifiedDiff);
         var added = ParseAddedLines(context.UnifiedDiff);
@@ -77,7 +80,6 @@ public sealed class CustomRulesSkill : IReviewSkill
         var stopped = new HashSet<CustomRule>();
         var capNoted = new HashSet<CustomRule>();
         var used = new Dictionary<CustomRule, TimeSpan>();
-        var readNotes = new HashSet<string>();
         var linesCapNoted = false;
         var scanStart = _clock();
 
@@ -128,10 +130,13 @@ public sealed class CustomRulesSkill : IReviewSkill
                 }
                 else
                 {
-                    wholeFile ??= ReadLines(context.RepoRoot, file, readNotes, warnings);
+                    wholeFile ??= ReadWholeFile(context.RepoRoot, file, skips);
                     lines = wholeFile;
                 }
 
+                // A pattern on the backtracking engine can spend the whole match timeout on every line, so its budget is checked
+                // on every line; the linear-time engine is checked every BudgetCheckInterval lines.
+                var checkEvery = rule.Pattern.Options.HasFlag(RegexOptions.NonBacktracking) ? CustomRuleLimits.BudgetCheckInterval : 1;
                 var scanned = 0;
                 var matches = 0;
                 foreach (var line in lines)
@@ -146,7 +151,7 @@ public sealed class CustomRulesSkill : IReviewSkill
                         break;
                     }
 
-                    if (scanned % CustomRuleLimits.BudgetCheckInterval == 0)
+                    if (scanned % checkEvery == 0)
                     {
                         if (RuleOverBudget(rule, ref mark))
                             break;
@@ -187,6 +192,14 @@ public sealed class CustomRulesSkill : IReviewSkill
                     RuleOverBudget(rule, ref mark);
             }
         }
+    }
+
+    /// <summary>Reads the lines of a changed file for whole-file rules through <see cref="SafeFileReader"/>; an unsafe file gives no lines and is counted in <paramref name="skips"/>.</summary>
+    private static IReadOnlyList<ScanLine> ReadWholeFile(string repoRoot, string file, SafeReadSkips skips)
+    {
+        var result = SafeFileReader.ReadLines(repoRoot, file, CustomRuleLimits.MaxLinesPerFile);
+        skips.Record(result.Status);
+        return result.Lines.Select(l => new ScanLine(l.Number, l.Text)).ToList();
     }
 
     private static Finding CreateFinding(CustomRule rule, string file, int line) => new()
@@ -308,105 +321,5 @@ public sealed class CustomRulesSkill : IReviewSkill
             path = path[2..];
         path = NormalisePath(path);
         return path.Length == 0 ? null : path;
-    }
-
-    /// <summary>
-    /// Reads the lines of a changed file for whole-file rules. The path must stay inside the repository, no component of it may be a
-    /// symbolic link or reparse point, and it must be a regular file of at most <see cref="CustomRuleLimits.MaxFileBytes"/> bytes
-    /// (a git checkout holds only regular files, symbolic links and submodule directories). Anything else gives no lines, with one
-    /// note per kind in <paramref name="warnings"/>. Lines split on <c>\n</c> only, as git counts them, and the reader keeps at most
-    /// <see cref="CustomRuleLimits.MaxLineLength"/> characters of a line, so a very long line is never held in memory.
-    /// </summary>
-    internal static IReadOnlyList<ScanLine> ReadLines(string repoRoot, string file, HashSet<string> notes, List<string> warnings)
-    {
-        void Note(string text)
-        {
-            if (notes.Add(text))
-                warnings.Add(text);
-        }
-
-        try
-        {
-            var root = Path.GetFullPath(repoRoot);
-            var full = Path.GetFullPath(Path.Combine(root, file.Replace('/', Path.DirectorySeparatorChar)));
-            var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(rootWithSeparator, StringComparison.Ordinal))
-                return [];
-
-            var current = root;
-            foreach (var part in Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar))
-            {
-                current = Path.Combine(current, part);
-                FileAttributes attributes;
-                try
-                {
-                    attributes = File.GetAttributes(current);
-                }
-                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-                {
-                    return [];
-                }
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    Note("customRules: a changed file is a symbolic link or is under one; whole-file rules skip it");
-                    return [];
-                }
-            }
-
-            var attrs = File.GetAttributes(full);
-            if ((attrs & (FileAttributes.Directory | FileAttributes.Device)) != 0)
-                return [];
-            if (new FileInfo(full).Length > CustomRuleLimits.MaxFileBytes)
-            {
-                Note($"customRules: a changed file is larger than {CustomRuleLimits.MaxFileBytes / (1024 * 1024)} MB; whole-file rules skip it");
-                return [];
-            }
-
-            var lines = new List<ScanLine>();
-            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(stream);
-            var buffer = new char[4096];
-            var line = new System.Text.StringBuilder();
-            var number = 1;
-            var charsRead = 0L;
-            int read;
-            while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
-            {
-                charsRead += read;
-                if (charsRead > CustomRuleLimits.MaxFileBytes)
-                {
-                    Note($"customRules: a changed file is larger than {CustomRuleLimits.MaxFileBytes / (1024 * 1024)} MB; whole-file rules skip it");
-                    return [];
-                }
-                for (var i = 0; i < read; i++)
-                {
-                    var c = buffer[i];
-                    if (c == '\n')
-                    {
-                        lines.Add(new ScanLine(number++, Finish(line)));
-                        if (number > CustomRuleLimits.MaxLinesPerFile + 1)
-                            return lines;
-                    }
-                    else if (line.Length < CustomRuleLimits.MaxLineLength + 1)
-                    {
-                        line.Append(c);
-                    }
-                }
-            }
-            if (line.Length > 0)
-                lines.Add(new ScanLine(number, Finish(line)));
-            return lines;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return [];
-        }
-    }
-
-    private static string Finish(System.Text.StringBuilder line)
-    {
-        var text = line.ToString().TrimEnd('\r');
-        line.Clear();
-        return text;
     }
 }

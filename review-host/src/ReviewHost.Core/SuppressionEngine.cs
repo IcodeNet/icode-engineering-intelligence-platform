@@ -35,15 +35,18 @@ public static class SuppressionEngine
         DateTime? referenceDate = null,
         bool allowInline = true)
     {
-        var ignoredMarkers = allowInline ? 0 : CountInlineMarkers(repoRoot, changedFiles);
+        var skips = new SafeReadSkips();
+        var ignoredMarkers = allowInline ? 0 : CountInlineMarkers(repoRoot, changedFiles, skips);
         if (findings.Count == 0 && ignoredMarkers == 0)
-            return findings;
+            return skips.ToNote("inline suppressions") is { } note
+                ? new List<Finding>(ConfigFindings.FromWarnings(new[] { note + "; eip-ignore markers in them are not read" }))
+                : findings;
 
         var today = referenceDate ?? DateTime.UtcNow.Date;
 
         // Build inline suppression lookup: file -> line -> set of suppressed rule IDs
         var inlineSuppressions = allowInline
-            ? BuildInlineSuppressions(repoRoot, changedFiles)
+            ? BuildInlineSuppressions(repoRoot, changedFiles, skips)
             : new Dictionary<string, Dictionary<int, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
 
         // Build active policy suppressions (filter expired)
@@ -104,24 +107,25 @@ public static class SuppressionEngine
             });
         }
 
+        if (skips.ToNote("inline suppressions") is { } skipNote)
+            result.AddRange(ConfigFindings.FromWarnings(new[] { skipNote + "; eip-ignore markers in them are not read" }));
+
         return result;
     }
 
-    /// <summary>Counts <c>eip-ignore</c> markers in the changed files.</summary>
-    internal static int CountInlineMarkers(string repoRoot, IReadOnlyList<string> changedFiles)
+    /// <summary>
+    /// Counts <c>eip-ignore</c> markers in the changed files. Files that are not safe to read (see <see cref="SafeFileReader"/>)
+    /// are skipped and counted in <paramref name="skips"/>.
+    /// </summary>
+    internal static int CountInlineMarkers(string repoRoot, IReadOnlyList<string> changedFiles, SafeReadSkips? skips = null)
     {
         var count = 0;
         foreach (var relPath in changedFiles)
         {
-            var fullPath = Path.Combine(repoRoot, relPath);
-            if (!File.Exists(fullPath))
-                continue;
-            try
-            {
-                foreach (var line in File.ReadAllLines(fullPath))
-                    count += InlineMarkerPattern.Matches(line).Count;
-            }
-            catch { }
+            var read = SafeFileReader.ReadLines(repoRoot, relPath);
+            skips?.Record(read.Status);
+            foreach (var line in read.Lines)
+                count += InlineMarkerPattern.Matches(line.Text).Count;
         }
         return count;
     }
@@ -132,28 +136,23 @@ public static class SuppressionEngine
     /// A marker on line N suppresses findings on lines N and N+1 (same line or line below).
     /// </summary>
     internal static Dictionary<string, Dictionary<int, HashSet<string>>> BuildInlineSuppressions(
-        string repoRoot, IReadOnlyList<string> changedFiles)
+        string repoRoot, IReadOnlyList<string> changedFiles, SafeReadSkips? skips = null)
     {
         var result = new Dictionary<string, Dictionary<int, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var relPath in changedFiles)
         {
-            var fullPath = Path.Combine(repoRoot, relPath);
-            if (!File.Exists(fullPath))
-                continue;
-
-            string[] lines;
-            try { lines = File.ReadAllLines(fullPath); }
-            catch { continue; }
+            var read = SafeFileReader.ReadLines(repoRoot, relPath);
+            skips?.Record(read.Status);
 
             var fileSuppressions = new Dictionary<int, HashSet<string>>();
-            for (var i = 0; i < lines.Length; i++)
+            foreach (var line in read.Lines)
             {
-                var matches = InlineMarkerPattern.Matches(lines[i]);
+                var matches = InlineMarkerPattern.Matches(line.Text);
                 foreach (Match m in matches)
                 {
                     var ruleId = m.Groups[1].Value.Trim();
-                    var lineNumber = i + 1; // 1-based
+                    var lineNumber = line.Number; // 1-based
 
                     // Suppress on this line
                     AddSuppression(fileSuppressions, lineNumber, ruleId);

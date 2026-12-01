@@ -1,3 +1,4 @@
+using ReviewHost.Core;
 using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 using static ReviewHost.Skills.Dimensions.DiffAnalysisHelpers;
@@ -105,7 +106,10 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
 
                 try
                 {
-                    var content = File.ReadAllText(fileInfo.FullName);
+                    var read = SafeFileReader.ReadText(context.RepoRoot, relativePath);
+                    if (read.Status != SafeReadStatus.Ok)
+                        continue;
+                    var content = read.Text;
                     if (Regex.IsMatch(content, importPattern, RegexOptions.IgnoreCase))
                         importerCount++;
                 }
