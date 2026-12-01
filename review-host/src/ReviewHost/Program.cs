@@ -46,6 +46,7 @@ if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPat
 if (string.IsNullOrWhiteSpace(baseSha) || string.IsNullOrWhiteSpace(headSha))
     configWarnings.Add("EIP_BASE_SHA or EIP_HEAD_SHA not set; diff and changed files unavailable.");
 
+configWarnings.AddRange(PolicyLoader.GetBooleanWarnings(effectivePolicyPath));
 var gate = PolicyLoader.LoadGate(effectivePolicyPath);
 
 // Populate context with changed files and unified diff when base/head refs available.
