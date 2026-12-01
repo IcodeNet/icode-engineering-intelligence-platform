@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 
 namespace ReviewHost.Tests.Core;
@@ -121,6 +122,65 @@ public class PolicyLoaderAiProviderTests
             """);
 
         Assert.Equal(expected, config.TimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData("0", "ai.timeoutSeconds: 0 is outside 1 to 600; using 60")]
+    [InlineData("-5", "ai.timeoutSeconds: -5 is outside 1 to 600; using 60")]
+    [InlineData("601", "ai.timeoutSeconds: 601 is outside 1 to 600; using 600")]
+    [InlineData("9999", "ai.timeoutSeconds: 9999 is outside 1 to 600; using 600")]
+    public void GetAIConfigWarnings_ATimeoutOutsideOneToSixHundred_IsAnInfoNote_NotASilentLimit(string value, string expected)
+    {
+        var path = WriteTempPolicy($"""
+            ai:
+              enabled: true
+              timeoutSeconds: {value}
+            """);
+        try
+        {
+            var warning = Assert.Single(PolicyLoader.GetAIConfigWarnings(path));
+            Assert.Equal(expected, warning);
+
+            var finding = Assert.Single(ConfigFindings.FromWarnings([warning]));
+            Assert.Equal(GateLogic.ConfigurationRule, finding.Rule);
+            Assert.Equal(Severity.Info, finding.Severity);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("60")]
+    [InlineData("600")]
+    public void GetAIConfigWarnings_ATimeoutInRange_AddsNoNote(string value)
+    {
+        var path = WriteTempPolicy($"""
+            ai:
+              timeoutSeconds: {value}
+            """);
+        try
+        {
+            Assert.Empty(PolicyLoader.GetAIConfigWarnings(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SchemaFile_LimitsTimeoutSecondsToOneToSixHundred()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "policy", "policy.schema.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var timeout = doc.RootElement.GetProperty("properties").GetProperty("ai").GetProperty("properties").GetProperty("timeoutSeconds");
+
+        Assert.Equal("integer", timeout.GetProperty("type").GetString());
+        Assert.Equal(1, timeout.GetProperty("minimum").GetInt32());
+        Assert.Equal(600, timeout.GetProperty("maximum").GetInt32());
     }
 
     [Fact]

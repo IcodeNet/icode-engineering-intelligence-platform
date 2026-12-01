@@ -123,21 +123,45 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     /// <summary>
     /// Redacts the diff and the PR context, builds the prompt, calls the client once and records the usage on
     /// <see cref="ReviewContext.AiAudit"/>. Takes no environment or policy input so that a stub client can drive it.
+    /// All texts of the run share one redaction time budget (<paramref name="redactionBudget"/>, default
+    /// <see cref="RedactionBudget.DefaultTotal"/>). When the diff itself is replaced by the timeout marker the call is skipped and the
+    /// audit records <c>skipped</c> with <see cref="AiAuditReasons.DiffRedactionTimedOut"/>.
     /// </summary>
     internal IReadOnlyList<Finding> Review(
         ReviewContext context,
         AIConfig aiConfig,
         string deployment,
         IReadOnlyList<SecretPattern> secretPatterns,
-        IAiChatClient client)
+        IAiChatClient client,
+        TimeSpan? redactionBudget = null)
     {
         var tally = new AiRedactionTally();
+        var budget = new RedactionBudget(redactionBudget ?? RedactionBudget.DefaultTotal);
 
-        var diffResult = SecretRedactionService.RedactCounted(context.UnifiedDiff ?? "", secretPatterns);
+        var diffResult = SecretRedactionService.RedactCounted(context.UnifiedDiff ?? "", secretPatterns, SecretRedactionService.DefaultMatchTimeout, budget);
         var redactedDiff = diffResult.Text;
         tally.Add(AiRedactionSource.Diff, diffResult);
 
         var systemPrompt = GetEffectiveSystemPrompt(aiConfig, context);
+        var promptSha256 = ComputePromptSha256(systemPrompt);
+
+        if (diffResult.Timeouts > 0)
+        {
+            // A diff that is only the timeout marker cannot yield a useful review, so no call is made.
+            Console.WriteLine("AICodeReview: skipped (the diff could not be redacted within the time limit).");
+            context.AiAudit.Record(new AiCallRecord
+            {
+                Status = AiAuditStatus.Skipped,
+                Reason = AiAuditReasons.DiffRedactionTimedOut,
+                Provider = client.Provider,
+                Model = deployment,
+                PromptVersion = PromptVersion,
+                PromptSha256 = promptSha256,
+                Truncated = false,
+                Redactions = tally.ToCounts()
+            });
+            return [];
+        }
 
         var estimatedInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(systemPrompt);
         var estimatedInputCost = EstimateInputCost(estimatedInputTokens, aiConfig);
@@ -152,12 +176,10 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         Console.WriteLine($"AICodeReview: using deployment '{deployment}'.");
 
-        var prIntent = BuildPrIntentSection(context, secretPatterns, tally);
+        var prIntent = BuildPrIntentSection(context, secretPatterns, tally, budget);
         var userMessage = string.IsNullOrWhiteSpace(prIntent)
             ? UserPlainHead + redactedDiff + UserTail
             : UserContextHead + prIntent + UserContextMid + redactedDiff + UserTail;
-
-        var promptSha256 = ComputePromptSha256(systemPrompt);
 
         AiChatResponse response;
         try
@@ -328,15 +350,15 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     /// <summary>
     /// Build PR/ticket intent section for the AI user message (title, body, linked work items). Each text passes through
     /// <see cref="SecretRedactionService"/> before it is truncated, and the replacements are counted by source in
-    /// <paramref name="tally"/>. Capped at <see cref="MaxPrIntentChars"/>.
+    /// <paramref name="tally"/>. The texts share <paramref name="budget"/> when one is given. Capped at <see cref="MaxPrIntentChars"/>.
     /// </summary>
-    internal static string BuildPrIntentSection(ReviewContext context, IReadOnlyList<SecretPattern> secretPatterns, AiRedactionTally? tally = null)
+    internal static string BuildPrIntentSection(ReviewContext context, IReadOnlyList<SecretPattern> secretPatterns, AiRedactionTally? tally = null, RedactionBudget? budget = null)
     {
         string Scrub(string? text, AiRedactionSource source)
         {
             if (string.IsNullOrEmpty(text))
                 return text ?? "";
-            var result = SecretRedactionService.RedactCounted(text, secretPatterns);
+            var result = SecretRedactionService.RedactCounted(text, secretPatterns, SecretRedactionService.DefaultMatchTimeout, budget);
             tally?.Add(source, result);
             return result.Text;
         }

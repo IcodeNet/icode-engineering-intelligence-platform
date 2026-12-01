@@ -11,8 +11,10 @@ public sealed record AiAudit
 {
     /// <summary>The value of <c>ai.enabled</c> in the effective policy.</summary>
     public bool Enabled { get; init; }
-    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c> or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
+    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c>, a diff that could not be redacted in time or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
     public string Status { get; init; } = AiAuditStatus.Disabled;
+    /// <summary>A short reason code when the plugin recorded <c>skipped</c> after it had set up the call (see <see cref="AiAuditReasons"/>); null otherwise.</summary>
+    public string? Reason { get; init; }
     /// <summary>The provider that served the call, for example <c>azure-openai</c>. Never an endpoint URL or a key.</summary>
     public string? Provider { get; init; }
     /// <summary>The model or deployment name that was called.</summary>
@@ -52,6 +54,13 @@ public static class AiAuditStatus
     public const string Failed = "failed";
 }
 
+/// <summary>The values of <see cref="AiAudit.Reason"/>.</summary>
+public static class AiAuditReasons
+{
+    /// <summary>The diff could not be redacted before the time limit, so no part of it was sent and no call was made.</summary>
+    public const string DiffRedactionTimedOut = "diff-redaction-timed-out";
+}
+
 /// <summary>Builds the <see cref="AiAudit"/> of a run and filters AI findings by confidence.</summary>
 public static class AiAuditBuilder
 {
@@ -83,6 +92,7 @@ public static class AiAuditBuilder
         return counts with
         {
             Status = call.Status,
+            Reason = call.Reason,
             Provider = call.Provider,
             Model = call.Model,
             PromptVersion = call.PromptVersion,
