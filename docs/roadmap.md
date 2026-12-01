@@ -52,7 +52,8 @@ Room to grow without reworking the core.
 Deeper signal and the data to act on it.
 
 - AI code review (Azure AI Foundry / Azure OpenAI), advisory only
-- Secret and PII redaction before AI calls; cost and token budgets
+- Secret and PII redaction before AI calls, covering the diff, the pull request title and body and work-item text; cost and token budgets
+- AI audit block in `run-summary.json` (schema 1.2): deployment, prompt hash and version, tokens, estimated cost from policy rates, truncation, redaction counts and finding counts; `ai.minConfidence` applied by the host
 - Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
 - Finding persistence in Azure Blob Storage
 - `run-summary.json` with trend aggregates and a weekly trend report
@@ -72,7 +73,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 |-----------|--------------|
 | **Repository skills as AI context** | Optionally read `.agents/skills/**` (and `AGENTS.md`) into the AI review prompt, within a character budget. See [plan-repo-skills-context.md](plan-repo-skills-context.md). |
 | **MCP work-item provider** | An alternative `IWorkItemContextProvider` that uses MCP when available, with the same context shape. |
-| **AI governance and audit trail** | Per-run AI usage (tokens, cost), confidence thresholds and an optional human-review-required flag, recorded in an audit artefact. |
+| **AI human-review flag** | An optional human-review-required flag for AI findings, recorded in the AI audit block of `run-summary.json`. |
 
 ### Signal quality and visibility
 

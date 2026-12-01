@@ -85,4 +85,31 @@ public class SecretRedactionServiceTests
         Assert.Contains("[REDACTED:aws-access-key]", result);
         Assert.Contains("[REDACTED:github-pat]", result);
     }
+
+    [Fact]
+    public void RedactCounted_CountsEveryReplacement_AcrossPolicyAndPiiPatterns()
+    {
+        var patterns = new List<SecretPattern> { new("aws-access-key", "AKIA[0-9A-Z]{16}") };
+
+        var result = SecretRedactionService.RedactCounted("a AKIA" + "IOSFODNN7EXAMPLE b AKIA" + "IOSFODNN7EXAMPL2 c dev@acme-co.example d 10.1.2.3", patterns);
+
+        Assert.Equal(4, result.Count);
+        Assert.Equal("a [REDACTED:aws-access-key] b [REDACTED:aws-access-key] c [REDACTED:email] d [REDACTED:ipv4]", result.Text);
+    }
+
+    [Fact]
+    public void RedactCounted_NothingToRedact_CountsZero_AndEmptyInputIsReturned()
+    {
+        Assert.Equal(new RedactionResult("plain text", 0), SecretRedactionService.RedactCounted("plain text", []));
+        Assert.Equal(new RedactionResult("", 0), SecretRedactionService.RedactCounted("", []));
+    }
+
+    [Fact]
+    public void Redact_ReturnsTheSameTextAsRedactCounted()
+    {
+        var patterns = new List<SecretPattern> { new("aws-access-key", "AKIA[0-9A-Z]{16}") };
+        var content = "k AKIA" + "IOSFODNN7EXAMPLE and dev@acme-co.example";
+
+        Assert.Equal(SecretRedactionService.RedactCounted(content, patterns).Text, SecretRedactionService.Redact(content, patterns));
+    }
 }

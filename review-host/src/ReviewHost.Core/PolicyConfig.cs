@@ -70,6 +70,14 @@ public sealed record AIConfig
     public int MaxTokens { get; init; } = 4096;
     public decimal CostBudgetPerRun { get; init; } = 0.10m;
     public string PromptVersion { get; init; } = "v1";
+    /// <summary>The host drops AI findings with a confidence below this value (0 to 1). 0 keeps every finding. A finding without a confidence counts as 0.</summary>
+    public double MinConfidence { get; init; }
+    /// <summary>Price of one million input tokens, in <see cref="CostCurrency"/>. Null when the policy sets none; the audit then records no estimated cost.</summary>
+    public decimal? CostPerMillionInputTokens { get; init; }
+    /// <summary>Price of one million output tokens, in <see cref="CostCurrency"/>. Null when the policy sets none; the audit then records no estimated cost.</summary>
+    public decimal? CostPerMillionOutputTokens { get; init; }
+    /// <summary>Currency code that labels the two rates and the estimated cost. Default USD.</summary>
+    public string CostCurrency { get; init; } = "USD";
     /// <summary>Tier 2: Optional repo-level system prompt override. When set, replaces the default EIP code-review prompt.</summary>
     public string? SystemPrompt { get; init; }
     /// <summary>Tier 2: Optional per-path system prompt overrides. Key = path prefix (e.g. apps/web), value = system prompt. Longest matching prefix wins.</summary>

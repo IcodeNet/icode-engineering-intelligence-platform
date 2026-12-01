@@ -68,6 +68,11 @@ ai:
   maxTokens: 4096
   costBudgetPerRun: 0.10
   promptVersion: v1
+  minConfidence: 0          # 0 to 1; AI findings below it are dropped and counted in run-summary.json
+  # Set both rates to record an estimated cost in run-summary.json (per million tokens, in costCurrency).
+  # costPerMillionInputTokens: 2.50
+  # costPerMillionOutputTokens: 10.00
+  # costCurrency: USD
 
 # Finding persistence (Azure Blob Storage). Credentials via env vars.
 persistence:

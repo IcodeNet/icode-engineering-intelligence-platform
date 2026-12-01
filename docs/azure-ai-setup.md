@@ -155,8 +155,12 @@ ai:
   enabled: true
   deployment: gpt-4o        # model deployment name
   maxTokens: 4096           # max completion tokens
-  costBudgetPerRun: 0.10    # USD cost cap per PR review run
+  costBudgetPerRun: 0.10    # cost cap per PR review run
   promptVersion: v1          # prompt template version
+  minConfidence: 0.7        # drop AI findings below this confidence (0 to 1; default 0 keeps all)
+  costPerMillionInputTokens: 2.50    # your price list; with the output rate it gives estimatedCost
+  costPerMillionOutputTokens: 10.00
+  costCurrency: USD         # label for the rates and the estimated cost (default USD)
 
 plugins:
   AICodeReview:
@@ -172,6 +176,8 @@ Environment variables override policy values:
 | `AZURE_AI_KEY` | `ai.apiKey` | Yes (no default) |
 | `AZURE_AI_DEPLOYMENT` | `ai.deployment` | No (defaults to `gpt-4o`) |
 
+The two rates are examples, not a price list: set them from your own Azure price list. With no rates, the run records no estimated cost. See [Audit trail](#audit-trail).
+
 ### Disabling AI
 
 To run EIP without AI (deterministic plugins only):
@@ -184,7 +190,7 @@ To run EIP without AI (deterministic plugins only):
 
 ## Cost management
 
-EIP sends only the PR diff (after secret redaction) to the AI model. Typical costs:
+EIP sends the PR diff, the pull request title and body, and linked work-item text (all after secret redaction) to the AI model. Typical costs:
 
 | PR size | Approx. tokens | Estimated cost (GPT-4o) |
 |---------|----------------|------------------------|
@@ -193,15 +199,66 @@ EIP sends only the PR diff (after secret redaction) to the AI model. Typical cos
 | Large (500-1500 lines) | ~15,000 | ~$0.05-0.15 |
 | Very large (1500+ lines) | Truncated to budget | <= `costBudgetPerRun` |
 
-The `costBudgetPerRun` policy setting caps the estimated cost per run. When the diff would exceed the budget, the plugin truncates the diff and notes it in the findings.
+The `costBudgetPerRun` policy setting caps the estimated input cost per run. The estimate uses `ai.costPerMillionInputTokens`; when the policy sets no input rate, the budget check uses a planning rate of 2.50 per million input tokens, which is never written as a cost. When the diff would exceed the budget, the plugin truncates the diff and sets `Truncated` in the audit block.
 
-Token usage is logged in the console output and included in `pluginOutcomes` in `findings.json`.
+Token usage is logged in the console output and recorded in the `Ai` block of `run-summary.json`. The estimated cost is recorded only when both rates are set.
+
+---
+
+## Audit trail
+
+Every `run-summary.json` (schema 1.2) carries an `Ai` block, so each run's AI use can be checked without reading logs. The block never holds the endpoint, the key, a prompt or any PR content.
+
+```json
+{
+  "Ai": {
+    "Enabled": true,
+    "Status": "completed",
+    "Provider": "azure-openai",
+    "Model": "gpt-4o",
+    "PromptVersion": "review-v1",
+    "PromptSha256": "3f5c0d2a9b7e41c8a6d0e2f4b1a39c5d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b",
+    "InputTokens": 12000,
+    "OutputTokens": 3000,
+    "EstimatedCost": 0.06,
+    "Currency": "USD",
+    "Truncated": false,
+    "Redactions": { "Diff": 1, "PrTitle": 0, "PrBody": 2, "WorkItems": 0 },
+    "FindingsReturned": 6,
+    "FindingsKept": 4,
+    "MinConfidence": 0.7,
+    "FindingsBelowMinConfidence": 2
+  }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `Enabled` | The value of `ai.enabled` in the effective policy |
+| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
+| `Provider` | A short label for the provider that served the call (`azure-openai` for the Azure client). Never an endpoint URL |
+| `Model` | The model or deployment name that was called. The endpoint and key are never recorded |
+| `PromptVersion` | The version of the built-in prompt templates |
+| `PromptSha256` | SHA-256 of the system prompt and the user-message templates, not of the PR content. A repository `systemPrompt` or `systemPromptOverrides` entry changes it |
+| `InputTokens`, `OutputTokens` | From the response usage; null when no response arrived |
+| `EstimatedCost`, `Currency` | Tokens times the policy rates (`ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`, set for the configured model), divided by one million. Null unless both rates are set and the response reported usage |
+| `Truncated` | True when the diff or the PR context was cut to fit a limit |
+| `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems` |
+| `FindingsReturned`, `FindingsKept` | AI findings before and after `ai.minConfidence` |
+| `MinConfidence`, `FindingsBelowMinConfidence` | The threshold that applied and the number of findings it dropped |
+
+When `ai.enabled` is false the block is `{ "Enabled": false, "Status": "disabled" }` and every other property is null. A run where the AI plugin made no call has `Status: "skipped"` and no token, cost, prompt or redaction values.
+
+### Confidence threshold
+
+Redaction and `ai.minConfidence` run in the host, independent of the model client, and the block uses provider-neutral names. The host applies `ai.minConfidence`. An AI finding with a confidence below the value is dropped from `findings.json`, the report and the SARIF file, and is counted in `FindingsBelowMinConfidence`. A finding without a confidence counts as 0. A value outside 0 to 1 is limited to that range and reported as a configuration note.
 
 ---
 
 ## Security
 
-- **Secret redaction:** Before sending any diff to Azure, EIP redacts all patterns matched by `secretScan.patterns` (AWS keys, GitHub PATs, private keys, etc.) and common PII (emails, IP addresses). Redacted content is replaced with `[REDACTED:<pattern-id>]`.
+- **Secret redaction:** Before sending anything to Azure, EIP redacts all patterns matched by `secretScan.patterns` (AWS keys, GitHub PATs, private keys, etc.) and common PII (emails, IP addresses). This covers the diff, the pull request title and body, and linked work-item text, and runs before any text is truncated. Redacted content is replaced with `[REDACTED:<pattern-id>]`, and the number of replacements per source is recorded in the audit block.
+- **No endpoint or key in output:** The console log, the artefacts and the audit block never contain the endpoint, the key or an exception message from the service; a failed call logs only the exception type.
 - **API key storage:** Store API keys in GitHub Actions secrets or environment variables. Never commit them to policy.yml or code.
 - **Network:** Calls go to your Azure endpoint over HTTPS. No data is sent to third-party services.
 - **Data residency:** Data stays in your Azure region. Choose a region that meets your compliance requirements.
