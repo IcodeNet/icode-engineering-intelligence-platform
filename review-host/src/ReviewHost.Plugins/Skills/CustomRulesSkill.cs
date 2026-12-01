@@ -60,10 +60,7 @@ public sealed class CustomRulesSkill : IReviewSkill
             var budget = _budget ?? (fromHead ? CustomRuleBudget.Head : CustomRuleBudget.Default);
             if (fromHead)
                 warnings.Add($"customRules: the policy comes from the pull request head (policy source '{source}'); rules run with a stricter budget of {budget.RuleTime.TotalSeconds:0.#} s per rule and {budget.TotalTime.TotalSeconds:0.#} s in total");
-            var skips = new SafeReadSkips();
-            Scan(context, config.Rules, budget, findings, warnings, skips);
-            if (skips.ToNote("customRules") is { } skipNote)
-                warnings.Add(skipNote + "; whole-file rules skip them");
+            Scan(context, config.Rules, budget, findings, warnings, context.ReadSkips);
         }
 
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
@@ -198,7 +195,7 @@ public sealed class CustomRulesSkill : IReviewSkill
     private static IReadOnlyList<ScanLine> ReadWholeFile(string repoRoot, string file, SafeReadSkips skips)
     {
         var result = SafeFileReader.ReadLines(repoRoot, file, CustomRuleLimits.MaxLinesPerFile);
-        skips.Record(result.Status);
+        skips.Record(result.Status, file);
         return result.Lines.Select(l => new ScanLine(l.Number, l.Text)).ToList();
     }
 

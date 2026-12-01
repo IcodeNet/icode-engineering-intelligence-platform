@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
 

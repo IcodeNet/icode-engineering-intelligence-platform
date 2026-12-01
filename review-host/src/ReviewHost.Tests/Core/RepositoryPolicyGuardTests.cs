@@ -1,0 +1,177 @@
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+using ReviewHost.Tests.Skills;
+
+namespace ReviewHost.Tests.Core;
+
+public class RepositoryPolicyGuardTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"eip-policy-guard-{Guid.NewGuid():N}");
+    private readonly string _outside = Path.Combine(Path.GetTempPath(), $"eip-policy-guard-outside-{Guid.NewGuid():N}");
+
+    public RepositoryPolicyGuardTests()
+    {
+        Directory.CreateDirectory(_root);
+        Directory.CreateDirectory(_outside);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); } catch { }
+        try { Directory.Delete(_outside, true); } catch { }
+    }
+
+    private string Write(string dir, string relative, string content)
+    {
+        var full = Path.Combine(dir, relative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, content);
+        return full;
+    }
+
+    private const string Policy = "gate:\n  advisoryOnly: true\n";
+
+    [Theory]
+    [InlineData("head")]
+    [InlineData("head-fallback")]
+    [InlineData(" HEAD ")]
+    public void HeadSources_ArePullRequestControlled(string source) =>
+        Assert.True(RepositoryPolicyGuard.IsPullRequestControlled(source));
+
+    [Theory]
+    [InlineData("base")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void OtherSources_AreNot(string? source) =>
+        Assert.False(RepositoryPolicyGuard.IsPullRequestControlled(source));
+
+    [Fact]
+    public void HeadMode_RegularFile_IsKept()
+    {
+        var path = Write(_root, ".github/eip/policy.yml", Policy);
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, "head", out var note);
+
+        Assert.Equal(path, resolved);
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void HeadMode_MissingFile_IsKept_SoTheUsualMissingPolicyHandlingApplies()
+    {
+        var path = Path.Combine(_root, ".github", "eip", "policy.yml");
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, "head-fallback", out var note);
+
+        Assert.Equal(path, resolved);
+        Assert.Null(note);
+    }
+
+    [SymlinkFact]
+    public void HeadMode_SymlinkedPolicy_IsRefusedWithANote()
+    {
+        var target = Write(_outside, "secret.yml", Policy);
+        var link = Path.Combine(_root, "policy.yml");
+        File.CreateSymbolicLink(link, target);
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, link, "head", out var note);
+
+        Assert.Equal("", resolved);
+        Assert.NotNull(note);
+        Assert.Contains("symbolic link", note);
+        Assert.Contains("EIP base policy", note);
+    }
+
+    [SymlinkFact]
+    public void HeadMode_PolicyUnderASymlinkedDirectory_IsRefused()
+    {
+        Write(_outside, "eip/policy.yml", Policy);
+        Directory.CreateSymbolicLink(Path.Combine(_root, ".github"), _outside);
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, Path.Combine(_root, ".github", "eip", "policy.yml"), "head-fallback", out var note);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("symbolic link", note);
+    }
+
+    [SymlinkFact]
+    public void BaseMode_SymlinkedPolicy_IsNotChecked()
+    {
+        var target = Write(_outside, "policy.yml", Policy);
+        var link = Path.Combine(_root, "policy.yml");
+        File.CreateSymbolicLink(link, target);
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, link, "base", out var note);
+
+        Assert.Equal(link, resolved);
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void HeadMode_OversizePolicy_IsRefusedWithANote()
+    {
+        var path = Write(_root, "policy.yml", Policy + "# " + new string('x', (int)RepositoryPolicyGuard.MaxBytes));
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, "head", out var note);
+
+        Assert.Equal("", resolved);
+        Assert.NotNull(note);
+        Assert.Contains("larger than 256 KB", note);
+    }
+
+    [Fact]
+    public void HeadMode_PolicyAtTheLimit_IsKept()
+    {
+        var path = Write(_root, "policy.yml", new string('#', (int)RepositoryPolicyGuard.MaxBytes));
+
+        Assert.Equal(path, RepositoryPolicyGuard.Resolve(_root, path, "head", out var note));
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void BaseMode_OversizePolicy_IsNotChecked()
+    {
+        var path = Write(_root, "policy.yml", new string('#', (int)RepositoryPolicyGuard.MaxBytes + 1));
+
+        Assert.Equal(path, RepositoryPolicyGuard.Resolve(_root, path, "base", out var note));
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void HeadMode_PolicyOutsideTheCheckout_IsNotChecked()
+    {
+        // The base-commit policy is written under the runner's temporary directory, not the checkout.
+        var path = Write(_outside, "eip-policy.yml", new string('#', (int)RepositoryPolicyGuard.MaxBytes + 1));
+
+        Assert.Equal(path, RepositoryPolicyGuard.Resolve(_root, path, "head", out var note));
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public void HeadMode_Directory_IsRefused()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "policy.yml"));
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, Path.Combine(_root, "policy.yml"), "head", out var note);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("not a regular file", note);
+    }
+
+    [SymlinkFact]
+    public void RefusedPolicy_GivesTheBasePolicyAndNoRepositoryHash()
+    {
+        var basePolicy = Write(_outside, "base/policy.yml", "gate:\n  failThreshold: Major\n");
+        var target = Write(_outside, "secret.yml", "gate:\n  failThreshold: Blocker\n");
+        var link = Path.Combine(_root, "policy.yml");
+        File.CreateSymbolicLink(link, target);
+
+        var repoPolicy = RepositoryPolicyGuard.Resolve(_root, link, "head", out _);
+        var effective = PolicyLoader.GetEffectivePolicyPath(basePolicy, repoPolicy);
+        var stamp = RunStampBuilder.Build(effective, "head", null, null, null, repoPolicy);
+
+        Assert.Equal(basePolicy, effective);
+        Assert.NotNull(stamp.Policy.Sha256);
+        Assert.Null(stamp.Policy.RepoSha256);
+    }
+}

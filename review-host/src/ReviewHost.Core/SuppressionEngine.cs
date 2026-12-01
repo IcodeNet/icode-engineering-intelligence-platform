@@ -33,14 +33,13 @@ public static class SuppressionEngine
         IReadOnlyList<string> changedFiles,
         IReadOnlyList<PolicySuppression> policySuppressions,
         DateTime? referenceDate = null,
-        bool allowInline = true)
+        bool allowInline = true,
+        SafeReadSkips? readSkips = null)
     {
-        var skips = new SafeReadSkips();
+        var skips = readSkips ?? new SafeReadSkips();
         var ignoredMarkers = allowInline ? 0 : CountInlineMarkers(repoRoot, changedFiles, skips);
         if (findings.Count == 0 && ignoredMarkers == 0)
-            return skips.ToNote("inline suppressions") is { } note
-                ? new List<Finding>(ConfigFindings.FromWarnings(new[] { note + "; eip-ignore markers in them are not read" }))
-                : findings;
+            return findings;
 
         var today = referenceDate ?? DateTime.UtcNow.Date;
 
@@ -107,9 +106,6 @@ public static class SuppressionEngine
             });
         }
 
-        if (skips.ToNote("inline suppressions") is { } skipNote)
-            result.AddRange(ConfigFindings.FromWarnings(new[] { skipNote + "; eip-ignore markers in them are not read" }));
-
         return result;
     }
 
@@ -123,7 +119,7 @@ public static class SuppressionEngine
         foreach (var relPath in changedFiles)
         {
             var read = SafeFileReader.ReadLines(repoRoot, relPath);
-            skips?.Record(read.Status);
+            skips?.Record(read.Status, relPath);
             foreach (var line in read.Lines)
                 count += InlineMarkerPattern.Matches(line.Text).Count;
         }
@@ -143,7 +139,7 @@ public static class SuppressionEngine
         foreach (var relPath in changedFiles)
         {
             var read = SafeFileReader.ReadLines(repoRoot, relPath);
-            skips?.Record(read.Status);
+            skips?.Record(read.Status, relPath);
 
             var fileSuppressions = new Dictionary<int, HashSet<string>>();
             foreach (var line in read.Lines)

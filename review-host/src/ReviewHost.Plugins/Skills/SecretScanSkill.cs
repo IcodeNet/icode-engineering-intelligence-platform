@@ -36,6 +36,7 @@ public sealed class SecretScanSkill : IReviewSkill
             foreach (var file in context.ChangedFiles)
             {
                 var read = SafeFileReader.ReadText(repoRoot, file);
+                context.ReadSkips.Record(read.Status, file);
                 if (read.Status == SafeReadStatus.Ok)
                     ScanContent(read.Text, file, config, findings);
             }

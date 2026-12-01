@@ -1,23 +1,7 @@
 using System.Text;
+using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
-
-/// <summary>Why <see cref="SafeFileReader"/> did or did not read a file.</summary>
-public enum SafeReadStatus
-{
-    /// <summary>The file was read.</summary>
-    Ok,
-    /// <summary>The file does not exist (a deleted file, for example).</summary>
-    Missing,
-    /// <summary>The path leaves the repository root.</summary>
-    OutsideRepository,
-    /// <summary>The path, or one of its parent directories, is a symbolic link or reparse point.</summary>
-    SymbolicLink,
-    /// <summary>The path is a directory or a device, not a regular file.</summary>
-    NotRegularFile,
-    /// <summary>The file is larger than <see cref="SafeFileReader.MaxFileBytes"/>.</summary>
-    TooLarge
-}
 
 /// <summary>One line of a file and its 1-based number.</summary>
 public readonly record struct SafeLine(int Number, string Text);
@@ -33,18 +17,21 @@ public sealed record SafeReadResult(SafeReadStatus Status, IReadOnlyList<SafeLin
 /// no component of it may be a symbolic link or reparse point, and it must be a regular file of at most
 /// <see cref="MaxFileBytes"/> bytes (a git checkout holds only regular files, symbolic links and submodule directories).
 /// Anything else is skipped with a <see cref="SafeReadStatus"/> and no content. Lines split on <c>\n</c> only, as git counts them,
-/// and at most <see cref="MaxLineLength"/> characters of a line are kept, so a very long line is never held in memory.
+/// and at most <see cref="MaxLineLength"/> + 1 characters of a line are kept (the extra character tells a caller that the line is longer than <see cref="MaxLineLength"/>), so a very long line is never held in memory.
 /// </summary>
 public static class SafeFileReader
 {
     /// <summary>Largest file read, in bytes.</summary>
-    public const long MaxFileBytes = CustomRuleLimits.MaxFileBytes;
+    public const long MaxFileBytes = SafeReadLimits.MaxFileBytes;
 
-    /// <summary>Characters kept per line; the rest of a line is dropped.</summary>
+    /// <summary>Longest line a caller works with, in characters. The reader keeps one more, so that a caller can tell that a line is longer; the rest of a line is dropped.</summary>
     public const int MaxLineLength = CustomRuleLimits.MaxLineLength;
 
-    /// <summary>Checks a repository-relative path without reading it. <paramref name="fullPath"/> is the resolved path when the status is <see cref="SafeReadStatus.Ok"/>.</summary>
-    public static SafeReadStatus Check(string repoRoot, string relativePath, out string fullPath)
+    /// <summary>
+    /// Checks a repository-relative path without reading it. <paramref name="fullPath"/> is the resolved path when the status is <see cref="SafeReadStatus.Ok"/>.
+    /// A file larger than <paramref name="maxBytes"/> gives <see cref="SafeReadStatus.TooLarge"/>.
+    /// </summary>
+    public static SafeReadStatus Check(string repoRoot, string relativePath, out string fullPath, long maxBytes = MaxFileBytes)
     {
         fullPath = "";
         try
@@ -78,7 +65,7 @@ public static class SafeFileReader
             var attrs = File.GetAttributes(full);
             if ((attrs & (FileAttributes.Directory | FileAttributes.Device)) != 0)
                 return SafeReadStatus.NotRegularFile;
-            if (new FileInfo(full).Length > MaxFileBytes)
+            if (new FileInfo(full).Length > maxBytes)
                 return SafeReadStatus.TooLarge;
 
             fullPath = full;
@@ -174,43 +161,4 @@ public static class SafeFileReader
         line.Clear();
         return text;
     }
-}
-
-/// <summary>
-/// Counts the files a run skipped because they were not safe to read, so a run reports one note instead of one per file.
-/// Only symbolic links and oversize files are counted. A missing file (a deleted file), a directory (a submodule) and a path outside
-/// the repository are skipped without a note.
-/// </summary>
-public sealed class SafeReadSkips
-{
-    private int _links;
-    private int _tooLarge;
-
-    /// <summary>The number of files skipped.</summary>
-    public int Count => _links + _tooLarge;
-
-    /// <summary>Records the status of one read.</summary>
-    public void Record(SafeReadStatus status)
-    {
-        switch (status)
-        {
-            case SafeReadStatus.SymbolicLink: _links++; break;
-            case SafeReadStatus.TooLarge: _tooLarge++; break;
-        }
-    }
-
-    /// <summary>One sentence for the run, or null when nothing was skipped. <paramref name="prefix"/> names the feature, for example <c>customRules</c>.</summary>
-    public string? ToNote(string prefix)
-    {
-        if (Count == 0)
-            return null;
-        var parts = new List<string>();
-        if (_links > 0)
-            parts.Add($"{_links} a symbolic link or under one");
-        if (_tooLarge > 0)
-            parts.Add($"{_tooLarge} larger than {MaxMegabytes} MB");
-        return $"{prefix}: {Count} changed file(s) were not read ({string.Join(", ", parts)})";
-    }
-
-    private static long MaxMegabytes => SafeFileReader.MaxFileBytes / (1024 * 1024);
 }

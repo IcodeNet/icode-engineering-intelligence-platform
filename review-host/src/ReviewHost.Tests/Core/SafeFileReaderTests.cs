@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Tests.Skills;
 using ReviewHost.Core;
 
@@ -131,7 +132,7 @@ public class SafeFileReaderTests : IDisposable
     }
 
     [Fact]
-    public void Skips_GiveOneNotePerRun_AndIgnoreMissingFilesAndDirectories()
+    public void Skips_GiveOneCombinedNote_WithACountPerReason_AndIgnoreMissingFilesAndDirectories()
     {
         var skips = new SafeReadSkips();
         skips.Record(SafeReadStatus.Ok);
@@ -144,7 +145,34 @@ public class SafeFileReaderTests : IDisposable
         skips.Record(SafeReadStatus.SymbolicLink);
         skips.Record(SafeReadStatus.TooLarge);
 
-        var note = skips.ToNote("x");
-        Assert.Equal("x: 3 changed file(s) were not read (2 a symbolic link or under one, 1 larger than 2 MB)", note);
+        Assert.Equal(2, skips.SymbolicLinks);
+        Assert.Equal(1, skips.TooLarge);
+        Assert.Equal("x: 3 changed file(s) were not read (symbolic link or under one: 2; larger than 2 MB: 1)", skips.ToNote("x"));
+    }
+
+    [Fact]
+    public void Skips_CountEachPathOnce_HoweverManyChecksSkipIt()
+    {
+        var skips = new SafeReadSkips();
+
+        // Three checks skip the same two files; a Windows-style path is the same file.
+        foreach (var _ in new[] { "secretScan", "customRules", "suppressions" })
+        {
+            skips.Record(SafeReadStatus.SymbolicLink, "src/link.ts");
+            skips.Record(SafeReadStatus.TooLarge, "src\\big.ts");
+        }
+        skips.Record(SafeReadStatus.TooLarge, "src/big.ts");
+        skips.Record(SafeReadStatus.TooLarge, "src/other-big.ts");
+
+        Assert.Equal("Safe file reads: 3 changed file(s) were not read (symbolic link or under one: 1; larger than 2 MB: 2)", skips.ToNote("Safe file reads"));
+    }
+
+    [Fact]
+    public void Check_UsesTheGivenSizeLimit()
+    {
+        Write("a.yml", new string('x', 100));
+
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.Check(_root, "a.yml", out _, 100));
+        Assert.Equal(SafeReadStatus.TooLarge, SafeFileReader.Check(_root, "a.yml", out _, 99));
     }
 }

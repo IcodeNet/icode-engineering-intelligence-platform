@@ -41,6 +41,15 @@ The SARIF file is always available as the `eip-sarif` artefact, so you can inspe
 - A rule stopped working after you added a section: the section replaces the base section as a whole. A `secretScan` section needs `patterns`; `testExpectation`, `crossRepo`, `ai`, `persistence`, `businessContext` and `incidentFeedback` need `enabled: true`. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
 - The overlay is off: `EIP_POLICY_OVERLAY=false` makes the host read only your file.
 - The policy is not valid YAML: validate it with a YAML parser before you push.
+- An Info `EIP-Config` note says `Repository policy: the file from the pull request head is not read`: with `policy-source: head` (or the advisory `head-fallback`) the policy file is part of the pull request checkout, so the host reads it only when no part of its path is a symbolic link, it is a regular file and it is at most 256 KB. Otherwise the run uses the EIP base policy and the note gives the reason. A policy read from the base commit is not checked.
+
+## Some changed files are not read
+
+An Info `EIP-Config` note says `Safe file reads: N changed file(s) were not read`, with a count for each reason: a symbolic link (or a file under one) and a file larger than 2 MB. A run shows this one combined note, however many checks skipped a file, and each file counts once.
+
+- The secret scan reads the unified diff, so the diff path is not affected by file size or links. When no diff is available (a run without base and head commits), the scan falls back to reading the changed files and does not read files over 2 MB or symbolic links, so a secret in one of them is not reported on that path.
+- Custom rules in whole-file mode, the inline `eip-ignore` scan, the architecture boundary check and AST metrics skip the same files.
+- To have a file read, replace the symbolic link with a regular file or keep the file under 2 MB.
 
 ## The gate does not fail the job
 

@@ -25,7 +25,14 @@ var fullRepoPolicyPath = Path.IsPathRooted(policyPath)
     ? policyPath
     : Path.Combine(repoRoot, policyPath);
 
-if (!File.Exists(fullRepoPolicyPath) && policyPath.TrimStart('/').Replace('\\', '/').StartsWith("policy/", StringComparison.Ordinal))
+// When the policy comes from the pull request head, the file is part of the checkout: refuse a symbolic link, a non-regular file or an oversize file
+// (one Info note, no repository policy). A base-commit policy lives under the runner's temporary directory and is not checked.
+var policySource = Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE");
+fullRepoPolicyPath = RepositoryPolicyGuard.Resolve(repoRoot, fullRepoPolicyPath, policySource, out var repositoryPolicyNote);
+if (repositoryPolicyNote != null)
+    configWarnings.Add(repositoryPolicyNote);
+
+if (repositoryPolicyNote == null && !File.Exists(fullRepoPolicyPath) && policyPath.TrimStart('/').Replace('\\', '/').StartsWith("policy/", StringComparison.Ordinal))
 {
     var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
     fullRepoPolicyPath = Path.Combine(reviewHostRoot, "policy", Path.GetFileName(policyPath) ?? "policy.yml");
@@ -158,7 +165,11 @@ if (configWarnings.Count > 0)
 // Apply suppressions (inline eip-ignore + policy-level) before gate and artifact write
 var policySuppressions = PolicyLoader.LoadSuppressions(effectivePolicyPath);
 var allowInlineSuppressions = PolicyLoader.LoadInlineSuppressionsEnabled(effectivePolicyPath);
-findings = SuppressionEngine.Apply(findings, repoRoot, changedFiles, policySuppressions, allowInline: allowInlineSuppressions).ToList();
+findings = SuppressionEngine.Apply(findings, repoRoot, changedFiles, policySuppressions, allowInline: allowInlineSuppressions, readSkips: context.ReadSkips).ToList();
+
+// One combined Info note for every changed file that a plugin or the suppression scan skipped as unsafe to read (symbolic link, over 2 MB).
+if (context.ReadSkips.ToNote("Safe file reads") is { } readSkipNote)
+    findings = findings.Concat(ConfigFindings.FromWarnings(new[] { readSkipNote + "; checks that read file content do not see them" })).ToList();
 
 // Compute fingerprints for findings that don't already have one
 findings = FingerprintHelper.PopulateFingerprints(findings).ToList();
@@ -184,7 +195,7 @@ var metadata = new ArtifactMetadata
     // Audit stamp: effective-policy hash, policy source and EIP build (the workflow sets EIP_POLICY_SOURCE, EIP_COMMIT and EIP_REF).
     Stamp = RunStampBuilder.Build(
         effectivePolicyPath,
-        Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE"),
+        policySource,
         Environment.GetEnvironmentVariable("EIP_COMMIT"),
         Environment.GetEnvironmentVariable("EIP_REF"),
         System.Reflection.Assembly.GetExecutingAssembly(),

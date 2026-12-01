@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 using TreeSitter;
 
@@ -19,7 +20,8 @@ public sealed class AstMetricsService : IDisposable
     public IReadOnlyList<FunctionMetrics> AnalyzeChangedFunctions(
         string repoRoot,
         IReadOnlyList<string> changedFiles,
-        string? unifiedDiff)
+        string? unifiedDiff,
+        SafeReadSkips? skips = null)
     {
         var results = new List<FunctionMetrics>();
         var changedRanges = DiffHunkParser.Parse(unifiedDiff);
@@ -32,6 +34,7 @@ public sealed class AstMetricsService : IDisposable
 
             var normalizedRelative = relativePath.Replace('\\', '/');
             var read = SafeFileReader.ReadText(repoRoot, relativePath);
+            skips?.Record(read.Status, relativePath);
             if (read.Status != SafeReadStatus.Ok)
                 continue;
             var content = read.Text;
