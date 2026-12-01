@@ -1,0 +1,17 @@
+{
+  "description": "acme-orders-web: a rule with an invalid regular expression is reported as an EIP-Config finding and skipped; it does not stop the run. The valid rule in the same policy still reports the TODO without a ticket at line 1 (Minor, the default), and the Major gate passes.",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/orders/refunds.ts"
+  ],
+  "files": {
+    "src/server/orders/refunds.ts": "// TODO decide the refund window\n// TODO(ORD-7) cap partial refunds\nexport const refundWindowDays = 14;\n"
+  },
+  "unifiedDiff": "diff --git a/src/server/orders/refunds.ts b/src/server/orders/refunds.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/refunds.ts\n@@ -0,0 +1,3 @@\n+// TODO decide the refund window\n+// TODO(ORD-7) cap partial refunds\n+export const refundWindowDays = 14;\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: broken-pattern\n      pattern: '(unclosed'\n      severity: Blocker\n    - id: todo-without-ticket\n      pattern: '\\bTODO\\b(?!\\()'\n",
+  "expectGatePass": true,
+  "expectSuppressed": 0
+}

@@ -78,7 +78,7 @@ public static class GoldenTestRunner
     /// TP = matched, FP = actual not matched, FN = expected not matched.
     /// </summary>
     public static GoldenCaseResult Compare(string caseName, ExpectedFinding[] expected, IReadOnlyList<Finding> actual,
-        bool? expectedGatePass = null, bool gatePassed = true)
+        bool? expectedGatePass = null, bool gatePassed = true, int? expectedSuppressed = null, int suppressed = 0)
     {
         var expectedList = expected.ToList();
         var matched = 0;
@@ -107,6 +107,8 @@ public static class GoldenTestRunner
             FalseNegatives = fn,
             ExpectedGatePass = expectedGatePass,
             GatePassed = gatePassed,
+            ExpectedSuppressed = expectedSuppressed,
+            Suppressed = suppressed,
             ActualIds = actual.Select(a => a.Id).ToArray(),
         };
     }
@@ -121,6 +123,6 @@ public static class GoldenTestRunner
             return null;
         var (input, expected) = loaded.Value;
         var output = RunCase(input, tempFiles);
-        return Compare(caseName, expected, output.Findings, input.ExpectGatePass, output.GatePassed);
+        return Compare(caseName, expected, output.Findings, input.ExpectGatePass, output.GatePassed, input.ExpectSuppressed, output.SuppressedCount);
     }
 }

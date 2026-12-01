@@ -1,0 +1,168 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>Safety limits for the <c>customRules</c> policy section. The policy can come from a pull request, so every value is bounded.</summary>
+public static class CustomRuleLimits
+{
+    /// <summary>Rules read from the policy. Later rules are ignored and reported.</summary>
+    public const int MaxRules = 50;
+    /// <summary>Longest accepted regular expression, in characters.</summary>
+    public const int MaxPatternLength = 500;
+    /// <summary>Most globs accepted in one <c>include</c> or <c>exclude</c> list.</summary>
+    public const int MaxGlobsPerList = 20;
+    /// <summary>Longest accepted glob, in characters.</summary>
+    public const int MaxGlobLength = 200;
+    /// <summary>Longest message or suggestion; longer text is cut.</summary>
+    public const int MaxTextLength = 500;
+    /// <summary>Time one regular expression may spend on one line. A rule that exceeds it is skipped for the rest of the run.</summary>
+    public static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(250);
+    /// <summary>Findings reported per rule and file.</summary>
+    public const int MaxMatchesPerRulePerFile = 20;
+    /// <summary>Lines scanned per file.</summary>
+    public const int MaxLinesPerFile = 20000;
+    /// <summary>Characters of a line that are matched; the rest is ignored.</summary>
+    public const int MaxLineLength = 2000;
+    /// <summary>Custom rule findings reported per run.</summary>
+    public const int MaxFindings = 500;
+    /// <summary>Total time one rule may spend scanning in one run. A rule over budget is skipped for the rest of the run.</summary>
+    public static readonly TimeSpan MaxRuleTime = TimeSpan.FromSeconds(5);
+    /// <summary>Total time all rules may spend scanning in one run. Remaining rules are skipped when it is spent.</summary>
+    public static readonly TimeSpan MaxTotalTime = TimeSpan.FromSeconds(30);
+    /// <summary>Per-rule budget when the policy comes from the pull request head (policy source <c>head</c> or <c>head-fallback</c>).</summary>
+    public static readonly TimeSpan HeadRuleTime = TimeSpan.FromSeconds(1);
+    /// <summary>Run budget when the policy comes from the pull request head.</summary>
+    public static readonly TimeSpan HeadTotalTime = TimeSpan.FromSeconds(10);
+    /// <summary>Largest file read in whole-file mode, in bytes. Larger files are skipped with a note.</summary>
+    public const long MaxFileBytes = 2 * 1024 * 1024;
+    /// <summary>Lines scanned between two budget checks.</summary>
+    public const int BudgetCheckInterval = 256;
+    /// <summary>Time one glob may spend on one path.</summary>
+    public static readonly TimeSpan GlobTimeout = TimeSpan.FromMilliseconds(100);
+}
+
+/// <summary>One validated rule of the <c>customRules</c> section.</summary>
+public sealed record CustomRule
+{
+    /// <summary>The id as written in the policy.</summary>
+    public required string Id { get; init; }
+    /// <summary>The compiled pattern (culture-invariant, with <see cref="CustomRuleLimits.MatchTimeout"/>).</summary>
+    public required Regex Pattern { get; init; }
+    /// <summary>Path globs a file must match; empty means every file.</summary>
+    public IReadOnlyList<Regex> Include { get; init; } = Array.Empty<Regex>();
+    /// <summary>Path globs that remove a file from the rule.</summary>
+    public IReadOnlyList<Regex> Exclude { get; init; } = Array.Empty<Regex>();
+    public Severity Severity { get; init; } = Severity.Minor;
+    public string? Message { get; init; }
+    public string? Suggestion { get; init; }
+    /// <summary>True (default): scan the added lines of the diff. False: scan every line of the changed file.</summary>
+    public bool AddedLinesOnly { get; init; } = true;
+
+    /// <summary>The finding rule: <c>Custom-&lt;id&gt;</c>, so a custom rule cannot collide with a built-in rule or <c>EIP-Config</c>.</summary>
+    public string RuleName => $"Custom-{Id}";
+
+    /// <summary>True when <paramref name="path"/> (repository-relative, forward slashes) is in the rule's scope.</summary>
+    public bool AppliesTo(string path)
+    {
+        if (Include.Count > 0 && !Include.Any(g => GlobMatches(g, path)))
+            return false;
+        return !Exclude.Any(g => GlobMatches(g, path));
+    }
+
+    private static bool GlobMatches(Regex glob, string path)
+    {
+        try
+        {
+            return glob.IsMatch(path);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>Time budgets for a custom rules run.</summary>
+public sealed record CustomRuleBudget(TimeSpan RuleTime, TimeSpan TotalTime)
+{
+    public static CustomRuleBudget Default { get; } = new(CustomRuleLimits.MaxRuleTime, CustomRuleLimits.MaxTotalTime);
+    public static CustomRuleBudget Head { get; } = new(CustomRuleLimits.HeadRuleTime, CustomRuleLimits.HeadTotalTime);
+}
+
+/// <summary>The <c>customRules</c> section after validation. <see cref="Warnings"/> describe skipped rules and ignored values.</summary>
+public sealed record CustomRulesConfig
+{
+    public bool Enabled { get; init; }
+    public IReadOnlyList<CustomRule> Rules { get; init; } = Array.Empty<CustomRule>();
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>Turns a path glob into a regular expression. <c>**</c> matches any number of segments, <c>*</c> and <c>?</c> stay inside one segment.</summary>
+public static class CustomRuleGlob
+{
+    /// <summary>
+    /// Compiles a glob that matches the whole repository-relative path, case-insensitively. <c>**/</c> also matches no directory,
+    /// so <c>**/*.ts</c> matches <c>a.ts</c> and <c>src/a.ts</c>.
+    /// </summary>
+    public static Regex ToRegex(string glob) => Build(glob);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> Cache = new();
+
+    /// <summary>True when <paramref name="glob"/> matches the whole <paramref name="path"/>. A glob that exceeds its timeout does not match.</summary>
+    public static bool Matches(string glob, string path)
+    {
+        var regex = Cache.Count > 256 ? Build(glob) : Cache.GetOrAdd(glob, Build);
+        try
+        {
+            return regex.IsMatch(path.Replace('\\', '/'));
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static Regex Build(string glob)
+    {
+        var g = glob.Replace('\\', '/');
+        while (g.StartsWith("./", StringComparison.Ordinal))
+            g = g[2..];
+        var sb = new StringBuilder("^");
+        for (var i = 0; i < g.Length; i++)
+        {
+            var c = g[i];
+            if (c == '*')
+            {
+                if (i + 1 < g.Length && g[i + 1] == '*')
+                {
+                    i++;
+                    if (i + 1 < g.Length && g[i + 1] == '/')
+                    {
+                        i++;
+                        sb.Append("(?:.*/)?");
+                    }
+                    else
+                    {
+                        sb.Append(".*");
+                    }
+                }
+                else
+                {
+                    sb.Append("[^/]*");
+                }
+            }
+            else if (c == '?')
+            {
+                sb.Append("[^/]");
+            }
+            else
+            {
+                sb.Append(Regex.Escape(c.ToString()));
+            }
+        }
+        sb.Append('$');
+        return new Regex(sb.ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, CustomRuleLimits.GlobTimeout);
+    }
+}

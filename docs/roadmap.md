@@ -45,6 +45,7 @@ Room to grow without reworking the core.
 - AI reasoning plugin framework (`IAIReviewPlugin`, stub plugin)
 - Multi-assembly split (Contracts, Core, Plugins, Plugins.AI)
 - Cross-repo boundary checks; work-item linkage and incident correlation hooks
+- Custom rules in policy: regex rules with a path scope, severity, message, suggestion and an added-lines or whole-file scope, run with a match timeout through the same suppression, fingerprint and SARIF path as the built-in checks
 
 ## Phase 4: AI and analytics (current)
 
@@ -87,7 +88,6 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 | Capability | What it adds |
 |-----------|--------------|
 | **Organisation-level policy inheritance** | Organisation defaults plus repository overlay, so one policy governs many repositories. |
-| **Custom rules in policy** | Regex or pattern rules with path scope, severity and suggestion, without writing C#. |
 | **Dynamic plugin loading** | Load plugins from a path or manifest at run time. |
 | **Dependency scanning** | Vulnerability data for manifests changed in the PR. |
 | **Other CI platforms** | Run the same host and artefacts from Azure DevOps Pipelines or GitLab CI. |

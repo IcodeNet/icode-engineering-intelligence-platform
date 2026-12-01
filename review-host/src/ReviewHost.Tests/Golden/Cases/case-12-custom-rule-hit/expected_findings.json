@@ -1,0 +1,7 @@
+[
+  {
+    "Id": "Custom-no-console-log",
+    "File": "src/server/orders/orderService.ts",
+    "Line": 4
+  }
+]

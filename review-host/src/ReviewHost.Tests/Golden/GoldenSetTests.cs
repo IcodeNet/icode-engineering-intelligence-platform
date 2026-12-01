@@ -66,6 +66,8 @@ public class GoldenSetTests : IDisposable
                 failures.Add($"{name}: TP={result.TruePositives}, FP={result.FalsePositives}, FN={result.FalseNegatives}; actual=[{string.Join(", ", result.ActualIds)}]");
             if (!result.GateMatches)
                 failures.Add($"{name}: gate passed={result.GatePassed}, expected {result.ExpectedGatePass}");
+            if (!result.SuppressedMatches)
+                failures.Add($"{name}: suppressed={result.Suppressed}, expected {result.ExpectedSuppressed}");
         }
 
         Assert.False(failures.Count > 0, "Golden set mismatches:\n" + string.Join("\n", failures));

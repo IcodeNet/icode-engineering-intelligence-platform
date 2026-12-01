@@ -1,0 +1,19 @@
+{
+  "description": "acme-orders-web: the same console.log rule is scoped to src/** and excludes test files. A script outside src and a test file under src both contain console.log, and neither is reported. The gate passes.",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "scripts/seed-orders.ts",
+    "src/server/orders/orderService.test.ts"
+  ],
+  "files": {
+    "scripts/seed-orders.ts": "import { db } from '../src/server/db';\n\nconsole.log('seeding sandbox orders');\nawait db.orders.insertMany(sampleOrders);\n",
+    "src/server/orders/orderService.test.ts": "import { placeOrder } from './orderService';\n\nit('places an order', async () => {\n  console.log('debug');\n  await placeOrder(sampleOrder);\n});\n"
+  },
+  "unifiedDiff": "diff --git a/scripts/seed-orders.ts b/scripts/seed-orders.ts\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/seed-orders.ts\n@@ -0,0 +1,4 @@\n+import { db } from '../src/server/db';\n+\n+console.log('seeding sandbox orders');\n+await db.orders.insertMany(sampleOrders);\ndiff --git a/src/server/orders/orderService.test.ts b/src/server/orders/orderService.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/orderService.test.ts\n@@ -0,0 +1,6 @@\n+import { placeOrder } from './orderService';\n+\n+it('places an order', async () => {\n+  console.log('debug');\n+  await placeOrder(sampleOrder);\n+});\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-console-log\n      pattern: 'console\\.log\\('\n      include: ['src/**']\n      exclude: ['**/*.test.ts']\n      severity: Major\n      message: 'console.log is not allowed in server code.'\n      suggestion: 'Use the structured logger.'\n      addedLinesOnly: true\n",
+  "expectGatePass": true,
+  "expectSuppressed": 0
+}

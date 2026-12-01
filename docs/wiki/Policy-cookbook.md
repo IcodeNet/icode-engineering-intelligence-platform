@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
+- The sections are `gate`, `architecture`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 
 Defaults that matter when you write a section:
@@ -18,6 +18,7 @@ Defaults that matter when you write a section:
 | Section | Key you must set | Default when the section is present and the key is absent |
 |---------|------------------|-----------------------------------------------------------|
 | `secretScan` | `patterns` | No patterns, so nothing is scanned |
+| `customRules` | `rules` | No rules, so nothing is checked (`enabled` defaults to on) |
 | `testExpectation` | `enabled` | Off |
 | `ai` | `enabled` | Off |
 | `persistence` | `enabled` | Off |
@@ -38,7 +39,7 @@ One parser reads every policy boolean, and the `EIP_POLICY_OVERLAY` environment 
 
 | Key group | Unrecognised value means |
 |-----------|--------------------------|
-| `gate.advisoryOnly`, `secretScan.enabled`, `prRisk.enabled`, `prRisk.dimensions.analyzers.<n>.enabled`, `plugins.<n>.enabled`, `businessContext.workItemLinkCheckEnabled` | `true` |
+| `gate.advisoryOnly`, `secretScan.enabled`, `customRules.enabled`, `customRules.rules[].addedLinesOnly`, `prRisk.enabled`, `prRisk.dimensions.analyzers.<n>.enabled`, `plugins.<n>.enabled`, `businessContext.workItemLinkCheckEnabled` | `true` |
 | `testExpectation`, `ai`, `persistence`, `crossRepo`, `incidentFeedback` and `businessContext` `enabled`; `businessContext.workItemRequireRef` and `fetchFullContext`; `plugins.<n>.advisoryOnly` | `false` |
 | `inlineSuppressions.enabled` | `false`: inline markers are ignored |
 | `EIP_POLICY_OVERLAY` | `true`: the overlay stays on, and the same Info `EIP-Config` finding names the variable |
@@ -127,9 +128,103 @@ secretScan:
 
 The scan is regex-based. It does not detect secrets by entropy.
 
+## Custom rules
+
+`customRules` holds house rules written in policy, with no C# to write. Each rule is a regular expression matched against one line at a time, with an optional path scope, a severity, a message and a suggestion. The base policy ships no custom rules.
+
+```yaml
+customRules:
+  enabled: true
+  rules:
+    - id: no-console-log
+      pattern: 'console\.log\('
+      include: ['src/**']
+      exclude: ['**/*.test.ts', 'src/tools/**']
+      severity: Major
+      message: 'console.log is not allowed in server code.'
+      suggestion: 'Use the structured logger.'
+      addedLinesOnly: true
+```
+
+| Key | Meaning | Default |
+|-----|---------|---------|
+| `enabled` | Turns the section on or off. | `true` |
+| `rules[].id` | Starts with a letter, then letters, digits, `.`, `_` or `-`; at most 64 characters; unique in the section (case-insensitive). | Required |
+| `rules[].pattern` | A .NET regular expression, at most 500 characters. It is case-sensitive; start it with `(?i)` to ignore case. | Required |
+| `rules[].include` | Path globs a changed file must match. | Every file |
+| `rules[].exclude` | Path globs that remove a file from the rule. | None |
+| `rules[].severity` | `Info`, `Minor`, `Major` or `Blocker`, in any case. | `Minor` |
+| `rules[].message` | The finding message. | `Custom rule '<id>' matched.` |
+| `rules[].suggestion` | How to fix it. | None |
+| `rules[].addedLinesOnly` | `true`: match the lines the pull request adds. `false`: match every line of each changed file. | `true` |
+
+How a rule runs:
+
+- **Finding.** A match reports the rule `Custom-<id>` at the file and the line number in the new file, so `console.log` on line 4 of `src/orders.ts` is `Custom-no-console-log` at `src/orders.ts:4`. The prefix keeps a custom rule from colliding with a built-in rule or with `EIP-Config`. One finding is reported per matching line and rule.
+- **Added lines.** With `addedLinesOnly: true` the rule reads the added lines of the pull request diff. A match that was already in the file is not reported, and neither is a deleted line. When no diff is available (a local run without `EIP_BASE_SHA` and `EIP_HEAD_SHA`), the rule reads the whole changed file.
+- **Whole files.** With `addedLinesOnly: false` the rule reads every line of each changed file, so a pull request that touches a file also reports the matches already in it. Use it for rules about a file's state, such as a banned import.
+- **Globs.** A glob matches the whole repository-relative path, case-insensitively, with `/` as the separator. `*` and `?` stay inside one path segment. `**` matches any number of segments, and `**/` also matches none, so `**/*.ts` matches `a.ts` and `src/deep/a.ts`, while `*.md` matches `README.md` but not `docs/README.md`. A file is in scope when it matches an `include` glob (or `include` is empty) and no `exclude` glob.
+- **Pipeline.** Findings carry `SourcePlugin: CustomRules`, so they gate by `gate.failThreshold` like the other deterministic checks, appear in `report.md`, the PR comment, `findings.json` and `results.sarif`, and have fingerprints. `plugins.CustomRules.advisoryOnly: true` makes them advisory, and `plugins.CustomRules.enabled: false` removes the plugin.
+- **Suppressions.** `// eip-ignore:Custom-no-console-log` on the line, or on the line above it, suppresses the finding when `inlineSuppressions.enabled` is on, and a policy suppression with `rule: Custom-no-console-log` suppresses it too (see [Suppressions with expiry](#suppressions-with-expiry)).
+- **Overlay.** A `customRules` section in your repository policy replaces the whole base section, so list every rule you want in your file.
+
+Configuration problems are reported, never thrown. Each one is an Info `EIP-Config` finding that never gates:
+
+- A rule with a missing, malformed or repeated `id`, a missing, over-long or invalid `pattern`, or too many or over-long globs is skipped, and the other rules still run. A bad regular expression reads `customRules.rules[1] (id 'x'): pattern is not a valid regular expression (<reason>); rule skipped`.
+- An unknown `severity` becomes `Minor`, and an `addedLinesOnly` value that is not a boolean becomes `true`, each with a finding.
+- A rule whose pattern runs past the match timeout on one line is skipped for the rest of the run, with one finding for that rule.
+
+Safety limits, because the policy can come from a pull request:
+
+| Limit | Value |
+|-------|-------|
+| Rules read | 50; later rules are ignored and reported |
+| Pattern length | 500 characters |
+| Globs | 20 per list, 200 characters each |
+| Match timeout | 250 ms per line, with culture-invariant matching |
+| Time per rule | 5 s in total per run; a rule over budget is skipped for the rest of the run, with one `EIP-Config` note |
+| Time for all rules | 30 s per run; the remaining rules are skipped, with one `EIP-Config` note |
+| Whole-file reads | Regular files of at most 2 MB inside the repository; a symbolic link, or a file under one, is skipped with a note |
+| Findings per rule and file | 20, with one `EIP-Config` note |
+| Lines scanned per file | 20 000, with one `EIP-Config` note |
+| Characters matched per line | The first 2 000 |
+| Custom findings per run | 500 |
+| Message and suggestion | Cut to 500 characters; control characters become spaces, and bidirectional and zero-width characters are removed |
+
+Patterns that the linear-time (non-backtracking) regular expression engine supports run on it. Patterns with lookarounds, backreferences or atomic groups, such as `todo-without-ticket` below, run on the backtracking engine, where the match timeout and the time budgets are the protection.
+
+When the policy comes from the pull request head (`policy-source: head`, or the advisory `head-fallback`), the author of the pull request writes the rules. The host then runs them with a stricter budget of 1 s per rule and 10 s in total, and reports one Info `EIP-Config` note that says so. The budgets, the match timeout and the file containment are the protections in that mode; use the default `policy-source: base` for gating runs.
+
+More rules, each a complete section to copy:
+
+```yaml
+customRules:
+  enabled: true
+  rules:
+    - id: todo-without-ticket
+      pattern: '\bTODO\b(?!\([A-Z]+-\d+\))'
+      severity: Minor
+      message: 'A TODO needs a ticket reference, for example TODO(ORD-123).'
+      suggestion: 'Add the ticket key or remove the comment.'
+    - id: no-moment-dependency
+      pattern: '"moment"\s*:'
+      include: ['**/package.json']
+      severity: Major
+      message: 'Do not add the moment dependency.'
+      suggestion: 'Use date-fns, which tree-shakes.'
+    - id: no-legacy-client
+      pattern: "from ['\"]@acme/legacy-client['\"]"
+      exclude: ['src/legacy/**']
+      addedLinesOnly: false
+      severity: Major
+      message: 'Files that import @acme/legacy-client must move to the orders client.'
+```
+
 ## Suppressions with expiry
 
-A policy suppression matches a finding by rule and, optionally, by file glob. The glob supports `**` (any path) and `*` (any characters except `/`). A suppression with `expires` stops matching after that date (the expiry day itself still matches). Always write `reason` and `expires` as a quoted ISO date: an unparseable date is read as no expiry.
+A policy suppression matches a finding by rule and, optionally, by file glob. The glob supports `**` (any path) and `*` (any characters except `/`). The `file` glob uses the same dialect as custom rules (see [Custom rules](#custom-rules)): `**/` also matches no directory, so `src/**/*.ts` matches `src/app.ts` as well as `src/deep/app.ts`; `?` matches one character, not a literal `?`; and a leading `./` is ignored. The examples below do not change meaning.
+
+A suppression with `expires` stops matching after that date (the expiry day itself still matches). Always write `reason` and `expires` as a quoted ISO date: an unparseable date is read as no expiry.
 
 ```yaml
 suppressions:
@@ -146,7 +241,7 @@ suppressions:
     expires: "2027-01-31"
 ```
 
-`rule` is the finding rule: `SecretScan`, `ArchitectureBoundary`, `TestExpectation`, `PrRisk`, `CrossRepo-BoundaryViolation`, `WorkItemLinkage` or `*` for any rule. A finding with no file (such as `TestExpectation`) cannot match a rule that has a `file` glob, so leave `file` out for those.
+`rule` is the finding rule: `SecretScan`, `Custom-<id>` (see [Custom rules](#custom-rules)), `ArchitectureBoundary`, `TestExpectation`, `PrRisk`, `CrossRepo-BoundaryViolation`, `WorkItemLinkage` or `*` for any rule. A finding with no file (such as `TestExpectation`) cannot match a rule that has a `file` glob, so leave `file` out for those.
 
 For one line of code, use an inline marker on the line or on the line above it:
 
@@ -259,5 +354,4 @@ businessContext:
 
 ## Planned, not built
 
-- Custom rules written in policy (a regex rule with a path scope, severity and suggestion). Use `architecture`, `crossRepo` and `secretScan.patterns` today.
 - Organisation-level policy inheritance. Each repository carries its own sections today.

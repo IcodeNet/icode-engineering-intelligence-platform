@@ -227,18 +227,9 @@ public static class SuppressionEngine
     }
 
     /// <summary>
-    /// Simple glob matching supporting ** (any path) and * (any segment).
+    /// Glob matching shared with custom rules (<see cref="CustomRuleGlob"/>): <c>**</c> matches any number of path segments,
+    /// <c>**/</c> also matches none, <c>*</c> and <c>?</c> stay inside one segment, a leading <c>./</c> is ignored,
+    /// and matching is case-insensitive over the whole path.
     /// </summary>
-    public static bool GlobMatches(string pattern, string path)
-    {
-        // Convert glob to regex
-        var escaped = Regex.Escape(pattern.Replace('\\', '/'));
-        // ** matches any number of path segments
-        escaped = escaped.Replace("\\*\\*", ".*");
-        // * matches anything except /
-        escaped = escaped.Replace("\\*", "[^/]*");
-        escaped = "^" + escaped + "$";
-
-        return Regex.IsMatch(path, escaped, RegexOptions.IgnoreCase);
-    }
+    public static bool GlobMatches(string pattern, string path) => CustomRuleGlob.Matches(pattern, path);
 }

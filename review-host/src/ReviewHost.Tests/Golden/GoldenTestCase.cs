@@ -21,6 +21,9 @@ public sealed class GoldenCaseInput
 
     /// <summary>Optional expected gate result (evaluated with the case policy's gate and advisory-only plugins).</summary>
     public bool? ExpectGatePass { get; set; }
+
+    /// <summary>Optional number of findings that suppressions (inline markers or policy) must remove from the active list.</summary>
+    public int? ExpectSuppressed { get; set; }
     [System.Text.Json.Serialization.JsonConverter(typeof(UnifiedDiffConverter))]
     public string? UnifiedDiff { get; set; }
     public string PolicyYaml { get; set; } = """
@@ -87,9 +90,12 @@ public sealed class GoldenCaseResult
     public int FalsePositives { get; init; }
     public int FalseNegatives { get; init; }
     public bool? ExpectedGatePass { get; init; }
+    public int? ExpectedSuppressed { get; init; }
+    public int Suppressed { get; init; }
     public bool GatePassed { get; init; }
     public string[] ActualIds { get; init; } = [];
     public bool GateMatches => ExpectedGatePass == null || ExpectedGatePass == GatePassed;
+    public bool SuppressedMatches => ExpectedSuppressed == null || ExpectedSuppressed == Suppressed;
     public double Precision => ActualCount == 0 ? 1.0 : (double)TruePositives / ActualCount;
     public double Recall => ExpectedCount == 0 ? 1.0 : (double)TruePositives / ExpectedCount;
 }
