@@ -3,7 +3,11 @@
 Run from the repository root:
     python3 -m unittest discover -s reporting/tests -v
 """
+import contextlib
+import importlib.util
+import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -16,6 +20,13 @@ REPO_HEALTH = pathlib.Path(__file__).resolve().parents[1] / "repo-health"
 SCRIPT = REPO_HEALTH / "default_report.py"
 SAMPLE = REPO_HEALTH / "sample-report.json"
 FIXTURE = pathlib.Path(__file__).resolve().parent / "fixtures" / "acme-orders-web"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("default_report", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run_report(repo, *args):
@@ -83,6 +94,99 @@ class DefaultReportTests(unittest.TestCase):
         self.assertEqual({c["id"]: c["status"] for c in hygiene["checks"]},
                          {"large-files": "fail", "todos": "fail"})
         self.assertEqual(hygiene["score"], 0)
+
+    def test_symlinked_workflow_file_is_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            outside = pathlib.Path(tmp) / "outside.yml"
+            outside.write_text("steps:\n  - uses: acme-co/tool@v1\n", encoding="utf-8")
+            (workflows / "ci.yml").write_text("steps:\n  - uses: ./local\n", encoding="utf-8")
+            try:
+                (workflows / "linked.yml").symlink_to(outside)
+            except OSError:
+                self.skipTest("symlinks are not available")
+            module = load_module()
+            self.assertEqual([p.name for p in module.workflow_files(root)], ["ci.yml"])
+            result = run_report(root, "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("acme-co/tool", result.stdout)
+
+    def test_unreadable_subdirectory_skips_only_that_directory(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("permissions are not enforced for root")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "README.md").write_text("# acme\n", encoding="utf-8")
+            locked = root / "locked"
+            locked.mkdir()
+            (locked / "test_hidden.py").write_text("x = 1\n", encoding="utf-8")
+            os.chmod(locked, 0)
+            try:
+                try:
+                    os.listdir(locked)
+                    self.skipTest("chmod has no effect here")
+                except PermissionError:
+                    pass
+                result = run_report(root, "--format", "json")
+            finally:
+                os.chmod(locked, 0o700)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(scores(report)["documentation"], 25)
+        self.assertNotIn("unavailable", result.stdout)
+
+    def test_oversized_workflow_file_is_read_only_up_to_the_cap(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "big.yml"
+            path.write_bytes(b"#" * (module.LARGE_FILE_BYTES + 4096) + b"\n- uses: acme-co/tail@v1\n")
+            text = module.read_workflow(path)
+        self.assertEqual(len(text), module.LARGE_FILE_BYTES)
+        self.assertNotIn("acme-co/tail", text)
+
+    def test_unexpected_error_still_exits_zero_with_fallback_output(self):
+        module = load_module()
+
+        def boom(_root):
+            raise ValueError("unexpected failure")
+
+        module.build = boom
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = module.main(["default_report.py", "--repo", str(FIXTURE)])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.getvalue().startswith("# Repo health: report unavailable"))
+        self.assertIn("unexpected failure", out.getvalue())
+
+    def test_very_deep_tree_does_not_raise_recursion_error(self):
+        depth = 1300
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            start = os.getcwd()
+            try:
+                os.chdir(root)
+                for _ in range(depth):
+                    os.mkdir("d")
+                    os.chdir("d")
+            except OSError:
+                self.skipTest("path is too deep for this file system")
+            finally:
+                os.chdir(start)
+            result = run_report(root, "--format", "json")
+            # Remove the deep tree from the bottom so cleanup does not hit path limits.
+            try:
+                os.chdir(root)
+                for _ in range(depth):
+                    os.chdir("d")
+                for _ in range(depth):
+                    os.chdir("..")
+                    os.rmdir("d")
+            finally:
+                os.chdir(start)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("unavailable", result.stdout)
 
     def test_unreadable_repo_path_still_exits_zero(self):
         result = run_report(FIXTURE / "does-not-exist")
