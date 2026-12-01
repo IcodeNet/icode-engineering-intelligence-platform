@@ -26,12 +26,22 @@ public static class SarifIngest
         Refused
     }
 
+    /// <summary>Path matching for source globs: whole path, case-sensitive.</summary>
+    private static class PathGlob
+    {
+        public static bool Matches(string glob, string path) => CustomRuleGlob.MatchesCaseSensitive(glob, path);
+    }
+
     private sealed record RuleInfo(string? Id, string? Level, string? Description);
 
     private sealed record SarifResult(string RuleId, string Level, string Message, string? Uri, int? Line);
 
     /// <summary>
     /// Reads every source of <paramref name="config"/> from <paramref name="ingestDir"/> and returns the findings in scope.
+    /// A source with <c>advisory: true</c> reports anything it could not read as an Info note. A source with <c>advisory: false</c>
+    /// fails closed: when its results were not fully read (no directory, no matching file, a refused, unreadable or malformed
+    /// file, a file or result limit, a location outside the repository) it reports one non-advisory
+    /// <c>&lt;name&gt;.ingest-incomplete</c> finding, at least Major, so the gate cannot pass on results nobody read.
     /// </summary>
     public static SarifIngestResult Collect(
         IngestConfig config,
@@ -45,15 +55,25 @@ public static class SarifIngest
         if (config.Sources.Count == 0)
             return new SarifIngestResult(findings, notes);
 
+        string? dir = null;
+        string? globalProblem = null;
         if (string.IsNullOrWhiteSpace(ingestDir))
         {
-            notes.Add("Ingest: sources are configured but EIP_INGEST_DIR is not set; no scanner results were read");
-            return new SarifIngestResult(findings, notes);
+            globalProblem = "EIP_INGEST_DIR is not set";
         }
-        var dirError = CheckIngestDir(ingestDir.Trim(), repoRoot, out var dir);
-        if (dirError != null)
+        else
         {
-            notes.Add($"Ingest: EIP_INGEST_DIR {dirError}; no scanner results were read");
+            var dirError = CheckIngestDir(ingestDir.Trim(), repoRoot, out var checkedDir);
+            if (dirError != null)
+                globalProblem = $"EIP_INGEST_DIR {dirError}";
+            else
+                dir = checkedDir;
+        }
+        if (dir == null)
+        {
+            notes.Add($"Ingest: {globalProblem}; no scanner results were read");
+            foreach (var source in config.Sources.Where(s => !s.Advisory))
+                findings.Add(IncompleteFinding(source, new List<string> { $"{globalProblem}, so no scanner results were read" }));
             return new SarifIngestResult(findings, notes);
         }
 
@@ -63,15 +83,24 @@ public static class SarifIngest
         var added = config.Sources.Any(s => s.Scope == IngestScope.Lines) && hasDiff
             ? UnifiedDiffLines.ParseAddedLines(unifiedDiff)
             : new AddedLines();
+        var lineSets = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
         var filesRead = 0;
 
         foreach (var source in config.Sources)
         {
-            var matched = files.Where(f => CustomRuleGlob.Matches(source.Pattern, f)).ToList();
+            var problems = new List<string>();
+            void Problem(string detail)
+            {
+                if (source.Advisory)
+                    notes.Add($"Ingest source '{source.Name}': {detail}");
+                else
+                    problems.Add(detail);
+            }
+
+            var matched = files.Where(f => PathGlob.Matches(source.Pattern, f)).ToList();
             if (matched.Count == 0)
             {
-                notes.Add($"Ingest source '{source.Name}': no file in the ingest directory matches '{PolicyLoader.SanitiseForMessage(source.Pattern)}'; its scanner results were not read");
-                continue;
+                Problem($"no file in the ingest directory matches '{PolicyLoader.SanitiseForMessage(source.Pattern)}'; its scanner results were not read");
             }
 
             var candidates = new List<Finding>();
@@ -81,13 +110,13 @@ public static class SarifIngest
             {
                 if (filesRead >= IngestLimits.MaxFiles)
                 {
-                    notes.Add($"Ingest source '{source.Name}': more than {IngestLimits.MaxFiles} files were read in this run; '{PolicyLoader.SanitiseForMessage(relative)}' and later files were not read");
+                    Problem($"more than {IngestLimits.MaxFiles} files were read in this run; '{PolicyLoader.SanitiseForMessage(relative)}' and later files were not read");
                     break;
                 }
                 var status = SafeFileReader.Check(dir, relative, out var fullPath, IngestLimits.MaxFileBytes);
                 if (status != SafeReadStatus.Ok)
                 {
-                    notes.Add($"Ingest source '{source.Name}': '{PolicyLoader.SanitiseForMessage(relative)}' was not read ({Describe(status)})");
+                    Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' was not read ({Describe(status)})");
                     continue;
                 }
                 filesRead++;
@@ -95,7 +124,7 @@ public static class SarifIngest
                 var bytes = ReadBytes(fullPath);
                 if (bytes == null)
                 {
-                    notes.Add($"Ingest source '{source.Name}': '{PolicyLoader.SanitiseForMessage(relative)}' was not read (it cannot be read or is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB)");
+                    Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' was not read (it cannot be read or is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB)");
                     continue;
                 }
 
@@ -109,7 +138,7 @@ public static class SarifIngest
                 }
                 catch (JsonException)
                 {
-                    notes.Add($"Ingest source '{source.Name}': '{PolicyLoader.SanitiseForMessage(relative)}' is not valid JSON or is nested too deeply; it was not read");
+                    Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' is not valid JSON or is nested too deeply; it was not read");
                     continue;
                 }
 
@@ -117,13 +146,14 @@ public static class SarifIngest
                 {
                     if (!TryGet(document.RootElement, "runs", out var runs) || runs.ValueKind != JsonValueKind.Array)
                     {
-                        notes.Add($"Ingest source '{source.Name}': '{PolicyLoader.SanitiseForMessage(relative)}' is not SARIF (no runs array); it was not read");
+                        Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' is not SARIF (no runs array); it was not read");
                         continue;
                     }
 
-                    var results = ReadResults(runs, out var truncated);
+                    var map = source.SeverityMap;
+                    var results = ReadResults(runs, lv => map.TryGetValue(lv, out var mapped) ? mapped : map["warning"], out var truncated);
                     if (truncated)
-                        notes.Add($"Ingest source '{source.Name}': '{PolicyLoader.SanitiseForMessage(relative)}' holds more than {IngestLimits.MaxResultsPerFile} results; the rest were not read");
+                        Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' holds more than {IngestLimits.MaxResultsPerFile} results; the most severe {IngestLimits.MaxResultsPerFile} were kept and the rest were not read");
 
                     foreach (var result in results)
                     {
@@ -133,19 +163,15 @@ public static class SarifIngest
                             refused++;
                             continue;
                         }
-                        if (!InScope(source.Scope, file, result.Line, changed, added, hasDiff))
+                        if (!InScope(source.Scope, file, result.Line, changed, added, lineSets, hasDiff))
                             continue;
-                        if (candidates.Count >= IngestLimits.MaxCandidatesPerSource)
-                        {
-                            capped = true;
-                            break;
-                        }
-                        var level = source.SeverityMap.ContainsKey(result.Level) ? result.Level : "warning";
+                        var level = map.ContainsKey(result.Level) ? result.Level : "warning";
+                        var rule = BuildRule(source.Name, result.RuleId);
                         candidates.Add(new Finding
                         {
-                            Id = $"SarifIngest-{BuildRule(source.Name, result.RuleId)}",
-                            Severity = source.SeverityMap[level],
-                            Rule = BuildRule(source.Name, result.RuleId),
+                            Id = $"SarifIngest-{rule}",
+                            Severity = map[level],
+                            Rule = rule,
                             Message = result.Message,
                             File = file,
                             Category = "Ingest",
@@ -153,14 +179,24 @@ public static class SarifIngest
                             Advisory = source.Advisory,
                             NoInlineSuppression = !source.AllowInlineSuppression
                         });
+                        if (candidates.Count >= 2 * IngestLimits.MaxCandidatesPerSource)
+                        {
+                            candidates = candidates.OrderByDescending(f => f.Severity).Take(IngestLimits.MaxCandidatesPerSource).ToList();
+                            capped = true;
+                        }
                     }
                 }
             }
 
+            if (candidates.Count > IngestLimits.MaxCandidatesPerSource)
+            {
+                candidates = candidates.OrderByDescending(f => f.Severity).Take(IngestLimits.MaxCandidatesPerSource).ToList();
+                capped = true;
+            }
             if (refused > 0)
-                notes.Add($"Ingest source '{source.Name}': {refused} result(s) were skipped because their location is not a path inside the repository");
+                Problem($"{refused} result(s) were skipped because their location is not a path inside the repository");
             if (capped)
-                notes.Add($"Ingest source '{source.Name}': more than {IngestLimits.MaxCandidatesPerSource} results are in scope; only the most severe {source.MaxFindings} are reported");
+                Problem($"more than {IngestLimits.MaxCandidatesPerSource} results are in scope; the most severe {IngestLimits.MaxCandidatesPerSource} were kept and the rest were not read");
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var unique = candidates
@@ -176,8 +212,31 @@ public static class SarifIngest
                 unique = unique.Take(source.MaxFindings).ToList();
             }
             findings.AddRange(unique);
+            if (problems.Count > 0)
+                findings.Add(IncompleteFinding(source, problems));
         }
         return new SarifIngestResult(findings, notes);
+    }
+
+    /// <summary>The finding a gating source reports when its results were not fully read: not advisory, no inline suppression, Major or the source's highest mapped severity if that is higher.</summary>
+    private static Finding IncompleteFinding(IngestSource source, IReadOnlyList<string> problems)
+    {
+        var severity = source.SeverityMap.Values.Append(Severity.Major).Max();
+        var shown = string.Join("; ", problems.Take(3));
+        var more = problems.Count > 3 ? $"; and {problems.Count - 3} more" : "";
+        var rule = $"{source.Name}.ingest-incomplete";
+        return new Finding
+        {
+            Id = $"SarifIngest-{rule}",
+            Severity = severity,
+            Rule = rule,
+            Message = Clean($"Scanner results for source '{source.Name}' were not fully read, so the gate cannot rely on them: {shown}{more}", IngestLimits.MaxMessageLength),
+            File = "",
+            Category = "Ingest",
+            Suggestion = "Fix the scanner job or the ingest settings so every result is read.",
+            Advisory = false,
+            NoInlineSuppression = true
+        };
     }
 
     /// <summary>
@@ -206,6 +265,13 @@ public static class SarifIngest
             return "is inside the checkout and is refused; scanner results must come from outside the pull request";
         if (rootWithSeparator.StartsWith(dirWithSeparator, comparison))
             return "contains the checkout and is refused; scanner results must come from outside the pull request";
+        // The same two checks on the real paths, so a link in an ancestor directory cannot hide the overlap.
+        var realDir = Resolve(full) + Path.DirectorySeparatorChar;
+        var realRoot = Resolve(root) + Path.DirectorySeparatorChar;
+        if (realDir.StartsWith(realRoot, comparison))
+            return "is inside the checkout (through a link) and is refused; scanner results must come from outside the pull request";
+        if (realRoot.StartsWith(realDir, comparison))
+            return "contains the checkout (through a link) and is refused; scanner results must come from outside the pull request";
         if (!Directory.Exists(full))
             return "does not exist or is not a directory";
         try
@@ -220,6 +286,28 @@ public static class SarifIngest
         }
         fullDir = full;
         return null;
+    }
+
+    /// <summary>Resolves symbolic links in every component of an absolute path. A component that cannot be resolved is kept as written.</summary>
+    private static string Resolve(string full)
+    {
+        var current = Path.GetPathRoot(full) ?? "";
+        foreach (var part in full[current.Length..].Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
+            {
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                var target = info.ResolveLinkTarget(true);
+                if (target != null)
+                    current = TrimTrailing(target.FullName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Keep the component as written.
+            }
+        }
+        return TrimTrailing(current);
     }
 
     private static string TrimTrailing(string path)
@@ -251,7 +339,6 @@ public static class SarifIngest
             {
                 entries = new DirectoryInfo(current)
                     .EnumerateFileSystemInfos("*", options)
-                    .Take(IngestLimits.MaxEntriesListed + 1)
                     .OrderBy(e => e.Name, StringComparer.Ordinal)
                     .ToList();
             }
@@ -318,21 +405,28 @@ public static class SarifIngest
         }
     }
 
-    private static bool InScope(IngestScope scope, string file, int? line, HashSet<string> changed, AddedLines added, bool hasDiff)
+    private static bool InScope(IngestScope scope, string file, int? line, HashSet<string> changed, AddedLines added, Dictionary<string, HashSet<int>> lineSets, bool hasDiff)
     {
         if (scope == IngestScope.All)
             return true;
+        // Paths compare case-insensitively here, as the changed-file list and the added lines do everywhere in the host.
         if (file.Length == 0 || !changed.Contains(file))
             return false;
         if (scope == IngestScope.Changed || line == null || !hasDiff)
             return true;
         if (added.UnparsedFiles.Contains(file))
             return true;
-        var wanted = line.Value;
-        return added.ByFile.TryGetValue(file, out var lines) && lines.Any(l => l.Number == wanted);
+        if (!lineSets.TryGetValue(file, out var set))
+        {
+            set = added.ByFile.TryGetValue(file, out var lines)
+                ? new HashSet<int>(lines.Select(l => l.Number))
+                : new HashSet<int>();
+            lineSets[file] = set;
+        }
+        return set.Contains(line.Value);
     }
 
-    private static List<SarifResult> ReadResults(JsonElement runs, out bool truncated)
+    private static List<SarifResult> ReadResults(JsonElement runs, Func<string, Severity> severityOf, out bool truncated)
     {
         truncated = false;
         var list = new List<SarifResult>();
@@ -363,10 +457,10 @@ public static class SarifIngest
             {
                 if (result.ValueKind != JsonValueKind.Object)
                     continue;
-                if (list.Count >= IngestLimits.MaxResultsPerFile)
+                if (list.Count >= 2 * IngestLimits.MaxResultsPerFile)
                 {
+                    list = KeepMostSevere(list, severityOf);
                     truncated = true;
-                    return list;
                 }
 
                 var kind = GetString(result, "kind");
@@ -414,8 +508,17 @@ public static class SarifIngest
                 list.Add(new SarifResult(ruleId!, level, messageText, uri, line));
             }
         }
+        if (list.Count > IngestLimits.MaxResultsPerFile)
+        {
+            list = KeepMostSevere(list, severityOf);
+            truncated = true;
+        }
         return list;
     }
+
+    /// <summary>Keeps the <see cref="IngestLimits.MaxResultsPerFile"/> most severe results (file order among equals), so a flood of minor results cannot push a severe one out.</summary>
+    private static List<SarifResult> KeepMostSevere(List<SarifResult> list, Func<string, Severity> severityOf) =>
+        list.OrderByDescending(r => severityOf(r.Level)).Take(IngestLimits.MaxResultsPerFile).ToList();
 
     private static bool TryGet(JsonElement element, string name, out JsonElement value)
     {

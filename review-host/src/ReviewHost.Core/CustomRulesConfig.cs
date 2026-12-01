@@ -106,14 +106,27 @@ public static class CustomRuleGlob
     /// Compiles a glob that matches the whole repository-relative path, case-insensitively. <c>**/</c> also matches no directory,
     /// so <c>**/*.ts</c> matches <c>a.ts</c> and <c>src/a.ts</c>.
     /// </summary>
-    public static Regex ToRegex(string glob) => Build(glob);
+    public static Regex ToRegex(string glob) => Build(glob, true);
+
+    /// <summary>True when <paramref name="glob"/> matches the whole <paramref name="path"/>, comparing characters exactly (ordinal). A glob that exceeds its timeout does not match.</summary>
+    public static bool MatchesCaseSensitive(string glob, string path)
+    {
+        try
+        {
+            return Build(glob, false).IsMatch(path.Replace('\\', '/'));
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> Cache = new();
 
     /// <summary>True when <paramref name="glob"/> matches the whole <paramref name="path"/>. A glob that exceeds its timeout does not match.</summary>
     public static bool Matches(string glob, string path)
     {
-        var regex = Cache.Count > 256 ? Build(glob) : Cache.GetOrAdd(glob, Build);
+        var regex = Cache.Count > 256 ? Build(glob, true) : Cache.GetOrAdd(glob, g => Build(g, true));
         try
         {
             return regex.IsMatch(path.Replace('\\', '/'));
@@ -124,7 +137,7 @@ public static class CustomRuleGlob
         }
     }
 
-    private static Regex Build(string glob)
+    private static Regex Build(string glob, bool ignoreCase)
     {
         var g = glob.Replace('\\', '/');
         while (g.StartsWith("./", StringComparison.Ordinal))
@@ -163,6 +176,6 @@ public static class CustomRuleGlob
             }
         }
         sb.Append('$');
-        return new Regex(sb.ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, CustomRuleLimits.GlobTimeout);
+        return new Regex(sb.ToString(), (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.CultureInvariant, CustomRuleLimits.GlobTimeout);
     }
 }

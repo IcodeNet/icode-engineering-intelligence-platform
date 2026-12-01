@@ -123,7 +123,41 @@ public class IngestPolicyTests : IDisposable
         Assert.Equal(IngestScope.Changed, source.Scope);
         Assert.Equal(IngestLimits.DefaultMaxFindings, source.MaxFindings);
         Assert.Equal(Severity.Major, source.SeverityMap["error"]);
-        Assert.Equal(6, config.Warnings.Count);
+        Assert.Equal(5, config.Warnings.Count);
+    }
+
+    [Fact]
+    public void AllowInlineSuppression_DefaultsToTheAdvisorySetting()
+    {
+        var config = IngestPolicy.Load(Write("""
+            ingest:
+              - name: advisorysrc
+                path: a.sarif
+              - name: gatingsrc
+                path: b.sarif
+                advisory: false
+              - name: optedin
+                path: c.sarif
+                advisory: false
+                allowInlineSuppression: true
+              - name: optedout
+                path: d.sarif
+                allowInlineSuppression: false
+            """));
+        Assert.Empty(config.Warnings);
+        var byName = config.Sources.ToDictionary(s => s.Name);
+        Assert.True(byName["advisorysrc"].AllowInlineSuppression);
+        Assert.False(byName["gatingsrc"].AllowInlineSuppression);
+        Assert.True(byName["optedin"].AllowInlineSuppression);
+        Assert.False(byName["optedout"].AllowInlineSuppression);
+    }
+
+    [Fact]
+    public void BadMaxFindings_IsReportedOnceByTheValidator_NotByTheLoader()
+    {
+        var path = Write("ingest:\n  - name: deps\n    path: a.sarif\n    maxFindings: many\n");
+        Assert.Empty(IngestPolicy.Load(path).Warnings);
+        Assert.Single(PolicyValidator.Validate(path));
     }
 
     [Fact]

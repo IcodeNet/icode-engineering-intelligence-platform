@@ -71,7 +71,7 @@ public sealed record IngestSource
     public IReadOnlyDictionary<string, Severity> SeverityMap { get; init; } = DefaultSeverityMap;
     /// <summary>Findings reported; the most severe are kept.</summary>
     public int MaxFindings { get; init; } = IngestLimits.DefaultMaxFindings;
-    /// <summary>True (default): an <c>eip-ignore</c> marker in a changed file can suppress the source's findings. False: only policy suppressions can.</summary>
+    /// <summary>An <c>eip-ignore</c> marker in a changed file can suppress the source's findings. Defaults to <see cref="Advisory"/>: true for an advisory source, false for a gating one. False means only policy suppressions can.</summary>
     public bool AllowInlineSuppression { get; init; } = true;
 }
 
@@ -173,7 +173,8 @@ public static class IngestPolicy
                     warnings.Add($"{loc}: advisory '{PolicyLoader.SanitiseForMessage(advisoryText)}' is not a boolean; using true, so the source never gates");
             }
 
-            var allowInline = true;
+            // A gating source does not accept inline markers unless the policy says so: a pull request controls the files it changes.
+            var allowInline = advisory;
             if (GetString(entry, "allowInlineSuppression") is { } inlineText)
             {
                 allowInline = PolicyLoader.ParseBool(inlineText, false, out var recognised);
@@ -204,9 +205,13 @@ public static class IngestPolicy
             var maxFindings = IngestLimits.DefaultMaxFindings;
             if (GetString(entry, "maxFindings") is { } maxText)
             {
-                if (!int.TryParse(maxText.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) || parsed < 1)
+                if (!int.TryParse(maxText.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
                 {
-                    warnings.Add($"{loc}: maxFindings '{PolicyLoader.SanitiseForMessage(maxText)}' is not a whole number of at least 1; using {IngestLimits.DefaultMaxFindings}");
+                    // Not a number: PolicyValidator reports it; the default applies.
+                }
+                else if (parsed < 1)
+                {
+                    warnings.Add($"{loc}: maxFindings '{PolicyLoader.SanitiseForMessage(maxText)}' is below 1; using {IngestLimits.DefaultMaxFindings}");
                 }
                 else if (parsed > IngestLimits.MaxFindingsCeiling)
                 {

@@ -437,4 +437,158 @@ public class SarifIngestSkillTests : IDisposable
         Assert.Equal(FindingStatus.Existing, Assert.Single(statused).Status);
         Assert.Equal(1, summary.ExistingFindings);
     }
+
+    private static string Policy(string path, bool advisory) =>
+        "ingest:\n  - name: scan\n    path: " + path + "\n    advisory: " + (advisory ? "true" : "false")
+        + "\n    scope: all\n    severityMap:\n      error: Blocker\n";
+
+    /// <summary>An advisory source reports what it could not read as an Info note and cannot fail the gate; a gating source reports a non-advisory finding that does.</summary>
+    private static void AssertIncomplete(IReadOnlyList<Finding> findings, bool advisory)
+    {
+        var incomplete = findings.Where(f => f.Rule == "scan.ingest-incomplete").ToList();
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false };
+        if (advisory)
+        {
+            Assert.Empty(incomplete);
+            Assert.Contains(findings, f => f.Rule == GateLogic.ConfigurationRule && f.Severity == Severity.Info);
+            Assert.True(GateLogic.Passes(findings, gate));
+        }
+        else
+        {
+            var finding = Assert.Single(incomplete);
+            Assert.False(finding.Advisory);
+            Assert.True(finding.NoInlineSuppression);
+            Assert.True(finding.Severity >= Severity.Major);
+            Assert.Equal("", finding.File);
+            Assert.False(GateLogic.Passes(findings, gate));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingFile_GatingSourceFailsClosed(bool advisory)
+    {
+        AssertIncomplete(Run(Policy("nothing-here.sarif", advisory), ["src/a.cs"]), advisory);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MalformedFile_GatingSourceFailsClosed(bool advisory)
+    {
+        _ws.WriteIngest("bad.sarif", "{ this is not json");
+        AssertIncomplete(Run(Policy("bad.sarif", advisory), ["src/a.cs"]), advisory);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OversizeFile_GatingSourceFailsClosed(bool advisory)
+    {
+        File.WriteAllBytes(Path.Combine(_ws.Ingest, "big.sarif"), new byte[IngestLimits.MaxFileBytes + 1]);
+        AssertIncomplete(Run(Policy("big.sarif", advisory), ["src/a.cs"]), advisory);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnsetIngestDirectory_GatingSourceFailsClosed(bool advisory)
+    {
+        AssertIncomplete(Run(Policy("a.sarif", advisory), ["src/a.cs"], dir: () => null), advisory);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LocationOutsideTheRepository_GatingSourceFailsClosed(bool advisory)
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("R1", "error", "/somewhere/else/a.cs", 1)));
+        AssertIncomplete(Run(Policy("a.sarif", advisory), ["src/a.cs"]), advisory);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TooManyResultsInAFile_KeepsTheMostSevere_AndFailsClosed(bool advisory)
+    {
+        var last = IngestLimits.MaxResultsPerFile + 4;
+        var results = string.Join(",", Enumerable.Range(0, last + 1)
+            .Select(i => Result("R" + i, i == last ? "error" : "note", "f" + i + ".cs", 1)));
+        _ws.WriteIngest("a.sarif", Sarif(results));
+        var findings = Run(Policy("a.sarif", advisory), []);
+
+        // The one Blocker is the last result in the file, behind more results than the limit.
+        Assert.Contains(findings, f => f.Rule == "scan.R" + last && f.Severity == Severity.Blocker);
+        AssertIncomplete(findings, advisory);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TooManyResultsInScope_KeepsTheMostSevere_AndFailsClosed(bool advisory)
+    {
+        var half = IngestLimits.MaxCandidatesPerSource / 2 + 1000;
+        _ws.WriteIngest("a1.sarif", Sarif(string.Join(",", Enumerable.Range(0, half).Select(i => Result("A" + i, "note", "a" + i + ".cs", 1)))));
+        var second = Enumerable.Range(0, half - 1000).Select(i => Result("B" + i, "note", "b" + i + ".cs", 1)).Append(Result("E", "error", "e.cs", 1));
+        _ws.WriteIngest("a2.sarif", Sarif(string.Join(",", second)));
+        var findings = Run(Policy("a*.sarif", advisory), []);
+
+        Assert.Contains(findings, f => f.Rule == "scan.E" && f.Severity == Severity.Blocker);
+        AssertIncomplete(findings, advisory);
+    }
+
+    [Fact]
+    public void ACompleteGatingSource_HasNoIncompleteFinding()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run(Policy("secrets-scan.sarif", false), ["src/web/config.ts"]);
+        Assert.DoesNotContain(findings, f => f.Rule.EndsWith(".ingest-incomplete", StringComparison.Ordinal));
+        Assert.Single(findings);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void InlineMarker_DefaultFollowsTheAdvisorySetting(bool advisory, bool expectedSuppressed)
+    {
+        var lines = Enumerable.Range(1, 6).Select(_ => "line").Append("# eip-ignore:secrets.generic-api-key");
+        _ws.WriteRepo("src/web/config.ts", string.Join("\n", lines) + "\n");
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run(
+            "ingest:\n  - name: secrets\n    path: secrets-scan.sarif\n    advisory: " + (advisory ? "true" : "false") + "\n",
+            ["src/web/config.ts"]);
+
+        var applied = SuppressionEngine.Apply(findings, _ws.Repo, ["src/web/config.ts"], new List<PolicySuppression>());
+        Assert.Equal(expectedSuppressed, Assert.Single(applied).IsSuppressed);
+    }
+
+    [Fact]
+    public void IncompleteFinding_CannotBeSuppressedByAMarker_ButCanByPolicy()
+    {
+        var findings = Run(Policy("nothing-here.sarif", false), ["src/a.cs"]);
+        var incomplete = findings.Single(f => f.Rule == "scan.ingest-incomplete");
+        var applied = SuppressionEngine.Apply(
+            [incomplete], _ws.Repo, [], [new PolicySuppression { Rule = "scan.ingest-incomplete", Reason = "Scanner retired" }]);
+        Assert.True(Assert.Single(applied).IsSuppressed);
+    }
+
+    [Fact]
+    public void PathMatching_IsCaseSensitive()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run("ingest:\n  - name: secrets\n    path: SECRETS-SCAN.sarif\n", ["src/web/config.ts"]);
+        Assert.Contains("no file in the ingest directory matches", Assert.Single(findings).Message);
+    }
+
+    [SymlinkFact]
+    public void IngestDirectoryReachedThroughALinkedParent_IsRefusedWhenItIsInsideTheCheckout()
+    {
+        var inside = Path.Combine(_ws.Repo, "scan");
+        Directory.CreateDirectory(inside);
+        var link = Path.Combine(_ws.Root, "linked-repo");
+        Directory.CreateSymbolicLink(link, _ws.Repo);
+        var findings = Run(Policy("a.sarif", true), ["src/a.cs"], dir: () => Path.Combine(link, "scan"));
+        Assert.Contains("inside the checkout", Assert.Single(findings).Message);
+    }
 }

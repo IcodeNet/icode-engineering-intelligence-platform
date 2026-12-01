@@ -11,9 +11,11 @@ EIP does not run the scanners and does not choose them. A scanner is a job that 
 3. The `ingest:` section of the policy lists the sources: a name, a file or glob inside the directory, and how to treat the results.
 4. The `SarifIngest` plugin reads each file and reports every result in scope as a finding. The rule is `<name>.<scanner rule id>`, for example `deps.DEP-0001`.
 
-The directory must be outside the checkout. A pull request can change any file in the checkout, so EIP refuses an ingest directory that lies inside it or that contains it, and refuses a directory that is a symbolic link. A pull request therefore cannot add, change or hide scanner output. Policy is read from the base commit by default, so a pull request cannot add a source either. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
+The directory must be outside the checkout. A pull request can change any file in the checkout, so EIP refuses an ingest directory that lies inside it, that contains it, or that reaches it through a symbolic link. A pull request therefore cannot place or edit files in the ingest directory by changing the checkout. What the scanners write into that directory still depends on what they scan and how they are configured: see [Scanners run on the pull request](#scanners-run-on-the-pull-request). Policy is read from the base commit by default, so a pull request cannot add a source either. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
 
-The `ingest-artifacts` input of the reusable workflow, which downloads scanner artefacts from the same run into the ingest directory, is planned and not built yet. Until it exists, set `EIP_INGEST_DIR` where you run the Review Host.
+Set `EIP_INGEST_DIR` where you run the Review Host.
+
+Planned, not built: an `ingest-artifacts` input of the reusable workflow that downloads scanner artefacts from the same run into the ingest directory.
 
 ## Policy
 
@@ -40,13 +42,15 @@ ingest:
 |-----|---------|
 | `name` | A letter, then letters, digits, `_` or `-`, at most 32 characters. It prefixes every rule id, so it appears in suppressions and `eip-ignore` markers. |
 | `path` | A file or glob, relative to the ingest directory. `**` matches any number of directories, `*` stays inside one. |
-| `advisory` | `true` (default): the source's findings are reported and never gate. `false`: they gate like the deterministic checks. `findings.json` shows `advisoryOnly: true` for an advisory source. |
+| `advisory` | `true` (default): the source's findings are reported and never gate. `false`: they gate like the deterministic checks. `findings.json` shows `advisoryOnly: true` for an advisory source. A value that is not a boolean is read as `true` and reported in an Info note, so a typo such as `flase` leaves the source advisory: check the note when you turn a source into a gate. |
 | `scope` | `changed` (default): results in files the pull request changes. `lines`: results on lines the pull request adds. `all`: every result inside the repository. |
 | `severityMap` | SARIF level to `Info`, `Minor`, `Major` or `Blocker`. Defaults: `error` is `Major`, `warning` is `Minor`, `note` and `none` are `Info`. |
 | `maxFindings` | Findings reported from the source, the most severe first. Default 200, at most 2000. |
-| `allowInlineSuppression` | `true` (default): an `eip-ignore` marker in a changed file can suppress the source's findings. `false`: only policy suppressions can. |
+| `allowInlineSuppression` | Whether an `eip-ignore` marker in a changed file can suppress the source's findings. The default follows `advisory`: `true` for an advisory source, `false` for a gating one. A gating source defaults to `false` because with `scope: changed` every finding sits in a file the pull request controls, so a marker could hide the finding that blocks the merge; only a policy suppression, read from the base commit, can suppress it. Set `true` on a gating source only when its findings are not security relevant. A value that is not a boolean is read as `false`. |
 
 With the default `gate.failThreshold` of `Blocker`, a source gates only when `severityMap` maps a level to `Blocker`, or when you lower the threshold.
+
+`gate.newFindingsOnly` treats an ingested finding that is in the baseline as existing, so it does not gate. The built-in `SecretScan` check is exempt from that rule; an ingested secrets source is not. Do not rely on `newFindingsOnly` to keep gating on an existing ingested secret.
 
 ## What is read
 
@@ -59,7 +63,14 @@ Code snippets in the SARIF file are not read, so a secret that a scanner quotes 
 
 ## Limits and notes
 
-Each file is at most 10 MB, a run reads at most 50 files, and a symbolic link, a directory or a file outside the ingest directory is refused. A file that is not valid JSON or has no `runs` array, a source whose path matches no file, and every refusal become Info `EIP-Config` findings. They never gate. A scanner that did not run therefore does not fail the gate on its own; require the scanner job as a separate check if its absence must block a merge.
+Each file is at most 10 MB, a run reads at most 50 files, at most 20000 results are read from a file and at most 20000 are held per source. When a limit applies, the most severe results are kept, so a flood of minor results cannot push a severe one out. A symbolic link, a directory or a file outside the ingest directory is refused. Paths in `path` match case-sensitively.
+
+What happens when results were not fully read depends on the source:
+
+- An **advisory** source reports an Info `EIP-Config` note and carries on. It never gates.
+- A source with `advisory: false` fails closed. When its results were not fully read, the run reports one finding `<name>.ingest-incomplete` that is not advisory and has the source's highest mapped severity, at least `Major`. The cases are: `EIP_INGEST_DIR` unset or refused, no file matching `path`, a refused, oversize, unreadable or malformed file, a file with no `runs` array, a file or result limit reached, and a result whose location is outside the repository. The finding cannot be suppressed by an `eip-ignore` marker; a policy suppression for `<name>.ingest-incomplete` can, for example when a scanner is retired.
+
+Configuration problems in the `ingest:` list itself (a bad name, an unusable path) are Info notes for every source.
 
 Suppressions, fingerprints, the baseline and `gate.newFindingsOnly` apply as they do to every other finding. A policy suppression names the rule, for example:
 
@@ -71,9 +82,24 @@ suppressions:
     expires: 2027-03-31
 ```
 
+## Scanners run on the pull request
+
+The ingest directory is outside the checkout, but a scanner usually scans the pull request, and the pull request can steer what it reports. EIP ingests what the scanner wrote, and drops results the scanner marks as suppressed, so these all hide results from EIP too:
+
+- In-source suppressions: `# nosemgrep`, `checkov:skip`, `gitleaks:allow` and similar comments in a changed file.
+- Ignore files and baselines in the checkout: `.gitleaksignore`, `.trivyignore`, a scanner's own baseline file.
+- Scanner configuration and rule sets in the checkout, including which paths are scanned.
+- Custom checks. Checkov can load custom checks from the directory it scans; a custom check is code from the pull request that runs in the scanner job and can write to any path that job can write to, including the ingest directory.
+
+To keep the boundary meaningful:
+
+- Run the scanner with configuration, rule sets and ignore files from the base commit or from a pinned location, not from the pull request. Disable loading of checks or rules from the scanned tree where the scanner allows it.
+- Run the scanner in a separate job that has no write access to the ingest directory from the pull request's code, and pass the SARIF file to the review as an artefact.
+- Treat an in-source suppression as author-controlled. A reviewer, or a code owner for the file, decides whether it is acceptable.
+
 ## Recipes
 
-Each recipe runs the scanner so that it writes SARIF with repository-relative paths, then copies the file into the ingest directory. The commands show the usual shape; check the scanner's own documentation for the current flags. These are recipes, not recommendations: use the scanners your team already runs.
+Each recipe runs the scanner so that it writes SARIF with repository-relative paths into the ingest directory. The commands show the usual shape; check the scanner's own documentation for the current flags. Several scanners exit non-zero when they find something; the recipes turn that off, because the review decides the outcome. Run each from the base commit's configuration, as described above. These are recipes, not recommendations: use the scanners your team already runs.
 
 ### A dependency scanner that emits SARIF (Trivy)
 
@@ -90,7 +116,7 @@ ingest:
     severityMap: { error: Major, warning: Minor, note: Info }
 ```
 
-Dependency findings sit in the lock file, so `scope: changed` reports them when the pull request changes that file.
+Dependency findings sit in the lock file, so `scope: changed` reports them when the pull request changes that file. Trivy honours a `.trivyignore` file; take it from the base commit.
 
 ### Static analysis rules (Semgrep OSS)
 
@@ -105,20 +131,20 @@ ingest:
     scope: lines
 ```
 
-`scope: lines` keeps results on added lines, which suits rules about new code.
+`scope: lines` keeps results on added lines, which suits rules about new code. Semgrep honours `# nosemgrep` comments in the scanned files.
 
 ### Infrastructure as code (Checkov)
 
 ```bash
-checkov -d infra --output sarif --output-file-path "$RUNNER_TEMP/eip-ingest"
+checkov -d infra --output sarif --output-file-path "$RUNNER_TEMP/eip-ingest" --soft-fail
 ```
 
-Checkov writes `results_sarif.sarif` into that directory.
+`--soft-fail` stops a non-zero exit when checks fail. Checkov's SARIF documentation does not state the output file name, so point `path` at a glob rather than a fixed name, and check the file the scanner wrote:
 
 ```yaml
 ingest:
   - name: iac
-    path: results_sarif.sarif
+    path: "results*.sarif"
     scope: changed
     severityMap: { error: Major, warning: Minor }
 ```
@@ -126,8 +152,10 @@ ingest:
 ### Secrets (Gitleaks)
 
 ```bash
-gitleaks detect --source . --report-format sarif --report-path "$RUNNER_TEMP/eip-ingest/secrets.sarif" --redact
+gitleaks git --report-format sarif --report-path "$RUNNER_TEMP/eip-ingest/secrets.sarif" --redact --exit-code 0 .
 ```
+
+`gitleaks dir` scans a directory instead of git history. `--exit-code 0` stops a non-zero exit when leaks are found, and `--redact` keeps the secret out of the report.
 
 ```yaml
 ingest:
@@ -138,7 +166,7 @@ ingest:
     severityMap: { error: Blocker, warning: Blocker, note: Blocker }
 ```
 
-A secret is a finding that a marker in the pull request must not hide, so the recipe sets `allowInlineSuppression: false`. Only a policy suppression, which is read from the base commit, can suppress it. Ask the scanner to redact the secret in its output.
+`allowInlineSuppression: false` stops an `eip-ignore` marker from hiding a finding. It does not stop Gitleaks itself from dropping a result because of a `gitleaks:allow` comment or a `.gitleaksignore` file in the pull request, so run Gitleaks with the base commit's ignore file and configuration. Only a policy suppression, which is read from the base commit, can suppress the finding in EIP.
 
 ## Check a source
 
