@@ -294,6 +294,106 @@ public class SuppressionEngineTests : IDisposable
         Assert.False(result[0].IsSuppressed);
     }
 
+    // --- Inline suppressions switch ---
+
+    [Fact]
+    public void AllowInlineTrue_MarkerSuppresses_NoConfigNote()
+    {
+        WriteFile("src/app.ts", "const secret = 'key'; // eip-ignore:SecretScan\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>(), allowInline: true);
+
+        Assert.Single(result);
+        Assert.True(result[0].IsSuppressed);
+        Assert.DoesNotContain(result, f => f.Rule == GateLogic.ConfigurationRule);
+    }
+
+    [Fact]
+    public void AllowInlineFalse_MarkerIgnored_FindingStaysAndConfigNoteAppears()
+    {
+        WriteFile("src/app.ts", "// eip-ignore:SecretScan\nconst secret = 'key'; // eip-ignore:SecretScan\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 2) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>(), allowInline: false);
+
+        Assert.Equal(2, result.Count);
+        Assert.False(result[0].IsSuppressed);
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(Severity.Info, note.Severity);
+        Assert.Contains("2 eip-ignore marker(s)", note.Message);
+    }
+
+    [Fact]
+    public void AllowInlineFalse_NoMarkers_NoConfigNote()
+    {
+        WriteFile("src/app.ts", "const x = 1;\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>(), allowInline: false);
+
+        Assert.Single(result);
+        Assert.False(result[0].IsSuppressed);
+    }
+
+    [Fact]
+    public void AllowInlineFalse_MarkersButNoFindings_StillEmitsConfigNote()
+    {
+        WriteFile("src/app.ts", "// eip-ignore:*\n");
+
+        var result = SuppressionEngine.Apply(Array.Empty<Finding>(), _repoRoot, new[] { "src/app.ts" },
+            Array.Empty<PolicySuppression>(), allowInline: false);
+
+        var note = Assert.Single(result);
+        Assert.Equal(GateLogic.ConfigurationRule, note.Rule);
+        Assert.Contains("1 eip-ignore marker(s)", note.Message);
+    }
+
+    [Fact]
+    public void AllowInlineFalse_PolicySuppressionsStillApply()
+    {
+        WriteFile("src/app.ts", "const secret = 'key'; // eip-ignore:SecretScan\n");
+        var findings = new[] { MakeFinding("SecretScan", "src/app.ts", 1) };
+        var policy = new[] { new PolicySuppression { Rule = "SecretScan", FileGlob = "src/**", Reason = "Fixture" } };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, new[] { "src/app.ts" }, policy, allowInline: false);
+
+        Assert.True(result[0].IsSuppressed);
+        Assert.Equal("policy", result[0].SuppressionSource);
+    }
+
+    [Theory]
+    [InlineData("inlineSuppressions:\n  enabled: false\n", false)]
+    [InlineData("inlineSuppressions:\n  enabled: true\n", true)]
+    [InlineData("inlineSuppressions: {}\n", true)]
+    [InlineData("gate:\n  advisoryOnly: true\n", true)]
+    public void LoadInlineSuppressionsEnabled_ReadsSection_DefaultsToTrue(string yaml, bool expected)
+    {
+        var path = Path.Combine(_repoRoot, "policy.yml");
+        File.WriteAllText(path, yaml);
+
+        Assert.Equal(expected, PolicyLoader.LoadInlineSuppressionsEnabled(path));
+    }
+
+    [Fact]
+    public void LoadInlineSuppressionsEnabled_MissingFile_IsTrue()
+    {
+        Assert.True(PolicyLoader.LoadInlineSuppressionsEnabled(Path.Combine(_repoRoot, "absent.yml")));
+    }
+
+    [Fact]
+    public void LoadInlineSuppressionsEnabled_ListSuppressionsKeepWorking()
+    {
+        var path = Path.Combine(_repoRoot, "policy.yml");
+        File.WriteAllText(path, "suppressions:\n  - rule: SecretScan\n    reason: Fixture\ninlineSuppressions:\n  enabled: false\n");
+
+        Assert.False(PolicyLoader.LoadInlineSuppressionsEnabled(path));
+        Assert.Single(PolicyLoader.LoadSuppressions(path));
+    }
+
     // --- Glob matching ---
 
     [Theory]

@@ -33,6 +33,17 @@ The review runs and uploads artefacts. The sticky comment, the risk label, the S
 
 Yes, unless you protect the policy. The workflow reads the policy from the pull request merge ref. Put `.github/eip/` and the caller workflow under `CODEOWNERS` and require code owner review. See [Adoption 2](Adoption-2-Enforce.md#caution-a-pull-request-reads-its-own-policy).
 
+## Can a pull request silence its own findings?
+
+Yes, with inline markers, unless you turn them off. An `eip-ignore:<Rule>` marker in a changed file suppresses the finding on that line before the gate. For gating, set `inlineSuppressions.enabled: false` in your repository policy. The host then ignores every marker, reports the number ignored as one Info `EIP-Config` finding, and still applies policy suppressions.
+
+```yaml
+inlineSuppressions:
+  enabled: false
+```
+
+See [Policy cookbook](Policy-cookbook.md#turn-inline-markers-off-for-gating).
+
 ## How do I pin a version?
 
 Use the same full commit SHA (or a tag) in `uses:` and in `eip-ref:`. A branch name moves on every EIP commit. See [Troubleshooting](Troubleshooting.md#eip-ref-and-version-pinning).

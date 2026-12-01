@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
+- The sections are `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
 - `EIP_POLICY_OVERLAY=false` makes the host read only your file.
 
 Defaults that matter when you write a section:
@@ -122,6 +122,20 @@ For one line of code, use an inline marker on the line or on the line above it:
 ```
 
 An inline marker matches a finding by file and line number, so it works only for findings that carry a line number. `ArchitectureBoundary` and `TestExpectation` findings have none: use a policy suppression for them. `SecretScan` reports the position among the added lines of the file, which equals the file line only for a new file; use a policy suppression with a `file` glob for secrets in modified files.
+
+### Turn inline markers off for gating
+
+A pull request can add `eip-ignore` markers to the files it changes, so in gating mode a pull request can silence its own findings. `inlineSuppressions.enabled: false` makes the host ignore every inline marker. Policy suppressions still apply, and they come from the policy file, which the workflow reads from the base commit by default.
+
+```yaml
+inlineSuppressions:
+  enabled: false
+```
+
+- The setting is its own section because `suppressions` is a list, so a `suppressions.allowInline` key has no place in it.
+- A missing section or key means `true`: inline markers suppress.
+- When markers are ignored, the report carries one Info `EIP-Config` finding with the number of ignored markers. It never gates.
+- The base policy sets `enabled: true`. Set `false` in your repository policy when the gate blocks merges.
 
 Suppressed findings are excluded from the gate and from the active counts. They stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`policy` or `inline`).
 

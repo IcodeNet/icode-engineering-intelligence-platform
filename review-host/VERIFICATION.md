@@ -58,6 +58,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 - **Policy overlay:** with a repository policy that omits a section (for example `secretScan`), the effective policy uses the EIP base section. `EIP_POLICY_OVERLAY=false` disables the merge.
 - **SARIF:** `results.sarif` is SARIF 2.1.0 with EIP as the tool driver; the workflow uploads it to Code Scanning so findings show inline on the PR diff.
 - **Suppressions:** `// eip-ignore:RULE_ID` on or above the line, or a policy `suppressions:` entry, marks the finding `isSuppressed: true` and keeps it out of the gate. An expired policy suppression no longer applies.
+- **Inline suppressions switch:** with `inlineSuppressions.enabled: false` in the effective policy, `eip-ignore` markers do not suppress, policy suppressions still apply, and one Info `EIP-Config` finding reports the number of ignored markers; a missing section or key means enabled.
 - **Fingerprints:** the same rule on the same file and line in two runs gives the same fingerprint.
 - **Metadata:** `findings.json` has `schemaVersion: "1.1"`, `pluginOutcomes`, `executionDurationMs`, `baseSha`, `headSha`, `branch` and `changedFileCount`.
 - **Tests:** `dotnet test` passes, including the synthetic golden set.
