@@ -32,6 +32,9 @@ What makes the output auditable and safe to rely on.
 - Stable fingerprints for de-duplication and analytics
 - Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
+- Policy validation (unknown sections and keys and wrong types become `EIP-Config` findings) and a JSON Schema for editor completion
+- Run stamp: the effective-policy SHA-256, policy source and EIP version and commit in `findings.json` (schema v1.2) and `run-summary.json`
+- Workflow outputs `gate-passed`, `risk-tier` and `active-findings`, with one documented way to enforce
 
 ## Phase 3: Extensibility (delivered)
 

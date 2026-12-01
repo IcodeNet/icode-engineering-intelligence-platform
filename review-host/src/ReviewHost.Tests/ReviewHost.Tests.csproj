@@ -20,6 +20,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\policy\policy.yml" Link="policy\policy.yml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\policy\policy.schema.json" Link="policy\policy.schema.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

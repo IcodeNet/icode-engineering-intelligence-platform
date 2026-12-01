@@ -61,7 +61,11 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 - **Inline suppressions switch:** with `inlineSuppressions.enabled: false` in the effective policy, `eip-ignore` markers do not suppress, policy suppressions still apply, and one Info `EIP-Config` finding reports the number of ignored markers; a missing section or key means enabled, and a value that is not a boolean means disabled (with an `EIP-Config` warning that says `using false`).
 - **Policy booleans:** every policy boolean (`gate.advisoryOnly`, `*.enabled`, `plugins.<Name>.enabled` and `advisoryOnly`, `businessContext.*`) is read by one parser, `PolicyLoader.ParseBool`, which accepts `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0` in any case with surrounding spaces ignored. An unrecognised value keeps the key's documented default (`true` for `gate.advisoryOnly`, `secretScan.enabled`, `prRisk.enabled` and `plugins.<Name>.enabled`; `inlineSuppressions.enabled` is the exception and becomes `false`) and produces one Info `EIP-Config` finding per key: `<key>: '<value>' is not a boolean; using <default>`, where the echoed key and value are cut to 40 characters with control, format (bidirectional, zero-width) and separator characters replaced by `?` and no surrogate pair split (`PolicyLoader.SanitiseForMessage`). `EIP_POLICY_OVERLAY` uses the same parser (`PolicyLoader.ParseOverlayEnabled`) and an unrecognised non-blank value produces the same finding (`PolicyLoader.GetOverlayWarning`); a key with no value or an unset variable produces none, and `ConfigFindings.FromWarnings` turns the warnings into the findings. Tests: `PolicyBooleanParsingTests`.
 - **Fingerprints:** the same rule on the same file and line in two runs gives the same fingerprint.
-- **Metadata:** `findings.json` has `schemaVersion: "1.1"`, `pluginOutcomes`, `executionDurationMs`, `baseSha`, `headSha`, `branch` and `changedFileCount`.
+- **Metadata:** `findings.json` has `schemaVersion: "1.2"`, `pluginOutcomes`, `executionDurationMs`, `baseSha`, `headSha`, `branch` and `changedFileCount`.
+- **Policy validation:** the host checks the effective (merged) policy once against one declarative table of sections and keys (`PolicySchema`) and reports each unknown section (`Policy: unknown section '<name>'; ignored`), unknown key (`<path>: unknown key; ignored`) and wrong type (`<path>: expected a map, found a list; using the default`, `<path>: '<value>' is not a whole number; using the default`) as one Info `EIP-Config` finding through `ConfigFindings.FromWarnings`. Whole-number keys are the `gate` timeout and the `prRisk.warnIf*` thresholds; number keys are `prRisk.weights.*` and `ai.costBudgetPerRun`. Echoed names and values pass through `PolicyLoader.SanitiseForMessage`. A policy that is not a YAML map produces one `Policy: could not be read` finding and the validator never throws. Unknown sections of the repository policy stay in the merged policy so they are reported. The loaders read policies exactly as before, and the findings never gate. Tests: `PolicyValidatorTests`.
+- **Policy schema file:** `review-host/policy/policy.schema.json` (JSON Schema draft 2020-12) lists the same sections and keys with closed objects, for editor completion and checks (see `docs/wiki/Policy-cookbook.md`). `PolicySchemaFileTests` fail when a key is in the table and not the file, or the other way round, or when a type differs.
+- **Run stamp:** `findings.json` (schema 1.2) and `run-summary.json` (schema 1.1) carry `policy` (`sha256` of the effective policy file bytes, lower-case hex; `source` from `EIP_POLICY_SOURCE`: `base`, `head` or `head-fallback`) and `eip` (`version`, the host assembly informational version; `commit`, from `EIP_COMMIT`, else `EIP_REF`). `findings.json` uses lower-case property names and `run-summary.json` uses `Policy.Sha256`, `Policy.Source`, `Eip.Version` and `Eip.Commit`. A value that is not available is `null`. The change is additive: existing properties are unchanged. The workflow sets the three variables in the "Run Review Host" step. Tests: `RunStampTests`; the self-test checks the stamp end to end.
+- **Workflow outputs:** the reusable workflow's `gate-passed` (`true` or `false`), `risk-tier` (`Low`, `Medium` or `High`) and `active-findings` (a number) come from `run-summary.json` with `jq`, also when the gate fails the job. They are empty when no `run-summary.json` exists (bootstrap path). The self-test asserts all three against the uploaded artefact.
 - **Tests:** `dotnet test` passes, including the synthetic golden set.
 
 ---
@@ -84,7 +88,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 - **Secret redaction:** policy secret patterns and common PII are replaced with `[REDACTED:<pattern-id>]` before any AI call.
 - **Cost control:** `ai.maxTokens` and `ai.costBudgetPerRun` are respected; truncation is noted.
 - **Persistence:** with `persistence.enabled: true` and `AZURE_STORAGE_CONNECTION_STRING` set, artefacts upload to `{repo}/{year-month}/{run-id}/`; with persistence enabled and no connection string, the upload is skipped with a configuration warning; with persistence off (or no `persistence` section) the connection string is ignored and nothing uploads. `ShouldPersist` covers the four combinations in `PolicyLoaderAIConfigTests`.
-- **Run summary and trends:** `run-summary.json` includes counts by severity and rule, gate result, duration and a `Trend` block (`RiskTier`, `RiskScore`, `TopRecurringRules`, `TopFilesByFindings`). `.github/scripts/build-trend-report.sh` turns it into `trend-report.md`.
+- **Run summary and trends:** `run-summary.json` (schema 1.1) includes counts by severity and rule, gate result, duration, the run stamp and a `Trend` block (`RiskTier`, `RiskScore`, `TopRecurringRules`, `TopFilesByFindings`). `.github/scripts/build-trend-report.sh` turns it into `trend-report.md`.
 - **Work-item context:** with `businessContext.fetchFullContext: true`, Azure DevOps organisation and project set (policy or `EIP_AZURE_DEVOPS_ORG` / `EIP_AZURE_DEVOPS_PROJECT`) and a credential (`EIP_AZURE_DEVOPS_PAT` or `az login`), the host loads the linked work items into `ReviewContext.LinkedWorkItemSummary`.
 
 **Missing optional settings never fail the run.** They are printed under "EIP configuration warnings" and emitted as Info findings (rule `EIP-Config`). Exit code 1 only happens when the gate fails.
@@ -101,7 +105,7 @@ dotnet build
 dotnet run
 ```
 
-Check that the exit code is 0 and that `.eip/out` (or `EIP_OUTPUT`) contains `findings.json` (schema 1.1), `report.md` and `results.sarif` (version 2.1.0).
+Check that the exit code is 0 and that `.eip/out` (or `EIP_OUTPUT`) contains `findings.json` (schema 1.2), `report.md` and `results.sarif` (version 2.1.0).
 
 ### 2. Host against a repository under review
 
@@ -130,7 +134,7 @@ The policy is loaded from `{GITHUB_WORKSPACE}/{EIP_POLICY_PATH}`, overlaid on th
 
 4. Download the artefacts (`gh run download <RUN_ID>`) and confirm `findings.json`, `report.md`, `results.sarif` and `run-summary.json` are present.
 
-The EIP repository runs this end to end on its own PRs: `.github/workflows/eip-self-test.yml` calls the reusable workflow with `eip-ref` set to the PR head and the fixture policy `.github/eip-self-test/policy.yml`, then checks that the findings and run-summary artefacts exist and parse.
+The EIP repository runs this end to end on its own PRs: `.github/workflows/eip-self-test.yml` calls the reusable workflow with `eip-ref` set to the PR head and the fixture policy `.github/eip-self-test/policy.yml`, then checks that the findings and run-summary artefacts exist and parse, carry the policy and EIP stamp, and agree with the workflow outputs.
 
 **Branch, tag or SHA:** a branch ref picks up new EIP commits on the next run; a pinned tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
 

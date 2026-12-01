@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/review-host/policy/policy.schema.json",
+  "title": "EIP policy",
+  "description": "Policy file read by the EIP Review Host (.github/eip/policy.yml). Unknown sections and keys are ignored and reported as Info EIP-Config findings. Boolean keys take true/false, yes/no, on/off or 1/0 in any case; other text is reported as an EIP-Config finding and takes the key default.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {"description": "Policy file version. Informational.", "type": ["string", "number"]},
+    "gate": {
+      "description": "Merge gate. The gate fails when the worst active finding is at or above failThreshold.",
+      "type": "object",
+      "properties": {
+        "failThreshold": {
+          "description": "Info, Minor, Major or Blocker (case-insensitive). Default Blocker.",
+          "type": "string"
+        },
+        "advisoryOnly": {
+          "type": ["boolean", "integer", "string"],
+          "description": "true (default): the gate always passes. false: a gate failure exits the Review Host with code 1."
+        },
+        "pluginTimeoutSeconds": {"description": "Seconds each plugin may run. Default 30.", "type": "integer"}
+      },
+      "additionalProperties": false
+    },
+    "architecture": {
+      "type": "object",
+      "properties": {
+        "forbiddenDependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fromPathPrefix": {"type": "string"},
+              "fromPrefix": {"type": "string"},
+              "from": {"type": "string"},
+              "toPrefix": {"type": "string"},
+              "forbiddenTextPattern": {"type": "string"},
+              "to": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "secretScan": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "severity": {
+          "description": "Info, Minor, Major or Blocker (case-insensitive). Default Blocker.",
+          "type": "string"
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "regex": {"type": "string"}},
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "testExpectation": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "watchPathPrefixes": {"type": "array", "items": {"type": "string"}},
+        "testPathPrefixes": {"type": "array", "items": {"type": "string"}},
+        "testFileNameRegexes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "prRisk": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "warnIfChangedFilesOver": {"type": "integer"},
+        "warnIfDiffLinesOver": {"type": "integer"},
+        "warnIfDeletesUnderPaths": {"type": "array", "items": {"type": "string"}},
+        "warnIfComponentComplexityOver": {"type": "integer"},
+        "warnIfConditionalLogicOver": {"type": "integer"},
+        "warnIfBranchingLogicOver": {"type": "integer"},
+        "warnIfCyclomaticComplexityOver": {"type": "integer"},
+        "warnIfDataApiDependencyFilesOver": {"type": "integer"},
+        "warnIfRiskScoreOver": {"type": "integer"},
+        "componentPathIndicators": {"type": "array", "items": {"type": "string"}},
+        "testPathIndicators": {"type": "array", "items": {"type": "string"}},
+        "apiPathIndicators": {"type": "array", "items": {"type": "string"}},
+        "criticalPathPrefixes": {"type": "array", "items": {"type": "string"}},
+        "dimensions": {
+          "type": "object",
+          "properties": {
+            "analyzers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {"enabled": {"type": ["boolean", "integer", "string"]}},
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "weights": {
+          "description": "Dimension weights for the risk score.",
+          "type": "object",
+          "properties": {
+            "componentComplexity": {"type": "number"},
+            "filesTouched": {"type": "number"},
+            "conditionalLogic": {"type": "number"},
+            "branchingLogic": {"type": "number"},
+            "cyclomaticComplexity": {"type": "number"},
+            "dataApiDependency": {"type": "number"},
+            "testImpact": {"type": "number"},
+            "riskUnknowns": {"type": "number"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "suppressions": {
+      "description": "Policy-level suppressions: a rule, an optional file glob, a reason and an optional expiry date.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule": {"type": "string"},
+          "file": {"type": "string"},
+          "reason": {"type": "string"},
+          "expires": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "inlineSuppressions": {
+      "type": "object",
+      "properties": {"enabled": {"type": ["boolean", "integer", "string"]}},
+      "additionalProperties": false
+    },
+    "plugins": {
+      "description": "Plugin name to settings. Names: ArchitectureBoundary, SecretScan, TestExpectation, PrRisk, CrossRepoBoundary, WorkItemLinkage, IncidentCorrelation, AICodeReview, ReasoningStub.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "enabled": {"type": ["boolean", "integer", "string"]},
+          "advisoryOnly": {
+            "type": ["boolean", "integer", "string"],
+            "description": "true: the plugin's findings are reported but excluded from the gate. AI plugins are always advisory."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ai": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "deployment": {"type": "string"},
+        "maxTokens": {"type": "integer"},
+        "costBudgetPerRun": {"description": "Cost budget per run. Default 0.10.", "type": "number"},
+        "promptVersion": {"type": "string"},
+        "systemPrompt": {"type": "string"},
+        "systemPromptOverrides": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "persistence": {
+      "type": "object",
+      "properties": {"enabled": {"type": ["boolean", "integer", "string"]}, "containerName": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "crossRepo": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "dependsOn": {"type": "array", "items": {"type": "string"}},
+              "boundaryPaths": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "forbiddenCrossings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fromLayer": {"type": "string"},
+              "toLayer": {"type": "string"},
+              "fromPrefix": {"type": "string"},
+              "toPrefix": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "businessContext": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "workItemLinkCheckEnabled": {"type": ["boolean", "integer", "string"]},
+        "workItemRequireRef": {"type": ["boolean", "integer", "string"]},
+        "workItemBaseUrl": {"type": "string"},
+        "fetchFullContext": {"type": ["boolean", "integer", "string"]},
+        "azureDevOpsOrg": {"type": "string"},
+        "azureDevOpsProject": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "incidentFeedback": {
+      "type": "object",
+      "properties": {"enabled": {"type": ["boolean", "integer", "string"]}, "incidentDataPath": {"type": "string"}},
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

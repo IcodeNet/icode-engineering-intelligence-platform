@@ -1,0 +1,91 @@
+namespace ReviewHost.Core;
+
+/// <summary>The type a policy key expects.</summary>
+public enum PolicyKind
+{
+    /// <summary>A boolean spelling (see <see cref="PolicyLoader.ParseBool"/>). Unrecognised text is reported by the boolean warnings.</summary>
+    Bool,
+    /// <summary>A whole number.</summary>
+    Int,
+    /// <summary>A decimal number.</summary>
+    Number,
+    /// <summary>Any scalar, read as text.</summary>
+    String,
+    /// <summary>A list of scalars.</summary>
+    StringList,
+    /// <summary>A map of free-form names to scalars.</summary>
+    StringMap,
+    /// <summary>A map with the fixed keys in <see cref="PolicyNode.Children"/>.</summary>
+    Object,
+    /// <summary>A list of maps, each with the keys in <see cref="PolicyNode.Children"/>.</summary>
+    ObjectList,
+    /// <summary>A map of free-form names to maps, each with the keys in <see cref="PolicyNode.Children"/>.</summary>
+    NamedObjects
+}
+
+/// <summary>One key of the policy file: its name, expected type and, for maps, the keys inside it.</summary>
+public sealed record PolicyNode(string Name, PolicyKind Kind, IReadOnlyList<PolicyNode>? Children = null);
+
+/// <summary>
+/// The declarative table of every section and key the policy loaders read. <see cref="PolicyValidator"/> reports
+/// anything outside it, and <c>review-host/policy/policy.schema.json</c> is kept in step with it by a test.
+/// A change to a <c>PolicyLoader.Load*</c> method needs the matching change here and in the schema file.
+/// </summary>
+public static class PolicySchema
+{
+    private static PolicyNode B(string name) => new(name, PolicyKind.Bool);
+    private static PolicyNode I(string name) => new(name, PolicyKind.Int);
+    private static PolicyNode N(string name) => new(name, PolicyKind.Number);
+    private static PolicyNode S(string name) => new(name, PolicyKind.String);
+    private static PolicyNode L(string name) => new(name, PolicyKind.StringList);
+    private static PolicyNode Obj(string name, params PolicyNode[] children) => new(name, PolicyKind.Object, children);
+    private static PolicyNode Items(string name, params PolicyNode[] children) => new(name, PolicyKind.ObjectList, children);
+    private static PolicyNode Named(string name, params PolicyNode[] children) => new(name, PolicyKind.NamedObjects, children);
+
+    /// <summary>The policy file itself: <c>schemaVersion</c> and the sections.</summary>
+    public static PolicyNode Root { get; } = Obj("",
+        S("schemaVersion"),
+        Obj("gate", S("failThreshold"), B("advisoryOnly"), I("pluginTimeoutSeconds")),
+        Obj("architecture",
+            Items("forbiddenDependencies", S("fromPathPrefix"), S("fromPrefix"), S("from"), S("toPrefix"), S("forbiddenTextPattern"), S("to"))),
+        Obj("secretScan", B("enabled"), S("severity"), Items("patterns", S("id"), S("regex"))),
+        Obj("testExpectation", B("enabled"), L("watchPathPrefixes"), L("testPathPrefixes"), L("testFileNameRegexes")),
+        Obj("prRisk",
+            B("enabled"),
+            I("warnIfChangedFilesOver"),
+            I("warnIfDiffLinesOver"),
+            L("warnIfDeletesUnderPaths"),
+            I("warnIfComponentComplexityOver"),
+            I("warnIfConditionalLogicOver"),
+            I("warnIfBranchingLogicOver"),
+            I("warnIfCyclomaticComplexityOver"),
+            I("warnIfDataApiDependencyFilesOver"),
+            I("warnIfRiskScoreOver"),
+            L("componentPathIndicators"),
+            L("testPathIndicators"),
+            L("apiPathIndicators"),
+            L("criticalPathPrefixes"),
+            Obj("dimensions", Named("analyzers", B("enabled"))),
+            Obj("weights",
+                N("componentComplexity"), N("filesTouched"), N("conditionalLogic"), N("branchingLogic"),
+                N("cyclomaticComplexity"), N("dataApiDependency"), N("testImpact"), N("riskUnknowns"))),
+        Items("suppressions", S("rule"), S("file"), S("reason"), S("expires")),
+        Obj("inlineSuppressions", B("enabled")),
+        Named("plugins", B("enabled"), B("advisoryOnly")),
+        Obj("ai",
+            B("enabled"), S("deployment"), I("maxTokens"), N("costBudgetPerRun"), S("promptVersion"), S("systemPrompt"),
+            new PolicyNode("systemPromptOverrides", PolicyKind.StringMap)),
+        Obj("persistence", B("enabled"), S("containerName")),
+        Obj("crossRepo",
+            B("enabled"),
+            Items("repositories", S("name"), L("dependsOn"), L("boundaryPaths")),
+            Items("forbiddenCrossings", S("fromLayer"), S("toLayer"), S("fromPrefix"), S("toPrefix"))),
+        Obj("businessContext",
+            B("enabled"), B("workItemLinkCheckEnabled"), B("workItemRequireRef"), S("workItemBaseUrl"),
+            B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
+        Obj("incidentFeedback", B("enabled"), S("incidentDataPath")));
+
+    /// <summary>The names of the sections the overlay merge works on (every top-level key except <c>schemaVersion</c>).</summary>
+    public static IReadOnlyList<string> SectionNames { get; } =
+        Root.Children!.Where(c => c.Name != "schemaVersion").Select(c => c.Name).ToArray();
+}

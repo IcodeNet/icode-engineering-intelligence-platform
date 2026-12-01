@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class PolicyLoader
 {
-    private static readonly string[] PolicySections = ["gate", "architecture", "secretScan", "testExpectation", "prRisk", "suppressions", "inlineSuppressions", "plugins", "ai", "persistence", "crossRepo", "businessContext", "incidentFeedback"];
+    private static readonly string[] PolicySections = PolicySchema.SectionNames.ToArray();
 
     /// <summary>
     /// Returns path to effective policy (base + repo overlay). When overlay enabled and both paths exist,
@@ -60,6 +60,13 @@ public static class PolicyLoader
 
         if (repoRoot.TryGetValue("schemaVersion", out var sv) && sv != null)
             merged["schemaVersion"] = sv;
+
+        // Keys outside the table are ignored by the loaders; they stay in the effective policy so PolicyValidator can report them.
+        foreach (var kv in repoRoot)
+        {
+            if (kv.Value != null && kv.Key != "schemaVersion" && !PolicySections.Contains(kv.Key))
+                merged[kv.Key] = kv.Value;
+        }
 
         if (fromRepo.Count > 0)
             Console.WriteLine($"  repo overrides: {string.Join(", ", fromRepo)}");
@@ -736,7 +743,7 @@ public static class PolicyLoader
         return new IncidentFeedbackConfig { Enabled = enabled, IncidentDataPath = incidentDataPath };
     }
 
-    private static Dictionary<string, object> DeserializeRoot(string policyPath)
+    internal static Dictionary<string, object> DeserializeRoot(string policyPath)
     {
         var yaml = File.ReadAllText(policyPath);
         var deserializer = new DeserializerBuilder().IgnoreUnmatchedProperties().Build();

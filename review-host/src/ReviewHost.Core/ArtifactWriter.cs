@@ -8,7 +8,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class ArtifactWriter
 {
-    public const string SchemaVersion = "1.1";
+    public const string SchemaVersion = "1.2";
 
     public static void Write(
         string outputDir,
@@ -70,6 +70,9 @@ public static class ArtifactWriter
                 o.Name, o.Status, o.FindingCount, o.DurationMs
             }).ToList(),
             prRiskMetrics = metadata?.PrRiskMetrics,
+            // Audit stamp (schema 1.2): which policy and which EIP build produced this run.
+            policy = (metadata?.Stamp is { } stamp) ? new { sha256 = stamp.Policy.Sha256, source = stamp.Policy.Source } : null,
+            eip = (metadata?.Stamp is { } eipStamp) ? new { version = eipStamp.Eip.Version, commit = eipStamp.Eip.Commit } : null,
             findings = findings.Select(f => new
             {
                 f.Id,
@@ -229,6 +232,8 @@ public sealed record ArtifactMetadata
     public long? ExecutionDurationMs { get; init; }
     public IReadOnlyList<PluginOutcome>? PluginOutcomes { get; init; }
     public PrRiskMetricsSummary? PrRiskMetrics { get; init; }
+    /// <summary>Effective-policy hash and EIP build identity, written to findings.json and run-summary.json.</summary>
+    public RunStamp? Stamp { get; init; }
 }
 
 public sealed record PrRiskMetricsSummary
