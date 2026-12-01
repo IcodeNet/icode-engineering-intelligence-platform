@@ -145,5 +145,9 @@ expect_skipped "workflow mismatch: notice and no baseline"
 STUB_RUN_FAIL=1 run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false)")"
 expect_skipped "workflow lookup failure: notice and no baseline"
 
+# 17. artefact list without workflow_run.id
+run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false | jq -c 'del(.workflow_run.id)')")"
+expect_skipped "missing workflow_run.id: notice and no baseline"
+
 if [[ ${failures} -gt 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all fetch-baseline tests passed"

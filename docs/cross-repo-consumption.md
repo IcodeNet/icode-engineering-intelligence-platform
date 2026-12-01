@@ -182,7 +182,7 @@ Pass these under `secrets:` in the caller workflow. Persistence also needs `pers
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `publish-baseline` | `false` | Opt-in. The publish job runs only when this is `true`, the run is on the default branch, and the event is not a pull request event (`pull_request`, `pull_request_target`, `pull_request_review`, `pull_request_review_comment`). It reviews the whole tree and uploads `baseline.json`. Events such as `push`, `schedule` and `workflow_dispatch` on the default branch can publish. |
+| `publish-baseline` | `false` | Opt-in. The publish job runs only when this is `true`, the run is on the default branch, and the event is not a pull request event (`pull_request`, `pull_request_target`, `pull_request_review`, `pull_request_review_comment`). It reviews the whole tree and uploads `baseline.json`. A `push` or a `workflow_dispatch` on the default branch publishes. |
 | `baseline-retention-days` | `30` | Days the artefact is kept, an integer from 1 to 90; the publish job fails early with an error for any other value. Keep it longer than the gap between pushes to the default branch. |
 | `use-baseline` | `false` | A pull request run downloads the newest unexpired baseline from the default branch and passes it to the Review Host as `EIP_BASELINE_PATH`. |
 
@@ -190,7 +190,7 @@ Both parts need `eip-ref` (the Review Host path). The artefact is named `<artifa
 
 **Turn it on**
 
-1. Add a `push` trigger for the default branch to the caller workflow, and set `publish-baseline: true` under `with:`, so a merge publishes the baseline. The review job is skipped on a push and the publish job is skipped on a pull request, so one caller workflow serves both:
+1. Add a `push` trigger for the default branch to the caller workflow, and set `publish-baseline: true` under `with:`, so a merge publishes the baseline. The review job is skipped on a push and the publish job is skipped on a pull request, so one caller workflow serves both. The publishing run and the pull request runs must come from the same caller workflow file, because the baseline is accepted only from a run of the workflow that is reading it. A separate push-only workflow file publishes a baseline that pull request runs ignore, so every finding is `new`:
 
    ```yaml
    on:
@@ -211,7 +211,7 @@ Both parts need `eip-ref` (the Review Host path). The artefact is named `<artifa
 
 - Only an artefact whose run is on the default branch of this repository is used; an artefact from a pull request branch or a fork branch of the same name is ignored.
 - `fetch-baseline.sh` reads only the member `baseline.json` from the archive, at most 5 MB, and checks its `kind`. It writes to `runner.temp/eip-baseline`, outside the checkout, as the Review Host requires.
-- `fetch-baseline.sh` also checks that the artefact's run belongs to the same workflow as the current run (it compares `workflow_id` from the run records) and skips artefacts whose compressed size exceeds 10 MB before downloading them. It accepts exactly one `baseline.json` member, rejects a symbolic-link member, and logs `headSha` only when it is hexadecimal. When any check cannot be made the run continues without a baseline.
+- A baseline is used only when the publishing run and the pull request run come from the same caller workflow file; an artefact from another workflow file is ignored. `fetch-baseline.sh` checks that the artefact's run belongs to the same workflow as the current run (it compares `workflow_id` from the run records) and skips artefacts whose compressed size exceeds 10 MB before downloading them. It accepts exactly one `baseline.json` member, rejects a symbolic-link member, and logs `headSha` only when it is hexadecimal. When any check cannot be made the run continues without a baseline.
 - The publishing run uses the repository policy from the checkout (the default branch after the push) and receives no AI or storage secret.
 - `SecretScan` findings always gate by `gate.failThreshold`, whatever their status.
 

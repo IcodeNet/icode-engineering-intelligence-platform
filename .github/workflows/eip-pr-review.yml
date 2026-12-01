@@ -760,7 +760,7 @@ jobs:
         env:
           EIP_RETENTION_DAYS: ${{ inputs.baseline-retention-days }}
         run: |
-          if [[ ! "${EIP_RETENTION_DAYS}" =~ ^[0-9]+$ ]] || (( 10#${EIP_RETENTION_DAYS} < 1 || 10#${EIP_RETENTION_DAYS} > 90 )); then
+          if [[ ! "${EIP_RETENTION_DAYS}" =~ ^[0-9]+$ ]] || (( ${#EIP_RETENTION_DAYS} > 3 )) || (( 10#${EIP_RETENTION_DAYS} < 1 || 10#${EIP_RETENTION_DAYS} > 90 )); then
             echo "::error::baseline-retention-days must be an integer from 1 to 90, got '${EIP_RETENTION_DAYS}'"
             exit 1
           fi
