@@ -11,7 +11,7 @@ public static class MarkdownText
 {
     private const string Special = "\\`*_{}[]()#+!|~";
 
-    /// <summary>Escapes inline text. Newlines become spaces; <c>&amp;</c>, <c>&lt;</c> and <c>&gt;</c> are HTML-encoded.</summary>
+    /// <summary>Escapes inline text. Newlines become spaces; <c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c> and <c>@</c> are HTML-encoded, so a finding cannot @-mention a user or team. Bare URLs are left as they are.</summary>
     public static string Escape(string? text)
     {
         if (string.IsNullOrEmpty(text))
@@ -33,6 +33,7 @@ public static class MarkdownText
                 case '&': sb.Append("&amp;"); break;
                 case '<': sb.Append("&lt;"); break;
                 case '>': sb.Append("&gt;"); break;
+                case '@': sb.Append("&#64;"); break;
                 default:
                     if (Special.Contains(c))
                         sb.Append('\\');

@@ -10,7 +10,13 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class PolicyValidator
 {
-    /// <summary>Returns one warning per problem found in the policy file. A missing file produces none.</summary>
+    /// <summary>The most problems listed individually; further problems are summarised in one closing warning.</summary>
+    public const int MaxWarnings = 20;
+
+    /// <summary>
+    /// Returns one warning per problem found in the policy file, at most <see cref="MaxWarnings"/>, followed by one
+    /// <c>Policy: N more problems not listed</c> warning when there are more. A missing file produces none.
+    /// </summary>
     public static IReadOnlyList<string> Validate(string? policyPath)
     {
         var warnings = new List<string>();
@@ -24,6 +30,12 @@ public static class PolicyValidator
         catch (Exception)
         {
             warnings.Add("Policy: could not be read as a YAML map, so its keys were not checked.");
+        }
+        if (warnings.Count > MaxWarnings)
+        {
+            var more = warnings.Count - MaxWarnings;
+            warnings.RemoveRange(MaxWarnings, more);
+            warnings.Add($"Policy: {more} more problem{(more == 1 ? "" : "s")} not listed");
         }
         return warnings;
     }

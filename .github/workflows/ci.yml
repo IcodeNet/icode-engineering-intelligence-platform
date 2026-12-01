@@ -66,3 +66,6 @@ jobs:
 
       - name: Test fetch-review-host.sh (checksum failures fail closed)
         run: bash .github/scripts/tests/test-fetch-review-host.sh
+
+      - name: Test build-pr-comment.sh (risk score is escaped)
+        run: bash .github/scripts/tests/test-build-pr-comment.sh

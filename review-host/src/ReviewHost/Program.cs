@@ -186,7 +186,8 @@ var metadata = new ArtifactMetadata
         Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE"),
         Environment.GetEnvironmentVariable("EIP_COMMIT"),
         Environment.GetEnvironmentVariable("EIP_REF"),
-        System.Reflection.Assembly.GetExecutingAssembly())
+        System.Reflection.Assembly.GetExecutingAssembly(),
+        fullRepoPolicyPath)
 };
 metadata = metadata with
 {

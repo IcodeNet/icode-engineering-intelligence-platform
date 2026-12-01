@@ -120,6 +120,54 @@ public class PolicyValidatorTests : IDisposable
         Assert.Equal(5, warnings.Count);
     }
 
+    [Theory]
+    [InlineData("1,000")]
+    [InlineData("$5")]
+    [InlineData("(5)")]
+    public void NumberKeys_ValidatorAndLoaderAgree_OnTextThatIsNotAPlainNumber(string text)
+    {
+        var path = WriteTemp($"ai:\n  costBudgetPerRun: \"{text}\"\n");
+        Assert.Contains($"ai.costBudgetPerRun: '{text}' is not a number; using the default", PolicyValidator.Validate(path));
+        Assert.Equal(new AIConfig().CostBudgetPerRun, PolicyLoader.LoadAIConfig(path).CostBudgetPerRun);
+    }
+
+    [Theory]
+    [InlineData("0.25", 0.25)]
+    [InlineData("1e-1", 0.1)]
+    [InlineData("+2", 2)]
+    public void NumberKeys_ValidatorAndLoaderAgree_OnPlainNumbers(string text, double expected)
+    {
+        var path = WriteTemp($"prRisk:\n  weights:\n    filesTouched: \"{text}\"\n");
+        Assert.Empty(PolicyValidator.Validate(path));
+        Assert.Equal(expected, PolicyLoader.LoadPrRisk(path).Weights.FilesTouched, 6);
+    }
+
+    [Fact]
+    public void ManyProblems_AreCappedWithOneSummaryWarning()
+    {
+        var keys = string.Join("", Enumerable.Range(0, 25).Select(i => $"  bad{i}: 1\n"));
+        var warnings = Validate("gate:\n" + keys);
+        Assert.Equal(PolicyValidator.MaxWarnings + 1, warnings.Count);
+        Assert.Equal("gate.bad0: unknown key; ignored", warnings[0]);
+        Assert.Equal("Policy: 5 more problems not listed", warnings[^1]);
+    }
+
+    [Fact]
+    public void ExactlyTheCap_HasNoSummaryWarning()
+    {
+        var keys = string.Join("", Enumerable.Range(0, PolicyValidator.MaxWarnings).Select(i => $"  bad{i}: 1\n"));
+        var warnings = Validate("gate:\n" + keys);
+        Assert.Equal(PolicyValidator.MaxWarnings, warnings.Count);
+        Assert.DoesNotContain(warnings, w => w.Contains("more problem"));
+    }
+
+    [Fact]
+    public void OneOverTheCap_SummaryIsSingular()
+    {
+        var keys = string.Join("", Enumerable.Range(0, PolicyValidator.MaxWarnings + 1).Select(i => $"  bad{i}: 1\n"));
+        Assert.Equal("Policy: 1 more problem not listed", Validate("gate:\n" + keys)[^1]);
+    }
+
     [Fact]
     public void ListItems_AreCheckedWithTheirIndex()
     {

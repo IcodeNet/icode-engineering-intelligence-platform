@@ -411,14 +411,19 @@ jobs:
         # advisory-only is a boolean input: when true, a gate failure (host exit 1) does not fail the job.
         continue-on-error: ${{ inputs.advisory-only }}
 
+      # Runs when the gate fails (host exit 1, advisory-only false) so the artefact uploads and the PR comment still find the
+      # files; the host writes them before it exits. A file the host did not write (a crash) is skipped with a warning.
       - name: Copy Review Host artefacts to workspace root
-        if: ${{ inputs.eip-ref != '' }}
+        if: ${{ inputs.eip-ref != '' && always() }}
+        shell: bash
         run: |
-          cp .eip-out/findings.json findings.json
-          cp .eip-out/report.md report.md
-          cp .eip-out/results.sarif results.sarif 2>/dev/null || true
-          cp .eip-out/routing.json routing.json 2>/dev/null || true
-          cp .eip-out/run-summary.json run-summary.json 2>/dev/null || true
+          for f in findings.json report.md results.sarif routing.json run-summary.json; do
+            if [[ -f ".eip-out/${f}" ]]; then
+              cp ".eip-out/${f}" "${f}"
+            else
+              echo "::warning::.eip-out/${f} was not written by the Review Host."
+            fi
+          done
 
       # Workflow outputs gate-passed, risk-tier and active-findings. The Review Host writes run-summary.json
       # before it exits, so a failed gate (host exit 1, advisory-only false) still reports gate-passed=false here.

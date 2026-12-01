@@ -89,6 +89,17 @@ public class PolicyBooleanParsingTests : IDisposable
         Assert.Equal("inlineSuppressions.enabled: 'nope' is not a boolean; using false", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
     }
 
+    [Theory]
+    [InlineData("secretScan:\n  enabled: { a: 1 }\n")]
+    [InlineData("secretScan:\n  enabled: [true]\n")]
+    public void BooleanKeyWithAContainer_HasNoBooleanWarning_SoThePolicyValidatorReportsItOnce(string yaml)
+    {
+        var path = WriteTempYaml(yaml);
+        Assert.Empty(PolicyLoader.GetBooleanWarnings(path));
+        var warning = Assert.Single(PolicyValidator.Validate(path));
+        Assert.StartsWith("secretScan.enabled: expected a boolean, found a ", warning);
+    }
+
     [Fact]
     public void InlineSuppressionsEnabled_MissingKey_IsTrue()
     {
