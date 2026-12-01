@@ -140,16 +140,49 @@ public static class PolicyLoader
     private const int MaxEchoedValueLength = 40;
 
     /// <summary>
-    /// Makes a policy value safe to echo in a finding message. Control characters (including newlines) become
-    /// <c>?</c>, and text longer than 40 characters is cut to 40 followed by <c>...</c>. The policy can come from a
-    /// pull request head, so its text is untrusted.
+    /// Returns a warning when <c>EIP_POLICY_OVERLAY</c> is set to text that is not a boolean, otherwise null.
+    /// An unset or blank value produces no warning. The echoed value is passed through <see cref="SanitiseForMessage"/>.
+    /// </summary>
+    public static string? GetOverlayWarning(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        ParseBool(value, true, out var recognised);
+        return recognised ? null : $"EIP_POLICY_OVERLAY: '{SanitiseForMessage(value)}' is not a boolean; using true";
+    }
+
+    /// <summary>
+    /// Makes a policy value safe to echo in a finding message. Control characters (including newlines), Unicode
+    /// format characters (bidirectional controls, zero-width characters, byte order mark) and line or paragraph
+    /// separators become <c>?</c>. Text longer than 40 characters is cut at a text-element boundary (never inside a
+    /// surrogate pair or a combining sequence) to at most 40 characters, followed by <c>...</c>. The policy can come
+    /// from a pull request head, so its text is untrusted.
     /// </summary>
     public static string SanitiseForMessage(string? value)
     {
         if (string.IsNullOrEmpty(value))
             return "";
-        var cleaned = new string(value.Select(c => char.IsControl(c) ? '?' : c).ToArray());
-        return cleaned.Length > MaxEchoedValueLength ? cleaned[..MaxEchoedValueLength] + "..." : cleaned;
+        var cleaned = new string(value.Select(c => IsUnsafeForMessage(c) ? '?' : c).ToArray());
+        if (cleaned.Length <= MaxEchoedValueLength)
+            return cleaned;
+        var cut = 0;
+        foreach (var start in System.Globalization.StringInfo.ParseCombiningCharacters(cleaned))
+        {
+            if (start > MaxEchoedValueLength)
+                break;
+            cut = start;
+        }
+        return cleaned[..cut] + "...";
+    }
+
+    private static bool IsUnsafeForMessage(char c)
+    {
+        if (char.IsControl(c))
+            return true;
+        var category = char.GetUnicodeCategory(c);
+        return category is System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator;
     }
 
     /// <summary>

@@ -150,6 +150,62 @@ public class PolicyBooleanParsingTests : IDisposable
     }
 
     [Theory]
+    [InlineData("\u202Eevil\u202C")]
+    [InlineData("a\u2066b\u2069c")]
+    [InlineData("a\u2028b\u2029c")]
+    [InlineData("a\u200Bb\u200Cc\u200Dd\uFEFFe")]
+    public void SanitiseForMessage_ReplacesFormatAndSeparatorCharacters(string raw)
+    {
+        var cleaned = PolicyLoader.SanitiseForMessage(raw);
+        Assert.Equal(raw.Length, cleaned.Length);
+        Assert.All(cleaned, c => Assert.True(char.IsLetterOrDigit(c) || c == '?'));
+    }
+
+    [Fact]
+    public void SanitiseForMessage_NeverSplitsSurrogatePair()
+    {
+        // 39 ASCII characters then an emoji (two UTF-16 units) straddling the 40-character limit.
+        var raw = new string('a', 39) + "\U0001F600" + "tail";
+        var cleaned = PolicyLoader.SanitiseForMessage(raw);
+        Assert.Equal(new string('a', 39) + "...", cleaned);
+        Assert.DoesNotContain(cleaned, c => char.IsSurrogate(c));
+
+        var fits = new string('a', 38) + "\U0001F600" + "tail";
+        Assert.Equal(new string('a', 38) + "\U0001F600...", PolicyLoader.SanitiseForMessage(fits));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("false")]
+    [InlineData("0")]
+    [InlineData("on")]
+    public void GetOverlayWarning_NoneForUnsetBlankOrRecognised(string? value)
+    {
+        Assert.Null(PolicyLoader.GetOverlayWarning(value));
+    }
+
+    [Fact]
+    public void GetOverlayWarning_UnrecognisedBecomesSanitisedEipConfigFinding()
+    {
+        var warning = PolicyLoader.GetOverlayWarning("fasle\n" + new string('x', 60));
+        Assert.NotNull(warning);
+        Assert.Equal("EIP_POLICY_OVERLAY: 'fasle?" + new string('x', 34) + "...' is not a boolean; using true", warning);
+        var finding = Assert.Single(ConfigFindings.FromWarnings(new[] { warning! }));
+        Assert.Equal(GateLogic.ConfigurationRule, finding.Rule);
+        Assert.Equal(Severity.Info, finding.Severity);
+    }
+
+    [Fact]
+    public void KeyWithNoValue_IsTreatedAsMissing_NoWarning()
+    {
+        var path = WriteTempYaml("secretScan:\n  enabled:\n");
+        Assert.Empty(PolicyLoader.GetBooleanWarnings(path));
+        Assert.True(PolicyLoader.LoadSecretScan(path).Enabled);
+    }
+
+    [Theory]
     [InlineData(null, true)]
     [InlineData("", true)]
     [InlineData("true", true)]

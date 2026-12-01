@@ -34,16 +34,16 @@ The run log lists which sections come from your repository and which from the ba
 One parser reads every policy boolean, and the `EIP_POLICY_OVERLAY` environment variable.
 
 - **Accepted spellings:** `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0`, in any case, with surrounding spaces ignored. `enabled: 0` therefore disables `secretScan` and `prRisk`, and `enabled: 1` enables a section.
-- **An unrecognised value** (for example `fasle`, `maybe` or an empty value) takes the fallback for its key group and produces one Info `EIP-Config` finding: `<key>: '<value>' is not a boolean; using <fallback>`. The finding never gates.
+- **An unrecognised value** (for example `fasle` or `maybe`) takes the fallback for its key group and produces one Info `EIP-Config` finding: `<key>: '<value>' is not a boolean; using <fallback>`. The finding never gates.
 
 | Key group | Unrecognised value means |
 |-----------|--------------------------|
 | `gate.advisoryOnly`, `secretScan.enabled`, `prRisk.enabled`, `prRisk.dimensions.analyzers.<n>.enabled`, `plugins.<n>.enabled`, `businessContext.workItemLinkCheckEnabled` | `true` |
 | `testExpectation`, `ai`, `persistence`, `crossRepo`, `incidentFeedback` and `businessContext` `enabled`; `businessContext.workItemRequireRef` and `fetchFullContext`; `plugins.<n>.advisoryOnly` | `false` |
 | `inlineSuppressions.enabled` | `false`: inline markers are ignored |
-| `EIP_POLICY_OVERLAY` | `true`: the overlay stays on |
+| `EIP_POLICY_OVERLAY` | `true`: the overlay stays on, and the same Info `EIP-Config` finding names the variable |
 
-A missing key takes its documented default, which is `true` for `inlineSuppressions.enabled`, and produces no finding. The finding echoes at most 40 characters of the value, with control characters and newlines shown as `?`, because the policy can come from a pull request.
+A missing key, a key with no value (`enabled:`), and an unset or blank `EIP_POLICY_OVERLAY` take the documented default and produce no finding. The documented default for `inlineSuppressions.enabled` is `true`. The finding echoes at most 40 characters of the value, with control characters, newlines, bidirectional and zero-width characters and line separators shown as `?`, because the policy can come from a pull request.
 
 ## Architecture boundaries
 

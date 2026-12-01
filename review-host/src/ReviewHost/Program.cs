@@ -38,7 +38,10 @@ if (string.IsNullOrWhiteSpace(basePolicyPath))
     var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
     basePolicyPath = Path.Combine(reviewHostRoot, "policy", "policy.yml");
 }
-var overlayEnabled = PolicyLoader.ParseOverlayEnabled(Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY"));
+var overlaySetting = Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY");
+var overlayEnabled = PolicyLoader.ParseOverlayEnabled(overlaySetting);
+if (PolicyLoader.GetOverlayWarning(overlaySetting) is { } overlayWarning)
+    configWarnings.Add(overlayWarning);
 var effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
 
 if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPath))
