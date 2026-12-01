@@ -263,7 +263,7 @@ Each PR run produces:
 * `report.md`: human-readable review summary
 * `results.sarif`: SARIF 2.1.0 for GitHub Code Scanning inline annotations
 * `routing.json`: optional reviewer suggestions (CODEOWNERS-based)
-* `run-summary.json`: lightweight per-run digest for dashboards and integrations
+* `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.2, with an `Ai` audit block)
 
 These artefacts provide:
 

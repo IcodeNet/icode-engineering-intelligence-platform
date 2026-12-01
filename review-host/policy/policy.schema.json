@@ -193,6 +193,10 @@
         "maxTokens": {"type": "integer"},
         "costBudgetPerRun": {"description": "Cost budget per run. Default 0.10.", "type": "number"},
         "promptVersion": {"type": "string"},
+        "minConfidence": {"description": "Drop AI findings with a confidence below this value (0 to 1). Default 0 keeps every finding.", "type": "number", "minimum": 0, "maximum": 1},
+        "costPerMillionInputTokens": {"description": "Price of one million input tokens. With the output rate it gives estimatedCost in run-summary.json. No default.", "type": "number", "minimum": 0},
+        "costPerMillionOutputTokens": {"description": "Price of one million output tokens. With the input rate it gives estimatedCost in run-summary.json. No default.", "type": "number", "minimum": 0},
+        "costCurrency": {"description": "Currency code for the rates and the estimated cost. Default USD.", "type": "string"},
         "systemPrompt": {"type": "string"},
         "systemPromptOverrides": {"type": "object", "additionalProperties": {"type": "string"}}
       },

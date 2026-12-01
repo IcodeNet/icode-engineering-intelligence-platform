@@ -111,6 +111,7 @@ if (!string.IsNullOrEmpty(effectivePolicyPath) && File.Exists(effectivePolicyPat
     var incidentFeedback = PolicyLoader.LoadIncidentFeedback(effectivePolicyPath);
     if (incidentFeedback.Enabled && string.IsNullOrWhiteSpace(incidentFeedback.IncidentDataPath))
         configWarnings.Add("incidentFeedback enabled but incidentDataPath is empty; incident correlation will produce no findings.");
+    configWarnings.AddRange(PolicyLoader.GetAIConfigWarnings(effectivePolicyPath));
     var aiConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
     if (aiConfig.Enabled && (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AZURE_AI_ENDPOINT")) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AZURE_AI_KEY"))))
         configWarnings.Add("AI code review enabled in policy but AZURE_AI_ENDPOINT or AZURE_AI_KEY not set; plugin skipped.");
@@ -140,7 +141,14 @@ var pluginTimeout = gate.PluginTimeoutSeconds > 0
     : TimeSpan.FromSeconds(30);
 // Use RunWithOutcomes for per-plugin metadata
 var (rawFindings, pluginOutcomes) = PluginRunner.RunWithOutcomes(plugins, context, pluginTimeout);
-var findings = rawFindings.ToList() as IReadOnlyList<Finding>;
+
+// AI audit: count the AI findings, drop those below ai.minConfidence (the host decides, not the plugin) and build the run-summary Ai block.
+// ai.enabled false gives the { Enabled: false } block; the plugin records tokens, prompt hash and redaction counts on context.AiAudit.
+var aiAuditConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
+var aiFindingsReturned = rawFindings.Count(AiAuditBuilder.IsAiFinding);
+var findings = AiAuditBuilder.DropBelowMinConfidence(rawFindings, aiAuditConfig.MinConfidence, out var aiFindingsBelowMin).ToList() as IReadOnlyList<Finding>;
+var aiPluginFailed = pluginOutcomes.Any(o => o.Name == AIPluginNames.AICodeReview && o.Status != "success");
+var aiAudit = AiAuditBuilder.Build(aiAuditConfig, context.AiAudit.Call, aiFindingsReturned, aiFindingsBelowMin, aiPluginFailed);
 
 // When work item context was truncated, add advisory findings so the user is warned.
 if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && warnings.Count > 0)
@@ -237,7 +245,7 @@ BaselineStore.Write(outputDir, findings, metadata);
 var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun;
 
 // Write run summary
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, baselineSummary);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present

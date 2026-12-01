@@ -1,8 +1,6 @@
-using System.ClientModel;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
-using Azure.AI.OpenAI;
-using Azure.AI.OpenAI.Chat;
-using OpenAI.Chat;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
 
@@ -13,10 +11,38 @@ namespace ReviewHost.Plugins;
 /// receives structured findings via JSON schema response format. Always advisory-only.
 /// Graceful degradation: returns empty findings when credentials are absent.
 /// Tier 2: PR/ticket intent (PrTitle, PrBody, LinkedWorkItemSummary) is included in the user message when present.
+/// The diff, the PR title, the PR body and the work-item text pass through <see cref="SecretRedactionService"/> before truncation.
+/// What each call used is recorded on <see cref="ReviewContext.AiAudit"/> for the run summary.
 /// </summary>
 public sealed class AICodeReviewPlugin : IAIReviewPlugin
 {
     public string Name => "AICodeReview";
+
+    /// <summary>Version of the built-in system prompt and user-message templates. Change it with any edit to them.</summary>
+    public const string PromptVersion = "review-v1";
+
+    /// <summary>
+    /// Input price per million tokens used only to enforce <c>ai.costBudgetPerRun</c> when the policy sets no
+    /// <c>ai.costPerMillionInputTokens</c>. It is never reported as a cost.
+    /// </summary>
+    internal const decimal FallbackBudgetInputRatePerMillion = 2.50m;
+
+    private readonly Func<string, string, IAiChatClient> _clientFactory;
+
+    public AICodeReviewPlugin() : this(static (endpoint, key) => new AzureOpenAiChatClient(endpoint, key))
+    {
+    }
+
+    internal AICodeReviewPlugin(Func<string, string, IAiChatClient> clientFactory)
+    {
+        _clientFactory = clientFactory;
+    }
+
+    // User-message templates. The PR content goes between the pieces; the pieces are what the prompt hash covers.
+    private const string UserPlainHead = "Review the following PR diff and return findings:\n\n```diff\n";
+    private const string UserContextHead = "Context (PR and linked work items):\n";
+    private const string UserContextMid = "\n\nReview the following PR diff and return findings. Consider the PR intent when judging relevance of issues:\n\n```diff\n";
+    private const string UserTail = "\n```";
 
     /// <summary>Max characters for the combined PR intent block (title + body + work items) to leave room for diff.</summary>
     private const int MaxPrIntentChars = 8192;
@@ -77,62 +103,116 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         var secretPatterns = string.IsNullOrEmpty(context.PolicyPath)
             ? Array.Empty<SecretPattern>()
             : PolicyLoader.LoadSecretScan(context.PolicyPath).Patterns;
-        var redactedDiff = SecretRedactionService.Redact(context.UnifiedDiff, secretPatterns);
 
-        var estimatedInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(SystemPromptV1);
-        var estimatedInputCost = EstimateCost(estimatedInputTokens, isInput: true);
-        if (estimatedInputCost > aiConfig.CostBudgetPerRun)
-        {
-            var maxChars = (int)(redactedDiff.Length * ((double)aiConfig.CostBudgetPerRun / (double)estimatedInputCost));
-            redactedDiff = redactedDiff[..Math.Max(maxChars, 500)];
-            Console.WriteLine($"AICodeReview: diff truncated to {maxChars} chars to stay within cost budget (${aiConfig.CostBudgetPerRun}).");
-        }
-
-        Console.WriteLine($"AICodeReview: using deployment '{deployment}' at {new Uri(endpoint).Host}");
-
-        var systemPrompt = GetEffectiveSystemPrompt(aiConfig, context);
-        var prIntent = BuildPrIntentSection(context);
-        var userMessage = string.IsNullOrWhiteSpace(prIntent)
-            ? $"Review the following PR diff and return findings:\n\n```diff\n{redactedDiff}\n```"
-            : $"Context (PR and linked work items):\n{prIntent}\n\nReview the following PR diff and return findings. Consider the PR intent when judging relevance of issues:\n\n```diff\n{redactedDiff}\n```";
-
+        IAiChatClient client;
         try
         {
-            var azureClient = new AzureOpenAIClient(new Uri(endpoint), new ApiKeyCredential(apiKey));
-            var chatClient = azureClient.GetChatClient(deployment);
-
-            var messages = new List<ChatMessage>
-            {
-                new SystemChatMessage(systemPrompt),
-                new UserChatMessage(userMessage)
-            };
-
-            var options = new ChatCompletionOptions
-            {
-                // Use JSON object mode (no schema) to avoid SDK issues with strict schema on gpt-5.x models.
-                // We enforce structure via system prompt and ParseFindings.
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat(),
-                MaxOutputTokenCount = aiConfig.MaxTokens
-            };
-#pragma warning disable AOAI001 // Evaluation-only API
-            // gpt-5.x rejects max_tokens; this routes MaxOutputTokenCount → max_completion_tokens.
-            // In Azure.AI.OpenAI 2.8.0-beta.1+ this uses options.Patch and no longer throws (fixed from 2.1.0 bug).
-            options.SetNewMaxCompletionTokensPropertyEnabled(true);
-#pragma warning restore AOAI001
-
-            var completion = chatClient.CompleteChat(messages, options);
-            var responseText = completion.Value.Content[0].Text;
-
-            var usage = completion.Value.Usage;
-            Console.WriteLine($"AICodeReview: tokens used — input: {usage.InputTokenCount}, output: {usage.OutputTokenCount}, total: {usage.TotalTokenCount}");
-
-            return ParseFindings(StripJsonFromResponse(responseText));
+            client = _clientFactory(endpoint, apiKey);
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"AICodeReview: API call failed ({ex.Message}). Returning empty findings.");
+            // The message of a malformed-endpoint exception can echo the endpoint, so only the type is printed.
+            Console.WriteLine($"AICodeReview: client setup failed ({ex.GetType().Name}). Returning empty findings.");
             return [];
         }
+
+        return Review(context, aiConfig, deployment, secretPatterns, client);
+    }
+
+    /// <summary>
+    /// Redacts the diff and the PR context, builds the prompt, calls the client once and records the usage on
+    /// <see cref="ReviewContext.AiAudit"/>. Takes no environment or policy input so that a stub client can drive it.
+    /// </summary>
+    internal IReadOnlyList<Finding> Review(
+        ReviewContext context,
+        AIConfig aiConfig,
+        string deployment,
+        IReadOnlyList<SecretPattern> secretPatterns,
+        IAiChatClient client)
+    {
+        var tally = new AiRedactionTally();
+
+        var diffResult = SecretRedactionService.RedactCounted(context.UnifiedDiff ?? "", secretPatterns);
+        var redactedDiff = diffResult.Text;
+        tally.Add(AiRedactionSource.Diff, diffResult.Count);
+
+        var systemPrompt = GetEffectiveSystemPrompt(aiConfig, context);
+
+        var estimatedInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(systemPrompt);
+        var estimatedInputCost = EstimateInputCost(estimatedInputTokens, aiConfig);
+        if (estimatedInputCost > aiConfig.CostBudgetPerRun)
+        {
+            var maxChars = (int)(redactedDiff.Length * ((double)aiConfig.CostBudgetPerRun / (double)estimatedInputCost));
+            var keep = Math.Min(redactedDiff.Length, Math.Max(maxChars, 500));
+            redactedDiff = redactedDiff[..keep];
+            tally.Truncated = true;
+            Console.WriteLine($"AICodeReview: diff truncated to {keep} chars to stay within cost budget ({aiConfig.CostBudgetPerRun}).");
+        }
+
+        Console.WriteLine($"AICodeReview: using deployment '{deployment}'.");
+
+        var prIntent = BuildPrIntentSection(context, secretPatterns, tally);
+        var userMessage = string.IsNullOrWhiteSpace(prIntent)
+            ? UserPlainHead + redactedDiff + UserTail
+            : UserContextHead + prIntent + UserContextMid + redactedDiff + UserTail;
+
+        var promptSha256 = ComputePromptSha256(systemPrompt);
+
+        AiChatResponse response;
+        try
+        {
+            response = client.Complete(deployment, systemPrompt, userMessage, aiConfig.MaxTokens);
+        }
+        catch (Exception ex)
+        {
+            // Only the exception type is printed: an SDK message can echo the request URL.
+            Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
+            context.AiAudit.Record(new AiCallRecord
+            {
+                Status = AiAuditStatus.Failed,
+                Provider = client.Provider,
+                Model = deployment,
+                PromptVersion = PromptVersion,
+                PromptSha256 = promptSha256,
+                Truncated = tally.Truncated,
+                Redactions = tally.ToCounts()
+            });
+            return [];
+        }
+
+        Console.WriteLine($"AICodeReview: tokens used — input: {response.Usage.InputTokens?.ToString() ?? "unknown"}, output: {response.Usage.OutputTokens?.ToString() ?? "unknown"}");
+
+        context.AiAudit.Record(new AiCallRecord
+        {
+            Status = AiAuditStatus.Completed,
+            Provider = client.Provider,
+            Model = deployment,
+            PromptVersion = PromptVersion,
+            PromptSha256 = promptSha256,
+            Usage = response.Usage,
+            Truncated = tally.Truncated,
+            Redactions = tally.ToCounts()
+        });
+
+        try
+        {
+            return ParseFindings(StripJsonFromResponse(response.Text));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"AICodeReview: response could not be read ({ex.GetType().Name}). Returning empty findings.");
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// SHA-256 (lower-case hex) of the effective system prompt and the user-message templates. The PR content is not part of it, so
+    /// two runs with the same prompts have the same hash and a repository prompt override changes it.
+    /// </summary>
+    internal static string ComputePromptSha256(string systemPrompt)
+    {
+        var material = string.Join("\n--\n", systemPrompt, UserPlainHead, UserContextHead, UserContextMid, UserTail).Replace("\r\n", "\n");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
     }
 
     public static IReadOnlyList<Finding> ParseFindings(string json)
@@ -239,39 +319,57 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     private static string NormalizePath(string path) => path.Replace('\\', '/').Trim();
     private static string NormalizePathPrefix(string prefix) => prefix.Replace('\\', '/').TrimEnd('/');
 
-    /// <summary>Build PR/ticket intent section for the AI user message (title, body, linked work items). Capped at <see cref="MaxPrIntentChars"/>.</summary>
-    internal static string BuildPrIntentSection(ReviewContext context)
+    /// <summary>Build the PR intent section without redaction (title, body, linked work items). Capped at <see cref="MaxPrIntentChars"/>.</summary>
+    internal static string BuildPrIntentSection(ReviewContext context) => BuildPrIntentSection(context, null, null);
+
+    /// <summary>
+    /// Build PR/ticket intent section for the AI user message (title, body, linked work items). Each text passes through
+    /// <see cref="SecretRedactionService"/> before it is truncated, and the replacements are counted by source in
+    /// <paramref name="tally"/>. A null <paramref name="secretPatterns"/> skips redaction. Capped at <see cref="MaxPrIntentChars"/>.
+    /// </summary>
+    internal static string BuildPrIntentSection(ReviewContext context, IReadOnlyList<SecretPattern>? secretPatterns, AiRedactionTally? tally)
     {
+        string Scrub(string? text, AiRedactionSource source)
+        {
+            if (string.IsNullOrEmpty(text) || secretPatterns == null)
+                return text ?? "";
+            var result = SecretRedactionService.RedactCounted(text, secretPatterns);
+            tally?.Add(source, result.Count);
+            return result.Text;
+        }
+
         var parts = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(context.PrTitle))
-            parts.Add($"PR title: {Truncate(context.PrTitle!, 500)}");
+            parts.Add($"PR title: {Truncate(Scrub(context.PrTitle, AiRedactionSource.PrTitle), 500, tally)}");
 
         if (!string.IsNullOrWhiteSpace(context.PrBody))
-            parts.Add($"PR description:\n{Truncate(context.PrBody!, 4096)}");
+            parts.Add($"PR description:\n{Truncate(Scrub(context.PrBody, AiRedactionSource.PrBody), 4096, tally)}");
 
         if (context.LinkedWorkItemSummary is { } summary)
         {
+            string W(string? text) => Scrub(text, AiRedactionSource.WorkItems);
+
             var wiLines = new List<string>();
             foreach (var p in summary.Primary)
-                wiLines.Add($"  - AB#{p.Id}: {p.Title} ({p.Type}, {p.State})");
+                wiLines.Add($"  - AB#{p.Id}: {W(p.Title)} ({W(p.Type)}, {W(p.State)})");
             if (summary.Parents.Count > 0)
             {
                 wiLines.Add("  Parents:");
                 foreach (var p in summary.Parents.Take(5))
-                    wiLines.Add($"    - AB#{p.Id}: {p.Title}");
+                    wiLines.Add($"    - AB#{p.Id}: {W(p.Title)}");
             }
             if (summary.Related.Count > 0)
             {
                 wiLines.Add("  Related:");
                 foreach (var r in summary.Related.Take(5))
-                    wiLines.Add($"    - AB#{r.Id}: {r.Title}");
+                    wiLines.Add($"    - AB#{r.Id}: {W(r.Title)}");
             }
             if (summary.RecentComments.Count > 0)
             {
                 wiLines.Add("  Recent comments:");
                 foreach (var c in summary.RecentComments.Take(3))
-                    wiLines.Add($"    - [{c.Author}]: {Truncate(c.TextSnippet ?? "", 200)}");
+                    wiLines.Add($"    - [{W(c.Author)}]: {Truncate(W(c.TextSnippet), 200, tally)}");
             }
             if (wiLines.Count > 0)
                 parts.Add("Linked work items:\n" + string.Join("\n", wiLines));
@@ -280,20 +378,49 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         if (parts.Count == 0) return "";
 
         var combined = string.Join("\n\n", parts);
-        return Truncate(combined, MaxPrIntentChars);
+        return Truncate(combined, MaxPrIntentChars, tally);
     }
 
-    private static string Truncate(string value, int maxLength)
+    private static string Truncate(string value, int maxLength, AiRedactionTally? tally = null)
     {
         if (string.IsNullOrEmpty(value) || value.Length <= maxLength) return value ?? "";
+        if (tally != null) tally.Truncated = true;
         return value[..maxLength] + "\n[... truncated]";
     }
 
     private static int EstimateTokens(string text) => text.Length / 4;
 
-    private static decimal EstimateCost(int tokens, bool isInput)
+    /// <summary>Estimated input cost used to enforce the per-run budget: the policy input rate, else <see cref="FallbackBudgetInputRatePerMillion"/>.</summary>
+    private static decimal EstimateInputCost(int tokens, AIConfig aiConfig) =>
+        tokens * ((aiConfig.CostPerMillionInputTokens ?? FallbackBudgetInputRatePerMillion) / 1_000_000m);
+}
+
+/// <summary>The text a redaction count belongs to.</summary>
+internal enum AiRedactionSource
+{
+    Diff,
+    PrTitle,
+    PrBody,
+    WorkItems
+}
+
+/// <summary>Counts redactions by source and notes whether anything was truncated, for one review call.</summary>
+internal sealed class AiRedactionTally
+{
+    private int _diff, _prTitle, _prBody, _workItems;
+
+    public bool Truncated { get; set; }
+
+    public void Add(AiRedactionSource source, int count)
     {
-        var rate = isInput ? 2.50m / 1_000_000m : 10.00m / 1_000_000m;
-        return tokens * rate;
+        switch (source)
+        {
+            case AiRedactionSource.Diff: _diff += count; break;
+            case AiRedactionSource.PrTitle: _prTitle += count; break;
+            case AiRedactionSource.PrBody: _prBody += count; break;
+            default: _workItems += count; break;
+        }
     }
+
+    public AiRedactionCounts ToCounts() => new(_diff, _prTitle, _prBody, _workItems);
 }

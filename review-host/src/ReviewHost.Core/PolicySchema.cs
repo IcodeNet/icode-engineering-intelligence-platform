@@ -77,6 +77,7 @@ public static class PolicySchema
         Named("plugins", B("enabled"), B("advisoryOnly")),
         Obj("ai",
             B("enabled"), S("deployment"), I("maxTokens"), N("costBudgetPerRun"), S("promptVersion"), S("systemPrompt"),
+            N("minConfidence"), N("costPerMillionInputTokens"), N("costPerMillionOutputTokens"), S("costCurrency"),
             new PolicyNode("systemPromptOverrides", PolicyKind.StringMap)),
         Obj("persistence", B("enabled"), S("containerName")),
         Obj("crossRepo",
