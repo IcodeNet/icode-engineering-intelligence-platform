@@ -38,6 +38,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 - **SecretScan:** an added line matching a configured pattern produces `SecretScan-<pattern-id>` at that file and line.
 - **TestExpectation:** a change under a watched path with no matching test file produces `TestExpectation-MissingTest` (Minor).
 - **PrRisk:** dimension analysers (size, complexity, branching, data/API dependency, interface change, test impact, unknowns, blast radius and more) produce `PrRisk-*` findings and a weighted risk score.
+- **PrRisk blast radius:** the importer scan skips `.git`, `.eip-repo`, `.eip-out`, `node_modules`, `bin` and `obj` directories and does not follow symlinked directories, so EIP's own checkout is never counted.
 
 **GitHub Actions, comment and hardening**
 
