@@ -53,7 +53,7 @@ EIP posts one sticky comment on every pull request and updates it on each push. 
   <img src="docs/images/report-findings.png" width="720" alt="EIP findings list: four Minor PrRisk findings on BlastRadiusAnalyzer.cs at lines 61 and 131, reporting conditional and branching logic above their thresholds for the functions EstimateImporterCount and EnumerateWorkspaceFiles, each with a suggestion to split the function and add focused tests.">
 </p>
 
-The same run also uploads `findings.json`, `report.md`, `results.sarif` (shown as Code Scanning annotations on the diff), `routing.json` and `run-summary.json`. See [Artefacts](#artefacts).
+Each run uploads `findings.json` and `report.md`, and can also upload `results.sarif` (shown as Code Scanning annotations on the diff), `routing.json` and `run-summary.json`. See [Artefacts](#artefacts).
 
 ---
 
