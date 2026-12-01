@@ -81,12 +81,9 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
                 context.ChangedFiles.Select(f => NormalizePath(f)),
                 StringComparer.OrdinalIgnoreCase);
 
-            foreach (var fileInfo in repoDir.EnumerateFiles("*", SearchOption.AllDirectories))
+            foreach (var fileInfo in EnumerateWorkspaceFiles(repoDir))
             {
                 if (!sourceExtensions.Contains(fileInfo.Extension))
-                    continue;
-                if (fileInfo.FullName.Contains(".git") || fileInfo.FullName.Contains("node_modules") ||
-                    fileInfo.FullName.Contains("bin") || fileInfo.FullName.Contains("obj"))
                     continue;
 
                 var relativePath = Path.GetRelativePath(context.RepoRoot, fileInfo.FullName).Replace('\\', '/');
@@ -111,6 +108,46 @@ public sealed class BlastRadiusAnalyzer : IDimensionAnalyzer
         catch { }
 
         return importerCount;
+    }
+
+    private static readonly HashSet<string> SkippedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+        { ".git", ".eip-repo", ".eip-out", "node_modules", "bin", "obj" };
+
+    /// <summary>
+    /// Walks the workspace without entering skipped directories (EIP's own checkout and output, build and VCS folders)
+    /// or symlinked / reparse-point directories.
+    /// </summary>
+    private static IEnumerable<FileInfo> EnumerateWorkspaceFiles(DirectoryInfo root)
+    {
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var dir = pending.Pop();
+            IEnumerable<DirectoryInfo> subDirs;
+            IEnumerable<FileInfo> files;
+            try
+            {
+                subDirs = dir.EnumerateDirectories().ToList();
+                files = dir.EnumerateFiles().ToList();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+                yield return file;
+
+            foreach (var sub in subDirs)
+            {
+                if (SkippedDirectoryNames.Contains(sub.Name))
+                    continue;
+                if (sub.LinkTarget != null || sub.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    continue;
+                pending.Push(sub);
+            }
+        }
     }
 
     private static bool IsImportableFile(string path) =>
