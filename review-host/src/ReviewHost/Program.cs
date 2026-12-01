@@ -159,7 +159,8 @@ if (configWarnings.Count > 0)
 
 // Apply suppressions (inline eip-ignore + policy-level) before gate and artifact write
 var policySuppressions = PolicyLoader.LoadSuppressions(effectivePolicyPath);
-findings = SuppressionEngine.Apply(findings, repoRoot, changedFiles, policySuppressions).ToList();
+var allowInlineSuppressions = PolicyLoader.LoadInlineSuppressionsEnabled(effectivePolicyPath);
+findings = SuppressionEngine.Apply(findings, repoRoot, changedFiles, policySuppressions, allowInline: allowInlineSuppressions).ToList();
 
 // Compute fingerprints for findings that don't already have one
 findings = FingerprintHelper.PopulateFingerprints(findings).ToList();

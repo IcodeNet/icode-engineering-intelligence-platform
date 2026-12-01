@@ -23,20 +23,28 @@ public static class SuppressionEngine
     /// <param name="changedFiles">Changed files (for inline suppression scanning).</param>
     /// <param name="policySuppressions">Policy-level suppressions from policy.yml.</param>
     /// <param name="referenceDate">Date to check expiry against (defaults to UtcNow).</param>
+    /// <param name="allowInline">
+    /// When false, inline markers are ignored and policy suppressions still apply. If the changed files
+    /// hold markers, one Info <see cref="GateLogic.ConfigurationRule"/> finding reports how many were ignored.
+    /// </param>
     public static IReadOnlyList<Finding> Apply(
         IReadOnlyList<Finding> findings,
         string repoRoot,
         IReadOnlyList<string> changedFiles,
         IReadOnlyList<PolicySuppression> policySuppressions,
-        DateTime? referenceDate = null)
+        DateTime? referenceDate = null,
+        bool allowInline = true)
     {
-        if (findings.Count == 0)
+        var ignoredMarkers = allowInline ? 0 : CountInlineMarkers(repoRoot, changedFiles);
+        if (findings.Count == 0 && ignoredMarkers == 0)
             return findings;
 
         var today = referenceDate ?? DateTime.UtcNow.Date;
 
         // Build inline suppression lookup: file -> line -> set of suppressed rule IDs
-        var inlineSuppressions = BuildInlineSuppressions(repoRoot, changedFiles);
+        var inlineSuppressions = allowInline
+            ? BuildInlineSuppressions(repoRoot, changedFiles)
+            : new Dictionary<string, Dictionary<int, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
 
         // Build active policy suppressions (filter expired)
         var activePolicy = policySuppressions
@@ -81,7 +89,41 @@ public static class SuppressionEngine
         if (suppressedCount > 0)
             Console.WriteLine($"Suppression engine: {suppressedCount} finding(s) suppressed ({result.Count(r => r is { IsSuppressed: true, SuppressionSource: "inline" })} inline, {result.Count(r => r is { IsSuppressed: true, SuppressionSource: "policy" })} policy).");
 
+        if (ignoredMarkers > 0)
+        {
+            Console.WriteLine($"Suppression engine: inline suppressions are disabled; {ignoredMarkers} eip-ignore marker(s) ignored.");
+            result.Add(new Finding
+            {
+                Id = GateLogic.ConfigurationRule,
+                Severity = Severity.Info,
+                Rule = GateLogic.ConfigurationRule,
+                Message = $"Inline suppressions are disabled by policy (inlineSuppressions.enabled: false); {ignoredMarkers} eip-ignore marker(s) in changed files were ignored. Policy suppressions still apply.",
+                File = "",
+                Category = "Configuration",
+                Confidence = 1.0
+            });
+        }
+
         return result;
+    }
+
+    /// <summary>Counts <c>eip-ignore</c> markers in the changed files.</summary>
+    internal static int CountInlineMarkers(string repoRoot, IReadOnlyList<string> changedFiles)
+    {
+        var count = 0;
+        foreach (var relPath in changedFiles)
+        {
+            var fullPath = Path.Combine(repoRoot, relPath);
+            if (!File.Exists(fullPath))
+                continue;
+            try
+            {
+                foreach (var line in File.ReadAllLines(fullPath))
+                    count += InlineMarkerPattern.Matches(line).Count;
+            }
+            catch { }
+        }
+        return count;
     }
 
     /// <summary>

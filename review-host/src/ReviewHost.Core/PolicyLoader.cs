@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class PolicyLoader
 {
-    private static readonly string[] PolicySections = ["gate", "architecture", "secretScan", "testExpectation", "prRisk", "suppressions", "plugins", "ai", "persistence", "crossRepo", "businessContext", "incidentFeedback"];
+    private static readonly string[] PolicySections = ["gate", "architecture", "secretScan", "testExpectation", "prRisk", "suppressions", "inlineSuppressions", "plugins", "ai", "persistence", "crossRepo", "businessContext", "incidentFeedback"];
 
     /// <summary>
     /// Returns path to effective policy (base + repo overlay). When overlay enabled and both paths exist,
@@ -431,6 +431,20 @@ public static class PolicyLoader
             });
         }
         return result;
+    }
+
+    /// <summary>
+    /// Returns whether inline <c>eip-ignore</c> markers suppress findings. Reads <c>inlineSuppressions.enabled</c>;
+    /// a missing file, section or key means true. The setting is a separate section because <c>suppressions</c> is a list.
+    /// </summary>
+    public static bool LoadInlineSuppressionsEnabled(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return true;
+        var section = GetSection(DeserializeRoot(policyPath), "inlineSuppressions");
+        if (section == null)
+            return true;
+        return GetString(section, "enabled")?.Trim().ToLowerInvariant() is not "false" and not "0";
     }
 
     /// <summary>Load AI code review configuration.</summary>

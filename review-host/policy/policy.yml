@@ -99,3 +99,11 @@ businessContext:
 incidentFeedback:
   enabled: true
   incidentDataPath: ""  # optional path or URL to incident/hotspot data; when empty, plugin emits no findings
+
+# Inline eip-ignore markers in a pull request's changed files suppress findings
+# before the gate. A PR can add its own markers, so set enabled: false when the
+# gate blocks merges; policy-level suppressions (a policy section the PR cannot
+# edit when the policy is read from the base commit) still apply. Markers that
+# are ignored produce one Info EIP-Config finding with the count.
+inlineSuppressions:
+  enabled: true
