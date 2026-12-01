@@ -190,7 +190,7 @@ public class SarifIngestSkillTests : IDisposable
         ArtifactWriter.Write(outputDir, findings);
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(outputDir, "findings.json")));
         var byRule = json.RootElement.GetProperty("findings").EnumerateArray()
-            .ToDictionary(e => e.GetProperty("rule").GetString()!, e => e.GetProperty("advisoryOnly").GetBoolean());
+            .ToDictionary(e => e.GetProperty("Rule").GetString()!, e => e.GetProperty("advisoryOnly").GetBoolean());
         Assert.False(byRule["secrets.generic-api-key"]);
         Assert.True(byRule["deps.DEP-0001"]);
     }
