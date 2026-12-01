@@ -48,7 +48,6 @@ These are not built. Pages mark them as planned wherever they matter.
 
 - Organisation-level policy inheritance
 - Finding lifecycle (new, recurring, resolved)
-- Custom rules written in policy
 - A leadership dashboard across repositories
 
 See the [roadmap](../roadmap.md).

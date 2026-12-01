@@ -112,6 +112,7 @@ var allPlugins = new IReviewPlugin[]
 {
     new ReviewHost.Plugins.ArchitectureBoundaryPlugin(),
     new ReviewHost.Plugins.SecretScanPlugin(),
+    new ReviewHost.Plugins.CustomRulesPlugin(),
     new ReviewHost.Plugins.TestExpectationPlugin(),
     prRiskPlugin,
     new ReviewHost.Plugins.CrossRepoBoundaryPlugin(),

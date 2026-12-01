@@ -13,7 +13,7 @@ review-host/
 │   │                            # SuppressionEngine, FingerprintHelper, RunSummaryWriter,
 │   │                            # BlobPersistenceService, CodeownersParser, DiffService
 │   ├── ReviewHost.Plugins/      # V1 deterministic plugins + skills
-│   │   ├── Plugins/             # ArchitectureBoundary, SecretScan, TestExpectation, PrRisk
+│   │   ├── Plugins/             # ArchitectureBoundary, SecretScan, CustomRules, TestExpectation, PrRisk
 │   │   └── Skills/              # Extracted skill logic
 │   ├── ReviewHost.Plugins.AI/   # AI plugins: AICodeReviewPlugin, ReasoningStubPlugin
 │   │                            # SecretRedactionService
@@ -122,7 +122,7 @@ dotnet test ReviewHost.slnx
 
 xUnit tests cover all plugins, skills, core services, SARIF, suppressions, fingerprints, AI parsing, secret redaction, run summary, trend aggregates, work-item linkage, full work-item context and policy loading.
 
-The **golden set** (`src/ReviewHost.Tests/Golden/Cases/`) holds synthetic PRs from an invented app (`acme-orders-web`) that exercise the architecture, secrets, test-expectation, API-contract, risk and AI-advisory paths end to end. Check that the committed expectations still match with:
+The **golden set** (`src/ReviewHost.Tests/Golden/Cases/`) holds synthetic PRs from an invented app (`acme-orders-web`) that exercise the architecture, secrets, custom-rule, test-expectation, API-contract, risk and AI-advisory paths end to end. Check that the committed expectations still match with:
 
 ```bash
 dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golden/Cases --check
@@ -132,7 +132,7 @@ dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golde
 
 - **Deterministic foundation:** runnable host and policy file; `Finding`, `Severity`, `IReviewPlugin` contracts; `ArtifactWriter` and gate logic; `DiffService` and `ReviewContext`; `PluginRunner` (parallel, isolated, time-limited); architecture, secret, test-expectation and PR-risk plugins; GitHub Actions workflow, sticky PR comment, hardening and the reusable workflow for any repository.
 - **Enterprise trust:** `routing.json` from CODEOWNERS; policy overlay; SARIF 2.1.0 and Code Scanning; suppression engine; fingerprints; schema v1.1 metadata; automated tests and the golden set.
-- **Extensibility:** `IReviewSkill` and extracted skills; policy-driven plugin enablement; advisory-only plugins and `Finding.SourcePlugin`; `ReasoningStubPlugin`; multi-assembly split; `crossRepo:` boundaries; `businessContext:` and `incidentFeedback:` hooks.
+- **Extensibility:** `IReviewSkill` and extracted skills; policy-driven plugin enablement; advisory-only plugins and `Finding.SourcePlugin`; `ReasoningStubPlugin`; multi-assembly split; `crossRepo:` boundaries; `customRules:` house rules written in policy; `businessContext:` and `incidentFeedback:` hooks.
 - **AI and analytics:** `AICodeReviewPlugin` with secret redaction and cost limits; Azure Blob persistence; `run-summary.json` with trend aggregates and the weekly trend report; PR title/body in context; full Azure DevOps work-item context.
 
 Future candidates are listed in [docs/roadmap.md](../docs/roadmap.md).

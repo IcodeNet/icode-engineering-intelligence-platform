@@ -1,0 +1,17 @@
+{
+  "description": "acme-orders-web: a house rule written in policy (no console.log under src) matches an added line. The finding is Custom-no-console-log at the true line in the new file, and the Major gate fails.",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/orders/orderService.ts"
+  ],
+  "files": {
+    "src/server/orders/orderService.ts": "import { db } from '../db';\n\nexport async function placeOrder(order: Order) {\n  console.log('placing order', order.id);\n  return db.orders.insert(order);\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/server/orders/orderService.ts b/src/server/orders/orderService.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/orderService.ts\n@@ -0,0 +1,6 @@\n+import { db } from '../db';\n+\n+export async function placeOrder(order: Order) {\n+  console.log('placing order', order.id);\n+  return db.orders.insert(order);\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-console-log\n      pattern: 'console\\.log\\('\n      include: ['src/**']\n      exclude: ['**/*.test.ts']\n      severity: Major\n      message: 'console.log is not allowed in server code.'\n      suggestion: 'Use the structured logger.'\n      addedLinesOnly: true\n",
+  "expectGatePass": false,
+  "expectSuppressed": 0
+}

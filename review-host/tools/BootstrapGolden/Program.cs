@@ -83,7 +83,7 @@ internal static class Program
                 ExpectedFinding[] expected = File.Exists(expectedPath)
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
-                var result = Compare(name, expected, output, input.ExpectGatePass);
+                var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
                 if (result)
                 {
                     Console.WriteLine("  [{0}] OK ({1} finding(s); gate passed={2})", name, actual.Count, output.GatePassed);
@@ -91,7 +91,7 @@ internal static class Program
                 else
                 {
                     mismatches++;
-                    Console.WriteLine("  [{0}] MISMATCH; gate passed={1} (expected {2}). Actual findings:", name, output.GatePassed, input.ExpectGatePass?.ToString() ?? "any");
+                    Console.WriteLine("  [{0}] MISMATCH; gate passed={1} (expected {2}); suppressed={3} (expected {4}). Actual findings:", name, output.GatePassed, input.ExpectGatePass?.ToString() ?? "any", output.SuppressedCount, input.ExpectSuppressed?.ToString() ?? "any");
                     Console.WriteLine(actualJson);
                 }
             }
@@ -111,7 +111,7 @@ internal static class Program
         }
     }
 
-    private static bool Compare(string name, ExpectedFinding[] expected, GoldenRunOutput output, bool? expectGatePass)
+    private static bool Compare(string name, ExpectedFinding[] expected, GoldenRunOutput output, bool? expectGatePass, int? expectSuppressed)
     {
         var remaining = expected.ToList();
         var unmatched = 0;
@@ -127,6 +127,7 @@ internal static class Program
                 unmatched++;
         }
         var gateOk = expectGatePass == null || expectGatePass == output.GatePassed;
-        return unmatched == 0 && remaining.Count == 0 && gateOk && name.Length > 0;
+        var suppressedOk = expectSuppressed == null || expectSuppressed == output.SuppressedCount;
+        return unmatched == 0 && remaining.Count == 0 && gateOk && suppressedOk && name.Length > 0;
     }
 }

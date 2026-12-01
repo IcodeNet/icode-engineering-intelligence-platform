@@ -1,0 +1,17 @@
+{
+  "description": "acme-orders-web: the console.log rule matches line 3, and an inline eip-ignore marker on the line above suppresses it. The finding leaves the active list and the Major gate passes.",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/orders/debugDump.ts"
+  ],
+  "files": {
+    "src/server/orders/debugDump.ts": "export function debugDump(order: Order) {\n  // eip-ignore:Custom-no-console-log\n  console.log(order);\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/server/orders/debugDump.ts b/src/server/orders/debugDump.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/debugDump.ts\n@@ -0,0 +1,4 @@\n+export function debugDump(order: Order) {\n+  // eip-ignore:Custom-no-console-log\n+  console.log(order);\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-console-log\n      pattern: 'console\\.log\\('\n      include: ['src/**']\n      exclude: ['**/*.test.ts']\n      severity: Major\n      message: 'console.log is not allowed in server code.'\n      suggestion: 'Use the structured logger.'\n      addedLinesOnly: true\n",
+  "expectGatePass": true,
+  "expectSuppressed": 1
+}

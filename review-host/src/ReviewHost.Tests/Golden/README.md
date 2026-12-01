@@ -23,6 +23,10 @@
 | `case-09-deletes-under-critical-path` | PrRisk | A delete under a sensitive path is flagged with the related test-impact and unknowns signals; these are Minor, so a Major gate passes. |
 | `case-10-ai-advisory-stub` | ReasoningStub, WorkItemLinkage | The AI stub adds nothing; a missing work-item reference is Info and advisory; the gate passes. |
 | `case-11-advisory-findings-never-gate` | SecretScan, ReasoningStub | A Major finding from an advisory-only plugin is reported but excluded from the gate. |
+| `case-12-custom-rule-hit` | CustomRules | A `customRules` rule matches an added line and reports `Custom-no-console-log` at the true line in the new file; the Major gate fails. |
+| `case-13-custom-rule-path-scoped-miss` | CustomRules | The same rule, scoped by `include` and `exclude`, ignores a script outside `src` and a test file under `src`; the gate passes. |
+| `case-14-custom-rule-suppressed` | CustomRules | An inline `eip-ignore:Custom-no-console-log` marker suppresses the match; the finding leaves the active list and the gate passes. |
+| `case-15-custom-rule-bad-regex` | CustomRules | A rule with an invalid regular expression is an `EIP-Config` finding and is skipped; a valid rule in the same policy still reports. |
 
 ## Case format
 
@@ -33,7 +37,7 @@ Each case is a folder under `Cases/` with two files.
 | Field | Required | Meaning |
 |-------|----------|---------|
 | `description` | no | What the case shows (documentation only). |
-| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`. Empty means `PrRisk`. |
+| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`. Empty means `PrRisk`. |
 | `repoRoot` | no | Repository root (default `"."`). Ignored when `files` is set. |
 | `changedFiles` | yes | Changed file paths. |
 | `files` | no | Map of repository-relative path to file content; written to a temporary repository root (needed by checks that read files, such as ArchitectureBoundary). |
@@ -41,6 +45,7 @@ Each case is a folder under `Cases/` with two files.
 | `unifiedDiff` | no | Unified diff, as a string or an array of lines. |
 | `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
+| `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
 
 **`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`. Matching is one-to-one by `Id`; `File` and `Line` are checked when not null.
 

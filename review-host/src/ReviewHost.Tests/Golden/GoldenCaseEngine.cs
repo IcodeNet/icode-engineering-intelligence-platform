@@ -18,7 +18,7 @@ public static class GoldenCaseEngine
     public static readonly string[] KnownSkills =
     [
         "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
-        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub",
+        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules",
     ];
 
     /// <summary>
@@ -62,11 +62,21 @@ public static class GoldenCaseEngine
                 findings.Add(f.SourcePlugin == null ? f with { SourcePlugin = name } : f);
         }
 
+        // Suppressions apply as in the host: inline eip-ignore markers (when enabled) and policy suppressions.
+        // Suppressed findings leave the active list and are counted.
+        var applied = SuppressionEngine.Apply(
+            findings,
+            repoRoot,
+            input.ChangedFiles,
+            PolicyLoader.LoadSuppressions(policyPath),
+            allowInline: PolicyLoader.LoadInlineSuppressionsEnabled(policyPath));
+        var active = applied.Where(f => !f.IsSuppressed).ToList();
+
         var gate = PolicyLoader.LoadGate(policyPath);
         var advisoryOnly = PolicyLoader.LoadAdvisoryOnlyPluginNames(policyPath);
-        var gatePassed = GateLogic.Passes(findings, gate, advisoryOnly);
+        var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
-        return new GoldenRunOutput(findings, gatePassed);
+        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count);
     }
 
     /// <summary>Deletes temp files and directories created by <see cref="Run"/>.</summary>
@@ -98,9 +108,11 @@ public static class GoldenCaseEngine
         "CrossRepoBoundary" => new CrossRepoBoundarySkill().Evaluate(ctx),
         "WorkItemLinkage" => new WorkItemLinkageSkill().Evaluate(ctx),
         "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
+        "CustomRules" => new CustomRulesSkill().Evaluate(ctx),
         _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
     };
 }
 
 /// <summary>Findings and gate result from one golden case run.</summary>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed);
+/// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0);

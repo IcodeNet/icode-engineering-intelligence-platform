@@ -200,6 +200,7 @@ public static class PolicyLoader
     [
         ("gate", "advisoryOnly", true),
         ("secretScan", "enabled", true),
+        ("customRules", "enabled", true),
         ("testExpectation", "enabled", false),
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),
@@ -744,6 +745,158 @@ public static class PolicyLoader
         var enabled = GetBool(section, "enabled", false);
         var incidentDataPath = GetString(section, "incidentDataPath");
         return new IncidentFeedbackConfig { Enabled = enabled, IncidentDataPath = incidentDataPath };
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex CustomRuleIdPattern = new(
+        "^[A-Za-z][A-Za-z0-9._-]{0,63}$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// Load and validate the customRules section: <c>enabled</c> and a <c>rules</c> list of
+    /// <c>id</c>, <c>pattern</c>, <c>include</c>, <c>exclude</c>, <c>severity</c>, <c>message</c>, <c>suggestion</c> and <c>addedLinesOnly</c>.
+    /// A rule with a missing, malformed or duplicate id, a missing, over-long or invalid pattern, or an unusable glob is skipped and
+    /// reported in <see cref="CustomRulesConfig.Warnings"/>; the other rules still run. An unknown severity becomes Minor and a
+    /// non-boolean <c>addedLinesOnly</c> becomes true, each with a warning. Rules past <see cref="CustomRuleLimits.MaxRules"/> are ignored.
+    /// A missing section, or <c>enabled: false</c>, returns a disabled config with no warnings.
+    /// </summary>
+    public static CustomRulesConfig LoadCustomRules(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new CustomRulesConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "customRules");
+        if (section == null || !GetBool(section, "enabled", true))
+            return new CustomRulesConfig();
+
+        var warnings = new List<string>();
+        var rules = new List<CustomRule>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = GetList(section, "rules") ?? new List<object>();
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (i >= CustomRuleLimits.MaxRules)
+            {
+                warnings.Add($"customRules.rules: more than {CustomRuleLimits.MaxRules} rules; the rules from number {CustomRuleLimits.MaxRules + 1} onward are ignored");
+                break;
+            }
+            var loc = $"customRules.rules[{i}]";
+            if (list[i] is not Dictionary<object, object> d)
+            {
+                warnings.Add($"{loc}: expected a map; rule skipped");
+                continue;
+            }
+
+            var id = GetString(d, "id")?.Trim();
+            if (string.IsNullOrEmpty(id))
+            {
+                warnings.Add($"{loc}: id is missing; rule skipped");
+                continue;
+            }
+            if (!CustomRuleIdPattern.IsMatch(id))
+            {
+                warnings.Add($"{loc}: id '{SanitiseForMessage(id)}' is not valid (start with a letter, then letters, digits, '.', '_' or '-', at most 64 characters); rule skipped");
+                continue;
+            }
+            if (!ids.Add(id))
+            {
+                warnings.Add($"{loc}: id '{id}' is used by an earlier rule; rule skipped");
+                continue;
+            }
+            loc = $"{loc} (id '{id}')";
+
+            var pattern = GetString(d, "pattern");
+            if (string.IsNullOrEmpty(pattern))
+            {
+                warnings.Add($"{loc}: pattern is missing; rule skipped");
+                continue;
+            }
+            if (pattern.Length > CustomRuleLimits.MaxPatternLength)
+            {
+                warnings.Add($"{loc}: pattern is longer than {CustomRuleLimits.MaxPatternLength} characters; rule skipped");
+                continue;
+            }
+            System.Text.RegularExpressions.Regex regex;
+            try
+            {
+                regex = new System.Text.RegularExpressions.Regex(
+                    pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant, CustomRuleLimits.MatchTimeout);
+            }
+            catch (ArgumentException ex)
+            {
+                var reason = ex is System.Text.RegularExpressions.RegexParseException parse ? $" ({parse.Error})" : "";
+                warnings.Add($"{loc}: pattern is not a valid regular expression{reason}; rule skipped");
+                continue;
+            }
+
+            if (!TryCompileGlobs(d, "include", loc, warnings, out var include)
+                || !TryCompileGlobs(d, "exclude", loc, warnings, out var exclude))
+                continue;
+
+            var severity = Severity.Minor;
+            if (GetString(d, "severity") is { } sevText)
+            {
+                var name = Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, sevText.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (name != null)
+                    severity = Enum.Parse<Severity>(name);
+                else
+                    warnings.Add($"{loc}: severity '{SanitiseForMessage(sevText)}' is not Info, Minor, Major or Blocker; using Minor");
+            }
+
+            var addedLinesOnly = true;
+            if (GetString(d, "addedLinesOnly") is { } aloText)
+            {
+                addedLinesOnly = ParseBool(aloText, true, out var recognised);
+                if (!recognised)
+                    warnings.Add($"{loc}: addedLinesOnly '{SanitiseForMessage(aloText)}' is not a boolean; using true");
+            }
+
+            rules.Add(new CustomRule
+            {
+                Id = id,
+                Pattern = regex,
+                Include = include,
+                Exclude = exclude,
+                Severity = severity,
+                Message = CleanText(GetString(d, "message")),
+                Suggestion = CleanText(GetString(d, "suggestion")),
+                AddedLinesOnly = addedLinesOnly
+            });
+        }
+        return new CustomRulesConfig { Enabled = true, Rules = rules, Warnings = warnings };
+    }
+
+    private static string? CleanText(string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text))
+            return null;
+        return text.Length > CustomRuleLimits.MaxTextLength ? text[..CustomRuleLimits.MaxTextLength] : text;
+    }
+
+    /// <summary>
+    /// Compiles an include or exclude list. A list that is too long or holds an over-long glob makes the whole rule unusable
+    /// (returns false), because dropping an include glob would widen the rule to every file.
+    /// </summary>
+    private static bool TryCompileGlobs(Dictionary<object, object> rule, string key, string loc, List<string> warnings, out IReadOnlyList<System.Text.RegularExpressions.Regex> globs)
+    {
+        var compiled = new List<System.Text.RegularExpressions.Regex>();
+        globs = compiled;
+        var values = GetStringList(rule, key);
+        if (values.Count > CustomRuleLimits.MaxGlobsPerList)
+        {
+            warnings.Add($"{loc}: {key} has more than {CustomRuleLimits.MaxGlobsPerList} globs; rule skipped");
+            return false;
+        }
+        foreach (var glob in values)
+        {
+            if (glob.Length > CustomRuleLimits.MaxGlobLength)
+            {
+                warnings.Add($"{loc}: a glob in {key} is longer than {CustomRuleLimits.MaxGlobLength} characters; rule skipped");
+                return false;
+            }
+            compiled.Add(CustomRuleGlob.ToRegex(glob.Trim()));
+        }
+        return true;
     }
 
     internal static Dictionary<string, object> DeserializeRoot(string policyPath)

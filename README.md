@@ -140,6 +140,7 @@ Built-in checks:
 
 * Architecture boundary enforcement
 * Secret detection
+* Custom rules written in policy (regex rules with a path scope, severity and suggestion)
 * Test expectations
 * API contract and interface-change risk (part of PR risk)
 * PR risk dimensions (size, complexity, blast radius, test impact and more)
@@ -300,6 +301,7 @@ The roadmap runs in four phases. Each phase builds on the one before it.
 * Policy-driven plugin enablement and advisory-only plugins
 * AI reasoning plugin framework
 * Multi-assembly split (Contracts, Core, Plugins, Plugins.AI)
+* Custom rules in policy (`customRules`)
 * Cross-repo boundaries, work-item linkage and incident correlation hooks
 
 ### Phase 4: AI and analytics (current)
@@ -311,7 +313,7 @@ The roadmap runs in four phases. Each phase builds on the one before it.
 
 ### Next
 
-Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, organisation-level policy inheritance, custom rules in policy, AI governance and audit trail, finding lifecycle (new, recurring, resolved), dependency scanning, other CI platforms, a leadership dashboard, suggested fixes, and repository skills as AI context. See [docs/roadmap.md](docs/roadmap.md).
+Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, organisation-level policy inheritance, AI governance and audit trail, finding lifecycle (new, recurring, resolved), dependency scanning, other CI platforms, a leadership dashboard, suggested fixes, and repository skills as AI context. See [docs/roadmap.md](docs/roadmap.md).
 
 ---
 
