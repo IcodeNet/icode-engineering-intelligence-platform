@@ -77,6 +77,32 @@ jobs:
 
 **Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
 
+### Pin a release and run the prebuilt binary
+
+Each EIP release carries a self-contained single-file Review Host for linux-x64:
+
+| Release asset | Contents |
+|---------------|----------|
+| `eip-review-host-linux-x64.tar.gz` | One entry, the `ReviewHost` executable. |
+| `eip-review-host-linux-x64.tar.gz.sha256` | SHA-256 of the archive. |
+
+The release workflow (`release.yml`) builds them when a release is published, attaches them with `GITHUB_TOKEN` and records a build provenance attestation. Publishing the release (creating the tag) is done by the EIP owner.
+
+To use the binary, set `eip-version` to the release tag and `eip-ref` to the same tag:
+
+```yaml
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@v1.1.0
+    with:
+      eip-ref: v1.1.0
+      eip-version: v1.1.0
+```
+
+- **Detection.** The binary is used only when `eip-version` is set. With `eip-version` empty, the workflow builds the Review Host from `eip-ref`, which is also what the repository's self-test runs.
+- **Same commit.** The workflow fetches the `eip-version` tag and fails unless it points at the commit that `eip-ref` checked out, so the scripts and the binary are one version.
+- **Fail closed.** The download uses `gh release download`. The archive's SHA-256 must match the `.sha256` asset, the archive must hold exactly one entry named `ReviewHost`, and `gh attestation verify` must confirm that `release.yml` of the EIP repository produced it. A mismatch or a missing asset fails the job before anything runs. When the runner's `gh` has no attestation command, the workflow logs a warning and relies on the checksum.
+- **What stays the same.** Policy resolution, the base-commit policy and CODEOWNERS handling, artefacts, the PR comment and SARIF upload are identical on both paths. The repository default policy and the comment scripts still come from the `eip-ref` checkout.
+- **Private EIP.** The download uses `eip-repo-token` when it is set, otherwise the run's own token.
+
 ---
 
 ## 4) How the reusable workflow stays safe across repositories
@@ -85,7 +111,7 @@ jobs:
 - It computes changed files from the PR base and head SHAs.
 - It uploads artefacts in the caller repository.
 - It posts the sticky comment, applies the risk label and uploads SARIF only when the PR head is not from a fork.
-- It moves the EIP checkout to `runner.temp/eip-repo`, outside the PR workspace, leaves a symlink at `.eip-repo`, and builds the Review Host from the moved checkout. MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
+- It moves the EIP checkout to `runner.temp/eip-repo`, outside the PR workspace, leaves a symlink at `.eip-repo`, and builds the Review Host from the moved checkout (or, with `eip-version`, extracts the verified prebuilt binary to `runner.temp/eip-host`). MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
 - `advisory-only` is a boolean input. With `true`, a gate failure is reported but does not fail the job; with `false`, a gate failure fails the job.
 - `policy-source` is `base` by default. The workflow reads `policy-path` as data from the PR base commit (`git cat-file blob`), writes it under `runner.temp` and passes that absolute path to the Review Host, so a pull request cannot edit the policy it is judged by. Nothing from the pull request runs to read it. `policy-path` must be a relative file path without `..` or a trailing `/`. With `request-reviewers: true` and `eip-ref` set, the `CODEOWNERS` files that feed `routing.json` are also taken from the base commit. A symlinked parent directory (`.github` or `docs`) is removed as a link, with a warning, before the base file is written, so nothing outside the workspace is touched. With `head` the policy comes from the merge ref. The `policy-source-used` workflow output reports `base`, `head` or `head-fallback`.
 - Repository-specific checks come from inputs and policy, not from a hard-coded layout.
@@ -94,7 +120,7 @@ jobs:
 
 ## 5) Cross-organisation token
 
-When `eip-ref` is set, the workflow checks out the EIP repo to build the Review Host (the bootstrap path also checks it out for scripts). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
+When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the bootstrap path also checks it out for scripts; with `eip-ref` empty that checkout takes the EIP default branch, so set `eip-ref` to pin it). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
 
 1. Create a fine-grained personal access token, or a GitHub App installation token, restricted to the EIP repo with **Contents: Read-only**.
 2. In the caller repository, add it as the secret `EIP_REPO_READ_TOKEN`.

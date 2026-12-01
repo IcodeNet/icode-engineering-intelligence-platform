@@ -54,6 +54,7 @@ Deeper signal and the data to act on it.
 - `run-summary.json` with trend aggregates and a weekly trend report
 - A default repo-health report generator that needs only Python 3, with a workflow template that needs no pnpm and a synthetic sample report
 - PR title, body and full Azure DevOps work-item context
+- Prebuilt Review Host: each release carries a self-contained linux-x64 binary with a checksum and build provenance, and callers select it with `eip-version` to skip the build
 
 ---
 

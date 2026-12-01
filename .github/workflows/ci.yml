@@ -1,5 +1,5 @@
-# CI for the EIP repository itself: build, unit and golden tests, golden drift check
-# and Reporting module tests.
+# CI for the EIP repository itself: build, unit and golden tests, golden drift check,
+# Reporting module tests and shell script tests.
 name: EIP CI
 
 on:
@@ -55,3 +55,14 @@ jobs:
 
       - name: Test render.py
         run: python3 -m unittest discover -s reporting/tests -v
+
+  scripts:
+    name: Script tests (shell)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Test fetch-review-host.sh (checksum failures fail closed)
+        run: bash .github/scripts/tests/test-fetch-review-host.sh
