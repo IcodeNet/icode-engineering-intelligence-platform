@@ -214,7 +214,8 @@ Every `run-summary.json` (schema 1.2) carries an `Ai` block, so each run's AI us
   "Ai": {
     "Enabled": true,
     "Status": "completed",
-    "Deployment": "gpt-4o",
+    "Provider": "azure-openai",
+    "Model": "gpt-4o",
     "PromptVersion": "review-v1",
     "PromptSha256": "3f5c0d2a9b7e41c8a6d0e2f4b1a39c5d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b",
     "InputTokens": 12000,
@@ -235,11 +236,12 @@ Every `run-summary.json` (schema 1.2) carries an `Ai` block, so each run's AI us
 |-------|---------|
 | `Enabled` | The value of `ai.enabled` in the effective policy |
 | `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
-| `Deployment` | The deployment name that was called. The endpoint and key are never recorded |
+| `Provider` | A short label for the provider that served the call (`azure-openai` for the Azure client). Never an endpoint URL |
+| `Model` | The model or deployment name that was called. The endpoint and key are never recorded |
 | `PromptVersion` | The version of the built-in prompt templates |
 | `PromptSha256` | SHA-256 of the system prompt and the user-message templates, not of the PR content. A repository `systemPrompt` or `systemPromptOverrides` entry changes it |
 | `InputTokens`, `OutputTokens` | From the response usage; null when no response arrived |
-| `EstimatedCost`, `Currency` | Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage |
+| `EstimatedCost`, `Currency` | Tokens times the policy rates (`ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`, set for the configured model), divided by one million. Null unless both rates are set and the response reported usage |
 | `Truncated` | True when the diff or the PR context was cut to fit a limit |
 | `Redactions` | Replacements made before truncation, by source: `Diff`, `PrTitle`, `PrBody`, `WorkItems` |
 | `FindingsReturned`, `FindingsKept` | AI findings before and after `ai.minConfidence` |
@@ -249,7 +251,7 @@ When `ai.enabled` is false the block is `{ "Enabled": false, "Status": "disabled
 
 ### Confidence threshold
 
-The host, not the plugin, applies `ai.minConfidence`. An AI finding with a confidence below the value is dropped from `findings.json`, the report and the SARIF file, and is counted in `FindingsBelowMinConfidence`. A finding without a confidence counts as 0. A value outside 0 to 1 is limited to that range and reported as a configuration note.
+Redaction and `ai.minConfidence` run in the host, independent of the model client, and the block uses provider-neutral names. The host applies `ai.minConfidence`. An AI finding with a confidence below the value is dropped from `findings.json`, the report and the SARIF file, and is counted in `FindingsBelowMinConfidence`. A finding without a confidence counts as 0. A value outside 0 to 1 is limited to that range and reported as a configuration note.
 
 ---
 

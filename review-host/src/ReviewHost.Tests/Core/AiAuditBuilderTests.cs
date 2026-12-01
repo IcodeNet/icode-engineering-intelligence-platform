@@ -6,14 +6,14 @@ namespace ReviewHost.Tests.Core;
 
 public class AiAuditBuilderTests
 {
-    private static AiUsage Usage(int? input = 12_000, int? output = 3_000, string status = "completed") => new()
+    private static AiCallRecord Usage(int? input = 12_000, int? output = 3_000, string status = "completed") => new()
     {
         Status = status,
-        Deployment = "gpt-test",
+        Provider = "stub-provider",
+        Model = "gpt-test",
         PromptVersion = "review-v1",
         PromptSha256 = new string('a', 64),
-        InputTokens = input,
-        OutputTokens = output,
+        Usage = input == null && output == null ? null : new AiUsage(input, output),
         Truncated = true,
         Redactions = new AiRedactionCounts(1, 2, 3, 4)
     };
@@ -37,7 +37,8 @@ public class AiAuditBuilderTests
 
         Assert.False(audit.Enabled);
         Assert.Equal("disabled", audit.Status);
-        Assert.Null(audit.Deployment);
+        Assert.Null(audit.Model);
+        Assert.Null(audit.Provider);
         Assert.Null(audit.PromptSha256);
         Assert.Null(audit.InputTokens);
         Assert.Null(audit.EstimatedCost);
@@ -59,7 +60,7 @@ public class AiAuditBuilderTests
             var ai = doc.RootElement.GetProperty("Ai");
             Assert.False(ai.GetProperty("Enabled").GetBoolean());
             Assert.Equal("disabled", ai.GetProperty("Status").GetString());
-            Assert.Equal(JsonValueKind.Null, ai.GetProperty("Deployment").ValueKind);
+            Assert.Equal(JsonValueKind.Null, ai.GetProperty("Model").ValueKind);
             Assert.Equal(JsonValueKind.Null, ai.GetProperty("InputTokens").ValueKind);
             Assert.Equal(JsonValueKind.Null, ai.GetProperty("EstimatedCost").ValueKind);
         }
@@ -78,7 +79,8 @@ public class AiAuditBuilderTests
 
         Assert.True(audit.Enabled);
         Assert.Equal("completed", audit.Status);
-        Assert.Equal("gpt-test", audit.Deployment);
+        Assert.Equal("gpt-test", audit.Model);
+        Assert.Equal("stub-provider", audit.Provider);
         Assert.Equal("review-v1", audit.PromptVersion);
         Assert.Equal(new string('a', 64), audit.PromptSha256);
         Assert.Equal(12_000, audit.InputTokens);
@@ -99,7 +101,7 @@ public class AiAuditBuilderTests
         var skipped = AiAuditBuilder.Build(config, null, 0, 0);
         Assert.True(skipped.Enabled);
         Assert.Equal("skipped", skipped.Status);
-        Assert.Null(skipped.Deployment);
+        Assert.Null(skipped.Model);
         Assert.Null(skipped.Redactions);
 
         var failed = AiAuditBuilder.Build(config, null, 0, 0, pluginFailed: true);

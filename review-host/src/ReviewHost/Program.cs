@@ -148,7 +148,7 @@ var aiAuditConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
 var aiFindingsReturned = rawFindings.Count(AiAuditBuilder.IsAiFinding);
 var findings = AiAuditBuilder.DropBelowMinConfidence(rawFindings, aiAuditConfig.MinConfidence, out var aiFindingsBelowMin).ToList() as IReadOnlyList<Finding>;
 var aiPluginFailed = pluginOutcomes.Any(o => o.Name == AIPluginNames.AICodeReview && o.Status != "success");
-var aiAudit = AiAuditBuilder.Build(aiAuditConfig, context.AiAudit.Usage, aiFindingsReturned, aiFindingsBelowMin, aiPluginFailed);
+var aiAudit = AiAuditBuilder.Build(aiAuditConfig, context.AiAudit.Call, aiFindingsReturned, aiFindingsBelowMin, aiPluginFailed);
 
 // When work item context was truncated, add advisory findings so the user is warned.
 if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && warnings.Count > 0)

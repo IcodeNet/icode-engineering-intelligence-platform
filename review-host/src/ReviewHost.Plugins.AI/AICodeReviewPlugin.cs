@@ -167,10 +167,11 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         {
             // Only the exception type is printed: an SDK message can echo the request URL.
             Console.WriteLine($"AICodeReview: API call failed ({ex.GetType().Name}). Returning empty findings.");
-            context.AiAudit.Record(new AiUsage
+            context.AiAudit.Record(new AiCallRecord
             {
                 Status = AiAuditStatus.Failed,
-                Deployment = deployment,
+                Provider = client.Provider,
+                Model = deployment,
                 PromptVersion = PromptVersion,
                 PromptSha256 = promptSha256,
                 Truncated = tally.Truncated,
@@ -179,16 +180,16 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             return [];
         }
 
-        Console.WriteLine($"AICodeReview: tokens used — input: {response.InputTokens?.ToString() ?? "unknown"}, output: {response.OutputTokens?.ToString() ?? "unknown"}");
+        Console.WriteLine($"AICodeReview: tokens used — input: {response.Usage.InputTokens?.ToString() ?? "unknown"}, output: {response.Usage.OutputTokens?.ToString() ?? "unknown"}");
 
-        context.AiAudit.Record(new AiUsage
+        context.AiAudit.Record(new AiCallRecord
         {
             Status = AiAuditStatus.Completed,
-            Deployment = deployment,
+            Provider = client.Provider,
+            Model = deployment,
             PromptVersion = PromptVersion,
             PromptSha256 = promptSha256,
-            InputTokens = response.InputTokens,
-            OutputTokens = response.OutputTokens,
+            Usage = response.Usage,
             Truncated = tally.Truncated,
             Redactions = tally.ToCounts()
         });

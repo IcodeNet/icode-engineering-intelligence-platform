@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
@@ -26,6 +25,7 @@ public class AiAuditTests
         public string ReplyText { get; init; } = Reply;
         public int? InputTokens { get; init; } = 1200;
         public int? OutputTokens { get; init; } = 300;
+        public string Provider => "stub-provider";
         public Exception? Throw { get; init; }
         public int Calls { get; private set; }
         public string? LastDeployment { get; private set; }
@@ -40,7 +40,7 @@ public class AiAuditTests
             LastUserMessage = userMessage;
             if (Throw != null)
                 throw Throw;
-            return new AiChatResponse(ReplyText, InputTokens, OutputTokens);
+            return new AiChatResponse(ReplyText, new AiUsage(InputTokens, OutputTokens));
         }
     }
 
@@ -68,7 +68,7 @@ public class AiAuditTests
         Assert.DoesNotContain("dev@acme-co.example", stub.LastUserMessage);
         Assert.Contains("[REDACTED:aws-key]", stub.LastUserMessage);
         Assert.Contains("[REDACTED:email]", stub.LastUserMessage);
-        Assert.Equal(2, context.AiAudit.Usage!.Redactions.PrBody);
+        Assert.Equal(2, context.AiAudit.Call!.Redactions.PrBody);
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public class AiAuditTests
         Review(context, stub);
 
         Assert.DoesNotContain(FakeKey, stub.LastUserMessage);
-        var counts = context.AiAudit.Usage!.Redactions;
+        var counts = context.AiAudit.Call!.Redactions;
         Assert.Equal(1, counts.Diff);
         Assert.Equal(1, counts.PrTitle);
         Assert.Equal(0, counts.PrBody);
@@ -103,8 +103,8 @@ public class AiAuditTests
         Review(context, stub);
 
         Assert.DoesNotContain("AKIA", stub.LastUserMessage);
-        Assert.True(context.AiAudit.Usage!.Truncated);
-        Assert.Equal(1, context.AiAudit.Usage.Redactions.PrBody);
+        Assert.True(context.AiAudit.Call!.Truncated);
+        Assert.Equal(1, context.AiAudit.Call.Redactions.PrBody);
     }
 
     [Fact]
@@ -125,13 +125,14 @@ public class AiAuditTests
         Assert.Equal(1, stub.Calls);
         Assert.Equal("gpt-test", stub.LastDeployment);
         Assert.Equal(2, findings.Count);
-        var usage = context.AiAudit.Usage!;
+        var usage = context.AiAudit.Call!;
         Assert.Equal(AiAuditStatus.Completed, usage.Status);
-        Assert.Equal("gpt-test", usage.Deployment);
+        Assert.Equal("gpt-test", usage.Model);
+        Assert.Equal("stub-provider", usage.Provider);
         Assert.Equal(AICodeReviewPlugin.PromptVersion, usage.PromptVersion);
         Assert.Matches("^[0-9a-f]{64}$", usage.PromptSha256);
-        Assert.Equal(1200, usage.InputTokens);
-        Assert.Equal(300, usage.OutputTokens);
+        Assert.Equal(1200, usage.Usage!.InputTokens);
+        Assert.Equal(300, usage.Usage!.OutputTokens);
         Assert.False(usage.Truncated);
         Assert.Equal(new AiRedactionCounts(0, 0, 0, 0), usage.Redactions);
     }
@@ -146,7 +147,7 @@ public class AiAuditTests
 
         Review(context, stub, config);
 
-        Assert.True(context.AiAudit.Usage!.Truncated);
+        Assert.True(context.AiAudit.Call!.Truncated);
         Assert.True(stub.LastUserMessage!.Length < 5000);
     }
 
@@ -174,7 +175,7 @@ public class AiAuditTests
         Review(expensiveContext, expensive, new AIConfig { Enabled = true, CostBudgetPerRun = 0.001m, CostPerMillionInputTokens = 1000m });
 
         Assert.Contains(diff.TrimEnd(), cheap.LastUserMessage);
-        Assert.True(expensiveContext.AiAudit.Usage!.Truncated);
+        Assert.True(expensiveContext.AiAudit.Call!.Truncated);
     }
 
     [Fact]
@@ -184,12 +185,12 @@ public class AiAuditTests
         var second = Context(body: "two", title: "another", diff: "+b\n+c\n");
         Review(first, new StubChatClient());
         Review(second, new StubChatClient());
-        Assert.Equal(first.AiAudit.Usage!.PromptSha256, second.AiAudit.Usage!.PromptSha256);
+        Assert.Equal(first.AiAudit.Call!.PromptSha256, second.AiAudit.Call!.PromptSha256);
 
         var overridden = Context();
         Review(overridden, new StubChatClient(), new AIConfig { Enabled = true, SystemPrompt = "Review for naming only." });
-        Assert.NotEqual(first.AiAudit.Usage.PromptSha256, overridden.AiAudit.Usage!.PromptSha256);
-        Assert.Matches("^[0-9a-f]{64}$", overridden.AiAudit.Usage.PromptSha256);
+        Assert.NotEqual(first.AiAudit.Call.PromptSha256, overridden.AiAudit.Call!.PromptSha256);
+        Assert.Matches("^[0-9a-f]{64}$", overridden.AiAudit.Call.PromptSha256);
     }
 
     [Fact]
@@ -201,10 +202,9 @@ public class AiAuditTests
         var findings = Review(context, stub);
 
         Assert.Empty(findings);
-        var usage = context.AiAudit.Usage!;
+        var usage = context.AiAudit.Call!;
         Assert.Equal(AiAuditStatus.Failed, usage.Status);
-        Assert.Null(usage.InputTokens);
-        Assert.Null(usage.OutputTokens);
+        Assert.Null(usage.Usage);
         Assert.Equal(1, usage.Redactions.PrBody);
         Assert.DoesNotContain("private-endpoint", JsonSerializer.Serialize(usage));
     }
@@ -214,8 +214,8 @@ public class AiAuditTests
     {
         var context = Context();
         Review(context, new StubChatClient { InputTokens = null, OutputTokens = null });
-        Assert.Null(context.AiAudit.Usage!.InputTokens);
-        Assert.Null(context.AiAudit.Usage.OutputTokens);
+        Assert.Null(context.AiAudit.Call!.Usage!.InputTokens);
+        Assert.Null(context.AiAudit.Call.Usage.OutputTokens);
     }
 
     [Fact]
@@ -234,7 +234,7 @@ public class AiAuditTests
         var findings = Review(context, stub, config).Select(f => f with { SourcePlugin = AIPluginNames.AICodeReview }).ToList();
         var returned = findings.Count(AiAuditBuilder.IsAiFinding);
         var kept = AiAuditBuilder.DropBelowMinConfidence(findings, config.MinConfidence, out var dropped);
-        var audit = AiAuditBuilder.Build(config, context.AiAudit.Usage, returned, dropped);
+        var audit = AiAuditBuilder.Build(config, context.AiAudit.Call, returned, dropped);
 
         Assert.Single(kept);
         Assert.Equal(0.9, kept[0].Confidence);
@@ -253,9 +253,10 @@ public class AiAuditTests
             var ai = doc.RootElement.GetProperty("Ai");
             Assert.True(ai.GetProperty("Enabled").GetBoolean());
             Assert.Equal("completed", ai.GetProperty("Status").GetString());
-            Assert.Equal("gpt-test", ai.GetProperty("Deployment").GetString());
+            Assert.Equal("stub-provider", ai.GetProperty("Provider").GetString());
+            Assert.Equal("gpt-test", ai.GetProperty("Model").GetString());
             Assert.Equal(AICodeReviewPlugin.PromptVersion, ai.GetProperty("PromptVersion").GetString());
-            Assert.True(Regex.IsMatch(ai.GetProperty("PromptSha256").GetString()!, "^[0-9a-f]{64}$"));
+            Assert.Matches("^[0-9a-f]{64}$", ai.GetProperty("PromptSha256").GetString()!);
             Assert.Equal(12_000, ai.GetProperty("InputTokens").GetInt32());
             Assert.Equal(3_000, ai.GetProperty("OutputTokens").GetInt32());
             Assert.Equal(0.06m, ai.GetProperty("EstimatedCost").GetDecimal());

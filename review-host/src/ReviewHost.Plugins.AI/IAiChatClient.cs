@@ -2,16 +2,23 @@ using System.ClientModel;
 using Azure.AI.OpenAI;
 using Azure.AI.OpenAI.Chat;
 using OpenAI.Chat;
+using ReviewHost.Contracts;
 
 namespace ReviewHost.Plugins;
 
-/// <summary>The model's reply and the token counts the service reported for it.</summary>
-public sealed record AiChatResponse(string Text, int? InputTokens, int? OutputTokens);
+/// <summary>The model's reply and the token counts the provider reported for it.</summary>
+public sealed record AiChatResponse(string Text, AiUsage Usage);
 
-/// <summary>One chat completion call. A stub implements it in tests so that no network call is made.</summary>
+/// <summary>
+/// One chat completion call, independent of the provider. Redaction, truncation and the confidence threshold happen in the host, so a
+/// client only sends the prompt and reports the reply and its token usage. A stub implements it in tests so that no network call is made.
+/// </summary>
 public interface IAiChatClient
 {
-    AiChatResponse Complete(string deployment, string systemPrompt, string userMessage, int maxOutputTokens);
+    /// <summary>A short provider label recorded in the audit block, for example <c>azure-openai</c>. Never an endpoint or a key.</summary>
+    string Provider { get; }
+
+    AiChatResponse Complete(string model, string systemPrompt, string userMessage, int maxOutputTokens);
 }
 
 /// <summary>Calls an Azure OpenAI or Azure AI Foundry deployment. The endpoint and key stay inside this class and are never logged.</summary>
@@ -24,9 +31,11 @@ internal sealed class AzureOpenAiChatClient : IAiChatClient
         _client = new AzureOpenAIClient(new Uri(endpoint), new ApiKeyCredential(apiKey));
     }
 
-    public AiChatResponse Complete(string deployment, string systemPrompt, string userMessage, int maxOutputTokens)
+    public string Provider => "azure-openai";
+
+    public AiChatResponse Complete(string model, string systemPrompt, string userMessage, int maxOutputTokens)
     {
-        var chatClient = _client.GetChatClient(deployment);
+        var chatClient = _client.GetChatClient(model);
 
         var messages = new List<ChatMessage>
         {
@@ -50,6 +59,6 @@ internal sealed class AzureOpenAiChatClient : IAiChatClient
         var completion = chatClient.CompleteChat(messages, options);
         var text = completion.Value.Content.Count > 0 ? completion.Value.Content[0].Text : "";
         var usage = completion.Value.Usage;
-        return new AiChatResponse(text ?? "", usage?.InputTokenCount, usage?.OutputTokenCount);
+        return new AiChatResponse(text ?? "", new AiUsage(usage?.InputTokenCount, usage?.OutputTokenCount));
     }
 }

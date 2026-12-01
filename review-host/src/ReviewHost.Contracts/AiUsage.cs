@@ -7,45 +7,48 @@ namespace ReviewHost.Contracts;
 /// <param name="WorkItems">Replacements in linked work-item text (titles, types, states, comment authors and comment text).</param>
 public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems);
 
+/// <summary>Token counts a model client reports for one call, whatever the provider. A count the provider does not report is null.</summary>
+public sealed record AiUsage(int? InputTokens, int? OutputTokens);
+
 /// <summary>
 /// What one AI review call used. The AI plugin records it on <see cref="ReviewContext.AiAudit"/>; the host turns it into the
 /// <c>Ai</c> block of <c>run-summary.json</c>. It never holds the endpoint, the key or any prompt content.
 /// </summary>
-public sealed record AiUsage
+public sealed record AiCallRecord
 {
     /// <summary><c>completed</c> when the model answered, <c>failed</c> when the call threw.</summary>
     public required string Status { get; init; }
-    /// <summary>The deployment name that was called.</summary>
-    public required string Deployment { get; init; }
+    /// <summary>The provider that served the call, for example <c>azure-openai</c>. Never an endpoint URL.</summary>
+    public required string Provider { get; init; }
+    /// <summary>The model or deployment name that was called.</summary>
+    public required string Model { get; init; }
     /// <summary>The version of the built-in prompt templates.</summary>
     public required string PromptVersion { get; init; }
     /// <summary>SHA-256 (lower-case hex) of the system prompt and the user-message templates, not of the PR content.</summary>
     public required string PromptSha256 { get; init; }
-    /// <summary>Input tokens reported by the response; null when no response arrived.</summary>
-    public int? InputTokens { get; init; }
-    /// <summary>Output tokens reported by the response; null when no response arrived.</summary>
-    public int? OutputTokens { get; init; }
+    /// <summary>Tokens the response reported; null when no response arrived.</summary>
+    public AiUsage? Usage { get; init; }
     /// <summary>True when the diff or the PR context was cut to fit a limit before it was sent.</summary>
     public bool Truncated { get; init; }
     /// <summary>Redaction counts by source, taken before truncation.</summary>
     public required AiRedactionCounts Redactions { get; init; }
 }
 
-/// <summary>Holds the <see cref="AiUsage"/> of a run. One instance is shared by every plugin of a run; it is safe to share between threads.</summary>
+/// <summary>Holds the <see cref="AiCallRecord"/> of a run. One instance is shared by every plugin of a run; it is safe to share between threads.</summary>
 public sealed class AiAuditSink
 {
     private readonly object _gate = new();
-    private AiUsage? _usage;
+    private AiCallRecord? _call;
 
-    /// <summary>The recorded usage, or null when no AI call was attempted.</summary>
-    public AiUsage? Usage
+    /// <summary>The recorded call, or null when no AI call was attempted.</summary>
+    public AiCallRecord? Call
     {
-        get { lock (_gate) return _usage; }
+        get { lock (_gate) return _call; }
     }
 
-    /// <summary>Records the usage of an AI call.</summary>
-    public void Record(AiUsage usage)
+    /// <summary>Records an AI call.</summary>
+    public void Record(AiCallRecord call)
     {
-        lock (_gate) _usage = usage;
+        lock (_gate) _call = call;
     }
 }

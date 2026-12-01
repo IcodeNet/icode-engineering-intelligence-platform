@@ -44,7 +44,7 @@ ai:
 
 - `costBudgetPerRun` caps the estimated input cost per run. A larger diff is cut to fit.
 - `minConfidence` (0 to 1, default 0) drops AI findings whose confidence is lower. The host applies it and counts the drops in `run-summary.json`. A finding without a confidence counts as 0.
-- `costPerMillionInputTokens` and `costPerMillionOutputTokens` have no default. Set them from your own Azure price list (the values above are examples). With both set, the run records `EstimatedCost`; with neither or only one, it records null. The budget check uses the input rate, or a planning rate of 2.50 per million tokens when none is set.
+- `costPerMillionInputTokens` and `costPerMillionOutputTokens` have no default. Set them from the price list of the model you configure (the values above are examples). With both set, the run records `EstimatedCost`; with neither or only one, it records null. The budget check uses the input rate, or a planning rate of 2.50 per million tokens when none is set.
 - `systemPromptOverrides` maps a path prefix to a prompt. The longest matching prefix among the changed files wins. `ai.systemPrompt` sets one prompt for the whole repository.
 - The `AZURE_AI_DEPLOYMENT` secret, when set, takes precedence over `ai.deployment`.
 
@@ -74,6 +74,7 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 | Estimated cost per pull request | `Ai.EstimatedCost` and `Ai.Currency` (null unless both rates are set) |
 | Whether the budget truncates diffs | `Ai.Truncated` |
 | What was redacted | `Ai.Redactions` (`Diff`, `PrTitle`, `PrBody`, `WorkItems`) |
+| Which provider and model served a run | `Ai.Provider` and `Ai.Model` |
 | Which prompt produced a run | `Ai.PromptVersion` and `Ai.PromptSha256`; the hash changes when a repository prompt override changes |
 | How many AI findings the threshold removes | `Ai.FindingsReturned`, `Ai.FindingsKept` and `Ai.FindingsBelowMinConfidence` |
 | Share of AI findings acted on | Your own count: findings in `findings.json` whose `Id` starts with `AICodeReview-`, against the ones reviewers fixed or dismissed. See [tracking-dismiss-accept-rate.md](../tracking-dismiss-accept-rate.md) |

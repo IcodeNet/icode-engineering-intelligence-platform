@@ -13,8 +13,10 @@ public sealed record AiAudit
     public bool Enabled { get; init; }
     /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
     public string Status { get; init; } = AiAuditStatus.Disabled;
-    /// <summary>The deployment name that was called. Never the endpoint or the key.</summary>
-    public string? Deployment { get; init; }
+    /// <summary>The provider that served the call, for example <c>azure-openai</c>. Never an endpoint URL or a key.</summary>
+    public string? Provider { get; init; }
+    /// <summary>The model or deployment name that was called.</summary>
+    public string? Model { get; init; }
     /// <summary>The version of the built-in prompt templates (<c>AICodeReviewPlugin.PromptVersion</c>).</summary>
     public string? PromptVersion { get; init; }
     /// <summary>SHA-256 (lower-case hex) of the system prompt plus the user-message templates, not of the PR content. A repository prompt override changes it.</summary>
@@ -58,10 +60,10 @@ public static class AiAuditBuilder
 
     /// <summary>
     /// Builds the block. <paramref name="returned"/> counts the AI findings before the confidence filter and
-    /// <paramref name="belowMinConfidence"/> those the filter dropped. With no recorded usage the status is <c>failed</c> when
+    /// <paramref name="belowMinConfidence"/> those the filter dropped. With no recorded call the status is <c>failed</c> when
     /// <paramref name="pluginFailed"/> (the plugin timed out or threw) and <c>skipped</c> otherwise.
     /// </summary>
-    public static AiAudit Build(AIConfig config, AiUsage? usage, int returned, int belowMinConfidence, bool pluginFailed = false)
+    public static AiAudit Build(AIConfig config, AiCallRecord? call, int returned, int belowMinConfidence, bool pluginFailed = false)
     {
         if (!config.Enabled)
             return Disabled;
@@ -74,22 +76,23 @@ public static class AiAuditBuilder
             MinConfidence = config.MinConfidence,
             FindingsBelowMinConfidence = belowMinConfidence
         };
-        if (usage == null)
+        if (call == null)
             return counts with { Status = pluginFailed ? AiAuditStatus.Failed : AiAuditStatus.Skipped };
 
-        var cost = EstimateCost(usage.InputTokens, usage.OutputTokens, config.CostPerMillionInputTokens, config.CostPerMillionOutputTokens);
+        var cost = EstimateCost(call.Usage?.InputTokens, call.Usage?.OutputTokens, config.CostPerMillionInputTokens, config.CostPerMillionOutputTokens);
         return counts with
         {
-            Status = usage.Status,
-            Deployment = usage.Deployment,
-            PromptVersion = usage.PromptVersion,
-            PromptSha256 = usage.PromptSha256,
-            InputTokens = usage.InputTokens,
-            OutputTokens = usage.OutputTokens,
+            Status = call.Status,
+            Provider = call.Provider,
+            Model = call.Model,
+            PromptVersion = call.PromptVersion,
+            PromptSha256 = call.PromptSha256,
+            InputTokens = call.Usage?.InputTokens,
+            OutputTokens = call.Usage?.OutputTokens,
             EstimatedCost = cost,
             Currency = cost.HasValue ? config.CostCurrency : null,
-            Truncated = usage.Truncated,
-            Redactions = usage.Redactions
+            Truncated = call.Truncated,
+            Redactions = call.Redactions
         };
     }
 
