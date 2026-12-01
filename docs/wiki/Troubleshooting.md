@@ -2,7 +2,7 @@
 
 [Wiki home](Home.md)
 
-Start with the run log. The Review Host prints which policy files it used, which plugins ran and any configuration warnings; configuration warnings also appear as `EIP-Config` findings in the report.
+Start with the run log. The Review Host prints which policy files it used, which plugins ran and any configuration warnings; configuration warnings also appear as `EIP-Config` findings in the report. These findings never affect the gate.
 
 ## No comment appears
 

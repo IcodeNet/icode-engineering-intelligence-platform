@@ -14,7 +14,9 @@ Turn the gate on in two steps, then require the check. Deterministic findings ca
 
 The gate compares the worst active finding with `gate.failThreshold`. The order is `Info`, `Minor`, `Major`, `Blocker`. The run fails the gate when the worst severity is at or above the threshold.
 
-These findings are not active and never count: suppressed findings, findings from AI plugins, and findings from plugins marked `advisoryOnly: true`.
+These findings are not active and never count: suppressed findings, findings from AI plugins, findings from plugins marked `advisoryOnly: true`, and `EIP-Config` findings (EIP's own configuration warnings). A run with no active findings passes at every threshold, including `Info`.
+
+A deterministic plugin that crashes or times out produces a `Major` `PluginFailure` finding, which gates. An AI plugin failure stays advisory.
 
 Default severities of the built-in checks:
 

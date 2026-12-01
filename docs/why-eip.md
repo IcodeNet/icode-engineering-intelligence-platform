@@ -53,6 +53,8 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 - `IAIReviewPlugin` marks AI plugins and `AIPluginNames` lists them (`AICodeReview`, `ReasoningStub`).
 - `GateLogic.Passes` drops every finding whose source plugin is in `AIPluginNames` before it compares severity with the threshold.
 - `plugins.<AI plugin>.advisoryOnly: false` in a policy is ignored and reported as an `EIP-Config` finding.
+- `EIP-Config` findings, which describe EIP's own set-up, never gate. A run with no active findings passes at every threshold, including `failThreshold: Info`.
+- A deterministic plugin that crashes or times out produces a `Major` `PluginFailure` finding that gates. An AI plugin failure stays advisory.
 - Deterministic plugins can also be marked advisory-only per plugin.
 
 **Verify it.** Read `review-host/src/ReviewHost.Contracts/IAIReviewPlugin.cs` and `review-host/src/ReviewHost.Core/GateLogic.cs`. The tests `AIFinding_Blocker_NeverGates_WithNoPluginsSection` and `AIFinding_Blocker_NeverGates_WhenPolicyDeclaresAdvisoryOnlyFalse` in `GateLogicTests.cs` cover it, and golden case `case-11-advisory-findings-never-gate` covers advisory-only plugins end to end.
