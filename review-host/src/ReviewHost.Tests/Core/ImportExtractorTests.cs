@@ -296,8 +296,62 @@ public class ImportExtractorTests
         foreach (var language in new[] { ImportLanguage.CSharp, ImportLanguage.Script, ImportLanguage.Python, ImportLanguage.Java })
         {
             Assert.Empty(ImportExtractor.Extract(language, ""));
-            ImportExtractor.Extract(language, "\"unterminated\n'also\n`template ${ never closed\n/* open comment");
+            ImportExtractor.Extract(language, "\"unterminated\n'also\n/* open comment");
             ImportExtractor.Extract(language, "$@\"\"\"\"\"\"");
         }
+    }
+
+    [Theory]
+    [InlineData("const a = `template ${ never closed")]
+    [InlineData("const a = `template never closed")]
+    public void Script_UnclosedTemplate_ThrowsSoTheCallerCanFallBack(string text) =>
+        Assert.Throws<InvalidOperationException>(() => ImportExtractor.Extract(ImportLanguage.Script, text));
+
+    [Fact]
+    public void Script_DeepTemplateNesting_ThrowsInsteadOfOverflowingTheStack()
+    {
+        var text = string.Concat(Enumerable.Repeat("`${", 10000));
+
+        Assert.Throws<InvalidOperationException>(() => ImportExtractor.Extract(ImportLanguage.Script, text));
+    }
+
+    [Fact]
+    public void Script_ModerateTemplateNesting_IsRead()
+    {
+        var text = string.Concat(Enumerable.Repeat("`${", 8)) + "1" + string.Concat(Enumerable.Repeat("}`", 8)) + ";\nimport a from './a';\n";
+
+        Assert.Equal(new[] { "./a" }, Specifiers(ImportLanguage.Script, text));
+    }
+
+    [Fact]
+    public void Script_ManyUnfinishedClauses_AreScannedInLinearTime()
+    {
+        var text = string.Concat(Enumerable.Repeat("import{", 100000)) + "\nimport a from './a';\n";
+
+        var imports = ImportExtractor.Extract(ImportLanguage.Script, text);
+
+        Assert.Equal(new[] { "./a" }, imports.Select(r => r.Specifier).ToArray());
+    }
+
+    [Fact]
+    public void Script_CrLfLineContinuationInAString_KeepsTheLineCount()
+    {
+        var text = "const a = 'one \\\r\ntwo';\r\nimport real from './real';\r\n";
+
+        var import = Assert.Single(ImportExtractor.Extract(ImportLanguage.Script, text));
+
+        Assert.Equal(3, import.Line);
+    }
+
+    [Fact]
+    public void Python_OneLinersAfterSemicolonAndColon_AreRead()
+    {
+        var text = Lines(
+            "import os; import acme.server.db.orders",
+            "if True: import acme.server.db.pool",
+            "try: from acme.server import db",
+            "except ImportError: pass");
+
+        Assert.Equal(new[] { "os", "acme.server.db.orders", "acme.server.db.pool", "acme.server.db" }, Specifiers(ImportLanguage.Python, text));
     }
 }

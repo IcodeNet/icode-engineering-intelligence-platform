@@ -51,7 +51,7 @@ public sealed record ImportReference(string Specifier, string? Alias, ImportForm
 public static class ImportExtractor
 {
     /// <summary>The most tokens one import clause may span.</summary>
-    private const int MaxClauseTokens = 10000;
+    private const int MaxClauseTokens = 2000;
 
     private static readonly ImportToken End = new(ImportTokenKind.Newline, "", 0);
 
@@ -235,9 +235,14 @@ public static class ImportExtractor
                     return;
                 depth--;
             }
+            else if (x.IsPunct(';') || x.IsWord("import") || x.IsWord("export"))
+            {
+                // A clause never holds these, so the scan ends at the next statement and its total work stays linear.
+                return;
+            }
             else if (depth == 0)
             {
-                if (x.IsPunct(';') || x.IsPunct(')') || x.IsPunct('=') || x.IsWord("import") || x.IsWord("export"))
+                if (x.IsPunct(')') || x.IsPunct('='))
                     return;
                 if (x.IsWord("from") && T(t, j + 1).Kind == ImportTokenKind.Text)
                 {
@@ -290,6 +295,10 @@ public static class ImportExtractor
                         j++;
                         break;
                     }
+                }
+                else if (t[j].IsPunct(';') || t[j].IsWord("import") || t[j].IsWord("export"))
+                {
+                    return;
                 }
             }
             if (depth != 0)

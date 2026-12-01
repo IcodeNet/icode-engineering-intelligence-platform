@@ -67,8 +67,9 @@ public sealed class TsConfigPaths
                 return null;
             return new TsConfigPaths(baseUrlDirectory, baseUrlDirectory ?? directory, paths);
         }
-        catch (JsonException)
+        catch (Exception)
         {
+            // Malformed JSON, or text the JSON reader cannot decode (a lone surrogate escape): the file only turns alias resolution off.
             return null;
         }
     }

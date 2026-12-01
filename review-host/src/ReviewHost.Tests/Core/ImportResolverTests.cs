@@ -96,6 +96,16 @@ public class ImportResolverTests
     }
 
     [Theory]
+    [InlineData("{ \"compilerOptions\": { \"baseUrl\": \"\\ud800\" } }")]
+    [InlineData("{ \"compilerOptions\": { \"paths\": { \"\\ud800\": [\"x\"], \"@a\": [\"\\ud800\"] } } }")]
+    public void TsConfig_LoneSurrogate_NeverThrows(string json)
+    {
+        var error = Record.Exception(() => TsConfigPaths.Parse(json, "")?.Resolve("@a"));
+
+        Assert.Null(error);
+    }
+
+    [Theory]
     [InlineData("not json")]
     [InlineData("[]")]
     [InlineData("{}")]

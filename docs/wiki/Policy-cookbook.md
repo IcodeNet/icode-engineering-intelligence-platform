@@ -82,7 +82,15 @@ What `imports` mode reads:
 - Python: `import a.b`, `import a.b as c`, `from a.b import c` (checked as `a.b.c`) and relative imports.
 - Java: `import a.b.C;`, `import a.b.*;` and `import static a.b.C.m;`.
 
-A relative import is resolved against the folder of the importing file before it is matched, so `../../server/db/orders` in `src/ui/orders/View.ts` is `src/server/db/orders`. A TypeScript or JavaScript import is also resolved through the `baseUrl` and `paths` of the nearest `tsconfig.json` at or above the file (read from the pull request checkout, not the base commit; `extends` is not followed), so `@db/orders` is caught when `@db/*` maps to `src/server/db/*`. The finding message carries the resolved import and, when it differs, the specifier as written and the alias. Imports that a pattern cannot see (a computed `require(name)`, a `<script>` tag, a project or package reference) are not found.
+A relative import is resolved against the folder of the importing file before it is matched, so `../../server/db/orders` in `src/ui/orders/View.ts` is `src/server/db/orders`. A TypeScript or JavaScript import is also resolved through the `baseUrl` and `paths` of the nearest `tsconfig.json` at or above the file (read from the pull request checkout, not the base commit; `extends` is not followed), so `@db/orders` is caught when `@db/*` maps to `src/server/db/*`. The finding message carries the resolved import and, when it differs, the specifier as written and the alias. Imports that the reader cannot see are not found, so `imports` mode is not a hard boundary. Use `substring` mode where the boundary must hold whatever the code looks like. Not detected:
+
+- a fully qualified name used in code without an import (C# `Acme.Server.Db.Repo r;`, Java `acme.server.db.Repo r;`);
+- Python `importlib.import_module('x')` and `__import__('x')`;
+- `require` or `import` reached through an alias (`const r = require; r('x')`) or `module.require('x')`, and `require()` or `import()` of a template literal with `${}` or of a concatenation;
+- `\uXXXX` escapes inside identifiers (C#, Java), and a computed `require(name)`;
+- a `<script>` tag, a project reference or a package reference.
+
+The JavaScript reader tells a regular expression from a division by the token before the slash, which is approximate. When a misread leaves a template literal unclosed, the file is checked as text instead; a misread that stays balanced can hide later imports in that file.
 
 `imports` mode checks added lines only; `substring` mode checks the whole of every changed file under `fromPrefix`, so it also reports a reference that was already there. In `imports` mode: an import is reported when one of its lines is added by the pull request, at the first such line. When the diff is not available for a file, the whole file is checked. An `eip-ignore:ArchitectureBoundary` marker on that line suppresses the finding.
 

@@ -102,7 +102,18 @@ public sealed class ArchitectureBoundarySkill : IReviewSkill
         var path = file.Replace('\\', '/');
         while (path.StartsWith("./", System.StringComparison.Ordinal))
             path = path[2..];
-        var tsConfig = fileImports.Language == ImportLanguage.Script ? scan.TsConfigFor(path) : null;
+        TsConfigPaths? tsConfig = null;
+        if (fileImports.Language == ImportLanguage.Script)
+        {
+            try
+            {
+                tsConfig = scan.TsConfigFor(path);
+            }
+            catch (System.Exception)
+            {
+                // A tsconfig the host cannot use only turns alias resolution off for the file.
+            }
+        }
         var flagged = new HashSet<int>();
 
         foreach (var import in fileImports.Imports)

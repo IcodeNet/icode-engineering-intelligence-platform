@@ -39,8 +39,12 @@ internal sealed class ImportScanner
         "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"
     };
 
+    /// <summary>The deepest nesting of template literals and <c>${}</c> parts that is read; a deeper file throws, so the caller falls back to text matching instead of overflowing the stack.</summary>
+    private const int MaxNesting = 64;
+
     private readonly string _s;
     private readonly bool _dollarInWords;
+    private int _nesting;
     private readonly List<ImportToken> _tokens = [];
     private int _i;
     private int _line = 1;
@@ -134,6 +138,12 @@ internal sealed class ImportScanner
             var c = _s[_i];
             if (c == '\\')
             {
+                if (Peek() == '\r' && Peek(2) == '\n')
+                {
+                    _line++;
+                    _i += 3;
+                    continue;
+                }
                 if (Peek() == '\n')
                     _line++;
                 _i += 2;
@@ -503,7 +513,10 @@ internal sealed class ImportScanner
     private string ReadTemplate(out bool substituted)
     {
         substituted = false;
+        if (++_nesting > MaxNesting)
+            throw new InvalidOperationException("Template literals are nested too deeply.");
         var sb = new StringBuilder();
+        var closed = false;
         _i++;
         while (_i < _s.Length)
         {
@@ -518,6 +531,7 @@ internal sealed class ImportScanner
             if (c == '`')
             {
                 _i++;
+                closed = true;
                 break;
             }
             if (c == '$' && Peek() == '{')
@@ -532,12 +546,18 @@ internal sealed class ImportScanner
             Append(sb, c);
             _i++;
         }
+        // A template that never closes means the lexer has lost track of the code (for example a slash read as a division that was a regular expression), so nothing after it can be trusted.
+        if (!closed)
+            throw new InvalidOperationException("A template literal is not closed.");
+        _nesting--;
         return sb.ToString();
     }
 
     /// <summary>Skips the expression of a <c>${}</c> part. <c>_i</c> is just after the opening brace.</summary>
     private void SkipScriptHole()
     {
+        if (++_nesting > MaxNesting)
+            throw new InvalidOperationException("Template literals are nested too deeply.");
         var depth = 1;
         while (_i < _s.Length && depth > 0)
         {
@@ -575,6 +595,9 @@ internal sealed class ImportScanner
                 _i++;
             }
         }
+        if (depth > 0)
+            throw new InvalidOperationException("A template substitution is not closed.");
+        _nesting--;
     }
 
     /// <summary>True when a slash at this point starts a regular expression literal rather than a division.</summary>

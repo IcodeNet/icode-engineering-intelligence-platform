@@ -262,4 +262,45 @@ public class ArchitectureBoundarySkillTests : IDisposable
         Assert.Contains(findings, f => f.Rule == GateLogic.ConfigurationRule && f.Message.Contains("architecture.matchMode"));
         Assert.Contains(findings, f => f.Rule == "ArchitectureBoundary");
     }
+
+    [Fact]
+    public void Imports_CrLfFileAndDiff_ReportTheTrueLine()
+    {
+        WriteRepoFile("src/ui/a.ts", "import a from './a';\r\nimport { f } from 'src/server/db/orders';\r\n");
+        var diff = string.Join("\r\n", new[]
+        {
+            "diff --git a/src/ui/a.ts b/src/ui/a.ts",
+            "--- a/src/ui/a.ts",
+            "+++ b/src/ui/a.ts",
+            "@@ -1,1 +1,2 @@",
+            " import a from './a';",
+            "+import { f } from 'src/server/db/orders';"
+        }) + "\r\n";
+
+        var finding = Assert.Single(Run(Policy("src/ui", "src/server/db"), diff, "src/ui/a.ts"));
+
+        Assert.Equal(2, finding.Line);
+    }
+
+    [Fact]
+    public void Imports_ScriptTheLexerCannotFollow_FallsBackToSubstring()
+    {
+        WriteRepoFile("src/ui/a.ts", string.Concat(Enumerable.Repeat("`${", 10000)) + "\n// src/server/db\n");
+
+        var finding = Assert.Single(Run(Policy("src/ui", "src/server/db"), null, "src/ui/a.ts"));
+
+        Assert.Null(finding.Line);
+        Assert.Contains("must not reference", finding.Message);
+    }
+
+    [Fact]
+    public void Imports_MalformedTsConfig_OnlyTurnsAliasResolutionOff()
+    {
+        WriteRepoFile("tsconfig.json", "{ \"compilerOptions\": { \"baseUrl\": \"\\ud800\", \"paths\": { \"@db/*\": [\"src/server/db/*\"] } } }");
+        WriteRepoFile("src/ui/a.ts", "import { f } from 'src/server/db/orders';\nimport { g } from '@db/orders';\n");
+
+        var findings = Run(Policy("src/ui", "src/server/db"), null, "src/ui/a.ts");
+
+        Assert.Contains(findings, f => f.Line == 1);
+    }
 }
