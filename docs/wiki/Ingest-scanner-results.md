@@ -6,16 +6,65 @@ EIP does not run the scanners and does not choose them. A scanner is a job that 
 
 ## How it works
 
-1. A scanner job writes SARIF to a directory outside the checkout.
+1. A scanner job writes SARIF to a directory outside the checkout, or uploads it as an artefact for the reusable workflow.
 2. `EIP_INGEST_DIR` names that directory when the Review Host runs.
 3. The `ingest:` section of the policy lists the sources: a name, a file or glob inside the directory, and how to treat the results.
 4. The `SarifIngest` plugin reads each file and reports every result in scope as a finding. The rule is `<name>.<scanner rule id>`, for example `deps.DEP-0001`.
 
 The directory must be outside the checkout. A pull request can change any file in the checkout, so EIP refuses an ingest directory that lies inside it, that contains it, or that reaches it through a symbolic link. A pull request therefore cannot place or edit files in the ingest directory by changing the checkout. What the scanners write into that directory still depends on what they scan and how they are configured: see [Scanners run on the pull request](#scanners-run-on-the-pull-request). Policy is read from the base commit by default, so a pull request cannot add a source either. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
 
-Set `EIP_INGEST_DIR` where you run the Review Host.
+Set `EIP_INGEST_DIR` where you run the Review Host. The reusable workflow sets it for you when you pass the `ingest-artifacts` input.
 
-Planned, not built: an `ingest-artifacts` input of the reusable workflow that downloads scanner artefacts from the same run into the ingest directory.
+## Use the reusable workflow
+
+The `ingest-artifacts` input of the reusable review workflow names artefacts that your scanner jobs upload earlier in the same workflow run. The workflow downloads each one to `$RUNNER_TEMP/eip-ingest/<name>`, outside the checkout, and sets `EIP_INGEST_DIR` to `$RUNNER_TEMP/eip-ingest` for the Review Host. The input needs `eip-ref` and defaults to empty, which ingests nothing.
+
+```yaml
+jobs:
+  scan-deps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<full-sha> # vX.Y.Z
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      # Run the scanner with the base commit's configuration and write SARIF.
+      - run: |
+          mkdir -p scan-out
+          <scanner command> --format sarif --output scan-out/dependencies.sarif
+      - uses: actions/upload-artifact@<full-sha> # vX.Y.Z
+        with:
+          name: scan-deps
+          path: scan-out/dependencies.sarif
+          retention-days: 1
+
+  eip:
+    needs: scan-deps
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@EIP_REF
+    with:
+      eip-ref: EIP_REF
+      ingest-artifacts: scan-deps
+```
+
+Each artefact lands in a directory named after it, so the policy `path` starts with the artefact name:
+
+```yaml
+ingest:
+  - name: deps
+    path: scan-deps/dependencies.sarif   # or scan-deps/*.sarif
+    advisory: true
+    scope: changed
+```
+
+- `ingest-artifacts` is a comma-separated list of at most 10 names. A name has at most 64 characters: letters, digits, `.`, `_` and `-`, starting with a letter or digit. The names are configuration of the calling workflow, not of the pull request; an invalid name fails the step with an error that names the problem.
+- List the scanner jobs in `needs` of the job that calls the workflow, so the artefacts exist when the review starts. `!cancelled()` lets the review run when a scanner job fails, and a scanner job that fails to upload leaves the artefact missing.
+- A missing artefact does not fail the job. The step logs a notice, the source then finds no file, and the Review Host reports an Info note for an advisory source and `<name>.ingest-incomplete` for a source with `advisory: false`, which gates.
+- The download reads only artefacts of the current run. It needs no scope beyond the four the caller already grants (`contents`, `pull-requests`, `issues`, `security-events`): the action reads same-run artefacts with the runner's own artefact credential, not the `GITHUB_TOKEN` scopes. A caller needs no `actions: read` for it.
+- The directory is emptied before the download, so only the named artefacts are read. Artefacts are extracted as files, and any symbolic link that an artefact contains is removed before the Review Host runs; the Review Host also refuses a symbolic link.
+- The artefact content is written by the scanner job, which usually scans the pull request. See [Scanners run on the pull request](#scanners-run-on-the-pull-request); the scanner job, not the review job, is where the boundary matters. Do not give the scanner job write access to anything beyond its artefact.
+- The workflow's own artefacts use the `artifact-prefix` (`eip-findings`, `eip-report` and so on); choose scanner artefact names that do not start with it.
 
 ## Policy
 

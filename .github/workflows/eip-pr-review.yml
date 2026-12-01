@@ -78,6 +78,11 @@ on:
         required: false
         default: 30
         type: number
+      ingest-artifacts:
+        description: "Comma-separated names of artefacts that scanner jobs of the caller uploaded earlier in the same workflow run (at most 10 names; letters, digits, '.', '_' and '-', at most 64 characters each). Each is downloaded to <runner temp>/eip-ingest/<name>, outside the checkout, and EIP_INGEST_DIR names that directory for the Review Host, so the ingest: policy section reads the SARIF files with a path such as <name>/results.sarif. The calling job lists the scanner jobs in needs. An invalid name fails the run; an artefact that is not found is a notice, and a gating ingest source then reports <source>.ingest-incomplete. Empty (default) ingests nothing. Requires eip-ref."
+        required: false
+        default: ""
+        type: string
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -119,6 +124,8 @@ permissions:
   # actions:read is not requested; GITHUB_TOKEN scopes are kept to the minimum, and a called workflow that
   # requests a scope its caller does not grant fails at startup, which would break existing callers.
   # use-baseline reads artefacts with the optional baseline-token secret (see its description).
+  # ingest-artifacts needs no further scope: download-artifact reads artefacts of the current run through the
+  # runner's own artefact service credential, and the GITHUB_TOKEN scopes are not involved.
   # CodeQL upload-sarif emits telemetry warnings about this; they are harmless.
   # The SARIF upload itself only needs security-events:write.
 
@@ -409,6 +416,47 @@ jobs:
         run: bash "${EIP_SCRIPT}"
         continue-on-error: true
 
+      # Opt-in (ingest-artifacts). Scanner jobs of the caller upload SARIF artefacts earlier in this run; the review
+      # job runs after them (needs in the caller). The names come from the caller's workflow configuration, not from
+      # the pull request, and are validated by prepare-ingest.sh. The script runs from the EIP checkout, not from the
+      # pull request. The artefacts land in runner.temp/eip-ingest/<name>, outside the checkout.
+      - name: Check ingest-artifacts needs eip-ref
+        if: ${{ inputs.ingest-artifacts != '' && inputs.eip-ref == '' }}
+        run: |
+          echo "::error title=ingest-artifacts::ingest-artifacts needs eip-ref (the Review Host path)"
+          exit 1
+
+      - name: Validate ingest artefact names
+        id: ingestnames
+        if: ${{ inputs.eip-ref != '' && inputs.ingest-artifacts != '' }}
+        shell: bash
+        env:
+          EIP_INGEST_ARTIFACTS: ${{ inputs.ingest-artifacts }}
+          EIP_INGEST_DIR: ${{ runner.temp }}/eip-ingest
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
+        run: bash "${EIP_SCRIPT}" validate
+
+      # Downloads only artefacts of the current run (no token input, so no other run or repository is read).
+      # A pattern always extracts into <path>/<artefact name>/, and an artefact that does not exist matches nothing
+      # and does not fail the step. The action extracts the zip as plain files; the next step removes any symbolic link.
+      - name: Download ingest artefacts
+        if: ${{ steps.ingestnames.outcome == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ${{ steps.ingestnames.outputs.pattern }}
+          path: ${{ runner.temp }}/eip-ingest
+        continue-on-error: true
+
+      - name: Check ingest artefacts
+        id: ingest
+        if: ${{ steps.ingestnames.outcome == 'success' }}
+        shell: bash
+        env:
+          EIP_INGEST_NAMES: ${{ steps.ingestnames.outputs.names }}
+          EIP_INGEST_DIR: ${{ runner.temp }}/eip-ingest
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
+        run: bash "${EIP_SCRIPT}" finish
+
       - name: Run Review Host
         if: ${{ inputs.eip-ref != '' }}
         timeout-minutes: 10  # cap host run
@@ -429,6 +477,8 @@ jobs:
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Empty unless use-baseline found a default-branch baseline; the path is outside the checkout.
           EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
+          # Empty unless ingest-artifacts is set; the directory is outside the checkout.
+          EIP_INGEST_DIR: ${{ steps.ingest.outputs.dir }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
