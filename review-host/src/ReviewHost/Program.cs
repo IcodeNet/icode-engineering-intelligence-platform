@@ -171,7 +171,7 @@ IReadOnlySet<string>? baselineFingerprints = null;
 var baselinePath = Environment.GetEnvironmentVariable("EIP_BASELINE_PATH");
 if (!string.IsNullOrWhiteSpace(baselinePath))
 {
-    baselineFingerprints = BaselineStore.Load(baselinePath.Trim(), out var baselineError);
+    baselineFingerprints = BaselineStore.Load(baselinePath.Trim(), out var baselineError, repoRoot);
     if (baselineFingerprints == null)
         configWarnings.Add($"EIP_BASELINE_PATH: the baseline {baselineError}; every finding is treated as new.");
 }

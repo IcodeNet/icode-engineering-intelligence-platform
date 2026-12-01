@@ -244,4 +244,17 @@ public class GateLogicTests
         var gate = new GateConfig { AdvisoryOnly = true, NewFindingsOnly = true };
         Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker) }, gate));
     }
+
+    [Fact]
+    public void NewFindingsOnly_NeverExemptsSecretScanFindings()
+    {
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker, NewFindingsOnly = true };
+        var secret = MakeFinding(Severity.Blocker, "SecretScan") with { Status = FindingStatus.Existing };
+        Assert.False(GateLogic.Passes(new[] { secret }, gate));
+        // The threshold still applies, and a different plugin's existing finding is still exempt.
+        Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Major, "SecretScan") with { Status = FindingStatus.Existing } }, gate));
+        Assert.True(GateLogic.Passes(new[] { MakeFinding(Severity.Blocker, "PrRisk") with { Status = FindingStatus.Existing } }, gate));
+        // Advisory-only plugin settings still win.
+        Assert.True(GateLogic.Passes(new[] { secret }, gate, new HashSet<string> { "SecretScan" }));
+    }
 }

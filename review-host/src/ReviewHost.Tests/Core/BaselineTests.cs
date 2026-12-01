@@ -152,4 +152,78 @@ public class BaselineTests : IDisposable
         Assert.Equal(findings[0].Fingerprint, partial.GetProperty("eip/v1").GetString());
         Assert.Equal(findings[0].FingerprintV2, partial.GetProperty("eip/v2").GetString());
     }
+
+    [Fact]
+    public void Load_RefusesAFileOverFiveMegabytes()
+    {
+        var path = Path.Combine(_dir, "big.json");
+        File.WriteAllText(path, "{\"fingerprints\":[\"" + new string('a', 5 * 1024 * 1024 + 10) + "\"]}");
+        Assert.Null(BaselineStore.Load(path, out var error));
+        Assert.Equal("file is larger than 5 MB", error);
+    }
+
+    [Fact]
+    public void Load_RefusesDeepNesting_WithoutThrowing()
+    {
+        var path = Path.Combine(_dir, "deep.json");
+        File.WriteAllText(path, "{\"findings\":" + new string('[', 5000) + new string(']', 5000) + "}");
+        Assert.Null(BaselineStore.Load(path, out var error));
+        Assert.False(string.IsNullOrEmpty(error));
+    }
+
+    [Fact]
+    public void Load_RefusesASymlinkedBaseline_AndASymlinkedDirectory()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var real = Path.Combine(_dir, "real.json");
+        File.WriteAllText(real, "{\"fingerprints\":[\"x\"]}");
+        var link = Path.Combine(_dir, "link.json");
+        File.CreateSymbolicLink(link, real);
+        Assert.Null(BaselineStore.Load(link, out var error));
+        Assert.Equal("path contains a symbolic link", error);
+
+        var dirLink = Path.Combine(_dir, "dirlink");
+        Directory.CreateSymbolicLink(dirLink, _dir);
+        Assert.Null(BaselineStore.Load(Path.Combine(dirLink, "real.json"), out error));
+        Assert.Equal("path contains a symbolic link", error);
+        Assert.NotNull(BaselineStore.Load(real, out _));
+    }
+
+    [Fact]
+    public void Load_RefusesAPathInsideTheCheckout_ButAllowsOneOutside()
+    {
+        var checkout = Path.Combine(_dir, "checkout");
+        Directory.CreateDirectory(checkout);
+        var inside = Path.Combine(checkout, "baseline.json");
+        File.WriteAllText(inside, "{\"fingerprints\":[\"x\"]}");
+        Assert.Null(BaselineStore.Load(inside, out var error, checkout));
+        Assert.Contains("inside the checkout", error);
+
+        var outside = Path.Combine(_dir, "outside.json");
+        File.WriteAllText(outside, "{\"fingerprints\":[\"x\"]}");
+        Assert.NotNull(BaselineStore.Load(outside, out _, checkout));
+    }
+
+    [Fact]
+    public void AiAndConfigurationFindings_AreLeftOutOfTheBaselineAndTheResolvedCounts()
+    {
+        var code = Make("a", "a.ts", 3);
+        var ai = Make("ai", "a.ts", 4) with { SourcePlugin = AIPluginNames.AICodeReview };
+        var cfg = Make("cfg", "", 1, rule: GateLogic.ConfigurationRule) with { SourcePlugin = null };
+        var findings = Prepare(code, ai, cfg);
+        BaselineStore.Write(_dir, findings, null);
+        var loaded = BaselineStore.Load(Path.Combine(_dir, BaselineStore.FileName), out _)!;
+        Assert.Equal(new[] { findings[0].FingerprintV2! }, loaded.ToArray());
+
+        // A findings.json baseline written with AI and configuration findings omits them as well.
+        ArtifactWriter.Write(_dir, findings);
+        var fromFindings = BaselineStore.Load(Path.Combine(_dir, "findings.json"), out _)!;
+        Assert.Equal(new[] { findings[0].FingerprintV2! }, fromFindings.ToArray());
+
+        // The counts cover only the baselined finding.
+        var (_, summary) = BaselineStore.Apply(findings, loaded);
+        Assert.Equal(1, summary.ExistingFindings);
+        Assert.Equal(0, summary.NewFindings);
+        Assert.Equal(0, summary.ResolvedCount);
+    }
 }

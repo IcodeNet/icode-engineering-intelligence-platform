@@ -26,18 +26,34 @@ public static class BaselineStore
     public const string FileName = "baseline.json";
     public const string SchemaVersion = "1.0";
     public const int MaxResolvedListed = 100;
-    private const long MaxBytes = 20 * 1024 * 1024;
+    private const long MaxBytes = 5 * 1024 * 1024;
 
-    /// <summary>Reads the v2 fingerprints from a baseline file. Returns null and sets <paramref name="error"/> when it cannot be used.</summary>
-    public static IReadOnlySet<string>? Load(string path, out string? error)
+    /// <summary>True for findings that take part in the baseline: not an AI finding and not an <c>EIP-Config</c> finding.</summary>
+    public static bool IsBaselined(Finding f) => f.Rule != GateLogic.ConfigurationRule && !AIPluginNames.IsAIPlugin(f.SourcePlugin);
+
+    /// <summary>
+    /// Reads the v2 fingerprints from a baseline file. Returns null and sets <paramref name="error"/> when it cannot be used.
+    /// The file must be a regular file of at most 5 MB reached through no symbolic link, and it must lie outside
+    /// <paramref name="repoRoot"/> (the pull request checkout) so a pull request cannot supply its own baseline.
+    /// It never throws.
+    /// </summary>
+    public static IReadOnlySet<string>? Load(string path, out string? error, string? repoRoot = null)
     {
         error = null;
         try
         {
-            var info = new FileInfo(path);
-            if (!info.Exists) { error = "file not found"; return null; }
-            if (info.Length > MaxBytes) { error = "file is larger than 20 MB"; return null; }
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            var full = Path.GetFullPath(path);
+            if (repoRoot != null)
+            {
+                var root = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (full.StartsWith(root, cmp)) { error = "is inside the checkout and is refused; the baseline must come from the default branch run artefact"; return null; }
+            }
+            if (!File.Exists(full)) { error = "file not found"; return null; }
+            if (HasLinkComponent(full)) { error = "path contains a symbolic link"; return null; }
+            var info = new FileInfo(full);
+            if (info.Length > MaxBytes) { error = "file is larger than 5 MB"; return null; }
+            using var doc = JsonDocument.Parse(File.ReadAllText(full));
             if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "not a JSON object"; return null; }
             var set = new HashSet<string>(StringComparer.Ordinal);
             if (TryGet(doc.RootElement, "fingerprints", out var fps) && fps.ValueKind == JsonValueKind.Array)
@@ -53,19 +69,37 @@ public static class BaselineStore
                 {
                     if (f.ValueKind != JsonValueKind.Object) continue;
                     if (TryGet(f, "isSuppressed", out var sup) && sup.ValueKind == JsonValueKind.True) continue;
+                    if (TryGet(f, "rule", out var rule) && rule.ValueKind == JsonValueKind.String && rule.GetString() == GateLogic.ConfigurationRule) continue;
+                    if (TryGet(f, "sourcePlugin", out var sp) && sp.ValueKind == JsonValueKind.String && AIPluginNames.IsAIPlugin(sp.GetString())) continue;
                     if (TryGet(f, "fingerprintV2", out var fp) && fp.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(fp.GetString()))
                         set.Add(fp.GetString()!);
                 }
                 return set;
             }
-            error = "no 'fingerprints' or 'findings' array";
+            error = "has no 'fingerprints' or 'findings' array";
             return null;
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
-            error = ex is JsonException ? "not valid JSON" : "cannot be read";
+            error = ex is JsonException ? "is not valid JSON or is nested too deeply" : "cannot be read";
             return null;
         }
+    }
+
+    private static bool HasLinkComponent(string fullPath)
+    {
+        var current = Path.GetPathRoot(fullPath) ?? "";
+        foreach (var part in fullPath[current.Length..].Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            var info = new FileInfo(current);
+            if (info.Exists || Directory.Exists(current))
+            {
+                if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static bool TryGet(JsonElement obj, string name, out JsonElement value)
@@ -93,10 +127,10 @@ public static class BaselineStore
                     : FindingStatus.New
             })
             .ToList();
-        var active = result.Where(f => !f.IsSuppressed).ToList();
+        var active = result.Where(f => !f.IsSuppressed && IsBaselined(f)).ToList();
         List<string> resolved = baseline == null
             ? new List<string>()
-            : baseline.Except(active.Where(f => f.FingerprintV2 != null).Select(f => f.FingerprintV2!), StringComparer.Ordinal)
+            : baseline.Except(result.Where(f => !f.IsSuppressed && f.FingerprintV2 != null).Select(f => f.FingerprintV2!), StringComparer.Ordinal)
                 .OrderBy(x => x, StringComparer.Ordinal).ToList();
         return (result, new BaselineSummary
         {
@@ -120,7 +154,7 @@ public static class BaselineStore
             headSha = metadata?.HeadSha,
             branch = metadata?.Branch,
             timestamp = metadata?.Timestamp ?? DateTime.UtcNow,
-            fingerprints = findings.Where(f => !f.IsSuppressed && f.FingerprintV2 != null)
+            fingerprints = findings.Where(f => !f.IsSuppressed && IsBaselined(f) && f.FingerprintV2 != null)
                 .Select(f => f.FingerprintV2!).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList()
         };
         File.WriteAllText(Path.Combine(outputDir, FileName), JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
