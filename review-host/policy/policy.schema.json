@@ -215,9 +215,25 @@
         "deployment": {"description": "Model or deployment name. Alias of model.", "type": "string"},
         "baseUrl": {"description": "Endpoint override; required for openai-compatible and optional for anthropic (a hosted Claude). Must use https and must not name a loopback, link-local or private address unless allowPrivateNetwork is true; link-local addresses are always refused. For openai-compatible and anthropic its host must be listed in allowedHosts; openai always uses its own host and refuses a baseUrl; anthropic uses api.anthropic.com without a baseUrl; azure-openai checks a non-empty allowedHosts list the same way.", "type": "string"},
         "allowPrivateNetwork": {"description": "Allow baseUrl to name a loopback or private-network host. Default false.", "type": ["boolean", "integer", "string"]},
-        "allowedHosts": {"description": "Exact host names (no scheme, port or path) that baseUrl may name. openai-compatible and anthropic need the host of baseUrl in this list, or AI review is skipped with an EIP-Config note.", "type": "array", "items": {"type": "string"}},
+        "allowedHosts": {"description": "Exact host names (no scheme, port or path) that baseUrl may name. openai-compatible and anthropic need the host of baseUrl in this list, or AI review is skipped with an EIP-Config note. When the list is not empty, azure-openai without a baseUrl needs the host of AZURE_AI_ENDPOINT in it. A value that is not a list of names, or a list with only blank entries, skips AI review (governance-invalid). An empty list restricts nothing.", "type": "array", "items": {"type": "string"}},
+        "allowedProviders": {"description": "Providers that may serve the review: azure-openai, openai, openai-compatible or anthropic. Applies to provider and to every fallback entry; one that is not listed makes no call and adds an EIP-Config note. Unset or an empty list [] restricts nothing; use ai.enabled: false to allow no provider. A value that is not a list of names, or a list with only blank entries, skips AI review (governance-invalid). Set it in the policy that is read from the base commit.", "type": "array", "items": {"type": "string"}},
+        "allowedModels": {"description": "Models that may serve the review: exact names, or a name ending in one * for a prefix (gpt-4o* matches gpt-4o-mini). Compared without regard to case; a * anywhere else matches nothing. Applies to model and to every fallback entry. Unset or an empty list [] restricts nothing; use ai.enabled: false to allow no model. A value that is not a list of names, or a list with only blank entries, skips AI review (governance-invalid).", "type": "array", "items": {"type": "string"}},
+        "fallback": {
+          "description": "Providers tried in order, only when the one before fails with a timeout, HTTP 429, an HTTP 5xx status or a network failure. At most three entries. Each entry passes allowedProviders, allowedModels, allowedHosts and the endpoint guard, reads only the key variable of its own provider, and shares the single timeoutSeconds deadline.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "provider": {"description": "azure-openai, openai, openai-compatible or anthropic. Required.", "type": "string"},
+              "model": {"description": "Model or deployment name. Required.", "type": "string"},
+              "baseUrl": {"description": "Endpoint override, with the rules of ai.baseUrl.", "type": "string"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "maxCostPerRun": {"description": "The most one run may cost, in costCurrency, priced with costPerMillionInputTokens and costPerMillionOutputTokens (both required with it). A call whose estimate (input tokens estimated from the prompt, plus maxTokens at the output rate) would take the run over it is not made. Retries inside a provider SDK are not counted. Unset means no cap. A value that is not a number of at least 0 skips AI review (governance-invalid); it never means no cap.", "type": "number", "minimum": 0},
         "responseFormat": {"description": "How the reply is constrained: json-object (default), json-schema (the findings schema; one fall back to json-object on an HTTP 400 answer) or none (the prompt only).", "type": "string", "enum": ["json-schema", "json-object", "none"]},
-        "timeoutSeconds": {"description": "Seconds one provider call may take before it is cancelled and the run records the AI call as failed. 1 to 600. Default 60. A value outside the range is limited to it and reported as an EIP-Config note.", "type": "integer", "minimum": 1, "maximum": 600},
+        "timeoutSeconds": {"description": "Seconds the AI step may take before the call is cancelled and the run records it as failed. One deadline covers every call of the run: each provider of a fallback chain, a response-format repeat and the repair call. With a fallback, each later entry holds back a reserve of 10 seconds (or a fifth of this value when that is less), so raise it when you use a fallback. 1 to 600. Default 60. A value outside the range is limited to it and reported as an EIP-Config note.", "type": "integer", "minimum": 1, "maximum": 600},
         "maxTokens": {"type": "integer"},
         "costBudgetPerRun": {"description": "Cost budget per run. Default 0.10.", "type": "number"},
         "promptVersion": {"type": "string"},

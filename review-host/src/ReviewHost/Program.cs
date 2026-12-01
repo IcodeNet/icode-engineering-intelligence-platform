@@ -140,8 +140,8 @@ var plugins = allPlugins.Where(p => !pluginConfig.TryGetValue(p.Name, out var en
 var pluginTimeout = gate.PluginTimeoutSeconds > 0
     ? TimeSpan.FromSeconds(gate.PluginTimeoutSeconds)
     : TimeSpan.FromSeconds(30);
-// The AI call is cancelled after ai.timeoutSeconds. The plugin may run that long plus a margin, so the runner never reports a
-// timeout for a call that is still within its own limit.
+// One deadline of ai.timeoutSeconds covers every AI call of the run, the ai.fallback chain and the repair call included, and each call is cancelled at it.
+// The plugin may run that long plus a margin, so the runner never reports a timeout for a call that is still within its own limit.
 var aiTimeoutConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
 if (aiTimeoutConfig.Enabled)
     pluginTimeout = TimeSpan.FromSeconds(Math.Max(pluginTimeout.TotalSeconds, aiTimeoutConfig.TimeoutSeconds + 5));

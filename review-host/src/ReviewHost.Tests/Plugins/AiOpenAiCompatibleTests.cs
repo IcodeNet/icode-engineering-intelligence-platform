@@ -1007,7 +1007,7 @@ public class AiOpenAiCompatibleTests
     }
 
     [Fact]
-    public void Run_AnEndpointOutsideTheAllowList_MakesNoCall_AndRecordsNothing()
+    public void Run_AnEndpointOutsideTheAllowList_MakesNoCall_AndAuditsSkippedWithTheReason()
     {
         var path = WriteTempPolicy($"""
             schemaVersion: "1.0"
@@ -1030,10 +1030,11 @@ public class AiOpenAiCompatibleTests
             var findings = plugin.Run(context);
 
             Assert.Empty(findings);
-            Assert.Equal(1, calls);
-            Assert.Null(context.AiAudit.Call);
+            Assert.Equal(0, calls);
+            Assert.Equal("host-not-allowed", context.AiAudit.Call!.Reason);
             var audit = AiAuditBuilder.Build(PolicyLoader.LoadAIConfig(path), context.AiAudit.Call, 0, 0);
             Assert.Equal(AiAuditStatus.Skipped, audit.Status);
+            Assert.Equal("host-not-allowed", audit.Reason);
         }
         finally
         {
