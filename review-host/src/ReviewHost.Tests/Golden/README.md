@@ -31,6 +31,7 @@
 | `case-17-secret-in-modified-file` | SecretScan | A secret added to an existing file is reported at its line in the file at the pull request head, not at its position among the added lines; the Blocker gate fails. |
 | `case-18-line-shift-fingerprint` | SecretScan | The key of case 17 at line 42 (`case.json`) and at line 45 (`case.shifted.json`): the line moves, the v1 fingerprint changes and the v2 fingerprint holds. `GoldenSetTests` runs both files; the drift check reads `case.json`. |
 | `case-19-ai-refused-by-allow-list` | AICodeReview | The policy lets only `anthropic` serve the AI review and asks for `azure-openai`: the provider is refused before any request is built, the run adds one Info `EIP-Config` note and no AI finding, and the gate (threshold `Info`, not advisory) passes. |
+| `case-20-ai-unreadable-allow-list` | AICodeReview | The policy writes `allowedProviders` as one value instead of a list: the unreadable restriction skips the AI review before any request is built, the run adds one Info `EIP-Config` note that names the key and no AI finding, and the gate (threshold `Info`, not advisory) passes. |
 
 ## Case format
 

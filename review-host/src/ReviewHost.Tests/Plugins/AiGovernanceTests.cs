@@ -224,6 +224,76 @@ public class AiGovernanceTests
         Assert.Equal(expectedReason, refusal?.Reason);
     }
 
+    // ----- the Azure endpoint variable -----
+
+    [Theory]
+    [InlineData("https://acme-eip-ai.openai.azure.com/", new[] { "acme-eip-ai.openai.azure.com" }, null)]
+    [InlineData("https://ACME-EIP-AI.openai.azure.com/", new[] { "acme-eip-ai.openai.azure.com" }, null)]
+    [InlineData("https://acme-eip-ai.openai.azure.com/", new[] { "other.acme-co.example" }, "host-not-allowed")]
+    // An empty list restricts nothing for azure-openai.
+    [InlineData("https://acme-eip-ai.openai.azure.com/", new string[0], null)]
+    // A missing or unusable endpoint is the factory's note, not a host refusal.
+    [InlineData(null, new[] { "other.acme-co.example" }, null)]
+    [InlineData("not a url", new[] { "other.acme-co.example" }, null)]
+    public void CheckHost_AzureWithoutABaseUrl_ChecksTheHostOfTheEndpointVariable(string? endpoint, string[] allowedHosts, string? expectedReason)
+    {
+        var refusal = AiGovernance.CheckHost("azure-openai", null, false, allowedHosts, endpoint);
+
+        Assert.Equal(expectedReason, refusal?.Reason);
+    }
+
+    [Fact]
+    public void Check_ReadsTheEndpointVariable_OnlyWhenAListIsSetAndNoBaseUrlIs()
+    {
+        var read = 0;
+        string? Env(string name)
+        {
+            read++;
+            return name == "AZURE_AI_ENDPOINT" ? "https://acme-eip-ai.openai.azure.com/" : null;
+        }
+
+        var listed = new AIConfig { Enabled = true, AllowedHosts = ["acme-eip-ai.openai.azure.com"] };
+        var unlisted = new AIConfig { Enabled = true, AllowedHosts = ["other.acme-co.example"] };
+
+        Assert.Null(AiGovernance.Check(listed, "azure-openai", "gpt-4o", null, Env));
+        Assert.Equal("host-not-allowed", AiGovernance.Check(unlisted, "azure-openai", "gpt-4o", null, Env)?.Reason);
+        Assert.Equal(2, read);
+        Assert.Null(AiGovernance.Check(new AIConfig { Enabled = true }, "azure-openai", "gpt-4o", null, Env));
+        Assert.Equal(2, read);
+    }
+
+    [Fact]
+    public void GetConfigWarnings_AzureWithAnEndpointHostOutsideTheList_IsOneNoteThatNamesTheVariable()
+    {
+        var config = new AIConfig { Enabled = true, AllowedHosts = ["other.acme-co.example"] };
+
+        string? Env(string name) => name switch
+        {
+            "AZURE_AI_ENDPOINT" => "https://acme-eip-ai.openai.azure.com/",
+            "AZURE_AI_KEY" => "test-value",
+            _ => null
+        };
+
+        var note = Assert.Single(AiClientFactory.GetConfigWarnings(config, Env));
+
+        Assert.Equal("ai.allowedHosts: the host of AZURE_AI_ENDPOINT is not listed; AI review skipped.", note);
+        Assert.DoesNotContain("acme-eip-ai", note);
+        Assert.Empty(AiClientFactory.GetConfigWarnings(config with { AllowedHosts = ["acme-eip-ai.openai.azure.com"] }, Env));
+        Assert.Empty(AiClientFactory.GetConfigWarnings(config with { AllowedHosts = [] }, Env));
+    }
+
+    [Fact]
+    public void ResolveAzureBaseUrl_AnEndpointHostOutsideTheList_IsRefused_AndAListedOneIsUsed()
+    {
+        var refused = Assert.Throws<AiConfigurationException>(() =>
+            AiClientFactory.ResolveAzureBaseUrl(null, false, "https://acme-eip-ai.openai.azure.com/", ["other.acme-co.example"]));
+        Assert.Contains("AZURE_AI_ENDPOINT", refused.Message);
+        Assert.DoesNotContain("acme-eip-ai", refused.Message);
+
+        var uri = AiClientFactory.ResolveAzureBaseUrl(null, false, "https://acme-eip-ai.openai.azure.com/", ["acme-eip-ai.openai.azure.com"]);
+        Assert.Equal("https://acme-eip-ai.openai.azure.com/openai/v1/", uri.ToString());
+    }
+
     // ----- the notes -----
 
     private static Func<string, string?> NoEnvironment => _ => null;
@@ -533,21 +603,19 @@ public class AiGovernanceTests
         Assert.Equal((decimal)expected, Load($"ai:\n  maxCostPerRun: {text}\n").MaxCostPerRun!.Value);
     }
 
-    [Fact]
-    public void LoadAIConfig_ANegativeOrNonNumericCap_IsNoCap_AndANegativeOneIsANote()
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("plenty")]
+    [InlineData("\"\"")]
+    [InlineData("{ amount: 1 }")]
+    [InlineData("[1]")]
+    public void LoadAIConfig_ANegativeOrNonNumericCap_IsInvalid_AndNeverAnUnlimitedRun(string value)
     {
-        Assert.Null(Load("ai:\n  maxCostPerRun: -1\n").MaxCostPerRun);
-        Assert.Null(Load("ai:\n  maxCostPerRun: plenty\n").MaxCostPerRun);
+        var config = Load($"ai:\n  maxCostPerRun: {value}\n");
 
-        var path = WritePolicy("ai:\n  maxCostPerRun: -1\n");
-        try
-        {
-            Assert.Contains("ai.maxCostPerRun: '-1' is negative; ignored", PolicyLoader.GetAIConfigWarnings(path));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.Null(config.MaxCostPerRun);
+        Assert.Equal(new[] { "ai.maxCostPerRun" }, config.GovernanceInvalid.ToArray());
+        Assert.Equal(AiAuditReasons.GovernanceInvalid, AiGovernance.CheckInvalid(config)?.Reason);
     }
 
     [Fact]
@@ -569,8 +637,8 @@ public class AiGovernanceTests
         {
             Assert.Empty(PolicyValidator.Validate(path));
             var warnings = PolicyValidator.Validate(bad);
-            Assert.Contains(warnings, w => w.StartsWith("ai.allowedProviders:", StringComparison.Ordinal));
-            Assert.Contains(warnings, w => w.StartsWith("ai.maxCostPerRun:", StringComparison.Ordinal));
+            Assert.Contains("ai.allowedProviders: expected a list, found a single value; AI review skipped", warnings);
+            Assert.Contains("ai.maxCostPerRun: 'plenty' is not a number; AI review skipped", warnings);
         }
         finally
         {

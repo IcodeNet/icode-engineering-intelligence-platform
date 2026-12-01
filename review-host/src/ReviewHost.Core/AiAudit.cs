@@ -70,6 +70,9 @@ public static class AiAuditStatus
     public const string Disabled = "disabled";
     public const string Skipped = "skipped";
     public const string Completed = "completed";
+
+    /// <summary>The policy sets <c>ai.allowedProviders</c>, <c>ai.allowedModels</c>, <c>ai.allowedHosts</c> or <c>ai.maxCostPerRun</c> with a value that cannot be read, so no call is made.</summary>
+    public const string GovernanceInvalid = "governance-invalid";
     public const string Failed = "failed";
 }
 

@@ -71,11 +71,34 @@ internal static class AiGovernance
     }
 
     /// <summary>
-    /// The first of these that the policy refuses, or null: the provider (<c>ai.allowedProviders</c>), the model (<c>ai.allowedModels</c>) and the host of the endpoint (<c>ai.allowedHosts</c>,
-    /// see <see cref="CheckHost"/>).
+    /// The first of these that the policy refuses, or null: a governance key that cannot be read (<see cref="CheckInvalid"/>), the provider (<c>ai.allowedProviders</c>), the model
+    /// (<c>ai.allowedModels</c>) and the host of the endpoint (<c>ai.allowedHosts</c>, see <see cref="CheckHost"/>). <paramref name="getVariable"/> reads <c>AZURE_AI_ENDPOINT</c> (the environment when null).
     /// </summary>
-    internal static AiRefusal? Check(AIConfig config, string? provider, string? model, string? baseUrl) =>
-        CheckProviderAndModel(config, provider, model) ?? CheckHost(provider, baseUrl, config.AllowPrivateNetwork, config.AllowedHosts);
+    internal static AiRefusal? Check(AIConfig config, string? provider, string? model, string? baseUrl, Func<string, string?>? getVariable = null) =>
+        CheckInvalid(config)
+        ?? CheckProviderAndModel(config, provider, model)
+        ?? CheckHost(provider, baseUrl, config.AllowPrivateNetwork, config.AllowedHosts, AzureEndpointOf(provider, baseUrl, config.AllowedHosts, getVariable));
+
+    /// <summary>
+    /// The refusal for a governance key that the policy sets with a value that cannot be read (<see cref="AIConfig.GovernanceInvalid"/>), or null. A restriction that cannot be read is never
+    /// treated as no restriction: the run makes no call. Absent and null keys are unset, and an empty list restricts nothing; neither is invalid.
+    /// </summary>
+    internal static AiRefusal? CheckInvalid(AIConfig config) =>
+        config.GovernanceInvalid.Count == 0 ? null : new AiRefusal(AiAuditReasons.GovernanceInvalid, InvalidNote(config.GovernanceInvalid[0]));
+
+    /// <summary>The Info note for an unreadable governance key. It names the key and never the value.</summary>
+    internal static string InvalidNote(string key) =>
+        key == "ai.maxCostPerRun"
+            ? $"{key}: expected a number of at least 0; AI review skipped."
+            : $"{key}: expected a list of names; AI review skipped.";
+
+    /// <summary>The value of <c>AZURE_AI_ENDPOINT</c> when it decides the host of the call (<c>azure-openai</c> with no base URL and a non-empty <c>ai.allowedHosts</c>), else null.</summary>
+    private static string? AzureEndpointOf(string? provider, string? baseUrl, IReadOnlyList<string> allowedHosts, Func<string, string?>? getVariable)
+    {
+        if (allowedHosts.Count == 0 || !string.IsNullOrWhiteSpace(baseUrl) || AiClientFactory.NormaliseProvider(provider) != AiClientFactory.AzureOpenAi)
+            return null;
+        return (getVariable ?? Environment.GetEnvironmentVariable)(AiClientFactory.AzureEndpointVariable);
+    }
 
     /// <summary>The refusal of the provider or the model by the allow-lists of <paramref name="config"/>, or null.</summary>
     internal static AiRefusal? CheckProviderAndModel(AIConfig config, string? provider, string? model)
@@ -89,17 +112,17 @@ internal static class AiGovernance
 
     /// <summary>
     /// The refusal of the host that the call would reach, or null. It applies the host rules of the provider: <c>openai</c> and <c>anthropic</c> without a base URL reach their own host, which a non-empty
-    /// <c>ai.allowedHosts</c> must list; <c>openai-compatible</c> and <c>anthropic</c> with a base URL need the host of that URL in the list; <c>azure-openai</c> checks the host of a base URL
-    /// against a non-empty list. A base URL that the endpoint guard refuses for another reason, an unsupported provider and a missing base URL are not host refusals: the factory reports them.
+    /// <c>ai.allowedHosts</c> must list; <c>openai-compatible</c> and <c>anthropic</c> with a base URL need the host of that URL in the list; <c>azure-openai</c> checks the host of a base URL, or without one the host of
+    /// <paramref name="azureEndpoint"/> (the value of <c>AZURE_AI_ENDPOINT</c>), against a non-empty list. A base URL that the endpoint guard refuses for another reason, an unsupported provider and a missing base URL are not host refusals: the factory reports them.
     /// </summary>
-    internal static AiRefusal? CheckHost(string? provider, string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string> allowedHosts)
+    internal static AiRefusal? CheckHost(string? provider, string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string> allowedHosts, string? azureEndpoint = null)
     {
         var label = AiClientFactory.NormaliseProvider(provider);
         var hasBaseUrl = !string.IsNullOrWhiteSpace(baseUrl);
         switch (label)
         {
             case AiClientFactory.AzureOpenAi:
-                return hasBaseUrl ? CheckEndpointHost(baseUrl!, allowPrivateNetwork, allowedHosts, requireList: false) : null;
+                return hasBaseUrl ? CheckEndpointHost(baseUrl!, allowPrivateNetwork, allowedHosts, requireList: false) : CheckAzureEndpoint(azureEndpoint, allowedHosts);
             case AiClientFactory.OpenAi:
                 return hasBaseUrl ? null : CheckDefaultHost(AiClientFactory.OpenAiDefaultBaseUrl.Host, allowedHosts);
             case AiClientFactory.OpenAiCompatible:
@@ -111,6 +134,16 @@ internal static class AiGovernance
             default:
                 return null;
         }
+    }
+
+    /// <summary>The refusal of the host of <c>AZURE_AI_ENDPOINT</c> by a non-empty <paramref name="allowedHosts"/>, or null. A missing or malformed endpoint is not a host refusal: the factory reports it.</summary>
+    internal static AiRefusal? CheckAzureEndpoint(string? endpoint, IReadOnlyList<string> allowedHosts)
+    {
+        if (allowedHosts.Count == 0 || !Uri.TryCreate(endpoint?.Trim(), UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            return null;
+        return AiEndpointGuard.IsAllowedHost(uri.DnsSafeHost, allowedHosts)
+            ? null
+            : new AiRefusal(AiAuditReasons.HostNotAllowed, "ai.allowedHosts: the host of AZURE_AI_ENDPOINT is not listed; AI review skipped.");
     }
 
     private static AiRefusal? CheckDefaultHost(string host, IReadOnlyList<string> allowedHosts)
@@ -157,12 +190,27 @@ internal static class AiGovernance
     }
 
     /// <summary>
-    /// True when the failure of a call lets the next <c>ai.fallback</c> entry run: a timeout, HTTP 429, an HTTP 5xx status or a provider error (a network failure or another exception from the call).
-    /// Any other HTTP status (a 400 for a bad request, 401 or 403 for a rejected key, 404) is a configuration or content fault that another provider would not cure, so it ends the run.
+    /// True when the failure of a call lets the next <c>ai.fallback</c> entry run: a timeout, a network failure (<see cref="HttpRequestException"/>, <see cref="IOException"/>,
+    /// <see cref="System.Net.Sockets.SocketException"/>, also as the inner exception of another), an HTTP 429 or an HTTP 5xx status, or a provider error without an HTTP status. Any other HTTP status (a
+    /// 400 for a bad request, 401 or 403 for a rejected key, 404) is a configuration or content fault that another provider would not cure, and any other exception (a bug of this host, a
+    /// <see cref="NullReferenceException"/> or a parse error for example) says nothing about the provider: both end the run with the reason of the failure.
     /// </summary>
-    internal static bool IsFallbackTrigger(Exception exception) => exception switch
+    internal static bool IsFallbackTrigger(Exception exception)
     {
-        AiProviderException provider => provider.Status == 429 || (provider.Status >= 500 && provider.Status <= 599),
-        _ => true
-    };
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            switch (current)
+            {
+                case AiProviderException provider:
+                    return provider.Status <= 0 || provider.Status == 429 || (provider.Status >= 500 && provider.Status <= 599);
+                case TimeoutException:
+                case HttpRequestException:
+                case IOException:
+                case System.Net.Sockets.SocketException:
+                    return true;
+            }
+        }
+
+        return false;
+    }
 }

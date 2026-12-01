@@ -647,6 +647,11 @@ public static class PolicyLoader
         var systemPromptOverrides = GetStringDictionary(section, "systemPromptOverrides");
         var minConfidence = ClampConfidence(GetDouble(section, "minConfidence"));
         var currency = GetString(section, "costCurrency");
+        var governanceInvalid = new List<string>();
+        var allowedHosts = ReadGovernanceList(section, "allowedHosts", name => name, governanceInvalid);
+        var allowedProviders = ReadGovernanceList(section, "allowedProviders", name => name.ToLowerInvariant(), governanceInvalid);
+        var allowedModels = ReadGovernanceList(section, "allowedModels", name => name, governanceInvalid);
+        var maxCostPerRun = ReadCostCap(section, governanceInvalid);
         return new AIConfig
         {
             Enabled = enabled,
@@ -654,11 +659,12 @@ public static class PolicyLoader
             Provider = string.IsNullOrEmpty(provider) ? "azure-openai" : provider,
             BaseUrl = string.IsNullOrEmpty(baseUrl) ? null : baseUrl,
             AllowPrivateNetwork = GetBool(section, "allowPrivateNetwork", false),
-            AllowedHosts = GetStringList(section, "allowedHosts").Select(h => h.Trim()).Where(h => h.Length > 0).ToList(),
-            AllowedProviders = GetStringList(section, "allowedProviders").Select(p => p.Trim().ToLowerInvariant()).Where(p => p.Length > 0).ToList(),
-            AllowedModels = GetStringList(section, "allowedModels").Select(m => m.Trim()).Where(m => m.Length > 0).ToList(),
+            AllowedHosts = allowedHosts,
+            AllowedProviders = allowedProviders,
+            AllowedModels = allowedModels,
             Fallback = ReadFallback(section, out _, out _),
-            MaxCostPerRun = GetCostCap(section),
+            MaxCostPerRun = maxCostPerRun,
+            GovernanceInvalid = governanceInvalid,
             ResponseFormat = AiResponseFormats.Normalise(GetString(section, "responseFormat")),
             TimeoutSeconds = timeoutSeconds,
             MaxTokens = maxTokens,
@@ -714,8 +720,73 @@ public static class PolicyLoader
         return entries;
     }
 
-    /// <summary><c>ai.maxCostPerRun</c>: a number of at least 0; a missing, non-numeric or negative value is null (no cap).</summary>
-    private static decimal? GetCostCap(Dictionary<object, object> section) => GetRate(section, "maxCostPerRun");
+    /// <summary>
+    /// A governance list (<c>ai.allowedProviders</c>, <c>ai.allowedModels</c>, <c>ai.allowedHosts</c>). A missing or null key and an empty list are no restriction (an empty list). Anything that
+    /// cannot be read as a list of names is added to <paramref name="invalid"/> as <c>ai.&lt;key&gt;</c> and read as empty: a value that is not a list (text, a number, a map), a list with no usable entry
+    /// (every entry blank) and a list with an entry that is a list or a map. The caller refuses the AI call for an invalid key; it never treats it as no restriction.
+    /// </summary>
+    private static IReadOnlyList<string> ReadGovernanceList(Dictionary<object, object> section, string key, Func<string, string> normalise, List<string> invalid)
+    {
+        if (!section.TryGetValue(key, out var value) || value == null)
+            return Array.Empty<string>();
+
+        if (value is not IEnumerable<object> sequence)
+        {
+            invalid.Add($"ai.{key}");
+            return Array.Empty<string>();
+        }
+
+        var items = sequence.ToList();
+        if (items.Count == 0)
+            return Array.Empty<string>();
+
+        var names = new List<string>();
+        var malformed = false;
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case null:
+                    break;
+                case Dictionary<object, object>:
+                case IEnumerable<object>:
+                    malformed = true;
+                    break;
+                default:
+                    var text = item.ToString()?.Trim();
+                    if (!string.IsNullOrEmpty(text))
+                        names.Add(normalise(text));
+                    break;
+            }
+        }
+
+        if (malformed || names.Count == 0)
+        {
+            invalid.Add($"ai.{key}");
+            return Array.Empty<string>();
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    /// <c>ai.maxCostPerRun</c>: a number of at least 0. A missing or null key is no cap (null). A value that is not a number, or is negative, is added to <paramref name="invalid"/> and read as no
+    /// cap; the caller refuses the AI call for it, so a cap that cannot be read never lets a run spend without a limit.
+    /// </summary>
+    private static decimal? ReadCostCap(Dictionary<object, object> section, List<string> invalid)
+    {
+        if (!section.TryGetValue("maxCostPerRun", out var value) || value == null)
+            return null;
+
+        if (value is not Dictionary<object, object> && value is not IEnumerable<object>
+            && value.ToString() is { } text
+            && decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cap)
+            && cap >= 0)
+            return cap;
+
+        invalid.Add("ai.maxCostPerRun");
+        return null;
+    }
 
     private const int DefaultAiTimeoutSeconds = 60;
     private const int MaxAiTimeoutSeconds = 600;
@@ -772,11 +843,6 @@ public static class PolicyLoader
                 && rate < 0)
                 warnings.Add($"ai.{key}: '{SanitiseForMessage(text)}' is negative; ignored");
         }
-
-        if (GetString(section, "maxCostPerRun") is { } capText
-            && decimal.TryParse(capText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cap)
-            && cap < 0)
-            warnings.Add($"ai.maxCostPerRun: '{SanitiseForMessage(capText)}' is negative; ignored");
 
         ReadFallback(section, out var invalidFallback, out var ignoredFallback);
         if (invalidFallback > 0)

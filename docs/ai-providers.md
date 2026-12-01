@@ -44,7 +44,7 @@ ai:
 | `allowPrivateNetwork` | `true` lets `baseUrl` name a loopback or private-network address. Link-local addresses stay refused. |
 | `responseFormat` | How the reply is constrained (see [Reply format](#reply-format)). An unknown value is `json-object` and adds an Info `EIP-Config` finding. |
 | `allowedProviders`, `allowedModels` | Which providers and models may serve the review (see [Governance](#governance)). |
-| `fallback` | Providers tried in order when the one before them fails with a timeout, HTTP 429, an HTTP 5xx status or a provider error (see [Governance](#governance)). |
+| `fallback` | Providers tried in order when the one before them fails with a timeout, HTTP 429, an HTTP 5xx status or a network failure (see [Governance](#governance)). |
 | `maxCostPerRun` | The most one run may cost (see [Governance](#governance)). |
 
 The policy is read from the base commit by default (`policy-source: base`), so a pull request cannot change the endpoint, the allow-list or the key it is judged with.
@@ -106,16 +106,25 @@ ai:
 | `allowedHosts` | The host rules of [Endpoint allow-list](#endpoint-allow-list). A host outside the list gets the same refusal and audit record as the other two lists. | `host-not-allowed` |
 | `maxCostPerRun` | See [Cost cap](#cost-cap). | `cost-cap`, `cost-rates-missing` |
 
-An empty or missing list restricts nothing. A list must be written as a YAML list; a value of another type is reported as an `EIP-Config` finding and ignored, so check the findings after you edit these keys. With a non-empty `allowedHosts`, the list names the host of every provider in use, including the default hosts `api.openai.com` and `api.anthropic.com`.
+A missing key, a key set to null and an empty list `[]` restrict nothing. An empty list is not a lock-down: to allow no provider at all, set `ai.enabled: false`.
+
+A governance key that cannot be read fails closed. These values make the run skip the AI review, with `Ai.Status: skipped`, `Ai.Reason: governance-invalid` and an Info `EIP-Config` finding that names the key and never its value (for example `ai.allowedProviders: expected a list of names; AI review skipped.`):
+
+- `allowedProviders`, `allowedModels` or `allowedHosts` that is not a list (text, a number, a map), a list whose entries are all blank, or a list with an entry that is itself a list or a map.
+- `maxCostPerRun` that is not a number, or is negative.
+
+No client is built and no key is read. The policy validator reports the same keys with the words `AI review skipped`.
+
+With a non-empty `allowedHosts`, the list names the host of every provider in use, including the default hosts `api.openai.com` and `api.anthropic.com`. For `azure-openai` without `ai.baseUrl`, the host of `AZURE_AI_ENDPOINT` must be in the list; a host outside it gives `host-not-allowed`.
 
 ### Fallback
 
 `ai.fallback` is an ordered list of up to three entries. Each has a `provider` and a `model` (both required) and an optional `baseUrl`, with the rules of `ai.baseUrl`.
 
-- **When it moves on.** The next entry runs only when the provider before it fails with a timeout, HTTP `429`, an HTTP `5xx` status, or a provider error (a network failure or another exception from the call). It does not move on after any other HTTP status (a `400`, a rejected key with `401` or `403`, a `404`: another provider would not cure these), after a reply that is not JSON, after a reply cut off at the output limit, or after findings that the validator drops. Only the first call of each provider moves the chain on; a failed repair call ends the run.
+- **When it moves on.** The next entry runs only when the provider before it fails with a timeout, HTTP `429`, an HTTP `5xx` status, or a network failure (an `HttpRequestException`, an `IOException` or a `SocketException`, also as the inner exception of another, or a provider error without an HTTP status). It does not move on after any other exception (a defect in the host or a parse error says nothing about the provider; the run records `provider-error` and ends), after any other HTTP status (a `400`, a rejected key with `401` or `403`, a `404`: another provider would not cure these), after a reply that is not JSON, after a reply cut off at the output limit, or after findings that the validator drops. Only the first call of each provider moves the chain on; a failed repair call ends the run.
 - **Same checks.** Every entry passes `allowedProviders`, `allowedModels`, `allowedHosts` and the endpoint guard. A refused entry is never built or called, adds an Info `EIP-Config` finding, and shows its reason in `Ai.Chain`. The next listed entry is still tried.
-- **Own keys.** Each provider reads only its own key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `EIP_AI_API_KEY`, the `AZURE_AI_*` variables). The key of the provider that failed is never sent to the next one. An entry whose variable is not set is not used and shows `not-configured`.
-- **One deadline.** `ai.timeoutSeconds` is the deadline of the whole AI step, not of each provider. The provider that is called now gets an equal share of the time that is left, divided by the entries still to run (with one fallback entry, the first provider gets half), and the last one gets everything that remains. An entry is not called when no time is left; it shows `deadline`. The plugin timeout is raised to `ai.timeoutSeconds` plus five seconds when that is more than `gate.pluginTimeoutSeconds`, so the runner never reports a timeout while a chain is still within its deadline.
+- **Own keys.** Each provider reads only its own key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `EIP_AI_API_KEY`, the `AZURE_AI_*` variables). The key of the provider that failed is never sent to the next one. An entry whose variable is not set is not used and shows `not-configured`. An `azure-openai` entry uses its own `model` as the deployment name and ignores `AZURE_AI_DEPLOYMENT`, which applies to the policy provider only.
+- **One deadline.** `ai.timeoutSeconds` is the deadline of the whole AI step, not of each provider. The provider that is called now gets the time that is left less a reserve for each later entry that can still run: 10 seconds, or a fifth of `ai.timeoutSeconds` when that is less. With a 60-second timeout and two usable fallback entries, the first provider gets 40 seconds. An entry that the lists refuse, or whose key is not set, holds no reserve. The last provider gets everything that remains, and a run without `ai.fallback` gives the provider the whole deadline. Raise `ai.timeoutSeconds` when you add a fallback, so that the first provider keeps the time it needs. An entry is not called when no time is left; it shows `deadline`. The plugin timeout is raised to `ai.timeoutSeconds` plus five seconds when that is more than `gate.pluginTimeoutSeconds`, so the runner never reports a timeout while a chain is still within its deadline.
 - **Where the diff goes.** A fallback sends the same redacted diff to another provider. List only providers that your data owner has approved, and keep `allowedProviders` and `allowedHosts` as narrow as the chain.
 
 ### Cost cap
@@ -125,7 +134,7 @@ An empty or missing list restricts nothing. A list must be written as a YAML lis
 - **Before a call.** The estimate is the prompt, at four characters to the token, at the input rate, plus `ai.maxTokens` at the output rate. A call whose estimate would take the run over the cap is not made (`cost-cap`, `Ai.Status: skipped` before the first call, `failed` when an earlier call has already run).
 - **After a call.** The reported tokens are priced at the rates and added to the spend; a count that the provider does not report is replaced by its estimate. A call that times out counts at its estimate, because the provider may still bill it; an HTTP error status or a network failure counts nothing. The chain does not move on, and the repair call is not made, when the next call would take the spend over the cap.
 - **Not counted.** The client library retries a `429`, a `5xx` or a network error up to twice inside one call, and the provider can bill each attempt. Those retries are not counted before they happen, so the real bill can exceed the cap. Treat the cap as a guard on EIP's own calls and set a limit with the provider as well.
-- A negative value is ignored with an `EIP-Config` finding. A value that is not a number is reported and ignored.
+- A negative value, or a value that is not a number, skips the AI review with `governance-invalid` (see above); it never means no cap.
 
 ### Where to set these keys
 
@@ -205,10 +214,10 @@ A failed call returns no findings and never fails the run. `Ai.Status` is `faile
 | `timeout` | The AI step did not finish within `ai.timeoutSeconds`. One deadline covers every call of the run: each provider of a fallback chain, a format repeat and the repair call; the repair call gets only the time that is left. |
 | `reply-not-json` | The reply, and the one repeat, were not JSON. |
 | `output-truncated` | The reply stopped at the token limit and could not be read. |
-| `provider-error` | Another error, such as a network failure. |
+| `provider-error` | Another error, such as a network failure or an exception that is not an HTTP status. |
 | `cost-cap` | The next call would take the run over `ai.maxCostPerRun`. With no call made yet, `Ai.Status` is `skipped`. |
 
-A call that the policy does not allow, or that it cannot price, is `skipped` and makes no request: `Ai.Reason` is `provider-not-allowed`, `model-not-allowed`, `host-not-allowed`, `cost-cap` or `cost-rates-missing`.
+A call that the policy does not allow, or that it cannot price, is `skipped` and makes no request: `Ai.Reason` is `provider-not-allowed`, `model-not-allowed`, `host-not-allowed`, `governance-invalid`, `cost-cap` or `cost-rates-missing`.
 
 With `ai.fallback` set, `Ai.Chain` lists the providers the run went through, in order: `Provider`, `Model` and `Outcome`. `Outcome` is `completed` for the provider whose reply was read, otherwise the reason that ended it or kept it from being called (`timeout`, `http-503`, `provider-error`, `provider-not-allowed`, `model-not-allowed`, `host-not-allowed`, `not-configured`, `cost-cap`, `deadline`). `Ai.Provider` and `Ai.Model` name the provider that served the run, or the last one tried, and `Ai.Attempts` counts the requests of every provider. `Chain` is null without `ai.fallback`, and never holds an endpoint, a host or a key.
 

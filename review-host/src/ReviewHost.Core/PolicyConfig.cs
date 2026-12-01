@@ -82,7 +82,7 @@ public static class AiResponseFormats
 
 /// <summary>
 /// One entry of <c>ai.fallback</c>: a provider and model that serve the review when the one before it fails with a timeout, HTTP 429, an HTTP 5xx status
-/// or a provider error. <paramref name="Provider"/> is trimmed and lower-case; <paramref name="BaseUrl"/> is null when the entry names none.
+/// or a network failure. <paramref name="Provider"/> is trimmed and lower-case; <paramref name="BaseUrl"/> is null when the entry names none.
 /// </summary>
 public sealed record AiFallbackEntry(string Provider, string Model, string? BaseUrl = null);
 
@@ -117,7 +117,7 @@ public sealed record AIConfig
     /// An empty list restricts nothing. The model of the policy and of every <see cref="Fallback"/> entry must match a non-empty list.
     /// </summary>
     public IReadOnlyList<string> AllowedModels { get; init; } = Array.Empty<string>();
-    /// <summary>The entries of <c>ai.fallback</c> in order (at most <see cref="MaxFallbackEntries"/>). Each is tried only after the one before it fails with a timeout, HTTP 429, an HTTP 5xx status or a provider error.</summary>
+    /// <summary>The entries of <c>ai.fallback</c> in order (at most <see cref="MaxFallbackEntries"/>). Each is tried only after the one before it fails with a timeout, HTTP 429, an HTTP 5xx status or a network failure.</summary>
     public IReadOnlyList<AiFallbackEntry> Fallback { get; init; } = Array.Empty<AiFallbackEntry>();
     /// <summary>The most <c>ai.fallback</c> entries that are read; further entries are ignored with a note.</summary>
     public const int MaxFallbackEntries = 3;
@@ -126,6 +126,12 @@ public sealed record AIConfig
     /// (input tokens estimated from the prompt, plus <see cref="MaxTokens"/> at the output rate) would take the run over it. Null means no cap.
     /// </summary>
     public decimal? MaxCostPerRun { get; init; }
+    /// <summary>
+    /// The governance keys the policy sets with a value that cannot be read (<c>ai.allowedProviders</c>, <c>ai.allowedModels</c>, <c>ai.allowedHosts</c> that is not a list or has no usable entry;
+    /// <c>ai.maxCostPerRun</c> that is not a number of at least 0). Names only, never the value. A policy that lists any makes no AI call: a restriction that cannot be read is not treated as no restriction.
+    /// A key that is absent or null is unset and is not listed.
+    /// </summary>
+    public IReadOnlyList<string> GovernanceInvalid { get; init; } = Array.Empty<string>();
     /// <summary>
     /// How the reply is constrained (<c>ai.responseFormat</c>): <c>json-object</c> (the default), <c>json-schema</c> (the findings schema; one fall back to
     /// <c>json-object</c> when the provider answers HTTP 400) or <c>none</c> (the prompt only). See <see cref="AiResponseFormats"/>.

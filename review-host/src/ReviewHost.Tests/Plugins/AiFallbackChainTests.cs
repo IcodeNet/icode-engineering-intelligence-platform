@@ -189,6 +189,79 @@ public class AiFallbackChainTests
         AssertChain(record, new AiChainEntry("openai", "gpt-4o", $"http-{status}"));
     }
 
+    private static Exception Failure(string kind) => kind switch
+    {
+        "http-request" => new HttpRequestException("connection reset"),
+        "io" => new IOException("broken pipe"),
+        "socket" => new System.Net.Sockets.SocketException(),
+        "timeout" => new TimeoutException("timed out"),
+        "wrapped" => new InvalidOperationException("wrapper", new HttpRequestException("connection reset")),
+        "no-status" => new AiProviderException(0, 1),
+        "null-reference" => new NullReferenceException(),
+        "json" => new JsonException("bad json"),
+        "invalid-operation" => new InvalidOperationException("a bug"),
+        "argument" => new ArgumentException("a bug"),
+        "format" => new FormatException("a bug"),
+        "configuration" => new AiConfigurationException("no key"),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    [Theory]
+    [InlineData("http-request")]
+    [InlineData("io")]
+    [InlineData("socket")]
+    [InlineData("timeout")]
+    [InlineData("wrapped")]
+    [InlineData("no-status")]
+    public void ANetworkFailureOrATimeout_MovesOnToTheNextEntry(string kind)
+    {
+        var chain = new Chain();
+        var primary = new ScriptedClient("openai", Failure(kind));
+        chain.Clients["anthropic"] = new ScriptedClient("anthropic", Reply());
+
+        var (_, record) = Run(chain, primary, Config(Claude));
+
+        Assert.Equal(AiAuditStatus.Completed, record.Status);
+        Assert.Equal(new[] { "anthropic" }, chain.Built.Select(b => b.Provider).ToArray());
+    }
+
+    [Theory]
+    [InlineData("null-reference")]
+    [InlineData("json")]
+    [InlineData("invalid-operation")]
+    [InlineData("argument")]
+    [InlineData("format")]
+    [InlineData("configuration")]
+    public void AnyOtherException_RecordsProviderError_AndDoesNotMoveTheChain(string kind)
+    {
+        var chain = new Chain();
+        var primary = new ScriptedClient("openai", Failure(kind));
+        var second = new ScriptedClient("anthropic", Reply());
+        chain.Clients["anthropic"] = second;
+
+        var (findings, record) = Run(chain, primary, Config(Claude));
+
+        Assert.Empty(findings);
+        Assert.Equal(AiAuditStatus.Failed, record.Status);
+        Assert.Equal("provider-error", record.Reason);
+        Assert.Empty(second.Requests);
+        Assert.Empty(chain.Built);
+        AssertChain(record, new AiChainEntry("openai", "gpt-4o", "provider-error"));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(429, true)]
+    [InlineData(500, true)]
+    [InlineData(599, true)]
+    [InlineData(400, false)]
+    [InlineData(408, false)]
+    [InlineData(499, false)]
+    public void IsFallbackTrigger_ForAnHttpStatus(int status, bool expected)
+    {
+        Assert.Equal(expected, AiGovernance.IsFallbackTrigger(new AiProviderException(status, 1)));
+    }
+
     [Fact]
     public void AReplyThatIsNotJson_AfterTheRepair_DoesNotMoveOn()
     {
@@ -444,7 +517,7 @@ public class AiFallbackChainTests
     // ----- the single deadline -----
 
     [Fact]
-    public void TheDeadlineIsSharedByTheEntriesThatAreStillToRun_AndNeverExtended()
+    public void ThePrimaryKeepsAReserveForEachLaterEntry_NotAnEqualShare_AndTheDeadlineIsNeverExtended()
     {
         var chain = new Chain();
         var primary = new ScriptedClient("openai", Http(503));
@@ -461,13 +534,76 @@ public class AiFallbackChainTests
         Run(chain, primary, config);
 
         var sixty = TimeSpan.FromSeconds(60);
-        Assert.Equal(TimeSpan.FromSeconds(20), Assert.Single(primary.Requests).Timeout);
+        // 60 seconds less 10 seconds of reserve for each of the two later entries.
+        Assert.Equal(TimeSpan.FromSeconds(40), Assert.Single(primary.Requests).Timeout);
         var secondTimeout = Assert.Single(second.Requests).Timeout;
-        Assert.InRange(secondTimeout, TimeSpan.FromSeconds(29), TimeSpan.FromSeconds(30));
+        Assert.InRange(secondTimeout, TimeSpan.FromSeconds(49), TimeSpan.FromSeconds(50));
         var thirdTimeout = Assert.Single(third.Requests).Timeout;
         Assert.InRange(thirdTimeout, TimeSpan.FromSeconds(58), sixty);
         // What the clients were built with never exceeds the deadline either.
         Assert.All(chain.Built, b => Assert.True(b.Timeout <= sixty && b.Timeout > TimeSpan.Zero));
+    }
+
+    [Theory]
+    [InlineData(60, 60, 0, 60)]
+    [InlineData(60, 60, 1, 50)]
+    [InlineData(60, 60, 3, 30)]
+    [InlineData(20, 20, 2, 12)]
+    [InlineData(5, 5, 3, 2)]
+    [InlineData(60, 25, 2, 5)]
+    public void CallShare_HoldsBackTheSmallerOfTenSecondsAndAFifthOfTheTimeoutForEachLaterEntry(int timeoutSeconds, int leftSeconds, int later, int expectedSeconds)
+    {
+        var share = AICodeReviewPlugin.CallShare(TimeSpan.FromSeconds(timeoutSeconds), TimeSpan.FromSeconds(leftSeconds), later);
+
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), share);
+    }
+
+    [Fact]
+    public void CallShare_WhenTheReservesWouldUseUpTheTime_DividesItEqually()
+    {
+        var share = AICodeReviewPlugin.CallShare(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(12), 2);
+
+        Assert.Equal(TimeSpan.FromSeconds(4), share);
+    }
+
+    [Fact]
+    public void AnEntryThatTheListsRefuse_HoldsNoReserve()
+    {
+        var chain = new Chain();
+        var primary = new ScriptedClient("openai", Reply());
+
+        Run(chain, primary, Config(Claude) with { TimeoutSeconds = 60, AllowedProviders = ["openai"] });
+
+        Assert.Equal(TimeSpan.FromSeconds(60), Assert.Single(primary.Requests).Timeout);
+    }
+
+    [Fact]
+    public void AnEntryThatIsNotConfigured_HoldsNoReserve_ButAConfiguredOneDoes()
+    {
+        var chain = new Chain();
+        var primary = new ScriptedClient("openai", Reply());
+        var config = Config(Claude, new AiFallbackEntry("openai-compatible", "acme-review-model", "https://models.acme-co.example/v1")) with
+        {
+            TimeoutSeconds = 60,
+            AllowedHosts = Hosts
+        };
+        var plugin = new AICodeReviewPlugin(chain.Factory, (_, entry) => entry.Provider != "anthropic");
+
+        plugin.Review(Context(), config, "gpt-4o", [], primary);
+
+        // Only the openai-compatible entry can run, so one reserve of 10 seconds is held back.
+        Assert.Equal(TimeSpan.FromSeconds(50), Assert.Single(primary.Requests).Timeout);
+        Assert.Empty(chain.Built);
+    }
+
+    [Fact]
+    public void TheRealProbe_JudgesAnEntryByItsOwnKey()
+    {
+        var config = Config(Claude);
+
+        Assert.False(AiClientFactory.IsConfigured(config, Claude, _ => null));
+        Assert.False(AiClientFactory.IsConfigured(config, Claude, name => name == "OPENAI_API_KEY" ? "test-value" : null));
+        Assert.True(AiClientFactory.IsConfigured(config, Claude, name => name == "ANTHROPIC_API_KEY" ? "test-value" : null));
     }
 
     [Fact]

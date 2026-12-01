@@ -29,14 +29,38 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     internal const decimal FallbackBudgetInputRatePerMillion = 2.50m;
 
     private readonly Func<AiProviderConfig, IAiChatClient> _clientFactory;
+    private readonly Func<AIConfig, AiFallbackEntry, bool> _isConfigured;
 
-    public AICodeReviewPlugin() : this(AiClientFactory.Create)
+    public AICodeReviewPlugin() : this(AiClientFactory.Create, (config, entry) => AiClientFactory.IsConfigured(config, entry))
     {
     }
 
-    internal AICodeReviewPlugin(Func<AiProviderConfig, IAiChatClient> clientFactory)
+    /// <param name="clientFactory">Builds the client of a provider.</param>
+    /// <param name="isConfigured">
+    /// Tells whether an <c>ai.fallback</c> entry can be built (its key and endpoint are present), without building it; the deadline keeps a reserve only for entries that can run.
+    /// A test that drives the plugin with a stub factory leaves it out: every entry is then counted as configured.
+    /// </param>
+    internal AICodeReviewPlugin(Func<AiProviderConfig, IAiChatClient> clientFactory, Func<AIConfig, AiFallbackEntry, bool>? isConfigured = null)
     {
         _clientFactory = clientFactory;
+        _isConfigured = isConfigured ?? ((_, _) => true);
+    }
+
+    /// <summary>The most time that is held back for one later <c>ai.fallback</c> entry: 10 seconds, or a fifth of <c>ai.timeoutSeconds</c> when that is less.</summary>
+    internal static TimeSpan FallbackReserve(TimeSpan timeout) =>
+        TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(10).Ticks, timeout.Ticks / 5));
+
+    /// <summary>
+    /// The time one call of the chain may use: all that is left of the deadline (<paramref name="left"/>) less <see cref="FallbackReserve"/> for each of the <paramref name="later"/> entries that can still run.
+    /// The provider is not cut to an equal share, because it is the one the policy prefers; with no later entry it gets everything that is left. When the reserves would use up the time, the time
+    /// is divided equally between this call and the later ones instead.
+    /// </summary>
+    internal static TimeSpan CallShare(TimeSpan timeout, TimeSpan left, int later)
+    {
+        if (later <= 0)
+            return left;
+        var share = left - TimeSpan.FromTicks(FallbackReserve(timeout).Ticks * later);
+        return share > TimeSpan.Zero ? share : TimeSpan.FromTicks(left.Ticks / (later + 1));
     }
 
     // User-message templates. The PR content goes between the pieces; the pieces are what the prompt hash covers.
@@ -227,10 +251,10 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         while (true)
         {
-            // Entries that are still to run decide how the deadline is shared: the provider that is called now gets an equal share of the time that is left.
-            var remainingProviders = 1 + aiConfig.Fallback.Skip(nextEntry).Count(e => AiGovernance.Check(aiConfig, e.Provider, e.Model, e.BaseUrl) == null);
+            // The provider that is called now gets what is left of the deadline less a reserve for each later entry that can run (one that the policy allows and that has its key).
+            var later = aiConfig.Fallback.Skip(nextEntry).Count(e => AiGovernance.Check(aiConfig, e.Provider, e.Model, e.BaseUrl) == null && _isConfigured(aiConfig, e));
             var left = chain.Count == 0 ? timeout : timeout - clock.Elapsed;
-            var share = remainingProviders == 1 ? left : TimeSpan.FromTicks(left.Ticks / remainingProviders);
+            var share = CallShare(timeout, left, later);
             var callCost = capped ? AiGovernance.EstimateCallCost(aiConfig, estimatedInputTokens) : 0m;
 
             try
@@ -459,6 +483,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     /// <summary>The reason code of a failed call and the requests it had sent. Only the exception type and, for an HTTP error, its status are used: a message can echo the endpoint.</summary>
     private static (string Reason, int Attempts) Classify(Exception ex) => ex switch
     {
+        AiProviderException provider when provider.Status <= 0 => (AiAuditReasons.ProviderError, provider.Attempts),
         AiProviderException provider => (AiAuditReasons.ForHttpStatus(provider.Status), provider.Attempts),
         AiTimeoutException timedOut => (AiAuditReasons.Timeout, timedOut.Attempts),
         TimeoutException => (AiAuditReasons.Timeout, 1),

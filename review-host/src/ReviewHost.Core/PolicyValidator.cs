@@ -58,13 +58,13 @@ public static class PolicyValidator
                 if (IsContainer(value))
                     Expected(path, "a whole number", value, warnings);
                 else if (!int.TryParse(Text(value), NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-                    warnings.Add($"{path}: '{PolicyLoader.SanitiseForMessage(Text(value))}' is not a whole number; using the default");
+                    warnings.Add($"{path}: '{PolicyLoader.SanitiseForMessage(Text(value))}' is not a whole number; {Outcome(path)}");
                 break;
             case PolicyKind.Number:
                 if (IsContainer(value))
                     Expected(path, "a number", value, warnings);
                 else if (!double.TryParse(Text(value), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-                    warnings.Add($"{path}: '{PolicyLoader.SanitiseForMessage(Text(value))}' is not a number; using the default");
+                    warnings.Add($"{path}: '{PolicyLoader.SanitiseForMessage(Text(value))}' is not a number; {Outcome(path)}");
                 break;
             case PolicyKind.StringList:
                 if (AsList(value) is not { } strings)
@@ -133,7 +133,24 @@ public static class PolicyValidator
     }
 
     private static void Expected(string path, string expected, object found, List<string> warnings) =>
-        warnings.Add($"{path}: expected {expected}, found {Describe(found)}; using the default");
+        warnings.Add($"{path}: expected {expected}, found {Describe(found)}; {Outcome(path)}");
+
+    /// <summary>The governance keys of the AI review: a value that cannot be read ends the AI review for the run (see <see cref="AIConfig.GovernanceInvalid"/>) instead of falling back to a default.</summary>
+    private static readonly HashSet<string> GovernancePaths = new(StringComparer.Ordinal)
+    {
+        "ai.allowedProviders",
+        "ai.allowedModels",
+        "ai.allowedHosts",
+        "ai.maxCostPerRun"
+    };
+
+    /// <summary>What happens with an unreadable value at <paramref name="path"/>: the AI review is skipped for a governance key (also for one entry of its list), the default applies otherwise.</summary>
+    private static string Outcome(string path)
+    {
+        var bracket = path.IndexOf('[');
+        var key = bracket < 0 ? path : path[..bracket];
+        return GovernancePaths.Contains(key) ? "AI review skipped" : "using the default";
+    }
 
     private static string Describe(object value) =>
         AsMap(value) != null ? "a map" : AsList(value) != null ? "a list" : "a single value";

@@ -38,7 +38,7 @@ public static class AiClientFactory
 
     internal static readonly Uri AnthropicDefaultBaseUrl = new("https://api.anthropic.com/");
 
-    private const string AzureEndpointVariable = "AZURE_AI_ENDPOINT";
+    internal const string AzureEndpointVariable = "AZURE_AI_ENDPOINT";
     private const string AzureKeyVariable = "AZURE_AI_KEY";
     private const string AzureDeploymentVariable = "AZURE_AI_DEPLOYMENT";
 
@@ -105,6 +105,10 @@ public static class AiClientFactory
     /// <summary>As <see cref="GetConfigWarnings(AIConfig)"/>, reading the environment variables through <paramref name="getVariable"/>.</summary>
     internal static IReadOnlyList<string> GetConfigWarnings(AIConfig config, Func<string, string?> getVariable)
     {
+        // A governance key that cannot be read ends the AI review for the run, so its notes are all there is to say.
+        if (config.GovernanceInvalid.Count > 0)
+            return config.GovernanceInvalid.Select(AiGovernance.InvalidNote).ToList();
+
         var warnings = new List<string>(GetProviderWarnings(config, ResolveModel(config, getVariable), getVariable));
 
         if (config.MaxCostPerRun.HasValue && !AiGovernance.RatesKnown(config))
@@ -119,6 +123,16 @@ public static class AiClientFactory
         }
 
         return warnings;
+    }
+
+    /// <summary>True when the <c>ai.fallback</c> entry <paramref name="entry"/> has what it needs to run (a supported provider, an allowed provider, model and host, a usable endpoint and its key), judged without building a client.</summary>
+    internal static bool IsConfigured(AIConfig config, AiFallbackEntry entry) => IsConfigured(config, entry, Environment.GetEnvironmentVariable);
+
+    /// <summary>As <see cref="IsConfigured(AIConfig, AiFallbackEntry)"/>, reading the environment variables through <paramref name="getVariable"/>.</summary>
+    internal static bool IsConfigured(AIConfig config, AiFallbackEntry entry, Func<string, string?> getVariable)
+    {
+        var entryConfig = config with { Provider = entry.Provider, Deployment = entry.Model, BaseUrl = entry.BaseUrl, Fallback = Array.Empty<AiFallbackEntry>() };
+        return GetProviderWarnings(entryConfig, entry.Model, getVariable).Count == 0;
     }
 
     /// <summary>One note for a <c>ai.fallback</c> entry: the note of the entry's provider with its closing "skipped" words replaced by "the entry is not used".</summary>
@@ -162,8 +176,10 @@ public static class AiClientFactory
             if (!string.IsNullOrWhiteSpace(config.BaseUrl) && !AiEndpointGuard.TryValidate(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts, requireAllowList: false, out _, out var azureReason))
                 warnings.Add($"ai.baseUrl: not allowed ({azureReason}); AI review skipped.");
 
-            // A base URL from the policy replaces the endpoint variable, so the variable is needed only without one.
+            // A base URL from the policy replaces the endpoint variable, so the variable is needed only without one; then its host is the one the call reaches.
             var needsEndpoint = string.IsNullOrWhiteSpace(config.BaseUrl);
+            if (needsEndpoint && AiGovernance.CheckAzureEndpoint(getVariable(AzureEndpointVariable), config.AllowedHosts) is { } endpointRefusal)
+                warnings.Add(endpointRefusal.Note);
             var endpointMissing = needsEndpoint && string.IsNullOrWhiteSpace(getVariable(AzureEndpointVariable));
             var keyMissing = string.IsNullOrWhiteSpace(getVariable(AzureKeyVariable));
             if (endpointMissing || keyMissing)
@@ -385,7 +401,7 @@ public static class AiClientFactory
 
     /// <summary>
     /// The base URL of the Azure OpenAI v1 API: <c>ai.baseUrl</c> when set (validated by <see cref="AiEndpointGuard"/>, and by <c>ai.allowedHosts</c> when that list is not empty), else the
-    /// endpoint from <c>AZURE_AI_ENDPOINT</c>, with <c>/openai/v1/</c> appended unless it is already there. The deployment name travels
+    /// endpoint from <c>AZURE_AI_ENDPOINT</c> (its host must then be in a non-empty <c>ai.allowedHosts</c>, too), with <c>/openai/v1/</c> appended unless it is already there. The deployment name travels
     /// as the model in the request, so no deployment path and no <c>api-version</c> are needed.
     /// </summary>
     internal static Uri ResolveAzureBaseUrl(string? baseUrl, bool allowPrivateNetwork, string? endpoint, IReadOnlyList<string>? allowedHosts = null)
@@ -402,6 +418,8 @@ public static class AiClientFactory
             if (!Uri.TryCreate(endpoint?.Trim(), UriKind.Absolute, out var parsed)
                 || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp))
                 throw new AiConfigurationException("AZURE_AI_ENDPOINT is not an absolute http(s) URL");
+            if (allowedHosts is { Count: > 0 } && !AiEndpointGuard.IsAllowedHost(parsed.DnsSafeHost, allowedHosts))
+                throw new AiConfigurationException("ai.allowedHosts does not list the host of AZURE_AI_ENDPOINT");
             uri = parsed;
         }
 
