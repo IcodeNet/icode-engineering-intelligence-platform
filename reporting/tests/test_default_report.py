@@ -102,6 +102,10 @@ class DefaultReportTests(unittest.TestCase):
             (root / "README.md").write_text("# acme\n", encoding="utf-8")
             (root / "good.txt").write_text("TODO one\n", encoding="utf-8")
             (root / "broken.txt").write_text("TODO two\nTODO three\n", encoding="utf-8")
+            # The walk lists the file; the entry then breaks before the hygiene checks inspect it.
+            listed = list(module.walk(root))
+            self.assertIn(root / "broken.txt", listed)
+            module.walk = lambda _root: iter(listed)
             real_stat = pathlib.Path.stat
 
             def flaky_stat(self, *args, **kwargs):
@@ -109,7 +113,6 @@ class DefaultReportTests(unittest.TestCase):
                     raise OSError("entry vanished")
                 return real_stat(self, *args, **kwargs)
 
-            original = pathlib.Path.stat
             pathlib.Path.stat = flaky_stat
             try:
                 report = module.build(root)
@@ -117,7 +120,7 @@ class DefaultReportTests(unittest.TestCase):
                 with contextlib.redirect_stdout(out):
                     code = module.main(["default_report.py", "--repo", str(root)])
             finally:
-                pathlib.Path.stat = original
+                pathlib.Path.stat = real_stat
         self.assertEqual(code, 0)
         self.assertNotIn("unavailable", out.getvalue())
         self.assertTrue(out.getvalue().startswith("# Repo health:"))
