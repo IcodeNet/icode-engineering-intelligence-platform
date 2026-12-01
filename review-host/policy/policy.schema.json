@@ -189,7 +189,12 @@
       "type": "object",
       "properties": {
         "enabled": {"type": ["boolean", "integer", "string"]},
-        "deployment": {"type": "string"},
+        "provider": {"description": "Provider that serves the AI review. Default azure-openai, the only value supported today. An unknown value skips AI review with an EIP-Config note.", "type": "string"},
+        "model": {"description": "Model or deployment name. Same as deployment; model wins when both are set. Default gpt-4o.", "type": "string"},
+        "deployment": {"description": "Model or deployment name. Alias of model.", "type": "string"},
+        "baseUrl": {"description": "Optional endpoint override. Must use https and must not name a loopback, link-local or private address unless allowPrivateNetwork is true; link-local addresses are always refused.", "type": "string"},
+        "allowPrivateNetwork": {"description": "Allow baseUrl to name a loopback or private-network host. Default false.", "type": ["boolean", "integer", "string"]},
+        "timeoutSeconds": {"description": "Seconds one provider call may take before it is cancelled and the run records the AI call as failed. 1 to 600. Default 60.", "type": "integer"},
         "maxTokens": {"type": "integer"},
         "costBudgetPerRun": {"description": "Cost budget per run. Default 0.10.", "type": "number"},
         "promptVersion": {"type": "string"},
