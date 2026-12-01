@@ -86,15 +86,15 @@ Each EIP release carries a self-contained single-file Review Host for linux-x64:
 | `eip-review-host-linux-x64.tar.gz` | One entry, the `ReviewHost` executable. |
 | `eip-review-host-linux-x64.tar.gz.sha256` | SHA-256 of the archive. |
 
-The release workflow (`release.yml`) builds them when a release is published, attaches them with `GITHUB_TOKEN` and records a build provenance attestation. Publishing the release (creating the tag) is done by the EIP owner. The workflow fails unless it runs from the release tag; a manual run for an existing tag is `gh workflow run release.yml --ref <tag> -f tag=<tag>`. The upload uses `--clobber` only so that a manual re-run can replace assets. The owner enables immutable releases for the repository before publishing the first binary, so a published release's assets and tag cannot change; with that on, a re-run needs a new tag.
+The release workflow (`release.yml`) runs when the EIP owner pushes a version tag (for example `v1.1.1`). It builds the assets from that tag, records a build provenance attestation, creates the release as a draft with the assets attached, and then publishes it. Releases in this repository are immutable once published, so assets are attached before publishing and a published release's assets and tag cannot change. The workflow fails unless it runs from the version tag, and it fails if the release for that tag is already published: a new binary needs a new version tag. A manual run for a tag whose release is not yet published is `gh workflow run release.yml --ref <tag> -f tag=<tag>`.
 
 To use the binary, set `eip-version` to the release tag and pin `eip-ref` and `uses:` to the full 40-character commit SHA of that tag (add the tag as a comment):
 
 ```yaml
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.1.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.1.1
     with:
       eip-ref: <tag-commit-sha>
-      eip-version: v1.1.0
+      eip-version: v1.1.1
 ```
 
 With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary together and the tag check still passes. With the commit SHA, a moved tag fails the check.
