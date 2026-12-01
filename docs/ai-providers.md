@@ -1,6 +1,6 @@
 # AI providers
 
-EIP sends the redacted diff of a pull request to one model endpoint and reads advisory findings from the reply. The endpoint is chosen with `ai.provider`. This page covers the three providers the Review Host builds, the endpoint allow-list, how the reply is constrained and checked, and what leaves your network.
+EIP sends the redacted diff of a pull request to one model endpoint and reads advisory findings from the reply. The endpoint is chosen with `ai.provider`. This page covers the four providers the Review Host builds, the endpoint allow-list, how the reply is constrained and checked, and what leaves your network.
 
 AI review is advisory. AI findings never gate a merge, whichever provider serves them.
 
@@ -11,8 +11,9 @@ AI review is advisory. AI findings never gate a merge, whichever provider serves
 | `azure-openai` (default) | `https://<resource>.openai.azure.com/openai/v1/` from `AZURE_AI_ENDPOINT` | `AZURE_AI_KEY` (required) | Optional; replaces `AZURE_AI_ENDPOINT` |
 | `openai` | `https://api.openai.com/v1/` | `OPENAI_API_KEY` (required) | Not used: a value is refused (use `openai-compatible` for another host) |
 | `openai-compatible` | Your server, at `ai.baseUrl` | `EIP_AI_API_KEY` (optional) | Required; needs its host in `ai.allowedHosts` |
+| `anthropic` | `https://api.anthropic.com` (the Messages API) | `ANTHROPIC_API_KEY` (required) | Optional, for a hosted Claude; with it, its host must be in `ai.allowedHosts` |
 
-All three use the OpenAI chat completions API through the same client, so no extra package is needed. `AZURE_AI_DEPLOYMENT` overrides `ai.model` for `azure-openai`; the other providers take the model from `ai.model`.
+The first three use the OpenAI chat completions API through the same client. `anthropic` uses the official Anthropic client (see [Anthropic](#anthropic)). `AZURE_AI_DEPLOYMENT` overrides `ai.model` for `azure-openai`; the other providers take the model from `ai.model`.
 
 `openai-compatible` covers any server that serves `POST <baseUrl>/chat/completions` in the OpenAI format: a self-hosted inference server such as vLLM, a local model server that exposes an OpenAI endpoint, or a gateway that routes to other providers (see [Gateways](#gateways)). When `EIP_AI_API_KEY` is not set, the client sends the placeholder bearer value `unused`, which a server that needs no key ignores.
 
@@ -36,8 +37,8 @@ ai:
 
 | Key | Meaning |
 |-----|---------|
-| `provider` | `azure-openai`, `openai` or `openai-compatible`. Any other value skips AI review with an Info `EIP-Config` finding. |
-| `model` | The model or deployment name sent in the request. |
+| `provider` | `azure-openai`, `openai`, `openai-compatible` or `anthropic`. Any other value skips AI review with an Info `EIP-Config` finding. |
+| `model` | The model or deployment name sent in the request. Required for `anthropic`: the value that applies when the policy sets none is not a Claude model, so AI review is skipped with an Info `EIP-Config` finding. |
 | `baseUrl` | The endpoint. It must pass the endpoint guard and the allow-list (below). A path is kept as written and a trailing slash is added; a query and a fragment are dropped. |
 | `allowedHosts` | Exact host names (no scheme, port or path) that `baseUrl` may name. Compared without regard to case. A wildcard, a scheme or a port in an entry matches nothing. |
 | `allowPrivateNetwork` | `true` lets `baseUrl` name a loopback or private-network address. Link-local addresses stay refused. |
@@ -46,6 +47,34 @@ ai:
 The policy is read from the base commit by default (`policy-source: base`), so a pull request cannot change the endpoint, the allow-list or the key it is judged with.
 
 `ai.allowedHosts` sits in the same policy file as `ai.baseUrl`, so it protects only when the policy comes from the base commit. With `policy-source: head`, a pull request can set `ai.provider`, `ai.baseUrl` and `ai.allowedHosts` together, and the API key and the redacted diff go to the host that the pull request names. Use `policy-source: base` for any repository that has AI review on. A gating run does not fall back to the head policy (the `head-fallback` rule in [VERIFICATION.md](../review-host/VERIFICATION.md)); only an advisory run can.
+
+## Anthropic
+
+`provider: anthropic` calls the Anthropic Messages API through the official `Anthropic` NuGet package (13.16.0), adapted to the same Microsoft.Extensions.AI interface as the other providers. Everything else is shared: redaction, the finding validator, the single deadline, the repair call and the audit block.
+
+```yaml
+ai:
+  enabled: true
+  provider: anthropic
+  model: claude-sonnet-example       # a Claude model name; required
+  responseFormat: json-schema        # recommended for anthropic
+  timeoutSeconds: 60
+  maxTokens: 4096
+```
+
+**Direct API.** With no `baseUrl` the client calls `https://api.anthropic.com` and sends `ANTHROPIC_API_KEY` there only. The default host is fixed in the Review Host. When `allowedHosts` is not empty it must list `api.anthropic.com`.
+
+**Hosted Claude.** A Claude that another service hosts, such as Claude on Azure AI Foundry, is reached with `baseUrl` (for example `https://<resource>.services.ai.azure.com/anthropic`) and the same rules as `openai-compatible`: https, no loopback, link-local or private address unless `allowPrivateNetwork` is true, and the exact host in `allowedHosts`. The client appends `/v1/messages` to the path. The key in `ANTHROPIC_API_KEY` is the one that service accepts. The Review Host sends it as the client's standard credential header and supports no other credential type for this provider.
+
+**Key handling.** The Review Host sets the base URL and the key itself, so the Anthropic client reads no `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or credential profile. Redirects are never followed, so the key and the diff go only to the host the policy names.
+
+**Reply format.** `json-schema` sends the findings schema as `output_config.format`; the schema uses only keywords that Anthropic structured outputs accepts (every object closed, every property required, no numeric or length limits). Claude has no JSON object mode, so `json-object` and `none` both send no format and rely on the prompt; the audit records `none` for either. If the service answers HTTP 400 and names `output_config`, the call is repeated once without the format and `Ai.ResponseFormatFallback` is `true`.
+
+**Tokens.** `Ai.InputTokens` is the whole input: uncached, cache-write and cache-read tokens. `Ai.CachedInputTokens` is the cache-read part, and is null when the provider reports none. The estimated cost prices every input token at the input rate, so it does not apply a cache discount.
+
+**Workflow secrets.** The reusable workflow `eip-pr-review.yml` passes only the secrets it lists to the Review Host; today it maps the three Azure variables (`AZURE_AI_ENDPOINT`, `AZURE_AI_KEY`, `AZURE_AI_DEPLOYMENT`) and the storage connection string, and not `ANTHROPIC_API_KEY`. A caller that runs the Review Host itself supplies `ANTHROPIC_API_KEY` from its own secret store.
+
+**Data handling.** The request carries the same redacted content as for every provider. Retention, logging, training terms and region are those of the service you call: the Anthropic API for a direct call, the hosting service for a hosted Claude. Confirm them with the data owner before you enable the provider.
 
 ## Endpoint allow-list
 
@@ -123,7 +152,7 @@ A failed call returns no findings and never fails the run. `Ai.Status` is `faile
 | `output-truncated` | The reply stopped at the token limit and could not be read. |
 | `provider-error` | Another error, such as a network failure. |
 
-The `Ai` block of `run-summary.json` also records `Attempts` (requests made, counting a format fallback and the repeat), `ResponseFormat`, `ResponseFormatFallback`, `FinishReason`, `OutputTruncated` and `Validation` (`Malformed`, `FileNotInDiff`, `LineNotInDiff`, `SeverityCapped`, `TextShortened`). The block never holds the endpoint, the key, a prompt or any pull request content.
+The `Ai` block of `run-summary.json` also records `CachedInputTokens` (the part of `InputTokens` read from a provider cache; null when none is reported), `Attempts` (requests made, counting a format fallback and the repeat), `ResponseFormat`, `ResponseFormatFallback`, `FinishReason`, `OutputTruncated` and `Validation` (`Malformed`, `FileNotInDiff`, `LineNotInDiff`, `SeverityCapped`, `TextShortened`). The block never holds the endpoint, the key, a prompt or any pull request content.
 
 ## Data handling
 

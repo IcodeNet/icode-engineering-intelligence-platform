@@ -19,6 +19,7 @@
 
   <!-- Pin to same versions as ReviewHost.Plugins.AI so publish output uses the correct assemblies -->
   <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.16.0" />
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
     <PackageReference Include="OpenAI" Version="2.15.0" />

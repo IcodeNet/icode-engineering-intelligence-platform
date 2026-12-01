@@ -634,7 +634,7 @@ public static class PolicyLoader
         if (section == null)
             return new AIConfig();
         var enabled = GetBool(section, "enabled", false);
-        var deployment = GetString(section, "model") ?? GetString(section, "deployment") ?? "gpt-4o";
+        var deployment = GetString(section, "model") ?? GetString(section, "deployment") ?? AIConfig.DefaultModel;
         var provider = GetString(section, "provider")?.Trim().ToLowerInvariant();
         var baseUrl = GetString(section, "baseUrl")?.Trim();
         var timeoutSeconds = GetInt(section, "timeoutSeconds") is { } rawTimeout ? LimitTimeoutSeconds(rawTimeout) : 60;

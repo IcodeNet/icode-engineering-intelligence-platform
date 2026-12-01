@@ -306,7 +306,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
     }
 
     private static AiUsage AddUsage(AiUsage first, AiUsage second) =>
-        new(Sum(first.InputTokens, second.InputTokens), Sum(first.OutputTokens, second.OutputTokens));
+        new(Sum(first.InputTokens, second.InputTokens), Sum(first.OutputTokens, second.OutputTokens), Sum(first.CachedInputTokens, second.CachedInputTokens));
 
     private static int? Sum(int? first, int? second)
     {

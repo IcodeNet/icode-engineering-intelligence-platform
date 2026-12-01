@@ -51,7 +51,7 @@ ai:
     apps/api: "Review .NET code for input validation, authorisation checks and resource leaks. Report only findings you are confident about."
 ```
 
-- `provider` selects the model client: `azure-openai` (the default), `openai` or `openai-compatible`; an unknown value skips AI review and adds an Info `EIP-Config` finding. The `azure-openai` client calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/`. By default every provider asks for a JSON object (JSON object mode), so the model must support `response_format` of type `json_object`; `responseFormat` below changes that. The providers, the allow-list and the data they receive are described in [ai-providers.md](../ai-providers.md).
+- `provider` selects the model client: `azure-openai` (the default), `openai`, `openai-compatible` or `anthropic` (needs `ANTHROPIC_API_KEY` and an explicit `model`); an unknown value skips AI review and adds an Info `EIP-Config` finding. The `azure-openai` client calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/`. By default every provider asks for a JSON object (JSON object mode), so the model must support `response_format` of type `json_object`; `responseFormat` below changes that. The providers, the allow-list and the data they receive are described in [ai-providers.md](../ai-providers.md).
 - `responseFormat` is `json-object` (the default), `json-schema` (the findings schema; one repeat in `json-object` mode when the server answers HTTP 400 and names the response format) or `none` (the prompt only). The host checks every finding against the diff whichever you choose: a finding for a file outside the diff or a line outside the changed hunks is dropped, and severity is capped at `Major`.
 - `allowedHosts` lists the exact host names `baseUrl` may name. `openai-compatible` needs it.
 - `model` is the model or deployment name. `deployment` is an alias; `model` wins when both are set.
@@ -85,7 +85,7 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 
 | Question | Source |
 |----------|--------|
-| Tokens used per pull request | `Ai.InputTokens` and `Ai.OutputTokens` in `run-summary.json` |
+| Tokens used per pull request | `Ai.InputTokens` and `Ai.OutputTokens` in `run-summary.json`; `Ai.CachedInputTokens` is the part of the input a provider read from its cache (null when not reported) |
 | Estimated cost per pull request | `Ai.EstimatedCost` and `Ai.Currency` (null unless both rates are set) |
 | Whether the budget truncates diffs | `Ai.Truncated` |
 | What was redacted | `Ai.Redactions` (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, `Timeouts`) |

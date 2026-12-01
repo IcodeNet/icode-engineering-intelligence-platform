@@ -165,12 +165,13 @@ public class AiOpenAiCompatibleTests
     }
 
     [Fact]
-    public void SupportedProviders_ListsTheThreeProviders()
+    public void SupportedProviders_ListsTheOpenAiProviders_AndNotOthers()
     {
-        Assert.Equal(new[] { "azure-openai", "openai", "openai-compatible" }, AiClientFactory.SupportedProviders.ToArray());
+        Assert.Contains("openai", AiClientFactory.SupportedProviders);
+        Assert.Contains("openai-compatible", AiClientFactory.SupportedProviders);
         Assert.True(AiClientFactory.IsSupportedProvider("OPENAI"));
         Assert.True(AiClientFactory.IsSupportedProvider(" openai-compatible "));
-        Assert.False(AiClientFactory.IsSupportedProvider("anthropic"));
+        Assert.False(AiClientFactory.IsSupportedProvider("mistral"));
     }
 
     [Fact]

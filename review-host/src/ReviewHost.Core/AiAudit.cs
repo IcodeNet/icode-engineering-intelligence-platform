@@ -27,6 +27,8 @@ public sealed record AiAudit
     public int? InputTokens { get; init; }
     /// <summary>Output tokens from the response usage.</summary>
     public int? OutputTokens { get; init; }
+    /// <summary>The part of <see cref="InputTokens"/> that the provider read from a cache. Null when the provider reports none. The estimated cost prices these tokens as normal input.</summary>
+    public int? CachedInputTokens { get; init; }
     /// <summary>Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage.</summary>
     public decimal? EstimatedCost { get; init; }
     /// <summary>The currency of <see cref="EstimatedCost"/> (<c>ai.costCurrency</c>); null when the cost is null.</summary>
@@ -122,6 +124,7 @@ public static class AiAuditBuilder
             PromptSha256 = call.PromptSha256,
             InputTokens = call.Usage?.InputTokens,
             OutputTokens = call.Usage?.OutputTokens,
+            CachedInputTokens = call.Usage?.CachedInputTokens,
             EstimatedCost = cost,
             Currency = cost.HasValue ? config.CostCurrency : null,
             Truncated = call.Truncated,
