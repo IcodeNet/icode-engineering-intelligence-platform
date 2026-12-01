@@ -233,7 +233,8 @@ public static class SuppressionEngine
                 {
                     foreach (Match m in FileMarkerPattern.Matches(line.Text))
                     {
-                        foreach (var id in ParseFileMarkerRules(m.Groups["rules"].Value, out var dropped))
+                        var ids = ParseFileMarkerRules(m.Groups["rules"].Value, out var dropped);
+                        foreach (var id in ids)
                         {
                             if (string.Equals(id, SecretScanRule, StringComparison.OrdinalIgnoreCase))
                                 result.SecretScanEntries++;
