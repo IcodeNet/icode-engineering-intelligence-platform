@@ -28,7 +28,7 @@ What makes the output auditable and safe to rely on.
 - Policy overlay: EIP base policy plus repository overrides
 - Policy read from the pull request base commit by default (`policy-source`), so a pull request cannot change the policy it is judged by
 - SARIF 2.1.0 output with inline Code Scanning annotations
-- Suppression engine (inline `eip-ignore` with an `inlineSuppressions.enabled` switch, and policy-level with expiry)
+- Suppression engine (inline `eip-ignore` by line and `eip-ignore-file` by file, both behind the `inlineSuppressions.enabled` switch, and policy-level with expiry); `SecretScan` reports true file line numbers from the diff hunks
 - Stable fingerprints for de-duplication and analytics
 - Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set

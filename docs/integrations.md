@@ -24,7 +24,7 @@ The main routes are:
 
 In the reusable workflow, artefacts are uploaded with the `artifact-prefix` input (for example `eip-findings`, `eip-run-summary`). Download them in a later job or workflow with `actions/download-artifact` or `gh run download`.
 
-Use the finding **fingerprint** as the de-duplication key so the same finding does not open a second issue or work item on the next push.
+Use the finding **fingerprint** as the de-duplication key so the same finding does not open a second issue or work item on the next push. A `SecretScan` finding in a modified file is fingerprinted with its line in the file at the pull request head; a de-duplication key you stored for such a finding before that change, in an issue, a work item, persistence or blob data, does not match, so expect one new item per such finding once. Findings in new files and every other rule keep their fingerprints.
 
 ---
 

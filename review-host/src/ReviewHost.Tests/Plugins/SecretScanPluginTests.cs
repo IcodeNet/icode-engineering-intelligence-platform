@@ -70,7 +70,7 @@ public class SecretScanPluginTests : IDisposable
     public void DetectsAwsKey_InDiff()
     {
         var policy = WriteTempPolicy(DefaultSecretPolicy);
-        var diff = "+++ b/config.yml\n+aws_key: AKIAIOSFODNN7EXAMPLE\n";
+        var diff = "+++ b/config.yml\n@@ -0,0 +1,1 @@\n+aws_key: AKIAIOSFODNN7EXAMPLE\n";
         var ctx = new ReviewContext
         {
             RepoRoot = _repoRoot,
@@ -89,7 +89,7 @@ public class SecretScanPluginTests : IDisposable
     {
         var policy = WriteTempPolicy(DefaultSecretPolicy);
         var fakePat = "ghp_" + new string('A', 36);
-        var diff = $"+++ b/script.sh\n+TOKEN={fakePat}\n";
+        var diff = $"+++ b/script.sh\n@@ -0,0 +1,1 @@\n+TOKEN={fakePat}\n";
         var ctx = new ReviewContext
         {
             RepoRoot = _repoRoot,
@@ -106,7 +106,7 @@ public class SecretScanPluginTests : IDisposable
     public void CleanDiff_NoSecrets_ReturnsEmpty()
     {
         var policy = WriteTempPolicy(DefaultSecretPolicy);
-        var diff = "+++ b/app.ts\n+console.log('hello world');\n";
+        var diff = "+++ b/app.ts\n@@ -0,0 +1,1 @@\n+console.log('hello world');\n";
         var ctx = new ReviewContext
         {
             RepoRoot = _repoRoot,

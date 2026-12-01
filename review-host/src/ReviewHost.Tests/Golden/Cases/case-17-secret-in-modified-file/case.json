@@ -1,0 +1,13 @@
+{
+  "description": "acme-orders-web: an existing payments config gains a hard-coded (invented) live API key at line 42 of the file at the pull request head. The finding reports line 42, the line in the file, not 1, the position among the added lines; the Blocker gate fails.",
+  "skills": [
+    "SecretScan"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/payments/config.ts"
+  ],
+  "unifiedDiff": "diff --git a/src/server/payments/config.ts b/src/server/payments/config.ts\n--- a/src/server/payments/config.ts\n+++ b/src/server/payments/config.ts\n@@ -40,5 +40,6 @@ export const paymentsConfig = {\n   currency: 'GBP',\n   timeoutMs: 5000,\n+  apiKey: 'acme_live_Q7xT2mWk9LpR4vZs8NbY3cHd',\n   retries: 3,\n   region: 'eu-west-2',\n };\n",
+  "policyYaml": "gate:\n  failThreshold: Blocker\n  advisoryOnly: false\nsecretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: acme-live-key\n      regex: \"acme_live_[A-Za-z0-9]{24}\"\n",
+  "expectGatePass": false
+}

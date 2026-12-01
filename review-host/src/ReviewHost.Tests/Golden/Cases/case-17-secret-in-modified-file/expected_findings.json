@@ -1,0 +1,7 @@
+[
+  {
+    "Id": "SecretScan-acme-live-key",
+    "File": "src/server/payments/config.ts",
+    "Line": 42
+  }
+]

@@ -7,6 +7,9 @@ namespace ReviewHost.Core;
 /// Applies inline and policy-level suppressions to findings.
 /// Runs after all plugins complete but before gate logic.
 /// Suppressed findings remain in the list (audit trail) with IsSuppressed = true.
+/// Two inline markers exist: <c>eip-ignore:RULE</c> suppresses a finding on its own line or the line below, and
+/// <c>eip-ignore-file: RULE[, RULE...]</c> in the first <see cref="FileMarkerWindowLines"/> lines of a changed file suppresses
+/// the listed rules for the whole file, with or without a line number.
 /// </summary>
 public static class SuppressionEngine
 {
@@ -14,6 +17,19 @@ public static class SuppressionEngine
     private static readonly Regex InlineMarkerPattern = new(
         @"(?://|#|/\*)\s*eip-ignore\s*:\s*(\S+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Matches the start of a file-level marker: <c>// eip-ignore-file:</c>, <c># eip-ignore-file:</c>, <c>/* eip-ignore-file:</c>. The rule list is the rest of the line.</summary>
+    private static readonly Regex FileMarkerPattern = new(
+        @"(?://|#|/\*)\s*eip-ignore-file\s*:(?<rules>[^\r\n]*)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Same shape as a custom rule id: a letter, then letters, digits, '.', '_' or '-', at most 64 characters. <c>*</c> is not an id.</summary>
+    private static readonly Regex RuleIdPattern = new(
+        "^[A-Za-z][A-Za-z0-9._-]{0,63}$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>A file-level marker counts only in the first this many lines of a file.</summary>
+    public const int FileMarkerWindowLines = 10;
 
     /// <summary>
     /// Apply suppressions to findings. Returns a new list with suppression metadata set.
@@ -44,9 +60,9 @@ public static class SuppressionEngine
         var today = referenceDate ?? DateTime.UtcNow.Date;
 
         // Build inline suppression lookup: file -> line -> set of suppressed rule IDs
-        var inlineSuppressions = allowInline
+        var markers = allowInline
             ? BuildInlineSuppressions(repoRoot, changedFiles, skips)
-            : new Dictionary<string, Dictionary<int, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+            : new InlineSuppressionMap();
 
         // Build active policy suppressions (filter expired)
         var activePolicy = policySuppressions
@@ -59,12 +75,25 @@ public static class SuppressionEngine
         foreach (var f in findings)
         {
             // Check inline suppression first
-            if (IsInlineSuppressed(f, inlineSuppressions, out var inlineRule))
+            if (IsInlineSuppressed(f, markers.Lines, out var inlineRule))
             {
                 result.Add(f with
                 {
                     IsSuppressed = true,
                     SuppressionReason = $"Inline eip-ignore:{inlineRule}",
+                    SuppressionSource = "inline"
+                });
+                suppressedCount++;
+                continue;
+            }
+
+            // Then a file-level marker, which needs no line number
+            if (IsFileSuppressed(f, markers.Files, out var fileRule))
+            {
+                result.Add(f with
+                {
+                    IsSuppressed = true,
+                    SuppressionReason = $"Inline eip-ignore-file:{fileRule}",
                     SuppressionSource = "inline"
                 });
                 suppressedCount++;
@@ -91,6 +120,26 @@ public static class SuppressionEngine
         if (suppressedCount > 0)
             Console.WriteLine($"Suppression engine: {suppressedCount} finding(s) suppressed ({result.Count(r => r is { IsSuppressed: true, SuppressionSource: "inline" })} inline, {result.Count(r => r is { IsSuppressed: true, SuppressionSource: "policy" })} policy).");
 
+        if (markers.SecretScanEntries > 0 || markers.DroppedEntries > 0)
+        {
+            var parts = new List<string>();
+            if (markers.SecretScanEntries > 0)
+                parts.Add($"{markers.SecretScanEntries} eip-ignore-file entry(ies) named SecretScan and were not honoured; use a policy suppression with a file glob, which is read from the base commit");
+            if (markers.DroppedEntries > 0)
+                parts.Add($"{markers.DroppedEntries} eip-ignore-file entry(ies) were not valid rule ids and were ignored ('*' is not accepted, and a reason belongs on its own comment line)");
+            Console.WriteLine($"Suppression engine: {string.Join("; ", parts)}.");
+            result.Add(new Finding
+            {
+                Id = GateLogic.ConfigurationRule,
+                Severity = Severity.Info,
+                Rule = GateLogic.ConfigurationRule,
+                Message = $"File-level suppression markers: {string.Join("; ", parts)}.",
+                File = "",
+                Category = "Configuration",
+                Confidence = 1.0
+            });
+        }
+
         if (ignoredMarkers > 0)
         {
             Console.WriteLine($"Suppression engine: inline suppressions are disabled; {ignoredMarkers} eip-ignore marker(s) ignored.");
@@ -110,7 +159,7 @@ public static class SuppressionEngine
     }
 
     /// <summary>
-    /// Counts <c>eip-ignore</c> markers in the changed files. Files that are not safe to read (see <see cref="SafeFileReader"/>)
+    /// Counts <c>eip-ignore</c> markers, and <c>eip-ignore-file</c> markers in the first <see cref="FileMarkerWindowLines"/> lines, in the changed files. Files that are not safe to read (see <see cref="SafeFileReader"/>)
     /// are skipped and counted in <paramref name="skips"/>.
     /// </summary>
     internal static int CountInlineMarkers(string repoRoot, IReadOnlyList<string> changedFiles, SafeReadSkips? skips = null)
@@ -121,20 +170,43 @@ public static class SuppressionEngine
             var read = SafeFileReader.ReadLines(repoRoot, relPath);
             skips?.Record(read.Status, relPath);
             foreach (var line in read.Lines)
+            {
                 count += InlineMarkerPattern.Matches(line.Text).Count;
+                if (line.Number <= FileMarkerWindowLines)
+                    count += FileMarkerPattern.Matches(line.Text).Count;
+            }
         }
         return count;
     }
 
+    /// <summary>The suppressions that inline markers declare: per line, and per file.</summary>
+    internal sealed class InlineSuppressionMap
+    {
+        /// <summary>normalizedFile -> lineNumber -> rule ids suppressed on that line.</summary>
+        public Dictionary<string, Dictionary<int, HashSet<string>>> Lines { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>normalizedFile -> rule ids suppressed for the whole file.</summary>
+        public Dictionary<string, HashSet<string>> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>File-marker entries naming <see cref="SecretScanRule"/>, which a file marker does not suppress.</summary>
+        public int SecretScanEntries { get; set; }
+
+        /// <summary>File-marker entries that are not valid rule ids (<c>*</c> and a reason on the same line among them).</summary>
+        public int DroppedEntries { get; set; }
+    }
+
+    /// <summary>The rule that a file-level marker never suppresses: a pull request could hide every secret it adds with one comment.</summary>
+    public const string SecretScanRule = "SecretScan";
+
     /// <summary>
-    /// Scans changed files for <c>eip-ignore</c> markers. Returns a dictionary:
-    /// normalizedFile -> lineNumber -> set of rule IDs suppressed on that line.
+    /// Scans changed files for <c>eip-ignore</c> and <c>eip-ignore-file</c> markers.
     /// A marker on line N suppresses findings on lines N and N+1 (same line or line below).
+    /// A file marker in the first <see cref="FileMarkerWindowLines"/> lines suppresses its rules for the whole file.
     /// </summary>
-    internal static Dictionary<string, Dictionary<int, HashSet<string>>> BuildInlineSuppressions(
+    internal static InlineSuppressionMap BuildInlineSuppressions(
         string repoRoot, IReadOnlyList<string> changedFiles, SafeReadSkips? skips = null)
     {
-        var result = new Dictionary<string, Dictionary<int, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+        var result = new InlineSuppressionMap();
 
         foreach (var relPath in changedFiles)
         {
@@ -142,6 +214,7 @@ public static class SuppressionEngine
             skips?.Record(read.Status, relPath);
 
             var fileSuppressions = new Dictionary<int, HashSet<string>>();
+            var wholeFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var line in read.Lines)
             {
                 var matches = InlineMarkerPattern.Matches(line.Text);
@@ -155,16 +228,57 @@ public static class SuppressionEngine
                     // Also suppress the line below (marker can be on the line above)
                     AddSuppression(fileSuppressions, lineNumber + 1, ruleId);
                 }
+
+                if (line.Number <= FileMarkerWindowLines)
+                {
+                    foreach (Match m in FileMarkerPattern.Matches(line.Text))
+                    {
+                        var ids = ParseFileMarkerRules(m.Groups["rules"].Value, out var dropped);
+                        foreach (var id in ids)
+                        {
+                            if (string.Equals(id, SecretScanRule, StringComparison.OrdinalIgnoreCase))
+                                result.SecretScanEntries++;
+                            else
+                                wholeFile.Add(id);
+                        }
+                        result.DroppedEntries += dropped;
+                    }
+                }
             }
 
+            var normalized = relPath.Replace('\\', '/');
             if (fileSuppressions.Count > 0)
-            {
-                var normalized = relPath.Replace('\\', '/');
-                result[normalized] = fileSuppressions;
-            }
+                result.Lines[normalized] = fileSuppressions;
+            if (wholeFile.Count > 0)
+                result.Files[normalized] = wholeFile;
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Reads the rule list of a file-level marker: ids separated by commas, up to a closing <c>*/</c>. An entry that is not a valid
+    /// rule id, <c>*</c> included, is dropped and the other entries still apply, so a typo never widens a suppression.
+    /// </summary>
+    internal static IReadOnlyList<string> ParseFileMarkerRules(string text) => ParseFileMarkerRules(text, out _);
+
+    /// <summary>As <see cref="ParseFileMarkerRules(string)"/>, and reports in <paramref name="dropped"/> how many non-empty entries were not valid ids.</summary>
+    internal static IReadOnlyList<string> ParseFileMarkerRules(string text, out int dropped)
+    {
+        dropped = 0;
+        var end = text.IndexOf("*/", StringComparison.Ordinal);
+        if (end >= 0)
+            text = text[..end];
+        var ids = new List<string>();
+        foreach (var part in text.Split(','))
+        {
+            var id = part.Trim();
+            if (RuleIdPattern.IsMatch(id))
+                ids.Add(id);
+            else if (id.Length > 0)
+                dropped++;
+        }
+        return ids;
     }
 
     private static void AddSuppression(Dictionary<int, HashSet<string>> dict, int line, string ruleId)
@@ -202,6 +316,22 @@ public static class SuppressionEngine
         }
 
         return false;
+    }
+
+    private static bool IsFileSuppressed(
+        Finding f,
+        Dictionary<string, HashSet<string>> fileSuppressions,
+        out string matchedRule)
+    {
+        matchedRule = "";
+        if (string.IsNullOrEmpty(f.File))
+            return false;
+
+        if (!fileSuppressions.TryGetValue(f.File.Replace('\\', '/'), out var rules) || !rules.Contains(f.Rule))
+            return false;
+
+        matchedRule = f.Rule;
+        return true;
     }
 
     private static bool PolicyMatches(PolicySuppression suppression, Finding finding)

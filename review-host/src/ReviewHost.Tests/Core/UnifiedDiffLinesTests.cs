@@ -1,0 +1,162 @@
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+public class UnifiedDiffLinesTests
+{
+    private static string Diff(params string[] lines) => string.Join("\n", lines) + "\n";
+
+    [Fact]
+    public void ModifiedFile_ReportsNewFileLineNumbers_AcrossContextAndDeletedLines()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -10,6 +10,6 @@ function f() {",
+            " keep10",
+            "-old11",
+            "+new11",
+            " keep12",
+            "-old13",
+            "-old14",
+            "+new13",
+            "+new14",
+            " keep15");
+
+        var lines = UnifiedDiffLines.ParseAddedLines(diff).ByFile["src/a.ts"];
+
+        Assert.Equal(new[] { (11, "new11"), (13, "new13"), (14, "new14") }, lines.Select(l => (l.Number, l.Text)).ToArray());
+    }
+
+    [Fact]
+    public void MultipleHunksAndFiles_EachStartFromTheirOwnHeader()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,3 @@",
+            " one",
+            "+inserted2",
+            " two",
+            "@@ -40,2 +41,3 @@",
+            " ctx41",
+            " ctx42",
+            "+inserted43",
+            "diff --git a/b.ts b/b.ts",
+            "--- /dev/null",
+            "+++ b/b.ts",
+            "@@ -0,0 +1,2 @@",
+            "+first",
+            "+second");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(new[] { "src/a.ts", "b.ts" }, added.Order.ToArray());
+        Assert.Equal(new[] { 2, 43 }, added.ByFile["src/a.ts"].Select(l => l.Number).ToArray());
+        Assert.Equal(new[] { 1, 2 }, added.ByFile["b.ts"].Select(l => l.Number).ToArray());
+    }
+
+    [Fact]
+    public void CrLfDiff_DropsTheCarriageReturnAndKeepsTheNumbers()
+    {
+        var diff = "diff --git a/a.ts b/a.ts\r\n--- a/a.ts\r\n+++ b/a.ts\r\n@@ -1,2 +1,3 @@\r\n ctx\r\n+added2\r\n+added3\r\n";
+
+        var lines = UnifiedDiffLines.ParseAddedLines(diff).ByFile["a.ts"];
+
+        Assert.Equal(new[] { (2, "added2"), (3, "added3") }, lines.Select(l => (l.Number, l.Text)).ToArray());
+    }
+
+    [Fact]
+    public void NoNewlineMarker_IsNotALine()
+    {
+        var diff = Diff(
+            "--- a/a.ts",
+            "+++ b/a.ts",
+            "@@ -1,2 +1,2 @@",
+            " ctx",
+            "-old",
+            "\\ No newline at end of file",
+            "+new",
+            "\\ No newline at end of file",
+            "diff --git a/b.ts b/b.ts",
+            "--- a/b.ts",
+            "+++ b/b.ts",
+            "@@ -5,1 +5,2 @@",
+            " c5",
+            "+n6");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(new[] { (2, "new") }, added.ByFile["a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+        Assert.Equal(new[] { (6, "n6") }, added.ByFile["b.ts"].Select(l => (l.Number, l.Text)).ToArray());
+    }
+
+    [Fact]
+    public void AddedLineThatLooksLikeAFileHeader_IsContent()
+    {
+        var diff = Diff("--- a/n.txt", "+++ b/n.txt", "@@ -0,0 +1,2 @@", "+++ b/other.txt", "+second");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(new[] { "n.txt" }, added.Order.ToArray());
+        Assert.Equal(new[] { 1, 2 }, added.ByFile["n.txt"].Select(l => l.Number).ToArray());
+    }
+
+    [Fact]
+    public void DeletedFile_AndEmptyDiff_HaveNoAddedLines()
+    {
+        Assert.Empty(UnifiedDiffLines.ParseAddedLines(null).Order);
+        Assert.Empty(UnifiedDiffLines.ParseAddedLines("").Order);
+        Assert.Empty(UnifiedDiffLines.ParseAddedLines(Diff("--- a/x.ts", "+++ /dev/null", "@@ -1,1 +0,0 @@", "-gone")).Order);
+    }
+
+    [Fact]
+    public void AddedLinesOutsideAHunk_MarkTheFileUnparsed()
+    {
+        var added = UnifiedDiffLines.ParseAddedLines("+++ b/a.ts\n+orphan\n");
+
+        Assert.Empty(added.Order);
+        Assert.Contains("a.ts", added.UnparsedFiles);
+    }
+
+    [Fact]
+    public void WellFormedDiff_HasNoUnparsedFiles()
+    {
+        var diff = Diff("diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,2 @@", " c", "+n",
+            "diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1,1 +1,1 @@", "-x", "+y");
+
+        Assert.Empty(UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+    }
+
+    [Fact]
+    public void CombinedDiff_MarksTheFileUnparsed()
+    {
+        var diff = Diff("diff --cc a.ts", "--- a/a.ts", "+++ b/a.ts", "@@@ -1,2 -1,2 +1,3 @@@", "  c", "++merged", "  d");
+
+        Assert.Contains("a.ts", UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+    }
+
+    [Fact]
+    public void HunkCountTooLarge_DoesNotSwallowTheNextFile_AndMarksTheFirstUnparsed()
+    {
+        var diff = Diff("diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,5 @@", " c", "+n2",
+            "diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1,1 +1,2 @@", " c", "+secret3");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Contains("a.ts", added.UnparsedFiles);
+        Assert.DoesNotContain("b.ts", added.UnparsedFiles);
+        Assert.Equal(new[] { (2, "n2") }, added.ByFile["a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+        Assert.Equal(new[] { (2, "secret3") }, added.ByFile["b.ts"].Select(l => (l.Number, l.Text)).ToArray());
+    }
+
+    [Fact]
+    public void TruncatedDiff_MarksTheFileUnparsed()
+    {
+        var diff = Diff("--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,9 @@", " c", "+n2");
+
+        Assert.Contains("a.ts", UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+    }
+}

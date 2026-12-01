@@ -42,6 +42,7 @@ public class SecretScanSkillTests : IDisposable
             """);
         var diff = """
             +++ b/src/config.ts
+            @@ -0,0 +1,1 @@
             +const key = "AKIA1234567890ABCDEF";
             """;
         var skill = new SecretScanSkill();
@@ -56,6 +57,126 @@ public class SecretScanSkillTests : IDisposable
         Assert.Single(findings);
         Assert.Equal("SecretScan-AwsKey", findings[0].Id);
         Assert.Equal(Severity.Blocker, findings[0].Severity);
+    }
+
+    private const string AwsPolicy = """
+        secretScan:
+          enabled: true
+          severity: Blocker
+          patterns:
+            - id: AwsKey
+              regex: "AKIA[0-9A-Z]{16}"
+        """;
+
+    private IReadOnlyList<Finding> Scan(string diff, params string[] files)
+    {
+        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = WriteTempPolicy(AwsPolicy), UnifiedDiff = diff, ChangedFiles = files };
+        return new SecretScanSkill().Evaluate(ctx);
+    }
+
+    [Fact]
+    public void SecretInAModifiedFile_ReportsTheLineInTheFileAtTheHead()
+    {
+        var diff = string.Join("\n",
+            "diff --git a/src/config.ts b/src/config.ts",
+            "--- a/src/config.ts",
+            "+++ b/src/config.ts",
+            "@@ -118,3 +118,4 @@ export const config = {",
+            "   timeoutMs: 5000,",
+            "-  region: 'eu-west-1',",
+            "+  region: 'eu-west-2',",
+            "+  key: 'AKIA1234567890ABCDEF',",
+            "   retries: 3,",
+            "");
+
+        var finding = Assert.Single(Scan(diff, "src/config.ts"));
+
+        Assert.Equal("src/config.ts", finding.File);
+        Assert.Equal(120, finding.Line);
+    }
+
+    [Fact]
+    public void SecretsInSeveralHunksAndFiles_EachGetTheirOwnLine()
+    {
+        var diff = string.Join("\n",
+            "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,2 @@", " head", "+k1 AKIA1234567890ABCDEF",
+            "@@ -50,1 +51,2 @@", " mid", "+k2 AKIA1234567890ABCDEF",
+            "--- /dev/null", "+++ b/b.ts", "@@ -0,0 +1,1 @@", "+k3 AKIA1234567890ABCDEF",
+            "");
+
+        var lines = Scan(diff, "a.ts", "b.ts").Select(f => (f.File, f.Line)).ToArray();
+
+        Assert.Equal(new (string, int?)[] { ("a.ts", 2), ("a.ts", 52), ("b.ts", 1) }, lines);
+    }
+
+    [Fact]
+    public void SecretOnACrLfLineWithNoNewlineMarker_ReportsTheRightLine()
+    {
+        var diff = "--- a/a.ts\r\n+++ b/a.ts\r\n@@ -3,1 +3,2 @@\r\n ctx\r\n+key AKIA1234567890ABCDEF\r\n\\ No newline at end of file\r\n";
+
+        var finding = Assert.Single(Scan(diff, "a.ts"));
+
+        Assert.Equal(4, finding.Line);
+    }
+
+    [Fact]
+    public void ASecretThatAlreadyExisted_IsNotReported()
+    {
+        var diff = string.Join("\n", "--- a/a.ts", "+++ b/a.ts", "@@ -1,2 +1,3 @@", " key AKIA1234567890ABCDEF", " ctx", "+safe", "");
+
+        Assert.Empty(Scan(diff, "a.ts"));
+    }
+
+    private IReadOnlyList<Finding> ScanWithFiles(string diff, Dictionary<string, string> files)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"eip-skill-secret-unparsed-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (var (name, content) in files)
+                File.WriteAllText(Path.Combine(dir, name), content);
+            var ctx = new ReviewContext { RepoRoot = dir, PolicyPath = WriteTempPolicy(AwsPolicy), UnifiedDiff = diff, ChangedFiles = files.Keys.ToArray() };
+            return new SecretScanSkill().Evaluate(ctx);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void CombinedDiff_StillFindsTheSecret_ByReadingTheWholeFile()
+    {
+        var diff = string.Join("\n", "diff --cc a.ts", "--- a/a.ts", "+++ b/a.ts", "@@@ -1,2 -1,2 +1,3 @@@", "  c", "++key AKIA1234567890ABCDEF", "  d", "");
+
+        var finding = Assert.Single(ScanWithFiles(diff, new() { ["a.ts"] = "c\nkey AKIA1234567890ABCDEF\nd\n" }));
+
+        Assert.Equal("a.ts", finding.File);
+        Assert.Equal(2, finding.Line);
+    }
+
+    [Fact]
+    public void HunkCountOneTooLarge_StillFindsASecretInTheNextFile()
+    {
+        var diff = string.Join("\n",
+            "diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,3 @@", " c", "+safe",
+            "diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1,1 +1,2 @@", " c", "+key AKIA1234567890ABCDEF", "");
+
+        var findings = ScanWithFiles(diff, new() { ["a.ts"] = "c\nsafe\n", ["b.ts"] = "c\nkey AKIA1234567890ABCDEF\n" });
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("b.ts", finding.File);
+        Assert.Equal(2, finding.Line);
+    }
+
+    [Fact]
+    public void TruncatedDiff_StillFindsTheSecret_AndDoesNotReportItTwice()
+    {
+        var diff = string.Join("\n", "--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,9 @@", " c", "+key AKIA1234567890ABCDEF", "");
+
+        var finding = Assert.Single(ScanWithFiles(diff, new() { ["a.ts"] = "c\nkey AKIA1234567890ABCDEF\n" }));
+
+        Assert.Equal(2, finding.Line);
     }
 
     private static string FallbackPolicy(string dir)

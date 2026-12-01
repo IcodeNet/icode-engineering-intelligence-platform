@@ -250,7 +250,27 @@ For one line of code, use an inline marker on the line or on the line above it:
 /* eip-ignore:* */
 ```
 
-An inline marker matches a finding by file and line number, so it works only for findings that carry a line number. `ArchitectureBoundary` and `TestExpectation` findings have none: use a policy suppression for them. `SecretScan` reports the position among the added lines of the file, which equals the file line only for a new file; use a policy suppression with a `file` glob for secrets in modified files.
+An inline marker matches a finding by file and line number, so it works only for findings that carry a line number. `SecretScan` reports the line in the file at the pull request head, taken from the diff hunks, for new and modified files alike, so a marker on or above the line works in both. A fingerprint includes the line, so a `SecretScan` finding in a modified file takes a new fingerprint once, and a fingerprint-based de-duplication opens it as new once (see [integrations](../integrations.md)). `ArchitectureBoundary` and `TestExpectation` findings have no line: suppress them for a whole file with a file marker, or with a policy suppression.
+
+### Suppress a rule for a whole file
+
+A file marker lists rules to suppress for every finding in the file, with or without a line number. Put it in a comment in the first 10 lines of the changed file:
+
+```text
+// eip-ignore-file: ArchitectureBoundary
+# eip-ignore-file: ArchitectureBoundary, Custom-no-console-log
+/* eip-ignore-file: TestExpectation, PrRisk */
+```
+
+- The marker applies only to the file that holds it. The rule names are the finding rules listed above, matched without regard to case.
+- A rule id has the shape of a custom rule id: a letter, then letters, digits, `.`, `_` or `-`, at most 64 characters. An entry that is not a valid id is dropped and the other entries still apply.
+- `SecretScan` is not accepted in a file marker: a pull request could hide every secret it adds with one comment on line 1. A line marker covers one visible line. To suppress `SecretScan` for a file, use a policy suppression with a `file` glob; the workflow reads the policy from the base commit, so a pull request cannot add one. A file marker that names `SecretScan` is not honoured, and one Info `EIP-Config` finding reports it.
+- `*` is not accepted. A line marker that uses `*` covers one line; the same wildcard on a file would silence every check on the file, secrets included, with one comment. List the rules instead, so each suppressed rule is visible in review and in `SuppressionReason`.
+- A marker after line 10 has no effect. The rule list is the rest of the line; write the reason on a separate comment line. A reason on the same line makes that entry an invalid id: it is dropped, and the one Info `EIP-Config` finding reports how many entries were dropped.
+- The host matches markers in the text of the first lines and does not parse code, so a marker inside a string or a test fixture in those lines is honoured, as a line marker is.
+- File markers follow `inlineSuppressions.enabled`. When it is `false` they are ignored and counted with the other markers in the one Info `EIP-Config` finding.
+- A suppressed finding reports `SuppressionReason` `Inline eip-ignore-file:<Rule>` and `SuppressionSource` `inline`. A line marker is checked first, then a file marker, then policy suppressions.
+- A finding with no file, such as an `EIP-Config` finding, cannot be suppressed by a file marker.
 
 ### Turn inline markers off for gating
 

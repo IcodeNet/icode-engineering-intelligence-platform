@@ -65,10 +65,14 @@ public static class DiffService
         return result;
     }
 
-    /// <summary>Returns unified diff (git diff base head).</summary>
+    /// <summary>
+    /// Returns the unified diff (<c>git diff base head</c>) in a fixed shape: no colour, no external diff or text conversion drivers,
+    /// <c>a/</c> and <c>b/</c> path prefixes whatever the runner's git configuration says, and unquoted non-ASCII paths.
+    /// </summary>
     public static string? GetUnifiedDiff(string repoRoot, string baseSha, string headSha)
     {
-        var output = RunGit(repoRoot, "diff", baseSha, headSha);
+        var output = RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", baseSha, headSha);
         return string.IsNullOrWhiteSpace(output) ? null : output;
     }
 

@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
@@ -29,7 +30,7 @@ public sealed class SecretScanSkill : IReviewSkill
 
         if (!string.IsNullOrEmpty(context.UnifiedDiff))
         {
-            ScanDiff(context.UnifiedDiff, config, findings);
+            ScanDiff(context.UnifiedDiff, config, findings, repoRoot, context.ReadSkips);
         }
         else
         {
@@ -45,32 +46,45 @@ public sealed class SecretScanSkill : IReviewSkill
         return findings;
     }
 
-    private static void ScanDiff(string diff, SecretScanConfig config, List<Finding> findings)
+    /// <summary>
+    /// Scans the added lines of the diff. A finding's line is the line's number in the file at the pull request head, taken from
+    /// the hunk headers, so it matches the file for new and modified files alike. A file whose diff the parser cannot follow
+    /// (see <see cref="AddedLines.UnparsedFiles"/>) is scanned whole through <see cref="SafeFileReader"/>, so a secret is never
+    /// dropped without a finding; a result already found on the parsed lines is not added twice.
+    /// </summary>
+    private static void ScanDiff(string diff, SecretScanConfig config, List<Finding> findings, string repoRoot, SafeReadSkips skips)
     {
-        string? currentFile = null;
-        var lineNum = 0;
-        foreach (var line in diff.Split('\n'))
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+        foreach (var file in added.Order)
         {
-            if (line.StartsWith("+++ b/"))
+            foreach (var line in added.ByFile[file])
             {
-                currentFile = line["+++ b/".Length..].Trim();
-                lineNum = 0;
-            }
-            else if (line.StartsWith("+") && !line.StartsWith("+++"))
-            {
-                lineNum++;
-                var content = line[1..];
                 foreach (var pattern in config.Patterns)
                 {
                     try
                     {
-                        if (Regex.IsMatch(content, pattern.Regex))
+                        if (Regex.IsMatch(line.Text, pattern.Regex))
                         {
-                            findings.Add(CreateFinding(config.Severity, pattern.Id, currentFile ?? "", lineNum));
+                            findings.Add(CreateFinding(config.Severity, pattern.Id, file, line.Number));
                         }
                     }
                     catch (RegexMatchTimeoutException) { }
                 }
+            }
+        }
+
+        foreach (var file in added.UnparsedFiles)
+        {
+            var read = SafeFileReader.ReadText(repoRoot, file);
+            skips.Record(read.Status, file);
+            if (read.Status != SafeReadStatus.Ok)
+                continue;
+            var whole = new List<Finding>();
+            ScanContent(read.Text, file, config, whole);
+            foreach (var f in whole)
+            {
+                if (!findings.Any(e => e.Id == f.Id && e.File == f.File && e.Line == f.Line))
+                    findings.Add(f);
             }
         }
     }
