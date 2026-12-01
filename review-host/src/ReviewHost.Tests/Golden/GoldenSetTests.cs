@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Tests.Golden;
 
 namespace ReviewHost.Tests.Golden;
@@ -112,5 +113,29 @@ public class GoldenSetTests : IDisposable
         // The synthetic golden set is curated to match exactly, so both averages must be 1.0.
         Assert.Equal(1.0, avgPrecision, precision: 6);
         Assert.Equal(1.0, avgRecall, precision: 6);
+    }
+
+    [Fact]
+    public void LineShiftCase_KeepsTheV2FingerprintWhileTheLineAndV1Move()
+    {
+        // case-18: the same invented secret at line 42 (case.json) and at line 45 (case.shifted.json).
+        var caseDir = Path.Combine(GoldenTestRunner.GetGoldenBasePath(), "case-18-line-shift-fingerprint");
+        var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        Finding Run(string file)
+        {
+            var input = System.Text.Json.JsonSerializer.Deserialize<GoldenCaseInput>(File.ReadAllText(Path.Combine(caseDir, file)), options)!;
+            var findings = GoldenCaseEngine.Run(input, _tempFiles).Findings;
+            var one = Assert.Single(findings);
+            var withV1 = ReviewHost.Core.FingerprintHelper.PopulateFingerprints(new[] { one });
+            return ReviewHost.Core.FingerprintHelper.PopulateFingerprintsV2(withV1)[0];
+        }
+
+        var original = Run("case.json");
+        var shifted = Run("case.shifted.json");
+
+        Assert.Equal(42, original.Line);
+        Assert.Equal(45, shifted.Line);
+        Assert.NotEqual(original.Fingerprint, shifted.Fingerprint);
+        Assert.Equal(original.FingerprintV2, shifted.FingerprintV2);
     }
 }

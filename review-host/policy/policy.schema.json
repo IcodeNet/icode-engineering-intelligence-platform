@@ -18,6 +18,10 @@
           "type": ["boolean", "integer", "string"],
           "description": "true (default): the gate always passes. false: a gate failure exits the Review Host with code 1."
         },
+        "newFindingsOnly": {
+          "type": ["boolean", "integer", "string"],
+          "description": "true: only findings whose status is new (not in the baseline from EIP_BASELINE_PATH) can fail the gate. Without a baseline every finding is new. Default false."
+        },
         "pluginTimeoutSeconds": {"description": "Seconds each plugin may run. Default 30.", "type": "integer"}
       },
       "additionalProperties": false

@@ -158,6 +158,16 @@ if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && war
     findings = findings!.Concat(truncationFindings).ToList();
 }
 
+// Optional baseline: a previous findings.json or baseline.json named by EIP_BASELINE_PATH. Without one every finding is new.
+IReadOnlySet<string>? baselineFingerprints = null;
+var baselinePath = Environment.GetEnvironmentVariable("EIP_BASELINE_PATH");
+if (!string.IsNullOrWhiteSpace(baselinePath))
+{
+    baselineFingerprints = BaselineStore.Load(baselinePath.Trim(), out var baselineError);
+    if (baselineFingerprints == null)
+        configWarnings.Add($"EIP_BASELINE_PATH: the baseline {baselineError}; every finding is treated as new.");
+}
+
 // Configuration warnings as Info findings (no step failure; appear in report).
 if (configWarnings.Count > 0)
 {
@@ -176,6 +186,9 @@ if (context.ReadSkips.ToNote("Safe file reads") is { } readSkipNote)
 
 // Compute fingerprints for findings that don't already have one
 findings = FingerprintHelper.PopulateFingerprints(findings).ToList();
+findings = FingerprintHelper.PopulateFingerprintsV2(findings).ToList();
+var (statusFindings, baselineSummary) = BaselineStore.Apply(findings, baselineFingerprints);
+findings = statusFindings;
 
 executionTimer.Stop();
 
@@ -217,13 +230,14 @@ metadata = metadata with
 var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.ChangedFiles);
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
 ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins);
+BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
 // so the host decides here, after the artefacts are written, and records the failure in run-summary.json.
 var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun;
 
 // Write run summary
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, baselineSummary);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present

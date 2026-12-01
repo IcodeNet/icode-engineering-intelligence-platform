@@ -29,7 +29,8 @@ What makes the output auditable and safe to rely on.
 - Policy read from the pull request base commit by default (`policy-source`), so a pull request cannot change the policy it is judged by
 - SARIF 2.1.0 output with inline Code Scanning annotations
 - Suppression engine (inline `eip-ignore` by line and `eip-ignore-file` by file, both behind the `inlineSuppressions.enabled` switch, and policy-level with expiry); `SecretScan` reports true file line numbers from the diff hunks
-- Stable fingerprints for de-duplication and analytics
+- Stable fingerprints for de-duplication and analytics, plus a line-independent fingerprint v2 (`eip/v2` in SARIF)
+- Finding lifecycle, partly: each finding is `new` or `existing` against a baseline file (`EIP_BASELINE_PATH`), `run-summary.json` lists resolved findings, and `gate.newFindingsOnly` gates on new findings only. Producing and publishing the baseline per default branch in the reusable workflow is planned
 - Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
 - Policy validation (unknown sections and keys and wrong types become `EIP-Config` findings) and a JSON Schema for editor completion
@@ -78,7 +79,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 
 | Capability | What it adds |
 |-----------|--------------|
-| **Finding lifecycle** | Track findings across runs by fingerprint and report new, recurring and resolved findings. |
+| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Remaining: the workflow publishes the default branch baseline automatically, and trends across runs. |
 | **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
 | **Leadership dashboard** | Aggregate run summaries across repositories into risk, quality and trend views. |
 | **Suggested fixes** | For a subset of deterministic rules, include a suggested patch or "how to fix" note. |

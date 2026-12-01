@@ -1,0 +1,13 @@
+{
+  "description": "acme-orders-web: an existing payments config gains a hard-coded (invented) live API key at line 42. The companion case.shifted.json puts the same key at line 45 after three lines are added above it. The finding line moves; the v2 fingerprint (no line number) holds and the v1 fingerprint changes. The Blocker gate fails in both.",
+  "skills": [
+    "SecretScan"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/payments/config.ts"
+  ],
+  "unifiedDiff": "diff --git a/src/server/payments/config.ts b/src/server/payments/config.ts\n--- a/src/server/payments/config.ts\n+++ b/src/server/payments/config.ts\n@@ -43,5 +43,6 @@ export const paymentsConfig = {\n   currency: 'GBP',\n   timeoutMs: 5000,\n+  apiKey: 'acme_live_Q7xT2mWk9LpR4vZs8NbY3cHd',\n   retries: 3,\n   region: 'eu-west-2',\n };\n",
+  "policyYaml": "gate:\n  failThreshold: Blocker\n  advisoryOnly: false\nsecretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: acme-live-key\n      regex: \"acme_live_[A-Za-z0-9]{24}\"\n",
+  "expectGatePass": false
+}

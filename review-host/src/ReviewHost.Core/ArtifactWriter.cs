@@ -8,7 +8,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class ArtifactWriter
 {
-    public const string SchemaVersion = "1.3";
+    public const string SchemaVersion = "1.4";
 
     public static void Write(
         string outputDir,
@@ -86,6 +86,9 @@ public static class ArtifactWriter
                 f.Suggestion,
                 f.Confidence,
                 f.Fingerprint,
+                // Schema 1.4: line-independent fingerprint and lifecycle status (new | existing).
+                fingerprintV2 = f.FingerprintV2,
+                status = f.Status ?? FindingStatus.New,
                 f.RuleDocUrl,
                 f.IsSuppressed,
                 f.SuppressionReason,

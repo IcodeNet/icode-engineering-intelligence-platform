@@ -19,7 +19,8 @@ public static class RunSummaryWriter
     public static RunSummary Build(
         IReadOnlyList<Finding> findings,
         ArtifactMetadata? metadata,
-        bool gatePassed)
+        bool gatePassed,
+        BaselineSummary? baseline = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -88,7 +89,8 @@ public static class RunSummaryWriter
             PrRiskMetrics = prRisk,
             Trend = trend,
             Policy = metadata?.Stamp?.Policy,
-            Eip = metadata?.Stamp?.Eip
+            Eip = metadata?.Stamp?.Eip,
+            Baseline = baseline
         };
     }
 }
@@ -120,6 +122,8 @@ public sealed record RunSummary
     public PolicyStamp? Policy { get; init; }
     /// <summary>EIP version and commit that produced the run (schema 1.1).</summary>
     public EipStamp? Eip { get; init; }
+    /// <summary>New, existing and resolved counts against the baseline; additive, null when the run did not compare.</summary>
+    public BaselineSummary? Baseline { get; init; }
 }
 
 /// <summary>Per-run trend aggregates for reporting and dashboards.</summary>

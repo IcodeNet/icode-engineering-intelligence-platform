@@ -27,6 +27,7 @@ Defaults that matter when you write a section:
 | `incidentFeedback` | `enabled` | Off |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
+| `gate` | `newFindingsOnly` | `false` |
 
 The run log lists which sections come from your repository and which from the base.
 
@@ -301,6 +302,17 @@ gate:
   advisoryOnly: true
   pluginTimeoutSeconds: 30
 ```
+
+Block only on findings that are new since a baseline:
+
+```yaml
+gate:
+  failThreshold: Major
+  advisoryOnly: false
+  newFindingsOnly: true
+```
+
+A finding is `new` unless its v2 fingerprint (rule, file, normalised text and occurrence, with no line number) is in the baseline named by the `EIP_BASELINE_PATH` environment variable, a previous `baseline.json` or `findings.json`. Without a baseline every finding is new, so the setting changes nothing. Suppressed, AI, `EIP-Config` and advisory-only findings never gate, whatever their status. The reusable workflow does not yet publish or supply a baseline; a run of the Review Host outside the workflow can set the variable. The default is `false`.
 
 Block on `Major` and above, keep two plugins advisory:
 

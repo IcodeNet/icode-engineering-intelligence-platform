@@ -106,12 +106,14 @@ public static class SarifWriter
             result["locations"] = new[] { location };
         }
 
-        if (!string.IsNullOrEmpty(f.Fingerprint))
+        if (!string.IsNullOrEmpty(f.Fingerprint) || !string.IsNullOrEmpty(f.FingerprintV2))
         {
-            result["partialFingerprints"] = new Dictionary<string, string>
-            {
-                ["eip/v1"] = f.Fingerprint
-            };
+            var partial = new Dictionary<string, string>();
+            if (!string.IsNullOrEmpty(f.Fingerprint))
+                partial["eip/v1"] = f.Fingerprint;
+            if (!string.IsNullOrEmpty(f.FingerprintV2))
+                partial["eip/v2"] = f.FingerprintV2;
+            result["partialFingerprints"] = partial;
         }
 
         var properties = new Dictionary<string, object>();

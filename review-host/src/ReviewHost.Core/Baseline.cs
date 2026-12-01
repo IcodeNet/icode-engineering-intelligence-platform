@@ -1,0 +1,128 @@
+using System.Text.Json;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>Counts and resolved findings from comparing a run with a baseline (run-summary.json <c>Baseline</c>).</summary>
+public sealed record BaselineSummary
+{
+    /// <summary>True when a baseline was loaded; false means every finding is new.</summary>
+    public bool Provided { get; init; }
+    public int NewFindings { get; init; }
+    public int ExistingFindings { get; init; }
+    /// <summary>Baseline findings absent from this run's active findings.</summary>
+    public int ResolvedCount { get; init; }
+    /// <summary>v2 fingerprints of resolved findings, sorted, at most <see cref="BaselineStore.MaxResolvedListed"/>.</summary>
+    public IReadOnlyList<string> ResolvedFingerprints { get; init; } = [];
+}
+
+/// <summary>
+/// Reads and writes the baseline: the v2 fingerprints of the active findings of an earlier run.
+/// A baseline is either the compact <c>baseline.json</c> this host writes
+/// (<c>{ "schemaVersion", "kind": "eip-baseline", ..., "fingerprints": [...] }</c>) or a previous <c>findings.json</c>.
+/// </summary>
+public static class BaselineStore
+{
+    public const string FileName = "baseline.json";
+    public const string SchemaVersion = "1.0";
+    public const int MaxResolvedListed = 100;
+    private const long MaxBytes = 20 * 1024 * 1024;
+
+    /// <summary>Reads the v2 fingerprints from a baseline file. Returns null and sets <paramref name="error"/> when it cannot be used.</summary>
+    public static IReadOnlySet<string>? Load(string path, out string? error)
+    {
+        error = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) { error = "file not found"; return null; }
+            if (info.Length > MaxBytes) { error = "file is larger than 20 MB"; return null; }
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "not a JSON object"; return null; }
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            if (TryGet(doc.RootElement, "fingerprints", out var fps) && fps.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var e in fps.EnumerateArray())
+                    if (e.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(e.GetString()))
+                        set.Add(e.GetString()!);
+                return set;
+            }
+            if (TryGet(doc.RootElement, "findings", out var findings) && findings.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var f in findings.EnumerateArray())
+                {
+                    if (f.ValueKind != JsonValueKind.Object) continue;
+                    if (TryGet(f, "isSuppressed", out var sup) && sup.ValueKind == JsonValueKind.True) continue;
+                    if (TryGet(f, "fingerprintV2", out var fp) && fp.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(fp.GetString()))
+                        set.Add(fp.GetString()!);
+                }
+                return set;
+            }
+            error = "no 'fingerprints' or 'findings' array";
+            return null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            error = ex is JsonException ? "not valid JSON" : "cannot be read";
+            return null;
+        }
+    }
+
+    private static bool TryGet(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var p in obj.EnumerateObject())
+        {
+            if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = p.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
+
+    /// <summary>Sets <see cref="Finding.Status"/> on every finding and compares the run with the baseline (null: no baseline, all new).</summary>
+    public static (IReadOnlyList<Finding> Findings, BaselineSummary Summary) Apply(IReadOnlyList<Finding> findings, IReadOnlySet<string>? baseline)
+    {
+        var result = findings
+            .Select(f => f with
+            {
+                Status = baseline != null && f.FingerprintV2 != null && baseline.Contains(f.FingerprintV2)
+                    ? FindingStatus.Existing
+                    : FindingStatus.New
+            })
+            .ToList();
+        var active = result.Where(f => !f.IsSuppressed).ToList();
+        List<string> resolved = baseline == null
+            ? new List<string>()
+            : baseline.Except(active.Where(f => f.FingerprintV2 != null).Select(f => f.FingerprintV2!), StringComparer.Ordinal)
+                .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        return (result, new BaselineSummary
+        {
+            Provided = baseline != null,
+            NewFindings = active.Count(f => f.Status == FindingStatus.New),
+            ExistingFindings = active.Count(f => f.Status == FindingStatus.Existing),
+            ResolvedCount = resolved.Count,
+            ResolvedFingerprints = resolved.Take(MaxResolvedListed).ToList()
+        });
+    }
+
+    /// <summary>Writes baseline.json: the sorted distinct v2 fingerprints of the active findings.</summary>
+    public static void Write(string outputDir, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata)
+    {
+        Directory.CreateDirectory(outputDir);
+        var payload = new
+        {
+            schemaVersion = SchemaVersion,
+            kind = "eip-baseline",
+            repository = metadata?.Repository,
+            headSha = metadata?.HeadSha,
+            branch = metadata?.Branch,
+            timestamp = metadata?.Timestamp ?? DateTime.UtcNow,
+            fingerprints = findings.Where(f => !f.IsSuppressed && f.FingerprintV2 != null)
+                .Select(f => f.FingerprintV2!).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList()
+        };
+        File.WriteAllText(Path.Combine(outputDir, FileName), JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
+    }
+}
