@@ -92,8 +92,8 @@ public class AiClientFactoryTests
 
     [Theory]
     [InlineData("mistral")]
-    [InlineData("openai")]
     [InlineData("anthropic")]
+    [InlineData("bedrock")]
     public void Create_AnUnsupportedProvider_ThrowsAConfigurationException_WithoutEchoingTheValue(string provider)
     {
         var ex = Assert.Throws<AiConfigurationException>(() => AiClientFactory.Create(Config(provider)));
