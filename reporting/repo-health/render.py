@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Render the weekly repo health workflow from its template.
 
-Usage: render.py [params.json] > repo-health.yml
+Usage: render.py [--default] [params.json] > repo-health.yml
+
+With --default the script renders repo-health-default.template.yml (a workflow that runs
+REPORT_COMMAND, no pnpm) and reads params-default.json unless a params file is given.
 
 Every {{PLACEHOLDER}} in repo-health.template.yml must have a value in the params file
 (default: params.json next to this script). The script stops with a non-zero exit code and a
@@ -61,10 +64,15 @@ def load_params(path: pathlib.Path) -> dict:
 
 def main(argv: list) -> int:
     here = pathlib.Path(__file__).resolve().parent
-    params_path = pathlib.Path(argv[1]) if len(argv) > 1 else here / "params.json"
+    args = argv[1:]
+    default = "--default" in args
+    args = [a for a in args if a != "--default"]
+    stem = "params-default.json" if default else "params.json"
+    template_name = "repo-health-default.template.yml" if default else "repo-health.template.yml"
+    params_path = pathlib.Path(args[0]) if args else here / stem
     try:
         params = load_params(params_path)
-        template = (here / "repo-health.template.yml").read_text(encoding="utf-8")
+        template = (here / template_name).read_text(encoding="utf-8")
         sys.stdout.write(render(template, params))
     except RenderError as err:
         sys.stderr.write(f"render.py: {err}\n")
