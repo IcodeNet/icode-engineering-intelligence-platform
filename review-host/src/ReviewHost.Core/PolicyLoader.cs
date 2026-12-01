@@ -655,6 +655,10 @@ public static class PolicyLoader
             BaseUrl = string.IsNullOrEmpty(baseUrl) ? null : baseUrl,
             AllowPrivateNetwork = GetBool(section, "allowPrivateNetwork", false),
             AllowedHosts = GetStringList(section, "allowedHosts").Select(h => h.Trim()).Where(h => h.Length > 0).ToList(),
+            AllowedProviders = GetStringList(section, "allowedProviders").Select(p => p.Trim().ToLowerInvariant()).Where(p => p.Length > 0).ToList(),
+            AllowedModels = GetStringList(section, "allowedModels").Select(m => m.Trim()).Where(m => m.Length > 0).ToList(),
+            Fallback = ReadFallback(section, out _, out _),
+            MaxCostPerRun = GetCostCap(section),
             ResponseFormat = AiResponseFormats.Normalise(GetString(section, "responseFormat")),
             TimeoutSeconds = timeoutSeconds,
             MaxTokens = maxTokens,
@@ -668,6 +672,50 @@ public static class PolicyLoader
             CostCurrency = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant()
         };
     }
+
+    /// <summary>
+    /// The entries of <c>ai.fallback</c>: maps with a <c>provider</c> and a <c>model</c> (both required) and an optional <c>baseUrl</c>. A list entry that is not a map, or lacks a provider or a model,
+    /// is left out and counted in <paramref name="invalid"/>; entries after the <see cref="AIConfig.MaxFallbackEntries"/>th valid one are left out and counted in <paramref name="ignored"/>.
+    /// </summary>
+    private static IReadOnlyList<AiFallbackEntry> ReadFallback(Dictionary<object, object> section, out int invalid, out int ignored)
+    {
+        invalid = 0;
+        ignored = 0;
+        var entries = new List<AiFallbackEntry>();
+        var list = GetList(section, "fallback");
+        if (list == null)
+            return entries;
+        foreach (var item in list)
+        {
+            if (item is not Dictionary<object, object> d)
+            {
+                invalid++;
+                continue;
+            }
+
+            var provider = GetString(d, "provider")?.Trim().ToLowerInvariant();
+            var model = GetString(d, "model")?.Trim();
+            if (string.IsNullOrEmpty(provider) || string.IsNullOrEmpty(model))
+            {
+                invalid++;
+                continue;
+            }
+
+            if (entries.Count >= AIConfig.MaxFallbackEntries)
+            {
+                ignored++;
+                continue;
+            }
+
+            var baseUrl = GetString(d, "baseUrl")?.Trim();
+            entries.Add(new AiFallbackEntry(provider, model, string.IsNullOrEmpty(baseUrl) ? null : baseUrl));
+        }
+
+        return entries;
+    }
+
+    /// <summary><c>ai.maxCostPerRun</c>: a number of at least 0; a missing, non-numeric or negative value is null (no cap).</summary>
+    private static decimal? GetCostCap(Dictionary<object, object> section) => GetRate(section, "maxCostPerRun");
 
     private const int DefaultAiTimeoutSeconds = 60;
     private const int MaxAiTimeoutSeconds = 600;
@@ -724,6 +772,17 @@ public static class PolicyLoader
                 && rate < 0)
                 warnings.Add($"ai.{key}: '{SanitiseForMessage(text)}' is negative; ignored");
         }
+
+        if (GetString(section, "maxCostPerRun") is { } capText
+            && decimal.TryParse(capText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cap)
+            && cap < 0)
+            warnings.Add($"ai.maxCostPerRun: '{SanitiseForMessage(capText)}' is negative; ignored");
+
+        ReadFallback(section, out var invalidFallback, out var ignoredFallback);
+        if (invalidFallback > 0)
+            warnings.Add($"ai.fallback: {invalidFallback.ToString(System.Globalization.CultureInfo.InvariantCulture)} entr{(invalidFallback == 1 ? "y needs" : "ies need")} a provider and a model; {(invalidFallback == 1 ? "it is" : "they are")} ignored");
+        if (ignoredFallback > 0)
+            warnings.Add($"ai.fallback: only the first {AIConfig.MaxFallbackEntries.ToString(System.Globalization.CultureInfo.InvariantCulture)} entries are used; {ignoredFallback.ToString(System.Globalization.CultureInfo.InvariantCulture)} ignored");
 
         var input = GetRate(section, "costPerMillionInputTokens");
         var output = GetRate(section, "costPerMillionOutputTokens");

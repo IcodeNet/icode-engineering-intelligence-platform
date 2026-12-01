@@ -56,11 +56,14 @@ public static class AiClientFactory
     /// The model or deployment name to call. For <c>azure-openai</c> the <c>AZURE_AI_DEPLOYMENT</c> variable, when set, takes
     /// precedence over <c>ai.model</c> (<c>ai.deployment</c>).
     /// </summary>
-    public static string ResolveModel(AIConfig config)
+    public static string ResolveModel(AIConfig config) => ResolveModel(config, Environment.GetEnvironmentVariable);
+
+    /// <summary>As <see cref="ResolveModel(AIConfig)"/>, reading the environment variable through <paramref name="getVariable"/>.</summary>
+    internal static string ResolveModel(AIConfig config, Func<string, string?> getVariable)
     {
         if (NormaliseProvider(config.Provider) == AzureOpenAi)
         {
-            var fromEnvironment = Environment.GetEnvironmentVariable(AzureDeploymentVariable);
+            var fromEnvironment = getVariable(AzureDeploymentVariable);
             if (!string.IsNullOrWhiteSpace(fromEnvironment))
                 return fromEnvironment;
         }
@@ -102,11 +105,55 @@ public static class AiClientFactory
     /// <summary>As <see cref="GetConfigWarnings(AIConfig)"/>, reading the environment variables through <paramref name="getVariable"/>.</summary>
     internal static IReadOnlyList<string> GetConfigWarnings(AIConfig config, Func<string, string?> getVariable)
     {
+        var warnings = new List<string>(GetProviderWarnings(config, ResolveModel(config, getVariable), getVariable));
+
+        if (config.MaxCostPerRun.HasValue && !AiGovernance.RatesKnown(config))
+            warnings.Add("ai.maxCostPerRun: set costPerMillionInputTokens and costPerMillionOutputTokens so that a call can be priced; AI review skipped.");
+
+        for (var i = 0; i < config.Fallback.Count; i++)
+        {
+            var entry = config.Fallback[i];
+            var entryConfig = config with { Provider = entry.Provider, Deployment = entry.Model, BaseUrl = entry.BaseUrl, Fallback = Array.Empty<AiFallbackEntry>() };
+            foreach (var warning in GetProviderWarnings(entryConfig, entry.Model, getVariable))
+                warnings.Add(FallbackNote(i, warning));
+        }
+
+        return warnings;
+    }
+
+    /// <summary>One note for a <c>ai.fallback</c> entry: the note of the entry's provider with its closing "skipped" words replaced by "the entry is not used".</summary>
+    private static string FallbackNote(int index, string warning)
+    {
+        var text = warning;
+        foreach (var suffix in new[] { "; AI review skipped.", "; plugin skipped." })
+        {
+            if (text.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                text = text[..^suffix.Length];
+                break;
+            }
+        }
+
+        return $"ai.fallback[{index.ToString(System.Globalization.CultureInfo.InvariantCulture)}]: {text}; the entry is not used.";
+    }
+
+    /// <summary>
+    /// The notes for one provider entry (the policy provider, or a fallback entry made into a configuration): an unsupported provider, a provider or model
+    /// that <c>ai.allowedProviders</c> or <c>ai.allowedModels</c> refuses, a refused <c>ai.baseUrl</c> or host, and missing credentials.
+    /// </summary>
+    private static IReadOnlyList<string> GetProviderWarnings(AIConfig config, string model, Func<string, string?> getVariable)
+    {
         var warnings = new List<string>();
         var provider = NormaliseProvider(config.Provider);
         if (!IsSupportedProvider(provider))
         {
             warnings.Add($"ai.provider: {UnsupportedProviderMessage()}; AI review skipped.");
+            return warnings;
+        }
+
+        if (AiGovernance.CheckProviderAndModel(config, provider, model) is { } refusal)
+        {
+            warnings.Add(refusal.Note);
             return warnings;
         }
 

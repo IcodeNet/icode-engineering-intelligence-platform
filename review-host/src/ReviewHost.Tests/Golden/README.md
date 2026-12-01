@@ -30,6 +30,7 @@
 | `case-16-file-level-suppression` | ArchitectureBoundary | An `eip-ignore-file: ArchitectureBoundary` marker in the first lines of the file suppresses a finding that has no line number; the gate passes. |
 | `case-17-secret-in-modified-file` | SecretScan | A secret added to an existing file is reported at its line in the file at the pull request head, not at its position among the added lines; the Blocker gate fails. |
 | `case-18-line-shift-fingerprint` | SecretScan | The key of case 17 at line 42 (`case.json`) and at line 45 (`case.shifted.json`): the line moves, the v1 fingerprint changes and the v2 fingerprint holds. `GoldenSetTests` runs both files; the drift check reads `case.json`. |
+| `case-19-ai-refused-by-allow-list` | AICodeReview | The policy lets only `anthropic` serve the AI review and asks for `azure-openai`: the provider is refused before any request is built, the run adds one Info `EIP-Config` note and no AI finding, and the gate (threshold `Info`, not advisory) passes. |
 
 ## Case format
 
@@ -40,7 +41,7 @@ Each case is a folder under `Cases/` with two files.
 | Field | Required | Meaning |
 |-------|----------|---------|
 | `description` | no | What the case shows (documentation only). |
-| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`. Empty means `PrRisk`. |
+| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`, `AICodeReview`. Empty means `PrRisk`. |
 | `repoRoot` | no | Repository root (default `"."`). Ignored when `files` is set. |
 | `changedFiles` | yes | Changed file paths. |
 | `files` | no | Map of repository-relative path to file content; written to a temporary repository root (needed by checks that read files, such as ArchitectureBoundary). |

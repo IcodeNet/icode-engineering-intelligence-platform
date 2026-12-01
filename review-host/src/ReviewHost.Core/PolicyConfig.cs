@@ -80,6 +80,12 @@ public static class AiResponseFormats
     }
 }
 
+/// <summary>
+/// One entry of <c>ai.fallback</c>: a provider and model that serve the review when the one before it fails with a timeout, HTTP 429, an HTTP 5xx status
+/// or a provider error. <paramref name="Provider"/> is trimmed and lower-case; <paramref name="BaseUrl"/> is null when the entry names none.
+/// </summary>
+public sealed record AiFallbackEntry(string Provider, string Model, string? BaseUrl = null);
+
 /// <summary>AI code review plugin configuration.</summary>
 public sealed record AIConfig
 {
@@ -101,6 +107,25 @@ public sealed record AIConfig
     /// <c>openai-compatible</c> needs the host of <c>ai.baseUrl</c> in this list; for <c>openai</c> and <c>azure-openai</c> a non-empty list is checked the same way.
     /// </summary>
     public IReadOnlyList<string> AllowedHosts { get; init; } = Array.Empty<string>();
+    /// <summary>
+    /// Providers that may serve the review (<c>ai.allowedProviders</c>), in canonical form (trimmed, lower-case). An empty list restricts nothing. The provider of the policy and
+    /// of every <see cref="Fallback"/> entry must be in a non-empty list; otherwise that provider makes no call.
+    /// </summary>
+    public IReadOnlyList<string> AllowedProviders { get; init; } = Array.Empty<string>();
+    /// <summary>
+    /// Models that may serve the review (<c>ai.allowedModels</c>): exact names, or a name ending in one <c>*</c> that matches every model with that prefix, compared without regard to case.
+    /// An empty list restricts nothing. The model of the policy and of every <see cref="Fallback"/> entry must match a non-empty list.
+    /// </summary>
+    public IReadOnlyList<string> AllowedModels { get; init; } = Array.Empty<string>();
+    /// <summary>The entries of <c>ai.fallback</c> in order (at most <see cref="MaxFallbackEntries"/>). Each is tried only after the one before it fails with a timeout, HTTP 429, an HTTP 5xx status or a provider error.</summary>
+    public IReadOnlyList<AiFallbackEntry> Fallback { get; init; } = Array.Empty<AiFallbackEntry>();
+    /// <summary>The most <c>ai.fallback</c> entries that are read; further entries are ignored with a note.</summary>
+    public const int MaxFallbackEntries = 3;
+    /// <summary>
+    /// The most one run may cost (<c>ai.maxCostPerRun</c>), in <see cref="CostCurrency"/>, priced with <see cref="CostPerMillionInputTokens"/> and <see cref="CostPerMillionOutputTokens"/>. A call is not made when its estimate
+    /// (input tokens estimated from the prompt, plus <see cref="MaxTokens"/> at the output rate) would take the run over it. Null means no cap.
+    /// </summary>
+    public decimal? MaxCostPerRun { get; init; }
     /// <summary>
     /// How the reply is constrained (<c>ai.responseFormat</c>): <c>json-object</c> (the default), <c>json-schema</c> (the findings schema; one fall back to
     /// <c>json-object</c> when the provider answers HTTP 400) or <c>none</c> (the prompt only). See <see cref="AiResponseFormats"/>.
