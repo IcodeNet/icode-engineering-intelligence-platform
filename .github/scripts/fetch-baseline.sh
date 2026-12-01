@@ -4,7 +4,7 @@
 # Every failure is a notice and the script exits 0 with no output, so the review runs without a baseline.
 #
 # Environment:
-#   GH_TOKEN             token with actions:read on the repository (gh reads it)
+#   GH_TOKEN             token that can read Actions artefacts of the repository (gh reads it)
 #   GITHUB_REPOSITORY    <owner>/<repo>
 #   EIP_DEFAULT_BRANCH   branch whose runs may supply the baseline
 #   EIP_BASELINE_NAME    artefact name, for example eip-baseline
@@ -29,7 +29,7 @@ trap 'rm -rf "${work}"' EXIT
 # Newest first. The first page holds up to 100 artefacts with this name, which is more than the retention window keeps.
 if ! gh api -H "Accept: application/vnd.github+json" \
     "repos/${repo}/actions/artifacts?name=${name}&per_page=100" > "${work}/list.json" 2> "${work}/list.err"; then
-  skip "The artefact list for '${name}' could not be read ($(head -c 200 "${work}/list.err" | tr '\n' ' ')); the workflow token needs actions: read."
+  skip "The artefact list for '${name}' could not be read ($(head -c 200 "${work}/list.err" | tr '\n' ' ')); the token needs read access to Actions artefacts (the baseline-token secret)."
 fi
 
 # Same repository (not a fork's branch of the same name), default branch, not expired.

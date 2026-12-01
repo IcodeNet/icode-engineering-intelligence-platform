@@ -116,7 +116,7 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 - It moves the EIP checkout to `runner.temp/eip-repo`, outside the PR workspace, leaves a symlink at `.eip-repo`, and builds the Review Host from the moved checkout (or, with `eip-version`, extracts the verified prebuilt binary to `runner.temp/eip-host`). MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
 - The workflow outputs `policy-source-used`, `gate-passed`, `risk-tier` and `active-findings` report the policy source and the values in `run-summary.json`. The last three are empty when no run summary exists. `findings.json` and `run-summary.json` also carry the SHA-256 of the effective (merged) policy, the SHA-256 of the repository policy file as read (`repoSha256`), the policy source and the EIP version and commit, so a run can be tied to the exact policy and build.
 - Each finding in `findings.json` (schema 1.3) carries `sourcePlugin` (the producing plugin, or `null` for host and configuration findings) and `advisoryOnly` (`true` when the finding cannot affect the gate: AI plugin, `EIP-Config` or an advisory-only plugin). `results.sarif` carries `sourcePlugin` in each result's `properties`. `advisoryOnly` describes the finding's source only: a suppressed finding keeps its own value (`isSuppressed` shows suppression), and `gate.advisoryOnly: true` does not change it. Consumers use these fields to separate AI findings from deterministic ones.
-- Each finding in `findings.json` (schema 1.4) also carries `fingerprintV2` (no line number; stable when lines shift) and `status` (`new` or `existing`), and `results.sarif` has `partialFingerprints["eip/v2"]` beside `eip/v1`. The Review Host writes `baseline.json` (the v2 fingerprints of the active findings) beside the other artefacts in `EIP_OUTPUT`. When `EIP_BASELINE_PATH` names a previous `baseline.json` or `findings.json`, `status` is `existing` for a fingerprint in it and `new` otherwise, and `run-summary.json` has `Baseline` (`Provided`, `NewFindings`, `ExistingFindings`, `ResolvedCount`, `ResolvedFingerprints` capped at 100). Without a baseline every finding is `new`. The baseline path must lie outside the checkout, reach a regular file of at most 5 MB through no symbolic link, and come from the default branch run artefact; AI and `EIP-Config` findings are not part of it. The reusable workflow does not upload `baseline.json` or set `EIP_BASELINE_PATH`; producing the default branch baseline is planned.
+- Each finding in `findings.json` (schema 1.4) also carries `fingerprintV2` (no line number; stable when lines shift) and `status` (`new` or `existing`), and `results.sarif` has `partialFingerprints["eip/v2"]` beside `eip/v1`. The Review Host writes `baseline.json` (the v2 fingerprints of the active findings) beside the other artefacts in `EIP_OUTPUT`. When `EIP_BASELINE_PATH` names a previous `baseline.json` or `findings.json`, `status` is `existing` for a fingerprint in it and `new` otherwise, and `run-summary.json` has `Baseline` (`Provided`, `NewFindings`, `ExistingFindings`, `ResolvedCount`, `ResolvedFingerprints` capped at 100). Without a baseline every finding is `new`. The baseline path must lie outside the checkout, reach a regular file of at most 5 MB through no symbolic link, and come from the default branch run artefact; AI and `EIP-Config` findings are not part of it. The reusable workflow can publish the default-branch baseline and supply it to pull requests; see [Baseline for new findings only](#10-baseline-for-new-findings-only).
 - `advisory-only` is a boolean input. With `true`, a gate failure is reported but does not fail the job; with `false`, a gate failure fails the job.
 - `policy-source` is `base` by default. The workflow reads `policy-path` as data from the PR base commit (`git cat-file blob`), writes it under `runner.temp` and passes that absolute path to the Review Host, so a pull request cannot edit the policy it is judged by. Nothing from the pull request runs to read it. `policy-path` must be a relative file path without `..` or a trailing `/`. With `request-reviewers: true` and `eip-ref` set, the `CODEOWNERS` files that feed `routing.json` are also taken from the base commit. A symlinked parent directory (`.github` or `docs`) is removed as a link, with a warning, before the base file is written, so nothing outside the workspace is touched. With `head` the policy comes from the merge ref. The `policy-source-used` workflow output reports `base`, `head` or `head-fallback`.
 - Repository-specific checks come from inputs and policy, not from a hard-coded layout.
@@ -170,5 +170,48 @@ Rotate the token regularly and keep its scope to the one repository.
 | `azure-ai-key` | Azure AI API key | No |
 | `azure-ai-deployment` | Model deployment name | No |
 | `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
+| `baseline-token` | Read access to Actions artefacts, for `use-baseline` only (section 10) | No |
 
 Pass these under `secrets:` in the caller workflow. Persistence also needs `persistence.enabled: true` in the policy; without it the connection string is ignored. See [azure-ai-setup.md](azure-ai-setup.md).
+
+---
+
+## 10) Baseline for new findings only
+
+`gate.newFindingsOnly: true` blocks only on findings that are not in a baseline. The reusable workflow publishes the baseline from the default branch and supplies it to pull requests. Both parts are off until you turn them on, and a repository that uses neither behaves as before.
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `publish-baseline` | `false` | A run that is not a pull request reviews the whole tree and uploads `baseline.json`. A push to the default branch publishes without this input; the input also publishes from other events such as `schedule` or `workflow_dispatch`. A pull request never publishes. |
+| `baseline-retention-days` | `30` | Days the artefact is kept (1 to 90). Keep it longer than the gap between pushes to the default branch. |
+| `use-baseline` | `false` | A pull request run downloads the newest unexpired baseline from the default branch and passes it to the Review Host as `EIP_BASELINE_PATH`. |
+
+Both parts need `eip-ref` (the Review Host path). The artefact is named `<artifact-prefix>-baseline` (`eip-baseline` with the default prefix), so the publishing and the reviewing caller use the same `artifact-prefix`.
+
+**Turn it on**
+
+1. Add a `push` trigger for the default branch to the caller workflow, so a merge publishes the baseline. The review job is skipped on a push and the publish job is skipped on a pull request, so one caller workflow serves both:
+
+   ```yaml
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened, ready_for_review]
+     push:
+       branches: [main]
+   ```
+
+   The `if: ${{ !github.event.pull_request.draft }}` guard in the template stays valid on a push.
+2. Set `use-baseline: true` under `with:`.
+3. Set `gate.newFindingsOnly: true` in the policy (see the [policy cookbook](wiki/Policy-cookbook.md)).
+4. Let one push to the default branch publish a baseline before relying on it. Until one exists a pull request run logs a notice and every finding is `new`.
+
+**Permission.** Listing and downloading artefacts needs read access to Actions (`actions: read`). The reusable workflow does not request that scope, because a called workflow that requests a scope its caller has not granted fails at startup for every caller. For a private repository, pass a token with Actions read access as the `baseline-token` secret (a fine-grained token or a GitHub App token; contents, pull requests and the other scopes are not needed). Without it the workflow uses the run's own token, which has no Actions scope here, so the lookup works only where artefacts are readable without one. A failed lookup is a notice and the run continues without a baseline.
+
+**What is trusted.**
+
+- Only an artefact whose run is on the default branch of this repository is used; an artefact from a pull request branch or a fork branch of the same name is ignored.
+- `fetch-baseline.sh` reads only the member `baseline.json` from the archive, at most 5 MB, and checks its `kind`. It writes to `runner.temp/eip-baseline`, outside the checkout, as the Review Host requires.
+- The publishing run uses the repository policy from the checkout (the default branch after the push) and receives no AI or storage secret.
+- `SecretScan` findings always gate by `gate.failThreshold`, whatever their status.
+
+**Reading the result.** The whole-tree baseline lists every active finding of the default branch. On a pull request, `run-summary.json` `Baseline.ResolvedCount` therefore counts baseline findings in files the pull request does not touch as well as findings it fixes; use `NewFindings` and `ExistingFindings` to judge the change.

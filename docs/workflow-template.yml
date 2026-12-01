@@ -38,6 +38,10 @@ jobs:
       advisory-only: true
       artifact-prefix: eip
       # Optional — keep in sync with your .github/eip/policy.yml:
+      # Optional. New findings only: also add `push: branches: [<default-branch>]` under `on:`, then set
+      # use-baseline: true here and gate.newFindingsOnly: true in the policy. Private repositories also pass
+      # the baseline-token secret (a token with Actions read access). See docs/cross-repo-consumption.md.
+      # use-baseline: true
       # test-watch-paths: "src/"
       # test-file-regex: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
       # architecture-scan-prefixes: "src/ui/"

@@ -74,7 +74,7 @@ expect_skipped "empty artefact list: notice and no baseline"
 # 4. list call fails (for example a token without actions: read)
 STUB_LIST_FAIL=1 run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false)")"
 expect_skipped "list failure: notice and no baseline"
-grep -q "actions: read" "${root}/out.log" || { echo "FAIL - list failure notice does not name actions: read"; failures=$((failures + 1)); }
+grep -q "baseline-token" "${root}/out.log" || { echo "FAIL - list failure notice does not name baseline-token"; failures=$((failures + 1)); }
 
 # 5. download fails
 STUB_ZIP_FAIL=1 run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false)")"

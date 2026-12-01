@@ -64,7 +64,7 @@ on:
         default: false
         type: boolean
       use-baseline:
-        description: "If true, a pull request run downloads the newest unexpired baseline artefact (<artifact-prefix>-baseline) that a default-branch run uploaded, to a path outside the checkout, and gives it to the Review Host as EIP_BASELINE_PATH, so findings already on the default branch are marked existing and gate.newFindingsOnly can ignore them. Needs actions: read in the caller. When no baseline is found or the download fails, the run logs a notice and continues without one. Requires eip-ref."
+        description: "If true, a pull request run downloads the newest unexpired baseline artefact (<artifact-prefix>-baseline) that a default-branch run uploaded, to a path outside the checkout, and gives it to the Review Host as EIP_BASELINE_PATH, so findings already on the default branch are marked existing and gate.newFindingsOnly can ignore them. Needs the baseline-token secret unless artefacts are readable without one. When no baseline is found or the download fails, the run logs a notice and continues without one. Requires eip-ref."
         required: false
         default: false
         type: boolean
@@ -104,6 +104,9 @@ on:
       azure-ai-deployment:
         description: Deployment name (e.g. gpt-4o). When absent, plugin uses policy ai.deployment default. Set this if you get HTTP 404 DeploymentNotFound.
         required: false
+      baseline-token:
+        description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used only by use-baseline. When absent, use-baseline uses the run's own token, which has no Actions scope in this workflow, so it works only where artefacts are readable without one (a public repository). A failed lookup is a notice and the run continues without a baseline."
+        required: false
       azure-storage-connection-string:
         description: Azure Blob Storage connection string for finding persistence. Persistence runs only when persistence.enabled is true in the policy and this secret is set; otherwise it is skipped.
         required: false
@@ -113,8 +116,10 @@ permissions:
   pull-requests: write
   issues: write          # Required for PR labels (issues API: get/update labels on PR)
   security-events: write   # upload-sarif for Code Scanning
-  actions: read            # use-baseline lists and downloads the default-branch baseline artefact (REST, read only)
-  # CodeQL upload-sarif emits telemetry warnings about its own actions:read check; they are harmless.
+  # actions:read is not requested; GITHUB_TOKEN scopes are kept to the minimum, and a called workflow that
+  # requests a scope its caller does not grant fails at startup, which would break existing callers.
+  # use-baseline reads artefacts with the optional baseline-token secret (see its description).
+  # CodeQL upload-sarif emits telemetry warnings about this; they are harmless.
   # The SARIF upload itself only needs security-events:write.
 
 jobs:
@@ -394,7 +399,7 @@ jobs:
         if: ${{ inputs.eip-ref != '' && inputs.use-baseline == true }}
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.baseline-token || github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EIP_BASELINE_NAME: ${{ inputs.artifact-prefix }}-baseline
