@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Offline test for fetch-baseline.sh with a stub `gh`: the newest unexpired default-branch artefact is
 # used; other branches, forks, expired artefacts, API errors, a missing or malformed baseline.json and an
-# oversize file all end in a notice with exit 0 and no output path.
+# oversize file, an oversize archive, a symlink member, two baseline.json members, a different producing workflow
+# and an unreadable workflow all end in a notice with exit 0 and no output path.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,10 +14,11 @@ failures=0
 mkdir -p "${root}/bin"
 cat > "${root}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-# gh api [-H header] <endpoint>: serves fixtures chosen by the test.
-endpoint="${@: -1}"
+# gh api [-H header] <endpoint> [--jq expr]: serves fixtures chosen by the test.
+for arg in "$@"; do [[ "${arg}" == repos/* ]] && endpoint="${arg}"; done
 case "${endpoint}" in
   */actions/artifacts\?*) [[ "${STUB_LIST_FAIL:-}" == "1" ]] && { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }; cat "${STUB_LIST}" ;;
+  */actions/runs/*) [[ "${STUB_RUN_FAIL:-}" == "1" ]] && { echo "HTTP 404" >&2; exit 1; }; run="${endpoint##*/}"; if [[ "${run}" == "9000" ]]; then echo 11; else echo "${STUB_PRODUCER_WF:-11}"; fi ;;
   */actions/artifacts/*/zip) [[ "${STUB_ZIP_FAIL:-}" == "1" ]] && { echo "HTTP 410" >&2; exit 1; }; id="${endpoint%/zip}"; cat "${STUB_ZIP_DIR}/${id##*/}/a.zip" ;;
   *) echo "unexpected endpoint ${endpoint}" >&2; exit 1 ;;
 esac
@@ -28,15 +30,15 @@ make_zip() { # make_zip <id> <member-content-file> <member-name>
   cp "$2" "${tmp}/$3"; (cd "${tmp}" && zip -q "${root}/zips/$1/a.zip" "$3"); rm -rf "${tmp}"
 }
 good_baseline() { printf '{"schemaVersion":"1.0","kind":"eip-baseline","headSha":"%s","fingerprints":["aa","bb"]}\n' "$1" > "$2"; }
-artefact() { # artefact <id> <created> <branch> <expired> [head_repo_id]
-  printf '{"id":%s,"created_at":"%s","expired":%s,"workflow_run":{"head_branch":"%s","repository_id":7,"head_repository_id":%s}}' "$1" "$2" "$4" "$3" "${5:-7}"
+artefact() { # artefact <id> <created> <branch> <expired> [head_repo_id] [size_in_bytes]
+  printf '{"id":%s,"created_at":"%s","expired":%s,"size_in_bytes":%s,"workflow_run":{"id":8000,"head_branch":"%s","repository_id":7,"head_repository_id":%s}}' "$1" "$2" "$4" "${6:-500}" "$3" "${5:-7}"
 }
 
 run() { # run <list-json>  -> sets rc, out in ${root}/out.log, path in ${root}/gh-output
   printf '%s' "$1" > "${root}/list.json"
   rm -rf "${root}/dest" "${root}/gh-output"; : > "${root}/gh-output"
   PATH="${root}/bin:${PATH}" STUB_LIST="${root}/list.json" STUB_ZIP_DIR="${root}/zips" \
-    GITHUB_REPOSITORY=acme-co/acme-orders-web EIP_DEFAULT_BRANCH=main EIP_BASELINE_NAME=eip-baseline \
+    GITHUB_REPOSITORY=acme-co/acme-orders-web GITHUB_RUN_ID=9000 EIP_DEFAULT_BRANCH=main EIP_BASELINE_NAME=eip-baseline \
     EIP_DEST_DIR="${root}/dest" GITHUB_OUTPUT="${root}/gh-output" bash "${script}" > "${root}/out.log" 2>&1
   rc=$?
 }
@@ -98,6 +100,50 @@ expect_skipped "wrong kind: notice and no baseline"
 python3 -c 'import sys; sys.stdout.write("{\"kind\":\"eip-baseline\",\"fingerprints\":[\"" + "a" * 5300000 + "\"]}")' > "${root}/big.json"; make_zip 108 "${root}/big.json" baseline.json
 run "$(list "$(artefact 108 2026-03-08T00:00:00Z main false)")"
 expect_skipped "oversize baseline.json: notice and no baseline"
+
+# 10. archive holds a symbolic link named baseline.json
+tmp="$(mktemp -d)"; good_baseline sha-link "${tmp}/real.json"; ln -s real.json "${tmp}/baseline.json"
+mkdir -p "${root}/zips/109"; (cd "${tmp}" && zip -q -y "${root}/zips/109/a.zip" baseline.json real.json); rm -rf "${tmp}"
+run "$(list "$(artefact 109 2026-03-09T00:00:00Z main false)")"
+expect_skipped "symlink member: notice and no baseline"
+
+# 11. archive holds two members named baseline.json
+mkdir -p "${root}/zips/110"; good_baseline sha-dup "${root}/b-dup.json"
+python3 - "${root}/zips/110/a.zip" "${root}/b-dup.json" <<'PY'
+import sys, warnings, zipfile
+warnings.simplefilter("ignore")
+data = open(sys.argv[2], "rb").read()
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("baseline.json", data)
+    z.writestr("baseline.json", data)
+PY
+run "$(list "$(artefact 110 2026-03-10T00:00:00Z main false)")"
+expect_skipped "two baseline.json members: notice and no baseline"
+
+# 12. headSha with a newline is not logged
+mkdir -p "${root}/zips/111"
+jq -n '{kind:"eip-baseline",headSha:"abc\n::error::injected",fingerprints:["aa"]}' > "${root}/b-nl.json"; make_zip 111 "${root}/b-nl.json" baseline.json
+run "$(list "$(artefact 111 2026-03-11T00:00:00Z main false)")"
+if [[ ${rc} -eq 0 ]] && grep -q "^path=" "${root}/gh-output" && ! grep -q "injected" "${root}/out.log" && ! grep -q "headSha" "${root}/out.log"; then echo "ok   - non-hex headSha is not logged"
+else echo "FAIL - non-hex headSha is logged or the baseline was refused"; cat "${root}/out.log"; failures=$((failures + 1)); fi
+
+# 13. hex headSha is logged
+good_baseline abc1234def "${root}/b-hex.json"; make_zip 112 "${root}/b-hex.json" baseline.json
+run "$(list "$(artefact 112 2026-03-12T00:00:00Z main false)")"
+expect_used "hex headSha: baseline used" abc1234def
+grep -q "headSha abc1234def" "${root}/out.log" || { echo "FAIL - hex headSha not logged"; failures=$((failures + 1)); }
+
+# 14. archive larger than 10 MB compressed is not downloaded
+run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false 7 10485761)")"
+expect_skipped "oversize size_in_bytes: notice and no baseline"
+
+# 15. artefact from a different workflow
+STUB_PRODUCER_WF=12 run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false)")"
+expect_skipped "workflow mismatch: notice and no baseline"
+
+# 16. workflow cannot be resolved
+STUB_RUN_FAIL=1 run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false)")"
+expect_skipped "workflow lookup failure: notice and no baseline"
 
 if [[ ${failures} -gt 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all fetch-baseline tests passed"
