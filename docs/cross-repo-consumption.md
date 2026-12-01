@@ -171,6 +171,7 @@ Rotate the token regularly and keep its scope to the one repository.
 | `azure-ai-deployment` | Model deployment name | No |
 | `openai-api-key` | API key for `ai.provider: openai`, mapped to `OPENAI_API_KEY` | No |
 | `ai-api-key` | API key for `ai.provider: openai-compatible`, mapped to `EIP_AI_API_KEY` | No |
+| `anthropic-api-key` | API key for `ai.provider: anthropic`, mapped to `ANTHROPIC_API_KEY` | No |
 | `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
 | `baseline-token` | Read access to Actions artefacts, for `use-baseline` only (section 10) | No |
 

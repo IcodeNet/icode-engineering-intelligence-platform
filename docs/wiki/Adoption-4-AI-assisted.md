@@ -22,7 +22,7 @@ Add advisory AI review with the model provider you choose: Azure OpenAI, OpenAI,
 
 Redaction uses the effective `secretScan.patterns`. A repository `secretScan` section without patterns removes the secret patterns from redaction; keep the full list (see [Policy cookbook](Policy-cookbook.md#secret-scan)).
 
-The reusable workflow maps the `azure-ai-*` secrets to the `AZURE_*` variables, `openai-api-key` to `OPENAI_API_KEY` and `ai-api-key` to `EIP_AI_API_KEY`, for the Review Host step only. Without its credentials the plugin makes no call: `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` for `azure-openai` (with `ai.baseUrl` set, `AZURE_AI_KEY` is enough), `OPENAI_API_KEY` for `openai`. `openai-compatible` needs `ai.baseUrl` and its host in `ai.allowedHosts`; `EIP_AI_API_KEY` is optional. A failed call returns no findings and does not fail the run. A pattern that times out, or a run that uses up its ten-second redaction time budget, replaces the whole text with `[REDACTED:timeout]`; when that is the diff, the plugin makes no call and `Ai.Status` is `skipped` with `Ai.Reason` of `diff-redaction-timed-out`.
+The reusable workflow maps the `azure-ai-*` secrets to the `AZURE_*` variables, `openai-api-key` to `OPENAI_API_KEY` and `ai-api-key` to `EIP_AI_API_KEY` and `anthropic-api-key` to `ANTHROPIC_API_KEY`, for the Review Host step only. Without its credentials the plugin makes no call: `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` for `azure-openai` (with `ai.baseUrl` set, `AZURE_AI_KEY` is enough), `OPENAI_API_KEY` for `openai`, `ANTHROPIC_API_KEY` and an explicit `ai.model` for `anthropic`. `openai-compatible` needs `ai.baseUrl` and its host in `ai.allowedHosts`; `EIP_AI_API_KEY` is optional. A failed call returns no findings and does not fail the run. A pattern that times out, or a run that uses up its ten-second redaction time budget, replaces the whole text with `[REDACTED:timeout]`; when that is the diff, the plugin makes no call and `Ai.Status` is `skipped` with `Ai.Reason` of `diff-redaction-timed-out`.
 
 Where the data goes:
 
@@ -51,7 +51,7 @@ ai:
     apps/api: "Review .NET code for input validation, authorisation checks and resource leaks. Report only findings you are confident about."
 ```
 
-- `provider` selects the model client: `azure-openai` (the default), `openai` or `openai-compatible`; an unknown value skips AI review and adds an Info `EIP-Config` finding. The `azure-openai` client calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/`. By default every provider asks for a JSON object (JSON object mode), so the model must support `response_format` of type `json_object`; `responseFormat` below changes that. The providers, the allow-list and the data they receive are described in [ai-providers.md](../ai-providers.md).
+- `provider` selects the model client: `azure-openai` (the default), `openai`, `openai-compatible` or `anthropic` (needs `ANTHROPIC_API_KEY` and an explicit `model`); an unknown value skips AI review and adds an Info `EIP-Config` finding. The `azure-openai` client calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/`. By default every provider except `anthropic` asks for a JSON object (JSON object mode), so the model must support `response_format` of type `json_object`; `responseFormat` below changes that. `anthropic` has no JSON object mode: it sends no format for `json-object` or `none` and uses the findings schema for `json-schema`. The providers, the allow-list and the data they receive are described in [ai-providers.md](../ai-providers.md).
 - `responseFormat` is `json-object` (the default), `json-schema` (the findings schema; one repeat in `json-object` mode when the server answers HTTP 400 and names the response format) or `none` (the prompt only). The host checks every finding against the diff whichever you choose: a finding for a file outside the diff or a line outside the changed hunks is dropped, and severity is capped at `Major`.
 - `allowedHosts` lists the exact host names `baseUrl` may name. `openai-compatible` needs it.
 - `model` is the model or deployment name. `deployment` is an alias; `model` wins when both are set.
@@ -63,7 +63,7 @@ ai:
 - `systemPromptOverrides` maps a path prefix to a prompt. The longest matching prefix among the changed files wins. `ai.systemPrompt` sets one prompt for the whole repository. Both are policy text, sent as written and not redacted, so they must not hold secrets. The policy comes from the base branch by default, so a pull request cannot change them.
 - The `AZURE_AI_DEPLOYMENT` secret, when set, takes precedence over `ai.model`.
 
-Pass `azure-ai-endpoint` and `azure-ai-key` (and optionally `azure-ai-deployment`) under `secrets:` in the caller workflow for `azure-openai`, `openai-api-key` for `openai`, or `ai-api-key` for `openai-compatible`.
+Pass `azure-ai-endpoint` and `azure-ai-key` (and optionally `azure-ai-deployment`) under `secrets:` in the caller workflow for `azure-openai`, `openai-api-key` for `openai`, or `ai-api-key` for `openai-compatible`, or `anthropic-api-key` for `anthropic`.
 
 To use Azure Boards context, put `AB#<id>` in the pull request title or body and add:
 
@@ -85,7 +85,7 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 
 | Question | Source |
 |----------|--------|
-| Tokens used per pull request | `Ai.InputTokens` and `Ai.OutputTokens` in `run-summary.json` |
+| Tokens used per pull request | `Ai.InputTokens` and `Ai.OutputTokens` in `run-summary.json`; `Ai.CachedInputTokens` is the part of the input a provider read from its cache (null when not reported) |
 | Estimated cost per pull request | `Ai.EstimatedCost` and `Ai.Currency` (null unless both rates are set) |
 | Whether the budget truncates diffs | `Ai.Truncated` |
 | What was redacted | `Ai.Redactions` (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, `Timeouts`) |

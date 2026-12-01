@@ -18,8 +18,10 @@
   </ItemGroup>
 
   <!-- Stable releases only. Microsoft.Extensions.AI.OpenAI 11.0.1 depends on Microsoft.Extensions.AI.Abstractions 11.0.1 and OpenAI 2.15.0;
-       OpenAI 2.15.0 depends on System.ClientModel 1.16.0. All four are pinned to the same set so that one version of each is restored. -->
+       OpenAI 2.15.0 depends on System.ClientModel 1.16.0. Anthropic 13.16.0 depends on Microsoft.Extensions.AI.Abstractions 10.5.1 or later,
+       so the 11.0.1 pin satisfies it. All five are pinned to the same set so that one version of each is restored. -->
   <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.16.0" />
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
     <PackageReference Include="OpenAI" Version="2.15.0" />

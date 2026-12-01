@@ -64,11 +64,11 @@ prRisk:
 # AI code review (Azure AI Foundry / Azure OpenAI). Credentials via env vars.
 ai:
   enabled: false
-  provider: azure-openai    # azure-openai | openai | openai-compatible (see docs/ai-providers.md); an unknown value skips AI review with an EIP-Config note
+  provider: azure-openai    # azure-openai | openai | openai-compatible | anthropic (see docs/ai-providers.md); an unknown value skips AI review with an EIP-Config note
   model: gpt-4o             # model or deployment name (deployment is an alias; model wins when both are set)
   timeoutSeconds: 60        # one provider call is cancelled after this long (1 to 600)
-  # baseUrl: https://gateway.acme-co.example/azure   # optional endpoint override (required for openai-compatible): https only, no loopback, link-local or private host
-  # allowedHosts: [gateway.acme-co.example]          # exact host names baseUrl may name; openai-compatible needs it
+  # baseUrl: https://gateway.acme-co.example/azure   # optional endpoint override (required for openai-compatible; a hosted Claude for anthropic): https only, no loopback, link-local or private host
+  # allowedHosts: [gateway.acme-co.example]          # exact host names baseUrl may name; openai-compatible and anthropic with a baseUrl need it
   # allowPrivateNetwork: false                       # true lets baseUrl name a loopback or private-network host
   # responseFormat: json-object                      # json-object (default) | json-schema | none
   maxTokens: 4096

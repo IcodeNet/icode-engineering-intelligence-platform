@@ -115,6 +115,9 @@ on:
       ai-api-key:
         description: API key for the openai-compatible provider (ai.provider openai-compatible). Mapped to EIP_AI_API_KEY for the Review Host step only. When absent, the openai-compatible provider runs without a key.
         required: false
+      anthropic-api-key:
+        description: API key for the anthropic provider (ai.provider anthropic). Mapped to ANTHROPIC_API_KEY for the Review Host step only. When absent, the anthropic provider makes no call.
+        required: false
       baseline-token:
         description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used only by use-baseline. When absent, use-baseline uses the run's own token, which has no Actions scope in this workflow, so it works only where artefacts are readable without one (a public repository). A failed lookup is a notice and the run continues without a baseline."
         required: false
@@ -498,6 +501,7 @@ jobs:
           AZURE_AI_DEPLOYMENT: ${{ secrets.azure-ai-deployment }}
           OPENAI_API_KEY: ${{ secrets.openai-api-key }}
           EIP_AI_API_KEY: ${{ secrets.ai-api-key }}
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
         run: |
           mkdir -p "$EIP_OUTPUT"

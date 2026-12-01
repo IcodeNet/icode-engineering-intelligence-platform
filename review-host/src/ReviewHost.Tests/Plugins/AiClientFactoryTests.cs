@@ -94,7 +94,6 @@ public class AiClientFactoryTests
 
     [Theory]
     [InlineData("mistral")]
-    [InlineData("anthropic")]
     [InlineData("bedrock")]
     public void Create_AnUnsupportedProvider_ThrowsAConfigurationException_WithoutEchoingTheValue(string provider)
     {
@@ -645,6 +644,10 @@ public class AiClientFactoryTests
         AssertLoadedSatisfiesReference(plugin, abstractions);
         AssertLoadedSatisfiesReference(plugin, adapter);
         AssertLoadedSatisfiesReference(plugin, openAi);
+
+        var anthropic = typeof(global::Anthropic.AnthropicClient).Assembly;
+        AssertLoadedSatisfiesReference(anthropic, abstractions);
+        AssertLoadedSatisfiesReference(plugin, anthropic);
     }
 
     private static void AssertLoadedSatisfiesReference(Assembly consumer, Assembly loaded)

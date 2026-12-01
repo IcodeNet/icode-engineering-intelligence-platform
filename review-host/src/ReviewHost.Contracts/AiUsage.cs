@@ -16,8 +16,11 @@ public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int Wo
 /// </summary>
 public sealed record AiValidationCounts(int Malformed, int FileNotInDiff, int LineNotInDiff, int SeverityCapped, int TextShortened);
 
-/// <summary>Token counts a model client reports for one call, whatever the provider. A count the provider does not report is null.</summary>
-public sealed record AiUsage(int? InputTokens, int? OutputTokens);
+/// <summary>
+/// Token counts a model client reports for one call, whatever the provider. A count the provider does not report is null.
+/// <paramref name="CachedInputTokens"/> is the part of <paramref name="InputTokens"/> that the provider read from a cache; it is null when the provider reports none.
+/// </summary>
+public sealed record AiUsage(int? InputTokens, int? OutputTokens, int? CachedInputTokens = null);
 
 /// <summary>
 /// What one AI review call used. The AI plugin records it on <see cref="ReviewContext.AiAudit"/>; the host turns it into the

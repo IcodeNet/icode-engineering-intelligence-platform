@@ -11,6 +11,7 @@ namespace ReviewHost.Plugins;
 /// interface: a new provider is one more case in <see cref="Create(AiProviderConfig)"/> and <see cref="GetConfigWarnings"/>, plus a builder that returns
 /// a Microsoft.Extensions.AI <see cref="IChatClient"/>. A provider that is not listed is a configuration note and no AI call.
 /// <c>openai</c> and <c>openai-compatible</c> use the same OpenAI client as <c>azure-openai</c> with another endpoint and key.
+/// <c>anthropic</c> uses the official Anthropic client, which implements the same Microsoft.Extensions.AI interface.
 /// </summary>
 public static class AiClientFactory
 {
@@ -23,6 +24,10 @@ public static class AiClientFactory
     /// <summary>The label of any server that serves the OpenAI chat completions API at <c>ai.baseUrl</c> (key from <c>EIP_AI_API_KEY</c>, optional).</summary>
     public const string OpenAiCompatible = "openai-compatible";
 
+    /// <summary>The label of the Anthropic Messages API provider (<c>https://api.anthropic.com</c>, key from <c>ANTHROPIC_API_KEY</c>). A hosted Claude, such as Claude on Azure AI Foundry, is reached with <c>ai.baseUrl</c> and <c>ai.allowedHosts</c>.</summary>
+    public const string Anthropic = "anthropic";
+
+    internal const string AnthropicKeyVariable = "ANTHROPIC_API_KEY";
     internal const string OpenAiKeyVariable = "OPENAI_API_KEY";
     internal const string CompatibleKeyVariable = "EIP_AI_API_KEY";
 
@@ -31,12 +36,14 @@ public static class AiClientFactory
 
     internal static readonly Uri OpenAiDefaultBaseUrl = new("https://api.openai.com/v1/");
 
+    internal static readonly Uri AnthropicDefaultBaseUrl = new("https://api.anthropic.com/");
+
     private const string AzureEndpointVariable = "AZURE_AI_ENDPOINT";
     private const string AzureKeyVariable = "AZURE_AI_KEY";
     private const string AzureDeploymentVariable = "AZURE_AI_DEPLOYMENT";
 
     /// <summary>The provider labels the factory can build.</summary>
-    public static IReadOnlyList<string> SupportedProviders { get; } = [AzureOpenAi, OpenAi, OpenAiCompatible];
+    public static IReadOnlyList<string> SupportedProviders { get; } = [AzureOpenAi, OpenAi, OpenAiCompatible, Anthropic];
 
     /// <summary>The provider label in canonical form: trimmed and lower-case; an empty value is the default, <c>azure-openai</c>.</summary>
     public static string NormaliseProvider(string? provider) =>
@@ -78,6 +85,8 @@ public static class AiClientFactory
             case OpenAi:
             case OpenAiCompatible:
                 return new MeaiAiChatClient(provider, BuildOpenAiCompatible(provider, config, handler), config.Timeout);
+            case Anthropic:
+                return new MeaiAiChatClient(Anthropic, BuildAnthropic(config, handler), config.Timeout, hasJsonObjectMode: false);
             default:
                 throw new AiConfigurationException(UnsupportedProviderMessage());
         }
@@ -119,6 +128,27 @@ public static class AiClientFactory
             return warnings;
         }
 
+        if (provider == Anthropic)
+        {
+            if (ModelProblem(config.Model) is { } modelProblem)
+                warnings.Add($"ai.model: {modelProblem}; AI review skipped.");
+
+            if (string.IsNullOrWhiteSpace(config.BaseUrl))
+            {
+                if (config.AllowedHosts is { Count: > 0 } anthropicHosts && !AiEndpointGuard.IsAllowedHost(AnthropicDefaultBaseUrl.Host, anthropicHosts))
+                    warnings.Add("ai.allowedHosts: the default host of this provider is not listed; AI review skipped.");
+            }
+            else if (!AiEndpointGuard.TryValidate(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts, requireAllowList: true, out _, out var anthropicReason))
+            {
+                warnings.Add($"ai.baseUrl: not allowed ({anthropicReason}); AI review skipped.");
+            }
+
+            if (string.IsNullOrWhiteSpace(getVariable(AnthropicKeyVariable)))
+                warnings.Add($"AI code review enabled in policy but {AnthropicKeyVariable} not set; plugin skipped.");
+
+            return warnings;
+        }
+
         // openai and openai-compatible.
         if (provider == OpenAi && !string.IsNullOrWhiteSpace(config.BaseUrl))
         {
@@ -144,6 +174,69 @@ public static class AiClientFactory
 
     private static string UnsupportedProviderMessage() =>
         $"the provider is not supported (supported: {string.Join(", ", SupportedProviders)})";
+
+    /// <summary>
+    /// Why <paramref name="model"/> cannot name a Claude model, or null when it can. The provider needs <c>ai.model</c>: the value that applies
+    /// when the policy sets none (<see cref="AIConfig.DefaultModel"/>) is not a model of this provider.
+    /// </summary>
+    internal static string? ModelProblem(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model) || string.Equals(model.Trim(), AIConfig.DefaultModel, StringComparison.OrdinalIgnoreCase))
+            return "this provider needs a model name";
+        return null;
+    }
+
+    /// <summary>
+    /// The client for <c>anthropic</c>: the official Anthropic client against <see cref="ResolveAnthropicBaseUrl"/>, with the key from
+    /// <c>ANTHROPIC_API_KEY</c> (required), adapted to <see cref="IChatClient"/> with <c>AsIChatClient</c>. The base URL, the key, the HTTP
+    /// client (no redirects), the retries and the timeout are set here. An explicit key and an explicit base URL take precedence over the SDK's own
+    /// environment variables (<c>ANTHROPIC_AUTH_TOKEN</c> is ignored when a key is passed, <c>ANTHROPIC_BASE_URL</c> when a base URL is passed;
+    /// <c>AiAnthropicEnvironmentTests</c> checks both on the wire). <see cref="AnthropicHeaderFilter"/> removes any other header, such as one injected
+    /// through <c>ANTHROPIC_CUSTOM_HEADERS</c>.
+    /// </summary>
+    private static IChatClient BuildAnthropic(AiProviderConfig config, HttpMessageHandler? handler)
+    {
+        if (ModelProblem(config.Model) is { } modelProblem)
+            throw new AiConfigurationException($"ai.model: {modelProblem}");
+
+        var apiKey = config.ApiKey ?? Environment.GetEnvironmentVariable(AnthropicKeyVariable);
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new AiConfigurationException($"no {AnthropicKeyVariable}");
+
+        var baseUrl = ResolveAnthropicBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts);
+        var client = new global::Anthropic.AnthropicClient
+        {
+            ApiKey = apiKey.Trim(),
+            BaseUrl = baseUrl.ToString(),
+            HttpClient = CreateAnthropicHttpClient(handler),
+            MaxRetries = MaxSdkRetries,
+            Timeout = (config.Timeout > TimeSpan.Zero ? config.Timeout : MeaiAiChatClient.FallbackTimeout) + NetworkTimeoutMargin
+        };
+        return client.AsIChatClient(config.Model);
+    }
+
+    /// <summary>
+    /// The base URL of the Anthropic API. Without <c>ai.baseUrl</c> it is <see cref="AnthropicDefaultBaseUrl"/>, and a non-empty
+    /// <c>ai.allowedHosts</c> must name that host. With one (a hosted Claude, for example <c>https://&lt;resource&gt;.services.ai.azure.com/anthropic</c>)
+    /// it must pass <see cref="AiEndpointGuard"/> and its host must be in <c>ai.allowedHosts</c>, as for <c>openai-compatible</c>. The path is kept as
+    /// written and ends in a slash; a query and a fragment are dropped. The key is sent to this host only.
+    /// </summary>
+    internal static Uri ResolveAnthropicBaseUrl(string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string>? allowedHosts)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            if (allowedHosts is { Count: > 0 } && !AiEndpointGuard.IsAllowedHost(AnthropicDefaultBaseUrl.Host, allowedHosts))
+                throw new AiConfigurationException("ai.allowedHosts does not list the default host of this provider");
+            return AnthropicDefaultBaseUrl;
+        }
+
+        if (!AiEndpointGuard.TryValidate(baseUrl, allowPrivateNetwork, allowedHosts, requireAllowList: true, out var guarded, out var reason) || guarded == null)
+            throw new AiConfigurationException($"ai.baseUrl is not allowed ({reason})");
+
+        var builder = new UriBuilder(guarded) { Query = string.Empty, Fragment = string.Empty };
+        builder.Path = builder.Path.TrimEnd('/') + "/";
+        return builder.Uri;
+    }
 
     private static IChatClient BuildAzureOpenAi(AiProviderConfig config, HttpMessageHandler? handler)
     {
@@ -233,7 +326,15 @@ public static class AiClientFactory
     /// <c>NetworkTimeout</c> and the adapter's cancellation end a call.
     /// </summary>
     private static HttpClientPipelineTransport CreateTransport(HttpMessageHandler? handler) =>
-        new(new HttpClient(handler ?? CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan });
+        new(CreateHttpClient(handler));
+
+    /// <summary>The HTTP client of the Anthropic client: <see cref="CreateHttpClient"/> behind <see cref="AnthropicHeaderFilter"/>.</summary>
+    internal static HttpClient CreateAnthropicHttpClient(HttpMessageHandler? handler) =>
+        new(new AnthropicHeaderFilter(handler ?? CreateHandler())) { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>The HTTP client of a provider SDK: over <paramref name="handler"/> (<see cref="CreateHandler"/> when null) and with no timeout of its own.</summary>
+    internal static HttpClient CreateHttpClient(HttpMessageHandler? handler) =>
+        new(handler ?? CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>
     /// The base URL of the Azure OpenAI v1 API: <c>ai.baseUrl</c> when set (validated by <see cref="AiEndpointGuard"/>, and by <c>ai.allowedHosts</c> when that list is not empty), else the
