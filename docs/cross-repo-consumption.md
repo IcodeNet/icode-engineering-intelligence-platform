@@ -71,7 +71,7 @@ jobs:
       architecture-scan-prefixes: "src/ui/"
       architecture-forbidden-text: "src/server/db"
     secrets:
-      eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # only when cross-organisation and private
+      eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional; only when the caller's token cannot read EIP (private or another organisation)
 ```
 
 **Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
@@ -92,7 +92,7 @@ jobs:
 
 ## 5) Cross-organisation token
 
-When `eip-ref` is set, the workflow checks out the EIP repo to build the Review Host (the bootstrap path also checks it out for scripts). If the EIP repo is private and in another organisation, the caller's `GITHUB_TOKEN` cannot read it and the checkout fails with "repository not found" (exit 128).
+When `eip-ref` is set, the workflow checks out the EIP repo to build the Review Host (the bootstrap path also checks it out for scripts). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
 
 1. Create a fine-grained personal access token, or a GitHub App installation token, restricted to the EIP repo with **Contents: Read-only**.
 2. In the caller repository, add it as the secret `EIP_REPO_READ_TOKEN`.
