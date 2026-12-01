@@ -65,9 +65,12 @@ def finding(rule, v2=None, v1=None, suppressed=False, advisory=False, status="ne
     return item
 
 
-def pr_run(base, name, branch, items, stamp, state=None, repo_id="1000001"):
+def pr_run(base, name, branch, items, stamp, state=None, repo_id="1000001", **extra):
     """Write one run of a pull request: summary, findings and the run-meta.json that fetch records."""
-    write_run(base, name, summary=summary(Timestamp=stamp, Branch=branch),
+    suppressed = sum(1 for item in items if item["isSuppressed"])
+    counts = {"ActiveFindings": len(items) - suppressed, "SuppressedFindings": suppressed}
+    counts.update(extra)
+    write_run(base, name, summary=summary(Timestamp=stamp, Branch=branch, **counts),
               findings={"schemaVersion": "1.3", "findings": items})
     meta = {"headBranch": branch, "headRepositoryId": repo_id}
     if state:
@@ -274,6 +277,44 @@ class OutcomeTests(unittest.TestCase):
             outcomes.MAX_FINDING_RECORDS = original
         self.assertEqual(len(doc["findingDetails"]), 2)
         self.assertTrue(doc["truncated"]["findingDetails"])
+
+    def test_empty_findings_file_of_a_failed_run_is_not_a_fix(self):
+        pr_run(self.base, "1", "feature/f", [finding("R1", "f1")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/f", [], "2026-11-11T09:00:00Z", "merged",
+               PluginOutcomes=[{"Name": "Secrets", "Status": "timeout"}])
+        out, _ = derive(self.base)
+        self.assertEqual(out["findings"]["fixed"], 0)
+        self.assertEqual(out["pullRequests"]["excluded"],
+                         [{"reason": "last-run-without-findings", "pullRequests": 1}])
+
+    def test_findings_file_that_disagrees_with_the_summary_is_unusable(self):
+        pr_run(self.base, "1", "feature/g", [finding("R1", "g1")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/g", [], "2026-11-11T09:00:00Z", "merged", ActiveFindings=3)
+        out, _ = derive(self.base)
+        self.assertEqual(out["findings"]["fixed"], 0)
+        self.assertEqual(out["pullRequests"]["excluded"][0]["reason"], "last-run-without-findings")
+
+    def test_successful_plugins_and_matching_counts_are_usable(self):
+        pr_run(self.base, "1", "feature/h", [finding("R1", "h1")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/h", [], "2026-11-11T09:00:00Z", "merged",
+               PluginOutcomes=[{"Name": "Secrets", "Status": "success"}])
+        out, _ = derive(self.base)
+        self.assertEqual(out["findings"]["fixed"], 1)
+
+    def test_a_reused_branch_name_is_one_pull_request(self):
+        pr_run(self.base, "1", "feature/reuse", [finding("R1", "u1")], "2026-11-01T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/reuse", [finding("R1", "u2")], "2026-11-12T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual((out["pullRequests"]["analysed"], out["findings"]["fixed"],
+                          out["findings"]["presentAtMerge"]), (1, 1, 1))
+
+    def test_records_carry_the_head_repository_id(self):
+        pr_run(self.base, "1", "main", [finding("R1", "a")], "2026-11-10T09:00:00Z", "merged", repo_id="1")
+        pr_run(self.base, "2", "main", [finding("R1", "b")], "2026-11-11T09:00:00Z", "closed", repo_id="2")
+        _, doc = derive(self.base)
+        self.assertEqual({(f["headRepositoryId"], f["pullRequest"]) for f in doc["findingDetails"]},
+                         {("1", "main"), ("2", "main")})
+        self.assertEqual({p["headRepositoryId"] for p in doc["pullRequestDetails"]}, {"1", "2"})
 
     def test_fixture_outcomes(self):
         out = AggregateFixtureTests.report["outcomes"]
@@ -745,8 +786,26 @@ class PullRequestFetchTests(unittest.TestCase):
         pulls = [{"number": 7, "state": "open", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA1}}]
         self.run_fetch(self.gh_with(pulls, arts, self.archives([1], "feature/a")))
         write_run(self.dest, "10", findings={"schemaVersion": "1.3", "findings": [finding("R1", "a1")]})
+        path = pathlib.Path(self.dest, "10", "run-summary.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["ActiveFindings"] = 1
+        path.write_text(json.dumps(data), encoding="utf-8")
         report = aggregate.aggregate(self.dest, when(NOW), days=None)
         self.assertEqual(report["outcomes"]["pullRequests"]["open"], 1)
+
+    def test_two_matching_pull_requests_prefer_the_head_commit_then_the_higher_number(self):
+        arts = [self.listing(1, 10, "2026-11-20T08:00:00Z", "feature/a", self.SHA2)]
+        pulls = [{"number": 9, "state": "open", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA1}},
+                 {"number": 5, "state": "closed", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA2}},
+                 {"number": 4, "state": "closed", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA2}}]
+        self.run_fetch(self.gh_with(pulls, arts, self.archives([1], "feature/a")))
+        self.assertEqual((self.meta("10")["pullRequestNumber"], self.meta("10")["pullRequestState"]), (5, "closed"))
+        pulls = [{"number": 9, "state": "open", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA1}},
+                 {"number": 6, "state": "closed", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA1}}]
+        self.tearDown()
+        self.setUp()
+        self.run_fetch(self.gh_with(pulls, arts, self.archives([1], "feature/a")))
+        self.assertEqual(self.meta("10")["pullRequestNumber"], 9)
 
     def test_failed_lookup_is_a_warning_and_leaves_the_state_unknown(self):
         arts = [self.listing(1, 10, "2026-11-20T08:00:00Z", "feature/a", self.SHA1)]

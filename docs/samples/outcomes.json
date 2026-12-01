@@ -3,6 +3,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-17",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/address-form",
       "rule": "ArchitectureBoundary",
@@ -11,6 +12,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-18",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/address-form",
       "rule": "TestExpectation",
@@ -19,6 +21,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-19",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/address-form",
       "rule": "TestExpectation",
@@ -27,6 +30,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-20",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/address-form",
       "rule": "TestExpectation",
@@ -35,6 +39,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-2",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/cart-totals",
       "rule": "ArchitectureBoundary",
@@ -43,6 +48,7 @@
     {
       "advisory": true,
       "fingerprint": "v2-5",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/cart-totals",
       "rule": "Custom-no-console-log",
@@ -51,6 +57,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-1",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/cart-totals",
       "rule": "SecretScan",
@@ -59,6 +66,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-3",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/cart-totals",
       "rule": "TestExpectation",
@@ -67,6 +75,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-4",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/cart-totals",
       "rule": "TestExpectation",
@@ -75,6 +84,7 @@
     {
       "advisory": false,
       "fingerprint": "fp12",
+      "headRepositoryId": "1000001",
       "outcome": "suppressed",
       "pullRequest": "feature/checkout-copy",
       "rule": "SecretScan",
@@ -83,6 +93,7 @@
     {
       "advisory": false,
       "fingerprint": "fp11",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/checkout-copy",
       "rule": "TestExpectation",
@@ -91,6 +102,7 @@
     {
       "advisory": false,
       "fingerprint": "fp13",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/checkout-copy",
       "rule": "TestExpectation",
@@ -99,6 +111,7 @@
     {
       "advisory": true,
       "fingerprint": "v2-10",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/order-export",
       "rule": "AI-General",
@@ -107,6 +120,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-8",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/order-export",
       "rule": "ArchitectureBoundary",
@@ -115,6 +129,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-9",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/order-export",
       "rule": "ArchitectureBoundary",
@@ -123,6 +138,7 @@
     {
       "advisory": true,
       "fingerprint": "v2-16",
+      "headRepositoryId": "1000001",
       "outcome": "fixed",
       "pullRequest": "feature/promo-banner",
       "rule": "PrRisk",
@@ -131,6 +147,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-6",
+      "headRepositoryId": "1000001",
       "outcome": "present",
       "pullRequest": "feature/stock-badge",
       "rule": "TestExpectation",
@@ -139,6 +156,7 @@
     {
       "advisory": false,
       "fingerprint": "v2-7",
+      "headRepositoryId": "1000001",
       "outcome": "suppressed",
       "pullRequest": "feature/stock-badge",
       "rule": "TestExpectation",
@@ -168,6 +186,7 @@
       "fingerprint": "v2",
       "firstRun": "2026-11-10T08:00:00Z",
       "fixed": 0,
+      "headRepositoryId": "1000001",
       "lastRun": "2026-11-12T12:00:00Z",
       "number": null,
       "presentAtClose": 0,
@@ -184,6 +203,7 @@
       "fingerprint": "v2",
       "firstRun": "2026-11-04T14:10:00Z",
       "fixed": 1,
+      "headRepositoryId": "1000001",
       "lastRun": "2026-11-05T15:55:00Z",
       "number": null,
       "presentAtClose": 0,
@@ -200,6 +220,7 @@
       "fingerprint": "v1",
       "firstRun": "2026-10-27T10:00:00Z",
       "fixed": 1,
+      "headRepositoryId": "1000001",
       "lastRun": "2026-10-29T11:20:00Z",
       "number": null,
       "presentAtClose": 0,
@@ -216,6 +237,7 @@
       "fingerprint": "v2",
       "firstRun": "2026-10-22T16:45:09Z",
       "fixed": 0,
+      "headRepositoryId": "1000001",
       "lastRun": "2026-10-22T16:45:09Z",
       "number": null,
       "presentAtClose": 3,
@@ -232,6 +254,7 @@
       "fingerprint": "v2",
       "firstRun": "2026-10-21T08:30:00Z",
       "fixed": 0,
+      "headRepositoryId": "1000001",
       "lastRun": "2026-10-21T08:30:00Z",
       "number": null,
       "presentAtClose": 0,
@@ -248,6 +271,7 @@
       "fingerprint": "v2",
       "firstRun": "2026-10-13T09:14:03Z",
       "fixed": 3,
+      "headRepositoryId": "1000001",
       "lastRun": "2026-10-14T13:02:11Z",
       "number": null,
       "presentAtClose": 0,

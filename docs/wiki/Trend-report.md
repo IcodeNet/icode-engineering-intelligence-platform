@@ -33,7 +33,7 @@ For every finding that any run of the pull request reported, the report compares
 | present at merge | The last run reports it unsuppressed and the pull request is merged |
 | present at close | The same, and the pull request is closed without merging |
 
-Findings of a pull request that is still open, or whose state could not be read, are counted as open or unknown and stay out of every rate, so an unfinished pull request cannot move them. Findings are matched by `fingerprintV2`, which does not depend on line numbers, so a rebase that shifts lines keeps a finding the same finding. When any finding of a pull request has no `fingerprintV2` the whole pull request is matched by `fingerprint`, which does depend on line numbers, and the report counts such pull requests. A pull request with one run has no `fixed` outcome. A pull request whose last run has no usable `findings.json` is left out and counted. Findings with status `existing` (already on the baseline) are counted apart and take no part in the rates. Advisory findings (`advisoryOnly`) are counted in the figures and shown in their own column.
+Findings of a pull request that is still open, or whose state could not be read, are counted as open or unknown and stay out of every rate, so an unfinished pull request cannot move them. Findings are matched by `fingerprintV2`, which does not depend on line numbers, so a rebase that shifts lines keeps a finding the same finding. When any finding of a pull request has no `fingerprintV2` the whole pull request is matched by `fingerprint`, which does depend on line numbers, and the report counts such pull requests. A pull request with one run has no `fixed` outcome. A pull request whose last run has no usable `findings.json` is left out and counted. A `findings.json` is not usable when a plugin failed or timed out in that run, or when its finding counts disagree with the run summary, so a crashed run cannot turn every earlier finding into `fixed`. Findings with status `existing` (already on the baseline) are counted apart and take no part in the rates. Advisory findings (`advisoryOnly`) are counted in the figures and shown in their own column.
 
 Per rule the report shows findings raised, fixed, suppressed, present at merge, present at close and open or unknown, with two rates over the settled findings (merged or closed pull requests):
 
@@ -42,7 +42,7 @@ Per rule the report shows findings raised, fixed, suppressed, present at merge, 
 
 The fix rate is a proxy for precision, not precision. A finding also disappears when its code or file is removed, when a pull request is split, or when a policy change stops a rule firing, and a finding that stays may be true and simply not worth the change. A high fix rate suggests that people act on a rule; a low rate with a high suppression rate suggests noise; neither proves a rule right or wrong. A rate that rests on fewer than five findings is marked `(few)`. A branch name that is reused for a second pull request counts as one pull request.
 
-`outcomes.json` in the report artefact holds the full result (schema version `1.0`): the summary, every rule, one record per pull request and one record per finding, with the per-finding and per-pull-request lists capped at 5,000 and 500 records and a `truncated` flag for each. It holds fingerprints and rule ids, never finding messages or code.
+`trend-report.json` is schema version `1.1`; its `outcomes` section holds the summary. `outcomes.json` in the report artefact holds the full result (schema version `1.0`): the summary, every rule, one record per pull request and one record per finding (each with the head repository id and branch), with the per-finding and per-pull-request lists capped at 5,000 and 500 records and a `truncated` flag for each. It holds fingerprints and rule ids, never finding messages or code.
 
 ## Run it from a workflow
 
@@ -106,11 +106,13 @@ The report workflow writes the Markdown report to the job summary and uploads th
 | Workflow | Permission | Why |
 |----------|------------|-----|
 | `eip-trend-report.yml` | `actions: read` | Lists and downloads the artefacts of the repository's earlier runs |
-| `eip-trend-report.yml` | `contents: read` | Checks out the report scripts and reads the pull requests that hold a reviewed commit (`GET /repos/<org>/<repo>/commits/<sha>/pulls`) |
+| `eip-trend-report.yml` | `contents: read` | Checks out the report scripts |
 | `eip-trend-issue.yml` | `issues: write` | Opens or edits the issue |
 | `eip-trend-issue.yml` | `actions: read` | Reads the report artefact |
 
-The report workflow holds no write scope, so a repository that does not want issues grants nothing more. When the token cannot read pull requests, `fetch` logs one warning, the pull request state stays unknown and the outcomes show findings as open or unknown instead of present at merge or close; the rest of the report is unaffected. If your repository is private and the warning appears, add `pull-requests: read` to the calling job.
+The report workflow holds no write scope, so a repository that does not want issues grants nothing more.
+
+The merged, closed or open state of a pull request comes from a best-effort lookup (`GET /repos/<org>/<repo>/commits/<sha>/pulls`) that runs with the job's token. It is expected to work on public repositories. On a private repository the default `contents: read` token may be refused. The endpoint also lists only open pull requests for a commit that is not on the default branch, so squash or rebase merged pull requests, pull requests closed without merging and pull requests from forks can come back with no state. In every such case `fetch` logs a warning, the state is recorded as unknown, the report counts those pull requests, and their findings are shown as open or unknown and stay out of every rate. The rest of the report is unaffected. The lookup has not been exercised against a live repository; the tests use a stand-in for the API, so expect "unknown" to appear and read a rate that rests on few settled pull requests with care.
 
 ### Retention
 

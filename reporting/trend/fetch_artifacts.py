@@ -14,8 +14,13 @@ the branch's newest reviewed commit, and writes ``run-meta.json`` (head branch, 
 pull request number and merged, closed or open state) beside each run's files. The aggregator takes pull
 request identity from that file only. A failed lookup is a warning and leaves the state unknown.
 
-Environment: GH_TOKEN (a token with ``actions: read`` on the repository) is read by ``gh``. Reading the pull
-request state works with ``contents: read`` as well; when the token cannot read it the report still builds.
+The lookup is best effort. It is expected to work on public repositories; on a private repository the token may
+be refused, and the endpoint lists only open pull requests for commits that are not on the default branch, so
+squash or rebase merged pull requests, pull requests closed without merging and fork heads can come back
+unknown. An unknown state is recorded, counted and kept out of every rate, and the report still builds. The
+lookup has not been exercised live; the tests use a stand-in for it.
+
+Environment: GH_TOKEN (a token with ``actions: read`` on the repository) is read by ``gh``.
 """
 import datetime
 import io

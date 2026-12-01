@@ -42,6 +42,7 @@ MAX_ITEMS_PER_RUN = 5000
 SUMMARY_NAME = "run-summary.json"
 FINDINGS_NAME = "findings.json"
 META_NAME = "run-meta.json"
+FAILED_PLUGIN_STATUSES = ("failure", "failed", "timeout", "error", "aborted")
 PR_STATES = ("merged", "closed", "open")
 
 TIER_ORDER = ["Low", "Medium", "High", "Critical"]
@@ -339,8 +340,13 @@ def load_run(directory, key):
     run.moment = moment
     run.week = week_start(moment)
     run.gate_passed = gate
-    run.active = as_int(ci_get(summary, "ActiveFindings")) or 0
-    run.suppressed = as_int(ci_get(summary, "SuppressedFindings")) or 0
+    stated_active = as_int(ci_get(summary, "ActiveFindings"))
+    stated_suppressed = as_int(ci_get(summary, "SuppressedFindings"))
+    run.active = stated_active or 0
+    run.suppressed = stated_suppressed or 0
+    plugins = ci_get(summary, "PluginOutcomes")
+    incomplete = isinstance(plugins, list) and any(
+        (as_text(ci_get(entry, "Status"), 16) or "").lower() in FAILED_PLUGIN_STATUSES for entry in plugins)
     run.severities = count_map(ci_get(summary, "CountsBySeverity"))
     run.rules = count_map(ci_get(summary, "CountsByRule"))
 
@@ -384,6 +390,15 @@ def load_run(directory, key):
     previous = (run.rules, run.files, run.severities, run.files_partial)
     if not load_findings(findings_path, run):
         run.rules, run.files, run.severities, run.files_partial = previous
+    elif run.items_ok:
+        # A file that disagrees with its own summary, or a run in which a plugin failed or timed out, may be
+        # missing findings; treating its absences as fixes would be wrong.
+        filed_active = sum(run.rules.values())
+        filed_suppressed = sum(run.suppressed_by_source.values())
+        disagrees = (stated_active is not None and stated_active != filed_active) or (
+            stated_suppressed is not None and stated_suppressed != filed_suppressed)
+        if incomplete or disagrees:
+            run.items, run.items_ok = None, False
     return run, None
 
 

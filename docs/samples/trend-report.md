@@ -153,7 +153,7 @@ Pull requests matched by the line-dependent fingerprint: 1. Pull requests with a
 
 | Reason | Pull requests |
 | --- | --- |
-| the last run of the pull request has no usable findings.json | 1 |
+| the last run of the pull request has no usable findings.json (missing, over the limit, a plugin failed or timed out, or its counts disagree with the run summary) | 1 |
 
 ## Data quality
 

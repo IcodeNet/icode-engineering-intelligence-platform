@@ -31,7 +31,7 @@ MAX_RULE_RECORDS = 500
 Item = namedtuple("Item", "v1 v2 rule suppressed advisory existing")
 
 EXCLUDE_REASONS = {
-    "last-run-without-findings": "the last run of the pull request has no usable findings.json",
+    "last-run-without-findings": "the last run of the pull request has no usable findings.json (missing, over the limit, a plugin failed or timed out, or its counts disagree with the run summary)",
     "findings-without-fingerprint": "findings without a fingerprint, so they cannot be matched between runs",
 }
 
@@ -157,10 +157,10 @@ def derive(runs, top):
             add_outcome(totals, outcome, state, advisory)
             add_outcome(per_rule.setdefault(rule, new_counts()), outcome, state, advisory)
             add_outcome(pr_counts, outcome, state, advisory)
-            finding_records.append({"pullRequest": group[1], "rule": rule, "fingerprint": key,
+            finding_records.append({"headRepositoryId": group[0], "pullRequest": group[1], "rule": rule, "fingerprint": key,
                                     "outcome": outcome, "state": state, "advisory": advisory})
         pr_records.append({
-            "branch": group[1], "number": number, "state": state, "runs": len(group_runs),
+            "headRepositoryId": group[0], "branch": group[1], "number": number, "state": state, "runs": len(group_runs),
             "firstRun": group_runs[0].moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "lastRun": group_runs[-1].moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "fingerprint": version, "existingExcluded": existing,
@@ -183,8 +183,8 @@ def derive(runs, top):
         "findings": dict(total_row, existingExcluded=existing_total),
         "rules": {"top": rows[:top], "distinct": len(rows)},
     }
-    pr_records.sort(key=lambda item: (item["lastRun"], item["branch"]), reverse=True)
-    finding_records.sort(key=lambda item: (item["pullRequest"], item["rule"], item["fingerprint"]))
+    pr_records.sort(key=lambda item: (item["lastRun"], item["headRepositoryId"], item["branch"]), reverse=True)
+    finding_records.sort(key=lambda item: (item["headRepositoryId"], item["pullRequest"], item["rule"], item["fingerprint"]))
     document = {
         "schemaVersion": SCHEMA_VERSION,
         "pullRequests": summary["pullRequests"],
