@@ -172,5 +172,17 @@ The full file also sets `businessContext` for a repository that tracks work in G
 
 - **Turn on AI review.** Add the Azure OpenAI secrets and set `ai: { enabled: true }`. AI findings stay advisory. See [azure-ai-setup.md](azure-ai-setup.md).
 - **Move from advisory to gating.** When the signal is trusted, set `advisoryOnly: false` in the policy and `advisory-only: false` in the workflow, then require the check in branch protection. Deterministic checks decide; AI never gates.
+- **Turn on work-item checks.** The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off, so no work-item findings appear and no Azure DevOps calls are made. Opt in from your policy:
+
+  ```yaml
+  businessContext:
+    enabled: true
+    workItemLinkCheckEnabled: true
+    workItemRequireRef: true   # advisory finding when a PR has no #123 or AB#456 reference
+    fetchFullContext: true     # load linked Azure DevOps work items (set org, project and a credential)
+  ```
+
+  A section in your repository policy replaces the base section as a whole, so list every key you need. Without `enabled: true` the section is off.
+
 - **Connect your tools.** Open issues with `gh`, create work items with `az boards`, and chain follow-on workflows from the run summary. See [integrations.md](integrations.md).
 - **Schedule the weekly repo-health report.** See [reporting/README.md](../reporting/README.md).

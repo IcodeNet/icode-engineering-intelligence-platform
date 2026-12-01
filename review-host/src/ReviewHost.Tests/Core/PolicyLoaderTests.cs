@@ -589,9 +589,9 @@ public class PolicyLoaderTests : IDisposable
         var config = PolicyLoader.LoadBusinessContext(policyPath);
         Assert.True(config.Enabled);
         Assert.True(config.WorkItemLinkCheckEnabled);
-        Assert.True(config.WorkItemRequireRef);
+        Assert.False(config.WorkItemRequireRef);
         Assert.Null(config.WorkItemBaseUrl); // company-specific; set in the repo policy, not the default
-        Assert.True(config.FetchFullContext);
+        Assert.False(config.FetchFullContext);
         Assert.Null(config.AzureDevOpsOrg);
         Assert.Null(config.AzureDevOpsProject);
     }
