@@ -25,10 +25,13 @@ var fullRepoPolicyPath = Path.IsPathRooted(policyPath)
     ? policyPath
     : Path.Combine(repoRoot, policyPath);
 
-// When the policy comes from the pull request head, the file is part of the checkout: refuse a symbolic link, a non-regular file or an oversize file
+// A policy path inside the checkout (any source but base) is part of the pull request: refuse a symbolic link, a non-regular file or an oversize file
 // (one Info note, no repository policy). A base-commit policy lives under the runner's temporary directory and is not checked.
+// A gating run (EIP_ADVISORY_ONLY not true) fails on a refused policy instead of falling back to the base policy; see the exit below.
 var policySource = Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE");
-fullRepoPolicyPath = RepositoryPolicyGuard.Resolve(repoRoot, fullRepoPolicyPath, policySource, out var repositoryPolicyNote);
+var advisoryRun = RepositoryPolicyGuard.ParseAdvisoryOnly(Environment.GetEnvironmentVariable("EIP_ADVISORY_ONLY"));
+fullRepoPolicyPath = RepositoryPolicyGuard.Resolve(repoRoot, fullRepoPolicyPath, policySource, out var repositoryPolicyNote, advisoryRun);
+var policyRefusalFailsRun = RepositoryPolicyGuard.FailsRun(repositoryPolicyNote, advisoryRun);
 if (repositoryPolicyNote != null)
     configWarnings.Add(repositoryPolicyNote);
 
@@ -215,7 +218,9 @@ var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.ChangedFi
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
 ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins);
 
-var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins);
+// A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
+// so the host decides here, after the artefacts are written, and records the failure in run-summary.json.
+var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun;
 
 // Write run summary
 var runSummary = RunSummaryWriter.Build(findings, metadata, passed);
@@ -237,6 +242,12 @@ if (BlobPersistenceService.ShouldPersist(persistenceConfig, connectionStringPres
         outputDir,
         metadata?.Repository,
         metadata?.RunId).GetAwaiter().GetResult();
+}
+
+if (policyRefusalFailsRun)
+{
+    Console.Error.WriteLine($"EIP gate failed: {repositoryPolicyNote}");
+    return 1;
 }
 
 if (!passed)

@@ -45,6 +45,74 @@ public class RepositoryPolicyGuardTests : IDisposable
     public void OtherSources_AreNot(string? source) =>
         Assert.False(RepositoryPolicyGuard.IsPullRequestControlled(source));
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData(" TRUE ", true)]
+    [InlineData("false", false)]
+    [InlineData("", false)]
+    [InlineData("yes", false)]
+    [InlineData(null, false)]
+    public void ParseAdvisoryOnly_OnlyTrueIsAdvisory(string? value, bool expected) =>
+        Assert.Equal(expected, RepositoryPolicyGuard.ParseAdvisoryOnly(value));
+
+    [Fact]
+    public void FailsRun_OnlyForARefusedPolicyInAGatingRun()
+    {
+        Assert.True(RepositoryPolicyGuard.FailsRun("refused", advisoryOnly: false));
+        Assert.False(RepositoryPolicyGuard.FailsRun("refused", advisoryOnly: true));
+        Assert.False(RepositoryPolicyGuard.FailsRun(null, advisoryOnly: false));
+    }
+
+    [Fact]
+    public void RefusedPolicy_Advisory_FallsBackWithANote()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "policy.yml"));
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, Path.Combine(_root, "policy.yml"), "head", out var note, advisoryOnly: true);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("the run uses the EIP base policy", note);
+        Assert.False(RepositoryPolicyGuard.FailsRun(note, advisoryOnly: true));
+    }
+
+    [Fact]
+    public void RefusedPolicy_Gating_NotesTheFailureAndFailsTheRun()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "policy.yml"));
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, Path.Combine(_root, "policy.yml"), "head", out var note, advisoryOnly: false);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("does not fall back", note);
+        Assert.DoesNotContain("the run uses the EIP base policy", note);
+        Assert.True(RepositoryPolicyGuard.FailsRun(note, advisoryOnly: false));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("something-else")]
+    public void UnsetOrUnrecognisedSource_InCheckout_IsGuarded(string? source)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "policy.yml"));
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, Path.Combine(_root, "policy.yml"), source, out var note);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("not a regular file", note);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("something-else")]
+    public void UnsetOrUnrecognisedSource_OutsideTheCheckout_IsNotChecked(string? source)
+    {
+        var path = Write(_outside, "eip-policy.yml", new string('#', (int)RepositoryPolicyGuard.MaxBytes + 1));
+
+        Assert.Equal(path, RepositoryPolicyGuard.Resolve(_root, path, source, out var note));
+        Assert.Null(note);
+    }
+
     [Fact]
     public void HeadMode_RegularFile_IsKept()
     {
