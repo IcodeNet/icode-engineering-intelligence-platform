@@ -176,9 +176,13 @@ The full file also sets `businessContext` for a repository that tracks work in G
 
   ```yaml
   businessContext:
+    enabled: true
+    workItemLinkCheckEnabled: true
     workItemRequireRef: true   # advisory finding when a PR has no #123 or AB#456 reference
     fetchFullContext: true     # load linked Azure DevOps work items (set org, project and a credential)
   ```
+
+  A section in your repository policy replaces the base section as a whole, so list every key you need. Without `enabled: true` the section is off.
 
 - **Connect your tools.** Open issues with `gh`, create work items with `az boards`, and chain follow-on workflows from the run summary. See [integrations.md](integrations.md).
 - **Schedule the weekly repo-health report.** See [reporting/README.md](../reporting/README.md).

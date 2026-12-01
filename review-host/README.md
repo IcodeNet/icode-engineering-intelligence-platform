@@ -139,7 +139,7 @@ Future candidates are listed in [docs/roadmap.md](../docs/roadmap.md).
 
 ## Policy
 
-See `policy/policy.yml` for schema. The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off (the loader also treats absent keys as off); set either to `true` in your repo policy to opt in. Key sections: `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
+See `policy/policy.yml` for schema. The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off (the loader also treats absent keys as off); set either to `true` in your repo policy to opt in. A section in the repo policy replaces the base section as a whole, so include `enabled: true` and any other `businessContext` keys you need. Key sections: `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
 
 ### PR Risk dimensions (deterministic)
 
