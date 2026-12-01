@@ -121,7 +121,8 @@ public class PolicySchemaFileTests
     public void SectionNames_AreTheTopLevelKeysExceptSchemaVersion()
     {
         Assert.DoesNotContain("schemaVersion", PolicySchema.SectionNames);
-        Assert.Equal(14, PolicySchema.SectionNames.Count);
+        Assert.Equal(15, PolicySchema.SectionNames.Count);
+        Assert.Contains("ingest", PolicySchema.SectionNames);
         Assert.Contains("customRules", PolicySchema.SectionNames);
         Assert.Contains("suppressions", PolicySchema.SectionNames);
         Assert.Contains("incidentFeedback", PolicySchema.SectionNames);

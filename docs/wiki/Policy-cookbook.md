@@ -383,6 +383,19 @@ businessContext:
   fetchFullContext: false
 ```
 
+## Ingest scanner results
+
+Read SARIF from scanners you already run. The directory comes from `EIP_INGEST_DIR` and must be outside the checkout. See [Ingest scanner results](Ingest-scanner-results.md) for every key and recipes.
+
+```yaml
+ingest:
+  - name: deps
+    path: dependencies.sarif
+    advisory: true
+    scope: changed
+    severityMap: { error: Major, warning: Minor, note: Info }
+```
+
 ## Planned, not built
 
 - Organisation-level policy inheritance. Each repository carries its own sections today.

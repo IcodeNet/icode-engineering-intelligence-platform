@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// Suppressed findings remain in the list (audit trail) with IsSuppressed = true.
 /// Two inline markers exist: <c>eip-ignore:RULE</c> suppresses a finding on its own line or the line below, and
 /// <c>eip-ignore-file: RULE[, RULE...]</c> in the first <see cref="FileMarkerWindowLines"/> lines of a changed file suppresses
-/// the listed rules for the whole file, with or without a line number.
+/// the listed rules for the whole file, with or without a line number. A finding with <see cref="Finding.NoInlineSuppression"/> ignores both markers.
 /// </summary>
 public static class SuppressionEngine
 {
@@ -75,7 +75,7 @@ public static class SuppressionEngine
         foreach (var f in findings)
         {
             // Check inline suppression first
-            if (IsInlineSuppressed(f, markers.Lines, out var inlineRule))
+            if (!f.NoInlineSuppression && IsInlineSuppressed(f, markers.Lines, out var inlineRule))
             {
                 result.Add(f with
                 {
@@ -88,7 +88,7 @@ public static class SuppressionEngine
             }
 
             // Then a file-level marker, which needs no line number
-            if (IsFileSuppressed(f, markers.Files, out var fileRule))
+            if (!f.NoInlineSuppression && IsFileSuppressed(f, markers.Files, out var fileRule))
             {
                 result.Add(f with
                 {

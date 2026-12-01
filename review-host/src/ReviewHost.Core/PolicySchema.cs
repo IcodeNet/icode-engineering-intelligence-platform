@@ -74,6 +74,8 @@ public static class PolicySchema
                 N("cyclomaticComplexity"), N("dataApiDependency"), N("testImpact"), N("riskUnknowns"))),
         Items("suppressions", S("rule"), S("file"), S("reason"), S("expires")),
         Obj("inlineSuppressions", B("enabled")),
+        Items("ingest", S("name"), S("path"), B("advisory"), S("scope"), I("maxFindings"), B("allowInlineSuppression"),
+            new PolicyNode("severityMap", PolicyKind.StringMap)),
         Named("plugins", B("enabled"), B("advisoryOnly")),
         Obj("ai",
             B("enabled"), S("provider"), S("model"), S("deployment"), S("baseUrl"), B("allowPrivateNetwork"), I("timeoutSeconds"),

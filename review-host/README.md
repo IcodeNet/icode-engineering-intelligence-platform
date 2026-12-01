@@ -61,6 +61,7 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 | `EIP_BASE_SHA` / `EIP_HEAD_SHA` | Git refs for diff computation |
 | `EIP_POLICY_OVERLAY` | Set `false` (or `no`, `off`, `0`) to disable overlay |
 | `EIP_MAX_FILE_BYTES` | File size limit (default 1 MiB) |
+| `EIP_INGEST_DIR` | Directory of scanner SARIF files read by the `ingest:` policy section. Must be outside the checkout; unset means nothing is ingested |
 | `EIP_RULE_DOC_BASE_URL` | Base URL for PrRisk rule documentation (e.g. wiki); when set, findings include `RuleDocUrl` and report.md/SARIF show a docs link per rule |
 | `AZURE_AI_ENDPOINT` | Azure AI Foundry / OpenAI endpoint |
 | `AZURE_AI_KEY` | Azure AI API key |

@@ -5,9 +5,9 @@ namespace ReviewHost.Core;
 
 /// <summary>
 /// Gate evaluation: compare worst finding severity to policy threshold (PRD §9).
-/// Findings from AI plugins (<see cref="AIPluginNames"/>) and EIP's own configuration findings
-/// (<see cref="ConfigurationRule"/>) never gate, whatever the policy says.
-/// With <see cref="GateConfig.NewFindingsOnly"/> a finding whose status is <see cref="FindingStatus.Existing"/> is also excluded, except findings from <see cref="SecretScanPluginName"/>; the other exclusions still apply.
+/// Findings from AI plugins (<see cref="AIPluginNames"/>), EIP's own configuration findings
+/// (<see cref="ConfigurationRule"/>) and findings marked <see cref="Finding.Advisory"/> (an advisory ingest source) never gate, whatever the policy says.
+/// With <see cref="GateConfig.NewFindingsOnly"/> a finding whose status is <see cref="FindingStatus.Existing"/> is also excluded, except findings from <see cref="SecretScanPluginName"/> and findings marked <see cref="Finding.AlwaysGates"/>; the other exclusions still apply.
 /// </summary>
 public static class GateLogic
 {
@@ -20,7 +20,7 @@ public static class GateLogic
     /// <summary>
     /// Returns true if the run passes the gate. When advisoryOnly is true, always returns true.
     /// Suppressed findings are excluded from gate evaluation.
-    /// Findings from AI plugins and configuration findings (<see cref="ConfigurationRule"/>) are always excluded from the gate.
+    /// Findings from AI plugins, configuration findings (<see cref="ConfigurationRule"/>) and advisory findings (<see cref="Finding.Advisory"/>) are always excluded from the gate.
     /// When advisoryOnlyPluginNames is non-null, findings from those plugins are also excluded.
     /// </summary>
     public static bool Passes(IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames = null)
@@ -30,7 +30,7 @@ public static class GateLogic
 
         var activeFindings = findings
             .Where(f => !f.IsSuppressed && IsGating(f, advisoryOnlyPluginNames))
-            .Where(f => !gate.NewFindingsOnly || f.Status != FindingStatus.Existing || f.SourcePlugin == SecretScanPluginName)
+            .Where(f => !gate.NewFindingsOnly || f.Status != FindingStatus.Existing || f.SourcePlugin == SecretScanPluginName || f.AlwaysGates)
             .ToList();
 
         if (activeFindings.Count == 0)
@@ -42,13 +42,13 @@ public static class GateLogic
 
     /// <summary>
     /// Returns true when the finding can count towards the gate by its source: it is not from an AI plugin,
-    /// not an EIP configuration finding and not from a plugin in <paramref name="advisoryOnlyPluginNames"/>.
+    /// not an EIP configuration finding, not marked <see cref="Finding.Advisory"/> and not from a plugin in <paramref name="advisoryOnlyPluginNames"/>.
     /// Suppression is separate (<see cref="Finding.IsSuppressed"/>). <see cref="Passes"/> and the
     /// <c>advisoryOnly</c> field in findings.json both use this method, so they cannot drift.
     /// </summary>
     public static bool IsGating(Finding finding, IReadOnlySet<string>? advisoryOnlyPluginNames = null)
     {
-        if (AIPluginNames.IsAIPlugin(finding.SourcePlugin) || finding.Rule == ConfigurationRule)
+        if (AIPluginNames.IsAIPlugin(finding.SourcePlugin) || finding.Rule == ConfigurationRule || finding.Advisory)
             return false;
         return finding.SourcePlugin == null
             || advisoryOnlyPluginNames == null
