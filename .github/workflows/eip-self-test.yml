@@ -12,7 +12,6 @@ on:
       - .github/scripts/**
       - .github/eip-self-test/**
       - review-host/**
-  workflow_dispatch:
 
 # A called workflow gets at most the permissions its caller grants.
 permissions:
@@ -29,8 +28,8 @@ jobs:
   review:
     name: Reusable review (self-test)
     # Fork PRs get a read-only token, so the comment, label and SARIF steps cannot run there.
-    # The reusable workflow itself runs its review job for pull request events only.
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # Same-repo Dependabot PRs get a read-only token too, so they are skipped as well.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     uses: ./.github/workflows/eip-pr-review.yml
     with:
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -41,8 +40,8 @@ jobs:
   assert:
     name: Assert artefacts
     needs: review
-    # Artefacts exist only when the reusable review job ran, which needs a pull request event.
-    if: ${{ github.event_name == 'pull_request' && needs.review.result == 'success' }}
+    # Artefacts exist only when the review job ran and succeeded.
+    if: ${{ needs.review.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

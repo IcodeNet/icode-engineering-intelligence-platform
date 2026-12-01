@@ -46,7 +46,7 @@ jobs:
 ```
 
 - **Pin both to the same full commit SHA.** Replace `<eip-commit-sha>` in `uses:` and in `eip-ref:` with one full 40-character commit SHA from the EIP `master` branch. A pinned SHA changes only when you change it.
-- **Grant all four permissions.** A called workflow gets at most the permissions its caller grants. `contents: read` checks out the PR merge ref, `pull-requests: write` posts the comment, `issues: write` applies the risk label (GitHub manages PR labels through the issues API) and `security-events: write` uploads SARIF.
+- **Grant all four permissions.** A called workflow gets at most the permissions its caller grants. `contents: read` checks out the PR merge ref, `pull-requests: write` posts the comment, `issues: write` applies the risk label (GitHub manages PR labels through the issues API) and `security-events: write` uploads SARIF. Dependabot PRs in the same repository get a read-only `GITHUB_TOKEN`, so those steps can fail there; a caller may add `github.actor != 'dependabot[bot]'` to its job `if:` to skip them.
 - **No secret is needed for public EIP.** Pass `eip-repo-token` under `secrets:` only when EIP is private, or in another organisation that the caller's token cannot read. See [cross-repo-consumption.md](cross-repo-consumption.md#1-access-and-trust).
 
 ## Step 2. Add the policy overlay
