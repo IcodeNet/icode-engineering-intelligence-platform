@@ -1,122 +1,176 @@
-# Add EIP to your repository
+# Add EIP to your repository in five minutes
 
-This is the onboarding checklist for adding the iCode Engineering Intelligence Platform (EIP) to any company's GitHub repository. When you finish, EIP runs on every PR and posts a single sticky comment with findings and a link to the artefacts.
+This guide adds the iCode Engineering Intelligence Platform (EIP) to a GitHub repository with two small files. EIP is advisory: it never blocks a merge.
 
-**Detailed reference:** [Cross-repo consumption guide](cross-repo-consumption.md) covers access, inputs, cross-organisation tokens and troubleshooting.
-**Copy-paste workflow:** [workflow-template.yml](workflow-template.yml).
+**Reference:** [Cross-repo consumption guide](cross-repo-consumption.md) covers access, inputs, tokens and troubleshooting. **Copy-paste workflow:** [workflow-template.yml](workflow-template.yml).
 
-Examples use an invented app, `acme-orders-web`, in the organisation `acme-co`.
+Placeholders use the invented app `acme-orders-web` in the organisation `acme-co`.
 
----
+## What you get
 
-## 1. Access to the EIP workflow (one-time)
+On every pull request:
 
-Your repository must be allowed to call the EIP reusable workflow at `IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml`.
-
-- **EIP repo public:** nothing to do, as long as your organisation's Actions policy allows reusable workflows from public repositories.
-- **EIP repo private:** the EIP repo owner grants access under **Settings → Actions → General → Access** (for example to repositories in the same organisation or enterprise account), or your organisation uses a fork or mirror of EIP that it controls.
-- **Restrictive Actions policy:** if your organisation only allows listed actions and reusable workflows, add the EIP workflow (pinned to a tag or SHA) to the allow list.
-
-See [cross-repo-consumption.md](cross-repo-consumption.md#1-access-and-trust).
+- **A sticky PR comment** with the findings and a link to the run. One comment, updated in place.
+- **A risk label**, one of `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`.
+- **Code Scanning annotations** on the diff, from `results.sarif`.
+- **Run artefacts**, named from `artifact-prefix`: `<prefix>-findings` (`findings.json`), `<prefix>-report` (`report.md`), `<prefix>-routing` (`routing.json`), `<prefix>-run-summary` (`run-summary.json`) and `<prefix>-sarif` (`results.sarif`).
 
 ---
 
-## 2. Add the workflow file
+## Step 1. Add the caller workflow
 
-In your repository, create `.github/workflows/eip-review.yml` from the [workflow template](workflow-template.yml) and replace the placeholders:
-
-- **`EIP_REF`**: replace both occurrences with a release tag (for example `v1.0.0`) or a commit SHA.
-- **`policy-path`**: path to your policy file relative to the repository root (default `.github/eip/policy.yml`).
-- **`artifact-prefix`**: prefix for uploaded artefacts (for example `eip`).
-- **Optional inputs**: `test-watch-paths`, `test-file-regex`, `architecture-scan-prefixes`, `architecture-forbidden-text`; keep them in line with your policy file.
-
-Use the same pinned ref in `uses: ...@<ref>` and in `eip-ref:`.
-
-Keep the template's `permissions:` block as it is. A called workflow gets at most the permissions its caller grants, and EIP needs all four:
-
-- `contents: read` to check out the PR merge ref.
-- `pull-requests: write` for the sticky PR comment and optional reviewer requests.
-- `issues: write` for the `eip-risk-*` label, because GitHub manages PR labels through the issues API.
-- `security-events: write` to upload SARIF to Code Scanning.
-
----
-
-## 3. Add the policy file
-
-Create the policy file at the path you set in `policy-path`. It defines gate behaviour, architecture rules, secret patterns, test expectations and PR risk thresholds. The **policy overlay** applies: provide a full policy or only the sections you want to change; missing sections inherit from the EIP default at [review-host/policy/policy.yml](../review-host/policy/policy.yml).
-
-A minimal starting point:
+Create `.github/workflows/eip-review.yml` from the [workflow template](workflow-template.yml):
 
 ```yaml
+name: EIP Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  security-events: write
+
+jobs:
+  eip:
+    if: ${{ !github.event.pull_request.draft }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<eip-commit-sha>
+    with:
+      eip-ref: <eip-commit-sha>
+      policy-path: .github/eip/policy.yml
+      advisory-only: true
+      artifact-prefix: eip
+```
+
+- **Pin both to the same full commit SHA.** Replace `<eip-commit-sha>` in `uses:` and in `eip-ref:` with one full 40-character commit SHA from the EIP `master` branch. A pinned SHA changes only when you change it.
+- **Grant all four permissions.** A called workflow gets at most the permissions its caller grants. `contents: read` checks out the PR merge ref, `pull-requests: write` posts the comment, `issues: write` applies the risk label (GitHub manages PR labels through the issues API) and `security-events: write` uploads SARIF.
+- **No secret is needed for public EIP.** Pass `eip-repo-token` under `secrets:` only when EIP is private, or in another organisation that the caller's token cannot read. See [cross-repo-consumption.md](cross-repo-consumption.md#1-access-and-trust).
+
+## Step 2. Add the policy overlay
+
+Create `.github/eip/policy.yml`. It is an overlay: set only the sections you want to change and the rest inherit from the [default policy](../review-host/policy/policy.yml).
+
+```yaml
+schemaVersion: "1.0"
+
 gate:
-  failThreshold: Blocker
-  advisoryOnly: true        # start advisory; switch to false when the signal is trusted
+  advisoryOnly: true
 
 architecture:
   forbiddenDependencies:
-    - fromPrefix: src/ui
+    - fromPrefix: src/ui/
       toPrefix: src/server/db
+
+ai:
+  enabled: false
+
+persistence:
+  enabled: false
+
+incidentFeedback:
+  enabled: false
+```
+
+- `advisoryOnly: true` keeps findings from failing the job.
+- `fromPrefix` is the path prefix of the changed files to scan. A file is scanned when its repository-relative path starts with it (case-insensitive).
+- `toPrefix` is plain text, not a path. A scanned file is flagged when its content contains that exact text (case-sensitive), for example `from "node:` or a package name.
+- Both values use `/` separators and a trailing `/` is trimmed before matching, so `src/ui/` matches the same files as `src/ui`.
+- AI review, persistence and incident feedback stay off until you configure them (see Next steps).
+
+## Step 3. Open a pull request
+
+Open a PR, or push to an existing one. Then check:
+
+- The **EIP Review** run succeeds. Its log shows the EIP ref and commit it ran.
+- The PR has a single EIP comment and one `eip-risk-*` label.
+- Findings appear as Code Scanning annotations on the diff, when Code Scanning is on for the repository.
+- The run's artefacts include `eip-findings`, `eip-report`, `eip-run-summary` and `eip-sarif`.
+
+If no comment appears, check that the organisation allows **GitHub Actions to create and approve pull requests**. PRs from forks never get a comment.
+
+---
+
+## Worked example: Icode Workshop
+
+The public repository [IcodeNet/Icode-workshop](https://github.com/IcodeNet/Icode-workshop) runs EIP with rule-based checks only. The [pull request that sets it up](https://github.com/IcodeNet/Icode-workshop/pull/67) shows the change in full.
+
+**Caller workflow:** [`.github/workflows/eip-review.yml`](https://github.com/IcodeNet/Icode-workshop/blob/main/.github/workflows/eip-review.yml)
+
+```yaml
+name: EIP Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  eip:
+    name: EIP advisory review
+    if: ${{ !github.event.pull_request.draft }}
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      security-events: write
+    # Pinned to an EIP master commit; eip-ref uses the same SHA.
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<eip-commit-sha>
+    with:
+      eip-ref: <eip-commit-sha>
+      policy-path: .github/eip/policy.yml
+      advisory-only: true
+      artifact-prefix: eip
+```
+
+The workshop sets the four permissions on the job and keeps the workflow-level default at `contents: read`. It passes no secrets because EIP is public.
+
+**Policy overlay:** [`.github/eip/policy.yml`](https://github.com/IcodeNet/Icode-workshop/blob/main/.github/eip/policy.yml)
+
+```yaml
+schemaVersion: "1.0"
+
+gate:
+  failThreshold: Blocker
+  advisoryOnly: true
+
+# Browser code stays free of Node.js built-ins and of the server-side adapter package.
+architecture:
+  forbiddenDependencies:
+    - fromPrefix: packages/web/src/
+      toPrefix: 'from "node:'
+    - fromPrefix: packages/web/src/
+      toPrefix: '@icodenet/workshop-adapter-api'
+    - fromPrefix: packages/web/sandbox-client/
+      toPrefix: 'from "node:'
 
 testExpectation:
   enabled: true
-  watchPathPrefixes: [src/]
-  testPathPrefixes: [src/]
-  testFileNameRegexes: ["\\.test\\.(ts|tsx)$"]
+  watchPathPrefixes: [packages/]
+  testPathPrefixes: [packages/, tests/]
+  testFileNameRegexes: ["\\.(test|spec)\\.(mjs|js|jsx|ts|tsx)$"]
+
+ai:
+  enabled: false
+
+persistence:
+  enabled: false
+
+incidentFeedback:
+  enabled: false
 ```
 
----
-
-## 4. Cross-organisation token (only if needed)
-
-The `eip-repo-token` secret is optional. Without it, the workflow checks out EIP with the run's own token. It is needed only when the EIP repo is private or in another organisation that the caller's token cannot read:
-
-1. Create a fine-grained personal access token (or GitHub App token) with **Contents: Read-only** on the EIP repo.
-2. In your repository: **Settings → Secrets and variables → Actions → New repository secret**, named `EIP_REPO_READ_TOKEN`.
-3. In your workflow, pass it under `secrets:` as `eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}`.
+The full file also sets `businessContext` for a repository that tracks work in GitHub issues. In this file `toPrefix` is an import string or package name that the web code must not contain.
 
 ---
 
-## 5. Trigger and verify
+## Next steps
 
-- Open a PR (or push to an existing one). The workflow runs on `pull_request` (opened, synchronize, reopened, ready_for_review).
-- In the run, check that "Build Review Host" and "Run Review Host" succeed.
-- On the PR, a single **EIP sticky comment** appears with "What is EIP?" and a link to the run; download `findings.json` and `report.md` from the run artefacts.
-
-If no comment appears, check that the organisation allows **GitHub Actions to create and approve pull requests**. Fork PRs never get a comment (by design).
-
----
-
-## 6. Optional: AI review and persistence
-
-Add optional secrets to enable AI code review and/or finding persistence:
-
-| Secret | Purpose |
-|--------|---------|
-| `AZURE_AI_ENDPOINT` | Azure AI Foundry / Azure OpenAI endpoint |
-| `AZURE_AI_KEY` | Azure AI API key |
-| `AZURE_AI_DEPLOYMENT` | Model deployment name (optional) |
-| `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob Storage for finding persistence |
-
-Pass them under `secrets:` as `azure-ai-endpoint`, `azure-ai-key`, `azure-ai-deployment` and `azure-storage-connection-string`. Without them, AI returns no findings and persistence is skipped. Enable AI in policy with `ai: { enabled: true }`. See [Azure AI setup](azure-ai-setup.md).
-
----
-
-## 7. Optional: integrations
-
-Turn findings into GitHub issues (`gh`) or Azure Boards work items (`az boards`), hook follow-on workflows into each run, and feed dashboards from the run summary. See [integrations.md](integrations.md).
-
----
-
-## Summary
-
-| Step | Action |
-|------|--------|
-| 1 | Make sure your repository can call the EIP reusable workflow. |
-| 2 | Add `.github/workflows/eip-review.yml` from the [workflow template](workflow-template.yml). |
-| 3 | Add your policy file (for example `.github/eip/policy.yml`). |
-| 4 | Only if the caller's token cannot read EIP (private or another organisation), add `EIP_REPO_READ_TOKEN` and pass `eip-repo-token`. |
-| 5 | Open a PR and confirm the run and the sticky comment. |
-| 6 | Optionally add Azure AI and Azure Storage secrets. |
-| 7 | Optionally wire up integrations. |
-
-The supported integration is the **reusable workflow** (`eip-pr-review.yml`). An action or container image may be offered later for repositories that cannot call external workflows.
+- **Turn on AI review.** Add the Azure OpenAI secrets and set `ai: { enabled: true }`. AI findings stay advisory. See [azure-ai-setup.md](azure-ai-setup.md).
+- **Move from advisory to gating.** When the signal is trusted, set `advisoryOnly: false` in the policy and `advisory-only: false` in the workflow, then require the check in branch protection. Deterministic checks decide; AI never gates.
+- **Connect your tools.** Open issues with `gh`, create work items with `az boards`, and chain follow-on workflows from the run summary. See [integrations.md](integrations.md).
+- **Schedule the weekly repo-health report.** See [reporting/README.md](../reporting/README.md).
