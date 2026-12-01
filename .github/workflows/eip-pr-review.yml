@@ -9,7 +9,7 @@ on:
         default: .github/eip/policy.yml
         type: string
       policy-source:
-        description: "Where the repository policy is read from. base: the PR base commit, so a pull request cannot change the policy it is judged by (falls back to the PR head copy, with a notice, when the base has no policy file). head: the PR merge ref, so policy edits in the PR apply to that PR."
+        description: "Where the repository policy is read from. base: the PR base commit, so a pull request cannot change the policy it is judged by (falls back to the PR head copy, with a notice, when the base has no policy file and advisory-only is true; gating runs with advisory-only false fail instead). head: the PR merge ref, so policy edits in the PR apply to that PR."
         required: false
         default: base
         type: string
@@ -54,7 +54,7 @@ on:
         default: ""
         type: string
       request-reviewers:
-        description: If true, set PR reviewers from routing.json (CODEOWNERS-based). Off by default; only when not a fork.
+        description: If true, set PR reviewers from routing.json (CODEOWNERS-based, read from the PR base commit). Off by default; only when not a fork.
         required: false
         default: false
         type: boolean
@@ -76,7 +76,7 @@ on:
         description: Deployment name (e.g. gpt-4o). When absent, plugin uses policy ai.deployment default. Set this if you get HTTP 404 DeploymentNotFound.
         required: false
       azure-storage-connection-string:
-        description: Azure Blob Storage connection string for finding persistence. When absent, persistence is skipped.
+        description: Azure Blob Storage connection string for finding persistence. Persistence runs only when persistence.enabled is true in the policy and this secret is set; otherwise it is skipped.
         required: false
 
 permissions:
@@ -127,7 +127,7 @@ jobs:
       # --- Resolve the repository policy ---
       # The checkout is the PR merge ref, so a policy file read from it is the PR's own copy and a PR
       # could loosen the policy it is judged by. With policy-source "base" the file is read as data
-      # from the base commit (git show), written outside the workspace, and passed to the Review Host
+      # from the base commit (git cat-file blob), written outside the workspace, and passed to the Review Host
       # by absolute path. Nothing from the PR is executed. Values reach the script through env only.
       - name: Resolve repository policy
         id: policy
@@ -135,6 +135,7 @@ jobs:
         env:
           POLICY_SOURCE: ${{ inputs.policy-source }}
           POLICY_PATH: ${{ inputs.policy-path }}
+          ADVISORY_ONLY: ${{ inputs.advisory-only }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           OUT_FILE: ${{ runner.temp }}/eip-policy.yml
         run: |
@@ -161,14 +162,18 @@ jobs:
           fi
 
           # policy-source base: the path must be a plain relative path inside the repository.
-          if [[ "${POLICY_PATH}" == /* || "${POLICY_PATH}" == *..* ]]; then
-            echo "::error::policy-path must be a relative path without '..' when policy-source is 'base'"
+          if [[ "${POLICY_PATH}" == /* || "${POLICY_PATH}" == */ || "${POLICY_PATH}" == *..* ]]; then
+            echo "::error::policy-path must be a relative file path without '..' or a trailing '/' when policy-source is 'base'"
             exit 1
           fi
 
           git fetch --no-tags origin "${BASE_SHA}" || true
           mode="$(git ls-tree "${BASE_SHA}" -- "${POLICY_PATH}" | awk '{print $1}')"
           if [[ -z "${mode}" ]]; then
+            if [[ "${ADVISORY_ONLY}" != "true" ]]; then
+              echo "::error::${POLICY_PATH} is not a regular file on the base commit; gating runs do not use the pull request's copy. Merge the policy with an advisory run first."
+              exit 1
+            fi
             echo "::notice title=EIP policy not on base::${POLICY_PATH} does not exist on the base commit, so this run uses the copy from the pull request. After this pull request merges, later runs read the policy from the base branch."
             echo "path=${POLICY_PATH}" >> "${GITHUB_OUTPUT}"
             echo "source-used=head-fallback" >> "${GITHUB_OUTPUT}"
@@ -179,10 +184,36 @@ jobs:
             echo "::error::${POLICY_PATH} on the base commit is not a regular file (mode ${mode})"
             exit 1
           fi
-          git show "${BASE_SHA}:${POLICY_PATH}" > "${OUT_FILE}"
+          git cat-file blob "${BASE_SHA}:${POLICY_PATH}" > "${OUT_FILE}"
           echo "path=${OUT_FILE}" >> "${GITHUB_OUTPUT}"
           echo "source-used=base" >> "${GITHUB_OUTPUT}"
           echo "EIP policy source: base (${POLICY_PATH} at ${BASE_SHA}, written to ${OUT_FILE})"
+
+      # --- CODEOWNERS for reviewer routing ---
+      # The Review Host reads CODEOWNERS only from the workspace (no path or environment variable), so
+      # when request-reviewers is true the three CODEOWNERS locations are replaced with the base commit's
+      # versions (git cat-file blob, as data). A location that is absent or not a regular file on the base
+      # is removed from the workspace, so a pull request cannot add or edit CODEOWNERS to steer reviewers.
+      # No other PR file is touched, and routing.json is the only consumer.
+      - name: Use base CODEOWNERS for reviewer routing
+        if: ${{ inputs.request-reviewers == true && inputs.eip-ref != '' }}
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${BASE_SHA}" || true
+          for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+            mode="$(git ls-tree "${BASE_SHA}" -- "${loc}" | awk '{print $1}')"
+            rm -f -- "${loc}"
+            if [[ "${mode}" == "100644" || "${mode}" == "100755" ]]; then
+              mkdir -p -- "$(dirname -- "${loc}")"
+              git cat-file blob "${BASE_SHA}:${loc}" > "${loc}"
+              echo "CODEOWNERS: ${loc} read from base ${BASE_SHA}"
+            else
+              echo "CODEOWNERS: no regular ${loc} on base ${BASE_SHA}; not used"
+            fi
+          done
 
       # --- Review Host path (when eip-ref set) ---
       - name: Checkout EIP (Review Host)
