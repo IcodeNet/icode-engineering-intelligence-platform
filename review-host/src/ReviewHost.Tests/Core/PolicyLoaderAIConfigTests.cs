@@ -246,6 +246,75 @@ public class PolicyLoaderAIConfigTests
         }
     }
 
+    [Fact]
+    public void LoadAIConfig_Defaults_HaveNoThresholdAndNoRates()
+    {
+        var config = PolicyLoader.LoadAIConfig("/nonexistent/policy.yml");
+
+        Assert.Equal(0, config.MinConfidence);
+        Assert.Null(config.CostPerMillionInputTokens);
+        Assert.Null(config.CostPerMillionOutputTokens);
+        Assert.Equal("USD", config.CostCurrency);
+    }
+
+    [Fact]
+    public void LoadAIConfig_ReadsMinConfidenceRatesAndCurrency()
+    {
+        var path = WriteTempPolicy("ai:\n  enabled: true\n  minConfidence: 0.75\n  costPerMillionInputTokens: 2.5\n  costPerMillionOutputTokens: 10\n  costCurrency: gbp\n");
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+
+            Assert.Equal(0.75, config.MinConfidence);
+            Assert.Equal(2.5m, config.CostPerMillionInputTokens);
+            Assert.Equal(10m, config.CostPerMillionOutputTokens);
+            Assert.Equal("GBP", config.CostCurrency);
+            Assert.Empty(PolicyLoader.GetAIConfigWarnings(path));
+            Assert.Empty(PolicyValidator.Validate(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("1.5", 1.0, "ai.minConfidence: '1.5' is outside 0 to 1; using 1")]
+    [InlineData("-0.2", 0.0, "ai.minConfidence: '-0.2' is outside 0 to 1; using 0")]
+    public void LoadAIConfig_MinConfidenceOutsideZeroToOne_IsLimitedAndReported(string value, double expected, string warning)
+    {
+        var path = WriteTempPolicy($"ai:\n  enabled: true\n  minConfidence: {value}\n");
+        try
+        {
+            Assert.Equal(expected, PolicyLoader.LoadAIConfig(path).MinConfidence);
+            Assert.Equal(new[] { warning }, PolicyLoader.GetAIConfigWarnings(path).ToArray());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAIConfig_NegativeRate_IsIgnoredAndReported()
+    {
+        var path = WriteTempPolicy("ai:\n  enabled: true\n  costPerMillionInputTokens: -1\n  costPerMillionOutputTokens: 10\n");
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+            Assert.Null(config.CostPerMillionInputTokens);
+            Assert.Equal(10m, config.CostPerMillionOutputTokens);
+            Assert.Contains("ai.costPerMillionInputTokens: '-1' is negative; ignored", PolicyLoader.GetAIConfigWarnings(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void GetAIConfigWarnings_OneRateWithoutTheOther_SaysNoCostIsRecorded()
+    {
+        var path = WriteTempPolicy("ai:\n  enabled: true\n  costPerMillionInputTokens: 2.5\n");
+        try
+        {
+            var warning = Assert.Single(PolicyLoader.GetAIConfigWarnings(path));
+            Assert.Contains("set both costPerMillionInputTokens and costPerMillionOutputTokens", warning);
+        }
+        finally { File.Delete(path); }
+    }
+
     private static string WriteTempPolicy(string yaml)
     {
         var path = Path.Combine(Path.GetTempPath(), $"eip-test-{Guid.NewGuid():N}.yml");

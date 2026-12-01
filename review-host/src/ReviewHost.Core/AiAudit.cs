@@ -1,0 +1,131 @@
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>
+/// The <c>Ai</c> block of <c>run-summary.json</c>: what the AI review used in one run. It never holds the endpoint, the key or any
+/// prompt content. When <c>ai.enabled</c> is false the block is <c>{ Enabled: false, Status: "disabled" }</c> and every other
+/// property is null.
+/// </summary>
+public sealed record AiAudit
+{
+    /// <summary>The value of <c>ai.enabled</c> in the effective policy.</summary>
+    public bool Enabled { get; init; }
+    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
+    public string Status { get; init; } = AiAuditStatus.Disabled;
+    /// <summary>The deployment name that was called. Never the endpoint or the key.</summary>
+    public string? Deployment { get; init; }
+    /// <summary>The version of the built-in prompt templates (<c>AICodeReviewPlugin.PromptVersion</c>).</summary>
+    public string? PromptVersion { get; init; }
+    /// <summary>SHA-256 (lower-case hex) of the system prompt plus the user-message templates, not of the PR content. A repository prompt override changes it.</summary>
+    public string? PromptSha256 { get; init; }
+    /// <summary>Input tokens from the response usage.</summary>
+    public int? InputTokens { get; init; }
+    /// <summary>Output tokens from the response usage.</summary>
+    public int? OutputTokens { get; init; }
+    /// <summary>Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage.</summary>
+    public decimal? EstimatedCost { get; init; }
+    /// <summary>The currency of <see cref="EstimatedCost"/> (<c>ai.costCurrency</c>); null when the cost is null.</summary>
+    public string? Currency { get; init; }
+    /// <summary>True when the diff or the PR context was cut to fit a limit.</summary>
+    public bool? Truncated { get; init; }
+    /// <summary>Redaction counts by source, taken before truncation.</summary>
+    public AiRedactionCounts? Redactions { get; init; }
+    /// <summary>AI findings the plugin returned.</summary>
+    public int? FindingsReturned { get; init; }
+    /// <summary>AI findings left after <c>ai.minConfidence</c>.</summary>
+    public int? FindingsKept { get; init; }
+    /// <summary>The <c>ai.minConfidence</c> that applied.</summary>
+    public double? MinConfidence { get; init; }
+    /// <summary>AI findings dropped because their confidence was below <see cref="MinConfidence"/>.</summary>
+    public int? FindingsBelowMinConfidence { get; init; }
+}
+
+/// <summary>The values of <see cref="AiAudit.Status"/>.</summary>
+public static class AiAuditStatus
+{
+    public const string Disabled = "disabled";
+    public const string Skipped = "skipped";
+    public const string Completed = "completed";
+    public const string Failed = "failed";
+}
+
+/// <summary>Builds the <see cref="AiAudit"/> of a run and filters AI findings by confidence.</summary>
+public static class AiAuditBuilder
+{
+    /// <summary>The block written when <c>ai.enabled</c> is false.</summary>
+    public static AiAudit Disabled { get; } = new() { Enabled = false, Status = AiAuditStatus.Disabled };
+
+    /// <summary>
+    /// Builds the block. <paramref name="returned"/> counts the AI findings before the confidence filter and
+    /// <paramref name="belowMinConfidence"/> those the filter dropped. With no recorded usage the status is <c>failed</c> when
+    /// <paramref name="pluginFailed"/> (the plugin timed out or threw) and <c>skipped</c> otherwise.
+    /// </summary>
+    public static AiAudit Build(AIConfig config, AiUsage? usage, int returned, int belowMinConfidence, bool pluginFailed = false)
+    {
+        if (!config.Enabled)
+            return Disabled;
+
+        var counts = new AiAudit
+        {
+            Enabled = true,
+            FindingsReturned = returned,
+            FindingsKept = returned - belowMinConfidence,
+            MinConfidence = config.MinConfidence,
+            FindingsBelowMinConfidence = belowMinConfidence
+        };
+        if (usage == null)
+            return counts with { Status = pluginFailed ? AiAuditStatus.Failed : AiAuditStatus.Skipped };
+
+        var cost = EstimateCost(usage.InputTokens, usage.OutputTokens, config.CostPerMillionInputTokens, config.CostPerMillionOutputTokens);
+        return counts with
+        {
+            Status = usage.Status,
+            Deployment = usage.Deployment,
+            PromptVersion = usage.PromptVersion,
+            PromptSha256 = usage.PromptSha256,
+            InputTokens = usage.InputTokens,
+            OutputTokens = usage.OutputTokens,
+            EstimatedCost = cost,
+            Currency = cost.HasValue ? config.CostCurrency : null,
+            Truncated = usage.Truncated,
+            Redactions = usage.Redactions
+        };
+    }
+
+    /// <summary>
+    /// <c>(input * inputRate + output * outputRate) / 1,000,000</c>, rounded to six decimal places. Null when a token count or either
+    /// rate is missing, so a cost is never invented from half the information.
+    /// </summary>
+    public static decimal? EstimateCost(int? inputTokens, int? outputTokens, decimal? inputRatePerMillion, decimal? outputRatePerMillion)
+    {
+        if (inputTokens is not { } input || outputTokens is not { } output || inputRatePerMillion is not { } inRate || outputRatePerMillion is not { } outRate)
+            return null;
+        return Math.Round((input * inRate + output * outRate) / 1_000_000m, 6);
+    }
+
+    /// <summary>
+    /// Removes AI findings whose confidence is below <paramref name="minConfidence"/> and counts them. A finding without a confidence
+    /// counts as 0. Findings from deterministic plugins and plugin-failure findings are never removed. With a threshold of 0 or less
+    /// the list is returned unchanged.
+    /// </summary>
+    public static IReadOnlyList<Finding> DropBelowMinConfidence(IReadOnlyList<Finding> findings, double minConfidence, out int dropped)
+    {
+        dropped = 0;
+        if (minConfidence <= 0)
+            return findings;
+        var kept = new List<Finding>(findings.Count);
+        foreach (var finding in findings)
+        {
+            if (IsAiFinding(finding) && (finding.Confidence ?? 0) < minConfidence)
+                dropped++;
+            else
+                kept.Add(finding);
+        }
+        return kept;
+    }
+
+    /// <summary>True for a finding an AI plugin produced, not a failure notice from the plugin runner.</summary>
+    public static bool IsAiFinding(Finding finding) =>
+        AIPluginNames.IsAIPlugin(finding.SourcePlugin) && finding.Rule != PluginRunner.PluginFailureRule;
+}

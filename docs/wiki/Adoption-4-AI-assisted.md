@@ -15,10 +15,10 @@ Add advisory AI review in your own Azure subscription. AI findings appear beside
 | Content | Handling |
 |---------|----------|
 | The unified diff | Redacted first: every `secretScan.patterns` regex, email addresses and IPv4 addresses become `[REDACTED:<id>]`. Truncated to fit `ai.costBudgetPerRun`. |
-| Pull request title | Sent as written, truncated to 500 characters |
-| Pull request body | Sent as written, truncated to 4096 characters |
-| Linked work-item titles, parents, related items and recent comments | Sent as written, when full work-item context is on |
-| The PR intent block as a whole | Capped at 8192 characters |
+| Pull request title | Redacted the same way, then truncated to 500 characters |
+| Pull request body | Redacted the same way, then truncated to 4096 characters |
+| Linked work-item titles, types, states, parents, related items, and recent comments with their authors | Redacted the same way, when full work-item context is on |
+| The PR intent block as a whole | Capped at 8192 characters, after redaction |
 
 Redaction uses the effective `secretScan.patterns`. A repository `secretScan` section without patterns removes the secret patterns from redaction; keep the full list (see [Policy cookbook](Policy-cookbook.md#secret-scan)).
 
@@ -33,12 +33,18 @@ ai:
   maxTokens: 4096
   costBudgetPerRun: 0.10
   promptVersion: v1
+  minConfidence: 0.7
+  costPerMillionInputTokens: 2.50
+  costPerMillionOutputTokens: 10.00
+  costCurrency: USD
   systemPromptOverrides:
     apps/web: "Review React code for accessibility, state handling and unsafe HTML. Report only findings you are confident about."
     apps/api: "Review .NET code for input validation, authorisation checks and resource leaks. Report only findings you are confident about."
 ```
 
 - `costBudgetPerRun` caps the estimated input cost per run. A larger diff is cut to fit.
+- `minConfidence` (0 to 1, default 0) drops AI findings whose confidence is lower. The host applies it and counts the drops in `run-summary.json`. A finding without a confidence counts as 0.
+- `costPerMillionInputTokens` and `costPerMillionOutputTokens` have no default. Set them from your own Azure price list (the values above are examples). With both set, the run records `EstimatedCost`; with neither or only one, it records null. The budget check uses the input rate, or a planning rate of 2.50 per million tokens when none is set.
 - `systemPromptOverrides` maps a path prefix to a prompt. The longest matching prefix among the changed files wins. `ai.systemPrompt` sets one prompt for the whole repository.
 - The `AZURE_AI_DEPLOYMENT` secret, when set, takes precedence over `ai.deployment`.
 
@@ -64,14 +70,18 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 
 | Question | Source |
 |----------|--------|
-| Tokens used per pull request | The run log line `AICodeReview: tokens used` |
-| Whether the budget truncates diffs | The run log line `diff truncated` |
+| Tokens used per pull request | `Ai.InputTokens` and `Ai.OutputTokens` in `run-summary.json` |
+| Estimated cost per pull request | `Ai.EstimatedCost` and `Ai.Currency` (null unless both rates are set) |
+| Whether the budget truncates diffs | `Ai.Truncated` |
+| What was redacted | `Ai.Redactions` (`Diff`, `PrTitle`, `PrBody`, `WorkItems`) |
+| Which prompt produced a run | `Ai.PromptVersion` and `Ai.PromptSha256`; the hash changes when a repository prompt override changes |
+| How many AI findings the threshold removes | `Ai.FindingsReturned`, `Ai.FindingsKept` and `Ai.FindingsBelowMinConfidence` |
 | Share of AI findings acted on | Your own count: findings in `findings.json` whose `Id` starts with `AICodeReview-`, against the ones reviewers fixed or dismissed. See [tracking-dismiss-accept-rate.md](../tracking-dismiss-accept-rate.md) |
-| Whether the AI step worked | `PluginOutcomes` entry named `AICodeReview` in `run-summary.json` |
+| Whether the AI step worked | `Ai.Status` (`disabled`, `skipped`, `completed` or `failed`) and the `PluginOutcomes` entry named `AICodeReview` in `run-summary.json` |
 
-Cost is not recorded in the artefacts. Read it from your Azure cost reports for the deployment.
+The `Ai` block never holds the endpoint, the key, a prompt or any pull request content. With `ai.enabled: false` it is `{ "Enabled": false, "Status": "disabled" }`. The field list is in [azure-ai-setup.md](../azure-ai-setup.md#audit-trail). Azure cost reports remain the record of what you are billed.
 
-There is no evaluation set for AI review in this repository. Judge usefulness by your own measure and re-check it whenever you change `promptVersion` or a system prompt.
+There is no evaluation set for AI review in this repository. Judge usefulness by your own measure and re-check it whenever you change a system prompt or see `Ai.PromptSha256` change.
 
 ## Exit criteria
 

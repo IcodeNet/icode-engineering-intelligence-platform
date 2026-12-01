@@ -101,8 +101,9 @@ Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionRea
 
 **What it means.** AI review is off by default (`ai.enabled: false`). When you turn it on, the endpoint, key and deployment come from your repository secrets and point at resources you own.
 
-- The diff is redacted before the call: every `secretScan.patterns` regex, email addresses and IPv4 addresses are replaced with `[REDACTED:<id>]`.
+- The diff, the pull request title and body, and work-item text are redacted before the call: every `secretScan.patterns` regex, email addresses and IPv4 addresses are replaced with `[REDACTED:<id>]`.
 - `ai.costBudgetPerRun` caps the estimated input cost; a larger diff is truncated.
+- Each run records its AI use (deployment, prompt hash, tokens, redaction counts) in the `Ai` block of `run-summary.json`, without the endpoint, key or prompt content.
 - Without an endpoint and key the plugin makes no call and returns no findings.
 - AI findings are advisory (property 2).
 

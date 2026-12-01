@@ -639,7 +639,72 @@ public static class PolicyLoader
         var promptVersion = GetString(section, "promptVersion") ?? "v1";
         var systemPrompt = GetString(section, "systemPrompt");
         var systemPromptOverrides = GetStringDictionary(section, "systemPromptOverrides");
-        return new AIConfig { Enabled = enabled, Deployment = deployment, MaxTokens = maxTokens, CostBudgetPerRun = budget, PromptVersion = promptVersion, SystemPrompt = systemPrompt, SystemPromptOverrides = systemPromptOverrides };
+        var minConfidence = ClampConfidence(GetDouble(section, "minConfidence"));
+        var currency = GetString(section, "costCurrency");
+        return new AIConfig
+        {
+            Enabled = enabled,
+            Deployment = deployment,
+            MaxTokens = maxTokens,
+            CostBudgetPerRun = budget,
+            PromptVersion = promptVersion,
+            SystemPrompt = systemPrompt,
+            SystemPromptOverrides = systemPromptOverrides,
+            MinConfidence = minConfidence,
+            CostPerMillionInputTokens = GetRate(section, "costPerMillionInputTokens"),
+            CostPerMillionOutputTokens = GetRate(section, "costPerMillionOutputTokens"),
+            CostCurrency = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant()
+        };
+    }
+
+    /// <summary>A confidence threshold limited to 0 to 1; a missing or non-numeric value is 0.</summary>
+    private static double ClampConfidence(double? value)
+    {
+        if (value is not { } v || double.IsNaN(v))
+            return 0;
+        return Math.Min(1, Math.Max(0, v));
+    }
+
+    /// <summary>A price per million tokens; a missing, non-numeric or negative value is null (no rate).</summary>
+    private static decimal? GetRate(Dictionary<object, object> section, string key)
+    {
+        if (GetString(section, key) is { } text
+            && decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rate)
+            && rate >= 0)
+            return rate;
+        return null;
+    }
+
+    /// <summary>
+    /// Notes on <c>ai.minConfidence</c> and the cost rates that the loader corrects or cannot use: a threshold outside 0 to 1 is
+    /// limited to that range, a negative rate is ignored, and one rate without the other records no estimated cost. A value that is
+    /// not a number is reported by <see cref="PolicyValidator"/>.
+    /// </summary>
+    public static IReadOnlyList<string> GetAIConfigWarnings(string policyPath)
+    {
+        var warnings = new List<string>();
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return warnings;
+        var section = GetSection(DeserializeRoot(policyPath), "ai");
+        if (section == null)
+            return warnings;
+
+        if (GetDouble(section, "minConfidence") is { } min && !double.IsNaN(min) && (min < 0 || min > 1))
+            warnings.Add($"ai.minConfidence: '{SanitiseForMessage(GetString(section, "minConfidence"))}' is outside 0 to 1; using {ClampConfidence(min).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+
+        foreach (var key in new[] { "costPerMillionInputTokens", "costPerMillionOutputTokens" })
+        {
+            if (GetString(section, key) is { } text
+                && decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rate)
+                && rate < 0)
+                warnings.Add($"ai.{key}: '{SanitiseForMessage(text)}' is negative; ignored");
+        }
+
+        var input = GetRate(section, "costPerMillionInputTokens");
+        var output = GetRate(section, "costPerMillionOutputTokens");
+        if (input.HasValue != output.HasValue)
+            warnings.Add("ai: set both costPerMillionInputTokens and costPerMillionOutputTokens to record an estimated cost; no cost is recorded");
+        return warnings;
     }
 
     /// <summary>Load persistence configuration (Azure Blob Storage).</summary>

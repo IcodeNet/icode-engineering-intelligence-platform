@@ -101,7 +101,11 @@ jobs:
               assert version, f"{name}: eip version is empty"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          print("policy and EIP stamp present and consistent")
+          assert summary["SchemaVersion"] == "1.2", summary["SchemaVersion"]
+          # The fixture policy turns AI off, so the audit block is the documented disabled shape.
+          assert summary["Ai"]["Enabled"] is False and summary["Ai"]["Status"] == "disabled", summary["Ai"]
+          assert all(v is None for k, v in summary["Ai"].items() if k not in ("Enabled", "Status")), summary["Ai"]
+          print("policy and EIP stamp present and consistent; AI audit block is the disabled shape")
           PY
 
       # The workflow outputs come from run-summary.json.

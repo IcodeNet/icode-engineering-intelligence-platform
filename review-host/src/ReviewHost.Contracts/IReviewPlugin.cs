@@ -28,6 +28,8 @@ public sealed record ReviewContext
     public LinkedWorkItemSummary? LinkedWorkItemSummary { get; init; }
     /// <summary>Changed files that plugins skipped because they were not safe to read. Shared by every plugin of a run; the host reports one combined note.</summary>
     public SafeReadSkips ReadSkips { get; init; } = new();
+    /// <summary>Where the AI plugin records what its call used (tokens, redaction counts, prompt hash). Shared by every plugin of a run.</summary>
+    public AiAuditSink AiAudit { get; init; } = new();
 }
 
 /// <summary>One work item reference (id, title, type, state, description snippet).</summary>
