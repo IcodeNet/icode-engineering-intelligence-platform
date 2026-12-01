@@ -70,9 +70,6 @@ public static class AiAuditStatus
     public const string Disabled = "disabled";
     public const string Skipped = "skipped";
     public const string Completed = "completed";
-
-    /// <summary>The policy sets <c>ai.allowedProviders</c>, <c>ai.allowedModels</c>, <c>ai.allowedHosts</c> or <c>ai.maxCostPerRun</c> with a value that cannot be read, so no call is made.</summary>
-    public const string GovernanceInvalid = "governance-invalid";
     public const string Failed = "failed";
 }
 
@@ -105,6 +102,9 @@ public static class AiAuditReasons
     public const string Deadline = "deadline";
     /// <summary>The <see cref="AiChainEntry.Outcome"/> of the provider whose reply was read.</summary>
     public const string Completed = "completed";
+
+    /// <summary>The policy sets <c>ai.allowedProviders</c>, <c>ai.allowedModels</c>, <c>ai.allowedHosts</c> or <c>ai.maxCostPerRun</c> with a value that cannot be read, so no call is made.</summary>
+    public const string GovernanceInvalid = "governance-invalid";
 
     /// <summary>The reason for a call that ended with an HTTP error status, for example <c>http-429</c>. The status is a number the provider sent, never text.</summary>
     public static string ForHttpStatus(int status) => $"http-{status.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
