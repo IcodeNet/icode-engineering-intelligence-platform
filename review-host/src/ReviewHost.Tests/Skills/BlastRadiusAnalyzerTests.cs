@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using ReviewHost.Contracts;
 using ReviewHost.Skills.Dimensions;
 
@@ -105,6 +106,7 @@ public class BlastRadiusAnalyzerTests : IDisposable
     }
 
     [UnreadableDirectoryFact]
+    [UnsupportedOSPlatform("windows")]
     public void ReportsDirectoriesSkippedBecauseTheyCannotBeRead()
     {
         var root = CreateWorkspace();
