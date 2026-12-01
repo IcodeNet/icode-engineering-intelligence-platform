@@ -38,6 +38,9 @@ public sealed record Finding
     /// <summary>True when the finding never affects the gate, whatever the policy says. Ingested scanner results use it for a source marked advisory. It is reported as <c>advisoryOnly</c> in findings.json.</summary>
     public bool Advisory { get; init; }
 
+    /// <summary>True when <c>gate.newFindingsOnly</c> never exempts the finding because it is in the baseline: it gates by its severity whatever its status. A gating ingest source uses it for its <c>ingest-incomplete</c> finding, so a scanner that stays broken keeps failing the gate.</summary>
+    public bool AlwaysGates { get; init; }
+
     /// <summary>True when an <c>eip-ignore</c> marker in a changed file cannot suppress this finding (policy suppressions still apply). Ingested scanner results use it for a source that does not allow inline suppression.</summary>
     public bool NoInlineSuppression { get; init; }
 }

@@ -591,4 +591,58 @@ public class SarifIngestSkillTests : IDisposable
         var findings = Run(Policy("a.sarif", true), ["src/a.cs"], dir: () => Path.Combine(link, "scan"));
         Assert.Contains("inside the checkout", Assert.Single(findings).Message);
     }
+
+    [Fact]
+    public void MaxFindingsOverflow_GatingSource_FailsClosed_UnderABaselineAndNewFindingsOnly()
+    {
+        var results = string.Join(",", new[] { Result("A", "error", "a.cs", 1), Result("B", "error", "b.cs", 1), Result("C", "error", "z.cs", 1) });
+        _ws.WriteIngest("a.sarif", Sarif(results));
+        var policy = "ingest:\n  - name: scan\n    path: a.sarif\n    advisory: false\n    scope: all\n    maxFindings: 2\n";
+        var findings = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(Run(policy, [])));
+
+        // The two reported Major findings are already in the baseline; the new Major beyond the cap is not reported at all.
+        Assert.DoesNotContain(findings, f => f.Rule == "scan.C");
+        var baseline = findings.Where(f => f.Rule == "scan.A" || f.Rule == "scan.B").Select(f => f.FingerprintV2!).ToHashSet();
+        var (statused, _) = BaselineStore.Apply(findings, baseline);
+        Assert.All(statused.Where(f => f.Rule == "scan.A" || f.Rule == "scan.B"), f => Assert.Equal(FindingStatus.Existing, f.Status));
+
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true };
+        Assert.Contains(statused, f => f.Rule == "scan.ingest-incomplete");
+        Assert.False(GateLogic.Passes(statused, gate));
+    }
+
+    [Fact]
+    public void MaxFindingsOverflow_AdvisorySource_IsAnInfoNote()
+    {
+        var results = string.Join(",", new[] { Result("A", "error", "a.cs", 1), Result("B", "error", "b.cs", 1), Result("C", "error", "z.cs", 1) });
+        _ws.WriteIngest("a.sarif", Sarif(results));
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n    maxFindings: 2\n", []);
+        Assert.Equal(2, Ingested(findings).Count);
+        Assert.Contains("maxFindings", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void IncompleteFinding_GatesUnderNewFindingsOnly_EvenWhenItIsInTheBaseline()
+    {
+        var findings = FingerprintHelper.PopulateFingerprintsV2(
+            FingerprintHelper.PopulateFingerprints(Run(Policy("nothing-here.sarif", false), ["src/a.cs"])));
+        var incomplete = findings.Single(f => f.Rule == "scan.ingest-incomplete");
+        Assert.True(incomplete.AlwaysGates);
+
+        var (statused, _) = BaselineStore.Apply(findings, new HashSet<string> { incomplete.FingerprintV2! });
+        Assert.Equal(FindingStatus.Existing, statused.Single(f => f.Rule == "scan.ingest-incomplete").Status);
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true };
+        Assert.False(GateLogic.Passes(statused, gate));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ATruncatedDirectoryListing_GatingSourceFailsClosed(bool advisory)
+    {
+        _ws.WriteIngest("a.sarif", Sarif(""));
+        for (var i = 0; i < IngestLimits.MaxEntriesListed + 100; i++)
+            File.WriteAllText(Path.Combine(_ws.Ingest, $"x{i}.txt"), "");
+        AssertIncomplete(Run(Policy("a.sarif", advisory), []), advisory);
+    }
 }

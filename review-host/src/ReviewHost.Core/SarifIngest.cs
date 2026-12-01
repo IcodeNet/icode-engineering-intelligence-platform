@@ -77,7 +77,7 @@ public static class SarifIngest
             return new SarifIngestResult(findings, notes);
         }
 
-        var files = ListFiles(dir, notes);
+        var files = ListFiles(dir, notes, out var listingTruncated);
         var changed = new HashSet<string>(changedFiles.Select(f => f.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
         var hasDiff = !string.IsNullOrEmpty(unifiedDiff);
         var added = config.Sources.Any(s => s.Scope == IngestScope.Lines) && hasDiff
@@ -97,6 +97,8 @@ public static class SarifIngest
                     problems.Add(detail);
             }
 
+            if (listingTruncated)
+                Problem($"the ingest directory listing is incomplete (more than {IngestLimits.MaxEntriesListed} entries or deeper than {IngestLimits.MaxDepth} levels), so a matching file may not have been read");
             var matched = files.Where(f => PathGlob.Matches(source.Pattern, f)).ToList();
             if (matched.Count == 0)
             {
@@ -208,7 +210,8 @@ public static class SarifIngest
                 .ToList();
             if (unique.Count > source.MaxFindings)
             {
-                notes.Add($"Ingest source '{source.Name}': {unique.Count} results are in scope; only the most severe {source.MaxFindings} are reported (maxFindings)");
+                // The cap is applied before suppression and baseline, so for a gating source an overflow is an incomplete read.
+                Problem($"{unique.Count} results are in scope; only the most severe {source.MaxFindings} are reported (maxFindings)");
                 unique = unique.Take(source.MaxFindings).ToList();
             }
             findings.AddRange(unique);
@@ -235,7 +238,8 @@ public static class SarifIngest
             Category = "Ingest",
             Suggestion = "Fix the scanner job or the ingest settings so every result is read.",
             Advisory = false,
-            NoInlineSuppression = true
+            NoInlineSuppression = true,
+            AlwaysGates = true
         };
     }
 
@@ -317,8 +321,9 @@ public static class SarifIngest
     }
 
     /// <summary>Lists the files (and links) under the ingest directory as relative paths with forward slashes, sorted. Links are listed so a source that matches one can report it as refused.</summary>
-    private static List<string> ListFiles(string dir, List<string> notes)
+    private static List<string> ListFiles(string dir, List<string> notes, out bool truncated)
     {
+        truncated = false;
         var files = new List<string>();
         var options = new EnumerationOptions
         {
@@ -339,6 +344,7 @@ public static class SarifIngest
             {
                 entries = new DirectoryInfo(current)
                     .EnumerateFileSystemInfos("*", options)
+                    .Take(IngestLimits.MaxEntriesListed + 1)
                     .OrderBy(e => e.Name, StringComparer.Ordinal)
                     .ToList();
             }
@@ -360,6 +366,8 @@ public static class SarifIngest
                 {
                     if (depth < IngestLimits.MaxDepth)
                         pending.Push((entry.FullName, depth + 1));
+                    else
+                        truncated = true;
                 }
                 else
                 {
@@ -367,6 +375,8 @@ public static class SarifIngest
                 }
             }
         }
+        if (stopped)
+            truncated = true;
         if (stopped)
             notes.Add($"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; only the first {IngestLimits.MaxEntriesListed} were listed");
         files.Sort(StringComparer.Ordinal);

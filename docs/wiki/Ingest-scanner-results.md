@@ -45,12 +45,12 @@ ingest:
 | `advisory` | `true` (default): the source's findings are reported and never gate. `false`: they gate like the deterministic checks. `findings.json` shows `advisoryOnly: true` for an advisory source. A value that is not a boolean is read as `true` and reported in an Info note, so a typo such as `flase` leaves the source advisory: check the note when you turn a source into a gate. |
 | `scope` | `changed` (default): results in files the pull request changes. `lines`: results on lines the pull request adds. `all`: every result inside the repository. |
 | `severityMap` | SARIF level to `Info`, `Minor`, `Major` or `Blocker`. Defaults: `error` is `Major`, `warning` is `Minor`, `note` and `none` are `Info`. |
-| `maxFindings` | Findings reported from the source, the most severe first. Default 200, at most 2000. |
+| `maxFindings` | Findings reported from the source, the most severe first. Default 200, at most 2000. The cap applies before suppressions and the baseline, so for a source with `advisory: false` an overflow is an incomplete read (see below); set it above the number of results the scanner can produce. |
 | `allowInlineSuppression` | Whether an `eip-ignore` marker in a changed file can suppress the source's findings. The default follows `advisory`: `true` for an advisory source, `false` for a gating one. A gating source defaults to `false` because with `scope: changed` every finding sits in a file the pull request controls, so a marker could hide the finding that blocks the merge; only a policy suppression, read from the base commit, can suppress it. Set `true` on a gating source only when its findings are not security relevant. A value that is not a boolean is read as `false`. |
 
 With the default `gate.failThreshold` of `Blocker`, a source gates only when `severityMap` maps a level to `Blocker`, or when you lower the threshold.
 
-`gate.newFindingsOnly` treats an ingested finding that is in the baseline as existing, so it does not gate. The built-in `SecretScan` check is exempt from that rule; an ingested secrets source is not. Do not rely on `newFindingsOnly` to keep gating on an existing ingested secret.
+`gate.newFindingsOnly` treats an ingested finding that is in the baseline as existing, so it does not gate. The built-in `SecretScan` check is exempt from that rule; an ingested secrets source is not. Do not rely on `newFindingsOnly` to keep gating on an existing ingested secret. The `<name>.ingest-incomplete` finding of a gating source always gates, even when a baseline already holds it, so a scanner that stays broken keeps failing the gate.
 
 ## What is read
 
@@ -68,7 +68,7 @@ Each file is at most 10 MB, a run reads at most 50 files, at most 20000 results 
 What happens when results were not fully read depends on the source:
 
 - An **advisory** source reports an Info `EIP-Config` note and carries on. It never gates.
-- A source with `advisory: false` fails closed. When its results were not fully read, the run reports one finding `<name>.ingest-incomplete` that is not advisory and has the source's highest mapped severity, at least `Major`. The cases are: `EIP_INGEST_DIR` unset or refused, no file matching `path`, a refused, oversize, unreadable or malformed file, a file with no `runs` array, a file or result limit reached, and a result whose location is outside the repository. The finding cannot be suppressed by an `eip-ignore` marker; a policy suppression for `<name>.ingest-incomplete` can, for example when a scanner is retired.
+- A source with `advisory: false` fails closed. When its results were not fully read, the run reports one finding `<name>.ingest-incomplete` that is not advisory and has the source's highest mapped severity, at least `Major`. The cases are: `EIP_INGEST_DIR` unset or refused, no file matching `path`, a refused, oversize, unreadable or malformed file, a file with no `runs` array, a file or result limit reached, more than `maxFindings` results in scope, an ingest directory listing cut at 2000 entries or 5 levels, and a result whose location is outside the repository. The finding cannot be suppressed by an `eip-ignore` marker; a policy suppression for `<name>.ingest-incomplete` can, for example when a scanner is retired.
 
 Configuration problems in the `ingest:` list itself (a bad name, an unusable path) are Info notes for every source.
 
