@@ -204,7 +204,7 @@ A refused `ai.baseUrl` skips AI review and adds one Info `EIP-Config` finding th
 
 `ai.timeoutSeconds` bounds the AI step (1 to 600, default 60): one deadline covers the first call, a format repeat and the repair call. The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding.
 
-The OpenAI SDK has its own network timeout, which EIP sets to `ai.timeoutSeconds` plus 5 seconds so that the SDK never ends a call before EIP does. The SDK retries a call at most twice, after a transient failure such as a 429 or 5xx response or a network error. Every attempt and every wait between attempts falls inside `ai.timeoutSeconds`, because EIP cancels the whole call when that time passes.
+The OpenAI SDK has its own network timeout, which EIP sets to `ai.timeoutSeconds` plus 5 seconds so that the SDK never ends a call before EIP does. The SDK retries a call at most twice, after a transient failure such as a 429 or 5xx response or a network error. Every attempt and every wait between attempts falls inside `ai.timeoutSeconds`, because EIP cancels the whole call when that time passes. A call that is retried after a `5xx` response or a dropped connection can be billed by the provider more than once, so each attempt can add to the cost that `ai.costBudgetPerRun` limits per request.
 
 The two rates are examples, not a price list: set them from your own Azure price list. With no rates, the run records no estimated cost. See [Audit trail](#audit-trail).
 

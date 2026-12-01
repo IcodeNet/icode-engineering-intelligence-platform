@@ -22,7 +22,7 @@ Add advisory AI review with the model provider you choose: Azure OpenAI, OpenAI,
 
 Redaction uses the effective `secretScan.patterns`. A repository `secretScan` section without patterns removes the secret patterns from redaction; keep the full list (see [Policy cookbook](Policy-cookbook.md#secret-scan)).
 
-Through the reusable workflow only the `AZURE_*` secrets are mapped to the Review Host today; `OPENAI_API_KEY` and `EIP_AI_API_KEY` apply when the host runs outside it. Without its credentials the plugin makes no call: `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` for `azure-openai` (with `ai.baseUrl` set, `AZURE_AI_KEY` is enough), `OPENAI_API_KEY` for `openai`. `openai-compatible` needs `ai.baseUrl` and its host in `ai.allowedHosts`; `EIP_AI_API_KEY` is optional. A failed call returns no findings and does not fail the run. A pattern that times out, or a run that uses up its ten-second redaction time budget, replaces the whole text with `[REDACTED:timeout]`; when that is the diff, the plugin makes no call and `Ai.Status` is `skipped` with `Ai.Reason` of `diff-redaction-timed-out`.
+The reusable workflow maps the `azure-ai-*` secrets to the `AZURE_*` variables, `openai-api-key` to `OPENAI_API_KEY` and `ai-api-key` to `EIP_AI_API_KEY`, for the Review Host step only. Without its credentials the plugin makes no call: `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` for `azure-openai` (with `ai.baseUrl` set, `AZURE_AI_KEY` is enough), `OPENAI_API_KEY` for `openai`. `openai-compatible` needs `ai.baseUrl` and its host in `ai.allowedHosts`; `EIP_AI_API_KEY` is optional. A failed call returns no findings and does not fail the run. A pattern that times out, or a run that uses up its ten-second redaction time budget, replaces the whole text with `[REDACTED:timeout]`; when that is the diff, the plugin makes no call and `Ai.Status` is `skipped` with `Ai.Reason` of `diff-redaction-timed-out`.
 
 Where the data goes:
 
@@ -63,7 +63,7 @@ ai:
 - `systemPromptOverrides` maps a path prefix to a prompt. The longest matching prefix among the changed files wins. `ai.systemPrompt` sets one prompt for the whole repository. Both are policy text, sent as written and not redacted, so they must not hold secrets. The policy comes from the base branch by default, so a pull request cannot change them.
 - The `AZURE_AI_DEPLOYMENT` secret, when set, takes precedence over `ai.model`.
 
-Pass `azure-ai-endpoint` and `azure-ai-key` (and optionally `azure-ai-deployment`) under `secrets:` in the caller workflow.
+Pass `azure-ai-endpoint` and `azure-ai-key` (and optionally `azure-ai-deployment`) under `secrets:` in the caller workflow for `azure-openai`, `openai-api-key` for `openai`, or `ai-api-key` for `openai-compatible`.
 
 To use Azure Boards context, put `AB#<id>` in the pull request title or body and add:
 
