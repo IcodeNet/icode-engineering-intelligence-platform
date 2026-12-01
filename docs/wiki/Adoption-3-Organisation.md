@@ -59,8 +59,8 @@ Pass `azure-storage-connection-string` under `secrets:` in the caller workflow. 
 |----------|--------|
 | Repositories onboarded and the stage of each | Your own register; EIP does not keep one |
 | Rule hit rates across repositories | `CountsByRule` in each run summary, collected from the Blob container |
-| Weekly trend | `eip-weekly-report.yml` and `build-trend-report.sh`; see [integrations](../integrations.md#weekly-trend-report) |
-| Gate pass rate by repository | `GatePassed` per run summary |
+| Weekly trend | `eip-trend-report.yml`; see [Trend report](Trend-report.md) |
+| Gate pass rate by repository | The gate section of the [trend report](Trend-report.md), or `GatePassed` per run summary |
 
 ## Exit criteria
 

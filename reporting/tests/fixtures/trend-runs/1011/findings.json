@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.4",
+  "runId": "1011",
+  "repository": "acme-co/acme-orders-web",
+  "timestamp": "2026-11-12T12:00:00Z",
+  "findings": [
+    {
+      "id": "f20",
+      "severity": "Minor",
+      "rule": "TestExpectation",
+      "message": "Synthetic finding.",
+      "file": "src/ui/checkout.tsx",
+      "category": "Quality",
+      "line": 10,
+      "fingerprint": "fp20",
+      "fingerprintV2": "v2-20",
+      "status": "new",
+      "isSuppressed": false,
+      "suppressionReason": null,
+      "suppressionSource": null,
+      "sourcePlugin": "Secrets",
+      "advisoryOnly": false
+    }
+  ]
+}

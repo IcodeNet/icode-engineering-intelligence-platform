@@ -1,0 +1,130 @@
+# EIP trend report
+
+Repository: `acme-co/acme-orders-web`
+
+Generated 2026-11-23T09:00:00Z from 14 of 19 runs (the last 42 days).
+
+| Measure | Value |
+| --- | --- |
+| Runs analysed | 14 |
+| Gate passed | 10 |
+| Gate failed | 4 |
+| Gate pass rate | 71.4% |
+| Active findings | 21 |
+| Suppressed findings | 2 |
+
+## Gate result by week
+
+| Week starting (Monday, UTC) | Runs | Passed | Failed | Pass rate | Active findings |
+| --- | --- | --- | --- | --- | --- |
+| 2026-10-12 | 2 | 1 | 1 | 50.0% | 5 |
+| 2026-10-19 | 2 | 1 | 1 | 50.0% | 4 |
+| 2026-10-26 | 2 | 2 | 0 | 100.0% | 2 |
+| 2026-11-02 | 3 | 2 | 1 | 66.7% | 3 |
+| 2026-11-09 | 2 | 1 | 1 | 50.0% | 4 |
+| 2026-11-16 | 3 | 3 | 0 | 100.0% | 3 |
+
+## Risk tiers
+
+| Tier | Runs | Average score |
+| --- | --- | --- |
+| `Low` | 9 | 14.3 |
+| `Medium` | 3 | 65.0 |
+| `High` | 2 | 89.0 |
+
+## Active findings by severity
+
+| Severity | Findings |
+| --- | --- |
+| `Blocker` | 3 |
+| `Major` | 4 |
+| `Minor` | 11 |
+| `Info` | 3 |
+
+## Top rules
+
+7 distinct rules, 21 active findings.
+
+| Rule | Findings | Runs affected |
+| --- | --- | --- |
+| `TestExpectation` | 10 | 9 |
+| `ArchitectureBoundary` | 4 | 3 |
+| `SecretScan` | 3 | 2 |
+| `AI-General` | 1 | 1 |
+| `Custom-no-console-log` | 1 | 1 |
+| `PrRisk` | 1 | 1 |
+| `WorkItemLinkage` | 1 | 1 |
+
+## Top files
+
+6 distinct files, 21 active findings.
+3 runs have no findings detail, so their files come from the run summary's own top-file list.
+
+| File | Findings | Runs affected |
+| --- | --- | --- |
+| `src/ui/cart.tsx` | 7 | 6 |
+| `src/api/orders.ts` | 6 | 4 |
+| `src/ui/checkout.tsx` | 3 | 3 |
+| `src/api/payments.ts` | 2 | 2 |
+| `src/config/settings.ts` | 2 | 2 |
+| `src/config/secrets.ts` | 1 | 1 |
+
+## Suppressions and advisory findings
+
+| Measure | Value |
+| --- | --- |
+| Suppressed findings | 2 |
+| Advisory active findings | 4 |
+| Gating active findings | 13 |
+| Runs with findings detail | 11 |
+
+Advisory and gating counts cover the runs with findings detail only.
+
+| Suppression source | Findings |
+| --- | --- |
+| `inline` | 1 |
+| `policy` | 1 |
+
+## AI review
+
+| Status | Runs |
+| --- | --- |
+| `completed` | 7 |
+| `skipped` | 2 |
+| `failed` | 1 |
+| `disabled` | 3 |
+| `unrecorded` | 1 |
+
+| Status | Reason | Runs |
+| --- | --- | --- |
+| `failed` | `http-429` | 1 |
+| `skipped` | `no-credentials` | 1 |
+| `skipped` | `no-diff` | 1 |
+
+| Currency | Estimated cost | Runs with a cost |
+| --- | --- | --- |
+| `USD` | 0.1317 | 7 |
+
+Tokens: 31900 in, 5050 out.
+
+## Baseline comparison
+
+| Measure | Findings |
+| --- | --- |
+| New | 4 |
+| Existing | 1 |
+| Resolved | 3 |
+
+Totals over 3 runs that compared against a baseline.
+
+## Data quality
+
+| Reason | Effect | Runs |
+| --- | --- | --- |
+| no run-summary.json | skipped | 1 |
+| run-summary.json is not a readable JSON object | skipped | 1 |
+| run-summary.json has an unsupported schema version | skipped | 1 |
+| run-summary.json has no usable timestamp or gate result | skipped | 1 |
+| run is outside the reporting window | skipped | 1 |
+| no findings.json; rule and file counts come from the run summary | summary only | 2 |
+| findings.json is not a readable JSON object | summary only | 1 |

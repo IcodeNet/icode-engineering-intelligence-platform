@@ -1,0 +1,46 @@
+{
+  "SchemaVersion": "1.3",
+  "Repository": "acme-co/acme-orders-web",
+  "Branch": "feature/synthetic",
+  "Timestamp": "2026-11-17T09:30:00Z",
+  "RunId": "1012",
+  "GatePassed": true,
+  "TotalFindings": 1,
+  "ActiveFindings": 1,
+  "SuppressedFindings": 0,
+  "CountsBySeverity": {
+    "Info": 1
+  },
+  "CountsByRule": {
+    "WorkItemLinkage": 1
+  },
+  "ChangedFileCount": 6,
+  "DiffLineCount": 120,
+  "ExecutionDurationMs": 4200,
+  "PluginOutcomes": [],
+  "PrRiskMetrics": {
+    "RiskScore": 11,
+    "RiskTier": "Low"
+  },
+  "Trend": {
+    "RiskTier": "Low",
+    "RiskScore": 11,
+    "TopRecurringRules": [],
+    "TopFilesByFindings": [
+      {
+        "File": "src/ui/cart.tsx",
+        "Count": 1
+      }
+    ]
+  },
+  "Ai": {
+    "Enabled": true,
+    "Status": "completed",
+    "Reason": null,
+    "Provider": "openai",
+    "InputTokens": 4000,
+    "OutputTokens": 700,
+    "EstimatedCost": 0.0144,
+    "Currency": "USD"
+  }
+}

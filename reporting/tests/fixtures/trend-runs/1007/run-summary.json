@@ -1,0 +1,40 @@
+{
+  "SchemaVersion": "1.1",
+  "Repository": "acme-co/acme-orders-web",
+  "Branch": "feature/synthetic",
+  "Timestamp": "2026-11-03T09:05:00Z",
+  "RunId": "1007",
+  "GatePassed": false,
+  "TotalFindings": 2,
+  "ActiveFindings": 2,
+  "SuppressedFindings": 0,
+  "CountsBySeverity": {
+    "Blocker": 2
+  },
+  "CountsByRule": {
+    "SecretScan": 2
+  },
+  "ChangedFileCount": 6,
+  "DiffLineCount": 120,
+  "ExecutionDurationMs": 4200,
+  "PluginOutcomes": [],
+  "PrRiskMetrics": {
+    "RiskScore": 90,
+    "RiskTier": "High"
+  },
+  "Trend": {
+    "RiskTier": "High",
+    "RiskScore": 90,
+    "TopRecurringRules": [],
+    "TopFilesByFindings": [
+      {
+        "File": "src/config/secrets.ts",
+        "Count": 1
+      },
+      {
+        "File": "src/config/settings.ts",
+        "Count": 1
+      }
+    ]
+  }
+}

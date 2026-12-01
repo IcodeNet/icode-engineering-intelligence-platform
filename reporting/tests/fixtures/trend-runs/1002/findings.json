@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.4",
+  "runId": "1002",
+  "repository": "acme-co/acme-orders-web",
+  "timestamp": "2026-10-14T13:02:11.5Z",
+  "findings": [
+    {
+      "id": "f4",
+      "severity": "Minor",
+      "rule": "TestExpectation",
+      "message": "Synthetic finding.",
+      "file": "src/ui/cart.tsx",
+      "category": "Quality",
+      "line": 10,
+      "fingerprint": "fp4",
+      "fingerprintV2": "v2-4",
+      "status": "new",
+      "isSuppressed": false,
+      "suppressionReason": null,
+      "suppressionSource": null,
+      "sourcePlugin": "Secrets",
+      "advisoryOnly": false
+    },
+    {
+      "id": "f5",
+      "severity": "Info",
+      "rule": "Custom-no-console-log",
+      "message": "Synthetic finding.",
+      "file": "src/ui/cart.tsx",
+      "category": "Quality",
+      "line": 10,
+      "fingerprint": "fp5",
+      "fingerprintV2": "v2-5",
+      "status": "new",
+      "isSuppressed": false,
+      "suppressionReason": null,
+      "suppressionSource": null,
+      "sourcePlugin": "Secrets",
+      "advisoryOnly": true
+    }
+  ]
+}

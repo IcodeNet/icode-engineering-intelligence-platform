@@ -172,7 +172,7 @@ Every run produces a machine-readable run summary, so findings can flow wherever
 
 * **GitHub CLI (`gh`)**: turn findings into GitHub issues, labels and comments.
 * **Azure DevOps CLI (`az boards`, `az devops`)**: turn findings into Azure Boards work items and link them back to the PR.
-* **GitHub Actions**: hook follow-on workflows into each run (artefacts, outcomes, weekly trend reports).
+* **GitHub Actions**: hook follow-on workflows into each run (artefacts, outcomes, trend reports).
 * **Dashboards**: `run-summary.json` (and optional Azure Blob persistence) feeds any dashboard.
 * **n8n (optional extra)**: for teams that already run n8n, the same artefacts can drive n8n workflows.
 
@@ -186,7 +186,7 @@ The [Reporting module](reporting/README.md) holds scheduled reports that run in 
 * **Daily delivery digest** ([reporting/daily-delivery-digest](reporting/daily-delivery-digest/README.md)): PRs merged in the last 24 hours, enriched with Azure DevOps work items and AI summaries for product managers, posted as a Teams Adaptive Card through Power Automate.
 * **Playbook** ([reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md](reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md)): how to wire GitHub Actions to Power Automate and Teams.
 
-EIP's own weekly trend report from run summaries (`eip-weekly-report.yml`) is described in [docs/integrations.md](docs/integrations.md#weekly-trend-report).
+* **Trend report** ([docs/wiki/Trend-report.md](docs/wiki/Trend-report.md)): a reusable workflow, `eip-trend-report.yml`, that aggregates the run summaries and findings of recent runs into a Markdown report, a static HTML dashboard and a JSON file. A sample is in [docs/samples](docs/samples).
 
 ---
 
@@ -205,10 +205,10 @@ EIP's own weekly trend report from run summaries (`eip-weekly-report.yml`) is de
         /ReviewHost.Tests        # xUnit tests, including the synthetic golden set
     /policy                      # Default EIP policy (base for overlay)
     /tools/BootstrapGolden       # Bootstraps or checks golden-case expectations
-/.github/workflows               # Reusable review workflow, outcome recording, weekly report, CI
-/.github/scripts                 # Comment, trend and outcome helpers
+/.github/workflows               # Reusable review workflow, outcome recording, trend report, CI
+/.github/scripts                 # Comment, baseline, ingest and outcome helpers
 /docs                            # Onboarding, integrations, Azure AI setup, roadmap
-/reporting                       # Reporting module: weekly repo health, daily delivery digest, Teams playbook
+/reporting                       # Reporting module: weekly repo health, daily delivery digest, trend report, Teams playbook
 ```
 
 ---

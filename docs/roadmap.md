@@ -60,7 +60,7 @@ Deeper signal and the data to act on it.
 - AI audit block in `run-summary.json` (schema 1.2): deployment, prompt hash and version, tokens, estimated cost from policy rates, truncation, redaction counts, finding counts, request attempts, response format, finish reason and the validator's drop counts; `ai.minConfidence` applied by the host
 - Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
 - Finding persistence in Azure Blob Storage
-- `run-summary.json` with trend aggregates and a weekly trend report
+- `run-summary.json` with trend aggregates, and a reusable trend report workflow that aggregates the run summaries and findings of recent runs (gate result by week, rules, files, risk tiers, suppressions, AI status and cost) into Markdown, a static HTML dashboard and JSON; see [Trend report](wiki/Trend-report.md)
 - A default repo-health report generator that needs only Python 3, with a workflow template that needs no pnpm and a synthetic sample report
 - PR title, body and full Azure DevOps work-item context
 - Prebuilt Review Host: each release carries a self-contained linux-x64 binary with a checksum and build provenance, and callers select it with `eip-version` to skip the build
@@ -83,7 +83,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 
 | Capability | What it adds |
 |-----------|--------------|
-| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Remaining: the workflow publishes the default branch baseline automatically, and trends across runs. |
+| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Trends across runs are in the [trend report](wiki/Trend-report.md). Remaining: the workflow publishes the default branch baseline automatically, and per-finding outcomes. |
 | **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
 | **Leadership dashboard** | Aggregate run summaries across repositories into risk, quality and trend views. |
 | **Suggested fixes** | For a subset of deterministic rules, include a suggested patch or "how to fix" note. |

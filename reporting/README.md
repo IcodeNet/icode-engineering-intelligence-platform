@@ -2,15 +2,16 @@
 
 The Reporting module of the iCode Engineering Intelligence Platform (EIP) holds scheduled reports that run in a target repository's GitHub Actions. They sit beside the PR review: they inform people, and they never block a pull request.
 
-It has three parts.
+It has four parts.
 
 | Part | Folder | What it does |
 |------|--------|--------------|
 | **Weekly repo health report** | [`repo-health/`](repo-health/) | A workflow rendered from a template. Each week it runs your report script or the bundled dependency-free `default_report.py`, opens a scored GitHub issue, and posts one comment per category with the detailed findings. |
 | **Daily delivery digest** | [`daily-delivery-digest/`](daily-delivery-digest/) | A ready-to-copy workflow. Each day it lists the PRs merged in the last 24 hours, adds Azure DevOps work items and AI summaries for product managers, and posts a Teams Adaptive Card through Power Automate. |
+| **Trend report** | [`trend/`](trend/) | A Python aggregator, Markdown and HTML renderers and an artefact fetcher, run by the reusable `eip-trend-report.yml` workflow. It reads the run summaries and findings of recent EIP runs and reports gate results by week, rules, files, risk tiers, suppressions and AI status. See [Trend report](../docs/wiki/Trend-report.md). |
 | **Playbook** | [`WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md`](WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md) | How to wire GitHub Actions to Power Automate and Teams, plus further notification patterns. |
 
-Tests for the template renderer are in [`tests/`](tests/).
+Tests for the template renderer, the default report and the trend report are in [`tests/`](tests/).
 
 ## How it fits with the rest of EIP
 

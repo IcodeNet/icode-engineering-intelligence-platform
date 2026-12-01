@@ -98,7 +98,7 @@ EIP ships reusable workflows that hook into each run:
 
 - **`eip-pr-review.yml`**: the review itself; uploads all artefacts.
 - **`eip-record-pr-outcome.yml`**: on PR close, combines the last run summary with the merge result into `eip-outcome.json` (see [tracking-dismiss-accept-rate.md](tracking-dismiss-accept-rate.md)).
-- **`eip-weekly-report.yml`**: scheduled trend report (below).
+- **`eip-trend-report.yml`**: scheduled trend report (below).
 
 A caller can add its own job after the EIP job:
 
@@ -139,7 +139,7 @@ Keep integration jobs opt-in (a repository variable such as `EIP_CREATE_ISSUES`)
 
 ### Weekly trend report
 
-`.github/scripts/build-trend-report.sh` turns a run summary into `trend-report.md` and `trend-report.json`. The scheduled `eip-weekly-report.yml` workflow runs it and uploads the report as an artefact; set `EIP_RUN_SUMMARY_PATH` to a downloaded or persisted summary to report on real data.
+The reusable `eip-trend-report.yml` workflow lists the repository's `<artifact-prefix>-run-summary` and `<artifact-prefix>-findings` artefacts from the last days (28 by default) through the Actions artefact REST API, aggregates them and writes a Markdown report to the job summary, plus an artefact holding the Markdown, a static HTML dashboard and a JSON file. The calling job needs `actions: read` and `contents: read`. The separate `eip-trend-issue.yml` workflow opens or updates one issue from the report artefact and needs `issues: write` and `actions: read`. See [Trend report](wiki/Trend-report.md) for the sections, inputs, permissions and safety rules.
 
 ---
 
