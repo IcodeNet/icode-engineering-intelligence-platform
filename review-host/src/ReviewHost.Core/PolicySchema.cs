@@ -81,12 +81,17 @@ public static class PolicySchema
         Obj("persistence", B("enabled"), S("containerName")),
         Obj("crossRepo",
             B("enabled"),
-            Items("repositories", S("name"), L("dependsOn"), L("boundaryPaths")),
             Items("forbiddenCrossings", S("fromLayer"), S("toLayer"), S("fromPrefix"), S("toPrefix"))),
         Obj("businessContext",
             B("enabled"), B("workItemLinkCheckEnabled"), B("workItemRequireRef"), S("workItemBaseUrl"),
             B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")));
+
+    /// <summary>
+    /// Keys that no check reads. The validator reports each with <c>has no effect</c> instead of <c>unknown key</c>,
+    /// and the loaders ignore them, so a policy that still carries one keeps working.
+    /// </summary>
+    public static IReadOnlySet<string> NoEffectKeys { get; } = new HashSet<string>(StringComparer.Ordinal) { "crossRepo.repositories" };
 
     /// <summary>The names of the sections the overlay merge works on (every top-level key except <c>schemaVersion</c>).</summary>
     public static IReadOnlyList<string> SectionNames { get; } =
