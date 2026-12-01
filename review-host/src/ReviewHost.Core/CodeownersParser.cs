@@ -17,8 +17,7 @@ public static class CodeownersParser
     {
         foreach (var rel in CodeownersLocations)
         {
-            var path = Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar));
-            if (File.Exists(path))
+            if (SafeFileReader.Check(repoRoot, rel, out var path) == SafeReadStatus.Ok)
                 return path;
         }
         return null;
@@ -62,7 +61,7 @@ public static class CodeownersParser
 
     private static List<(string pattern, List<SuggestedReviewer> owners)> ParseCodeownersFile(string path, string repoRoot)
     {
-        var lines = File.ReadAllLines(path);
+        var lines = SafeFileReader.ReadLines(repoRoot, Path.GetRelativePath(repoRoot, path)).Lines.Select(l => l.Text).ToArray();
         var rules = new List<(string pattern, List<SuggestedReviewer> owners)>();
 
         foreach (var line in lines)

@@ -414,6 +414,50 @@ public class CustomRulesSkillTests : IDisposable
         Assert.DoesNotContain(findings, f => f.Rule == GateLogic.ConfigurationRule);
     }
 
+    [Fact]
+    public void Budget_BacktrackingPattern_IsCheckedOnEveryLine_SoTheOvershootIsBounded()
+    {
+        // A lookahead keeps the pattern on the backtracking engine. Each clock read advances 0.3 s, so the 1 s rule budget
+        // is spent after a few lines, long before the needle on line 50.
+        var skill = new CustomRulesSkill(
+            new CustomRuleBudget(TimeSpan.FromSeconds(1), TimeSpan.FromHours(1)), StepClock(TimeSpan.FromMilliseconds(300)), () => null);
+        var lines = Enumerable.Repeat("plain", 49).Append("needle").Concat(Enumerable.Repeat("plain", 500));
+
+        var findings = RunWith(skill, Rule("needle", "(?=needle)needle"), Added("src/a.ts", lines), ["src/a.ts"]);
+
+        var f = Assert.Single(findings);
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Contains("used more than 1 s", f.Message);
+    }
+
+    [Fact]
+    public void Budget_LinearTimePattern_IsCheckedEveryInterval()
+    {
+        var skill = new CustomRulesSkill(
+            new CustomRuleBudget(TimeSpan.FromSeconds(1), TimeSpan.FromHours(1)), StepClock(TimeSpan.FromMilliseconds(300)), () => null);
+        var lines = Enumerable.Repeat("plain", 49).Append("needle").Concat(Enumerable.Repeat("plain", 400));
+
+        var findings = RunWith(skill, Rule("needle", "needle"), Added("src/a.ts", lines), ["src/a.ts"]);
+
+        var f = Assert.Single(findings);
+        Assert.Equal("Custom-needle", f.Rule);
+        Assert.Equal(50, f.Line);
+    }
+
+    [SymlinkFact]
+    public void WholeFile_ManyUnsafeFiles_GiveOneNote()
+    {
+        var repo = MakeRepo(("src/real.ts", "console.log(1);\n"));
+        File.CreateSymbolicLink(Path.Combine(repo, "src", "a.ts"), Path.Combine(repo, "src", "real.ts"));
+        File.CreateSymbolicLink(Path.Combine(repo, "src", "b.ts"), Path.Combine(repo, "src", "real.ts"));
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+
+        var f = Assert.Single(Run(policy, null, ["src/a.ts", "src/b.ts"], repo));
+
+        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+        Assert.Contains("2 changed file(s) were not read", f.Message);
+    }
+
     [SymlinkFact]
     public void WholeFile_SymlinkedFile_IsNotRead()
     {

@@ -1,3 +1,4 @@
+using ReviewHost.Core;
 using TreeSitter;
 
 namespace ReviewHost.Skills.AstMetrics;
@@ -30,14 +31,10 @@ public sealed class AstMetricsService : IDisposable
                 continue;
 
             var normalizedRelative = relativePath.Replace('\\', '/');
-            var fullPath = Path.Combine(repoRoot, relativePath);
-
-            if (!File.Exists(fullPath))
+            var read = SafeFileReader.ReadText(repoRoot, relativePath);
+            if (read.Status != SafeReadStatus.Ok)
                 continue;
-
-            string content;
-            try { content = File.ReadAllText(fullPath); }
-            catch { continue; }
+            var content = read.Text;
 
             if (string.IsNullOrWhiteSpace(content) || content.Length > 500_000)
                 continue;

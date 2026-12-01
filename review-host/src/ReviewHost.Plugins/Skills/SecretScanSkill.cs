@@ -35,9 +35,9 @@ public sealed class SecretScanSkill : IReviewSkill
         {
             foreach (var file in context.ChangedFiles)
             {
-                var fullPath = Path.Combine(repoRoot, file);
-                if (File.Exists(fullPath))
-                    ScanContent(File.ReadAllText(fullPath), file, config, findings);
+                var read = SafeFileReader.ReadText(repoRoot, file);
+                if (read.Status == SafeReadStatus.Ok)
+                    ScanContent(read.Text, file, config, findings);
             }
         }
 

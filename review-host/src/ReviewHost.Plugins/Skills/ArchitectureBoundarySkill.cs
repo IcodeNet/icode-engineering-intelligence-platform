@@ -38,13 +38,13 @@ public sealed class ArchitectureBoundarySkill : IReviewSkill
                 if (!PathPrefix.Matches(file, fromPrefix))
                     continue;
 
-                var fullPath = Path.Combine(repoRoot, file);
-                if (!File.Exists(fullPath))
+                var read = SafeFileReader.ReadText(repoRoot, file);
+                if (read.Status != SafeReadStatus.Ok)
                     continue;
 
                 try
                 {
-                    var content = File.ReadAllText(fullPath);
+                    var content = read.Text;
                     if (content.Contains(toPrefix, System.StringComparison.Ordinal))
                     {
                         findings.Add(new Finding
