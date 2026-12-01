@@ -125,10 +125,70 @@ public static class PolicyLoader
         return defaultValue;
     }
 
+    /// <summary>Keys whose unrecognised value means false even though a missing key means true.</summary>
+    private static bool IsFailClosed(string section, string key) => section == "inlineSuppressions" && key == "enabled";
+
     private static bool GetBool(Dictionary<object, object> dict, string key, bool defaultValue) =>
         ParseBool(GetString(dict, key), defaultValue, out _);
 
-    /// <summary>Policy boolean keys with their documented defaults: section, key, default.</summary>
+    /// <summary>
+    /// Reads the <c>EIP_POLICY_OVERLAY</c> setting with <see cref="ParseBool"/>. An unset, empty or unrecognised value
+    /// means the overlay is enabled.
+    /// </summary>
+    public static bool ParseOverlayEnabled(string? value) => ParseBool(value, true, out _);
+
+    private const int MaxEchoedValueLength = 40;
+
+    /// <summary>
+    /// Returns a warning when <c>EIP_POLICY_OVERLAY</c> is set to text that is not a boolean, otherwise null.
+    /// An unset or blank value produces no warning. The echoed value is passed through <see cref="SanitiseForMessage"/>.
+    /// </summary>
+    public static string? GetOverlayWarning(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        ParseBool(value, true, out var recognised);
+        return recognised ? null : $"EIP_POLICY_OVERLAY: '{SanitiseForMessage(value)}' is not a boolean; using true";
+    }
+
+    /// <summary>
+    /// Makes a policy value safe to echo in a finding message. Control characters (including newlines), Unicode
+    /// format characters (bidirectional controls, zero-width characters, byte order mark) and line or paragraph
+    /// separators become <c>?</c>. Text longer than 40 characters is cut at a text-element boundary (never inside a
+    /// surrogate pair or a combining sequence) to at most 40 characters, followed by <c>...</c>. The policy can come
+    /// from a pull request head, so its text is untrusted.
+    /// </summary>
+    public static string SanitiseForMessage(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return "";
+        var cleaned = new string(value.Select(c => IsUnsafeForMessage(c) ? '?' : c).ToArray());
+        if (cleaned.Length <= MaxEchoedValueLength)
+            return cleaned;
+        var cut = 0;
+        foreach (var start in System.Globalization.StringInfo.ParseCombiningCharacters(cleaned))
+        {
+            if (start > MaxEchoedValueLength)
+                break;
+            cut = start;
+        }
+        return cleaned[..cut] + "...";
+    }
+
+    private static bool IsUnsafeForMessage(char c)
+    {
+        if (char.IsControl(c))
+            return true;
+        var category = char.GetUnicodeCategory(c);
+        return category is System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator;
+    }
+
+    /// <summary>
+    /// Policy boolean keys: section, key and the value used when the key is missing. An unrecognised value also
+    /// uses that default, except <c>inlineSuppressions.enabled</c>, which treats it as false (see <see cref="LoadInlineSuppressionsEnabled"/>).
+    /// </summary>
     private static readonly (string Section, string Key, bool Default)[] BooleanKeys =
     [
         ("gate", "advisoryOnly", true),
@@ -148,8 +208,8 @@ public static class PolicyLoader
 
     /// <summary>
     /// Returns one warning per policy boolean whose value is present but not a recognised boolean, for example
-    /// <c>inlineSuppressions.enabled: 'off-ish' is not a boolean; using true</c>. The loaders apply the documented
-    /// default for those keys. A missing file, section or key produces no warning.
+    /// <c>secretScan.enabled: 'off-ish' is not a boolean; using true</c>. The loaders apply the documented
+    /// default for those keys (false for <c>inlineSuppressions.enabled</c>). The echoed value is passed through <see cref="SanitiseForMessage"/>. A missing file, section or key produces no warning.
     /// </summary>
     public static IReadOnlyList<string> GetBooleanWarnings(string policyPath)
     {
@@ -165,14 +225,14 @@ public static class PolicyLoader
                 return;
             ParseBool(raw, defaultValue, out var recognised);
             if (!recognised)
-                warnings.Add($"{path}{key}: '{raw}' is not a boolean; using {(defaultValue ? "true" : "false")}");
+                warnings.Add($"{SanitiseForMessage(path)}{key}: '{SanitiseForMessage(raw)}' is not a boolean; using {(defaultValue ? "true" : "false")}");
         }
 
         foreach (var (sectionName, key, def) in BooleanKeys)
         {
             var section = GetSection(root, sectionName);
             if (section != null)
-                Check(section, sectionName + ".", key, def);
+                Check(section, sectionName + ".", key, IsFailClosed(sectionName, key) ? false : def);
         }
 
         if (GetSection(root, "plugins") is { } plugins)
@@ -535,7 +595,8 @@ public static class PolicyLoader
 
     /// <summary>
     /// Returns whether inline <c>eip-ignore</c> markers suppress findings. Reads <c>inlineSuppressions.enabled</c>;
-    /// a missing file, section or key means true. The setting is a separate section because <c>suppressions</c> is a list.
+    /// a missing file, section or key means true, and an unrecognised value means false so that a misspelt switch
+    /// never leaves markers active. The setting is a separate section because <c>suppressions</c> is a list.
     /// </summary>
     public static bool LoadInlineSuppressionsEnabled(string policyPath)
     {
@@ -544,7 +605,9 @@ public static class PolicyLoader
         var section = GetSection(DeserializeRoot(policyPath), "inlineSuppressions");
         if (section == null)
             return true;
-        return GetBool(section, "enabled", true);
+        if (GetString(section, "enabled") == null)
+            return true;
+        return GetBool(section, "enabled", false);
     }
 
     /// <summary>Load AI code review configuration.</summary>

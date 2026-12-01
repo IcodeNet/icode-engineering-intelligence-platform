@@ -59,7 +59,7 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 | `EIP_BASE_POLICY_PATH` | Path to base policy (for policy overlay) |
 | `EIP_OUTPUT` | Output directory for artefacts |
 | `EIP_BASE_SHA` / `EIP_HEAD_SHA` | Git refs for diff computation |
-| `EIP_POLICY_OVERLAY` | Set `false` to disable overlay |
+| `EIP_POLICY_OVERLAY` | Set `false` (or `no`, `off`, `0`) to disable overlay |
 | `EIP_MAX_FILE_BYTES` | File size limit (default 1 MiB) |
 | `EIP_RULE_DOC_BASE_URL` | Base URL for PrRisk rule documentation (e.g. wiki); when set, findings include `RuleDocUrl` and report.md/SARIF show a docs link per rule |
 | `AZURE_AI_ENDPOINT` | Azure AI Foundry / OpenAI endpoint |

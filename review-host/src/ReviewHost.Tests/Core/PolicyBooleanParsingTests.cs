@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 
 namespace ReviewHost.Tests.Core;
@@ -81,11 +82,143 @@ public class PolicyBooleanParsingTests : IDisposable
     }
 
     [Fact]
-    public void InlineSuppressionsEnabled_Unrecognised_KeepsDefaultAndWarns()
+    public void InlineSuppressionsEnabled_Unrecognised_IsFalseAndWarns()
     {
         var path = WriteTempYaml("inlineSuppressions:\n  enabled: nope\n");
-        Assert.True(PolicyLoader.LoadInlineSuppressionsEnabled(path));
-        Assert.Equal("inlineSuppressions.enabled: 'nope' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
+        Assert.False(PolicyLoader.LoadInlineSuppressionsEnabled(path));
+        Assert.Equal("inlineSuppressions.enabled: 'nope' is not a boolean; using false", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
+    }
+
+    [Fact]
+    public void InlineSuppressionsEnabled_MissingKey_IsTrue()
+    {
+        Assert.True(PolicyLoader.LoadInlineSuppressionsEnabled(WriteTempYaml("inlineSuppressions: {}\n")));
+    }
+
+    [Fact]
+    public void PluginEnabled_Unrecognised_StaysEnabledAndWarns()
+    {
+        var path = WriteTempYaml("plugins:\n  PrRisk:\n    enabled: perhaps\n");
+        Assert.True(PolicyLoader.LoadPluginConfig(path)["PrRisk"]);
+        Assert.Equal("plugins.PrRisk.enabled: 'perhaps' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
+    }
+
+    [Fact]
+    public void SanitiseForMessage_TruncatesAndReplacesControlCharacters()
+    {
+        Assert.Equal("", PolicyLoader.SanitiseForMessage(null));
+        Assert.Equal("short", PolicyLoader.SanitiseForMessage("short"));
+        Assert.Equal("a?b??c?d", PolicyLoader.SanitiseForMessage("a\nb\r\nc\td"));
+        Assert.Equal(new string('x', 40), PolicyLoader.SanitiseForMessage(new string('x', 40)));
+        Assert.Equal(new string('x', 40) + "...", PolicyLoader.SanitiseForMessage(new string('x', 41)));
+        Assert.DoesNotContain('\u001b', PolicyLoader.SanitiseForMessage("\u001b[31mred"));
+    }
+
+    [Fact]
+    public void Warning_EchoesSanitisedValue()
+    {
+        var long_ = new string('z', 100);
+        var path = WriteTempYaml($"secretScan:\n  enabled: \"{long_}\\nINJECTED\"\n");
+        var warning = Assert.Single(PolicyLoader.GetBooleanWarnings(path));
+        Assert.DoesNotContain('\n', warning);
+        Assert.DoesNotContain("INJECTED", warning);
+        Assert.Equal($"secretScan.enabled: '{new string('z', 40)}...' is not a boolean; using true", warning);
+    }
+
+    [Fact]
+    public void Warning_SanitisesPluginName()
+    {
+        var path = WriteTempYaml("plugins:\n  \"Evil\\nName\":\n    enabled: maybe\n");
+        var warning = Assert.Single(PolicyLoader.GetBooleanWarnings(path));
+        Assert.DoesNotContain('\n', warning);
+        Assert.Contains("plugins.Evil?Name.enabled", warning);
+    }
+
+    [Fact]
+    public void UnrecognisedValues_BecomeEipConfigFindings()
+    {
+        var path = WriteTempYaml("secretScan:\n  enabled: nah\ninlineSuppressions:\n  enabled: nope\n");
+        var findings = ConfigFindings.FromWarnings(PolicyLoader.GetBooleanWarnings(path)).ToList();
+        Assert.Equal(2, findings.Count);
+        Assert.All(findings, f =>
+        {
+            Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+            Assert.Equal(Severity.Info, f.Severity);
+            Assert.Contains("is not a boolean", f.Message);
+        });
+        Assert.Contains(findings, f => f.Message == "inlineSuppressions.enabled: 'nope' is not a boolean; using false");
+    }
+
+    [Theory]
+    [InlineData("\u202Eevil\u202C")]
+    [InlineData("a\u2066b\u2069c")]
+    [InlineData("a\u2028b\u2029c")]
+    [InlineData("a\u200Bb\u200Cc\u200Dd\uFEFFe")]
+    public void SanitiseForMessage_ReplacesFormatAndSeparatorCharacters(string raw)
+    {
+        var cleaned = PolicyLoader.SanitiseForMessage(raw);
+        Assert.Equal(raw.Length, cleaned.Length);
+        Assert.All(cleaned, c => Assert.True(char.IsLetterOrDigit(c) || c == '?'));
+    }
+
+    [Fact]
+    public void SanitiseForMessage_NeverSplitsSurrogatePair()
+    {
+        // 39 ASCII characters then an emoji (two UTF-16 units) straddling the 40-character limit.
+        var raw = new string('a', 39) + "\U0001F600" + "tail";
+        var cleaned = PolicyLoader.SanitiseForMessage(raw);
+        Assert.Equal(new string('a', 39) + "...", cleaned);
+        Assert.DoesNotContain(cleaned, c => char.IsSurrogate(c));
+
+        var fits = new string('a', 38) + "\U0001F600" + "tail";
+        Assert.Equal(new string('a', 38) + "\U0001F600...", PolicyLoader.SanitiseForMessage(fits));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("false")]
+    [InlineData("0")]
+    [InlineData("on")]
+    public void GetOverlayWarning_NoneForUnsetBlankOrRecognised(string? value)
+    {
+        Assert.Null(PolicyLoader.GetOverlayWarning(value));
+    }
+
+    [Fact]
+    public void GetOverlayWarning_UnrecognisedBecomesSanitisedEipConfigFinding()
+    {
+        var warning = PolicyLoader.GetOverlayWarning("fasle\n" + new string('x', 60));
+        Assert.NotNull(warning);
+        Assert.Equal("EIP_POLICY_OVERLAY: 'fasle?" + new string('x', 34) + "...' is not a boolean; using true", warning);
+        var finding = Assert.Single(ConfigFindings.FromWarnings(new[] { warning! }));
+        Assert.Equal(GateLogic.ConfigurationRule, finding.Rule);
+        Assert.Equal(Severity.Info, finding.Severity);
+    }
+
+    [Fact]
+    public void KeyWithNoValue_IsTreatedAsMissing_NoWarning()
+    {
+        var path = WriteTempYaml("secretScan:\n  enabled:\n");
+        Assert.Empty(PolicyLoader.GetBooleanWarnings(path));
+        Assert.True(PolicyLoader.LoadSecretScan(path).Enabled);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData(" FALSE ", false)]
+    [InlineData("no", false)]
+    [InlineData("off", false)]
+    [InlineData("0", false)]
+    [InlineData("on", true)]
+    [InlineData("garbage", true)]
+    public void ParseOverlayEnabled_UsesBooleanSpellings(string? value, bool expected)
+    {
+        Assert.Equal(expected, PolicyLoader.ParseOverlayEnabled(value));
     }
 
     [Theory]

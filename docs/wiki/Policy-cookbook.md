@@ -11,7 +11,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
 - The sections are `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
-- `EIP_POLICY_OVERLAY=false` makes the host read only your file.
+- `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 
 Defaults that matter when you write a section:
 
@@ -28,6 +28,22 @@ Defaults that matter when you write a section:
 | `gate` | `advisoryOnly` | `true` (advisory) |
 
 The run log lists which sections come from your repository and which from the base.
+
+## Booleans
+
+One parser reads every policy boolean, and the `EIP_POLICY_OVERLAY` environment variable.
+
+- **Accepted spellings:** `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0`, in any case, with surrounding spaces ignored. `enabled: 0` therefore disables `secretScan` and `prRisk`, and `enabled: 1` enables a section.
+- **An unrecognised value** (for example `fasle` or `maybe`) takes the fallback for its key group and produces one Info `EIP-Config` finding: `<key>: '<value>' is not a boolean; using <fallback>`. The finding never gates.
+
+| Key group | Unrecognised value means |
+|-----------|--------------------------|
+| `gate.advisoryOnly`, `secretScan.enabled`, `prRisk.enabled`, `prRisk.dimensions.analyzers.<n>.enabled`, `plugins.<n>.enabled`, `businessContext.workItemLinkCheckEnabled` | `true` |
+| `testExpectation`, `ai`, `persistence`, `crossRepo`, `incidentFeedback` and `businessContext` `enabled`; `businessContext.workItemRequireRef` and `fetchFullContext`; `plugins.<n>.advisoryOnly` | `false` |
+| `inlineSuppressions.enabled` | `false`: inline markers are ignored |
+| `EIP_POLICY_OVERLAY` | `true`: the overlay stays on, and the same Info `EIP-Config` finding names the variable |
+
+A missing key, a key with no value (`enabled:`), and an unset or blank `EIP_POLICY_OVERLAY` take the documented default and produce no finding. The documented default for `inlineSuppressions.enabled` is `true`. The finding echoes at most 40 characters of the value, with control characters, newlines, bidirectional and zero-width characters and line separators shown as `?`, because the policy can come from a pull request.
 
 ## Architecture boundaries
 
@@ -133,7 +149,7 @@ inlineSuppressions:
 ```
 
 - The setting is its own section because `suppressions` is a list, so a `suppressions.allowInline` key has no place in it.
-- A missing section or key means `true`: inline markers suppress.
+- A missing section or key means `true`: inline markers suppress. A value that is not a boolean means `false`, so a misspelt switch never leaves markers active (see [Booleans](#booleans)).
 - When markers are ignored, the report carries one Info `EIP-Config` finding with the number of ignored markers. It never gates.
 - The base policy sets `enabled: true`. Set `false` in your repository policy when the gate blocks merges. Write the whole `inlineSuppressions` section, as shown above.
 - `policy-source: head`, and the advisory `head-fallback` used when the base has no policy file, read the policy from the pull request, so a pull request can edit its own `inlineSuppressions` switch. Use the default `policy-source: base` for gating runs.
