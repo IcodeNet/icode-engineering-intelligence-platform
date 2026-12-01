@@ -203,15 +203,18 @@ var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins);
 var runSummary = RunSummaryWriter.Build(findings, metadata, passed);
 RunSummaryWriter.Write(outputDir, runSummary);
 
-// Persist to Azure Blob Storage (optional, no-op when creds absent)
+// Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present
 var persistenceConfig = PolicyLoader.LoadPersistenceConfig(effectivePolicyPath);
 var storageConnectionString = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONNECTION_STRING");
-if (persistenceConfig.Enabled && string.IsNullOrWhiteSpace(storageConnectionString))
+var connectionStringPresent = !string.IsNullOrWhiteSpace(storageConnectionString);
+if (persistenceConfig.Enabled && !connectionStringPresent)
     configWarnings.Add("Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set; upload skipped.");
-if (persistenceConfig.Enabled || !string.IsNullOrWhiteSpace(storageConnectionString))
+else if (!persistenceConfig.Enabled && connectionStringPresent)
+    Console.WriteLine("Blob persistence: skipped (persistence.enabled is not true in the policy; AZURE_STORAGE_CONNECTION_STRING is ignored).");
+if (BlobPersistenceService.ShouldPersist(persistenceConfig, connectionStringPresent))
 {
     BlobPersistenceService.UploadAsync(
-        storageConnectionString ?? "",
+        storageConnectionString!,
         persistenceConfig.ContainerName,
         outputDir,
         metadata?.Repository,

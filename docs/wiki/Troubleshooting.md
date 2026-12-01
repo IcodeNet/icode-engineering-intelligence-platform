@@ -82,7 +82,7 @@ The EIP repository is private, or in an organisation that the run's token cannot
 - The log says `AICodeReview: skipped (no AZURE_AI_ENDPOINT / AZURE_AI_KEY)`: pass `azure-ai-endpoint` and `azure-ai-key` under `secrets:`.
 - The log says `disabled in policy`: set `ai.enabled: true` in a complete `ai` section.
 - HTTP 404 `DeploymentNotFound`: set the `azure-ai-deployment` secret or `ai.deployment` to your deployment name.
-- A configuration warning `Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set`: pass `azure-storage-connection-string`.
+- A configuration warning `Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set`: pass `azure-storage-connection-string`. The upload needs both `persistence.enabled: true` and the connection string; with persistence off the host logs that the connection string is ignored.
 
 ## Reviewer requests fail
 

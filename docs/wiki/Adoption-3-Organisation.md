@@ -55,7 +55,7 @@ persistence:
   containerName: eip-findings
 ```
 
-Pass `azure-storage-connection-string` under `secrets:` in the caller workflow. The host uploads `findings.json`, `run-summary.json`, `results.sarif` and `report.md` to `<repo>/<year-month>/<run-id>/` in the container. The upload runs whenever the connection string is present, so pass the secret only where you want persistence.
+Pass `azure-storage-connection-string` under `secrets:` in the caller workflow. The host uploads `findings.json`, `run-summary.json`, `results.sarif` and `report.md` to `<repo>/<year-month>/<run-id>/` in the container. The upload runs only when the policy has `persistence.enabled: true` and the connection string is present. With persistence off the secret is ignored, so the policy decides whether findings reach storage.
 
 ## What to measure
 
