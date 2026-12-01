@@ -54,7 +54,7 @@ on:
         default: ""
         type: string
       request-reviewers:
-        description: If true, set PR reviewers from routing.json (CODEOWNERS-based, read from the PR base commit). Off by default; only when not a fork.
+        description: If true, set PR reviewers from routing.json (CODEOWNERS-based, read from the PR base commit when eip-ref is set). Off by default; only when not a fork.
         required: false
         default: false
         type: boolean
@@ -195,6 +195,13 @@ jobs:
       # versions (git cat-file blob, as data). A location that is absent or not a regular file on the base
       # is removed from the workspace, so a pull request cannot add or edit CODEOWNERS to steer reviewers.
       # No other PR file is touched, and routing.json is the only consumer.
+      # Symlink guard: a pull request can turn `.github` or `docs` into a symlink. Before each location
+      # is touched, every parent directory component is checked with `[ -L ]` and the resolved parent is
+      # checked to lie inside the workspace. A symlinked component is removed as a link (rm without a
+      # trailing slash never follows it, so the target is untouched), a ::warning is logged, and the base
+      # content is then written into a real directory. Skipping instead would leave the Review Host
+      # reading a pull-request-controlled CODEOWNERS through the link. If a parent still resolves outside
+      # the workspace afterwards, the location is skipped and nothing is written.
       - name: Use base CODEOWNERS for reviewer routing
         if: ${{ inputs.request-reviewers == true && inputs.eip-ref != '' }}
         shell: bash
@@ -203,11 +210,31 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags origin "${BASE_SHA}" || true
+          root="$(realpath -- "${GITHUB_WORKSPACE:-$PWD}")"
+          cd -- "${root}"
           for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+            parent="$(dirname -- "${loc}")"
+            # Replace any symlinked parent component with nothing (the link only, never its target).
+            if [[ "${parent}" != "." ]]; then
+              walk=""
+              IFS='/' read -r -a parts <<< "${parent}"
+              for part in "${parts[@]}"; do
+                walk="${walk:+${walk}/}${part}"
+                if [[ -L "${walk}" ]]; then
+                  echo "::warning::CODEOWNERS: ${walk} is a symlink; removing the link (not its target) before using base ${loc}"
+                  rm -f -- "${walk}"
+                fi
+              done
+            fi
+            resolved="$(realpath -m -- "${parent}")"
+            if [[ "${resolved}" != "${root}" && "${resolved}" != "${root}/"* ]]; then
+              echo "::warning::CODEOWNERS: parent of ${loc} resolves outside the workspace; skipped"
+              continue
+            fi
             mode="$(git ls-tree "${BASE_SHA}" -- "${loc}" | awk '{print $1}')"
-            rm -f -- "${loc}"
+            rm -rf -- "${loc}"
             if [[ "${mode}" == "100644" || "${mode}" == "100755" ]]; then
-              mkdir -p -- "$(dirname -- "${loc}")"
+              mkdir -p -- "${parent}"
               git cat-file blob "${BASE_SHA}:${loc}" > "${loc}"
               echo "CODEOWNERS: ${loc} read from base ${BASE_SHA}"
             else
