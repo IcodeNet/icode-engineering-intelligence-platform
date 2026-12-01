@@ -1,6 +1,6 @@
 # Trend report
 
-The trend report shows how a repository's EIP runs change from week to week. It reads the run summaries and findings that the review workflow uploads, aggregates them and writes a Markdown report, a static HTML dashboard and a JSON file. It informs people and never blocks a pull request.
+The trend report shows how a repository's EIP runs change from week to week. It reads the run summaries and findings that the review workflow uploads, aggregates them and writes a Markdown report, a static HTML dashboard, a JSON file and a per-finding outcomes file. It informs people and never blocks a pull request.
 
 [Wiki home](Home.md)
 
@@ -15,9 +15,34 @@ The trend report shows how a repository's EIP runs change from week to week. It 
 | Suppressions and advisory findings | `findings.json`, `SuppressedFindings` | Suppressed findings by source, advisory and gating active findings |
 | AI review | `Ai` block | Runs by status (`completed`, `skipped`, `failed`, `disabled`, `unrecorded`), skip and failure reasons, token totals and estimated cost per currency |
 | Baseline comparison | `Baseline` block | New, existing and resolved findings over the runs that compared against a baseline |
+| Per-finding outcomes | `findings.json` of every run of a pull request, `run-meta.json` | For each pull request, which findings were fixed, suppressed or still present when it merged or closed, and the fix and suppression rate per rule |
 | Data quality | the reader | Runs that were skipped and why, and runs read from the run summary alone |
 
 A run counts when its `run-summary.json` has a supported schema (major version 1), a timestamp and a gate result. Older schema versions are read for the fields they have. A `findings.json` that is missing, too large, unreadable or of an unsupported schema leaves the run in the report with rule and file counts taken from its run summary, and the run appears under data quality. Files that come from a run summary's own top-file list cover only the ten busiest files of each run, and the report says how many runs that affects.
+
+## Per-finding outcomes
+
+A pull request is the set of review runs for one head branch. `fetch` finds the pull request that holds the newest reviewed commit of each branch and writes `run-meta.json` beside the run's files (head branch, head repository id, pull request number and its merged, closed or open state). Only that file ties a run to a pull request, so a folder of runs that you collected yourself needs one in each run folder; runs without it take no part in the outcomes.
+
+For every finding that any run of the pull request reported, the report compares it with the last run:
+
+| Outcome | Meaning |
+|---------|---------|
+| `fixed` | An earlier run reported it and the last run does not |
+| `suppressed` | The last run reports it as suppressed, or it was only ever reported as suppressed |
+| present at merge | The last run reports it unsuppressed and the pull request is merged |
+| present at close | The same, and the pull request is closed without merging |
+
+Findings of a pull request that is still open, or whose state could not be read, are counted as open or unknown and stay out of every rate, so an unfinished pull request cannot move them. Findings are matched by `fingerprintV2`, which does not depend on line numbers, so a rebase that shifts lines keeps a finding the same finding. When any finding of a pull request has no `fingerprintV2` the whole pull request is matched by `fingerprint`, which does depend on line numbers, and the report counts such pull requests. A pull request with one run has no `fixed` outcome. A pull request whose last run has no usable `findings.json` is left out and counted. Findings with status `existing` (already on the baseline) are counted apart and take no part in the rates. Advisory findings (`advisoryOnly`) are counted in the figures and shown in their own column.
+
+Per rule the report shows findings raised, fixed, suppressed, present at merge, present at close and open or unknown, with two rates over the settled findings (merged or closed pull requests):
+
+- **Fix rate** is fixed divided by settled.
+- **Suppression rate** is suppressed divided by settled.
+
+The fix rate is a proxy for precision, not precision. A finding also disappears when its code or file is removed, when a pull request is split, or when a policy change stops a rule firing, and a finding that stays may be true and simply not worth the change. A high fix rate suggests that people act on a rule; a low rate with a high suppression rate suggests noise; neither proves a rule right or wrong. A rate that rests on fewer than five findings is marked `(few)`. A branch name that is reused for a second pull request counts as one pull request.
+
+`outcomes.json` in the report artefact holds the full result (schema version `1.0`): the summary, every rule, one record per pull request and one record per finding, with the per-finding and per-pull-request lists capped at 5,000 and 500 records and a `truncated` flag for each. It holds fingerprints and rule ids, never finding messages or code.
 
 ## Run it from a workflow
 
@@ -72,7 +97,7 @@ jobs:
 | `artifact-prefix` | `eip` | The `artifact-prefix` of the review workflow; the report reads `<prefix>-run-summary` and `<prefix>-findings` |
 | `eip-ref` | empty | Tag or commit SHA that the report scripts are taken from; use the same value as in `uses:` |
 
-The report workflow writes the Markdown report to the job summary and uploads the `<prefix>-trend-report` artefact with `trend-report.md`, `trend-report.html` and `trend-report.json` for 30 days. Download it and open the HTML file in a browser.
+The report workflow writes the Markdown report to the job summary and uploads the `<prefix>-trend-report` artefact with `trend-report.md`, `trend-report.html`, `trend-report.json` and `outcomes.json` for 30 days. Download it and open the HTML file in a browser.
 
 `eip-trend-issue.yml` takes `artifact-prefix` (default `eip`, the same value as for the report). It edits the open issue titled `EIP trend report` that the `github-actions` app created and that carries the label `eip-trend-report`, or creates it when none is open, so the repository holds one current report. An issue with the same title from another author is never edited. The workflow creates the label when it is missing and carries on if that fails. A concurrency group stops two runs from creating two issues. The issue body is the file `trend-report.md` from the artefact and nothing else, and that file holds only escaped values.
 
@@ -81,11 +106,11 @@ The report workflow writes the Markdown report to the job summary and uploads th
 | Workflow | Permission | Why |
 |----------|------------|-----|
 | `eip-trend-report.yml` | `actions: read` | Lists and downloads the artefacts of the repository's earlier runs |
-| `eip-trend-report.yml` | `contents: read` | Checks out the report scripts |
+| `eip-trend-report.yml` | `contents: read` | Checks out the report scripts and reads the pull requests that hold a reviewed commit (`GET /repos/<org>/<repo>/commits/<sha>/pulls`) |
 | `eip-trend-issue.yml` | `issues: write` | Opens or edits the issue |
 | `eip-trend-issue.yml` | `actions: read` | Reads the report artefact |
 
-The report workflow holds no write scope, so a repository that does not want issues grants nothing more.
+The report workflow holds no write scope, so a repository that does not want issues grants nothing more. When the token cannot read pull requests, `fetch` logs one warning, the pull request state stays unknown and the outcomes show findings as open or unknown instead of present at merge or close; the rest of the report is unaffected. If your repository is private and the warning appears, add `pull-requests: read` to the calling job.
 
 ### Retention
 
@@ -107,6 +132,7 @@ python3 -I reporting/trend/trend_report.py build \
 ## Safety
 
 - **Untrusted input.** Rule ids, file paths and other text in the artefacts can come from a fork's pull request. The reader caps file sizes, never follows symbolic links, skips what it cannot parse and counts each skip.
+- **Pull request identity.** Only `run-meta.json`, which `fetch` writes from the Actions API, ties a run to a pull request; a branch name inside an artefact never does. Runs from forks are grouped by head repository id as well as branch name.
 - **Not a trust boundary.** Runs from fork pull requests upload artefacts too, so the figures include them. Each run is identified by the artefact's workflow run, never by an id inside the file, so a file cannot displace another run. A run can still carry skewed counts of its own, so read the report as a trend and not as evidence.
 - **Download limits.** `fetch` extracts only `run-summary.json` (1 MB) and `findings.json` (5 MB) from each artefact into a folder outside the checkout. An archive with any other member, a symbolic-link member or an oversize member is refused.
 - **Markdown.** Every value from an artefact appears inside an inline code span after control and format characters are removed and the text is shortened, so it cannot add Markdown, HTML, `@` mentions, issue references or links.
@@ -114,7 +140,7 @@ python3 -I reporting/trend/trend_report.py build \
 
 ## Sample
 
-[docs/samples](../samples) holds a report generated from synthetic runs of the app `acme-orders-web`: [Markdown](../samples/trend-report.md), [HTML](../samples/trend-report.html) and [JSON](../samples/trend-report.json). A unit test rebuilds it with a fixed clock and fails when the committed copy differs.
+[docs/samples](../samples) holds a report generated from synthetic runs of the app `acme-orders-web`: [Markdown](../samples/trend-report.md), [HTML](../samples/trend-report.html), [JSON](../samples/trend-report.json) and [outcomes](../samples/outcomes.json). A unit test rebuilds it with a fixed clock and fails when the committed copy differs.
 
 ## Extending it
 

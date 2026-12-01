@@ -2,13 +2,13 @@
 #
 # Reads the artefacts "<artifact-prefix>-run-summary" and "<artifact-prefix>-findings" of this repository's
 # recent workflow runs through the Actions artefact REST API, aggregates them (gate result per week, rules,
-# files, risk tiers, suppressions, AI status and cost) and writes:
+# files, risk tiers, suppressions, AI status and cost, and per-finding outcomes per pull request) and writes:
 #   - the Markdown report to the job summary,
-#   - "<artifact-prefix>-trend-report" (trend-report.md, trend-report.html, trend-report.json) as an artefact,
+#   - "<artifact-prefix>-trend-report" (trend-report.md, trend-report.html, trend-report.json, outcomes.json) as an artefact,
 #
 # Callers call it on a schedule and grant these permissions on the calling job:
 #   actions: read    lists and downloads artefacts
-#   contents: read   checks out the EIP scripts
+#   contents: read   checks out the EIP scripts and reads which pull request holds a reviewed commit
 # To also keep an issue up to date, call eip-trend-issue.yml in a second job with needs: on this one.
 # Artefacts are kept for the retention that the review workflow sets, so a window longer than that
 # retention reports only the runs that remain.

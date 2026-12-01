@@ -414,6 +414,178 @@ svg text { fill: var(--fg); font: 12px system-ui, sans-serif; }
 <td class="n">3</td>
 </tr>
 </tbody></table>
+<h2>Per-finding outcomes</h2>
+<table>
+<caption>Per-finding outcomes</caption>
+<thead><tr>
+<th scope="col">Measure</th>
+<th scope="col" class="n">Value</th>
+</tr></thead><tbody>
+<tr>
+<td>Pull requests with outcomes</td>
+<td class="n">6</td>
+</tr>
+<tr>
+<td>Merged</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Closed without merge</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Open</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>State unknown</td>
+<td class="n">0</td>
+</tr>
+<tr>
+<td>Findings tracked</td>
+<td class="n">18</td>
+</tr>
+<tr>
+<td>Fixed</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>Suppressed</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>Present at merge</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Present at close</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>In open or unknown pull requests</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Advisory (included above)</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>Already on the baseline (not tracked)</td>
+<td class="n">0</td>
+</tr>
+<tr>
+<td>Fix rate</td>
+<td class="n">35.7%</td>
+</tr>
+<tr>
+<td>Suppression rate</td>
+<td class="n">14.3%</td>
+</tr>
+<tr>
+<td>Present-at-merge rate</td>
+<td class="n">28.6%</td>
+</tr>
+</tbody></table>
+<p>Rates cover the 14 findings of merged and closed pull requests. The fix rate is the share that was absent from the last review. It is a proxy, not precision: a finding also disappears when its code is removed or a rule is changed. A rate marked (few) rests on fewer than 5 findings.</p>
+<p>Pull requests matched by the line-dependent fingerprint: 1. Pull requests with a single run: 2.</p>
+<table>
+<caption>Outcomes per rule</caption>
+<thead><tr>
+<th scope="col">Rule</th>
+<th scope="col" class="n">Raised</th>
+<th scope="col" class="n">Fixed</th>
+<th scope="col" class="n">Suppressed</th>
+<th scope="col" class="n">At merge</th>
+<th scope="col" class="n">At close</th>
+<th scope="col" class="n">Open or unknown</th>
+<th scope="col" class="n">Advisory</th>
+<th scope="col" class="n">Fix rate</th>
+<th scope="col" class="n">Suppression rate</th>
+</tr></thead><tbody>
+<tr>
+<td class="t">TestExpectation</td>
+<td class="n">9</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">3</td>
+<td class="n">0</td>
+<td class="n">3</td>
+<td class="n">0</td>
+<td class="n">33.3%</td>
+<td class="n">16.7%</td>
+</tr>
+<tr>
+<td class="t">ArchitectureBoundary</td>
+<td class="n">4</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">33.3% (few)</td>
+<td class="n">0.0% (few)</td>
+</tr>
+<tr>
+<td class="t">SecretScan</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">50.0% (few)</td>
+<td class="n">50.0% (few)</td>
+</tr>
+<tr>
+<td class="t">AI-General</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">1</td>
+<td class="n">0.0% (few)</td>
+<td class="n">0.0% (few)</td>
+</tr>
+<tr>
+<td class="t">Custom-no-console-log</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">1</td>
+<td class="n">0.0% (few)</td>
+<td class="n">0.0% (few)</td>
+</tr>
+<tr>
+<td class="t">PrRisk</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">1</td>
+<td class="n">100.0% (few)</td>
+<td class="n">0.0% (few)</td>
+</tr>
+</tbody></table>
+<table>
+<caption>Pull requests left out</caption>
+<thead><tr>
+<th scope="col">Reason</th>
+<th scope="col" class="n">Pull requests</th>
+</tr></thead><tbody>
+<tr>
+<td>the last run of the pull request has no usable findings.json</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
 <h2>Data quality</h2>
 <table>
 <caption>Runs skipped or read from the run summary alone</caption>

@@ -9,7 +9,13 @@ expected member, a symbolic-link member is refused, and member bytes are read wi
 archive that lies about its size cannot fill the disk. A failed download is a warning; a failed listing
 is an error, because the run then has no data at all.
 
-Environment: GH_TOKEN (a token with ``actions: read`` on the repository) is read by ``gh``.
+For each head branch that has pull request runs, the script also asks the commits API which pull request holds
+the branch's newest reviewed commit, and writes ``run-meta.json`` (head branch, head repository id, head commit,
+pull request number and merged, closed or open state) beside each run's files. The aggregator takes pull
+request identity from that file only. A failed lookup is a warning and leaves the state unknown.
+
+Environment: GH_TOKEN (a token with ``actions: read`` on the repository) is read by ``gh``. Reading the pull
+request state works with ``contents: read`` as well; when the token cannot read it the report still builds.
 """
 import datetime
 import io
@@ -29,6 +35,9 @@ MAX_PAGES = 10
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")
 PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 ID_PATTERN = re.compile(r"^[0-9]{1,20}$")
+SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+MAX_PR_LOOKUPS = 100
+MAX_LOOKUP_FAILURES = 3
 
 
 class FetchError(Exception):
@@ -84,7 +93,15 @@ def list_artefacts(repo, name, cutoff, gh, log=None):
                 continue
             oldest_in_page = created if oldest_in_page is None else min(oldest_in_page, created)
             if created >= cutoff:
-                found.append({"id": artefact_id, "run": run_id, "created": created, "size": size})
+                branch = run.get("head_branch") if isinstance(run, dict) else None
+                sha = run.get("head_sha") if isinstance(run, dict) else None
+                repo_id = str(run.get("head_repository_id")) if isinstance(run, dict) else ""
+                found.append({
+                    "id": artefact_id, "run": run_id, "created": created, "size": size,
+                    "branch": branch if isinstance(branch, str) and 0 < len(branch) <= 255 else "",
+                    "sha": sha if isinstance(sha, str) and SHA_PATTERN.match(sha) else "",
+                    "repoId": repo_id if ID_PATTERN.match(repo_id) else "",
+                })
         if len(items) < PAGE_SIZE or (oldest_in_page is not None and oldest_in_page < cutoff):
             break
         if page == MAX_PAGES and log:
@@ -159,7 +176,9 @@ def fetch(repo, prefix, days, dest, max_runs=300, now=None, gh=run_gh, log=None,
     skipped_over_limit = max(0, len(chosen) - max_runs)
     chosen = chosen[:max_runs]
 
-    counts = {"runs": 0, "summaryFailed": 0, "findingsFailed": 0, "findingsMissing": 0, "overLimit": skipped_over_limit}
+    counts = {"runs": 0, "summaryFailed": 0, "findingsFailed": 0, "findingsMissing": 0, "overLimit": skipped_over_limit,
+              "pullRequests": 0, "pullRequestStatesUnknown": 0}
+    fetched = []
     for artefact in chosen:
         run_dir = os.path.join(dest, artefact["run"])
         os.makedirs(run_dir, exist_ok=True)
@@ -167,12 +186,87 @@ def fetch(repo, prefix, days, dest, max_runs=300, now=None, gh=run_gh, log=None,
             counts["summaryFailed"] += 1
             continue
         counts["runs"] += 1
+        fetched.append((artefact, run_dir))
         companion = findings_by_run.get(artefact["run"])
         if companion is None:
             counts["findingsMissing"] += 1
         elif not download_one(repo, companion, "findings.json", FINDINGS_CAP, run_dir, gh, log):
             counts["findingsFailed"] += 1
+    record_pull_requests(repo, fetched, counts, gh, log)
     return counts
+
+
+def summary_branch(run_dir):
+    """Return the head ref that the run summary records, or '' for a run that is not a pull request run."""
+    try:
+        with open(os.path.join(run_dir, "run-summary.json"), "rb") as handle:
+            data = json.loads(handle.read(SUMMARY_CAP).decode("utf-8"))
+    except (OSError, ValueError):
+        return ""
+    value = data.get("Branch") if isinstance(data, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def find_pull_request(repo, sha, branch, gh):
+    """Return (number, state) of the pull request for the commit, or None when there is none."""
+    path = "repos/{}/commits/{}/pulls?per_page=30".format(repo, sha)
+    try:
+        data = json.loads(gh(["api", "-H", "Accept: application/vnd.github+json", path]))
+    except ValueError:
+        raise FetchError("the pull request list is not JSON")
+    if not isinstance(data, list):
+        raise FetchError("the pull request list is not a list")
+    matches = []
+    for item in data:
+        head = item.get("head") if isinstance(item, dict) else None
+        number = item.get("number") if isinstance(item, dict) else None
+        if not isinstance(head, dict) or head.get("ref") != branch or not isinstance(number, int) or isinstance(number, bool):
+            continue
+        matches.append((head.get("sha") == sha, number, item))
+    if not matches:
+        return None
+    _, number, item = max(matches, key=lambda m: (m[0], m[1]))
+    if item.get("merged_at"):
+        return number, "merged"
+    state = item.get("state")
+    return (number, state) if state in ("open", "closed") else (number, "unknown")
+
+
+def record_pull_requests(repo, fetched, counts, gh, log):
+    """Write run-meta.json for every pull request run. fetched is [(artefact, run_dir)], newest first."""
+    groups = {}
+    for artefact, run_dir in fetched:
+        if artefact["branch"] and summary_branch(run_dir):
+            groups.setdefault((artefact["repoId"], artefact["branch"]), []).append((artefact, run_dir))
+    ordered_groups = sorted(groups.items(), key=lambda kv: max(a["created"] for a, _ in kv[1]), reverse=True)
+    failures, warned = 0, False
+    for index, ((repo_id, branch), members) in enumerate(ordered_groups):
+        newest = max((a for a, _ in members), key=lambda a: (a["created"], a["id"]))
+        found = None
+        if index < MAX_PR_LOOKUPS and newest["sha"] and failures < MAX_LOOKUP_FAILURES:
+            try:
+                found = find_pull_request(repo, newest["sha"], branch, gh)
+                failures = 0
+            except FetchError as error:
+                failures += 1
+                if not warned:
+                    warned = True
+                    log("::warning title=EIP trend report::The pull request state of a branch could not be read ({}); "
+                        "its findings are reported without a merged or closed state.".format(str(error)[:120]))
+        counts["pullRequests"] += 1
+        if found is None or found[1] == "unknown":
+            counts["pullRequestStatesUnknown"] += 1
+        for artefact, run_dir in members:
+            meta = {"schemaVersion": "1.0", "headBranch": branch, "headRepositoryId": repo_id,
+                    "headSha": artefact["sha"]}
+            if found is not None:
+                meta["pullRequestNumber"] = found[0]
+                meta["pullRequestState"] = found[1]
+            try:
+                write_new_file(os.path.join(run_dir, "run-meta.json"),
+                               (json.dumps(meta, sort_keys=True) + "\n").encode("utf-8"))
+            except OSError as error:
+                log("::warning title=EIP trend report::run-meta.json was not written ({}).".format(str(error)[:80]))
 
 
 def download_one(repo, artefact, member, cap, run_dir, gh, log):

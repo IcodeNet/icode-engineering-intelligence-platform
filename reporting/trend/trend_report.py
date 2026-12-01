@@ -7,7 +7,8 @@ Usage:
                         [--title TEXT] [--repository <owner>/<repo>]
 
 ``fetch`` needs the gh CLI and GH_TOKEN with ``actions: read``. ``build`` makes no network calls and
-writes ``trend-report.md``, ``trend-report.html`` and ``trend-report.json`` to the output folder.
+writes ``trend-report.md``, ``trend-report.html``, ``trend-report.json`` and ``outcomes.json`` (per-finding
+outcomes) to the output folder.
 Standard library only.
 """
 import argparse
@@ -25,12 +26,14 @@ import render_markdown  # noqa: E402
 
 
 def build(runs_dir, out_dir, days, top, now, title, repository):
-    report = aggregate.aggregate(runs_dir, now, days=days, top=top)
+    details = {}
+    report = aggregate.aggregate(runs_dir, now, days=days, top=top, details=details)
     os.makedirs(out_dir, exist_ok=True)
     outputs = {
         "trend-report.md": render_markdown.render(report, title, repository),
         "trend-report.html": render_html.render(report, title, repository),
         "trend-report.json": json.dumps(report, indent=2, sort_keys=True) + "\n",
+        "outcomes.json": json.dumps(details["outcomes"], indent=2, sort_keys=True) + "\n",
     }
     for name, text in outputs.items():
         with open(os.path.join(out_dir, name), "w", encoding="utf-8", newline="\n") as handle:
@@ -75,7 +78,8 @@ def main(argv=None):
             print("::error title=EIP trend report::{} (the token needs actions: read)".format(error), file=sys.stderr)
             return 1
         print("Fetched {runs} runs ({findingsMissing} without findings.json, {summaryFailed} summaries and "
-              "{findingsFailed} findings files not used, {overLimit} over the run limit).".format(**counts))
+              "{findingsFailed} findings files not used, {overLimit} over the run limit; {pullRequests} pull request "
+              "branches, {pullRequestStatesUnknown} with an unknown state).".format(**counts))
         return 0
 
     if args.top < 1 or args.top > 100:

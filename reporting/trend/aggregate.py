@@ -10,6 +10,10 @@ Everything read from those files is untrusted: sizes are capped, symbolic links 
 unknown or older schema versions are skipped or degraded with a counted reason, and no value is
 trusted to be the type the schema promises.
 
+Pull request identity comes only from ``run-meta.json``, which ``fetch`` writes from the Actions API next to
+the two artefact files; a run without it belongs to no pull request. Nothing inside an artefact decides which
+pull request a run is part of.
+
 Extension point: ``SECTIONS`` lists the report sections in order. Each entry maps a section name to a
 function of ``(runs, options)`` that returns a JSON-serialisable value, and the renderers draw the
 sections they know by name. A new section is one function here plus one renderer function per output.
@@ -21,7 +25,9 @@ import re
 import stat
 from decimal import Decimal, InvalidOperation
 
-REPORT_SCHEMA_VERSION = "1.0"
+import outcomes
+
+REPORT_SCHEMA_VERSION = "1.1"
 SUPPORTED_MAJOR = 1
 
 MAX_SUMMARY_BYTES = 1024 * 1024
@@ -30,9 +36,13 @@ MAX_RUNS = 2000
 MAX_FINDINGS_PER_RUN = 50000
 MAX_WEEKS = 104
 MAX_TEXT = 200
+MAX_META_BYTES = 16 * 1024
+MAX_ITEMS_PER_RUN = 5000
 
 SUMMARY_NAME = "run-summary.json"
 FINDINGS_NAME = "findings.json"
+META_NAME = "run-meta.json"
+PR_STATES = ("merged", "closed", "open")
 
 TIER_ORDER = ["Low", "Medium", "High", "Critical"]
 SEVERITY_ORDER = ["Blocker", "Major", "Minor", "Info"]
@@ -207,6 +217,11 @@ class Run:
         self.output_tokens = None
         self.baseline = None
         self.degraded = []
+        self.group = None
+        self.pr_number = None
+        self.pr_state = "unknown"
+        self.items = None
+        self.items_ok = False
 
 
 def count_map(value):
@@ -243,9 +258,19 @@ def load_findings(path, run):
         items = items[:MAX_FINDINGS_PER_RUN]
     rules, files, severities, by_source = {}, {}, {}, {}
     active = suppressed = advisory = 0
+    kept = [] if run.group is not None else None
     for item in items:
         if not isinstance(item, dict):
             continue
+        if kept is not None and len(kept) <= MAX_ITEMS_PER_RUN:
+            kept.append(outcomes.Item(
+                v1=as_text(ci_get(item, "fingerprint"), 128),
+                v2=as_text(ci_get(item, "fingerprintV2"), 128),
+                rule=as_text(ci_get(item, "rule")) or "unrecorded",
+                suppressed=ci_get(item, "isSuppressed") is True,
+                advisory=ci_get(item, "advisoryOnly") is True,
+                existing=(as_text(ci_get(item, "status"), 16) or "").lower() == "existing",
+            ))
         if ci_get(item, "isSuppressed") is True:
             suppressed += 1
             source = as_text(ci_get(item, "suppressionSource"), 64) or "unrecorded"
@@ -266,7 +291,25 @@ def load_findings(path, run):
     run.suppressed_by_source = by_source
     run.advisory = advisory
     run.detail = True
+    if kept is not None and len(kept) <= MAX_ITEMS_PER_RUN:
+        run.items = kept
+        run.items_ok = True
     return True
+
+
+def load_meta(directory, run):
+    """Read run-meta.json (written by fetch from the Actions API) and set the run's pull request group."""
+    meta, error = read_json_file(os.path.join(directory, META_NAME), MAX_META_BYTES)
+    if error is not None:
+        return
+    branch = as_text(ci_get(meta, "headBranch"), 255)
+    if not branch:
+        return
+    repo_id = as_text(ci_get(meta, "headRepositoryId"), 20) or ""
+    run.group = (repo_id if repo_id.isdigit() else "", branch)
+    state = as_text(ci_get(meta, "pullRequestState"), 16)
+    run.pr_state = state if state in PR_STATES else "unknown"
+    run.pr_number = as_int(ci_get(meta, "pullRequestNumber"))
 
 
 def load_run(directory, key):
@@ -336,6 +379,7 @@ def load_run(directory, key):
             as_int(ci_get(baseline, "ResolvedCount")) or 0,
         )
 
+    load_meta(directory, run)
     findings_path = os.path.join(directory, FINDINGS_NAME)
     previous = (run.rules, run.files, run.severities, run.files_partial)
     if not load_findings(findings_path, run):
@@ -540,6 +584,12 @@ def section_baseline(runs, options):
     }
 
 
+def section_outcomes(runs, options):
+    summary, document = outcomes.derive(runs, options["top"])
+    options["outcomes-document"] = document
+    return summary
+
+
 SECTIONS = [
     ("gate", section_gate),
     ("weeks", section_weeks),
@@ -550,13 +600,15 @@ SECTIONS = [
     ("suppression", section_suppression),
     ("ai", section_ai),
     ("baseline", section_baseline),
+    ("outcomes", section_outcomes),
 ]
 
 
-def aggregate(runs_dir, now, days=None, top=15):
+def aggregate(runs_dir, now, days=None, top=15, details=None):
     """Return the trend report data for the runs under runs_dir.
 
-    now is an aware datetime (the report clock). days limits the window to runs at most that old.
+    now is an aware datetime (the report clock). days limits the window to runs at most that old. When
+    details is a dict, details["outcomes"] receives the full per-finding outcomes document.
     """
     runs, skipped, degraded, entries_seen = load_runs(runs_dir, now, days)
     options = {"top": top}
@@ -576,4 +628,8 @@ def aggregate(runs_dir, now, days=None, top=15):
     }
     for name, builder in SECTIONS:
         report[name] = builder(runs, options)
+    if details is not None:
+        document = options.get("outcomes-document") or {}
+        document.update({"generatedAt": report["generatedAt"], "windowDays": days})
+        details["outcomes"] = document
     return report

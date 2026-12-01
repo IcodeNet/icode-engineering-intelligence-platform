@@ -98,6 +98,134 @@
     "passed": 10
   },
   "generatedAt": "2026-11-23T09:00:00Z",
+  "outcomes": {
+    "findings": {
+      "advisory": 3,
+      "existingExcluded": 0,
+      "fixRate": 35.7,
+      "fixed": 5,
+      "lowSample": false,
+      "presentAtClose": 3,
+      "presentAtMerge": 4,
+      "presentAtMergeRate": 28.6,
+      "raised": 18,
+      "settled": 14,
+      "suppressed": 2,
+      "suppressionRate": 14.3,
+      "unsettled": 4
+    },
+    "pullRequests": {
+      "analysed": 6,
+      "closed": 1,
+      "excluded": [
+        {
+          "pullRequests": 1,
+          "reason": "last-run-without-findings"
+        }
+      ],
+      "merged": 4,
+      "open": 1,
+      "seen": 7,
+      "singleRun": 2,
+      "unknown": 0,
+      "v1Only": 1
+    },
+    "rules": {
+      "distinct": 6,
+      "top": [
+        {
+          "advisory": 0,
+          "fixRate": 33.3,
+          "fixed": 2,
+          "lowSample": false,
+          "presentAtClose": 0,
+          "presentAtMerge": 3,
+          "presentAtMergeRate": 50.0,
+          "raised": 9,
+          "rule": "TestExpectation",
+          "settled": 6,
+          "suppressed": 1,
+          "suppressionRate": 16.7,
+          "unsettled": 3
+        },
+        {
+          "advisory": 0,
+          "fixRate": 33.3,
+          "fixed": 1,
+          "lowSample": true,
+          "presentAtClose": 2,
+          "presentAtMerge": 0,
+          "presentAtMergeRate": 0.0,
+          "raised": 4,
+          "rule": "ArchitectureBoundary",
+          "settled": 3,
+          "suppressed": 0,
+          "suppressionRate": 0.0,
+          "unsettled": 1
+        },
+        {
+          "advisory": 0,
+          "fixRate": 50.0,
+          "fixed": 1,
+          "lowSample": true,
+          "presentAtClose": 0,
+          "presentAtMerge": 0,
+          "presentAtMergeRate": 0.0,
+          "raised": 2,
+          "rule": "SecretScan",
+          "settled": 2,
+          "suppressed": 1,
+          "suppressionRate": 50.0,
+          "unsettled": 0
+        },
+        {
+          "advisory": 1,
+          "fixRate": 0.0,
+          "fixed": 0,
+          "lowSample": true,
+          "presentAtClose": 1,
+          "presentAtMerge": 0,
+          "presentAtMergeRate": 0.0,
+          "raised": 1,
+          "rule": "AI-General",
+          "settled": 1,
+          "suppressed": 0,
+          "suppressionRate": 0.0,
+          "unsettled": 0
+        },
+        {
+          "advisory": 1,
+          "fixRate": 0.0,
+          "fixed": 0,
+          "lowSample": true,
+          "presentAtClose": 0,
+          "presentAtMerge": 1,
+          "presentAtMergeRate": 100.0,
+          "raised": 1,
+          "rule": "Custom-no-console-log",
+          "settled": 1,
+          "suppressed": 0,
+          "suppressionRate": 0.0,
+          "unsettled": 0
+        },
+        {
+          "advisory": 1,
+          "fixRate": 100.0,
+          "fixed": 1,
+          "lowSample": true,
+          "presentAtClose": 0,
+          "presentAtMerge": 0,
+          "presentAtMergeRate": 0.0,
+          "raised": 1,
+          "rule": "PrRisk",
+          "settled": 1,
+          "suppressed": 0,
+          "suppressionRate": 0.0,
+          "unsettled": 0
+        }
+      ]
+    }
+  },
   "riskTiers": [
     {
       "averageScore": 14.3,
@@ -195,7 +323,7 @@
       }
     ]
   },
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "severities": [
     {
       "findings": 3,

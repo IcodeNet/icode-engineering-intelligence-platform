@@ -31,6 +31,7 @@ SAMPLE_ARGS = ["--days", "42", "--now", NOW, "--repository", "acme-co/acme-order
 sys.path.insert(0, str(TREND))
 import aggregate  # noqa: E402
 import fetch_artifacts  # noqa: E402
+import outcomes  # noqa: E402
 import render_html  # noqa: E402
 import render_markdown  # noqa: E402
 import trend_report  # noqa: E402
@@ -52,6 +53,32 @@ def write_run(base, name, summary=None, findings=None, raw_summary=None):
     if findings is not None:
         (folder / "findings.json").write_text(json.dumps(findings), encoding="utf-8")
     return folder
+
+
+def finding(rule, v2=None, v1=None, suppressed=False, advisory=False, status="new"):
+    item = {"rule": rule, "severity": "Minor", "file": "src/app.py", "isSuppressed": suppressed,
+            "advisoryOnly": advisory, "status": status}
+    if v1:
+        item["fingerprint"] = v1
+    if v2:
+        item["fingerprintV2"] = v2
+    return item
+
+
+def pr_run(base, name, branch, items, stamp, state=None, repo_id="1000001"):
+    """Write one run of a pull request: summary, findings and the run-meta.json that fetch records."""
+    write_run(base, name, summary=summary(Timestamp=stamp, Branch=branch),
+              findings={"schemaVersion": "1.3", "findings": items})
+    meta = {"headBranch": branch, "headRepositoryId": repo_id}
+    if state:
+        meta["pullRequestState"] = state
+    pathlib.Path(base, name, "run-meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def derive(base):
+    details = {}
+    report = aggregate.aggregate(str(base), when(NOW), days=None, details=details)
+    return report["outcomes"], details["outcomes"]
 
 
 def summary(**extra):
@@ -119,6 +146,172 @@ class AggregateFixtureTests(unittest.TestCase):
         self.assertEqual(report["weeks"], [])
         self.assertIn("No run summaries", render_markdown.render(report))
         self.assertIn("No run summaries", render_html.render(report))
+
+
+class OutcomeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rule_row(self, out, rule):
+        return next(r for r in out["rules"]["top"] if r["rule"] == rule)
+
+    def test_fixed_suppressed_and_present_at_merge(self):
+        pr_run(self.base, "1", "feature/a", [finding("R1", "a1"), finding("R2", "a2"), finding("R3", "a3")],
+               "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/a", [finding("R2", "a2", suppressed=True), finding("R3", "a3")],
+               "2026-11-11T09:00:00Z", "merged")
+        out, doc = derive(self.base)
+        found = out["findings"]
+        self.assertEqual((found["raised"], found["fixed"], found["suppressed"], found["presentAtMerge"]), (3, 1, 1, 1))
+        self.assertEqual(found["fixRate"], 33.3)
+        by_rule = {f["rule"]: f["outcome"] for f in doc["findingDetails"]}
+        self.assertEqual(by_rule, {"R1": "fixed", "R2": "suppressed", "R3": "present"})
+        self.assertEqual(doc["schemaVersion"], "1.0")
+
+    def test_closed_open_and_unknown_states(self):
+        pr_run(self.base, "1", "feature/closed", [finding("R1", "c1")], "2026-11-10T09:00:00Z", "closed")
+        pr_run(self.base, "2", "feature/open", [finding("R1", "o1")], "2026-11-10T09:00:00Z", "open")
+        pr_run(self.base, "3", "feature/none", [finding("R1", "n1")], "2026-11-10T09:00:00Z")
+        out, _ = derive(self.base)
+        prs, found = out["pullRequests"], out["findings"]
+        self.assertEqual((prs["closed"], prs["open"], prs["unknown"], prs["singleRun"]), (1, 1, 1, 3))
+        self.assertEqual((found["presentAtClose"], found["presentAtMerge"], found["unsettled"]), (1, 0, 2))
+        self.assertEqual(found["settled"], 1)
+
+    def test_open_pull_requests_do_not_enter_the_rates(self):
+        pr_run(self.base, "1", "feature/open", [finding("R1", "o1")], "2026-11-10T09:00:00Z", "open")
+        pr_run(self.base, "2", "feature/open", [], "2026-11-11T09:00:00Z", "open")
+        out, _ = derive(self.base)
+        self.assertEqual(out["findings"]["fixRate"], None)
+        self.assertEqual(out["findings"]["unsettled"], 1)
+
+    def test_line_independent_fingerprint_survives_a_rebase(self):
+        pr_run(self.base, "1", "feature/r", [finding("R1", "same", v1="line10")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/r", [finding("R1", "same", v1="line42")], "2026-11-11T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual((out["findings"]["raised"], out["findings"]["fixed"], out["findings"]["presentAtMerge"]),
+                         (1, 0, 1))
+
+    def test_v1_only_pull_request_is_matched_and_flagged(self):
+        pr_run(self.base, "1", "feature/v1", [finding("R1", v1="x1")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/v1", [], "2026-11-11T09:00:00Z", "merged")
+        out, doc = derive(self.base)
+        self.assertEqual(out["pullRequests"]["v1Only"], 1)
+        self.assertEqual(out["findings"]["fixed"], 1)
+        self.assertEqual(doc["pullRequestDetails"][0]["fingerprint"], "v1")
+
+    def test_mixed_fingerprints_fall_back_to_v1(self):
+        pr_run(self.base, "1", "feature/m", [finding("R1", v1="x1")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "2", "feature/m", [finding("R1", "y1", v1="x1")], "2026-11-11T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual((out["findings"]["fixed"], out["findings"]["presentAtMerge"]), (0, 1))
+
+    def test_findings_without_any_fingerprint_are_left_out(self):
+        pr_run(self.base, "1", "feature/n", [finding("R1")], "2026-11-10T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual(out["pullRequests"]["excluded"],
+                         [{"reason": "findings-without-fingerprint", "pullRequests": 1}])
+        self.assertEqual(out["findings"]["raised"], 0)
+
+    def test_last_run_without_findings_leaves_the_pull_request_out(self):
+        pr_run(self.base, "1", "feature/l", [finding("R1", "l1")], "2026-11-10T09:00:00Z", "merged")
+        write_run(self.base, "2", summary=summary(Timestamp="2026-11-11T09:00:00Z", Branch="feature/l"))
+        pathlib.Path(self.base, "2", "run-meta.json").write_text(
+            json.dumps({"headBranch": "feature/l", "headRepositoryId": "1000001"}), encoding="utf-8")
+        out, _ = derive(self.base)
+        self.assertEqual(out["pullRequests"]["excluded"],
+                         [{"reason": "last-run-without-findings", "pullRequests": 1}])
+
+    def test_runs_without_meta_belong_to_no_pull_request(self):
+        write_run(self.base, "1", summary=summary(Branch="feature/x"),
+                  findings={"schemaVersion": "1.3", "findings": [finding("R1", "x1")]})
+        out, _ = derive(self.base)
+        self.assertEqual(out["pullRequests"]["seen"], 0)
+
+    def test_forks_with_the_same_branch_name_are_separate_pull_requests(self):
+        pr_run(self.base, "1", "main", [finding("R1", "a")], "2026-11-10T09:00:00Z", "merged", repo_id="1")
+        pr_run(self.base, "2", "main", [finding("R1", "b")], "2026-11-11T09:00:00Z", "closed", repo_id="2")
+        out, _ = derive(self.base)
+        self.assertEqual(out["pullRequests"]["analysed"], 2)
+
+    def test_existing_findings_are_counted_apart_and_advisory_is_noted(self):
+        pr_run(self.base, "1", "feature/e", [finding("R1", "e1", status="existing"),
+                                             finding("R2", "e2", advisory=True)], "2026-11-10T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual((out["findings"]["raised"], out["findings"]["existingExcluded"],
+                          out["findings"]["advisory"]), (1, 1, 1))
+
+    def test_duplicate_fingerprints_in_a_run_count_once(self):
+        pr_run(self.base, "1", "feature/d", [finding("R1", v1="d"), finding("R1", v1="d", suppressed=True)],
+               "2026-11-10T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual(out["findings"]["raised"], 1)
+
+    def test_run_order_is_by_timestamp_not_folder_name(self):
+        pr_run(self.base, "9", "feature/o", [finding("R1", "o1")], "2026-11-10T09:00:00Z", "merged")
+        pr_run(self.base, "1", "feature/o", [], "2026-11-11T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual(out["findings"]["fixed"], 1)
+
+    def test_oversized_run_is_not_used_as_the_last_run(self):
+        items = [finding("R1", "k{}".format(i)) for i in range(aggregate.MAX_ITEMS_PER_RUN + 1)]
+        pr_run(self.base, "1", "feature/big", items, "2026-11-10T09:00:00Z", "merged")
+        out, _ = derive(self.base)
+        self.assertEqual(out["pullRequests"]["excluded"][0]["reason"], "last-run-without-findings")
+
+    def test_detail_records_are_capped(self):
+        original = outcomes.MAX_FINDING_RECORDS
+        outcomes.MAX_FINDING_RECORDS = 2
+        try:
+            pr_run(self.base, "1", "feature/c", [finding("R1", "c{}".format(i)) for i in range(4)],
+                   "2026-11-10T09:00:00Z", "merged")
+            _, doc = derive(self.base)
+        finally:
+            outcomes.MAX_FINDING_RECORDS = original
+        self.assertEqual(len(doc["findingDetails"]), 2)
+        self.assertTrue(doc["truncated"]["findingDetails"])
+
+    def test_fixture_outcomes(self):
+        out = AggregateFixtureTests.report["outcomes"]
+        prs, found = out["pullRequests"], out["findings"]
+        self.assertEqual((prs["analysed"], prs["merged"], prs["closed"], prs["open"], prs["singleRun"], prs["v1Only"]),
+                         (6, 4, 1, 1, 2, 1))
+        self.assertEqual(prs["excluded"], [{"reason": "last-run-without-findings", "pullRequests": 1}])
+        self.assertEqual((found["raised"], found["fixed"], found["suppressed"], found["presentAtMerge"],
+                          found["presentAtClose"], found["unsettled"], found["advisory"]), (18, 5, 2, 4, 3, 4, 3))
+        self.assertEqual(found["fixRate"], 35.7)
+
+    def test_rules_with_few_findings_are_marked(self):
+        row = self.rule_row(AggregateFixtureTests.report["outcomes"], "SecretScan")
+        self.assertTrue(row["lowSample"])
+        self.assertFalse(self.rule_row(AggregateFixtureTests.report["outcomes"], "TestExpectation")["lowSample"])
+
+    def test_untrusted_rule_and_branch_text_is_escaped(self):
+        evil = "<img src=x onerror=alert(1)>@team #1 [x](http://e.example) `|`"
+        pr_run(self.base, "1", "feature/" + evil, [finding(evil, "z1")], "2026-11-10T09:00:00Z", "merged")
+        report = aggregate.aggregate(self.base, when(NOW), days=None)
+        md = render_markdown.render(report)
+        page = render_html.render(report)
+        self.assertNotIn(evil, md)
+        self.assertNotIn("<img", page)
+        self.assertIn("`<img", md)
+        self.assertIn("Per-finding outcomes", md)
+        for line in md.splitlines():
+            if line.startswith("| `"):
+                self.assertIn(len(re.findall(r"(?<!\\)\|", line)), (3, 4, 11), line)
+
+    def test_empty_report_has_a_clear_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = aggregate.aggregate(tmp, when(NOW), days=7)
+        self.assertEqual(report["outcomes"]["pullRequests"]["seen"], 0)
+        write_run(self.base, "1", summary=summary())
+        report = aggregate.aggregate(self.base, when(NOW), days=None)
+        self.assertIn("No pull request data", render_markdown.render(report))
+        self.assertIn("No pull request data", render_html.render(report))
 
 
 class AggregateRobustnessTests(unittest.TestCase):
@@ -488,6 +681,98 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(report["runs"]["analysed"], 1)
 
 
+class PullRequestFetchTests(unittest.TestCase):
+    """fetch records run-meta.json from the artefact listing and the commits API."""
+
+    SHA1, SHA2 = "a" * 40, "b" * 40
+
+    def setUp(self):
+        self.now = when(NOW)
+        self.logs = []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dest = os.path.join(self.tmp.name, "runs")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_fetch(self, gh):
+        return fetch_artifacts.fetch("acme-co/acme-orders-web", "eip", 28, self.dest, now=self.now, gh=gh,
+                                     log=self.logs.append)
+
+    def listing(self, artefact_id, run_id, created, branch, sha):
+        item = artefact(artefact_id, "eip-run-summary", run_id, created)
+        item["workflow_run"].update({"head_branch": branch, "head_sha": sha, "head_repository_id": 77})
+        return item
+
+    def archives(self, ids, branch):
+        return {str(i): make_zip([("run-summary.json", json.dumps(summary(Branch=branch, Timestamp="2026-11-20T08:00:00Z")).encode())]) for i in ids}
+
+    def gh_with(self, pulls, artefacts, archives, fail=False):
+        base = FakeGh(artefacts, archives)
+
+        def gh(args):
+            if "/commits/" in args[-1]:
+                base.calls.append(args)
+                if fail:
+                    raise fetch_artifacts.FetchError("HTTP 403")
+                return json.dumps(pulls).encode()
+            return base(args)
+        gh.calls = base.calls
+        return gh
+
+    def meta(self, run_id):
+        with open(os.path.join(self.dest, run_id, "run-meta.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_meta_records_branch_and_pull_request_state(self):
+        arts = [self.listing(1, 10, "2026-11-20T08:00:00Z", "feature/a", self.SHA1),
+                self.listing(2, 11, "2026-11-21T08:00:00Z", "feature/a", self.SHA2)]
+        pulls = [{"number": 7, "state": "closed", "merged_at": "2026-11-21T09:00:00Z",
+                  "head": {"ref": "feature/a", "sha": self.SHA2}},
+                 {"number": 3, "state": "closed", "merged_at": None, "head": {"ref": "other", "sha": self.SHA2}}]
+        gh = self.gh_with(pulls, arts, self.archives([1, 2], "feature/a"))
+        counts = self.run_fetch(gh)
+        self.assertEqual((counts["pullRequests"], counts["pullRequestStatesUnknown"]), (1, 0))
+        for run_id in ("10", "11"):
+            meta = self.meta(run_id)
+            self.assertEqual((meta["headBranch"], meta["headRepositoryId"], meta["pullRequestState"],
+                              meta["pullRequestNumber"]), ("feature/a", "77", "merged", 7))
+        lookups = [c[-1] for c in gh.calls if "/commits/" in c[-1]]
+        self.assertEqual(lookups, ["repos/acme-co/acme-orders-web/commits/{}/pulls?per_page=30".format(self.SHA2)])
+
+    def test_fetched_pull_request_runs_feed_the_outcomes(self):
+        arts = [self.listing(1, 10, "2026-11-20T08:00:00Z", "feature/a", self.SHA1)]
+        pulls = [{"number": 7, "state": "open", "merged_at": None, "head": {"ref": "feature/a", "sha": self.SHA1}}]
+        self.run_fetch(self.gh_with(pulls, arts, self.archives([1], "feature/a")))
+        write_run(self.dest, "10", findings={"schemaVersion": "1.3", "findings": [finding("R1", "a1")]})
+        report = aggregate.aggregate(self.dest, when(NOW), days=None)
+        self.assertEqual(report["outcomes"]["pullRequests"]["open"], 1)
+
+    def test_failed_lookup_is_a_warning_and_leaves_the_state_unknown(self):
+        arts = [self.listing(1, 10, "2026-11-20T08:00:00Z", "feature/a", self.SHA1)]
+        counts = self.run_fetch(self.gh_with([], arts, self.archives([1], "feature/a"), fail=True))
+        self.assertEqual(counts["pullRequestStatesUnknown"], 1)
+        self.assertNotIn("pullRequestState", self.meta("10"))
+        self.assertTrue(any("pull request state" in log for log in self.logs))
+
+    def test_runs_that_are_not_pull_request_runs_get_no_meta(self):
+        arts = [self.listing(1, 10, "2026-11-20T08:00:00Z", "main", self.SHA1)]
+        gh = self.gh_with([], arts, self.archives([1], ""))
+        self.run_fetch(gh)
+        self.assertEqual(os.listdir(os.path.join(self.dest, "10")), ["run-summary.json"])
+        self.assertFalse([c for c in gh.calls if "/commits/" in c[-1]])
+
+    def test_lookups_stop_after_repeated_failures(self):
+        arts, archives = [], {}
+        for i in range(1, 8):
+            arts.append(self.listing(i, 100 + i, "2026-11-20T08:00:00Z", "feature/b{}".format(i), "{:040x}".format(i)))
+            archives.update(self.archives([i], "feature/b{}".format(i)))
+        gh = self.gh_with([], arts, archives, fail=True)
+        counts = self.run_fetch(gh)
+        self.assertEqual(len([c for c in gh.calls if "/commits/" in c[-1]]), fetch_artifacts.MAX_LOOKUP_FAILURES)
+        self.assertEqual(counts["pullRequestStatesUnknown"], 7)
+
+
 class SampleAndCliTests(unittest.TestCase):
     def build(self, out):
         return subprocess.run(
@@ -500,7 +785,7 @@ class SampleAndCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             self.assertEqual(self.build(first).returncode, 0)
             self.assertEqual(self.build(second).returncode, 0)
-            for name in ("trend-report.md", "trend-report.html", "trend-report.json"):
+            for name in ("trend-report.md", "trend-report.html", "trend-report.json", "outcomes.json"):
                 fresh = pathlib.Path(first, name).read_bytes()
                 self.assertEqual(fresh, pathlib.Path(second, name).read_bytes(), name + " is not deterministic")
                 self.assertEqual(fresh, (SAMPLES / name).read_bytes(),
@@ -529,6 +814,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.data["permissions"], {"contents": "read"})
         self.assertEqual(list(self.data["jobs"]), ["report"])
         self.assertEqual(self.data["jobs"]["report"]["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("pull-requests", self.text)
         self.assertNotRegex(self.text, r"(?m)^\s+[a-z-]+: write\s*$")
         for trigger in ("workflow_call", "workflow_dispatch"):
             self.assertNotIn("create-issue", self.data[True][trigger]["inputs"])

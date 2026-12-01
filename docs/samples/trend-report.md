@@ -117,6 +117,44 @@ Tokens: 31900 in, 5050 out.
 
 Totals over 3 runs that compared against a baseline.
 
+## Per-finding outcomes
+
+| Measure | Value |
+| --- | --- |
+| Pull requests with outcomes | 6 |
+| Merged | 4 |
+| Closed without merge | 1 |
+| Open | 1 |
+| State unknown | 0 |
+| Findings tracked | 18 |
+| Fixed | 5 |
+| Suppressed | 2 |
+| Present at merge | 4 |
+| Present at close | 3 |
+| In open or unknown pull requests | 4 |
+| Advisory (included above) | 3 |
+| Already on the baseline (not tracked) | 0 |
+| Fix rate | 35.7% |
+| Suppression rate | 14.3% |
+| Present-at-merge rate | 28.6% |
+
+Rates cover the 14 findings of merged and closed pull requests. The fix rate is the share that was absent from the last review. It is a proxy, not precision: a finding also disappears when its code is removed or a rule is changed. A rate marked (few) rests on fewer than 5 findings.
+
+Pull requests matched by the line-dependent fingerprint: 1. Pull requests with a single run: 2.
+
+| Rule | Raised | Fixed | Suppressed | At merge | At close | Open or unknown | Advisory | Fix rate | Suppression rate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `TestExpectation` | 9 | 2 | 1 | 3 | 0 | 3 | 0 | 33.3% | 16.7% |
+| `ArchitectureBoundary` | 4 | 1 | 0 | 0 | 2 | 1 | 0 | 33.3% (few) | 0.0% (few) |
+| `SecretScan` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 50.0% (few) | 50.0% (few) |
+| `AI-General` | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 0.0% (few) | 0.0% (few) |
+| `Custom-no-console-log` | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 0.0% (few) | 0.0% (few) |
+| `PrRisk` | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 100.0% (few) | 0.0% (few) |
+
+| Reason | Pull requests |
+| --- | --- |
+| the last run of the pull request has no usable findings.json | 1 |
+
 ## Data quality
 
 | Reason | Effect | Runs |
