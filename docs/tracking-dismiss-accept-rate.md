@@ -35,7 +35,7 @@ Add a job that runs when a PR is **closed**, downloads the last EIP run’s **ru
 1. In the repository that runs EIP (for example **acme-orders-web**), add a workflow or job that triggers on `pull_request: closed`.
 2. In that job:
    - **Download** the last EIP run’s run-summary artifact for this PR. Use [dawidd6/action-download-artifact](https://github.com/dawidd6/action-download-artifact) with `pr: ${{ github.event.pull_request.number }}` and the same artifact name your EIP job uses (e.g. `eip-run-summary`). If no artifact exists (e.g. PR was closed without a run), skip or exit 0.
-   - **Checkout EIP** (e.g. to `.eip-repo`) so you have `.github/scripts/build-outcome-payload.sh`. Use the same token as for the main EIP review job (`eip-repo-token`).
+   - **Checkout EIP** (e.g. to `.eip-repo`) so you have `.github/scripts/build-outcome-payload.sh`. Pass `token: ${{ secrets.EIP_REPO_READ_TOKEN }}` only when the caller's token cannot read EIP (private or another organisation); otherwise omit `token`.
    - **Run** the script with `MERGED=${{ github.event.pull_request.merged }}` and `EIP_RUN_SUMMARY_PATH` pointing to the downloaded run-summary (e.g. `run-summary.json` in the workspace).
    - **Upload** `eip-outcome.json` as an artifact (e.g. `eip-outcome`) or send it to your analytics pipeline.
 
@@ -61,7 +61,7 @@ jobs:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: v1.0.0
           path: .eip-repo
-          token: ${{ secrets.EIP_REPO_READ_TOKEN }}
+          token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional: only when the caller's token cannot read EIP
       - name: Build outcome payload
         env:
           MERGED: ${{ github.event.pull_request.merged }}
@@ -80,7 +80,7 @@ EIP provides **eip-record-pr-outcome.yml**. Use two jobs:
 
 1. **Job 1 (on PR closed):** Download the last EIP run’s run-summary for this PR using [dawidd6/action-download-artifact](https://github.com/dawidd6/action-download-artifact) with `pr: ${{ github.event.pull_request.number }}` and your run-summary artifact name (e.g. `eip-run-summary`). Upload it as a new artifact (e.g. `run-summary-for-outcome`) so the next job can pass it.
 
-2. **Job 2:** `uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-record-pr-outcome.yml@<ref>` with inputs `run_summary_artifact_name: run-summary-for-outcome`, `merged: ${{ github.event.pull_request.merged }}`, and secret `eip-repo-token`. The reusable workflow downloads that artifact, runs the outcome script, and uploads **eip-outcome** (retention 90 days).
+2. **Job 2:** `uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-record-pr-outcome.yml@<ref>` with inputs `run_summary_artifact_name: run-summary-for-outcome`, `merged: ${{ github.event.pull_request.merged }}`, and, only when the caller's token cannot read EIP, the secret `eip-repo-token`. The reusable workflow downloads that artifact, runs the outcome script, and uploads **eip-outcome** (retention 90 days).
 
 ## Using the data
 
