@@ -476,7 +476,6 @@ public class PolicyLoaderTests : IDisposable
     {
         var config = PolicyLoader.LoadCrossRepo("/nonexistent/policy.yml");
         Assert.False(config.Enabled);
-        Assert.Empty(config.Repositories);
         Assert.Empty(config.ForbiddenCrossings);
     }
 
@@ -486,10 +485,6 @@ public class PolicyLoaderTests : IDisposable
         var yaml = """
             crossRepo:
               enabled: true
-              repositories:
-                - name: frontend-app
-                  dependsOn: [backend-api]
-                  boundaryPaths: [applications/ui]
               forbiddenCrossings:
                 - fromPrefix: apps/web
                   toPrefix: orders-api/
@@ -497,13 +492,29 @@ public class PolicyLoaderTests : IDisposable
         var path = WriteTempYaml(yaml);
         var config = PolicyLoader.LoadCrossRepo(path);
         Assert.True(config.Enabled);
-        Assert.Single(config.Repositories);
-        Assert.Equal("frontend-app", config.Repositories[0].Name);
-        Assert.Single(config.Repositories[0].DependsOn);
-        Assert.Equal("backend-api", config.Repositories[0].DependsOn[0]);
         Assert.Single(config.ForbiddenCrossings);
         Assert.Equal("apps/web", config.ForbiddenCrossings[0].FromPrefix);
         Assert.Equal("orders-api/", config.ForbiddenCrossings[0].ToPrefix);
+    }
+
+    [Fact]
+    public void LoadCrossRepo_RepositoriesKey_IsIgnoredAndCrossingsStillLoad()
+    {
+        var yaml = """
+            crossRepo:
+              enabled: true
+              repositories:
+                - name: acme-orders-web
+                  dependsOn: [acme-orders-api]
+              forbiddenCrossings:
+                - fromPrefix: src/clients
+                  toPrefix: acme-orders-db
+            """;
+        var config = PolicyLoader.LoadCrossRepo(WriteTempYaml(yaml));
+        Assert.True(config.Enabled);
+        var crossing = Assert.Single(config.ForbiddenCrossings);
+        Assert.Equal("src/clients", crossing.FromPrefix);
+        Assert.Equal("acme-orders-db", crossing.ToPrefix);
     }
 
     [Fact]

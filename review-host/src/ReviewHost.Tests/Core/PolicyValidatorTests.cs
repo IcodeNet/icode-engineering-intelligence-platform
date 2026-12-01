@@ -62,7 +62,6 @@ public class PolicyValidatorTests : IDisposable
             persistence: { enabled: false, containerName: findings }
             crossRepo:
               enabled: true
-              repositories: [ { name: acme-api, dependsOn: [acme-core], boundaryPaths: [src/api] } ]
               forbiddenCrossings: [ { fromLayer: ui, toLayer: data } ]
             businessContext: { enabled: true, workItemBaseUrl: "https://example.test/wi" }
             incidentFeedback: { enabled: false, incidentDataPath: "" }
@@ -84,6 +83,41 @@ public class PolicyValidatorTests : IDisposable
         Assert.Contains("secretScan.enabeld: unknown key; ignored", warnings);
         Assert.Contains("prRisk.weights.filesTouchd: unknown key; ignored", warnings);
         Assert.Equal(2, warnings.Count);
+    }
+
+    [Fact]
+    public void CrossRepoRepositories_IsReportedOnceAsHavingNoEffect()
+    {
+        var warnings = Validate("""
+            crossRepo:
+              enabled: true
+              repositories:
+                - name: acme-orders-web
+                  dependsOn: [acme-orders-api]
+                  boundaryPaths: [src/clients]
+              forbiddenCrossings:
+                - { fromPrefix: src/clients, toPrefix: acme-orders-db }
+            """);
+        Assert.Equal(
+            "crossRepo.repositories: has no effect; no check reads it. Remove it; use forbiddenCrossings to declare boundaries.",
+            Assert.Single(warnings));
+        var finding = Assert.Single(ConfigFindings.FromWarnings(warnings));
+        Assert.Equal(Severity.Info, finding.Severity);
+        Assert.Equal(GateLogic.ConfigurationRule, finding.Rule);
+    }
+
+    [Fact]
+    public void CrossRepoRepositories_EmptyList_IsStillReported()
+    {
+        var warnings = Validate("crossRepo:\n  enabled: true\n  repositories: []\n");
+        Assert.Contains("crossRepo.repositories: has no effect", Assert.Single(warnings));
+    }
+
+    [Fact]
+    public void CrossRepoOtherUnknownKey_IsStillAnUnknownKey()
+    {
+        var warnings = Validate("crossRepo:\n  enabled: true\n  repos: []\n");
+        Assert.Equal("crossRepo.repos: unknown key; ignored", Assert.Single(warnings));
     }
 
     [Fact]

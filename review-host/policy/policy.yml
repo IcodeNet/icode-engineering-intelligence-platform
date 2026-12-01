@@ -74,11 +74,10 @@ persistence:
   enabled: false
   containerName: eip-findings
 
-# Cross-repo and architecture drift. When enabled, checks dependency
-# boundaries and forbidden crossings across declared repos/layers.
+# Cross-repo and architecture drift. When enabled, a changed file under a
+# forbiddenCrossings fromPrefix that references the toPrefix is a finding.
 crossRepo:
   enabled: true
-  repositories: []
   forbiddenCrossings: []
 
 # Business context (work-item linkage, full context). Advisory by default.

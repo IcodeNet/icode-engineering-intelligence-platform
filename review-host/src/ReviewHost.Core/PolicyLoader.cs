@@ -656,7 +656,7 @@ public static class PolicyLoader
         return new PersistenceConfig { Enabled = enabled, ContainerName = containerName };
     }
 
-    /// <summary>Load cross-repo and architecture drift configuration.</summary>
+    /// <summary>Load cross-repo and architecture drift configuration. A <c>repositories</c> key is not read; <see cref="PolicyValidator"/> reports it.</summary>
     public static CrossRepoConfig LoadCrossRepo(string policyPath)
     {
         if (!File.Exists(policyPath))
@@ -666,21 +666,6 @@ public static class PolicyLoader
         if (section == null)
             return new CrossRepoConfig();
         var enabled = GetBool(section, "enabled", false);
-
-        var repos = new List<CrossRepoRepository>();
-        var repoList = GetList(section, "repositories");
-        if (repoList != null)
-        {
-            foreach (var item in repoList)
-            {
-                if (item is not Dictionary<object, object> d)
-                    continue;
-                var name = GetString(d, "name") ?? "";
-                var dependsOn = GetStringList(d, "dependsOn");
-                var boundaryPaths = GetStringList(d, "boundaryPaths");
-                repos.Add(new CrossRepoRepository(name, dependsOn, boundaryPaths));
-            }
-        }
 
         var crossings = new List<CrossRepoForbiddenCrossing>();
         var crossingList = GetList(section, "forbiddenCrossings");
@@ -702,7 +687,7 @@ public static class PolicyLoader
             }
         }
 
-        return new CrossRepoConfig { Enabled = enabled, Repositories = repos, ForbiddenCrossings = crossings };
+        return new CrossRepoConfig { Enabled = enabled, ForbiddenCrossings = crossings };
     }
 
     /// <summary>Load business context configuration (work-item linkage).</summary>

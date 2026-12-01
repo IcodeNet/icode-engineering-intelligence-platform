@@ -85,7 +85,6 @@ Each violation is a `Major` finding with the rule `ArchitectureBoundary`. For bo
 ```yaml
 crossRepo:
   enabled: true
-  repositories: []
   forbiddenCrossings:
     - fromPrefix: src/ui
       toPrefix: acme-payments-internal

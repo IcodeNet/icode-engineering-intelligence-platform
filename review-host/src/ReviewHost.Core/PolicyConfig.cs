@@ -83,9 +83,6 @@ public sealed record PersistenceConfig
     public string ContainerName { get; init; } = "eip-findings";
 }
 
-/// <summary>Cross-repo and architecture drift. One repo entry.</summary>
-public sealed record CrossRepoRepository(string Name, IReadOnlyList<string> DependsOn, IReadOnlyList<string> BoundaryPaths);
-
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 
@@ -93,7 +90,6 @@ public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLay
 public sealed record CrossRepoConfig
 {
     public bool Enabled { get; init; }
-    public IReadOnlyList<CrossRepoRepository> Repositories { get; init; } = Array.Empty<CrossRepoRepository>();
     public IReadOnlyList<CrossRepoForbiddenCrossing> ForbiddenCrossings { get; init; } = Array.Empty<CrossRepoForbiddenCrossing>();
 }
 

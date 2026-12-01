@@ -120,6 +120,11 @@ public static class PolicyValidator
                 CheckNode(child, kv.Value, path.Length == 0 ? child.Name : $"{path}.{child.Name}", warnings);
                 continue;
             }
+            if (path.Length > 0 && PolicySchema.NoEffectKeys.Contains($"{path}.{kv.Key}"))
+            {
+                warnings.Add($"{path}.{kv.Key}: has no effect; no check reads it. Remove it; use forbiddenCrossings to declare boundaries.");
+                continue;
+            }
             var name = PolicyLoader.SanitiseForMessage(kv.Key);
             warnings.Add(path.Length == 0
                 ? $"Policy: unknown section '{name}'; ignored"

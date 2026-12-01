@@ -34,10 +34,6 @@ Add boundary rules that span layers or services. The check scans changed files i
 ```yaml
 crossRepo:
   enabled: true
-  repositories:
-    - name: acme-orders-web
-      dependsOn: [acme-orders-api]
-      boundaryPaths: [src/clients]
   forbiddenCrossings:
     - fromPrefix: src/clients
       toPrefix: acme-orders-db
@@ -45,7 +41,7 @@ crossRepo:
       toPrefix: acme-payments-internal
 ```
 
-`repositories` documents the intended dependencies. The check reads `forbiddenCrossings`; no check reads `repositories` today. `enabled: true` is required because the section replaces the base section.
+The check reads `enabled` and `forbiddenCrossings` only. A `repositories` key has no effect and is reported as one Info `EIP-Config` note. `enabled: true` is required because the section replaces the base section.
 
 Keep findings in Azure Blob Storage for audit and trends:
 
