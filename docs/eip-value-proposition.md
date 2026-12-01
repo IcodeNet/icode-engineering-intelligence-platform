@@ -30,7 +30,7 @@ PR risk is deterministic and policy driven. The dimensions are files touched, co
 
 ## Suppressions
 
-- **Inline:** `// eip-ignore:SecretScan` on the line, or on the line above, for findings that carry a line number.
+- **Inline:** `// eip-ignore:SecretScan` on the line, or on the line above, for findings that carry a line number. A gating policy sets `inlineSuppressions: { enabled: false }` as a complete section, so markers do not suppress.
 - **Policy:** a `suppressions` entry with a rule, an optional file glob, a reason and an optional expiry date.
 
 Suppressed findings stay in `findings.json` with the reason and the source. See [Policy cookbook](wiki/Policy-cookbook.md#suppressions-with-expiry).

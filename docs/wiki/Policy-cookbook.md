@@ -135,7 +135,8 @@ inlineSuppressions:
 - The setting is its own section because `suppressions` is a list, so a `suppressions.allowInline` key has no place in it.
 - A missing section or key means `true`: inline markers suppress.
 - When markers are ignored, the report carries one Info `EIP-Config` finding with the number of ignored markers. It never gates.
-- The base policy sets `enabled: true`. Set `false` in your repository policy when the gate blocks merges.
+- The base policy sets `enabled: true`. Set `false` in your repository policy when the gate blocks merges. Write the whole `inlineSuppressions` section, as shown above.
+- `policy-source: head`, and the advisory `head-fallback` used when the base has no policy file, read the policy from the pull request, so a pull request can edit its own `inlineSuppressions` switch. Use the default `policy-source: base` for gating runs.
 
 Suppressed findings are excluded from the gate and from the active counts. They stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`policy` or `inline`).
 
