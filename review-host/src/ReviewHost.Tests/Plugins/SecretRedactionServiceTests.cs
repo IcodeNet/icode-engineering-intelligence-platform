@@ -151,7 +151,7 @@ public class SecretRedactionServiceTests
         var patterns = new List<SecretPattern>
         {
             new("aws-access-key", "AKIA[0-9A-Z]{16}"),
-            new("slow", "^(a|aa)+$")
+            new("slow", "(a|aa)+$")
         };
         var content = "AKIA" + "IOSFODNN7EXAMPLE " + new string('a', 60) + "!";
 

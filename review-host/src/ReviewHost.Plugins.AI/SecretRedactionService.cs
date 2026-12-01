@@ -22,6 +22,7 @@ public sealed class RedactionBudget
 
     private readonly long _startTimestamp = Stopwatch.GetTimestamp();
     private readonly TimeSpan _total;
+    private volatile bool _exhausted;
 
     public RedactionBudget(TimeSpan total)
     {
@@ -33,10 +34,18 @@ public sealed class RedactionBudget
     {
         get
         {
+            if (_exhausted)
+                return TimeSpan.Zero;
             var left = _total - Stopwatch.GetElapsedTime(_startTimestamp);
             return left > TimeSpan.Zero ? left : TimeSpan.Zero;
         }
     }
+
+    /// <summary>
+    /// Marks the budget as used up. A match that was limited to the time left and timed out has used all of it, even when the timer
+    /// that ended the match ran a little ahead of the clock that measures the budget.
+    /// </summary>
+    internal void Exhaust() => _exhausted = true;
 }
 
 /// <summary>
@@ -91,6 +100,7 @@ public static class SecretRedactionService
         foreach (var (id, regex) in patterns)
         {
             var timeout = matchTimeout;
+            var limitedByBudget = false;
             if (budget != null)
             {
                 var remaining = budget.Remaining;
@@ -102,7 +112,10 @@ public static class SecretRedactionService
                 }
 
                 if (remaining < timeout)
+                {
                     timeout = remaining;
+                    limitedByBudget = true;
+                }
             }
 
             if (timeout < MinimumMatchTimeout)
@@ -119,6 +132,8 @@ public static class SecretRedactionService
             {
                 // The pattern could not be applied, so any secret it targets may remain: send nothing of this text.
                 // Earlier replacements are discarded with the text, so they are not counted.
+                if (limitedByBudget)
+                    budget?.Exhaust();
                 Console.WriteLine($"SecretRedaction: pattern '{PolicyLoader.SanitiseForMessage(id)}' timed out; the whole text is replaced.");
                 return new RedactionResult(TimeoutMarker, 0, 1);
             }
