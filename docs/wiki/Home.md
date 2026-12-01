@@ -25,6 +25,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Adoption 4: AI-assisted](Adoption-4-AI-assisted.md) | Add advisory AI review in your own Azure subscription |
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
+| [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
 | [FAQ](FAQ.md) | Data flow, permissions, forks, cost, pinning |
 | [Troubleshooting](Troubleshooting.md) | Fix missing comments, skipped SARIF uploads, ignored policy and read-only tokens |
 
@@ -48,7 +49,7 @@ The policy is YAML. The base file is [review-host/policy/policy.yml](../../revie
 These are not built. Pages mark them as planned wherever they matter.
 
 - Organisation-level policy inheritance
-- Finding lifecycle (new, recurring, resolved)
+- Finding lifecycle: automatic default-branch baseline and per-finding outcomes
 - A leadership dashboard across repositories
 
 See the [roadmap](../roadmap.md).

@@ -105,4 +105,6 @@ jq '{pr: .PullRequestNumber, active: .ActiveFindings, suppressed: .SuppressedFin
 - Noisy rules are tuned, or suppressed with a reason and an expiry date.
 - The team agrees that `Blocker` findings (leaked secrets by default) are trustworthy.
 
+The [trend report](Trend-report.md) shows rule hits, files and gate results across runs and helps with the rule review.
+
 Move on to [Adoption 2: Enforce](Adoption-2-Enforce.md).

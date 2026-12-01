@@ -1,0 +1,37 @@
+{
+  "SchemaVersion": "1.3",
+  "Repository": "acme-co/acme-orders-web",
+  "Branch": "feature/synthetic",
+  "Timestamp": "2026-11-05T15:55:00Z",
+  "RunId": "1009",
+  "GatePassed": true,
+  "TotalFindings": 0,
+  "ActiveFindings": 0,
+  "SuppressedFindings": 0,
+  "CountsBySeverity": {},
+  "CountsByRule": {},
+  "ChangedFileCount": 6,
+  "DiffLineCount": 120,
+  "ExecutionDurationMs": 4200,
+  "PluginOutcomes": [],
+  "PrRiskMetrics": {
+    "RiskScore": 18,
+    "RiskTier": "Low"
+  },
+  "Trend": {
+    "RiskTier": "Low",
+    "RiskScore": 18,
+    "TopRecurringRules": [],
+    "TopFilesByFindings": []
+  },
+  "Ai": {
+    "Enabled": true,
+    "Status": "completed",
+    "Reason": null,
+    "Provider": "openai",
+    "InputTokens": 2800,
+    "OutputTokens": 300,
+    "EstimatedCost": 0.0098,
+    "Currency": "USD"
+  }
+}

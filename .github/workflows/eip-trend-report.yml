@@ -1,0 +1,156 @@
+# Weekly trend report from the run summaries and findings that the EIP review workflow uploads.
+#
+# Reads the artefacts "<artifact-prefix>-run-summary" and "<artifact-prefix>-findings" of this repository's
+# recent workflow runs through the Actions artefact REST API, aggregates them (gate result per week, rules,
+# files, risk tiers, suppressions, AI status and cost) and writes:
+#   - the Markdown report to the job summary,
+#   - "<artifact-prefix>-trend-report" (trend-report.md, trend-report.html, trend-report.json) as an artefact,
+#   - optionally a GitHub issue with the Markdown report (create-issue: true).
+#
+# Callers call it on a schedule and grant these permissions on the calling job:
+#   actions: read    lists and downloads artefacts (always needed)
+#   issues: write    needed because the called workflow declares it for the optional issue job; GitHub checks
+#                    the permissions of a called workflow when it starts, whether or not create-issue is true
+#   contents: read   checks out the EIP scripts
+# Artefacts are kept for the retention that the review workflow sets, so a window longer than that
+# retention reports only the runs that remain.
+name: EIP Trend Report
+
+on:
+  workflow_call:
+    inputs:
+      days:
+        description: "Number of days of runs to report on (1 to 90)."
+        required: false
+        default: 28
+        type: number
+      artifact-prefix:
+        description: "The artifact-prefix the review workflow runs with (letters, digits, '.', '_' and '-')."
+        required: false
+        default: eip
+        type: string
+      create-issue:
+        description: "If true, open an issue with the Markdown report. Off by default, so the report goes to the job summary and the artefact only."
+        required: false
+        default: false
+        type: boolean
+      eip-ref:
+        description: "Tag or commit SHA of the EIP repository to take the report scripts from. Use the same value as in the caller's uses: line. Empty uses the default branch."
+        required: false
+        default: ""
+        type: string
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo, needed only when EIP is private or in another organisation that the caller's token cannot read. When absent, the checkout uses the run's own token.
+        required: false
+    outputs:
+      runs-analysed:
+        description: "Number of runs in the report."
+        value: ${{ jobs.report.outputs.runs-analysed }}
+  schedule:
+    # Monday 09:00 UTC
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Number of days of runs to report on (1 to 90)."
+        required: false
+        default: 28
+        type: number
+      artifact-prefix:
+        description: "The artifact-prefix the review workflow runs with."
+        required: false
+        default: eip
+        type: string
+      create-issue:
+        description: "Open an issue with the Markdown report."
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Build trend report
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      runs-analysed: ${{ steps.build.outputs.runs-analysed }}
+    env:
+      EIP_DAYS: ${{ inputs.days || 28 }}
+      EIP_PREFIX: ${{ inputs.artifact-prefix || 'eip' }}
+    steps:
+      - name: Checkout EIP scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      # Downloads to a folder outside the checkout. Only run-summary.json and findings.json are extracted,
+      # with size limits; a failed listing fails the job.
+      - name: Fetch run artefacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 -I .eip-repo/reporting/trend/trend_report.py fetch \
+            --repo "${EIP_REPO}" --prefix "${EIP_PREFIX}" --days "${EIP_DAYS}" \
+            --dest "${RUNNER_TEMP}/eip-trend/runs"
+
+      - name: Build reports
+        id: build
+        env:
+          EIP_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/eip-trend/out"
+          python3 -I .eip-repo/reporting/trend/trend_report.py build \
+            --runs "${RUNNER_TEMP}/eip-trend/runs" --out "${RUNNER_TEMP}/eip-trend/out" \
+            --days "${EIP_DAYS}" --repository "${EIP_REPO}"
+          cat "${RUNNER_TEMP}/eip-trend/out/trend-report.md" >> "${GITHUB_STEP_SUMMARY}"
+          runs="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["runs"]["analysed"])' "${RUNNER_TEMP}/eip-trend/out/trend-report.json")"
+          echo "runs-analysed=${runs}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload trend report artefact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.EIP_PREFIX }}-trend-report
+          path: ${{ runner.temp }}/eip-trend/out/
+          retention-days: 30
+          if-no-files-found: error
+
+  issue:
+    name: Open trend report issue
+    needs: report
+    if: ${{ inputs.create-issue == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Download trend report artefact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact-prefix || 'eip' }}-trend-report
+          path: ${{ runner.temp }}/eip-trend-out
+
+      - name: Create issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          body="${RUNNER_TEMP}/eip-trend-out/trend-report.md"
+          [[ -f "${body}" && ! -L "${body}" ]] || { echo "::error::trend-report.md is missing"; exit 1; }
+          gh issue create --repo "${EIP_REPO}" \
+            --title "EIP trend report $(date -u +%Y-%m-%d)" \
+            --body-file "${body}"

@@ -1,0 +1,288 @@
+{
+  "ai": {
+    "cost": [
+      {
+        "currency": "USD",
+        "runs": 7,
+        "total": "0.1317"
+      }
+    ],
+    "inputTokens": 31900,
+    "outputTokens": 5050,
+    "reasons": [
+      {
+        "reason": "http-429",
+        "runs": 1,
+        "status": "failed"
+      },
+      {
+        "reason": "no-credentials",
+        "runs": 1,
+        "status": "skipped"
+      },
+      {
+        "reason": "no-diff",
+        "runs": 1,
+        "status": "skipped"
+      }
+    ],
+    "status": [
+      {
+        "runs": 7,
+        "status": "completed"
+      },
+      {
+        "runs": 2,
+        "status": "skipped"
+      },
+      {
+        "runs": 1,
+        "status": "failed"
+      },
+      {
+        "runs": 3,
+        "status": "disabled"
+      },
+      {
+        "runs": 1,
+        "status": "unrecorded"
+      }
+    ]
+  },
+  "baseline": {
+    "existing": 1,
+    "new": 4,
+    "resolved": 3,
+    "runs": 3
+  },
+  "files": {
+    "distinct": 6,
+    "partialRuns": 3,
+    "top": [
+      {
+        "file": "src/ui/cart.tsx",
+        "findings": 7,
+        "runs": 6
+      },
+      {
+        "file": "src/api/orders.ts",
+        "findings": 6,
+        "runs": 4
+      },
+      {
+        "file": "src/ui/checkout.tsx",
+        "findings": 3,
+        "runs": 3
+      },
+      {
+        "file": "src/api/payments.ts",
+        "findings": 2,
+        "runs": 2
+      },
+      {
+        "file": "src/config/settings.ts",
+        "findings": 2,
+        "runs": 2
+      },
+      {
+        "file": "src/config/secrets.ts",
+        "findings": 1,
+        "runs": 1
+      }
+    ],
+    "total": 21
+  },
+  "gate": {
+    "failed": 4,
+    "passRate": 71.4,
+    "passed": 10
+  },
+  "generatedAt": "2026-11-23T09:00:00Z",
+  "riskTiers": [
+    {
+      "averageScore": 14.3,
+      "runs": 9,
+      "tier": "Low"
+    },
+    {
+      "averageScore": 65.0,
+      "runs": 3,
+      "tier": "Medium"
+    },
+    {
+      "averageScore": 89.0,
+      "runs": 2,
+      "tier": "High"
+    }
+  ],
+  "rules": {
+    "distinct": 7,
+    "top": [
+      {
+        "findings": 10,
+        "rule": "TestExpectation",
+        "runs": 9
+      },
+      {
+        "findings": 4,
+        "rule": "ArchitectureBoundary",
+        "runs": 3
+      },
+      {
+        "findings": 3,
+        "rule": "SecretScan",
+        "runs": 2
+      },
+      {
+        "findings": 1,
+        "rule": "AI-General",
+        "runs": 1
+      },
+      {
+        "findings": 1,
+        "rule": "Custom-no-console-log",
+        "runs": 1
+      },
+      {
+        "findings": 1,
+        "rule": "PrRisk",
+        "runs": 1
+      },
+      {
+        "findings": 1,
+        "rule": "WorkItemLinkage",
+        "runs": 1
+      }
+    ],
+    "total": 21
+  },
+  "runs": {
+    "analysed": 14,
+    "detailRuns": 11,
+    "firstRun": "2026-10-13T09:14:03Z",
+    "lastRun": "2026-11-19T17:00:00Z",
+    "seen": 20,
+    "skipped": [
+      {
+        "reason": "summary-missing",
+        "runs": 1
+      },
+      {
+        "reason": "summary-unreadable",
+        "runs": 1
+      },
+      {
+        "reason": "summary-schema-unsupported",
+        "runs": 1
+      },
+      {
+        "reason": "summary-fields-missing",
+        "runs": 1
+      },
+      {
+        "reason": "outside-window",
+        "runs": 1
+      },
+      {
+        "reason": "duplicate-run",
+        "runs": 1
+      }
+    ],
+    "summaryOnly": [
+      {
+        "reason": "findings-missing",
+        "runs": 2
+      },
+      {
+        "reason": "findings-unreadable",
+        "runs": 1
+      }
+    ]
+  },
+  "schemaVersion": "1.0",
+  "severities": [
+    {
+      "findings": 3,
+      "severity": "Blocker"
+    },
+    {
+      "findings": 4,
+      "severity": "Major"
+    },
+    {
+      "findings": 11,
+      "severity": "Minor"
+    },
+    {
+      "findings": 3,
+      "severity": "Info"
+    }
+  ],
+  "suppression": {
+    "advisory": 4,
+    "detailRuns": 11,
+    "gating": 13,
+    "suppressed": 2,
+    "suppressedBySource": [
+      {
+        "findings": 1,
+        "source": "inline"
+      },
+      {
+        "findings": 1,
+        "source": "policy"
+      }
+    ]
+  },
+  "weeks": [
+    {
+      "activeFindings": 5,
+      "failed": 1,
+      "passRate": 50.0,
+      "passed": 1,
+      "runs": 2,
+      "weekStart": "2026-10-12"
+    },
+    {
+      "activeFindings": 4,
+      "failed": 1,
+      "passRate": 50.0,
+      "passed": 1,
+      "runs": 2,
+      "weekStart": "2026-10-19"
+    },
+    {
+      "activeFindings": 2,
+      "failed": 0,
+      "passRate": 100.0,
+      "passed": 2,
+      "runs": 2,
+      "weekStart": "2026-10-26"
+    },
+    {
+      "activeFindings": 3,
+      "failed": 1,
+      "passRate": 66.7,
+      "passed": 2,
+      "runs": 3,
+      "weekStart": "2026-11-02"
+    },
+    {
+      "activeFindings": 4,
+      "failed": 1,
+      "passRate": 50.0,
+      "passed": 1,
+      "runs": 2,
+      "weekStart": "2026-11-09"
+    },
+    {
+      "activeFindings": 3,
+      "failed": 0,
+      "passRate": 100.0,
+      "passed": 3,
+      "runs": 3,
+      "weekStart": "2026-11-16"
+    }
+  ],
+  "windowDays": 42
+}

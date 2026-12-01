@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;sha256-Wj1zEVd6DXePdIpgH/NS0+ymWxJgqrvf8MN6+zQj8gs=&#x27;; img-src data:; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EIP trend report</title>
+<style>
+:root { color-scheme: light dark; --fg: #1f2328; --bg: #ffffff; --muted: #59636e; --line: #d1d9e0;
+  --pass: #0072b2; --fail: #d55e00; --bar: #56667a; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1;
+  --line: #3d444d; --pass: #56b4e9; --fail: #e69f00; --bar: #8b98a8; } }
+body { margin: 0 auto; max-width: 62rem; padding: 1.5rem 1rem 3rem; background: var(--bg); color: var(--fg);
+  font: 16px/1.5 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+p, caption { color: var(--muted); }
+caption { text-align: left; padding: .25rem 0; }
+table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
+th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.t { font-family: ui-monospace, monospace; font-size: .9rem; overflow-wrap: anywhere; }
+.tiles { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
+.tile { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .9rem; min-width: 8rem; }
+.tile b { display: block; font-size: 1.5rem; color: var(--fg); }
+.tile span { color: var(--muted); font-size: .85rem; }
+svg { max-width: 100%; height: auto; }
+svg text { fill: var(--fg); font: 12px system-ui, sans-serif; }
+.pass { fill: var(--pass); } .fail { fill: var(--fail); } .bar { fill: var(--bar); }
+</style>
+</head>
+<body>
+<main>
+<h1>EIP trend report</h1>
+<p>Repository: acme-co/acme-orders-web</p>
+<p>Generated 2026-11-23T09:00:00Z from 14 of 20 runs (the last 42 days).</p>
+<div class="tiles"><div class="tile"><b>14</b><span>Runs</span></div><div class="tile"><b>71.4%</b><span>Gate pass rate</span></div><div class="tile"><b>21</b><span>Active findings</span></div><div class="tile"><b>2</b><span>Suppressed</span></div></div>
+<h2>Gate result by week</h2>
+<svg role="img" aria-label="Runs per week, passed and failed" viewBox="0 0 344 184" width="344">
+<rect class="pass" x="8" y="105" width="36" height="47"><title>2026-10-12: 1 passed</title></rect>
+<rect class="fail" x="8" y="58" width="36" height="47"><title>2026-10-12: 1 failed</title></rect>
+<text x="26" y="166" text-anchor="middle">10-12</text>
+<rect class="pass" x="64" y="105" width="36" height="47"><title>2026-10-19: 1 passed</title></rect>
+<rect class="fail" x="64" y="58" width="36" height="47"><title>2026-10-19: 1 failed</title></rect>
+<text x="82" y="166" text-anchor="middle">10-19</text>
+<rect class="pass" x="120" y="59" width="36" height="93"><title>2026-10-26: 2 passed</title></rect>
+<text x="138" y="166" text-anchor="middle">10-26</text>
+<rect class="pass" x="176" y="59" width="36" height="93"><title>2026-11-02: 2 passed</title></rect>
+<rect class="fail" x="176" y="12" width="36" height="47"><title>2026-11-02: 1 failed</title></rect>
+<text x="194" y="166" text-anchor="middle">11-02</text>
+<rect class="pass" x="232" y="105" width="36" height="47"><title>2026-11-09: 1 passed</title></rect>
+<rect class="fail" x="232" y="58" width="36" height="47"><title>2026-11-09: 1 failed</title></rect>
+<text x="250" y="166" text-anchor="middle">11-09</text>
+<rect class="pass" x="288" y="12" width="36" height="140"><title>2026-11-16: 3 passed</title></rect>
+<text x="306" y="166" text-anchor="middle">11-16</text>
+</svg>
+<table>
+<caption>Gate result by week (weeks start on Monday, UTC)</caption>
+<thead><tr>
+<th scope="col">Week starting</th>
+<th scope="col" class="n">Runs</th>
+<th scope="col" class="n">Passed</th>
+<th scope="col" class="n">Failed</th>
+<th scope="col" class="n">Pass rate</th>
+<th scope="col" class="n">Active findings</th>
+</tr></thead><tbody>
+<tr>
+<td>2026-10-12</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">50.0%</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>2026-10-19</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">50.0%</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>2026-10-26</td>
+<td class="n">2</td>
+<td class="n">2</td>
+<td class="n">0</td>
+<td class="n">100.0%</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>2026-11-02</td>
+<td class="n">3</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">66.7%</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>2026-11-09</td>
+<td class="n">2</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">50.0%</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>2026-11-16</td>
+<td class="n">3</td>
+<td class="n">3</td>
+<td class="n">0</td>
+<td class="n">100.0%</td>
+<td class="n">3</td>
+</tr>
+</tbody></table>
+<h2>Risk tiers</h2>
+<table>
+<caption>Runs by risk tier</caption>
+<thead><tr>
+<th scope="col">Tier</th>
+<th scope="col" class="n">Runs</th>
+<th scope="col" class="n">Average score</th>
+</tr></thead><tbody>
+<tr>
+<td>Low</td>
+<td class="n">9</td>
+<td class="n">14.3</td>
+</tr>
+<tr>
+<td>Medium</td>
+<td class="n">3</td>
+<td class="n">65.0</td>
+</tr>
+<tr>
+<td>High</td>
+<td class="n">2</td>
+<td class="n">89.0</td>
+</tr>
+</tbody></table>
+<h2>Active findings by severity</h2>
+<table>
+<caption>Active findings by severity</caption>
+<thead><tr>
+<th scope="col">Severity</th>
+<th scope="col" class="n">Findings</th>
+</tr></thead><tbody>
+<tr>
+<td>Blocker</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>Major</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Minor</td>
+<td class="n">11</td>
+</tr>
+<tr>
+<td>Info</td>
+<td class="n">3</td>
+</tr>
+</tbody></table>
+<h2>Top rules</h2>
+<p>7 distinct rules, 21 active findings.</p>
+<svg role="img" aria-label="Active findings per rule" viewBox="0 0 600 158" width="600">
+<text x="260" y="16" text-anchor="end">TestExpectation</text>
+<rect class="bar" x="266" y="4" width="280" height="14"/>
+<text x="552" y="16">10</text>
+<text x="260" y="38" text-anchor="end">ArchitectureBoundary</text>
+<rect class="bar" x="266" y="26" width="112" height="14"/>
+<text x="384" y="38">4</text>
+<text x="260" y="60" text-anchor="end">SecretScan</text>
+<rect class="bar" x="266" y="48" width="84" height="14"/>
+<text x="356" y="60">3</text>
+<text x="260" y="82" text-anchor="end">AI-General</text>
+<rect class="bar" x="266" y="70" width="28" height="14"/>
+<text x="300" y="82">1</text>
+<text x="260" y="104" text-anchor="end">Custom-no-console-log</text>
+<rect class="bar" x="266" y="92" width="28" height="14"/>
+<text x="300" y="104">1</text>
+<text x="260" y="126" text-anchor="end">PrRisk</text>
+<rect class="bar" x="266" y="114" width="28" height="14"/>
+<text x="300" y="126">1</text>
+<text x="260" y="148" text-anchor="end">WorkItemLinkage</text>
+<rect class="bar" x="266" y="136" width="28" height="14"/>
+<text x="300" y="148">1</text>
+</svg>
+<table>
+<caption>Top rules</caption>
+<thead><tr>
+<th scope="col">Rule</th>
+<th scope="col" class="n">Findings</th>
+<th scope="col" class="n">Runs affected</th>
+</tr></thead><tbody>
+<tr>
+<td class="t">TestExpectation</td>
+<td class="n">10</td>
+<td class="n">9</td>
+</tr>
+<tr>
+<td class="t">ArchitectureBoundary</td>
+<td class="n">4</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td class="t">SecretScan</td>
+<td class="n">3</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td class="t">AI-General</td>
+<td class="n">1</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td class="t">Custom-no-console-log</td>
+<td class="n">1</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td class="t">PrRisk</td>
+<td class="n">1</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td class="t">WorkItemLinkage</td>
+<td class="n">1</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+<h2>Top files</h2>
+<p>6 distinct files, 21 active findings. 3 runs have no findings detail, so their files come from the run summary's own top-file list.</p>
+<svg role="img" aria-label="Active findings per file" viewBox="0 0 600 136" width="600">
+<text x="260" y="16" text-anchor="end">src/ui/cart.tsx</text>
+<rect class="bar" x="266" y="4" width="280" height="14"/>
+<text x="552" y="16">7</text>
+<text x="260" y="38" text-anchor="end">src/api/orders.ts</text>
+<rect class="bar" x="266" y="26" width="240" height="14"/>
+<text x="512" y="38">6</text>
+<text x="260" y="60" text-anchor="end">src/ui/checkout.tsx</text>
+<rect class="bar" x="266" y="48" width="120" height="14"/>
+<text x="392" y="60">3</text>
+<text x="260" y="82" text-anchor="end">src/api/payments.ts</text>
+<rect class="bar" x="266" y="70" width="80" height="14"/>
+<text x="352" y="82">2</text>
+<text x="260" y="104" text-anchor="end">src/config/settings.ts</text>
+<rect class="bar" x="266" y="92" width="80" height="14"/>
+<text x="352" y="104">2</text>
+<text x="260" y="126" text-anchor="end">src/config/secrets.ts</text>
+<rect class="bar" x="266" y="114" width="40" height="14"/>
+<text x="312" y="126">1</text>
+</svg>
+<table>
+<caption>Top files</caption>
+<thead><tr>
+<th scope="col">File</th>
+<th scope="col" class="n">Findings</th>
+<th scope="col" class="n">Runs affected</th>
+</tr></thead><tbody>
+<tr>
+<td class="t">src/ui/cart.tsx</td>
+<td class="n">7</td>
+<td class="n">6</td>
+</tr>
+<tr>
+<td class="t">src/api/orders.ts</td>
+<td class="n">6</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td class="t">src/ui/checkout.tsx</td>
+<td class="n">3</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td class="t">src/api/payments.ts</td>
+<td class="n">2</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td class="t">src/config/settings.ts</td>
+<td class="n">2</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td class="t">src/config/secrets.ts</td>
+<td class="n">1</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+<h2>Suppressions and advisory findings</h2>
+<table>
+<caption>Suppressions and advisory findings</caption>
+<thead><tr>
+<th scope="col">Measure</th>
+<th scope="col" class="n">Value</th>
+</tr></thead><tbody>
+<tr>
+<td>Suppressed findings</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>Advisory active findings</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Gating active findings</td>
+<td class="n">13</td>
+</tr>
+<tr>
+<td>Runs with findings detail</td>
+<td class="n">11</td>
+</tr>
+</tbody></table>
+<p>Advisory and gating counts cover the runs with findings detail only.</p>
+<table>
+<caption>Suppressed findings by source</caption>
+<thead><tr>
+<th scope="col">Source</th>
+<th scope="col" class="n">Findings</th>
+</tr></thead><tbody>
+<tr>
+<td>inline</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>policy</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+<h2>AI review</h2>
+<table>
+<caption>AI review status per run</caption>
+<thead><tr>
+<th scope="col">Status</th>
+<th scope="col" class="n">Runs</th>
+</tr></thead><tbody>
+<tr>
+<td>completed</td>
+<td class="n">7</td>
+</tr>
+<tr>
+<td>skipped</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>failed</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>disabled</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>unrecorded</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+<table>
+<caption>Reasons for skipped and failed AI reviews</caption>
+<thead><tr>
+<th scope="col">Status</th>
+<th scope="col">Reason</th>
+<th scope="col" class="n">Runs</th>
+</tr></thead><tbody>
+<tr>
+<td>failed</td>
+<td>http-429</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>skipped</td>
+<td>no-credentials</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>skipped</td>
+<td>no-diff</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+<table>
+<caption>Estimated AI cost</caption>
+<thead><tr>
+<th scope="col">Currency</th>
+<th scope="col" class="n">Estimated cost</th>
+<th scope="col" class="n">Runs with a cost</th>
+</tr></thead><tbody>
+<tr>
+<td>USD</td>
+<td class="n">0.1317</td>
+<td class="n">7</td>
+</tr>
+</tbody></table>
+<p>Tokens: 31900 in, 5050 out.</p>
+<h2>Baseline comparison</h2>
+<table>
+<caption>Findings against the baseline, over 3 runs</caption>
+<thead><tr>
+<th scope="col">Measure</th>
+<th scope="col" class="n">Findings</th>
+</tr></thead><tbody>
+<tr>
+<td>New</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Existing</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Resolved</td>
+<td class="n">3</td>
+</tr>
+</tbody></table>
+<h2>Data quality</h2>
+<table>
+<caption>Runs skipped or read from the run summary alone</caption>
+<thead><tr>
+<th scope="col">Reason</th>
+<th scope="col">Effect</th>
+<th scope="col" class="n">Runs</th>
+</tr></thead><tbody>
+<tr>
+<td>no run-summary.json</td>
+<td>skipped</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>run-summary.json is not a readable JSON object</td>
+<td>skipped</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>run-summary.json has an unsupported schema version</td>
+<td>skipped</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>run-summary.json has no usable timestamp or gate result</td>
+<td>skipped</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>run is outside the reporting window</td>
+<td>skipped</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>run id already counted</td>
+<td>skipped</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>no findings.json; rule and file counts come from the run summary</td>
+<td>summary only</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>findings.json is not a readable JSON object</td>
+<td>summary only</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+</main>
+</body>
+</html>

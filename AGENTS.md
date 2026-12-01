@@ -11,9 +11,9 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | Path | Contents |
 |------|----------|
 | `review-host/` | .NET solution `ReviewHost.slnx`: console host, contracts, core, deterministic plugins, AI plugins, tests (including the synthetic golden set), default policy, `VERIFICATION.md` |
-| `reporting/` | Python reporting module: weekly repo health, daily delivery digest, Teams playbook, unit tests in `reporting/tests` |
-| `.github/workflows/` | Reusable review workflow (`eip-pr-review.yml`), outcome recording, weekly report and the repository's own CI (`ci.yml`) |
-| `.github/scripts/` | Helpers for the PR comment, trend report and outcome payload |
+| `reporting/` | Python reporting module: weekly repo health, daily delivery digest, trend report, Teams playbook, unit tests in `reporting/tests` |
+| `.github/workflows/` | Reusable review workflow (`eip-pr-review.yml`), outcome recording, trend report and the repository's own CI (`ci.yml`) |
+| `.github/scripts/` | Helpers for the PR comment, baseline, ingest and outcome payload |
 | `docs/` | Onboarding, integrations, Azure AI setup, roadmap, workflow template |
 
 ## Build and test

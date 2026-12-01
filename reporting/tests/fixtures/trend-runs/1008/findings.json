@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.4",
+  "runId": "1008",
+  "repository": "acme-co/acme-orders-web",
+  "timestamp": "2026-11-04T14:10:00Z",
+  "findings": [
+    {
+      "id": "f16",
+      "severity": "Info",
+      "rule": "PrRisk",
+      "message": "Synthetic finding.",
+      "file": "src/api/orders.ts",
+      "category": "Quality",
+      "line": 10,
+      "fingerprint": "fp16",
+      "fingerprintV2": "v2-16",
+      "status": "new",
+      "isSuppressed": false,
+      "suppressionReason": null,
+      "suppressionSource": null,
+      "sourcePlugin": "PrRisk",
+      "advisoryOnly": true
+    }
+  ]
+}
