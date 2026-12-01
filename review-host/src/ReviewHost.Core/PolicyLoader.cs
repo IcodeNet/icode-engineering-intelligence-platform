@@ -93,12 +93,112 @@ public static class PolicyLoader
 
         if (GetString(gate, "failThreshold") is { } ftStr && Enum.TryParse<Severity>(ftStr, ignoreCase: true, out var sev))
             failThreshold = sev;
-        if (GetString(gate, "advisoryOnly") is { } aoStr)
-            advisoryOnly = aoStr.Trim().ToLowerInvariant() is "true" or "1";
+        advisoryOnly = GetBool(gate, "advisoryOnly", true);
         if (GetInt(gate, "pluginTimeoutSeconds") is { } pt)
             pluginTimeoutSeconds = pt > 0 ? pt : 30;
 
         return new GateConfig { FailThreshold = failThreshold, AdvisoryOnly = advisoryOnly, PluginTimeoutSeconds = pluginTimeoutSeconds };
+    }
+
+    private static readonly string[] TrueSpellings = ["true", "yes", "on", "1"];
+    private static readonly string[] FalseSpellings = ["false", "no", "off", "0"];
+
+    /// <summary>
+    /// Parses a policy boolean. Accepts, trimmed and case-insensitive, true/false, yes/no, on/off and 1/0
+    /// (the spellings YAML scalars take). Null, empty or any other text returns <paramref name="defaultValue"/>
+    /// and sets <paramref name="recognised"/> to false.
+    /// </summary>
+    public static bool ParseBool(string? value, bool defaultValue, out bool recognised)
+    {
+        var v = value?.Trim().ToLowerInvariant();
+        if (v != null && TrueSpellings.Contains(v))
+        {
+            recognised = true;
+            return true;
+        }
+        if (v != null && FalseSpellings.Contains(v))
+        {
+            recognised = true;
+            return false;
+        }
+        recognised = false;
+        return defaultValue;
+    }
+
+    private static bool GetBool(Dictionary<object, object> dict, string key, bool defaultValue) =>
+        ParseBool(GetString(dict, key), defaultValue, out _);
+
+    /// <summary>Policy boolean keys with their documented defaults: section, key, default.</summary>
+    private static readonly (string Section, string Key, bool Default)[] BooleanKeys =
+    [
+        ("gate", "advisoryOnly", true),
+        ("secretScan", "enabled", true),
+        ("testExpectation", "enabled", false),
+        ("prRisk", "enabled", true),
+        ("inlineSuppressions", "enabled", true),
+        ("ai", "enabled", false),
+        ("persistence", "enabled", false),
+        ("crossRepo", "enabled", false),
+        ("incidentFeedback", "enabled", false),
+        ("businessContext", "enabled", false),
+        ("businessContext", "workItemLinkCheckEnabled", true),
+        ("businessContext", "workItemRequireRef", false),
+        ("businessContext", "fetchFullContext", false),
+    ];
+
+    /// <summary>
+    /// Returns one warning per policy boolean whose value is present but not a recognised boolean, for example
+    /// <c>inlineSuppressions.enabled: 'off-ish' is not a boolean; using true</c>. The loaders apply the documented
+    /// default for those keys. A missing file, section or key produces no warning.
+    /// </summary>
+    public static IReadOnlyList<string> GetBooleanWarnings(string policyPath)
+    {
+        var warnings = new List<string>();
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return warnings;
+        var root = DeserializeRoot(policyPath);
+
+        void Check(Dictionary<object, object> dict, string path, string key, bool defaultValue)
+        {
+            var raw = GetString(dict, key);
+            if (raw == null)
+                return;
+            ParseBool(raw, defaultValue, out var recognised);
+            if (!recognised)
+                warnings.Add($"{path}{key}: '{raw}' is not a boolean; using {(defaultValue ? "true" : "false")}");
+        }
+
+        foreach (var (sectionName, key, def) in BooleanKeys)
+        {
+            var section = GetSection(root, sectionName);
+            if (section != null)
+                Check(section, sectionName + ".", key, def);
+        }
+
+        if (GetSection(root, "plugins") is { } plugins)
+        {
+            foreach (var kv in plugins)
+            {
+                var name = kv.Key?.ToString();
+                if (string.IsNullOrWhiteSpace(name) || kv.Value is not Dictionary<object, object> entry)
+                    continue;
+                Check(entry, $"plugins.{name}.", "enabled", true);
+                Check(entry, $"plugins.{name}.", "advisoryOnly", false);
+            }
+        }
+
+        var prRisk = GetSection(root, "prRisk");
+        if (prRisk != null && prRisk.TryGetValue("dimensions", out var dims) && dims is Dictionary<object, object> dimMap
+            && dimMap.TryGetValue("analyzers", out var an) && an is Dictionary<object, object> analyzers)
+        {
+            foreach (var kv in analyzers)
+            {
+                var name = kv.Key?.ToString();
+                if (!string.IsNullOrWhiteSpace(name) && kv.Value is Dictionary<object, object> entry)
+                    Check(entry, $"prRisk.dimensions.analyzers.{name}.", "enabled", true);
+            }
+        }
+        return warnings;
     }
 
     private static string? GetString(Dictionary<object, object> dict, string key)
@@ -203,7 +303,7 @@ public static class PolicyLoader
         var section = GetSection(root, "secretScan");
         if (section == null)
             return new SecretScanConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is not "false";
+        var enabled = GetBool(section, "enabled", true);
         var severity = Severity.Blocker;
         if (GetString(section, "severity") is { } sevStr && Enum.TryParse<Severity>(sevStr, ignoreCase: true, out var s))
             severity = s;
@@ -229,7 +329,7 @@ public static class PolicyLoader
         var section = GetSection(root, "testExpectation");
         if (section == null)
             return new TestExpectationConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is "true";
+        var enabled = GetBool(section, "enabled", false);
         var watch = GetStringList(section, "watchPathPrefixes");
         var test = GetStringList(section, "testPathPrefixes");
         var regexes = GetStringList(section, "testFileNameRegexes");
@@ -245,7 +345,7 @@ public static class PolicyLoader
         var section = GetSection(root, "prRisk");
         if (section == null)
             return new PrRiskConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is not "false";
+        var enabled = GetBool(section, "enabled", true);
         var filesOver = GetInt(section, "warnIfChangedFilesOver") ?? 50;
         var linesOver = GetInt(section, "warnIfDiffLinesOver") ?? 1500;
         var deletePaths = GetStringList(section, "warnIfDeletesUnderPaths");
@@ -269,7 +369,7 @@ public static class PolicyLoader
                 var name = kv.Key?.ToString();
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 var entry = kv.Value as Dictionary<object, object>;
-                var on = entry == null || GetString(entry, "enabled")?.Trim().ToLowerInvariant() is not "false" and not "0";
+                var on = entry == null || GetBool(entry, "enabled", true);
                 dimensionAnalyzersEnabled[name] = on;
             }
         }
@@ -330,9 +430,7 @@ public static class PolicyLoader
             var enabled = true;
             if (kv.Value is Dictionary<object, object> pluginEntry)
             {
-                var enabledStr = GetString(pluginEntry, "enabled");
-                if (enabledStr != null)
-                    enabled = enabledStr.Trim().ToLowerInvariant() is "true" or "1";
+                enabled = GetBool(pluginEntry, "enabled", true);
             }
             result[name] = enabled;
         }
@@ -361,9 +459,10 @@ public static class PolicyLoader
                 continue;
             if (kv.Value is Dictionary<object, object> pluginEntry)
             {
-                var ao = GetString(pluginEntry, "advisoryOnly");
-                var isExplicitFalse = ao?.Trim().ToLowerInvariant() is "false" or "0";
-                var isExplicitTrue = ao?.Trim().ToLowerInvariant() is "true" or "1";
+                var aoRecognised = false;
+                var aoValue = ParseBool(GetString(pluginEntry, "advisoryOnly"), false, out aoRecognised);
+                var isExplicitFalse = aoRecognised && !aoValue;
+                var isExplicitTrue = aoRecognised && aoValue;
                 if (AIPluginNames.IsAIPlugin(name))
                 {
                     result.Add(name);
@@ -392,7 +491,8 @@ public static class PolicyLoader
             var name = kv.Key?.ToString();
             if (!AIPluginNames.IsAIPlugin(name) || kv.Value is not Dictionary<object, object> entry)
                 continue;
-            if (GetString(entry, "advisoryOnly")?.Trim().ToLowerInvariant() is "false" or "0")
+            var aoValue = ParseBool(GetString(entry, "advisoryOnly"), true, out var aoRecognised);
+            if (aoRecognised && !aoValue)
                 result.Add(name!);
         }
         return result;
@@ -444,7 +544,7 @@ public static class PolicyLoader
         var section = GetSection(DeserializeRoot(policyPath), "inlineSuppressions");
         if (section == null)
             return true;
-        return GetString(section, "enabled")?.Trim().ToLowerInvariant() is not "false" and not "0";
+        return GetBool(section, "enabled", true);
     }
 
     /// <summary>Load AI code review configuration.</summary>
@@ -456,7 +556,7 @@ public static class PolicyLoader
         var section = GetSection(root, "ai");
         if (section == null)
             return new AIConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is "true" or "1";
+        var enabled = GetBool(section, "enabled", false);
         var deployment = GetString(section, "deployment") ?? "gpt-4o";
         var maxTokens = GetInt(section, "maxTokens") ?? 4096;
         var budget = 0.10m;
@@ -477,7 +577,7 @@ public static class PolicyLoader
         var section = GetSection(root, "persistence");
         if (section == null)
             return new PersistenceConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is "true" or "1";
+        var enabled = GetBool(section, "enabled", false);
         var containerName = GetString(section, "containerName") ?? "eip-findings";
         return new PersistenceConfig { Enabled = enabled, ContainerName = containerName };
     }
@@ -491,7 +591,7 @@ public static class PolicyLoader
         var section = GetSection(root, "crossRepo");
         if (section == null)
             return new CrossRepoConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is "true" or "1";
+        var enabled = GetBool(section, "enabled", false);
 
         var repos = new List<CrossRepoRepository>();
         var repoList = GetList(section, "repositories");
@@ -540,11 +640,11 @@ public static class PolicyLoader
         var section = GetSection(root, "businessContext");
         if (section == null)
             return new BusinessContextConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is "true" or "1";
-        var workItemLinkCheckEnabled = GetString(section, "workItemLinkCheckEnabled")?.ToLowerInvariant() is not "false" and not "0";
-        var workItemRequireRef = GetString(section, "workItemRequireRef")?.ToLowerInvariant() is "true" or "1";
+        var enabled = GetBool(section, "enabled", false);
+        var workItemLinkCheckEnabled = GetBool(section, "workItemLinkCheckEnabled", true);
+        var workItemRequireRef = GetBool(section, "workItemRequireRef", false);
         var workItemBaseUrl = GetString(section, "workItemBaseUrl");
-        var fetchFullContext = GetString(section, "fetchFullContext")?.ToLowerInvariant() is "true" or "1";
+        var fetchFullContext = GetBool(section, "fetchFullContext", false);
         var azureDevOpsOrg = GetString(section, "azureDevOpsOrg");
         var azureDevOpsProject = GetString(section, "azureDevOpsProject");
         return new BusinessContextConfig
@@ -568,7 +668,7 @@ public static class PolicyLoader
         var section = GetSection(root, "incidentFeedback");
         if (section == null)
             return new IncidentFeedbackConfig();
-        var enabled = GetString(section, "enabled")?.ToLowerInvariant() is "true" or "1";
+        var enabled = GetBool(section, "enabled", false);
         var incidentDataPath = GetString(section, "incidentDataPath");
         return new IncidentFeedbackConfig { Enabled = enabled, IncidentDataPath = incidentDataPath };
     }
