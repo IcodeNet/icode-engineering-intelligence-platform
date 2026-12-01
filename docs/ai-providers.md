@@ -70,7 +70,7 @@ To set it up:
 3. Set `ai.model` to the model name the server expects.
 4. If the server needs a key, make it available as `EIP_AI_API_KEY` in the environment of the Review Host process.
 
-The reusable workflow maps only the `AZURE_*` secrets to the Review Host today. `OPENAI_API_KEY` and `EIP_AI_API_KEY` apply when the host runs outside the reusable workflow, for example on your own runner or in your own job. Through the reusable workflow, `openai` is skipped and `openai-compatible` runs without a key.
+The reusable workflow maps the optional secrets `azure-ai-endpoint`, `azure-ai-key` and `azure-ai-deployment` to the `AZURE_*` variables, `openai-api-key` to `OPENAI_API_KEY` and `ai-api-key` to `EIP_AI_API_KEY`. They reach the Review Host step only, never the baseline publishing job, and GitHub does not pass secrets to workflows triggered by pull requests from forks. Without `openai-api-key`, `openai` is skipped; without `ai-api-key`, `openai-compatible` runs without a key. When the host runs outside the reusable workflow, for example on your own runner, set the variables in your own job.
 5. Open a pull request and read `Ai.Status`, `Ai.Reason` and the `EIP-Config` findings in the run.
 
 ## Gateways
@@ -117,7 +117,7 @@ A failed call returns no findings and never fails the run. `Ai.Status` is `faile
 
 | Reason | Cause |
 |--------|-------|
-| `http-<status>`, for example `http-429` | The provider answered an HTTP error status. The client retries a `429`, a `5xx` or a network error up to twice before it gives up, inside `ai.timeoutSeconds`. |
+| `http-<status>`, for example `http-429` | The provider answered an HTTP error status. The client retries a `429`, a `5xx` or a network error up to twice before it gives up, inside `ai.timeoutSeconds`. A call retried after a `5xx` or a dropped connection can be billed by the provider more than once. |
 | `timeout` | The AI step did not finish within `ai.timeoutSeconds`. One deadline covers the first call, a format repeat and the repair call; the repair call gets only the time that is left. |
 | `reply-not-json` | The reply, and the one repeat, were not JSON. |
 | `output-truncated` | The reply stopped at the token limit and could not be read. |

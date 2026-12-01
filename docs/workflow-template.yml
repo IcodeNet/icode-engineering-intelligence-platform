@@ -58,3 +58,7 @@ jobs:
     # repository's token cannot read. Without it, the workflow uses the run's own token.
     # secrets:
     #   eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
+    #   # AI review (optional; mapped to the Review Host step only):
+    #   # azure-ai-endpoint / azure-ai-key / azure-ai-deployment for ai.provider azure-openai,
+    #   # openai-api-key (OPENAI_API_KEY) for openai, ai-api-key (EIP_AI_API_KEY) for openai-compatible.
+    #   openai-api-key: ${{ secrets.OPENAI_API_KEY }}
