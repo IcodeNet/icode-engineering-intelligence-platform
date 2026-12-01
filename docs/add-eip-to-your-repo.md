@@ -13,7 +13,7 @@ On every pull request:
 - **A sticky PR comment** with the findings and a link to the run. One comment, updated in place.
 - **A risk label**, one of `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`.
 - **Code Scanning annotations** on the diff, from `results.sarif`.
-- **Run artefacts**: `findings.json`, `report.md`, `results.sarif`, `routing.json` and `run-summary.json`, each uploaded as `<artifact-prefix>-<name>`.
+- **Run artefacts**, named from `artifact-prefix`: `<prefix>-findings` (`findings.json`), `<prefix>-report` (`report.md`), `<prefix>-routing` (`routing.json`), `<prefix>-run-summary` (`run-summary.json`) and `<prefix>-sarif` (`results.sarif`).
 
 ---
 
@@ -75,7 +75,9 @@ incidentFeedback:
 ```
 
 - `advisoryOnly: true` keeps findings from failing the job.
-- `fromPrefix` and `toPrefix` are path prefixes with a trailing slash. Files under `fromPrefix` must not reference `toPrefix`.
+- `fromPrefix` is the path prefix of the changed files to scan. A file is scanned when its repository-relative path starts with it (case-insensitive).
+- `toPrefix` is plain text, not a path. A scanned file is flagged when its content contains that exact text (case-sensitive), for example `from "node:` or a package name.
+- Both values use `/` separators and a trailing `/` is trimmed before matching, so `src/ui/` matches the same files as `src/ui`.
 - AI review, persistence and incident feedback stay off until you configure them (see Next steps).
 
 ## Step 3. Open a pull request
@@ -85,7 +87,7 @@ Open a PR, or push to an existing one. Then check:
 - The **EIP Review** run succeeds. Its log shows the EIP ref and commit it ran.
 - The PR has a single EIP comment and one `eip-risk-*` label.
 - Findings appear as Code Scanning annotations on the diff, when Code Scanning is on for the repository.
-- The run's artefacts include `eip-findings` and `eip-report`.
+- The run's artefacts include `eip-findings`, `eip-report`, `eip-run-summary` and `eip-sarif`.
 
 If no comment appears, check that the organisation allows **GitHub Actions to create and approve pull requests**. PRs from forks never get a comment.
 
@@ -95,7 +97,7 @@ If no comment appears, check that the organisation allows **GitHub Actions to cr
 
 The public repository [IcodeNet/Icode-workshop](https://github.com/IcodeNet/Icode-workshop) runs EIP with rule-based checks only. The [pull request that sets it up](https://github.com/IcodeNet/Icode-workshop/pull/67) shows the change in full.
 
-**Caller workflow:** [`.github/workflows/eip-review.yml`](https://github.com/IcodeNet/Icode-workshop/blob/master/.github/workflows/eip-review.yml)
+**Caller workflow:** [`.github/workflows/eip-review.yml`](https://github.com/IcodeNet/Icode-workshop/blob/main/.github/workflows/eip-review.yml)
 
 ```yaml
 name: EIP Review
@@ -123,14 +125,11 @@ jobs:
       policy-path: .github/eip/policy.yml
       advisory-only: true
       artifact-prefix: eip
-    secrets:
-      # EIP is public: the workflow's own token is enough to check it out.
-      eip-repo-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-The workshop sets the four permissions on the job and keeps the workflow-level default at `contents: read`. It passes `GITHUB_TOKEN` as `eip-repo-token`, which is optional for public EIP.
+The workshop sets the four permissions on the job and keeps the workflow-level default at `contents: read`. It passes no secrets because EIP is public.
 
-**Policy overlay:** [`.github/eip/policy.yml`](https://github.com/IcodeNet/Icode-workshop/blob/master/.github/eip/policy.yml)
+**Policy overlay:** [`.github/eip/policy.yml`](https://github.com/IcodeNet/Icode-workshop/blob/main/.github/eip/policy.yml)
 
 ```yaml
 schemaVersion: "1.0"
@@ -165,7 +164,7 @@ incidentFeedback:
   enabled: false
 ```
 
-The full file also sets `businessContext` for a repository that tracks work in GitHub issues. Here `toPrefix` is matched as text inside the files under `fromPrefix`, so it can be an import string as well as a path.
+The full file also sets `businessContext` for a repository that tracks work in GitHub issues. In this file `toPrefix` is an import string or package name that the web code must not contain.
 
 ---
 
