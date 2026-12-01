@@ -54,8 +54,11 @@ def parse_time(value):
         return None
 
 
-def list_artefacts(repo, name, cutoff, gh):
-    """Return unexpired artefacts called name created since cutoff, newest first."""
+def list_artefacts(repo, name, cutoff, gh, log=None):
+    """Return unexpired artefacts called name created since cutoff, newest first.
+
+    Logs a warning when the page limit ends the listing before the window does.
+    """
     found = []
     for page in range(1, MAX_PAGES + 1):
         path = "repos/{}/actions/artifacts?name={}&per_page={}&page={}".format(repo, name, PAGE_SIZE, page)
@@ -84,6 +87,9 @@ def list_artefacts(repo, name, cutoff, gh):
                 found.append({"id": artefact_id, "run": run_id, "created": created, "size": size})
         if len(items) < PAGE_SIZE or (oldest_in_page is not None and oldest_in_page < cutoff):
             break
+        if page == MAX_PAGES and log:
+            log("::warning title=EIP trend report::The list of '{}' artefacts stopped at {} entries; "
+                "older runs in the window are not reported.".format(name, MAX_PAGES * PAGE_SIZE))
     found.sort(key=lambda a: (a["created"], a["id"]), reverse=True)
     return found
 
@@ -116,8 +122,14 @@ def write_new_file(path, data):
         handle.write(data)
 
 
-def fetch(repo, prefix, days, dest, max_runs=300, now=None, gh=run_gh, log=None):
-    """Download the artefacts. Returns a dict of counts. dest must be empty or new."""
+def inside(path, folder):
+    path, folder = os.path.realpath(path), os.path.realpath(folder)
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def fetch(repo, prefix, days, dest, max_runs=300, now=None, gh=run_gh, log=None, workspace=None):
+    """Download the artefacts. Returns a dict of counts. dest must be empty or new and, when
+    GITHUB_WORKSPACE (or workspace) is set, outside it."""
     log = log or (lambda message: print(message, file=sys.stderr))
     if not REPO_PATTERN.match(repo or ""):
         raise FetchError("repository must look like <owner>/<repo>")
@@ -125,14 +137,17 @@ def fetch(repo, prefix, days, dest, max_runs=300, now=None, gh=run_gh, log=None)
         raise FetchError("artifact-prefix may hold letters, digits, '.', '_' and '-' (at most 64 characters)")
     if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 90:
         raise FetchError("days must be a whole number from 1 to 90")
+    workspace = workspace if workspace is not None else os.environ.get("GITHUB_WORKSPACE", "")
+    if workspace and inside(dest, workspace):
+        raise FetchError("the destination folder must be outside the workspace")
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cutoff = now - datetime.timedelta(days=days)
     os.makedirs(dest, exist_ok=True)
     if os.listdir(dest):
         raise FetchError("the destination folder is not empty")
 
-    summaries = list_artefacts(repo, prefix + "-run-summary", cutoff, gh)
-    findings = list_artefacts(repo, prefix + "-findings", cutoff, gh)
+    summaries = list_artefacts(repo, prefix + "-run-summary", cutoff, gh, log)
+    findings = list_artefacts(repo, prefix + "-findings", cutoff, gh, log)
     findings_by_run = {}
     for artefact in findings:
         findings_by_run.setdefault(artefact["run"], artefact)

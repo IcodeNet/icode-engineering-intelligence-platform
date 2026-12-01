@@ -8,7 +8,8 @@
 # The calling job grants these permissions:
 #   issues: write    opens or edits the issue
 #   actions: read    reads the artefact
-# One open issue titled "EIP trend report" is edited in place each time; it is created when none is open.
+# One open issue titled "EIP trend report", authored by the github-actions app and labelled eip-trend-report, is
+# edited in place each time; it is created when none is open. Issues from other authors are never edited.
 name: EIP Trend Report Issue
 
 on:
@@ -25,6 +26,11 @@ on:
         value: ${{ jobs.issue.outputs.issue-number }}
 
 permissions: {}
+
+# Two overlapping runs would otherwise both create an issue when none is open.
+concurrency:
+  group: eip-trend-issue-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
   issue:
@@ -56,18 +62,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EIP_REPO: ${{ github.repository }}
           EIP_TITLE: EIP trend report
+          EIP_LABEL: eip-trend-report
         run: |
           set -euo pipefail
           body="${RUNNER_TEMP}/eip-trend-out/trend-report.md"
           [[ -f "${body}" && ! -L "${body}" ]] || { echo "::error::trend-report.md is missing"; exit 1; }
           [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::trend-report.md is larger than 60000 bytes"; exit 1; }
-          existing="$(gh issue list --repo "${EIP_REPO}" --state open --search "\"${EIP_TITLE}\" in:title" \
+          # The label marks issues that this workflow made. Creating it can fail (for example when it exists);
+          # that is tolerated, and an issue is edited only when the github-actions app authored it and it
+          # carries the label.
+          gh label create "${EIP_LABEL}" --repo "${EIP_REPO}" --color 0e8a16 \
+            --description "Trend report issue kept up to date by EIP" > /dev/null 2>&1 || true
+          existing="$(gh issue list --repo "${EIP_REPO}" --state open --author "app/github-actions" \
+            --label "${EIP_LABEL}" --search "\"${EIP_TITLE}\" in:title" \
             --json number,title --limit 100 \
             --jq "[.[] | select(.title == \"${EIP_TITLE}\")] | sort_by(.number) | first | .number // empty")"
           if [[ -n "${existing}" ]]; then
             gh issue edit "${existing}" --repo "${EIP_REPO}" --body-file "${body}"
             echo "issue-number=${existing}" >> "${GITHUB_OUTPUT}"
           else
-            url="$(gh issue create --repo "${EIP_REPO}" --title "${EIP_TITLE}" --body-file "${body}")"
+            url="$(gh issue create --repo "${EIP_REPO}" --title "${EIP_TITLE}" --label "${EIP_LABEL}" --body-file "${body}")"
             echo "issue-number=${url##*/}" >> "${GITHUB_OUTPUT}"
           fi

@@ -161,7 +161,7 @@
     "detailRuns": 11,
     "firstRun": "2026-10-13T09:14:03Z",
     "lastRun": "2026-11-19T17:00:00Z",
-    "seen": 20,
+    "seen": 19,
     "skipped": [
       {
         "reason": "summary-missing",
@@ -181,10 +181,6 @@
       },
       {
         "reason": "outside-window",
-        "runs": 1
-      },
-      {
-        "reason": "duplicate-run",
         "runs": 1
       }
     ],

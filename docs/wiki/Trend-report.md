@@ -74,7 +74,7 @@ jobs:
 
 The report workflow writes the Markdown report to the job summary and uploads the `<prefix>-trend-report` artefact with `trend-report.md`, `trend-report.html` and `trend-report.json` for 30 days. Download it and open the HTML file in a browser.
 
-`eip-trend-issue.yml` takes `artifact-prefix` (default `eip`, the same value as for the report). It edits the open issue titled `EIP trend report`, or creates it when none is open, so the repository holds one current report. The issue body is the file `trend-report.md` from the artefact and nothing else, and that file holds only escaped values.
+`eip-trend-issue.yml` takes `artifact-prefix` (default `eip`, the same value as for the report). It edits the open issue titled `EIP trend report` that the `github-actions` app created and that carries the label `eip-trend-report`, or creates it when none is open, so the repository holds one current report. An issue with the same title from another author is never edited. The workflow creates the label when it is missing and carries on if that fails. A concurrency group stops two runs from creating two issues. The issue body is the file `trend-report.md` from the artefact and nothing else, and that file holds only escaped values.
 
 ### Permissions
 
@@ -107,6 +107,7 @@ python3 -I reporting/trend/trend_report.py build \
 ## Safety
 
 - **Untrusted input.** Rule ids, file paths and other text in the artefacts can come from a fork's pull request. The reader caps file sizes, never follows symbolic links, skips what it cannot parse and counts each skip.
+- **Not a trust boundary.** Runs from fork pull requests upload artefacts too, so the figures include them. Each run is identified by the artefact's workflow run, never by an id inside the file, so a file cannot displace another run. A run can still carry skewed counts of its own, so read the report as a trend and not as evidence.
 - **Download limits.** `fetch` extracts only `run-summary.json` (1 MB) and `findings.json` (5 MB) from each artefact into a folder outside the checkout. An archive with any other member, a symbolic-link member or an oversize member is refused.
 - **Markdown.** Every value from an artefact appears inside an inline code span after control and format characters are removed and the text is shortened, so it cannot add Markdown, HTML, `@` mentions, issue references or links.
 - **HTML.** The page has no script, no external resource and no inline style attribute. Its Content-Security-Policy allows only its own style block by hash, and every value from an artefact is HTML-escaped.

@@ -2,7 +2,7 @@
 
 Repository: `acme-co/acme-orders-web`
 
-Generated 2026-11-23T09:00:00Z from 14 of 20 runs (the last 42 days).
+Generated 2026-11-23T09:00:00Z from 14 of 19 runs (the last 42 days).
 
 | Measure | Value |
 | --- | --- |
@@ -126,6 +126,5 @@ Totals over 3 runs that compared against a baseline.
 | run-summary.json has an unsupported schema version | skipped | 1 |
 | run-summary.json has no usable timestamp or gate result | skipped | 1 |
 | run is outside the reporting window | skipped | 1 |
-| run id already counted | skipped | 1 |
 | no findings.json; rule and file counts come from the run summary | summary only | 2 |
 | findings.json is not a readable JSON object | summary only | 1 |

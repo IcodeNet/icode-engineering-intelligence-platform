@@ -69,11 +69,11 @@ class AggregateFixtureTests(unittest.TestCase):
     def test_run_counts_and_skip_reasons(self):
         runs = self.report["runs"]
         self.assertEqual(runs["analysed"], 14)
-        self.assertEqual(runs["seen"], 20)
+        self.assertEqual(runs["seen"], 19)
         skipped = {item["reason"]: item["runs"] for item in runs["skipped"]}
         self.assertEqual(skipped, {
             "summary-missing": 1, "summary-unreadable": 1, "summary-schema-unsupported": 1,
-            "summary-fields-missing": 1, "outside-window": 1, "duplicate-run": 1})
+            "summary-fields-missing": 1, "outside-window": 1})
         summary_only = {item["reason"]: item["runs"] for item in runs["summaryOnly"]}
         self.assertEqual(summary_only, {"findings-missing": 2, "findings-unreadable": 1})
 
@@ -194,6 +194,23 @@ class AggregateRobustnessTests(unittest.TestCase):
             report = self.aggregate_one(tmp)
         self.assertEqual(report["runs"]["skipped"], [{"reason": "summary-fields-missing", "runs": 1}])
 
+    def test_numeric_run_folders_sort_by_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, stamp in (("999", "2026-11-18T09:00:00Z"), ("1000", "2026-11-18T09:00:00Z")):
+                write_run(tmp, name, summary(Timestamp=stamp))
+            report = self.aggregate_one(tmp)
+            order = [e.name for e in sorted(os.scandir(tmp), key=aggregate.entry_order)]
+        self.assertEqual(order, ["999", "1000"])
+        self.assertEqual(report["runs"]["analysed"], 2)
+
+    def test_summary_run_id_cannot_displace_a_real_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_run(tmp, "100", summary(RunId="100", Repository="acme-co/acme-orders-web"))
+            write_run(tmp, "101", summary(RunId="100", Repository="acme-co/acme-orders-web"))
+            report = self.aggregate_one(tmp)
+        self.assertEqual(report["runs"]["analysed"], 2)
+        self.assertEqual(report["runs"]["skipped"], [])
+
     def test_run_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             for index in range(5):
@@ -284,7 +301,7 @@ class MarkdownEscapingTests(unittest.TestCase):
         self.assertNotIn("‮", render_markdown.code("a‮b"))
 
     def test_size_is_bounded(self):
-        self.assertLessEqual(len(self.markdown), render_markdown.MAX_BODY_CHARS)
+        self.assertLessEqual(len(self.markdown.encode("utf-8")), render_markdown.MAX_BODY_BYTES)
 
 
 class HtmlTests(unittest.TestCase):
@@ -434,6 +451,28 @@ class FetchTests(unittest.TestCase):
                 fetch_artifacts.fetch(repo, prefix, days, os.path.join(self.tmp.name, "x"), now=self.now,
                                       gh=FakeGh([], {}), log=self.logs.append)
 
+    def test_destination_must_be_outside_the_workspace(self):
+        inner = os.path.join(self.tmp.name, "checkout", "runs")
+        with self.assertRaises(fetch_artifacts.FetchError):
+            fetch_artifacts.fetch("a/b", "eip", 28, inner, now=self.now, gh=FakeGh([], {}), log=self.logs.append,
+                                  workspace=os.path.join(self.tmp.name, "checkout"))
+        self.assertFalse(os.path.exists(inner))
+        fetch_artifacts.fetch("a/b", "eip", 28, self.dest, now=self.now, gh=FakeGh([], {}), log=self.logs.append,
+                              workspace=os.path.join(self.tmp.name, "checkout"))
+
+    def test_page_limit_is_a_warning(self):
+        listing = [artefact(i, "eip-run-summary", 1000 + i, "2026-11-20T08:00:00Z")
+                   for i in range(1, fetch_artifacts.PAGE_SIZE * 2 + 1)]
+        original = fetch_artifacts.MAX_PAGES
+        fetch_artifacts.MAX_PAGES = 2
+        try:
+            found = fetch_artifacts.list_artefacts("a/b", "eip-run-summary", self.now - datetime.timedelta(days=28),
+                                                   FakeGh(listing, {}), self.logs.append)
+        finally:
+            fetch_artifacts.MAX_PAGES = original
+        self.assertEqual(len(found), fetch_artifacts.PAGE_SIZE * 2)
+        self.assertTrue(any("stopped at" in line for line in self.logs))
+
     def test_destination_must_be_empty(self):
         os.makedirs(self.dest)
         pathlib.Path(self.dest, "stale").write_text("x")
@@ -500,6 +539,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(job["permissions"], {"issues": "write", "actions": "read"})
         self.assertEqual(list(self.issue_data[True]), ["workflow_call"])
         self.assertEqual(list(self.issue_data[True]["workflow_call"]["inputs"]), ["artifact-prefix"])
+
+    def test_issue_workflow_edits_only_issues_it_authored(self):
+        self.assertIn('--author "app/github-actions"', self.issue_text)
+        self.assertIn('--label "${EIP_LABEL}"', self.issue_text)
+        self.assertEqual(self.issue_data["concurrency"]["cancel-in-progress"], False)
+        lookup = self.issue_text.index("gh issue list")
+        self.assertLess(lookup, self.issue_text.index("gh issue edit"))
+        list_command = self.issue_text[lookup:self.issue_text.index("--jq", lookup)]
+        self.assertIn("--author", list_command)
+        self.assertIn("--label", list_command)
+        self.assertIn("gh label create", self.issue_text)
+        self.assertIn("|| true", self.issue_text)
+        create = self.issue_text.index("gh issue create")
+        self.assertIn("--label", self.issue_text[create:create + 200])
 
     def test_issue_body_comes_only_from_the_escaped_report_file(self):
         self.assertEqual(self.issue_text.count("--body-file"), 2)

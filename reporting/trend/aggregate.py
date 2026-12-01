@@ -46,7 +46,6 @@ SKIP_REASONS = {
     "summary-schema-unsupported": "run-summary.json has an unsupported schema version",
     "summary-fields-missing": "run-summary.json has no usable timestamp or gate result",
     "outside-window": "run is outside the reporting window",
-    "duplicate-run": "run id already counted",
     "over-run-limit": "more runs than the run limit",
 }
 
@@ -271,7 +270,11 @@ def load_findings(path, run):
 
 
 def load_run(directory, key):
-    """Load one run directory. Returns (Run, None) or (None, skip-reason)."""
+    """Load one run directory. Returns (Run, None) or (None, skip-reason).
+
+    The folder is the run's identity: it is named by the fetcher from the artefact's workflow run, so a
+    RunId inside the summary never decides which runs count.
+    """
     summary, error = read_json_file(os.path.join(directory, SUMMARY_NAME), MAX_SUMMARY_BYTES)
     if error == "symlink":
         return None, "symlink"
@@ -293,10 +296,6 @@ def load_run(directory, key):
     run.moment = moment
     run.week = week_start(moment)
     run.gate_passed = gate
-    repository = as_text(ci_get(summary, "Repository"), 120)
-    run_id = as_text(ci_get(summary, "RunId"), 64)
-    if run_id:
-        run.key = (repository or "", run_id)
     run.active = as_int(ci_get(summary, "ActiveFindings")) or 0
     run.suppressed = as_int(ci_get(summary, "SuppressedFindings")) or 0
     run.severities = count_map(ci_get(summary, "CountsBySeverity"))
@@ -344,13 +343,21 @@ def load_run(directory, key):
     return run, None
 
 
+def entry_order(entry):
+    """Order run folders by number when the name is a run id, then by name."""
+    name = entry.name
+    if name.isascii() and name.isdigit():
+        return (0, int(name), name)
+    return (1, 0, name)
+
+
 def load_runs(runs_dir, now, days):
     """Load every run under runs_dir. Returns (runs, skipped, degraded, entries_seen)."""
     skipped, degraded = {}, {}
-    runs, seen_keys = [], set()
+    runs = []
     entries_seen = 0
     try:
-        entries = sorted(os.scandir(runs_dir), key=lambda entry: entry.name)
+        entries = sorted(os.scandir(runs_dir), key=entry_order)
     except OSError:
         entries = []
     cutoff = now - datetime.timedelta(days=days) if days else None
@@ -376,10 +383,6 @@ def load_runs(runs_dir, now, days):
         if (cutoff and run.moment < cutoff) or run.moment > now + datetime.timedelta(days=1):
             skipped["outside-window"] = skipped.get("outside-window", 0) + 1
             continue
-        if run.key in seen_keys:
-            skipped["duplicate-run"] = skipped.get("duplicate-run", 0) + 1
-            continue
-        seen_keys.add(run.key)
         for code in run.degraded:
             degraded[code] = degraded.get(code, 0) + 1
         runs.append(run)

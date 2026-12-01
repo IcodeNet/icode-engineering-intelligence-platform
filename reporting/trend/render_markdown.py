@@ -11,7 +11,7 @@ import unicodedata
 from aggregate import DEGRADED_REASONS, SKIP_REASONS
 
 MAX_CELL = 120
-MAX_BODY_CHARS = 60000
+MAX_BODY_BYTES = 60000
 
 
 def clean(text, limit=MAX_CELL):
@@ -163,6 +163,7 @@ def render(report, title="EIP trend report", repository=None):
         lines.append("")
 
     body = "\n".join(lines).rstrip() + "\n"
-    if len(body) > MAX_BODY_CHARS:
-        body = body[:MAX_BODY_CHARS].rsplit("\n", 1)[0] + "\n"
+    raw = body.encode("utf-8")
+    if len(raw) > MAX_BODY_BYTES:
+        body = raw[:MAX_BODY_BYTES].decode("utf-8", "ignore").rsplit("\n", 1)[0] + "\n"
     return body
