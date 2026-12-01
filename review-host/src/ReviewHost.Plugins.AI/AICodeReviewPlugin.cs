@@ -185,6 +185,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         var timeout = TimeSpan.FromSeconds(aiConfig.TimeoutSeconds);
         var format = AiResponseFormatNames.FromText(aiConfig.ResponseFormat);
+        // One deadline of ai.timeoutSeconds covers the first call, a format fallback and the repair call.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
 
         AiChatResponse response;
         try
@@ -205,7 +207,10 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             Console.WriteLine("AICodeReview: the reply is not valid JSON; asking once more.");
             try
             {
-                var repair = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage + RepairFollowUp, aiConfig.MaxTokens, timeout, response.ResponseFormat));
+                var remaining = timeout - clock.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    throw new AiTimeoutException(timeout, 0);
+                var repair = client.Complete(new AiChatRequest(deployment, systemPrompt, userMessage + RepairFollowUp, aiConfig.MaxTokens, remaining, response.ResponseFormat));
                 attempts += repair.Attempts;
                 usage = AddUsage(usage, repair.Usage);
                 response = repair;
@@ -277,6 +282,7 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         var (reason, attempts) = ex switch
         {
             AiProviderException provider => (AiAuditReasons.ForHttpStatus(provider.Status), provider.Attempts),
+            AiTimeoutException timedOut => (AiAuditReasons.Timeout, timedOut.Attempts),
             TimeoutException => (AiAuditReasons.Timeout, 1),
             _ => (AiAuditReasons.ProviderError, 1)
         };

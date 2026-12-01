@@ -224,9 +224,11 @@ public class AiOpenAiCompatibleTests
     [Fact]
     public void ResolveOpenAiBaseUrl_OpenAiWithABaseUrl_NeedsItsHostInTheList()
     {
-        Assert.Equal("https://gateway.acme-co.example/v1/", AiClientFactory.ResolveOpenAiBaseUrl("openai", BaseUrl, false, new[] { Host }).AbsoluteUri);
-        Assert.Throws<AiConfigurationException>(() => AiClientFactory.ResolveOpenAiBaseUrl("openai", BaseUrl, false, null));
-        Assert.Throws<AiConfigurationException>(() => AiClientFactory.ResolveOpenAiBaseUrl("openai", BaseUrl, false, new[] { "other.acme-co.example" }));
+        Assert.Equal("https://gateway.acme-co.example/v1/", AiClientFactory.ResolveOpenAiBaseUrl("openai-compatible", BaseUrl, false, new[] { Host }).AbsoluteUri);
+        Assert.Throws<AiConfigurationException>(() => AiClientFactory.ResolveOpenAiBaseUrl("openai-compatible", BaseUrl, false, null));
+        Assert.Throws<AiConfigurationException>(() => AiClientFactory.ResolveOpenAiBaseUrl("openai-compatible", BaseUrl, false, new[] { "other.acme-co.example" }));
+        // The openai provider is pinned to its own host: a base URL is refused even when the host is listed.
+        Assert.Throws<AiConfigurationException>(() => AiClientFactory.ResolveOpenAiBaseUrl("openai", BaseUrl, false, new[] { Host }));
     }
 
     [Theory]
@@ -480,13 +482,25 @@ public class AiOpenAiCompatibleTests
     [Fact]
     public void Complete_JsonSchemaAnsweredWith400Twice_FailsWithTheStatus_AfterTwoRequestsOnly()
     {
-        var server = new FakeServer { Otherwise = Error(HttpStatusCode.BadRequest) };
+        var server = new FakeServer { Otherwise = Error(HttpStatusCode.BadRequest, "unsupported response_format") };
 
         var ex = Assert.Throws<AiProviderException>(() => Client(server).Complete(Request(AiResponseFormat.JsonSchema)));
 
         Assert.Equal(400, ex.Status);
         Assert.Equal(2, ex.Attempts);
         Assert.Equal(2, server.Requests.Count);
+    }
+
+    [Fact]
+    public void Complete_JsonSchemaAnsweredWithAnotherKindOf400_IsNotRepeated()
+    {
+        var server = new FakeServer { Otherwise = Error(HttpStatusCode.BadRequest, "the context length of the model is exceeded") };
+
+        var ex = Assert.Throws<AiProviderException>(() => Client(server).Complete(Request(AiResponseFormat.JsonSchema)));
+
+        Assert.Equal(400, ex.Status);
+        Assert.Equal(1, ex.Attempts);
+        Assert.Single(server.Requests);
     }
 
     [Fact]
@@ -578,6 +592,76 @@ public class AiOpenAiCompatibleTests
         var call = context.AiAudit.Call!;
         Assert.Equal("provider-error", call.Reason);
         Assert.DoesNotContain("private-endpoint", JsonSerializer.Serialize(call));
+    }
+
+    // ----- One deadline for the first call, the fallback and the repair call -----
+
+    private sealed class ScriptedClient : IAiChatClient
+    {
+        private readonly Queue<(TimeSpan Delay, string Text)> _replies;
+
+        public ScriptedClient(params (TimeSpan Delay, string Text)[] replies)
+        {
+            _replies = new Queue<(TimeSpan, string)>(replies);
+        }
+
+        public List<TimeSpan> Timeouts { get; } = new();
+
+        public string Provider => "stub-provider";
+
+        public AiChatResponse Complete(string model, string systemPrompt, string userMessage, int maxOutputTokens) => throw new NotSupportedException();
+
+        public AiChatResponse Complete(AiChatRequest request)
+        {
+            Timeouts.Add(request.Timeout);
+            var (delay, text) = _replies.Dequeue();
+            if (delay > TimeSpan.Zero)
+                Thread.Sleep(delay);
+            return new AiChatResponse(text, new AiUsage(10, 5));
+        }
+    }
+
+    [Fact]
+    public void Review_TheRepairCall_GetsOnlyWhatIsLeftOfTheDeadline()
+    {
+        var client = new ScriptedClient((TimeSpan.FromMilliseconds(300), "not json"), (TimeSpan.Zero, ValidReply));
+
+        Review(Context(), client);
+
+        Assert.Equal(2, client.Timeouts.Count);
+        Assert.Equal(TimeSpan.FromSeconds(30), client.Timeouts[0]);
+        Assert.True(client.Timeouts[1] < TimeSpan.FromSeconds(30) - TimeSpan.FromMilliseconds(250));
+        Assert.True(client.Timeouts[1] > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void Review_ASlowReplyThatIsNotJson_LeavesNoTimeForTheRepair_AndTheAuditKeepsTheTimeout()
+    {
+        var client = new ScriptedClient((TimeSpan.FromMilliseconds(1300), "not json"), (TimeSpan.Zero, ValidReply));
+        var context = Context();
+
+        var findings = Review(context, client, PolicyConfig() with { TimeoutSeconds = 1 });
+
+        Assert.Empty(findings);
+        Assert.Single(client.Timeouts);
+        var call = context.AiAudit.Call!;
+        Assert.Equal(AiAuditStatus.Failed, call.Status);
+        Assert.Equal("timeout", call.Reason);
+        Assert.Equal(1, call.Attempts);
+        Assert.Equal(10, call.Usage!.InputTokens);
+    }
+
+    [Fact]
+    public void Review_ATimeoutAfterAFormatFallback_CountsBothRequests()
+    {
+        var client = new ThrowingClient(new AiTimeoutException(TimeSpan.FromSeconds(30), 2));
+        var context = Context();
+
+        Review(context, client);
+
+        var call = context.AiAudit.Call!;
+        Assert.Equal("timeout", call.Reason);
+        Assert.Equal(2, call.Attempts);
     }
 
     private sealed class ThrowingClient : IAiChatClient

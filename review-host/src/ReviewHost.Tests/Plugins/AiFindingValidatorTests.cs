@@ -49,6 +49,26 @@ public class AiFindingValidatorTests
     private static AiValidationResult Validate(string? diff, params Finding[] findings) =>
         new AiFindingValidator(diff).Validate(findings);
 
+    [Fact]
+    public void Validate_APureRename_KeepsAFileLevelFinding_AndDropsALineFinding()
+    {
+        var diff = Diff("diff --git a/src/old.cs b/src/new.cs", "similarity index 100%", "rename from src/old.cs", "rename to src/new.cs");
+
+        var result = Validate(diff, F("src/new.cs", line: null), F("src/new.cs", line: 3));
+
+        Assert.Single(result.Findings);
+        Assert.Equal(1, result.Counts.LineNotInDiff);
+    }
+
+    [Fact]
+    public void Validate_APathWithAnAPrefix_IsResolved()
+    {
+        var result = Validate(TwoFileDiff, F("a/src/a.cs", line: 11));
+
+        Assert.Single(result.Findings);
+        Assert.Equal(0, result.Counts.FileNotInDiff);
+    }
+
     // ----- File and line against the diff -----
 
     [Fact]

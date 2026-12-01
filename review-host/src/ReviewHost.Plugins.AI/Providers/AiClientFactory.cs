@@ -120,7 +120,11 @@ public static class AiClientFactory
         }
 
         // openai and openai-compatible.
-        if (string.IsNullOrWhiteSpace(config.BaseUrl))
+        if (provider == OpenAi && !string.IsNullOrWhiteSpace(config.BaseUrl))
+        {
+            warnings.Add("ai.baseUrl: provider openai always uses its own host; use provider openai-compatible for another host; AI review skipped.");
+        }
+        else if (string.IsNullOrWhiteSpace(config.BaseUrl))
         {
             if (provider == OpenAiCompatible)
                 warnings.Add("ai.baseUrl: this provider needs a base URL; AI review skipped.");
@@ -173,12 +177,15 @@ public static class AiClientFactory
     }
 
     /// <summary>
-    /// The base URL of the OpenAI chat completions API. <c>openai</c> without <c>ai.baseUrl</c> is <see cref="OpenAiDefaultBaseUrl"/>; with a non-empty
-    /// <c>ai.allowedHosts</c> that list must name its host. Any <c>ai.baseUrl</c>, and every <c>openai-compatible</c> endpoint, must pass
+    /// The base URL of the OpenAI chat completions API. <c>openai</c> is always <see cref="OpenAiDefaultBaseUrl"/> (an <c>ai.baseUrl</c> is refused: another host needs <c>openai-compatible</c>); with a non-empty
+    /// <c>ai.allowedHosts</c> that list must name its host. Every <c>openai-compatible</c> endpoint must pass
     /// <see cref="AiEndpointGuard"/> and have its host in <c>ai.allowedHosts</c>. The path is kept as written and ends in a slash; a query and a fragment are dropped.
     /// </summary>
     internal static Uri ResolveOpenAiBaseUrl(string provider, string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string>? allowedHosts)
     {
+        if (provider == OpenAi && !string.IsNullOrWhiteSpace(baseUrl))
+            throw new AiConfigurationException("ai.baseUrl is not used by provider openai; use provider openai-compatible for another host");
+
         if (string.IsNullOrWhiteSpace(baseUrl))
         {
             if (provider == OpenAiCompatible)

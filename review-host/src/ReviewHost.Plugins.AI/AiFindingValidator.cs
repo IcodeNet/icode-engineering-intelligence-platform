@@ -99,7 +99,8 @@ internal sealed class AiFindingValidator
 
         if (_diff.Files.TryGetValue(path, out var actual))
             return actual;
-        if (path.StartsWith("b/", StringComparison.Ordinal) && _diff.Files.TryGetValue(path[2..], out actual))
+        if ((path.StartsWith("b/", StringComparison.Ordinal) || path.StartsWith("a/", StringComparison.Ordinal))
+            && _diff.Files.TryGetValue(path[2..], out actual))
             return actual;
         return null;
     }

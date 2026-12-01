@@ -9,10 +9,10 @@ AI review is advisory. AI findings never gate a merge, whichever provider serves
 | `ai.provider` | Endpoint | Key variable | `ai.baseUrl` |
 |---------------|----------|--------------|--------------|
 | `azure-openai` (default) | `https://<resource>.openai.azure.com/openai/v1/` from `AZURE_AI_ENDPOINT` | `AZURE_AI_KEY` (required) | Optional; replaces `AZURE_AI_ENDPOINT` |
-| `openai` | `https://api.openai.com/v1/` | `OPENAI_API_KEY` (required) | Optional; needs its host in `ai.allowedHosts` |
+| `openai` | `https://api.openai.com/v1/` | `OPENAI_API_KEY` (required) | Not used: a value is refused (use `openai-compatible` for another host) |
 | `openai-compatible` | Your server, at `ai.baseUrl` | `EIP_AI_API_KEY` (optional) | Required; needs its host in `ai.allowedHosts` |
 
-All three use the OpenAI chat completions API through the same client, so no extra package is needed. `AZURE_AI_DEPLOYMENT` still overrides `ai.model` for `azure-openai`; the other providers take the model from `ai.model`.
+All three use the OpenAI chat completions API through the same client, so no extra package is needed. `AZURE_AI_DEPLOYMENT` overrides `ai.model` for `azure-openai`; the other providers take the model from `ai.model`.
 
 `openai-compatible` covers any server that serves `POST <baseUrl>/chat/completions` in the OpenAI format: a self-hosted inference server such as vLLM, a local model server that exposes an OpenAI endpoint, or a gateway that routes to other providers (see [Gateways](#gateways)). When `EIP_AI_API_KEY` is not set, the client sends the placeholder bearer value `unused`, which a server that needs no key ignores.
 
@@ -45,12 +45,14 @@ ai:
 
 The policy is read from the base commit by default (`policy-source: base`), so a pull request cannot change the endpoint, the allow-list or the key it is judged with.
 
+`ai.allowedHosts` sits in the same policy file as `ai.baseUrl`, so it protects only when the policy comes from the base commit. With `policy-source: head`, a pull request can set `ai.provider`, `ai.baseUrl` and `ai.allowedHosts` together, and the API key and the redacted diff go to the host that the pull request names. Use `policy-source: base` for any repository that has AI review on. A gating run does not fall back to the head policy (the `head-fallback` rule in [VERIFICATION.md](../review-host/VERIFICATION.md)); only an advisory run can.
+
 ## Endpoint allow-list
 
 `ai.baseUrl` is the one place where the policy can name a host that receives the API key and the redacted diff, so it is checked twice before any request is built:
 
 1. The endpoint guard requires an absolute `https` URL with no user information. It refuses `localhost`, single-label names, names under `.localhost`, `.local`, `.internal` and `.localdomain`, and loopback, private, carrier-grade NAT, unspecified and multicast addresses, unless `ai.allowPrivateNetwork` is `true`. It refuses link-local addresses, including the cloud metadata address `169.254.169.254`, with every setting. An IPv6 address that carries an IPv4 address is checked as that IPv4 address.
-2. The host must be one of `ai.allowedHosts`. `openai-compatible` and `openai` need the list whenever `ai.baseUrl` is set; with an empty list the endpoint is refused. `openai` without `ai.baseUrl` uses `api.openai.com`; when `ai.allowedHosts` is not empty it must list that host too. For `azure-openai`, a non-empty list is checked against `ai.baseUrl` in the same way; `AZURE_AI_ENDPOINT` is a value you set and is not checked against the list.
+2. The host must be one of `ai.allowedHosts`. `openai-compatible` needs the list; with an empty list the endpoint is refused. `openai` always uses `api.openai.com` and refuses an `ai.baseUrl`, so a key meant for OpenAI cannot be pointed at another host by a policy edit; when `ai.allowedHosts` is not empty it must list `api.openai.com` too. For `azure-openai`, a non-empty list is checked against `ai.baseUrl` in the same way; `AZURE_AI_ENDPOINT` is a value you set and is not checked against the list.
 
 A refused endpoint makes no call. The run adds one Info `EIP-Config` finding that names the policy key and the reason, never the URL, and `Ai.Status` is `skipped`.
 
@@ -66,14 +68,16 @@ To set it up:
 1. Decide which host serves the model and put exactly that name in `ai.allowedHosts`.
 2. Set `ai.provider: openai-compatible` and `ai.baseUrl` to the full endpoint, including `/v1` if the server expects it.
 3. Set `ai.model` to the model name the server expects.
-4. Store the key, if the server needs one, as `EIP_AI_API_KEY` in your CI secret store.
+4. If the server needs a key, make it available as `EIP_AI_API_KEY` in the environment of the Review Host process.
+
+The reusable workflow maps only the `AZURE_*` secrets to the Review Host today. `OPENAI_API_KEY` and `EIP_AI_API_KEY` apply when the host runs outside the reusable workflow, for example on your own runner or in your own job. Through the reusable workflow, `openai` is skipped and `openai-compatible` runs without a key.
 5. Open a pull request and read `Ai.Status`, `Ai.Reason` and the `EIP-Config` findings in the run.
 
 ## Gateways
 
 A gateway is a service that accepts the OpenAI format and routes the call to one or more providers. EIP reaches a gateway through `openai-compatible`. EIP never installs, bundles or starts a gateway; you run it, and it becomes another party that sees every prompt.
 
-LiteLLM, a widely used open-source gateway, had compromised releases of its PyPI package and Docker images twice in 2026. If you run a gateway:
+LiteLLM, a widely used open-source gateway, had two supply-chain incidents in 2026. In March, PyPI versions 1.82.7 and 1.82.8 were compromised. On 21 October, version 1.107.0 was compromised on PyPI and in the Docker images. If you run a gateway:
 
 - Pin the container image by digest (`image@sha256:...`), never by `latest` or another moving tag, and update the digest only after you have read the vendor's release notes and incident notices.
 - Restrict the gateway's outbound network access to the providers it needs.
@@ -93,12 +97,12 @@ Which models honour a response schema depends on the model the gateway routes to
 | `json-schema` | `response_format` of type `json_schema` with the findings schema (every property required, no length or numeric limits) | The server and model support structured output |
 | `none` | No `response_format`; only the prompt asks for JSON | The server rejects `response_format` |
 
-With `json-schema`, a server that answers HTTP 400 gets the call once more in `json-object` mode. The audit records the change in `Ai.ResponseFormat` and `Ai.ResponseFormatFallback`. A `400` for `json-object` or `none` is not repeated. Whether a server accepts `json-schema` varies by server, version and model, so the default is `json-object`.
+With `json-schema`, a server that answers HTTP 400 gets the call once more in `json-object` mode. The audit records the change in `Ai.ResponseFormat` and `Ai.ResponseFormatFallback`. The repeat happens only when the error body names `response_format` or `json_schema`; another `400`, such as a context-length error, is recorded as `http-400` without a second request. A `400` for `json-object` or `none` is not repeated. The body is read for that check only and is never stored or logged. The cost budget does not count the repeat or the repair call up front; their usage is added to the audit afterwards. Whether a server accepts `json-schema` varies by server, version and model, so the default is `json-object`.
 
 The reply is untrusted text. The host reads it entry by entry and keeps only what passes the finding validator:
 
 - A finding needs a `file` and a `message`; an entry without them is dropped as unreadable.
-- The file must be one the diff changes, and a `line` must lie inside a changed hunk of that file (context lines of the hunk included). A finding without a line is a file-level finding and stays. A finding for another file or line is dropped.
+- The file must be one the diff changes, and a `line` must lie inside a changed hunk of that file (context lines of the hunk included). A finding without a line is a file-level finding and stays. A finding for another file or line is dropped. A path with an `a/` or `b/` prefix is read as the path without it. A file that was only renamed has no changed line, so a finding on its new path stays only when it has no line.
 - Severity is capped at `Major`. A model cannot raise a `Blocker`.
 - A message or suggestion over 1000 characters, or a category over 40, is cut. A rule id outside letters, digits and `. _ : -` is replaced by `AI-General`. Confidence is limited to 0 to 1.
 - Properties the model adds are ignored.
@@ -114,7 +118,7 @@ A failed call returns no findings and never fails the run. `Ai.Status` is `faile
 | Reason | Cause |
 |--------|-------|
 | `http-<status>`, for example `http-429` | The provider answered an HTTP error status. The client retries a `429`, a `5xx` or a network error up to twice before it gives up, inside `ai.timeoutSeconds`. |
-| `timeout` | The call did not finish within `ai.timeoutSeconds`. |
+| `timeout` | The AI step did not finish within `ai.timeoutSeconds`. One deadline covers the first call, a format repeat and the repair call; the repair call gets only the time that is left. |
 | `reply-not-json` | The reply, and the one repeat, were not JSON. |
 | `output-truncated` | The reply stopped at the token limit and could not be read. |
 | `provider-error` | Another error, such as a network failure. |

@@ -62,7 +62,7 @@ internal sealed class MeaiAiChatClient : IAiChatClient
                         attempts,
                         fellBack);
                 }
-                catch (ClientResultException ex) when (format == AiResponseFormat.JsonSchema && ex.Status == 400)
+                catch (ClientResultException ex) when (format == AiResponseFormat.JsonSchema && ex.Status == 400 && IsFormatRejection(ex))
                 {
                     // The provider does not accept the schema (or this model does not): ask once more for a JSON object.
                     format = AiResponseFormat.JsonObject;
@@ -77,8 +77,28 @@ internal sealed class MeaiAiChatClient : IAiChatClient
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            throw new TimeoutException($"The AI call did not finish within {timeout.TotalSeconds:0} seconds.");
+            throw new AiTimeoutException(timeout, attempts);
         }
+    }
+
+    /// <summary>
+    /// True when the HTTP 400 body names the response format (<c>response_format</c> or <c>json_schema</c>), so only a rejected format is
+    /// repeated in JSON object mode. Any other 400, such as a context-length error, is not repeated. The body is only inspected, never kept or logged.
+    /// </summary>
+    internal static bool IsFormatRejection(ClientResultException ex)
+    {
+        string body;
+        try
+        {
+            body = ex.GetRawResponse()?.Content?.ToString() ?? "";
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+
+        return body.Contains("response_format", StringComparison.OrdinalIgnoreCase)
+            || body.Contains("json_schema", StringComparison.OrdinalIgnoreCase);
     }
 
     private ChatResponse Send(List<ChatMessage> messages, AiChatRequest request, AiResponseFormat format, CancellationToken token)

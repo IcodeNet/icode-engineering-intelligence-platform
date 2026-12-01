@@ -14,7 +14,7 @@ public sealed class AddedLines
     public Dictionary<string, List<ScanLine>> ByFile { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> Order { get; } = [];
 
-    /// <summary>Every file the diff names with a <c>+++</c> header, deleted files excluded, whether or not it has a hunk.</summary>
+    /// <summary>Every file the diff names with a <c>+++</c> header or a <c>rename to</c> header, deleted files excluded, whether or not it has a hunk.</summary>
     public HashSet<string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The new-file line range of each hunk (context lines included) per file. A hunk that adds no new-file line has no range.</summary>
@@ -97,6 +97,13 @@ public static class UnifiedDiffLines
                 file = ParseFileHeader(raw[4..]);
                 if (file != null)
                     result.Files.Add(file);
+            }
+            else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                // A pure rename has no +++ header; its new path still counts as a file of the diff (file-level findings only, it has no hunk).
+                var renamed = raw["rename to ".Length..].Trim();
+                if (renamed.Length > 0 && renamed[0] != '"')
+                    result.Files.Add(renamed);
             }
             else if (HunkHeader.Match(raw) is { Success: true } m)
             {

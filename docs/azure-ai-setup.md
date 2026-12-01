@@ -202,7 +202,7 @@ What the guard does not cover:
 
 A refused `ai.baseUrl` skips AI review and adds one Info `EIP-Config` finding that names the reason and never the URL.
 
-`ai.timeoutSeconds` bounds one provider call (1 to 600, default 60). The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding.
+`ai.timeoutSeconds` bounds the AI step (1 to 600, default 60): one deadline covers the first call, a format repeat and the repair call. The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding.
 
 The OpenAI SDK has its own network timeout, which EIP sets to `ai.timeoutSeconds` plus 5 seconds so that the SDK never ends a call before EIP does. The SDK retries a call at most twice, after a transient failure such as a 429 or 5xx response or a network error. Every attempt and every wait between attempts falls inside `ai.timeoutSeconds`, because EIP cancels the whole call when that time passes.
 
@@ -308,7 +308,7 @@ Redaction and `ai.minConfidence` run in the host, independent of the model clien
 | Plugin returns empty findings | Check that `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` are set, that `ai.provider` is `azure-openai` and that `ai.baseUrl` (if set) passes the endpoint guard; check console output and the `EIP-Config` findings |
 | `PluginFailure` finding for AICodeReview | Check the endpoint is the resource root (`https://<resource>.openai.azure.com/`); check API key is valid; check model deployment name |
 | High cost | Reduce `maxTokens`; reduce `costBudgetPerRun`; large PRs are truncated automatically |
-| Timeout | One call is cancelled after `ai.timeoutSeconds` (default 60) and recorded as `failed`; the plugin timeout is the larger of `gate.pluginTimeoutSeconds` (default 30) and `ai.timeoutSeconds` plus 5; Azure AI Foundry typically responds in 5-15s |
+| Timeout | The AI step is cancelled after `ai.timeoutSeconds` (default 60) and recorded as `failed`; the plugin timeout is the larger of `gate.pluginTimeoutSeconds` (default 30) and `ai.timeoutSeconds` plus 5; Azure AI Foundry typically responds in 5-15s |
 | "Model not found" error | Verify `AZURE_AI_DEPLOYMENT` matches the deployment name in Azure portal (not the model name) |
 
 ---
