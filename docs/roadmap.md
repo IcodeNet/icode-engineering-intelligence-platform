@@ -15,6 +15,10 @@ The inspection engine and its place in the PR workflow.
 - Reusable GitHub Actions workflow on the merge ref, artefact upload and a single sticky PR comment
 - Hardening: size limits, binary skip, pinned actions, fork safety, artefacts on failure
 - Onboarding docs and a workflow template so any company's repository can adopt EIP
+- A five-minute onboarding guide with a worked example, `docs/add-eip-to-your-repo.md`
+- A CI self-test that runs the reusable review workflow on EIP's own pull requests and checks that the findings and run summary artefacts parse
+- The review workflow runs without a token secret for a public EIP repository, using the run token instead
+- `AGENTS.md` for contributors: rules, build and test commands and writing rules
 
 ## Phase 2: Enterprise trust (delivered)
 
@@ -25,6 +29,7 @@ What makes the output auditable and safe to rely on.
 - SARIF 2.1.0 output with inline Code Scanning annotations
 - Suppression engine (inline `eip-ignore` and policy-level with expiry)
 - Stable fingerprints for de-duplication and analytics
+- Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
 
 ## Phase 3: Extensibility (delivered)
@@ -46,6 +51,7 @@ Deeper signal and the data to act on it.
 - Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
 - Finding persistence in Azure Blob Storage
 - `run-summary.json` with trend aggregates and a weekly trend report
+- A default repo-health report generator that needs only Python 3, with a workflow template that needs no pnpm and a synthetic sample report
 - PR title, body and full Azure DevOps work-item context
 
 ---
@@ -58,7 +64,6 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 
 | Capability | What it adds |
 |-----------|--------------|
-| **PR and ticket intent in the AI prompt** | Send the PR title, a truncated body and linked work-item titles with the diff, so AI feedback is judged against the change's goal. |
 | **Repository skills as AI context** | Optionally read `.agents/skills/**` (and `AGENTS.md`) into the AI review prompt, within a character budget. See [plan-repo-skills-context.md](plan-repo-skills-context.md). |
 | **MCP work-item provider** | An alternative `IWorkItemContextProvider` that uses MCP when available, with the same context shape. |
 | **AI governance and audit trail** | Per-run AI usage (tokens, cost), confidence thresholds and an optional human-review-required flag, recorded in an audit artefact. |
