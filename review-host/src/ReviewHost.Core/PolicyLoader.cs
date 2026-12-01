@@ -207,6 +207,7 @@ public static class PolicyLoader
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),
         ("ai", "enabled", false),
+        ("ai", "allowPrivateNetwork", false),
         ("persistence", "enabled", false),
         ("crossRepo", "enabled", false),
         ("incidentFeedback", "enabled", false),
@@ -633,7 +634,10 @@ public static class PolicyLoader
         if (section == null)
             return new AIConfig();
         var enabled = GetBool(section, "enabled", false);
-        var deployment = GetString(section, "deployment") ?? "gpt-4o";
+        var deployment = GetString(section, "model") ?? GetString(section, "deployment") ?? "gpt-4o";
+        var provider = GetString(section, "provider")?.Trim().ToLowerInvariant();
+        var baseUrl = GetString(section, "baseUrl")?.Trim();
+        var timeoutSeconds = GetInt(section, "timeoutSeconds") is { } rawTimeout && rawTimeout > 0 ? Math.Min(rawTimeout, 600) : 60;
         var maxTokens = GetInt(section, "maxTokens") ?? 4096;
         var budget = 0.10m;
         if (GetString(section, "costBudgetPerRun") is { } budgetStr && decimal.TryParse(budgetStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var b))
@@ -647,6 +651,10 @@ public static class PolicyLoader
         {
             Enabled = enabled,
             Deployment = deployment,
+            Provider = string.IsNullOrEmpty(provider) ? "azure-openai" : provider,
+            BaseUrl = string.IsNullOrEmpty(baseUrl) ? null : baseUrl,
+            AllowPrivateNetwork = GetBool(section, "allowPrivateNetwork", false),
+            TimeoutSeconds = timeoutSeconds,
             MaxTokens = maxTokens,
             CostBudgetPerRun = budget,
             PromptVersion = promptVersion,

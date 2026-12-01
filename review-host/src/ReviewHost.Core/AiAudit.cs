@@ -11,7 +11,7 @@ public sealed record AiAudit
 {
     /// <summary>The value of <c>ai.enabled</c> in the effective policy.</summary>
     public bool Enabled { get; init; }
-    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
+    /// <summary><c>disabled</c> (policy off), <c>skipped</c> (policy on, no call made: no credentials, no diff, an unsupported provider, a refused <c>ai.baseUrl</c> or the plugin is off), <c>completed</c> or <c>failed</c> (the call threw, or the plugin timed out or threw).</summary>
     public string Status { get; init; } = AiAuditStatus.Disabled;
     /// <summary>The provider that served the call, for example <c>azure-openai</c>. Never an endpoint URL or a key.</summary>
     public string? Provider { get; init; }

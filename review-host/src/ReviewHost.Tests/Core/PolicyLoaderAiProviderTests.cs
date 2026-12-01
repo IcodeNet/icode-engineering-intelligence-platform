@@ -1,0 +1,173 @@
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+/// <summary>The <c>ai.provider</c>, <c>ai.model</c>, <c>ai.baseUrl</c>, <c>ai.allowPrivateNetwork</c> and <c>ai.timeoutSeconds</c> policy keys.</summary>
+public class PolicyLoaderAiProviderTests
+{
+    private static string WriteTempPolicy(string yaml)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eip-test-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(path, yaml);
+        return path;
+    }
+
+    private static AIConfig Load(string yaml)
+    {
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            return PolicyLoader.LoadAIConfig(path);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Defaults_AreAzureOpenAi_NoBaseUrl_PrivateNetworkOff_AndSixtySeconds()
+    {
+        var config = new AIConfig();
+
+        Assert.Equal("azure-openai", config.Provider);
+        Assert.Null(config.BaseUrl);
+        Assert.False(config.AllowPrivateNetwork);
+        Assert.Equal(60, config.TimeoutSeconds);
+        Assert.Equal("gpt-4o", config.Model);
+
+        var loaded = Load("""
+            schemaVersion: "1.0"
+            ai:
+              enabled: true
+            """);
+        Assert.Equal("azure-openai", loaded.Provider);
+        Assert.Null(loaded.BaseUrl);
+        Assert.False(loaded.AllowPrivateNetwork);
+        Assert.Equal(60, loaded.TimeoutSeconds);
+        Assert.Equal("gpt-4o", loaded.Model);
+    }
+
+    [Fact]
+    public void LoadAIConfig_ReadsTheProviderKeys()
+    {
+        var config = Load("""
+            schemaVersion: "1.0"
+            ai:
+              enabled: true
+              provider: Azure-OpenAI
+              model: gpt-4.1
+              baseUrl: " https://gateway.acme-co.example/azure "
+              allowPrivateNetwork: true
+              timeoutSeconds: 25
+            """);
+
+        Assert.Equal("azure-openai", config.Provider);
+        Assert.Equal("gpt-4.1", config.Model);
+        Assert.Equal("gpt-4.1", config.Deployment);
+        Assert.Equal("https://gateway.acme-co.example/azure", config.BaseUrl);
+        Assert.True(config.AllowPrivateNetwork);
+        Assert.Equal(25, config.TimeoutSeconds);
+    }
+
+    [Fact]
+    public void LoadAIConfig_ModelIsAnAliasOfDeployment_AndModelWinsWhenBothAreSet()
+    {
+        var deploymentOnly = Load("""
+            ai:
+              deployment: acme-deployment
+            """);
+        var modelOnly = Load("""
+            ai:
+              model: acme-model
+            """);
+        var both = Load("""
+            ai:
+              model: acme-model
+              deployment: acme-deployment
+            """);
+
+        Assert.Equal("acme-deployment", deploymentOnly.Model);
+        Assert.Equal("acme-model", modelOnly.Model);
+        Assert.Equal("acme-model", both.Model);
+    }
+
+    [Fact]
+    public void LoadAIConfig_ABlankProviderOrBaseUrl_FallsBackToTheDefaults()
+    {
+        var config = Load("""
+            ai:
+              provider: "  "
+              baseUrl: ""
+            """);
+
+        Assert.Equal("azure-openai", config.Provider);
+        Assert.Null(config.BaseUrl);
+    }
+
+    [Theory]
+    [InlineData("0", 60)]
+    [InlineData("-5", 60)]
+    [InlineData("soon", 60)]
+    [InlineData("1", 1)]
+    [InlineData("120", 120)]
+    [InlineData("600", 600)]
+    [InlineData("9999", 600)]
+    public void LoadAIConfig_TimeoutSeconds_IsLimitedToOneToSixHundred_AndDefaultsToSixty(string value, int expected)
+    {
+        var config = Load($"""
+            ai:
+              timeoutSeconds: {value}
+            """);
+
+        Assert.Equal(expected, config.TimeoutSeconds);
+    }
+
+    [Fact]
+    public void Validator_AcceptsTheNewKeys_AndReportsAWrongType()
+    {
+        var good = WriteTempPolicy("""
+            schemaVersion: "1.0"
+            ai:
+              enabled: true
+              provider: azure-openai
+              model: gpt-4o
+              baseUrl: https://gateway.acme-co.example/azure
+              allowPrivateNetwork: false
+              timeoutSeconds: 30
+            """);
+        var bad = WriteTempPolicy("""
+            schemaVersion: "1.0"
+            ai:
+              timeoutSeconds: soon
+            """);
+        try
+        {
+            Assert.DoesNotContain(PolicyValidator.Validate(good), w => w.StartsWith("ai.", StringComparison.Ordinal));
+            Assert.Contains("ai.timeoutSeconds: 'soon' is not a whole number; using the default", PolicyValidator.Validate(bad));
+        }
+        finally
+        {
+            File.Delete(good);
+            File.Delete(bad);
+        }
+    }
+
+    [Fact]
+    public void BooleanWarnings_CoverAllowPrivateNetwork()
+    {
+        var path = WriteTempPolicy("""
+            ai:
+              allowPrivateNetwork: perhaps
+            """);
+        try
+        {
+            var warning = Assert.Single(PolicyLoader.GetBooleanWarnings(path));
+            Assert.Equal("ai.allowPrivateNetwork: 'perhaps' is not a boolean; using false", warning);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

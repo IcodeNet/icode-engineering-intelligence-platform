@@ -29,7 +29,9 @@ Without `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` the plugin makes no call. A faile
 ```yaml
 ai:
   enabled: true
-  deployment: gpt-4o
+  provider: azure-openai
+  model: gpt-4o
+  timeoutSeconds: 60
   maxTokens: 4096
   costBudgetPerRun: 0.10
   promptVersion: v1
@@ -42,11 +44,15 @@ ai:
     apps/api: "Review .NET code for input validation, authorisation checks and resource leaks. Report only findings you are confident about."
 ```
 
+- `provider` selects the model client. `azure-openai` (the default) is the only provider; an unknown value skips AI review and adds an Info `EIP-Config` finding. The client calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` and asks for a JSON object (JSON object mode, not a JSON schema), so the deployment must support `response_format` of type `json_object`.
+- `model` is the model or deployment name. `deployment` is an alias; `model` wins when both are set.
+- `timeoutSeconds` (1 to 600, default 60) cancels one provider call that runs too long and records the AI call as `failed`. The host raises the plugin timeout to this value plus 5 seconds when `gate.pluginTimeoutSeconds` is lower.
+- `baseUrl` optionally replaces the endpoint from `AZURE_AI_ENDPOINT`. It must use `https` and must not name a loopback, link-local or private address; `allowPrivateNetwork: true` allows loopback and private-network hosts, never link-local ones such as `169.254.169.254`. A refused value skips AI review and adds an Info `EIP-Config` finding. See [azure-ai-setup.md](../azure-ai-setup.md#endpoint-and-timeout).
 - `costBudgetPerRun` caps the estimated input cost per run. A larger diff is cut to fit.
 - `minConfidence` (0 to 1, default 0) drops AI findings whose confidence is lower. The host applies it and counts the drops in `run-summary.json`. A finding without a confidence counts as 0.
 - `costPerMillionInputTokens` and `costPerMillionOutputTokens` have no default. Set them from the price list of the model you configure (the values above are examples). With both set, the run records `EstimatedCost`; with neither or only one, it records null. The budget check uses the input rate, or a planning rate of 2.50 per million tokens when none is set.
 - `systemPromptOverrides` maps a path prefix to a prompt. The longest matching prefix among the changed files wins. `ai.systemPrompt` sets one prompt for the whole repository.
-- The `AZURE_AI_DEPLOYMENT` secret, when set, takes precedence over `ai.deployment`.
+- The `AZURE_AI_DEPLOYMENT` secret, when set, takes precedence over `ai.model`.
 
 Pass `azure-ai-endpoint` and `azure-ai-key` (and optionally `azure-ai-deployment`) under `secrets:` in the caller workflow.
 

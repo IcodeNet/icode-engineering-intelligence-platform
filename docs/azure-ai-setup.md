@@ -2,6 +2,8 @@
 
 This guide covers provisioning Azure AI resources for the EIP AI code review plugin. The `AICodeReviewPlugin` calls Azure AI Foundry (or Azure OpenAI) to perform semantic code review on PR diffs and return structured findings. Secrets are redacted from the diff before sending to the model.
 
+The plugin reaches the model through a provider-neutral client built from `ai.provider` (`azure-openai`, the default and the only provider today). The `azure-openai` client uses the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI .NET SDK; the deployment name is sent as the model. EIP asks for a JSON object (JSON object mode, no JSON schema) and reads the findings from it.
+
 ---
 
 ## Prerequisites
@@ -14,7 +16,7 @@ This guide covers provisioning Azure AI resources for the EIP AI code review plu
 
 ## Option A: Azure AI Foundry (Recommended)
 
-Azure AI Foundry is the newer unified platform for AI models. It supports structured JSON output, which EIP uses to get findings in the exact `Finding` schema.
+Azure AI Foundry is the newer unified platform for AI models. It supports JSON object mode, which EIP uses to get findings as one JSON object that the host maps to the `Finding` shape.
 
 ### 1. Create an Azure AI Foundry resource
 
@@ -44,7 +46,7 @@ az cognitiveservices account create \
 
 ### 2. Deploy a model
 
-EIP requires a model that supports **structured output** (JSON schema response format). Recommended: **GPT-4o** or **GPT-4.1**.
+EIP requires a model whose deployment supports **JSON object mode** (`response_format` of type `json_object`). EIP does not send a JSON schema: the system prompt names the shape of the findings, and the plugin reads the reply tolerantly and drops what it cannot read. Recommended: **GPT-4o** or **GPT-4.1**.
 
 **Portal:**
 
@@ -100,7 +102,7 @@ az cognitiveservices account keys list \
 
 ## Option B: Azure OpenAI (Alternative)
 
-If you already have an Azure OpenAI resource, EIP works with it identically -- the `Azure.AI.OpenAI` SDK supports both.
+If you already have an Azure OpenAI resource, EIP works with it identically -- both resource types serve the Azure OpenAI v1 API that the client calls.
 
 Follow the same steps as Option A but use **Azure OpenAI** as the resource type. The endpoint and key format are the same.
 
@@ -113,7 +115,7 @@ Follow the same steps as Option A but use **Azure OpenAI** as the resource type.
 Set environment variables before running the Review Host:
 
 ```bash
-export AZURE_AI_ENDPOINT="https://acme-eip-ai.openai.azure.com/"
+export AZURE_AI_ENDPOINT="https://acme-eip-ai.openai.azure.com/"   # the resource root; EIP adds /openai/v1/
 export AZURE_AI_KEY="your-api-key-here"
 export AZURE_AI_DEPLOYMENT="gpt-4o"  # optional, defaults to gpt-4o
 ```
@@ -153,8 +155,12 @@ The AI plugin is configured via the `ai:` section in `policy.yml`:
 ```yaml
 ai:
   enabled: true
-  deployment: gpt-4o        # model deployment name
+  provider: azure-openai    # the only provider today (default); an unknown value skips AI review with an EIP-Config note
+  model: gpt-4o             # model deployment name; deployment is an alias, and model wins when both are set
+  timeoutSeconds: 60        # one provider call is cancelled after this long (1 to 600, default 60)
   maxTokens: 4096           # max completion tokens
+  # baseUrl: https://gateway.acme-co.example/azure   # optional endpoint override, checked by the endpoint guard (below)
+  # allowPrivateNetwork: false                       # true lets baseUrl name a loopback or private-network host
   costBudgetPerRun: 0.10    # cost cap per PR review run
   promptVersion: v1          # prompt template version
   minConfidence: 0.7        # drop AI findings below this confidence (0 to 1; default 0 keeps all)
@@ -174,7 +180,21 @@ Environment variables override policy values:
 |---------|-----------|----------|
 | `AZURE_AI_ENDPOINT` | `ai.endpoint` | Yes (no default) |
 | `AZURE_AI_KEY` | `ai.apiKey` | Yes (no default) |
-| `AZURE_AI_DEPLOYMENT` | `ai.deployment` | No (defaults to `gpt-4o`) |
+| `AZURE_AI_DEPLOYMENT` | `ai.model` (`ai.deployment`) | No (defaults to `gpt-4o`) |
+
+### Endpoint and timeout
+
+The client calls `https://<resource>.openai.azure.com/openai/v1/`. `AZURE_AI_ENDPOINT` is the resource root; EIP appends `/openai/v1/` unless the endpoint already ends with it. No `api-version` is sent.
+
+`ai.baseUrl`, when set, replaces the endpoint from `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`). The endpoint guard accepts it only when:
+
+- the URL is absolute, uses `https` and carries no user information;
+- the host is not `localhost`, a name ending in `.localhost`, `.local`, `.internal` or `.localdomain`, a single-label name, or a loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), carrier-grade NAT (`100.64.0.0/10`), unspecified, multicast or unique-local address, unless `ai.allowPrivateNetwork: true`;
+- the host is not a link-local address such as the cloud metadata address `169.254.169.254`, which `ai.allowPrivateNetwork` does not allow.
+
+The guard reads the URL as written and does not resolve names. A refused `ai.baseUrl` skips AI review and adds one Info `EIP-Config` finding that names the reason and never the URL. With the default `policy-source: base` the policy comes from the pull request base commit, so a pull request cannot change where its own diff is sent.
+
+`ai.timeoutSeconds` bounds one provider call. The call is cancelled when the time passes, the run records `Status: "failed"` with the provider and model, and the host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds`.
 
 The two rates are examples, not a price list: set them from your own Azure price list. With no rates, the run records no estimated cost. See [Audit trail](#audit-trail).
 
@@ -235,9 +255,9 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | Field | Meaning |
 |-------|---------|
 | `Enabled` | The value of `ai.enabled` in the effective policy |
-| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
-| `Provider` | A short label for the provider that served the call (`azure-openai` for the Azure client). Never an endpoint URL |
-| `Model` | The model or deployment name that was called. The endpoint and key are never recorded |
+| `Status` | `disabled` (policy off), `skipped` (policy on but no call made: no credentials, no diff, an unsupported `ai.provider`, a refused `ai.baseUrl`, or the plugin is off), `completed`, or `failed` (the call threw, or the plugin timed out or threw) |
+| `Provider` | A short label from the client factory for the provider that served the call (`azure-openai` for the Azure client). Never an endpoint URL |
+| `Model` | The model or deployment name from the configuration (`ai.model` or `AZURE_AI_DEPLOYMENT`). The endpoint and key are never recorded |
 | `PromptVersion` | The version of the built-in prompt templates |
 | `PromptSha256` | SHA-256 of the system prompt and the user-message templates, not of the PR content. A repository `systemPrompt` or `systemPromptOverrides` entry changes it |
 | `InputTokens`, `OutputTokens` | From the response usage; null when no response arrived |
@@ -260,7 +280,7 @@ Redaction and `ai.minConfidence` run in the host, independent of the model clien
 - **Secret redaction:** Before sending anything to Azure, EIP redacts all patterns matched by `secretScan.patterns` (AWS keys, GitHub PATs, private keys, etc.) and common PII (emails, IP addresses). This covers the diff, the pull request title and body, and linked work-item text, and runs before any text is truncated. Redacted content is replaced with `[REDACTED:<pattern-id>]`, and the number of replacements per source is recorded in the audit block.
 - **No endpoint or key in output:** The console log, the artefacts and the audit block never contain the endpoint, the key or an exception message from the service; a failed call logs only the exception type.
 - **API key storage:** Store API keys in GitHub Actions secrets or environment variables. Never commit them to policy.yml or code.
-- **Network:** Calls go to your Azure endpoint over HTTPS. No data is sent to third-party services.
+- **Network:** Calls go to your Azure endpoint over HTTPS. No data is sent to third-party services. An `ai.baseUrl` override must pass the endpoint guard (https, no loopback, link-local or private address unless `ai.allowPrivateNetwork` is true).
 - **Data residency:** Data stays in your Azure region. Choose a region that meets your compliance requirements.
 
 ---
@@ -269,10 +289,10 @@ Redaction and `ai.minConfidence` run in the host, independent of the model clien
 
 | Issue | Solution |
 |-------|----------|
-| Plugin returns empty findings | Check that `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` are set; check console output for warnings |
-| `PluginFailure` finding for AICodeReview | Check endpoint URL format (must include trailing `/`); check API key is valid; check model deployment name |
+| Plugin returns empty findings | Check that `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` are set, that `ai.provider` is `azure-openai` and that `ai.baseUrl` (if set) passes the endpoint guard; check console output and the `EIP-Config` findings |
+| `PluginFailure` finding for AICodeReview | Check the endpoint is the resource root (`https://<resource>.openai.azure.com/`); check API key is valid; check model deployment name |
 | High cost | Reduce `maxTokens`; reduce `costBudgetPerRun`; large PRs are truncated automatically |
-| Timeout | Default plugin timeout is 30s (`gate.pluginTimeoutSeconds`); increase for large diffs; Azure AI Foundry typically responds in 5-15s |
+| Timeout | One call is cancelled after `ai.timeoutSeconds` (default 60) and recorded as `failed`; the plugin timeout is the larger of `gate.pluginTimeoutSeconds` (default 30) and `ai.timeoutSeconds` plus 5; Azure AI Foundry typically responds in 5-15s |
 | "Model not found" error | Verify `AZURE_AI_DEPLOYMENT` matches the deployment name in Azure portal (not the model name) |
 
 ---

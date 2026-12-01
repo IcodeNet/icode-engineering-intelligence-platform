@@ -66,7 +66,18 @@ public sealed record PrRiskDimensionWeights
 public sealed record AIConfig
 {
     public bool Enabled { get; init; }
+    /// <summary>The provider that serves the call (<c>ai.provider</c>), lower-case. Default <c>azure-openai</c>.</summary>
+    public string Provider { get; init; } = "azure-openai";
+    /// <summary>The model or deployment name: <c>ai.model</c>, else <c>ai.deployment</c>, else <c>gpt-4o</c>.</summary>
     public string Deployment { get; init; } = "gpt-4o";
+    /// <summary>The model or deployment name; the same value as <see cref="Deployment"/>.</summary>
+    public string Model => Deployment;
+    /// <summary>Optional <c>ai.baseUrl</c> override. It must pass the endpoint guard: https, and no loopback, link-local or private address unless <see cref="AllowPrivateNetwork"/>.</summary>
+    public string? BaseUrl { get; init; }
+    /// <summary>When true, <see cref="BaseUrl"/> may name a loopback or private-network host (<c>ai.allowPrivateNetwork</c>). Link-local addresses stay refused.</summary>
+    public bool AllowPrivateNetwork { get; init; }
+    /// <summary>Seconds one provider call may take before it is cancelled (<c>ai.timeoutSeconds</c>, 1 to 600, default 60).</summary>
+    public int TimeoutSeconds { get; init; } = 60;
     public int MaxTokens { get; init; } = 4096;
     public decimal CostBudgetPerRun { get; init; } = 0.10m;
     public string PromptVersion { get; init; } = "v1";
