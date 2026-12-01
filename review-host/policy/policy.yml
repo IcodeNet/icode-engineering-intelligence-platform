@@ -82,12 +82,15 @@ crossRepo:
   forbiddenCrossings: []
 
 # Business context (work-item linkage, full context). Advisory by default.
+# Both work-item options are off so a new adopter sees no work-item findings and
+# makes no Azure DevOps calls. Opt in from your repo policy with
+# workItemRequireRef: true and fetchFullContext: true.
 businessContext:
   enabled: true
   workItemLinkCheckEnabled: true
-  workItemRequireRef: true  # when true, emit advisory finding if no work item ref (#123 or AB#456) in PR title/body
+  workItemRequireRef: false  # when true, emit advisory finding if no work item ref (#123 or AB#456) in PR title/body
   # workItemBaseUrl: "https://dev.azure.com/<your-org>/<your-project>"  # set in your repo policy
-  fetchFullContext: true  # when true, host fetches full WI context via Azure DevOps API or MCP (set org/project + credential in env)
+  fetchFullContext: false  # when true, host fetches full WI context via Azure DevOps API or MCP (set org/project + credential in env)
   # Set these in your repo policy, or via EIP_AZURE_DEVOPS_ORG / EIP_AZURE_DEVOPS_PROJECT. When unset, full context is skipped.
   # azureDevOpsOrg: "<your-org>"
   # azureDevOpsProject: "<your-project>"
