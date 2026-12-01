@@ -170,8 +170,29 @@
       "properties": {"enabled": {"type": ["boolean", "integer", "string"]}},
       "additionalProperties": false
     },
+    "ingest": {
+      "description": "Scanner results read from SARIF 2.1.0 files in the directory named by EIP_INGEST_DIR, which must be outside the checkout. Each source becomes findings with the rule <name>.<scanner rule id>.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "description": "Source name: a letter, then letters, digits, '_' or '-', at most 32 characters. Prefixes every rule id."},
+          "path": {"type": "string", "description": "A file or glob relative to the ingest directory, for example scans/deps.sarif or scans/**/*.sarif."},
+          "advisory": {"type": ["boolean", "integer", "string"], "description": "true (default): the source's findings never gate. false: they gate like deterministic findings."},
+          "scope": {"type": "string", "description": "changed (default): results in changed files. lines: results on added lines. all: every result inside the repository."},
+          "maxFindings": {"type": "integer", "description": "Findings reported from the source; the most severe are kept. Default 200, at most 2000."},
+          "allowInlineSuppression": {"type": ["boolean", "integer", "string"], "description": "true (default): an eip-ignore marker in a changed file can suppress the source's findings. false: only policy suppressions can."},
+          "severityMap": {
+            "type": "object",
+            "description": "SARIF level (error, warning, note, none) to Info, Minor, Major or Blocker. Defaults: error Major, warning Minor, note Info, none Info.",
+            "additionalProperties": {"type": "string"}
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "plugins": {
-      "description": "Plugin name to settings. Names: ArchitectureBoundary, SecretScan, CustomRules, TestExpectation, PrRisk, CrossRepoBoundary, WorkItemLinkage, IncidentCorrelation, AICodeReview, ReasoningStub.",
+      "description": "Plugin name to settings. Names: ArchitectureBoundary, SecretScan, CustomRules, TestExpectation, PrRisk, CrossRepoBoundary, WorkItemLinkage, IncidentCorrelation, AICodeReview, ReasoningStub, SarifIngest.",
       "type": "object",
       "additionalProperties": {
         "type": "object",

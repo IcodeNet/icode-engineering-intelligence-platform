@@ -1,0 +1,440 @@
+using System.Text.Json;
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+using ReviewHost.Plugins;
+using ReviewHost.Skills;
+
+namespace ReviewHost.Tests.Skills;
+
+public class SarifIngestSkillTests : IDisposable
+{
+    private readonly IngestWorkspace _ws = new();
+
+    public void Dispose() => _ws.Dispose();
+
+    private IReadOnlyList<Finding> Run(string policyYaml, string[] changed, string? diff = null, Func<string?>? dir = null)
+    {
+        var context = new ReviewContext
+        {
+            RepoRoot = _ws.Repo,
+            PolicyPath = _ws.WritePolicy(policyYaml),
+            ChangedFiles = changed,
+            UnifiedDiff = diff
+        };
+        return new SarifIngestSkill(dir ?? (() => _ws.Ingest)).Evaluate(context);
+    }
+
+    private static List<Finding> Ingested(IReadOnlyList<Finding> findings) =>
+        findings.Where(f => f.Rule != GateLogic.ConfigurationRule).ToList();
+
+    private static List<string> Notes(IReadOnlyList<Finding> findings) =>
+        findings.Where(f => f.Rule == GateLogic.ConfigurationRule).Select(f => f.Message).ToList();
+
+    private static string Sarif(string results, string? rules = null) =>
+        "{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"t\"" + (rules == null ? "" : ",\"rules\":" + rules) + "}},\"results\":[" + results + "]}]}";
+
+    private static string Result(string rule, string? level, string uri, int line, string message = "m") =>
+        "{\"ruleId\":\"" + rule + "\"" + (level == null ? "" : ",\"level\":\"" + level + "\"")
+        + ",\"message\":{\"text\":\"" + message + "\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\""
+        + uri + "\"},\"region\":{\"startLine\":" + line + "}}}]}";
+
+    private const string DepsPolicy = """
+        ingest:
+          - name: deps
+            path: dependency-scan.sarif
+            severityMap:
+              error: Blocker
+              warning: Major
+        """;
+
+    [Fact]
+    public void NoIngestSection_ReturnsNothing_EvenWhenADirectoryIsSet()
+    {
+        _ws.CopyFixture("dependency-scan.sarif");
+        Assert.Empty(Run("gate:\n  advisoryOnly: true\n", ["src/web/package-lock.json"]));
+    }
+
+    [Fact]
+    public void FixtureSarif_NormalisesIntoFindings()
+    {
+        _ws.CopyFixture("dependency-scan.sarif");
+        var findings = Run(DepsPolicy, ["src/web/package-lock.json"]);
+
+        Assert.Empty(Notes(findings));
+        Assert.Equal(2, findings.Count);
+
+        var first = findings[0];
+        Assert.Equal("deps.DEP-0001", first.Rule);
+        Assert.Equal("SarifIngest-deps.DEP-0001", first.Id);
+        Assert.Equal(Severity.Blocker, first.Severity);
+        Assert.Equal("src/web/package-lock.json", first.File);
+        Assert.Equal(42, first.Line);
+        Assert.Equal("Ingest", first.Category);
+        Assert.Equal("acme-widgets 1.2.0 has a known vulnerability; upgrade to 1.2.4.", first.Message);
+
+        // No ruleId and no level: the rule is found by ruleIndex and the level defaults to warning.
+        var second = findings[1];
+        Assert.Equal("deps.DEP-0002", second.Rule);
+        Assert.Equal(Severity.Major, second.Severity);
+        Assert.Equal(90, second.Line);
+    }
+
+    [Fact]
+    public void ResultsMarkedSuppressedByTheScanner_AreNotIngested()
+    {
+        _ws.CopyFixture("dependency-scan.sarif");
+        var findings = Run(DepsPolicy + "\n    scope: all\n", ["src/web/package-lock.json"]);
+        Assert.DoesNotContain(findings, f => f.Rule == "deps.DEP-0004");
+        Assert.Contains(findings, f => f.Rule == "deps.DEP-0003");
+    }
+
+    [Fact]
+    public void FilesAndEncodedPaths_AreNormalisedAndEscapesAreCounted()
+    {
+        _ws.CopyFixture("iac-scan.sarif");
+        var findings = Run("""
+            ingest:
+              - name: iac
+                path: iac-scan.sarif
+                scope: all
+            """, ["infra/modules/storage account/main.tf"]);
+
+        var ingested = Assert.Single(Ingested(findings));
+        Assert.Equal("iac.IAC_STORAGE_001", ingested.Rule);
+        Assert.Equal("infra/modules/storage account/main.tf", ingested.File);
+        Assert.Equal(12, ingested.Line);
+        Assert.Equal(Severity.Minor, ingested.Severity);
+        var note = Assert.Single(Notes(findings));
+        Assert.Contains("1 result(s) were skipped", note);
+    }
+
+    [Theory]
+    [InlineData("error", "Blocker")]
+    [InlineData("warning", "Major")]
+    [InlineData("note", "Minor")]
+    [InlineData("none", "Info")]
+    public void SeverityMap_MapsEachLevel(string level, string expected)
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("R1", level, "src/a.cs", 3)));
+        var findings = Run("""
+            ingest:
+              - name: scan
+                path: a.sarif
+                scope: all
+                severityMap:
+                  error: Blocker
+                  warning: Major
+                  note: Minor
+                  none: Info
+            """, ["src/a.cs"]);
+        var finding = Assert.Single(findings);
+        Assert.Equal(Enum.Parse<Severity>(expected), finding.Severity);
+    }
+
+    [Fact]
+    public void DefaultSeverityMap_AndRuleDefaultLevel()
+    {
+        var results = Result("E1", "error", "a.cs", 1) + "," + Result("W1", "warning", "b.cs", 1) + "," + Result("N1", "note", "c.cs", 1)
+            + "," + Result("D1", null, "d.cs", 1);
+        var rules = "[{\"id\":\"D1\",\"defaultConfiguration\":{\"level\":\"error\"}}]";
+        _ws.WriteIngest("a.sarif", Sarif(results, rules));
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []);
+
+        Assert.Equal(Severity.Major, findings.Single(f => f.Rule == "scan.E1").Severity);
+        Assert.Equal(Severity.Minor, findings.Single(f => f.Rule == "scan.W1").Severity);
+        Assert.Equal(Severity.Info, findings.Single(f => f.Rule == "scan.N1").Severity);
+        Assert.Equal(Severity.Major, findings.Single(f => f.Rule == "scan.D1").Severity);
+    }
+
+    [Fact]
+    public void Source_IsAdvisoryByDefault_AndNeverGates()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run("""
+            ingest:
+              - name: secrets
+                path: secrets-scan.sarif
+                severityMap:
+                  error: Blocker
+            """, ["src/web/config.ts"]);
+        var finding = Assert.Single(findings);
+        Assert.True(finding.Advisory);
+        Assert.Equal(Severity.Blocker, finding.Severity);
+
+        var gate = new GateConfig { FailThreshold = Severity.Info, AdvisoryOnly = false };
+        Assert.True(GateLogic.Passes(findings, gate));
+        Assert.False(GateLogic.IsGating(finding));
+    }
+
+    [Fact]
+    public void NonAdvisorySource_Gates_AndFindingsJsonSaysSo()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        _ws.CopyFixture("dependency-scan.sarif");
+        var findings = Run("""
+            ingest:
+              - name: secrets
+                path: secrets-scan.sarif
+                advisory: false
+                severityMap:
+                  error: Blocker
+              - name: deps
+                path: dependency-scan.sarif
+            """, ["src/web/config.ts", "src/web/package-lock.json"]);
+
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false };
+        Assert.False(GateLogic.Passes(findings, gate));
+        Assert.True(GateLogic.Passes(findings.Where(f => f.Rule.StartsWith("deps.", StringComparison.Ordinal)).ToList(), gate));
+
+        var outputDir = Path.Combine(_ws.Root, "out");
+        ArtifactWriter.Write(outputDir, findings);
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(outputDir, "findings.json")));
+        var byRule = json.RootElement.GetProperty("findings").EnumerateArray()
+            .ToDictionary(e => e.GetProperty("rule").GetString()!, e => e.GetProperty("advisoryOnly").GetBoolean());
+        Assert.False(byRule["secrets.generic-api-key"]);
+        Assert.True(byRule["deps.DEP-0001"]);
+    }
+
+    [Fact]
+    public void NonAdvisorySource_PolicySuppression_RemovesItFromTheGate()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run("""
+            ingest:
+              - name: secrets
+                path: secrets-scan.sarif
+                advisory: false
+                allowInlineSuppression: false
+                severityMap:
+                  error: Blocker
+            """, ["src/web/config.ts"]);
+        var applied = SuppressionEngine.Apply(
+            findings, _ws.Repo, ["src/web/config.ts"],
+            [new PolicySuppression { Rule = "secrets.generic-api-key", FileGlob = "src/**", Reason = "Test fixture key" }]);
+        var finding = Assert.Single(applied);
+        Assert.True(finding.IsSuppressed);
+        Assert.Equal("policy", finding.SuppressionSource);
+        Assert.True(GateLogic.Passes(applied, new GateConfig { FailThreshold = Severity.Info, AdvisoryOnly = false }));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void InlineMarker_SuppressesOnlyWhenTheSourceAllowsIt(bool allow, bool expectedSuppressed)
+    {
+        var lines = Enumerable.Range(1, 41).Select(_ => "line").Append("# eip-ignore:deps.DEP-0001");
+        _ws.WriteRepo("src/web/package-lock.json", string.Join("\n", lines) + "\n");
+        _ws.CopyFixture("dependency-scan.sarif");
+        var findings = Run(DepsPolicy + "\n    allowInlineSuppression: " + (allow ? "true" : "false") + "\n", ["src/web/package-lock.json"]);
+
+        var applied = SuppressionEngine.Apply(findings, _ws.Repo, ["src/web/package-lock.json"], new List<PolicySuppression>());
+        var target = applied.Single(f => f.Rule == "deps.DEP-0001");
+        Assert.Equal(expectedSuppressed, target.IsSuppressed);
+        Assert.False(applied.Single(f => f.Rule == "deps.DEP-0002").IsSuppressed);
+    }
+
+    [Fact]
+    public void ScopeChanged_DropsResultsInUnchangedFiles_ScopeAllKeepsThem()
+    {
+        _ws.CopyFixture("dependency-scan.sarif");
+        var changedOnly = Run(DepsPolicy, ["src/web/package-lock.json"]);
+        Assert.DoesNotContain(changedOnly, f => f.Rule == "deps.DEP-0003");
+
+        var all = Run(DepsPolicy + "\n    scope: all\n", ["src/web/package-lock.json"]);
+        Assert.Contains(all, f => f.Rule == "deps.DEP-0003");
+        Assert.Equal("docs/unchanged.md", all.Single(f => f.Rule == "deps.DEP-0003").File);
+    }
+
+    [Fact]
+    public void ScopeLines_KeepsOnlyResultsOnAddedLines()
+    {
+        _ws.CopyFixture("dependency-scan.sarif");
+        var diff = string.Join("\n", new[]
+        {
+            "diff --git a/src/web/package-lock.json b/src/web/package-lock.json",
+            "--- a/src/web/package-lock.json",
+            "+++ b/src/web/package-lock.json",
+            "@@ -40,2 +40,3 @@",
+            " context one",
+            " context two",
+            "+added line"
+        });
+        var findings = Run(DepsPolicy + "\n    scope: lines\n", ["src/web/package-lock.json"], diff);
+        var kept = Assert.Single(findings);
+        Assert.Equal("deps.DEP-0001", kept.Rule);
+        Assert.Equal(42, kept.Line);
+    }
+
+    [Fact]
+    public void MaxFindings_KeepsTheMostSevere_AndSaysSo()
+    {
+        var results = string.Join(",", new[]
+        {
+            Result("A", "note", "a.cs", 1), Result("B", "error", "b.cs", 1), Result("C", "warning", "c.cs", 1), Result("D", "error", "d.cs", 1)
+        });
+        _ws.WriteIngest("a.sarif", Sarif(results));
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n    maxFindings: 2\n", []);
+
+        Assert.Equal(new[] { "scan.B", "scan.D" }, Ingested(findings).Select(f => f.Rule).ToArray());
+        Assert.Contains("maxFindings", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void MessageText_IsCleanedAndCut()
+    {
+        var message = new string('a', 600) + "\\u202e evil";
+        _ws.WriteIngest("a.sarif", Sarif(Result("R1", "error", "a.cs", 1, message)));
+        var finding = Assert.Single(Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []));
+        Assert.True(finding.Message.Length <= IngestLimits.MaxMessageLength + 3);
+        Assert.EndsWith("...", finding.Message);
+        Assert.DoesNotContain('‮', finding.Message);
+    }
+
+    [Fact]
+    public void PathEscapes_AreRefusedAndCounted()
+    {
+        var results = string.Join(",", new[]
+        {
+            Result("R1", "error", "../secret.cs", 1),
+            Result("R2", "error", "%2e%2e/secret.cs", 1),
+            Result("R3", "error", "/etc/passwd", 1),
+            Result("R4", "error", "https://example.test/a.cs", 1),
+            Result("R5", "error", "src/ok.cs", 4)
+        });
+        _ws.WriteIngest("a.sarif", Sarif(results));
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", ["src/ok.cs"]);
+
+        var kept = Assert.Single(Ingested(findings));
+        Assert.Equal("scan.R5", kept.Rule);
+        Assert.Contains("4 result(s) were skipped", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void IngestDirectoryInsideTheCheckout_IsRefused()
+    {
+        var inside = Path.Combine(_ws.Repo, "scan");
+        Directory.CreateDirectory(inside);
+        File.WriteAllText(Path.Combine(inside, "a.sarif"), Sarif(Result("R1", "error", "src/a.cs", 1)));
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", ["src/a.cs"], dir: () => inside);
+
+        Assert.Empty(Ingested(findings));
+        Assert.Contains("inside the checkout", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void IngestDirectoryThatContainsTheCheckout_IsRefused()
+    {
+        var findings = Run("ingest:\n  - name: scan\n    path: repo/**\n", ["src/a.cs"], dir: () => _ws.Root);
+        Assert.Empty(Ingested(findings));
+        Assert.Contains("contains the checkout", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void MissingIngestDirectorySetting_IsOneInfoNote()
+    {
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n", ["src/a.cs"], dir: () => null);
+        var note = Assert.Single(findings);
+        Assert.Equal(GateLogic.ConfigurationRule, note.Rule);
+        Assert.Equal(Severity.Info, note.Severity);
+        Assert.Contains("EIP_INGEST_DIR is not set", note.Message);
+    }
+
+    [Fact]
+    public void MissingFile_IsANote()
+    {
+        var findings = Run("ingest:\n  - name: scan\n    path: nothing-here.sarif\n", ["src/a.cs"]);
+        Assert.Contains("no file in the ingest directory matches", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void OversizeFile_IsRefused()
+    {
+        File.WriteAllBytes(Path.Combine(_ws.Ingest, "big.sarif"), new byte[IngestLimits.MaxFileBytes + 1]);
+        var findings = Run("ingest:\n  - name: scan\n    path: big.sarif\n", ["src/a.cs"]);
+        Assert.Empty(Ingested(findings));
+        Assert.Contains("larger than 10 MB", Assert.Single(Notes(findings)));
+    }
+
+    [SymlinkFact]
+    public void SymbolicLinkFile_IsRefused()
+    {
+        var target = Path.Combine(_ws.Root, "real.sarif");
+        File.WriteAllText(target, Sarif(Result("R1", "error", "src/a.cs", 1)));
+        File.CreateSymbolicLink(Path.Combine(_ws.Ingest, "link.sarif"), target);
+        var findings = Run("ingest:\n  - name: scan\n    path: link.sarif\n    scope: all\n", ["src/a.cs"]);
+
+        Assert.Empty(Ingested(findings));
+        Assert.Contains("symbolic link", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void MalformedSarif_IsAnInfoNote_NotACrash()
+    {
+        _ws.WriteIngest("bad.sarif", "{ this is not json");
+        _ws.WriteIngest("empty.sarif", "{\"version\":\"2.1.0\"}");
+        var findings = Run("""
+            ingest:
+              - name: bad
+                path: bad.sarif
+              - name: empty
+                path: empty.sarif
+            """, ["src/a.cs"]);
+
+        Assert.Empty(Ingested(findings));
+        Assert.All(findings, f =>
+        {
+            Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
+            Assert.Equal(Severity.Info, f.Severity);
+        });
+        Assert.Contains(findings, f => f.Message.Contains("not valid JSON"));
+        Assert.Contains(findings, f => f.Message.Contains("not SARIF"));
+        Assert.True(GateLogic.Passes(findings, new GateConfig { FailThreshold = Severity.Info, AdvisoryOnly = false }));
+    }
+
+    [Fact]
+    public void BadPolicyEntries_AreNotes_AndOtherSourcesStillRun()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run("""
+            ingest:
+              - name: 1bad
+                path: x.sarif
+              - name: secrets
+                path: secrets-scan.sarif
+                scope: all
+            """, []);
+        Assert.Single(Ingested(findings));
+        Assert.Contains("not valid", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void Plugin_SetsSourcePlugin_AndKeepsTheAdvisoryFlag()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var context = new ReviewContext
+        {
+            RepoRoot = _ws.Repo,
+            PolicyPath = _ws.WritePolicy("ingest:\n  - name: secrets\n    path: secrets-scan.sarif\n    scope: all\n"),
+            ChangedFiles = ["src/web/config.ts"]
+        };
+        var (findings, outcomes) = PluginRunner.RunWithOutcomes([new SarifIngestPlugin(() => _ws.Ingest)], context, null);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("SarifIngest", finding.SourcePlugin);
+        Assert.True(finding.Advisory);
+        Assert.Equal("success", Assert.Single(outcomes).Status);
+    }
+
+    [Fact]
+    public void BaselineAndFingerprints_TreatIngestedFindingsLikeOthers()
+    {
+        _ws.CopyFixture("secrets-scan.sarif");
+        var findings = Run("ingest:\n  - name: secrets\n    path: secrets-scan.sarif\n    scope: all\n", []);
+        var fingerprinted = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(findings));
+        var fingerprint = Assert.Single(fingerprinted).FingerprintV2!;
+
+        var (statused, summary) = BaselineStore.Apply(fingerprinted, new HashSet<string> { fingerprint });
+        Assert.Equal(FindingStatus.Existing, Assert.Single(statused).Status);
+        Assert.Equal(1, summary.ExistingFindings);
+    }
+}

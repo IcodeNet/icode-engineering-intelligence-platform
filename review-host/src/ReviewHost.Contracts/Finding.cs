@@ -34,4 +34,10 @@ public sealed record Finding
 
     /// <summary>Plugin that produced this finding; used to exclude advisory-only findings from the gate.</summary>
     public string? SourcePlugin { get; init; }
+
+    /// <summary>True when the finding never affects the gate, whatever the policy says. Ingested scanner results use it for a source marked advisory. It is reported as <c>advisoryOnly</c> in findings.json.</summary>
+    public bool Advisory { get; init; }
+
+    /// <summary>True when an <c>eip-ignore</c> marker in a changed file cannot suppress this finding (policy suppressions still apply). Ingested scanner results use it for a source that does not allow inline suppression.</summary>
+    public bool NoInlineSuppression { get; init; }
 }

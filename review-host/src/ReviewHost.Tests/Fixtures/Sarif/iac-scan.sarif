@@ -1,0 +1,22 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "example-iac-scanner", "rules": [ { "id": "IAC_STORAGE_001", "shortDescription": { "text": "Storage account allows public access" } } ] } },
+      "results": [
+        {
+          "ruleId": "IAC_STORAGE_001",
+          "level": "warning",
+          "message": { "text": "Public access is enabled on the storage account." },
+          "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "infra/modules/storage%20account/main.tf", "uriBaseId": "%SRCROOT%" }, "region": { "startLine": 12 } } } ]
+        },
+        {
+          "ruleId": "IAC_STORAGE_001",
+          "level": "warning",
+          "message": { "text": "A location outside the repository is refused." },
+          "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "../outside/main.tf" }, "region": { "startLine": 3 } } } ]
+        }
+      ]
+    }
+  ]
+}
