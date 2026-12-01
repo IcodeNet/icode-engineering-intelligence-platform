@@ -140,9 +140,9 @@ public class ArtifactWriterTests : IDisposable
     }
 
     [Fact]
-    public void Write_SchemaVersion_Is12()
+    public void Write_SchemaVersion_Is13()
     {
-        Assert.Equal("1.2", ArtifactWriter.SchemaVersion);
+        Assert.Equal("1.3", ArtifactWriter.SchemaVersion);
     }
 
     [Fact]
@@ -235,5 +235,43 @@ public class ArtifactWriterTests : IDisposable
         ArtifactWriter.Write(_outputDir, findings);
         var report = File.ReadAllText(Path.Combine(_outputDir, "report.md"));
         Assert.Contains("**Suppressed findings:** 1", report);
+    }
+
+    private static Finding Make(string id, string rule, string? plugin) => new()
+    {
+        Id = id, Severity = Severity.Major, Rule = rule,
+        Message = "msg", File = "a.ts", Category = "Test", SourcePlugin = plugin
+    };
+
+    [Fact]
+    public void FindingsJson_CarriesSourcePluginAndAdvisoryOnly_MatchingTheGate()
+    {
+        var advisoryPlugins = new HashSet<string> { "TestExpectation" };
+        var findings = new[]
+        {
+            Make("D1", "SecretScan", "SecretScan"),
+            Make("AI1", "AI-Review", AIPluginNames.AICodeReview),
+            Make("C1", GateLogic.ConfigurationRule, null),
+            Make("T1", "TestExpectation", "TestExpectation"),
+            Make("H1", "HostRule", null)
+        };
+        ArtifactWriter.Write(_outputDir, findings, advisoryOnlyPluginNames: advisoryPlugins);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
+        var arr = doc.RootElement.GetProperty("findings");
+        Assert.Equal(findings.Length, arr.GetArrayLength());
+        for (var i = 0; i < findings.Length; i++)
+        {
+            var el = arr[i];
+            if (findings[i].SourcePlugin == null)
+                Assert.Equal(JsonValueKind.Null, el.GetProperty("sourcePlugin").ValueKind);
+            else
+                Assert.Equal(findings[i].SourcePlugin, el.GetProperty("sourcePlugin").GetString());
+            Assert.Equal(!GateLogic.IsGating(findings[i], advisoryPlugins), el.GetProperty("advisoryOnly").GetBoolean());
+        }
+        Assert.False(arr[0].GetProperty("advisoryOnly").GetBoolean());
+        Assert.True(arr[1].GetProperty("advisoryOnly").GetBoolean());
+        Assert.True(arr[2].GetProperty("advisoryOnly").GetBoolean());
+        Assert.True(arr[3].GetProperty("advisoryOnly").GetBoolean());
+        Assert.False(arr[4].GetProperty("advisoryOnly").GetBoolean());
     }
 }

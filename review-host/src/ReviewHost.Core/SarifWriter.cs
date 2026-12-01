@@ -114,16 +114,20 @@ public static class SarifWriter
             };
         }
 
+        var properties = new Dictionary<string, object>();
+        if (!string.IsNullOrEmpty(f.SourcePlugin))
+            properties["sourcePlugin"] = f.SourcePlugin;
+
         if (!string.IsNullOrEmpty(f.Suggestion))
         {
             // Append suggestion to message text (SARIF "fixes" requires "artifactChanges"
             // with machine-applicable replacements; our suggestions are human-readable advice).
             result["message"] = new { text = $"{f.Message}\n\nSuggestion: {f.Suggestion}" };
-            result["properties"] = new Dictionary<string, string>
-            {
-                ["eip/suggestion"] = f.Suggestion
-            };
+            properties["eip/suggestion"] = f.Suggestion;
         }
+
+        if (properties.Count > 0)
+            result["properties"] = properties;
 
         return result;
     }

@@ -178,4 +178,29 @@ public class GateLogicTests
         var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Info };
         Assert.True(GateLogic.Passes(Array.Empty<Finding>(), gate));
     }
+
+    [Fact]
+    public void IsGating_FalseForAiConfigAndAdvisoryOnlyPlugins_TrueOtherwise()
+    {
+        var advisory = new HashSet<string> { "TestExpectation" };
+        Assert.False(GateLogic.IsGating(MakeFinding(Severity.Blocker, AIPluginNames.AICodeReview), advisory));
+        Assert.False(GateLogic.IsGating(MakeFinding(Severity.Blocker) with { Rule = GateLogic.ConfigurationRule }, advisory));
+        Assert.False(GateLogic.IsGating(MakeFinding(Severity.Blocker, "TestExpectation"), advisory));
+        Assert.True(GateLogic.IsGating(MakeFinding(Severity.Blocker, "SecretScan"), advisory));
+        Assert.True(GateLogic.IsGating(MakeFinding(Severity.Blocker), advisory));
+        Assert.True(GateLogic.IsGating(MakeFinding(Severity.Blocker, "TestExpectation")));
+    }
+
+    [Theory]
+    [InlineData("SecretScan", false)]
+    [InlineData("TestExpectation", true)]
+    [InlineData(null, false)]
+    public void Passes_AgreesWithIsGating(string? plugin, bool advisoryOnly)
+    {
+        var advisory = new HashSet<string> { "TestExpectation" };
+        var gate = new GateConfig { AdvisoryOnly = false, FailThreshold = Severity.Blocker };
+        var f = MakeFinding(Severity.Blocker, plugin);
+        Assert.Equal(advisoryOnly, !GateLogic.IsGating(f, advisory));
+        Assert.Equal(advisoryOnly, GateLogic.Passes(new[] { f }, gate, advisory));
+    }
 }

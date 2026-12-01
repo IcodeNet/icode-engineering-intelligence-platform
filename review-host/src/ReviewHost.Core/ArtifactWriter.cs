@@ -8,13 +8,14 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class ArtifactWriter
 {
-    public const string SchemaVersion = "1.2";
+    public const string SchemaVersion = "1.3";
 
     public static void Write(
         string outputDir,
         IReadOnlyList<Finding> findings,
         ArtifactMetadata? metadata = null,
-        RoutingResult? routing = null)
+        RoutingResult? routing = null,
+        IReadOnlySet<string>? advisoryOnlyPluginNames = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -22,7 +23,7 @@ public static class ArtifactWriter
         var reportPath = Path.Combine(outputDir, "report.md");
         var sarifPath = Path.Combine(outputDir, "results.sarif");
 
-        WriteFindingsJson(findingsPath, findings, metadata);
+        WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
         WriteReportMd(reportPath, findings, metadata);
         SarifWriter.Write(sarifPath, findings, EipVersion.Current);
         if (routing != null)
@@ -48,7 +49,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, json);
     }
 
-    private static void WriteFindingsJson(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata)
+    private static void WriteFindingsJson(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlySet<string>? advisoryOnlyPluginNames)
     {
         var payload = new
         {
@@ -88,7 +89,11 @@ public static class ArtifactWriter
                 f.RuleDocUrl,
                 f.IsSuppressed,
                 f.SuppressionReason,
-                f.SuppressionSource
+                f.SuppressionSource,
+                // Schema 1.3: the plugin that produced the finding (null for host and configuration findings),
+                // and whether the finding can never affect the gate (same rule as GateLogic).
+                sourcePlugin = f.SourcePlugin,
+                advisoryOnly = !GateLogic.IsGating(f, advisoryOnlyPluginNames)
             }).ToList()
         };
 

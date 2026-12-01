@@ -200,9 +200,9 @@ metadata = metadata with
 
 // optional routing.json from CODEOWNERS + changed files
 var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.ChangedFiles);
-ArtifactWriter.Write(outputDir, findings, metadata, routing);
-
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins);
+
 var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins);
 
 // Write run summary

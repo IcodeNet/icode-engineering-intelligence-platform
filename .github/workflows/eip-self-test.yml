@@ -87,7 +87,9 @@ jobs:
           expected = os.environ["EXPECTED_COMMIT"]
           findings = json.load(open("artefacts/findings.json"))
           summary = json.load(open("artefacts/run-summary.json"))
-          assert findings["schemaVersion"] == "1.2", findings["schemaVersion"]
+          assert findings["schemaVersion"] == "1.3", findings["schemaVersion"]
+          for f in findings["findings"]:
+              assert "sourcePlugin" in f and isinstance(f["advisoryOnly"], bool), f"finding {f.get('id', f.get('Id'))}: missing sourcePlugin or advisoryOnly"
           for name, doc, keys in (("findings.json", findings, ("policy", "eip")), ("run-summary.json", summary, ("Policy", "Eip"))):
               policy, eip = doc[keys[0]], doc[keys[1]]
               sha, source = (policy["sha256"], policy["source"]) if name == "findings.json" else (policy["Sha256"], policy["Source"])
