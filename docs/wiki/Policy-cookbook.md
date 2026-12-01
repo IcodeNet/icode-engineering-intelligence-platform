@@ -184,10 +184,10 @@ Safety limits, because the policy can come from a pull request:
 | Match timeout | 250 ms per line, with culture-invariant matching |
 | Time per rule | 5 s in total per run; a rule over budget is skipped for the rest of the run, with one `EIP-Config` note |
 | Time for all rules | 30 s per run; the remaining rules are skipped, with one `EIP-Config` note |
-| Whole-file reads | Regular files of at most 2 MB inside the repository; a symbolic link, or a file under one, is skipped with a note |
+| Whole-file reads | Regular files of at most 2 MB inside the repository; a symbolic link, or a file under one, is skipped and counted in the one combined `Safe file reads` note |
 | Findings per rule and file | 20, with one `EIP-Config` note |
 | Lines scanned per file | 20 000, with one `EIP-Config` note |
-| Characters matched per line | The first 2 000 |
+| Characters matched per line | The first 2,000 |
 | Custom findings per run | 500 |
 | Message and suggestion | Cut to 500 characters; control characters become spaces, and bidirectional and zero-width characters are removed |
 

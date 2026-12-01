@@ -57,13 +57,14 @@ public class CustomRulesSkillTests : IDisposable
 
     private static string Diff(params string[] lines) => string.Join("\n", lines) + "\n";
 
-    private IReadOnlyList<Finding> Run(string policyYaml, string? diff, string[] changed, string? repoRoot = null) =>
+    private IReadOnlyList<Finding> Run(string policyYaml, string? diff, string[] changed, string? repoRoot = null, SafeReadSkips? skips = null) =>
         new CustomRulesSkill().Evaluate(new ReviewContext
         {
             RepoRoot = repoRoot ?? MakeRepo(),
             PolicyPath = WritePolicy(policyYaml),
             UnifiedDiff = diff,
-            ChangedFiles = changed
+            ChangedFiles = changed,
+            ReadSkips = skips ?? new SafeReadSkips()
         });
 
     [Fact]
@@ -445,17 +446,19 @@ public class CustomRulesSkillTests : IDisposable
     }
 
     [SymlinkFact]
-    public void WholeFile_ManyUnsafeFiles_GiveOneNote()
+    public void WholeFile_ManyUnsafeFiles_AreCountedInTheSharedSkips()
     {
         var repo = MakeRepo(("src/real.ts", "console.log(1);\n"));
         File.CreateSymbolicLink(Path.Combine(repo, "src", "a.ts"), Path.Combine(repo, "src", "real.ts"));
         File.CreateSymbolicLink(Path.Combine(repo, "src", "b.ts"), Path.Combine(repo, "src", "real.ts"));
         var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
 
-        var f = Assert.Single(Run(policy, null, ["src/a.ts", "src/b.ts"], repo));
+        var skips = new SafeReadSkips();
 
-        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
-        Assert.Contains("2 changed file(s) were not read", f.Message);
+        Assert.Empty(Run(policy, null, ["src/a.ts", "src/b.ts"], repo, skips));
+
+        Assert.Equal(2, skips.SymbolicLinks);
+        Assert.Contains("2 changed file(s) were not read", skips.ToNote("x"));
     }
 
     [SymlinkFact]
@@ -465,11 +468,11 @@ public class CustomRulesSkillTests : IDisposable
         File.CreateSymbolicLink(Path.Combine(repo, "src", "link.ts"), Path.Combine(repo, "src", "real.ts"));
         var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
 
-        var findings = Run(policy, null, ["src/link.ts"], repo);
+        var skips = new SafeReadSkips();
 
-        var f = Assert.Single(findings);
-        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
-        Assert.Contains("symbolic link", f.Message);
+        Assert.Empty(Run(policy, null, ["src/link.ts"], repo, skips));
+
+        Assert.Equal(1, skips.SymbolicLinks);
     }
 
     [SymlinkFact]
@@ -480,23 +483,24 @@ public class CustomRulesSkillTests : IDisposable
         Directory.CreateSymbolicLink(Path.Combine(repo, "docs"), outside);
         var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
 
-        var findings = Run(policy, null, ["docs/secret.ts"], repo);
+        var skips = new SafeReadSkips();
 
-        var f = Assert.Single(findings);
-        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
-        Assert.Contains("symbolic link", f.Message);
+        Assert.Empty(Run(policy, null, ["docs/secret.ts"], repo, skips));
+
+        Assert.Equal(1, skips.SymbolicLinks);
     }
 
     [Fact]
-    public void WholeFile_OversizeFile_IsSkippedWithANote()
+    public void WholeFile_OversizeFile_IsSkippedAndCounted()
     {
         var repo = MakeRepo(("src/big.ts", new string('x', (int)CustomRuleLimits.MaxFileBytes + 10) + "\nconsole.log(1);\n"));
         var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
 
-        var f = Assert.Single(Run(policy, null, ["src/big.ts"], repo));
+        var skips = new SafeReadSkips();
 
-        Assert.Equal(GateLogic.ConfigurationRule, f.Rule);
-        Assert.Contains("larger than 2 MB", f.Message);
+        Assert.Empty(Run(policy, null, ["src/big.ts"], repo, skips));
+
+        Assert.Equal(1, skips.TooLarge);
     }
 
     [Fact]

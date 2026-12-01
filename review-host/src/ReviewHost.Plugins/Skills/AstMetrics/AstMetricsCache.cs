@@ -29,7 +29,7 @@ internal static class AstMetricsCache
         try
         {
             using var service = new AstMetricsService();
-            _metrics = service.AnalyzeChangedFunctions(context.RepoRoot, context.ChangedFiles, context.UnifiedDiff);
+            _metrics = service.AnalyzeChangedFunctions(context.RepoRoot, context.ChangedFiles, context.UnifiedDiff, context.ReadSkips);
         }
         catch
         {

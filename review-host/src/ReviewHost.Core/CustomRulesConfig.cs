@@ -36,7 +36,7 @@ public static class CustomRuleLimits
     /// <summary>Run budget when the policy comes from the pull request head.</summary>
     public static readonly TimeSpan HeadTotalTime = TimeSpan.FromSeconds(10);
     /// <summary>Largest file read in whole-file mode, in bytes. Larger files are skipped with a note.</summary>
-    public const long MaxFileBytes = 2 * 1024 * 1024;
+    public const long MaxFileBytes = SafeReadLimits.MaxFileBytes;
     /// <summary>Lines scanned between two budget checks.</summary>
     public const int BudgetCheckInterval = 256;
     /// <summary>Time one glob may spend on one path.</summary>

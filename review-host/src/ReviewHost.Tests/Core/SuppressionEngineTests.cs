@@ -36,19 +36,20 @@ public class SuppressionEngineTests : IDisposable
     // --- Unsafe changed files ---
 
     [SymlinkFact]
-    public void InlineSuppression_SymlinkedChangedFile_IsNotReadAndIsNotedOnce()
+    public void InlineSuppression_SymlinkedChangedFile_IsNotReadAndIsCounted()
     {
         WriteFile("real.ts", "const secret = 'key'; // eip-ignore:SecretScan\n");
         File.CreateSymbolicLink(Path.Combine(_repoRoot, "link.ts"), Path.Combine(_repoRoot, "real.ts"));
         File.CreateSymbolicLink(Path.Combine(_repoRoot, "link2.ts"), Path.Combine(_repoRoot, "real.ts"));
         var findings = new[] { MakeFinding("SecretScan", "link.ts", 1) };
 
-        var result = SuppressionEngine.Apply(findings, _repoRoot, ["link.ts", "link2.ts"], []);
+        var skips = new SafeReadSkips();
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, ["link.ts", "link2.ts"], [], readSkips: skips);
 
         Assert.False(result.First(f => f.Rule == "SecretScan").IsSuppressed);
-        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
-        Assert.Equal(Severity.Info, note.Severity);
-        Assert.Contains("2 changed file(s) were not read", note.Message);
+        Assert.DoesNotContain(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(2, skips.SymbolicLinks);
     }
 
     [SymlinkFact]
@@ -57,11 +58,12 @@ public class SuppressionEngineTests : IDisposable
         WriteFile("real.ts", "// eip-ignore:SecretScan\n");
         File.CreateSymbolicLink(Path.Combine(_repoRoot, "link.ts"), Path.Combine(_repoRoot, "real.ts"));
 
-        var result = SuppressionEngine.Apply([], _repoRoot, ["link.ts"], [], allowInline: false);
+        var skips = new SafeReadSkips();
 
-        var note = Assert.Single(result);
-        Assert.Contains("symbolic link", note.Message);
-        Assert.DoesNotContain("marker(s) in changed files were ignored", note.Message);
+        var result = SuppressionEngine.Apply([], _repoRoot, ["link.ts"], [], allowInline: false, readSkips: skips);
+
+        Assert.Empty(result);
+        Assert.Equal(1, skips.SymbolicLinks);
     }
 
     [Fact]
@@ -70,10 +72,13 @@ public class SuppressionEngineTests : IDisposable
         WriteFile("big.ts", "// eip-ignore:SecretScan\n" + new string('x', (int)CustomRuleLimits.MaxFileBytes + 10));
         var findings = new[] { MakeFinding("SecretScan", "big.ts", 1) };
 
-        var result = SuppressionEngine.Apply(findings, _repoRoot, ["big.ts"], []);
+        var skips = new SafeReadSkips();
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, ["big.ts"], [], readSkips: skips);
 
         Assert.False(result.First(f => f.Rule == "SecretScan").IsSuppressed);
-        Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.DoesNotContain(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(1, skips.TooLarge);
     }
 
     // --- Inline suppression tests ---

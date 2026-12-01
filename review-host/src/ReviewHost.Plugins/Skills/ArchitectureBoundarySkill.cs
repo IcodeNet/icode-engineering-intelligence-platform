@@ -39,6 +39,7 @@ public sealed class ArchitectureBoundarySkill : IReviewSkill
                     continue;
 
                 var read = SafeFileReader.ReadText(repoRoot, file);
+                context.ReadSkips.Record(read.Status, file);
                 if (read.Status != SafeReadStatus.Ok)
                     continue;
 

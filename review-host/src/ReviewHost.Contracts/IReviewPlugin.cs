@@ -26,6 +26,8 @@ public sealed record ReviewContext
     public string? PrBody { get; init; }
     /// <summary>Full work-item context when fetchFullContext enabled and Azure DevOps available (title, description, parent, related, comments).</summary>
     public LinkedWorkItemSummary? LinkedWorkItemSummary { get; init; }
+    /// <summary>Changed files that plugins skipped because they were not safe to read. Shared by every plugin of a run; the host reports one combined note.</summary>
+    public SafeReadSkips ReadSkips { get; init; } = new();
 }
 
 /// <summary>One work item reference (id, title, type, state, description snippet).</summary>
