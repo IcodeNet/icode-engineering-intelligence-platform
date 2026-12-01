@@ -39,7 +39,7 @@ Yes, unless you protect the policy. The workflow reads the policy from the pull 
 
 ## Can a pull request silence its own findings?
 
-Yes, with inline markers, unless you turn them off. An `eip-ignore:<Rule>` marker in a changed file suppresses the finding on that line before the gate. For gating, set `inlineSuppressions.enabled: false` in your repository policy. The host then ignores every marker, reports the number ignored as one Info `EIP-Config` finding, and still applies policy suppressions.
+Yes, with inline markers, unless you turn them off. An `eip-ignore:<Rule>` marker in a changed file suppresses the finding on that line before the gate, and an `eip-ignore-file: <Rule>[, <Rule>...]` marker in the first 10 lines suppresses the listed rules for the whole file, including findings that have no line, such as `ArchitectureBoundary` and `TestExpectation`. For gating, set `inlineSuppressions.enabled: false` in your repository policy. The host then ignores every marker, line and file markers alike, reports the number ignored as one Info `EIP-Config` finding, and still applies policy suppressions.
 
 ```yaml
 inlineSuppressions:

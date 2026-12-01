@@ -250,7 +250,25 @@ For one line of code, use an inline marker on the line or on the line above it:
 /* eip-ignore:* */
 ```
 
-An inline marker matches a finding by file and line number, so it works only for findings that carry a line number. `ArchitectureBoundary` and `TestExpectation` findings have none: use a policy suppression for them. `SecretScan` reports the position among the added lines of the file, which equals the file line only for a new file; use a policy suppression with a `file` glob for secrets in modified files.
+An inline marker matches a finding by file and line number, so it works only for findings that carry a line number. `SecretScan` reports the line in the file at the pull request head, taken from the diff hunks, for new and modified files alike, so a marker on or above the line works in both. `ArchitectureBoundary` and `TestExpectation` findings have no line: suppress them for a whole file with a file marker, or with a policy suppression.
+
+### Suppress a rule for a whole file
+
+A file marker lists rules to suppress for every finding in the file, with or without a line number. Put it in a comment in the first 10 lines of the changed file:
+
+```text
+// eip-ignore-file: ArchitectureBoundary
+# eip-ignore-file: SecretScan, Custom-no-console-log
+/* eip-ignore-file: TestExpectation, PrRisk */
+```
+
+- The marker applies only to the file that holds it. The rule names are the finding rules listed above, matched without regard to case.
+- A rule id has the shape of a custom rule id: a letter, then letters, digits, `.`, `_` or `-`, at most 64 characters. An entry that is not a valid id is dropped and the other entries still apply.
+- `*` is not accepted. A line marker that uses `*` covers one line; the same wildcard on a file would silence every check on the file, secrets included, with one comment. List the rules instead, so each suppressed rule is visible in review and in `SuppressionReason`.
+- A marker after line 10 has no effect. The rule list is the rest of the line; write the reason on a separate comment line.
+- File markers follow `inlineSuppressions.enabled`. When it is `false` they are ignored and counted with the other markers in the one Info `EIP-Config` finding.
+- A suppressed finding reports `SuppressionReason` `Inline eip-ignore-file:<Rule>` and `SuppressionSource` `inline`. A line marker is checked first, then a file marker, then policy suppressions.
+- A finding with no file, such as an `EIP-Config` finding, cannot be suppressed by a file marker.
 
 ### Turn inline markers off for gating
 

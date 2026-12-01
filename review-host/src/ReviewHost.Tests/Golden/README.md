@@ -27,6 +27,8 @@
 | `case-13-custom-rule-path-scoped-miss` | CustomRules | The same rule, scoped by `include` and `exclude`, ignores a script outside `src` and a test file under `src`; the gate passes. |
 | `case-14-custom-rule-suppressed` | CustomRules | An inline `eip-ignore:Custom-no-console-log` marker suppresses the match; the finding leaves the active list and the gate passes. |
 | `case-15-custom-rule-bad-regex` | CustomRules | A rule with an invalid regular expression is an `EIP-Config` finding and is skipped; a valid rule in the same policy still reports. |
+| `case-16-file-level-suppression` | ArchitectureBoundary | An `eip-ignore-file: ArchitectureBoundary` marker in the first lines of the file suppresses a finding that has no line number; the gate passes. |
+| `case-17-secret-in-modified-file` | SecretScan | A secret added to an existing file is reported at its line in the file at the pull request head, not at its position among the added lines; the Blocker gate fails. |
 
 ## Case format
 

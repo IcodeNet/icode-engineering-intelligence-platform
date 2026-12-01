@@ -45,28 +45,24 @@ public sealed class SecretScanSkill : IReviewSkill
         return findings;
     }
 
+    /// <summary>
+    /// Scans the added lines of the diff. A finding's line is the line's number in the file at the pull request head, taken from
+    /// the hunk headers, so it matches the file for new and modified files alike.
+    /// </summary>
     private static void ScanDiff(string diff, SecretScanConfig config, List<Finding> findings)
     {
-        string? currentFile = null;
-        var lineNum = 0;
-        foreach (var line in diff.Split('\n'))
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+        foreach (var file in added.Order)
         {
-            if (line.StartsWith("+++ b/"))
+            foreach (var line in added.ByFile[file])
             {
-                currentFile = line["+++ b/".Length..].Trim();
-                lineNum = 0;
-            }
-            else if (line.StartsWith("+") && !line.StartsWith("+++"))
-            {
-                lineNum++;
-                var content = line[1..];
                 foreach (var pattern in config.Patterns)
                 {
                     try
                     {
-                        if (Regex.IsMatch(content, pattern.Regex))
+                        if (Regex.IsMatch(line.Text, pattern.Regex))
                         {
-                            findings.Add(CreateFinding(config.Severity, pattern.Id, currentFile ?? "", lineNum));
+                            findings.Add(CreateFinding(config.Severity, pattern.Id, file, line.Number));
                         }
                     }
                     catch (RegexMatchTimeoutException) { }

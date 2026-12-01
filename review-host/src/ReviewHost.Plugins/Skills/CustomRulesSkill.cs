@@ -71,7 +71,7 @@ public sealed class CustomRulesSkill : IReviewSkill
     private void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, CustomRuleBudget budget, List<Finding> findings, List<string> warnings, SafeReadSkips skips)
     {
         var hasDiff = !string.IsNullOrEmpty(context.UnifiedDiff);
-        var added = ParseAddedLines(context.UnifiedDiff);
+        var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff);
         IReadOnlyList<string> files = context.ChangedFiles.Count > 0 ? context.ChangedFiles : added.Order;
 
         var stopped = new HashSet<CustomRule>();
@@ -218,105 +218,5 @@ public sealed class CustomRulesSkill : IReviewSkill
         while (p.StartsWith("./", StringComparison.Ordinal))
             p = p[2..];
         return p;
-    }
-
-    /// <summary>One line to match and its 1-based number in the new file.</summary>
-    internal readonly record struct ScanLine(int Number, string Text);
-
-    /// <summary>Added lines per file (new-file line numbers) and the files in diff order.</summary>
-    internal sealed class AddedLines
-    {
-        public Dictionary<string, List<ScanLine>> ByFile { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public List<string> Order { get; } = [];
-    }
-
-    private static readonly Regex HunkHeader = new(
-        @"^@@ -\d{1,9}(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled,
-        TimeSpan.FromSeconds(1));
-
-    /// <summary>
-    /// Reads the added lines of a unified diff with their line numbers in the new file. Hunk headers give the new-file start
-    /// and the line counts, so a content line that begins with <c>++</c> or <c>--</c> is not mistaken for a file header.
-    /// Deleted files (<c>+++ /dev/null</c>) have no added lines.
-    /// </summary>
-    internal static AddedLines ParseAddedLines(string? diff)
-    {
-        var result = new AddedLines();
-        if (string.IsNullOrEmpty(diff))
-            return result;
-
-        string? file = null;
-        var oldRemaining = 0;
-        var newRemaining = 0;
-        var newLine = 0;
-
-        foreach (var raw in diff.Split('\n'))
-        {
-            if (oldRemaining > 0 || newRemaining > 0)
-            {
-                if (raw.StartsWith('+'))
-                {
-                    if (file != null)
-                        Add(result, file, newLine, raw[1..].TrimEnd('\r'));
-                    newLine++;
-                    newRemaining--;
-                }
-                else if (raw.StartsWith('-'))
-                {
-                    oldRemaining--;
-                }
-                else if (!raw.StartsWith('\\'))
-                {
-                    newLine++;
-                    newRemaining--;
-                    oldRemaining--;
-                }
-                continue;
-            }
-
-            if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                file = null;
-            }
-            else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
-            {
-                file = ParseFileHeader(raw[4..]);
-            }
-            else if (HunkHeader.Match(raw) is { Success: true } m)
-            {
-                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
-                newLine = int.Parse(m.Groups[2].Value);
-                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
-            }
-        }
-        return result;
-    }
-
-    private static void Add(AddedLines result, string file, int number, string text)
-    {
-        if (!result.ByFile.TryGetValue(file, out var list))
-        {
-            list = [];
-            result.ByFile[file] = list;
-            result.Order.Add(file);
-        }
-        list.Add(new ScanLine(number, text));
-    }
-
-    private static string? ParseFileHeader(string header)
-    {
-        var path = header.Trim();
-        var tab = path.IndexOf('\t');
-        if (tab >= 0)
-            path = path[..tab];
-        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
-            path = path[1..^1];
-        if (path == "/dev/null")
-            return null;
-        if (path.StartsWith("b/", StringComparison.Ordinal))
-            path = path[2..];
-        path = NormalisePath(path);
-        return path.Length == 0 ? null : path;
     }
 }
