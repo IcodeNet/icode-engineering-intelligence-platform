@@ -6,6 +6,11 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Changed
+
+- **Bootstrap engine deprecated; `engine` input.** The reusable workflow takes an `engine` input, `reviewhost` (default) or `bootstrap`; any other value fails the run. `reviewhost` runs the Review Host and needs `eip-ref`. `bootstrap` runs the deprecated bootstrap engine with a deprecation warning, needs an empty `eip-ref` and runs only with `advisory-only: true`; a gating run is refused. The check runs in the first step of the review job, before any checkout. The bootstrap engine is planned for removal one release later. The composite action has no bootstrap engine and no `engine` input.
+  - **Breaking: upgrade.** A caller that passes an empty `eip-ref` (or none) and relied on the bootstrap engine now fails in the `Validate engine` step with a message that points at the quickstart. To restore the old behaviour, add `engine: bootstrap` to its `with:` block; it stays advisory only, so a caller with `advisory-only: false` must set `eip-ref` to the commit SHA of a release (and `eip-version` to its tag) and leave `engine` at its default. Callers that set `eip-ref` need no change.
+
 ## [1.3.0]
 
 ### Added
