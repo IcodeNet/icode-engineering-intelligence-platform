@@ -4,7 +4,7 @@ using YamlDotNet.Core.Events;
 namespace ReviewHost.Core;
 
 /// <summary>Raised by the policy loaders for a YAML file whose anchors and aliases expand past <see cref="PolicyYamlBudget"/>.</summary>
-public sealed class PolicyYamlTooComplexException : InvalidDataException
+public sealed class PolicyYamlTooComplexException : InvalidOperationException
 {
     public PolicyYamlTooComplexException() : base($"Policy YAML {PolicyYamlBudget.Reason}.") { }
 }
