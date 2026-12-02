@@ -114,7 +114,7 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `artifact-retention-days` | `14` | Days GitHub keeps the five review artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`), an integer from 1 to 90. The first step of the review job fails the run for any other value. The published baseline has its own retention input (section 10). |
+| `artifact-retention-days` | `14` | Days GitHub keeps the six review artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`, `-setup-status`), an integer from 1 to 90. The first step of the review job fails the run for any other value. The published baseline has its own retention input (section 10). |
 
 - **Trend report.** The [trend report](wiki/Trend-report.md#retention) reads a 28-day window by default and can use only the runs whose artefacts still exist. A repository that runs it needs `artifact-retention-days` of 28 or more; 30 is recommended. With the default of 14 the report covers about the last 14 days.
 - **Cost.** Retained artefacts count against the repository's artefact storage. The review artefacts are small (usually under a megabyte per run), so a longer retention costs storage in proportion to the number of runs per day times the days kept; on a busy repository with a storage quota, raise it only as far as the trend window needs. A repository or organisation retention cap, if set, overrides a longer value.

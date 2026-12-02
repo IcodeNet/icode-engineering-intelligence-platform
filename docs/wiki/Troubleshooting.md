@@ -34,6 +34,38 @@ The `Upload SARIF to Code Scanning` step runs only when `eip-ref` is set and the
 
 The SARIF file is always available as the `eip-sarif` artefact, so you can inspect it or upload it by another route.
 
+## Setup status
+
+Every run writes a collapsed **Setup status** block at the end of the job summary, and `setup-status.json` and `setup-status.md` in the `<artifact-prefix>-setup-status` artefact. The block has one row per setup check. A row is **OK**, **Needs attention** (a feature is configured but not working, or a setting is risky) or **Not used** (an opt-in feature that is off; this is not a fault). On the first EIP run of a repository, when at least one row needs attention, the sticky pull request comment carries the same block; later runs keep it in the job summary only. The block reads only workflow inputs, step outcomes and whether a secret is set. It never shows a secret value.
+
+### Setup status: Code Scanning
+
+Shows whether the `Upload SARIF to Code Scanning` step succeeded. It needs attention when the upload failed: Code Scanning is off, a private repository has no GitHub Advanced Security, or the caller does not grant `security-events: write`. The review itself is unaffected and `results.sarif` stays in the `-sarif` artefact. The row is not used for fork pull requests, merge queue runs and runs without `eip-ref`. See [SARIF upload is skipped or fails](#sarif-upload-is-skipped-or-fails).
+
+### Setup status: Repository policy file
+
+Shows whether the repository policy file (`policy-path`) exists. Without one the base defaults apply and the row needs attention. Fix: run `ReviewHost --init-policy`, commit the file to the default branch and see [Policy not picked up](#policy-not-picked-up).
+
+### Setup status: Policy source and gating mode
+
+Shows where the policy was read from and whether the gate can fail the job. `base` is OK. `head-fallback` needs attention: the base commit has no policy file yet, so the pull request copy applied this once; merge the file to the default branch. `head` with `advisory-only: false` needs attention because a pull request can loosen the policy that gates it; use `policy-source: base`.
+
+### Setup status: Baseline
+
+Shows whether a default-branch baseline is in use. **Not used** means neither `use-baseline` nor `publish-baseline` is set. Needs attention means `use-baseline` is on but no baseline was found (none published, expired or unreadable), or `eip-ref` is empty so the input has no effect. Fix: set `publish-baseline: true` on the default branch and pass `baseline-token` when artefacts need a token.
+
+### Setup status: AI review
+
+Shows the `Ai` block of `run-summary.json` and which provider key secrets are set (names only, never values). **Not used** means `ai.enabled` is false. Needs attention means AI review is enabled but skipped or failed; read the reason in [AI review reason codes](#ai-review-reason-codes). A merge queue run passes no AI key, so AI review is skipped there by design.
+
+### Setup status: Organisation policy
+
+Shows whether an organisation policy is merged in. **Not used** means `org-policy-repo` is empty. Needs attention means it is set but nothing loaded: check `org-policy-ref` (a full commit SHA), `org-policy-path` and `org-policy-token` for a private repository.
+
+### Setup status: EIP version and binary
+
+Shows how the Review Host was obtained. OK when a prebuilt release binary passed its checksum and build provenance check (`eip-version`), or when it was built from a pinned `eip-ref`. Needs attention when `eip-ref` is empty (the deprecated bootstrap engine) or is a branch name, or when `eip-version` is set but the verification step did not succeed.
+
 ## Policy not picked up
 
 - **Check what policy EIP sees.** `ReviewHost --explain-policy` composes the layers as a run does (the EIP base policy, an optional organisation policy, your repository policy), validates the result and prints it. Run it at the repository root, with `--policy <path>` for a policy file elsewhere and `--org-policy <path>` for an organisation policy file outside the checkout, as in a run. Set `EIP_BASE_POLICY_PATH` to `review-host/policy/policy.yml` of an EIP checkout when the host is not started from `review-host/src/ReviewHost`. The output has the effective policy with a comment after each value that names the layer that set it (`base`, `org` or `repo`; `(locked)` marks a key that the organisation policy locks), the keys that no layer sets (the built-in default applies), the locked keys and the repository values they ignored, the notes that a run reports as Info `EIP-Config` findings (unknown keys, wrong types, `governance-invalid` AI keys) and the AI provider and governance settings. It reads files only: it makes no network call, prints no environment value and hides values that look like credentials. It exits 1 when a layer is refused (an unsafe or oversize repository policy, an organisation policy that cannot be read, a locked key set under `lockViolation: block` in a gating run), and 0 otherwise.

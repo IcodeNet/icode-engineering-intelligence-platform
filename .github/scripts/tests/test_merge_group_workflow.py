@@ -17,7 +17,7 @@ ACTION = yaml.safe_load((ROOT / "action.yml").read_text())
 REVIEW = WORKFLOW["jobs"]["review"]
 GUARD = "github.event.pull_request.number != null"
 # Steps whose pull request values are empty-safe on a merge group (the host treats an empty number, title and body as absent).
-EMPTY_SAFE = {"Run Review Host", "Checkout PR merge ref"}
+EMPTY_SAFE = {"Run Review Host", "Checkout PR merge ref", "Build Setup status"}
 PR_CONTEXT = re.compile(r"github\.event\.pull_request\.(?!(?:base|head)\.sha\b)|context\.payload\.pull_request")
 
 
@@ -43,7 +43,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
     def test_known_pull_request_only_steps_carry_the_guard(self):
         names = {s["name"]: s for s in REVIEW["steps"]}
         for name in ("Upload SARIF to Code Scanning", "Request reviewers from routing.json", "Apply EIP risk label to PR",
-                     "Upsert sticky PR comment", "Post fix suggestions"):
+                     "Upsert sticky PR comment", "Post fix suggestions", "Add Setup status to the first sticky comment"):
             self.assertIn(GUARD, names[name]["if"], name)
 
     def test_range_falls_back_to_the_merge_group(self):
@@ -63,7 +63,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
 
     def test_every_review_upload_uses_the_retention_input(self):
         uploads = [s for s in REVIEW["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-        self.assertEqual(len(uploads), 5)
+        self.assertEqual(len(uploads), 6)
         for step in uploads:
             self.assertEqual(step["with"]["retention-days"], "${{ inputs.artifact-retention-days }}", step["name"])
 
