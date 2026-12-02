@@ -26,6 +26,9 @@ patterns, then compared with what the Markdown pages state:
   6. Provider names and key variables (AiClientFactory.cs) against the
      provider tables of docs/ai-providers.md, and every `ai.provider: <name>`
      written in the docs.
+  8. The version table of docs/schema-versioning.md: one row per versioned
+     artefact (including outcomes.json, delivery.json and the policy file) with
+     the version that the code writes.
   7. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
      of each file against the version its writer stamps (findings.json and
      routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
@@ -56,6 +59,10 @@ ARTIFACT_WRITER = "review-host/src/ReviewHost.Core/ArtifactWriter.cs"
 RUN_SUMMARY_WRITER = "review-host/src/ReviewHost.Core/RunSummaryWriter.cs"
 BASELINE_STORE = "review-host/src/ReviewHost.Core/Baseline.cs"
 TREND_AGGREGATE = "reporting/trend/aggregate.py"
+TREND_OUTCOMES = "reporting/trend/outcomes.py"
+TREND_DELIVERY = "reporting/trend/delivery.py"
+POLICY_STARTER = "review-host/src/ReviewHost/PolicyStarter.cs"
+VERSIONING_DOC = "docs/schema-versioning.md"
 SCHEMA_FILES = {
     "findings.json": "schemas/findings.schema.json",
     "run-summary.json": "schemas/run-summary.schema.json",
@@ -117,6 +124,16 @@ def schema_versions(root):
     if len(hits) != 1:
         fail(TREND_AGGREGATE, None, "the one REPORT_SCHEMA_VERSION of trend-report.json")
     found["trend-report.json"] = (hits[0][1], f"{TREND_AGGREGATE}:{hits[0][0]}")
+    for file, rel, pattern in (
+        ("outcomes.json", TREND_OUTCOMES, r'SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
+        ("delivery.json", TREND_DELIVERY, r'SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
+        ("policy.yml", POLICY_STARTER, r'^schemaVersion:\s*"(\d+\.\d+)"'),
+    ):
+        lines = read_lines(root, rel)
+        hits = [(n, m.group(1)) for n, line in enumerate(lines, 1) for m in [re.match(pattern, line)] if m]
+        if len(hits) != 1:
+            fail(rel, None, f"the one schema version of {file}")
+        found[file] = (hits[0][1], f"{rel}:{hits[0][0]}")
     return found
 
 
@@ -604,7 +621,35 @@ def check_schema_files(root, problems):
             problems.append(f"{relpath}: $id is {data.get('$id')!r}; expected {SCHEMA_ID_BASE + relpath!r}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+def check_versioning_page(root, problems):
+    """The version table of docs/schema-versioning.md against the constants of the code, one row per versioned artefact."""
+    truth = dict(schema_file_versions(root))
+    truth["outcomes.json"] = schema_versions(root)["outcomes.json"]
+    truth["delivery.json"] = schema_versions(root)["delivery.json"]
+    truth["policy.yml"] = schema_versions(root)["policy.yml"]
+    lines = read_lines(root, VERSIONING_DOC)
+    seen = set()
+    for heading, header, rows in tables(lines):
+        if not header or header[0] != "Artefact" or "Version" not in header:
+            continue
+        column = header.index("Version")
+        for number, cells in rows:
+            names = ticks(cells[0])
+            if not names or len(cells) <= column:
+                continue
+            name, versions = names[0], ticks(cells[column])
+            if name not in truth:
+                problems.append(f"{VERSIONING_DOC}:{number}: `{name}` is not a versioned artefact that the code writes")
+                continue
+            seen.add(name)
+            expected, source = truth[name]
+            if versions != [expected]:
+                problems.append(f"{VERSIONING_DOC}:{number}: {name} is documented as version {versions[0] if versions else 'none'}; {source} writes {expected}")
+    for name in sorted(set(truth) - seen):
+        problems.append(f"{VERSIONING_DOC}: the version table has no row for {name}")
+
+
+CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):

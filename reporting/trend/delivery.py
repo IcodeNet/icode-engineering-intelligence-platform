@@ -37,6 +37,7 @@ import fetch_artifacts  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
 EVENTS_SCHEMA_MAJOR = 1
+PULL_REQUESTS_SCHEMA_MAJOR = 1
 
 PAGE_SIZE = 100
 MAX_PAGES = 10
@@ -257,7 +258,7 @@ def load_pull_requests(path, now, days):
     data, error = aggregate.read_json_file(path, MAX_PRS_BYTES)
     if error is not None:
         raise DeliveryError("the pull request file is {}".format("missing" if error == "missing" else "not usable"))
-    if aggregate.schema_major(aggregate.ci_get(data, "schemaVersion")) != 1:
+    if aggregate.schema_major(aggregate.ci_get(data, "schemaVersion")) != PULL_REQUESTS_SCHEMA_MAJOR:
         raise DeliveryError("the pull request file has an unsupported schema version")
     items = aggregate.ci_get(data, "pullRequests")
     if not isinstance(items, list):
