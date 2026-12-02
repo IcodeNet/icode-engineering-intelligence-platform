@@ -1,0 +1,716 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
+  "title": "EIP run-summary.json",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.4. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.4",
+  "type": "object",
+  "properties": {
+    "SchemaVersion": {
+      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.4\". Match on the major part only.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "Repository": {
+      "description": "owner/name of the repository under review; null when unknown.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "PullRequestNumber": {
+      "description": "Pull request number; null outside a pull request.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "Branch": {
+      "description": "Head branch name.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "BaseSha": {
+      "description": "Base commit of the diff.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "HeadSha": {
+      "description": "Head commit of the diff.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "Timestamp": {
+      "description": "UTC time of the run, ISO 8601.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "RunId": {
+      "description": "CI run id; null outside CI.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "GatePassed": {
+      "description": "True when the merge gate passed.",
+      "type": "boolean"
+    },
+    "TotalFindings": {
+      "description": "All findings, suppressed ones included.",
+      "type": "integer"
+    },
+    "ActiveFindings": {
+      "description": "Findings that are not suppressed.",
+      "type": "integer"
+    },
+    "SuppressedFindings": {
+      "description": "Suppressed findings.",
+      "type": "integer"
+    },
+    "CountsBySeverity": {
+      "description": "Active findings by severity name (Info, Minor, Major, Blocker); a severity with none is absent.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "CountsByRule": {
+      "description": "Active findings by rule id; a rule with none is absent.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "ChangedFileCount": {
+      "description": "All changed files the host reads; paths.exclude is not applied.",
+      "type": "integer"
+    },
+    "AnalysedFileCount": {
+      "description": "Changed files the checks analysed: ChangedFileCount less the files paths.exclude removed (since 1.4). Equal to ChangedFileCount when nothing is excluded.",
+      "type": "integer"
+    },
+    "DiffLineCount": {
+      "description": "Lines in the analysed diff.",
+      "type": "integer"
+    },
+    "ExecutionDurationMs": {
+      "description": "Run time of the host in milliseconds.",
+      "type": "integer"
+    },
+    "PluginOutcomes": {
+      "description": "One entry per plugin that ran.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pluginOutcome"
+      }
+    },
+    "PrRiskMetrics": {
+      "$ref": "#/$defs/prRiskMetrics",
+      "description": "PR risk summary; always written by the host."
+    },
+    "Trend": {
+      "$ref": "#/$defs/trend",
+      "description": "Trend-friendly aggregates; always written by the host."
+    },
+    "Policy": {
+      "$ref": "#/$defs/policyStamp",
+      "description": "Policy stamp (schema 1.1 and later); null when the host has no run stamp."
+    },
+    "Eip": {
+      "$ref": "#/$defs/eipStamp",
+      "description": "EIP build stamp (schema 1.1 and later); null when the host has no run stamp."
+    },
+    "Ai": {
+      "$ref": "#/$defs/aiAudit",
+      "description": "AI usage audit (schema 1.2 and later)."
+    },
+    "Baseline": {
+      "$ref": "#/$defs/baselineSummary",
+      "description": "Baseline comparison (schema 1.3 and later); null when the run did not compare."
+    },
+    "Organisation": {
+      "$ref": "#/$defs/organisationSummary",
+      "description": "Organisation policy facts (schema 1.3 and later); null when no organisation policy is configured."
+    }
+  },
+  "required": [
+    "SchemaVersion",
+    "GatePassed",
+    "TotalFindings",
+    "ActiveFindings",
+    "SuppressedFindings"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "pluginOutcome": {
+      "description": "What one plugin did in this run.",
+      "type": "object",
+      "properties": {
+        "Name": {
+          "description": "Plugin name.",
+          "type": "string"
+        },
+        "Status": {
+          "description": "success, failure or timeout.",
+          "type": "string"
+        },
+        "FindingCount": {
+          "description": "Findings the plugin returned.",
+          "type": "integer"
+        },
+        "DurationMs": {
+          "description": "Plugin run time in milliseconds.",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "prRiskMetrics": {
+      "description": "PR risk summary of the run.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "RiskScore": {
+          "description": "Risk score from 0 to 100; null when no score was computed.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "RiskTier": {
+          "description": "Risk tier: Low, Medium, High or Critical.",
+          "type": "string"
+        },
+        "ActivePrRiskFindings": {
+          "description": "Active (not suppressed) findings that come from the PR risk checks.",
+          "type": "integer"
+        },
+        "TriggeredSignals": {
+          "description": "Names of the risk signals that fired.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "SignalCounts": {
+          "description": "Count of findings per risk signal.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "ChangedFileCount": {
+          "description": "Changed files the host reads.",
+          "type": "integer"
+        },
+        "DiffLineCount": {
+          "description": "Added and removed lines in the analysed diff.",
+          "type": "integer"
+        },
+        "HasTestImpactGap": {
+          "description": "True when changed production code has no matching test change.",
+          "type": "boolean"
+        },
+        "DimensionScores": {
+          "description": "One entry per PR risk dimension.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dimensionScore"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "dimensionScore": {
+      "description": "The score of one PR risk dimension.",
+      "type": "object",
+      "properties": {
+        "Name": {
+          "description": "Dimension name, for example Complexity or Coupling.",
+          "type": "string"
+        },
+        "RawScore": {
+          "description": "Raw dimension score.",
+          "type": "number"
+        },
+        "Level": {
+          "description": "Dimension level: Low, Medium, High or Critical.",
+          "type": "string"
+        },
+        "Summary": {
+          "description": "One-line summary of the dimension.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "trend": {
+      "description": "Trend-friendly aggregates for dashboards and the weekly digest.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "RiskTier": {
+          "description": "Risk tier of the run.",
+          "type": "string"
+        },
+        "RiskScore": {
+          "description": "Risk score from 0 to 100; null when none.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "TopRecurringRules": {
+          "description": "Up to 10 rules by active finding count.",
+          "type": "array",
+          "items": {
+            "description": "A rule and its count.",
+            "type": "object",
+            "properties": {
+              "Rule": {
+                "description": "Rule id.",
+                "type": "string"
+              },
+              "Count": {
+                "description": "Active findings of the rule.",
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "TopFilesByFindings": {
+          "description": "Up to 10 files by active finding count.",
+          "type": "array",
+          "items": {
+            "description": "A file and its count.",
+            "type": "object",
+            "properties": {
+              "File": {
+                "description": "File path.",
+                "type": "string"
+              },
+              "Count": {
+                "description": "Active findings in the file.",
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "policyStamp": {
+      "description": "Policy stamp (schema 1.1 and later).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Sha256": {
+          "description": "SHA-256 of the effective policy file bytes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Source": {
+          "description": "base, head or head-fallback; null when the workflow does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "RepoSha256": {
+          "description": "SHA-256 of the repository policy file as read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "eipStamp": {
+      "description": "EIP build stamp (schema 1.1 and later).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Version": {
+          "description": "Assembly informational version of the Review Host build.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Commit": {
+          "description": "Commit of the EIP checkout.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "baselineSummary": {
+      "description": "Comparison with the baseline (schema 1.3 and later).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Provided": {
+          "description": "True when a baseline was loaded; false means every finding is new.",
+          "type": "boolean"
+        },
+        "NewFindings": {
+          "description": "Active findings not in the baseline.",
+          "type": "integer"
+        },
+        "ExistingFindings": {
+          "description": "Active findings in the baseline.",
+          "type": "integer"
+        },
+        "ResolvedCount": {
+          "description": "Baseline fingerprints with no active finding in this run.",
+          "type": "integer"
+        },
+        "ResolvedFingerprints": {
+          "description": "Sorted v2 fingerprints of resolved findings, at most 100.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "organisationSummary": {
+      "description": "Organisation policy layer facts.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Applied": {
+          "description": "True when the organisation policy was read and merged.",
+          "type": "boolean"
+        },
+        "Source": {
+          "description": "<owner>/<repository>@<commit>:<path> as the workflow states it; null when it does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Sha256": {
+          "description": "SHA-256 of the organisation policy file; null when it was refused.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "LockViolation": {
+          "description": "warn or block.",
+          "type": "string"
+        },
+        "LockPresets": {
+          "description": "Lock presets the organisation policy names.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Locked": {
+          "description": "Keys the organisation policy locks.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "LockViolations": {
+          "description": "Locked keys that the repository policy set; their repository values were ignored.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "aiAudit": {
+      "description": "AI usage audit (schema 1.2 and later). Always present; { Enabled: false, Status: \"disabled\" } when ai.enabled is false, every other property then null. Never holds an endpoint, a key or prompt content.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Enabled": {
+          "description": "Value of ai.enabled in the effective policy.",
+          "type": "boolean"
+        },
+        "Status": {
+          "description": "disabled, skipped, completed or failed.",
+          "type": "string"
+        },
+        "Reason": {
+          "description": "Short reason code for a skipped or failed run (see docs/wiki/Troubleshooting.md); null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Provider": {
+          "description": "Provider that served the call, for example azure-openai. Never an endpoint or a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Model": {
+          "description": "Model or deployment name that was called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PromptVersion": {
+          "description": "Version of the built-in prompt templates.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PromptSha256": {
+          "description": "SHA-256 (lower-case hex) of the system prompt and user-message templates, not of the PR content.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "InputTokens": {
+          "description": "Input tokens from the response usage.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "OutputTokens": {
+          "description": "Output tokens from the response usage.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "CachedInputTokens": {
+          "description": "The part of InputTokens read from a provider cache; null when the provider reports none.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "EstimatedCost": {
+          "description": "Tokens times the policy rates divided by one million; null unless both rates are set and usage was reported.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "Currency": {
+          "description": "Currency of EstimatedCost (ai.costCurrency); null when the cost is null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Truncated": {
+          "description": "True when the diff or PR context was cut to fit a limit.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "Redactions": {
+          "$ref": "#/$defs/aiRedactions",
+          "description": "Redaction counts by source, taken before truncation."
+        },
+        "FindingsReturned": {
+          "description": "AI findings the plugin returned.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "FindingsKept": {
+          "description": "AI findings left after ai.minConfidence.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "MinConfidence": {
+          "description": "The ai.minConfidence that applied.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "FindingsBelowMinConfidence": {
+          "description": "AI findings dropped for confidence below MinConfidence.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "Attempts": {
+          "description": "Calls made to the model; null when no call was made.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ResponseFormat": {
+          "description": "Response format of the last call: json-schema, json-object or none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ResponseFormatFallback": {
+          "description": "True when a json-schema request was refused with HTTP 400 and repeated in json-object mode.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "FinishReason": {
+          "description": "Finish reason the provider reported for the last reply, in lower case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "OutputTruncated": {
+          "description": "True when the last reply stopped at the output token limit.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "Validation": {
+          "$ref": "#/$defs/aiValidation",
+          "description": "What the finding validator dropped and changed."
+        },
+        "Chain": {
+          "description": "Providers tried in order when ai.fallback is set and a call was attempted; null otherwise.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/aiChainEntry"
+          }
+        }
+      },
+      "required": [
+        "Enabled",
+        "Status"
+      ],
+      "additionalProperties": true
+    },
+    "aiRedactions": {
+      "description": "Redaction counts by the text they came from.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Diff": {
+          "description": "Replacements in the unified diff.",
+          "type": "integer"
+        },
+        "PrTitle": {
+          "description": "Replacements in the PR title.",
+          "type": "integer"
+        },
+        "PrBody": {
+          "description": "Replacements in the PR body.",
+          "type": "integer"
+        },
+        "WorkItems": {
+          "description": "Replacements in linked work-item text.",
+          "type": "integer"
+        },
+        "Timeouts": {
+          "description": "Texts replaced whole by [REDACTED:timeout].",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "aiValidation": {
+      "description": "What the finding validator did to the AI reply.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Malformed": {
+          "description": "Findings dropped because they could not be read.",
+          "type": "integer"
+        },
+        "FileNotInDiff": {
+          "description": "Findings dropped because the file is not in the diff.",
+          "type": "integer"
+        },
+        "LineNotInDiff": {
+          "description": "Findings dropped because the line is outside every changed hunk.",
+          "type": "integer"
+        },
+        "SeverityCapped": {
+          "description": "Findings kept with the severity lowered to the cap.",
+          "type": "integer"
+        },
+        "TextShortened": {
+          "description": "Findings kept with text cut to its length limit.",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "aiChainEntry": {
+      "description": "One provider of the ai.fallback chain.",
+      "type": "object",
+      "properties": {
+        "Provider": {
+          "description": "Provider label from the policy.",
+          "type": "string"
+        },
+        "Model": {
+          "description": "Model from the policy.",
+          "type": "string"
+        },
+        "Outcome": {
+          "description": "completed, or the reason code that ended or prevented the call.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

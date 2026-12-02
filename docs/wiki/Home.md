@@ -28,6 +28,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Organisation policy](Organisation-policy.md) | Govern many repositories from one policy file, lock keys and roll the workflow out with a script |
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
+| [Artefact schemas](../artefact-schemas.md) | Validate `findings.json`, `run-summary.json`, `routing.json` and `baseline.json` against published JSON Schemas, and read the versioning rules |
 | [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
 | [Upgrade to 1.2](../upgrade-to-1.2.md) | See the new optional inputs, secrets and policy keys, the behaviour to check and how to pin the release. The [changelog](../../CHANGELOG.md) lists every release |
 | [FAQ](FAQ.md) | Data flow, AI providers, permissions, forks, cost, pinning |

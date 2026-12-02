@@ -1,0 +1,68 @@
+# Artefact schemas
+
+Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the reporting module read. Four of them have a published JSON Schema (draft 2020-12) in the [`schemas/`](../schemas/findings.schema.json) folder of this repository. A consumer can validate what it reads, generate types from the schema, or read the schema as the field reference.
+
+| Artefact | What it is | Schema file | Schema version |
+|----------|------------|-------------|----------------|
+| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.4 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.4 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
+| `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
+
+`routing.json` carries the same version constant as `findings.json`. `results.sarif` follows SARIF 2.1.0 and `report.md` is for people, so neither has a schema file here. The reporting module also writes `outcomes.json` and `trend-report.json`; they are described in [Trend report](wiki/Trend-report.md) and have no schema file yet. The policy file has its own schema, [`review-host/policy/policy.schema.json`](../review-host/policy/policy.schema.json).
+
+Each schema carries its version in `x-eip-schemaVersion`, repeats it in the description, and names itself in `$id`, for example `https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/findings.schema.json`. The `master` copy is the unreleased head. To validate against the schema of a release, read the file from the release tag instead.
+
+The sets of values that the descriptions list (severities, statuses, reason codes) are documentation. The schemas do not validate them with `enum`, so that a later minor version can add a value.
+
+## Property names
+
+The schemas describe the files exactly as the Review Host writes them, so the casing differs between files and, inside `findings.json`, between properties.
+
+- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly` and `fix` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
+- `run-summary.json`: every property is PascalCase, at every level.
+- `routing.json` and `baseline.json`: lower camel case.
+
+Property names are case-sensitive in the schemas. A property that does not apply is written as `null`, not left out, except `fix` (only when a finding has a fix) and `suggestions` (only when the policy sets `review.suggestions.enabled`). The schemas allow `null` where the writer can write it and list as `required` only what every run writes.
+
+## Versioning
+
+Each artefact has a version `<major>.<minor>` in its `schemaVersion` (`SchemaVersion` in `run-summary.json`).
+
+- **A minor version adds.** It adds optional properties, or a new optional block, and changes nothing that exists: names, types and meanings stay as they are.
+- **A major version breaks.** It removes or renames a property, changes a type or the meaning of a value, or changes casing.
+- **The schema of a version describes that version.** A schema file lists every property the writer emits at that version, and the top level of each schema sets `additionalProperties: true`, so a file from a later minor version of the same major still validates.
+
+How a consumer matches versions:
+
+1. Read the major part of the version and accept the majors you support. Do not compare the whole string: a reader that requires `1.3` rejects `1.4` for no reason.
+2. Ignore properties you do not know, and read a value you do not know from a documented set (a `Status`, a reason code, a rule id) as unknown instead of failing.
+3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. Where a property was added after the first version of its artefact, its description in the schema names the version (for example `AnalysedFileCount`, since 1.4).
+
+The reporting module follows these rules. The trend report reads `findings.json` and `run-summary.json` of major 1 and counts a run with any other major as degraded (`findings-schema-unsupported`, `summary-schema-unsupported`) instead of reading it. A shell check on the major looks like this:
+
+```bash
+jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
+```
+
+## Validating an artefact
+
+Any validator for draft 2020-12 reads the schema files. With the Python `jsonschema` package:
+
+```python
+import json
+import jsonschema
+
+schema = json.load(open("schemas/findings.schema.json"))
+jsonschema.validate(json.load(open("findings.json")), schema)
+```
+
+A file that fails validation is not necessarily wrong: a writer from a later major version fails a schema of the earlier major. Check the major first.
+
+## How the schemas are kept true
+
+- `ArtefactSchemaTests` (in `review-host/src/ReviewHost.Tests`) writes artefacts with the host's writers, with every optional block present and with none, and checks that they validate against the schema files, that the schema lists every property the writer emits, and that every property the schema lists is emitted. A property added to a writer without a schema entry, or left in a schema after the writer drops it, fails the test.
+- `.github/scripts/check-doc-facts.py` compares the `x-eip-schemaVersion` and the `$id` of each schema file with the version constant and the path in the repository, and the versions that the documentation states.
+- `.github/scripts/tests/test_artefact_schemas.py` checks that every schema file is well formed and that every property has a description.
+
+A change to a writer that adds a property raises the minor version of the artefact in the writer, in the schema file (`x-eip-schemaVersion`, the description of the new property) and in [`review-host/VERIFICATION.md`](../review-host/VERIFICATION.md). A change that breaks a consumer raises the major version.
