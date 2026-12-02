@@ -1,0 +1,1 @@
+- **Report.CallView** (cap): No call view is drawn: the change has more than the 8 participants or 20 calls a diagram holds.

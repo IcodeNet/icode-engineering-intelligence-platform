@@ -94,6 +94,21 @@ internal static class Program
                     }
                 }
 
+                // A case with expected_call_view.md also pins the call view section of report.md; a case without one does not.
+                var callViewPath = Path.Combine(caseDir, "expected_call_view.md");
+                var callViewOk = true;
+                if (File.Exists(callViewPath))
+                {
+                    if (!check)
+                        File.WriteAllText(callViewPath, NormaliseSnapshot(output.CallView));
+                    else if (NormaliseSnapshot(File.ReadAllText(callViewPath)) != NormaliseSnapshot(output.CallView))
+                    {
+                        callViewOk = false;
+                        Console.WriteLine("  [{0}] CALL VIEW MISMATCH. Actual:", name);
+                        Console.WriteLine(output.CallView);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -105,7 +120,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk)
+                if (!walkthroughOk || !callViewOk)
                 {
                     mismatches++;
                 }

@@ -282,9 +282,24 @@ var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePoli
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff)
     : null;
+// report.sequenceDiagram.enabled (default on): the call view of the changed code for report.md, drawn from the parsed source. Display-only: it adds no
+// finding and never affects the gate; a view too large to draw, or with no call that resolves, records one Report.CallView limit instead.
+CallViewDiagram? callView = null;
+if (PolicyLoader.LoadReportSequenceDiagram(effectivePolicyPath).Enabled)
+{
+    try
+    {
+        using var callViewBuilder = new ReviewHost.Skills.CallGraph.ChangeCallViewBuilder();
+        callView = callViewBuilder.Build(repoRoot, context.ChangedFiles, context.UnifiedDiff, context.Limits);
+    }
+    catch (Exception)
+    {
+        context.Limits.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Skip, "No call view is drawn: the changed source could not be read for it.");
+    }
+}
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

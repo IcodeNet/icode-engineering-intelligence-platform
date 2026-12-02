@@ -117,6 +117,13 @@ public static class GoldenTestRunner
         return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
     }
 
+    /// <summary>The expected call view of a case (<c>expected_call_view.md</c>, line breaks normalised), or null when the case has none.</summary>
+    public static string? LoadExpectedCallView(string caseName)
+    {
+        var path = Path.Combine(GetGoldenBasePath(), caseName, "expected_call_view.md");
+        return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
+    }
+
     /// <summary>Line breaks as <c>\n</c> and one final line break, so a file saved on any platform compares equal.</summary>
     public static string NormaliseSnapshot(string text)
     {

@@ -289,6 +289,16 @@ public sealed record ReportAnnotationsConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>
+/// The <c>report.sequenceDiagram</c> key: whether <c>report.md</c> carries the call view of the changed code, a Mermaid sequence diagram drawn from the parsed
+/// source. It is display-only and never affects a finding or the gate, so it is on unless <c>enabled</c> is a recognised false spelling.
+/// </summary>
+public sealed record ReportSequenceDiagramConfig
+{
+    /// <summary><c>report.sequenceDiagram.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>The <c>report.reviewEffort</c> key: whether <c>run-summary.json</c> and the pull request comment carry the review effort estimate. On by default.</summary>
 public sealed record ReportReviewEffortConfig
 {

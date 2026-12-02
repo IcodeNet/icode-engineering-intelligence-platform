@@ -383,7 +383,7 @@
       "additionalProperties": false
     },
     "report": {
-      "description": "How the run reports findings outside the pull request comment.",
+      "description": "How the run reports findings outside the pull request comment, and what report.md shows besides the findings.",
       "type": "object",
       "properties": {
         "annotations": {
@@ -394,6 +394,17 @@
               "description": "The lowest severity that is annotated: Info, Minor, Major or Blocker. Default Minor. The host reads the name in any case; an editor accepts the capitalised names. A finding with no file (a pull request level signal such as the PR risk score) is never annotated. Info annotates Info findings that name a file. A value that is not a severity name is reported as an EIP-Config finding and uses Minor.",
               "type": "string",
               "enum": ["Info", "Minor", "Major", "Blocker"]
+            }
+          },
+          "additionalProperties": false
+        },
+        "sequenceDiagram": {
+          "description": "The call view of the changed code: a Mermaid sequence diagram in report.md and the pull request comment, drawn from the source that tree-sitter parses (C#, TypeScript, JavaScript, Python and Java), not by AI. It is display-only and never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Whether report.md carries the call view. Default true. A change with more than 8 participants or 20 calls, or with no call that resolves, has no diagram and one Report.CallView entry under the analysis limits.",
+              "type": ["boolean", "integer", "string"]
             }
           },
           "additionalProperties": false

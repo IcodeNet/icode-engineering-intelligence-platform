@@ -1,0 +1,21 @@
+{
+  "description": "A changed Python function calls nine other classes: ten participants are more than the eight a diagram holds, so there is no diagram and one Report.CallView cap limit.",
+  "skills": [
+    "PrRisk"
+  ],
+  "changedFiles": [
+    "jobs/nightly.py"
+  ],
+  "files": {
+    "jobs/nightly.py": "from acme_orders import steps\n\n\ndef run_nightly_jobs():\n    steps.Step1().run_1()\n    steps.Step2().run_2()\n    steps.Step3().run_3()\n    steps.Step4().run_4()\n    steps.Step5().run_5()\n    steps.Step6().run_6()\n    steps.Step7().run_7()\n    steps.Step8().run_8()\n    steps.Step9().run_9()\n\n\nclass Step1:\n    def run_1(self):\n        return None\n\n\nclass Step2:\n    def run_2(self):\n        return None\n\n\nclass Step3:\n    def run_3(self):\n        return None\n\n\nclass Step4:\n    def run_4(self):\n        return None\n\n\nclass Step5:\n    def run_5(self):\n        return None\n\n\nclass Step6:\n    def run_6(self):\n        return None\n\n\nclass Step7:\n    def run_7(self):\n        return None\n\n\nclass Step8:\n    def run_8(self):\n        return None\n\n\nclass Step9:\n    def run_9(self):\n        return None\n"
+  },
+  "unifiedDiff": [
+    "diff --git a/jobs/nightly.py b/jobs/nightly.py",
+    "--- a/jobs/nightly.py",
+    "+++ b/jobs/nightly.py",
+    "@@ -5,0 +5,1 @@",
+    "+    steps.Step1().run_1()"
+  ],
+  "policyYaml": "prRisk:\n  enabled: true\n  warnIfChangedFilesOver: 100\n  warnIfDiffLinesOver: 5000\n  warnIfDeletesUnderPaths: []\ngate:\n  failThreshold: Major\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}

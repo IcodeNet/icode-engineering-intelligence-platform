@@ -1461,6 +1461,27 @@ public static class PolicyLoader
     }
 
     /// <summary>
+    /// Reads <c>report.sequenceDiagram.enabled</c>: whether <c>report.md</c> carries the call view of the changed code. On when the file, section or key is
+    /// missing; off only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportSequenceDiagramConfig LoadReportSequenceDiagram(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportSequenceDiagramConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || !report.TryGetValue("sequenceDiagram", out var node))
+            return new ReportSequenceDiagramConfig();
+        Dictionary<object, object>? diagram = null;
+        if (node is Dictionary<object, object> map)
+            diagram = map;
+        else if (node is Dictionary<string, object> stringMap)
+            diagram = stringMap.ToDictionary(kv => (object)kv.Key, kv => kv.Value);
+        return diagram == null
+            ? new ReportSequenceDiagramConfig()
+            : new ReportSequenceDiagramConfig { Enabled = GetBool(diagram, "enabled", true) };
+    }
+
+    /// <summary>
     /// Reads <c>report.reviewEffort.enabled</c>: whether the run writes the review effort estimate. On unless the value is a recognised false spelling;
     /// a missing file, section or key is on, and an unrecognised value is on with a warning from <see cref="GetBooleanWarnings"/>.
     /// </summary>

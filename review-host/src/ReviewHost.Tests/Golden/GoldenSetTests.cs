@@ -96,6 +96,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithAnExpectedCallView_MatchesIt()
+    {
+        // A case with expected_call_view.md must produce exactly that call view section of report.md (and its Report.CallView limit lines).
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedCallView(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).CallView);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: call view differs.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 4, $"Only {checkedCases} golden case(s) carry an expected call view.");
+        Assert.False(failures.Count > 0, "Golden call view mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EveryGoldenCase_NamesOnlyKnownSkills()
     {
         foreach (var name in GoldenTestRunner.DiscoverCaseNames())

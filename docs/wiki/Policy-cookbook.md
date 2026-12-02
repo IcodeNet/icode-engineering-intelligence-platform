@@ -29,6 +29,7 @@ Defaults that matter when you write a section:
 | `incidentFeedback` | `enabled` | Off |
 | `review` | `suggestions.enabled` | Off |
 | `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
+| `report` | `sequenceDiagram.enabled` | On: `report.md` carries the [call view of changed code](#call-view-of-changed-code) |
 | `report` | `reviewEffort.enabled` | On: the run writes the [review effort](#review-effort) estimate |
 | `report` | `walkthrough.enabled` | On: `report.md` and the comment carry the [walkthrough](#walkthrough) table |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
@@ -416,6 +417,34 @@ report:
 - **Required Code Scanning results.** A repository ruleset that requires Code Scanning results sees only the annotated alerts, so a repository that raises `minSeverity` also narrows what that rule sees; the EIP gate is unaffected. An organisation can lock `report.annotations.minSeverity` to keep one value everywhere.
 - **Names and mistakes.** The value is a severity name in any case. Anything else (a number, another word) is reported as an Info `EIP-Config` finding and the default `Minor` applies.
 - **Section and lock.** `report` replaces the whole base section like any other section. The setting changes only what Code Scanning shows, so the `security` lock preset of an [organisation policy](Organisation-policy.md) does not lock it; an organisation that wants one value everywhere lists `report.annotations.minSeverity` under `locked`.
+
+## Call view of changed code
+
+`report.md`, and so the pull request comment, carries a collapsed section "Call view of changed code (drawn from the parsed source, not AI)" with a Mermaid sequence diagram, which GitHub renders in the comment. It is deterministic and display-only: it adds no finding and never affects the gate, so it is on by default.
+
+```yaml
+report:
+  sequenceDiagram:
+    enabled: false   # leave the call view out of report.md (default true)
+```
+
+```mermaid
+sequenceDiagram
+    participant p1_checkout_ts as checkout.ts
+    participant p2_pricing_ts as pricing.ts
+    p1_checkout_ts->>p2_pricing_ts: priceBasket()
+```
+
+- **What is drawn.** The changed files are parsed with tree-sitter (C#, TypeScript, TSX, JavaScript, Python and Java). A named function is changed when an added or removed line of the diff falls inside it. The lifelines are the classes, or the file for a module-level function, of the changed functions and of their direct callers and callees in the changed files. An arrow is a call to or from a changed function, labelled with the name that is called, in source order within each caller.
+- **How a call resolves.** Only from what the caller's own file shows, never by the name alone:
+  - A call with no receiver resolves to the caller's own class, then its own module (file), then a symbol the file imports from a module that one parsed file is (`import { priceBasket } from './pricing'`, `from app.console import emit`). A Python absolute import is anchored, never matched by the end of a path: it names a file at the repository root, under `src/`, or under the importer's own top-level package (`from orders.billing import charge` in `services/orders/api.py` is `services/orders/billing.py`), so `import json` never reaches a changed `app/util/json.py`.
+  - A call on `this` or `self` resolves to the caller's own class or module.
+  - A call on another receiver resolves when the file shows the receiver's class: `new Ledger().post()`, `Gateway().send()`, a static call on the name of a class the file can see (declared in the file, imported by name, or in C# in the file's namespace or a namespace it imports with `using`), or a field, property, parameter or local that the file declares with that one type (`private readonly Ledger _ledger;`, `stock: StockClient`). One parsed class of that name must declare the function. A receiver that is an imported module alias (`import * as pricing from './pricing'`, `import app.console as console`) resolves to that module.
+- **Type bindings are per file.** A name's type is read from the whole file, not from the scope of the call: a name declared with two types anywhere in the file is ambiguous and its calls are not drawn.
+- **What is not drawn.** Every other call: library and built-in calls (`_items.Add(x)` on a `List<int>`, `print()`, `fetch()`), a receiver whose type the file does not declare, a type that no parsed class has, a name that two classes of that name declare, and calls into files that are not part of the change. Constructors (`new Ledger()` itself) and property reads are not drawn as arrows either, so the view never guesses.
+- **No diagram.** A view with more than 8 lifelines or 20 calls, a change with more than 40 source files, 5,000 functions or 2,000,000 characters of source, or changed functions with no call that resolves give no diagram and one `Report.CallView` line under [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited). A change with no changed function in a parsed file (documentation or config only) has neither.
+- **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
+- **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
 
 ## Review effort
 

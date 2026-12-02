@@ -19,7 +19,8 @@ public static class ArtifactWriter
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
         IReadOnlyList<AnalysisLimit>? limits = null,
         Severity minAnnotationSeverity = AnnotationBudget.DefaultMinSeverity,
-        ChangeWalkthrough? walkthrough = null)
+        ChangeWalkthrough? walkthrough = null,
+        CallViewDiagram? callView = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -32,7 +33,7 @@ public static class ArtifactWriter
         var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView);
         SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -130,7 +131,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -180,6 +181,8 @@ public static class ArtifactWriter
             lines.Add("");
         }
 
+        // The call view of the changed code (report.sequenceDiagram.enabled): display-only, drawn from the parsed source.
+        CallViewMermaid.AppendSection(lines, callView);
         AppendAnalysisLimits(lines, limits);
         AppendAnnotationNote(lines, annotations);
 
