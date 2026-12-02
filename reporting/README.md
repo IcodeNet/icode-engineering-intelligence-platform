@@ -2,13 +2,14 @@
 
 The Reporting module of the iCode Engineering Intelligence Platform (EIP) holds scheduled reports that run in a target repository's GitHub Actions. They sit beside the PR review: they inform people, and they never block a pull request.
 
-It has four parts.
+It has five parts.
 
 | Part | Folder | What it does |
 |------|--------|--------------|
 | **Weekly repo health report** | [`repo-health/`](repo-health/) | A workflow rendered from a template. Each week it runs your report script or the bundled dependency-free `default_report.py`, opens a scored GitHub issue, and posts one comment per category with the detailed findings. |
 | **Daily delivery digest** | [`daily-delivery-digest/`](daily-delivery-digest/) | A ready-to-copy workflow. Each day it lists the PRs merged in the last 24 hours, adds Azure DevOps work items and AI summaries for product managers, and posts a Teams Adaptive Card through Power Automate. |
 | **Trend report** | [`trend/`](trend/) | A Python aggregator, Markdown and HTML renderers and an artefact fetcher, run by the reusable `eip-trend-report.yml` workflow. It reads the run summaries and findings of recent EIP runs and reports gate results by week, rules, files, risk tiers, suppressions and AI status. See [Trend report](../docs/wiki/Trend-report.md). |
+| **Delivery metrics** | [`trend/delivery.py`](trend/delivery.py) | Pull request lead time, time to first review, size, merge rate, gate pass rate, suppression rate and findings per pull request from the GitHub REST API and the run summaries, run by the reusable `eip-delivery-metrics.yml` workflow. Adds deployment frequency and change failure rate from events you supply, and states which DORA keys it covers. See [Delivery metrics](../docs/wiki/Delivery-metrics.md). |
 | **Playbook** | [`WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md`](WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md) | How to wire GitHub Actions to Power Automate and Teams, plus further notification patterns. |
 
 Tests for the template renderer, the default report and the trend report are in [`tests/`](tests/).

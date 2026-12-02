@@ -107,6 +107,7 @@ EIP ships reusable workflows that hook into each run:
 - **`eip-pr-review.yml`**: the review itself; uploads all artefacts.
 - **`eip-record-pr-outcome.yml`**: on PR close, combines the last run summary with the merge result into `eip-outcome.json` (see [tracking-dismiss-accept-rate.md](tracking-dismiss-accept-rate.md)).
 - **`eip-trend-report.yml`**: scheduled trend report (below).
+- **`eip-delivery-metrics.yml`**: scheduled delivery metrics from pull requests and run summaries (see [Delivery metrics](wiki/Delivery-metrics.md)).
 
 A caller can add its own job after the EIP job:
 

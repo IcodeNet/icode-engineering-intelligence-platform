@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0",
+  "incidents": [
+    {
+      "id": "i1",
+      "startedAt": "2026-11-05T20:00:00Z",
+      "deploymentId": "d4"
+    },
+    {
+      "id": "i2",
+      "startedAt": "2026-11-14T09:00:00Z",
+      "deploymentId": "d7"
+    },
+    {
+      "id": "i3",
+      "startedAt": "2026-11-15T09:00:00Z"
+    }
+  ]
+}

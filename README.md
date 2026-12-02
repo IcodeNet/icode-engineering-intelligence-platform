@@ -186,6 +186,7 @@ The [Reporting module](reporting/README.md) holds scheduled reports that run in 
 * **Daily delivery digest** ([reporting/daily-delivery-digest](reporting/daily-delivery-digest/README.md)): PRs merged in the last 24 hours, enriched with Azure DevOps work items and AI summaries for product managers, posted as a Teams Adaptive Card through Power Automate.
 * **Playbook** ([reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md](reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md)): how to wire GitHub Actions to Power Automate and Teams.
 
+* **Delivery metrics** ([docs/wiki/Delivery-metrics.md](docs/wiki/Delivery-metrics.md)): a reusable workflow, `eip-delivery-metrics.yml`, that reports pull request lead time, time to first review, size, merge rate, gate pass rate, suppression rate and findings per pull request, and says which DORA keys it covers. It needs `pull-requests: read`, so it is separate from the trend report.
 * **Trend report** ([docs/wiki/Trend-report.md](docs/wiki/Trend-report.md)): a reusable workflow, `eip-trend-report.yml`, that aggregates the run summaries and findings of recent runs into a Markdown report, a static HTML dashboard and a JSON file. A sample is in [docs/samples](docs/samples).
 
 ---

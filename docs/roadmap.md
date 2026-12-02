@@ -67,6 +67,7 @@ Deeper signal and the data to act on it.
 - Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
 - Finding persistence in Azure Blob Storage
 - `run-summary.json` with trend aggregates, and a reusable trend report workflow that aggregates the run summaries and findings of recent runs (gate result by week, rules, files, risk tiers, suppressions, AI status and cost) into Markdown, a static HTML dashboard and JSON, and records per-finding outcomes per pull request in `outcomes.json`; see [Trend report](wiki/Trend-report.md)
+- Delivery metrics: a reusable `eip-delivery-metrics.yml` workflow that reports pull request lead time, time to first review, size, merge rate, gate pass rate, suppression rate and findings per pull request from the GitHub REST API and the run summaries, adds deployment frequency and change failure rate from supplied events, and states which DORA keys it covers; see [Delivery metrics](wiki/Delivery-metrics.md)
 - A default repo-health report generator that needs only Python 3, with a workflow template that needs no pnpm and a synthetic sample report
 - PR title, body and full Azure DevOps work-item context
 - Prebuilt Review Host: each release carries a self-contained linux-x64 binary with a checksum and build provenance, and callers select it with `eip-version` to skip the build

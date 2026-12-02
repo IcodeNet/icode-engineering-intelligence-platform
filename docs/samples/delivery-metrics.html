@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;sha256-Wj1zEVd6DXePdIpgH/NS0+ymWxJgqrvf8MN6+zQj8gs=&#x27;; img-src data:; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delivery metrics</title>
+<style>
+:root { color-scheme: light dark; --fg: #1f2328; --bg: #ffffff; --muted: #59636e; --line: #d1d9e0;
+  --pass: #0072b2; --fail: #d55e00; --bar: #56667a; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1;
+  --line: #3d444d; --pass: #56b4e9; --fail: #e69f00; --bar: #8b98a8; } }
+body { margin: 0 auto; max-width: 62rem; padding: 1.5rem 1rem 3rem; background: var(--bg); color: var(--fg);
+  font: 16px/1.5 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+p, caption { color: var(--muted); }
+caption { text-align: left; padding: .25rem 0; }
+table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
+th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.t { font-family: ui-monospace, monospace; font-size: .9rem; overflow-wrap: anywhere; }
+.tiles { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
+.tile { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .9rem; min-width: 8rem; }
+.tile b { display: block; font-size: 1.5rem; color: var(--fg); }
+.tile span { color: var(--muted); font-size: .85rem; }
+svg { max-width: 100%; height: auto; }
+svg text { fill: var(--fg); font: 12px system-ui, sans-serif; }
+.pass { fill: var(--pass); } .fail { fill: var(--fail); } .bar { fill: var(--bar); }
+</style>
+</head>
+<body>
+<main>
+<h1>Delivery metrics</h1>
+<p>Repository: acme-co/acme-orders-web</p>
+<p>Generated 2026-11-23T09:00:00Z from 6 closed pull requests (5 merged, 1 closed without merge) and 14 run summaries (the last 42 days).</p>
+<div class="tiles"><div class="tile"><b>56</b><span>Median lead time (h)</span></div><div class="tile"><b>14.5</b><span>Median first review (h)</span></div><div class="tile"><b>83.3%</b><span>Merge rate</span></div><div class="tile"><b>71.4%</b><span>Gate pass rate</span></div></div>
+<h2>Flow</h2>
+<table>
+<caption>Flow measures</caption>
+<thead><tr>
+<th scope="col">Measure</th>
+<th scope="col" class="n">Median</th>
+<th scope="col" class="n">90th percentile</th>
+<th scope="col" class="n">Samples</th>
+</tr></thead><tbody>
+<tr>
+<td>Pull request lead time (hours, opened to merged)</td>
+<td class="n">56</td>
+<td class="n">78</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>Time to first review (hours)</td>
+<td class="n">14.5</td>
+<td class="n">24</td>
+<td class="n">4</td>
+</tr>
+<tr>
+<td>Pull request size (lines changed)</td>
+<td class="n">150</td>
+<td class="n">1200</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>Pull request size (files)</td>
+<td class="n">6</td>
+<td class="n">25</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>Findings per pull request (active, last run)</td>
+<td class="n">1</td>
+<td class="n">3</td>
+<td class="n">5</td>
+</tr>
+</tbody></table>
+<table>
+<caption>Rates</caption>
+<thead><tr>
+<th scope="col">Rate</th>
+<th scope="col" class="n">Value</th>
+<th scope="col">Basis</th>
+</tr></thead><tbody>
+<tr>
+<td>Merge rate</td>
+<td class="n">83.3%</td>
+<td>5 merged of 6 closed</td>
+</tr>
+<tr>
+<td>Gate pass rate</td>
+<td class="n">71.4%</td>
+<td>10 passed of 14 runs</td>
+</tr>
+<tr>
+<td>Suppression rate</td>
+<td class="n">22.2%</td>
+<td>2 suppressed of 9 findings in the last run of 5 pull requests</td>
+</tr>
+</tbody></table>
+<p>Medians and 90th percentiles use the nearest-rank method. Time to first review covers pull requests that have a review by someone other than the author: 4 of 5 pull requests whose reviews were read. Findings and suppressions come from the last review run of each pull request.</p>
+<h2>Pull request size</h2>
+<table>
+<caption>Pull requests by size</caption>
+<thead><tr>
+<th scope="col">Size</th>
+<th scope="col" class="n">Up to (lines)</th>
+<th scope="col" class="n">Pull requests</th>
+</tr></thead><tbody>
+<tr>
+<td>XS</td>
+<td class="n">10</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>S</td>
+<td class="n">50</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>M</td>
+<td class="n">250</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>L</td>
+<td class="n">1000</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>XL</td>
+<td class="n">over 1000</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+<h2>By week</h2>
+<table>
+<caption>Delivery by week (weeks start on Monday, UTC)</caption>
+<thead><tr>
+<th scope="col">Week starting (Monday, UTC)</th>
+<th scope="col" class="n">Merged</th>
+<th scope="col" class="n">Closed unmerged</th>
+<th scope="col" class="n">Merge rate</th>
+<th scope="col" class="n">Lead time median (h)</th>
+<th scope="col" class="n">Lead time p90 (h)</th>
+<th scope="col" class="n">First review median (h)</th>
+<th scope="col" class="n">Size median (lines)</th>
+<th scope="col" class="n">Runs</th>
+<th scope="col" class="n">Gate pass rate</th>
+<th scope="col" class="n">Deployments</th>
+</tr></thead><tbody>
+<tr>
+<td>2026-10-12</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">100.0%</td>
+<td class="n">72</td>
+<td class="n">72</td>
+<td class="n">6</td>
+<td class="n">50</td>
+<td class="n">2</td>
+<td class="n">50.0%</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>2026-10-19</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">50.0%</td>
+<td class="n">24</td>
+<td class="n">24</td>
+<td class="n">2</td>
+<td class="n">79</td>
+<td class="n">2</td>
+<td class="n">50.0%</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>2026-10-26</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">100.0%</td>
+<td class="n">78</td>
+<td class="n">78</td>
+<td class="n">24</td>
+<td class="n">300</td>
+<td class="n">2</td>
+<td class="n">100.0%</td>
+<td class="n">0</td>
+</tr>
+<tr>
+<td>2026-11-02</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">100.0%</td>
+<td class="n">56</td>
+<td class="n">56</td>
+<td class="n">23</td>
+<td class="n">1200</td>
+<td class="n">3</td>
+<td class="n">66.7%</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>2026-11-09</td>
+<td class="n">0</td>
+<td class="n">0</td>
+<td class="n">&ndash;</td>
+<td class="n">&ndash;</td>
+<td class="n">&ndash;</td>
+<td class="n">&ndash;</td>
+<td class="n">&ndash;</td>
+<td class="n">2</td>
+<td class="n">50.0%</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>2026-11-16</td>
+<td class="n">1</td>
+<td class="n">0</td>
+<td class="n">100.0%</td>
+<td class="n">48</td>
+<td class="n">48</td>
+<td class="n">&ndash;</td>
+<td class="n">&ndash;</td>
+<td class="n">3</td>
+<td class="n">100.0%</td>
+<td class="n">0</td>
+</tr>
+</tbody></table>
+<h2>DORA keys</h2>
+<table>
+<caption>Which DORA keys this report covers</caption>
+<thead><tr>
+<th scope="col">Key</th>
+<th scope="col">Status</th>
+<th scope="col">Basis</th>
+</tr></thead><tbody>
+<tr>
+<td>Deployment frequency</td>
+<td>Covered</td>
+<td>Successful deployments from the deployment events you supply.</td>
+</tr>
+<tr>
+<td>Lead time for changes</td>
+<td>Proxy only</td>
+<td>Pull request lead time (opened to merged) is reported. The DORA measure runs from commit to running in production and is not measured.</td>
+</tr>
+<tr>
+<td>Change failure rate</td>
+<td>Covered</td>
+<td>Deployments that failed or have a linked incident, over all deployments, from the events you supply.</td>
+</tr>
+<tr>
+<td>Failed deployment recovery time</td>
+<td>Not covered</td>
+<td>Not measured, also when incident events are supplied.</td>
+</tr>
+</tbody></table>
+<h2>Deployments and incidents</h2>
+<p>Environment: production</p>
+<table>
+<caption>Deployments and incidents</caption>
+<thead><tr>
+<th scope="col">Measure</th>
+<th scope="col" class="n">Value</th>
+</tr></thead><tbody>
+<tr>
+<td>Deployments to the environment</td>
+<td class="n">7</td>
+</tr>
+<tr>
+<td>Successful</td>
+<td class="n">6</td>
+</tr>
+<tr>
+<td>Failed</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Successful deployments per week</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Entries left out as invalid</td>
+<td class="n">0</td>
+</tr>
+<tr>
+<td>Deployments with a failure or a linked incident</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>Incidents in the window</td>
+<td class="n">3</td>
+</tr>
+<tr>
+<td>Linked to a deployment in the window</td>
+<td class="n">2</td>
+</tr>
+<tr>
+<td>Not linked</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Incident entries left out as invalid</td>
+<td class="n">0</td>
+</tr>
+</tbody></table>
+<p>Change failure rate: 42.9%</p>
+<h2>Data quality</h2>
+<table>
+<caption>Data quality</caption>
+<thead><tr>
+<th scope="col">Measure</th>
+<th scope="col" class="n">Value</th>
+</tr></thead><tbody>
+<tr>
+<td>Pull requests analysed</td>
+<td class="n">6</td>
+</tr>
+<tr>
+<td>With a size</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>With reviews read</td>
+<td class="n">5</td>
+</tr>
+<tr>
+<td>Left out: pull request opened by a bot (user type Bot)</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Left out: pull request that carries an EIP report label</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Left out: pull request closed outside the reporting window</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Runs without a matching pull request (kept in the gate pass rate)</td>
+<td class="n">6</td>
+</tr>
+<tr>
+<td>Runs of left-out pull requests (not counted)</td>
+<td class="n">0</td>
+</tr>
+<tr>
+<td>Runs skipped: no run-summary.json</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Runs skipped: run-summary.json is not a readable JSON object</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Runs skipped: run-summary.json has an unsupported schema version</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Runs skipped: run-summary.json has no usable timestamp or gate result</td>
+<td class="n">1</td>
+</tr>
+<tr>
+<td>Runs skipped: run is outside the reporting window</td>
+<td class="n">1</td>
+</tr>
+</tbody></table>
+</main>
+</body>
+</html>
