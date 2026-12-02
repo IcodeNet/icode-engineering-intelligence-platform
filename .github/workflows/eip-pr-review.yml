@@ -431,7 +431,7 @@ jobs:
           EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
         run: |
           dotnet build ReviewHost.slnx -c Release
-          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}"
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}" -p:IncludeSourceRevisionInInformationalVersion=false
 
       # Opt-in (use-baseline). Looks up the newest unexpired baseline artefact from the default branch and extracts
       # baseline.json to runner.temp, outside the checkout (the host refuses a baseline inside it). Any failure
@@ -1007,7 +1007,7 @@ jobs:
           EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
         run: |
           dotnet build ReviewHost.slnx -c Release
-          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}"
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}" -p:IncludeSourceRevisionInInformationalVersion=false
 
       # The empty tree as the base makes every file in the tree a reviewed file. The gate result is not used here:
       # the host writes baseline.json before it exits, so a failing gate does not stop the upload.

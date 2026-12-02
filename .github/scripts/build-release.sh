@@ -46,7 +46,7 @@ echo "Building Review Host ${informational} (linux-x64, single file)"
 "${dotnet_cmd}" publish "${root}/review-host/src/ReviewHost/ReviewHost.csproj" -c Release \
   -r linux-x64 --self-contained \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-  "-p:Version=${version}" "-p:InformationalVersion=${informational}" \
+  "-p:Version=${version}" "-p:InformationalVersion=${informational}" -p:IncludeSourceRevisionInInformationalVersion=false \
   -o "${publish}"
 
 if [[ ! -f "${publish}/ReviewHost" || ! -x "${publish}/ReviewHost" ]]; then
