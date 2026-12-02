@@ -43,6 +43,7 @@
 | `case-29-only-the-function-over-its-limit-is-flagged` | PrRisk | In one file, `shippingBand` (below the limit) gets no finding and `classifyOrder` (over the limit) gets one finding on each of four dimensions, anchored at its first line. |
 | `case-30-excluded-path-is-not-analysed` | PrRisk | With no `paths` section the default `paths.exclude` list removes `src/generated/ordersClient.ts`; only the hand-written file with the same over-limit function gets findings. |
 | `case-31-paths-exclude-keeps-the-secret-scan` | CustomRules, SecretScan | `paths.exclude: [src/legacy/**]` hides the folder from the custom rule, but the secret scan still finds the invented key in it; the Blocker gate fails. |
+| `case-32-pattern-severity-overrides-the-section` | SecretScan | A pattern with its own `severity: Minor` under a section severity of `Blocker` reports the invented sandbox key at its line in the file at the pull request head as a Minor finding; the Blocker gate passes. |
 
 ## Case format
 

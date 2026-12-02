@@ -187,7 +187,7 @@ testExpectation:
 
 ## Secret scan
 
-The scan matches each regex against added lines of the diff. The default severity is `Blocker`. Keep the built-in patterns and add your own, because the section replaces the base list, and the same list drives redaction before any AI call.
+The scan matches each regex against added lines of the diff. The default severity is `Blocker`, and a pattern can set its own `severity` and a `description`. The base policy ships 13 named patterns, listed on the [Secret scan](Secret-scan.md) page. A `secretScan` section replaces the base section, so keep the built-in patterns by copying them from [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml) and add your own. Omit the section to use the built-in patterns as they are. The same list drives redaction before any AI call.
 
 ```yaml
 secretScan:
@@ -195,18 +195,19 @@ secretScan:
   severity: Blocker
   patterns:
     - id: aws-access-key
-      regex: "AKIA[0-9A-Z]{16}"
+      regex: "(AKIA|ASIA)[0-9A-Z]{16}"
     - id: github-pat
       regex: "ghp_[A-Za-z0-9]{36,}"
-    - id: slack-token
-      regex: "xox[baprs]-[A-Za-z0-9-]{10,}"
-    - id: private-key
-      regex: "-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----"
     - id: acme-live-key
+      description: "Live key of the acme payments service."
       regex: "acme_live_[A-Za-z0-9]{24}"
+    - id: acme-sandbox-key
+      description: "Sandbox key; it opens no real account."
+      severity: Minor
+      regex: "acme_test_[A-Za-z0-9]{24}"
 ```
 
-The scan is regex-based. It does not detect secrets by entropy.
+The scan is regex-based. It does not detect secrets by entropy and does not check that a match is a live credential. A dedicated scanner run through [`ingest`](Ingest-scanner-results.md) is the recommended control; see [Secret scan](Secret-scan.md#recommended-control-a-dedicated-scanner-through-ingest).
 
 The scan reads every changed file, including those that [`paths.exclude`](#exclude-paths) removes from the other checks. `excludePaths` lists globs (the dialect of `paths.exclude`) of files the scan skips. It is empty by default.
 
