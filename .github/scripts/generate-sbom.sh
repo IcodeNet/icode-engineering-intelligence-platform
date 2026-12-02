@@ -11,7 +11,8 @@
 #
 # It reads the project, not the binary. It restores the project for linux-x64 (dotnet restore -r linux-x64, the restore that
 # build-release.sh's publish runs), then the tool reads the assets file of that restore (--disable-package-restore), so the SBOM
-# lists the packages of the published binary and runs from a fresh checkout at the same commit as the build.
+# runs from a fresh checkout at the same commit as the build and resolves the same project. Without package lock files the build and
+# this restore resolve packages separately; nothing compares the SBOM with the binary.
 # It lists the NuGet packages of ReviewHost and its project references. The .NET runtime that the single-file binary bundles
 # is not a NuGet package of the project and is not listed. The tool writes to a temporary directory and the script copies the
 # validated files to <out-dir>.

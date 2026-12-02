@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Validates a CycloneDX software bill of materials (JSON) of the Review Host release as data: the file parses, is a CycloneDX
 # document, names ReviewHost with the release version as metadata.component, and lists at least one named component. It reads the
-# file and nothing else. generate-sbom.sh runs it on the generated document, and release.yml runs it again in the attest job on the
+# file and nothing else. It is a shape check with limits (at most 5 MB, no duplicate keys, no NaN or Infinity, a CycloneDX 1.4 to 1.7
+# specVersion); it does not vouch for what the tool wrote in the fields it does not read. generate-sbom.sh runs it on the generated document, and release.yml runs it again in the attest job on the
 # SBOM artefact, before the SBOM is signed.
 #
 # Usage: validate-sbom.sh <version> <sbom-file>
@@ -21,15 +22,34 @@ if [[ ! -s "${file}" ]]; then
   exit 1
 fi
 
+if [[ "$(wc -c < "${file}")" -gt 5242880 ]]; then
+  echo "::error::the SBOM ${file} is larger than 5 MB"
+  exit 1
+fi
+
 python3 -I - "${file}" "${version}" <<'PY'
-import json, sys
+import json, re, sys
 
 path, version = sys.argv[1:3]
 errors = []
+
+
+def no_duplicates(pairs):
+    keys = [key for key, _ in pairs]
+    duplicate = sorted({key for key in keys if keys.count(key) > 1})
+    if duplicate:
+        raise ValueError(f"duplicate key {duplicate[0]!r}")
+    return dict(pairs)
+
+
+def refuse_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
 try:
     with open(path, encoding="utf-8") as handle:
-        bom = json.load(handle)
-except (OSError, ValueError) as exc:
+        bom = json.load(handle, object_pairs_hook=no_duplicates, parse_constant=refuse_constant)
+except (OSError, ValueError, RecursionError) as exc:
     print(f"::error::the SBOM does not parse as JSON: {exc}")
     sys.exit(1)
 if not isinstance(bom, dict):
@@ -38,8 +58,9 @@ if not isinstance(bom, dict):
 
 if bom.get("bomFormat") != "CycloneDX":
     errors.append(f"bomFormat is {bom.get('bomFormat')!r}, expected 'CycloneDX'")
-if not isinstance(bom.get("specVersion"), str) or not bom.get("specVersion"):
-    errors.append("specVersion is missing")
+spec = bom.get("specVersion")
+if not isinstance(spec, str) or not re.fullmatch(r"1\.[4-7]", spec):
+    errors.append(f"specVersion is {spec!r}, expected 1.4 to 1.7")
 metadata = bom.get("metadata")
 component = metadata.get("component") if isinstance(metadata, dict) else None
 if not isinstance(component, dict):

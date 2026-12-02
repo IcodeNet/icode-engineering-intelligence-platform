@@ -33,9 +33,8 @@ if ! (cd -- "${dir}" && sha256sum -c -- "${asset}.sha256" >/dev/null 2>&1); then
   echo "::error::${asset}.sha256 does not match ${asset}"
   exit 1
 fi
-recorded="$(cut -d' ' -f1 < "${dir}/${asset}.sha256")"
-if [[ "${recorded}" != "${expected}" ]]; then
-  echo "::error::${asset}.sha256 does not hold the recorded digest"
+if [[ "$(cat -- "${dir}/${asset}.sha256")" != "${expected}  ${asset}" ]]; then
+  echo "::error::${asset}.sha256 must hold exactly the recorded digest and the name ${asset}"
   exit 1
 fi
 echo "${asset} is unchanged (sha256 ${expected})"

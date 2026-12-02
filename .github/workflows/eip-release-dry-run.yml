@@ -20,6 +20,8 @@ on:
       - ".github/scripts/generate-sbom.sh"
       - ".github/scripts/validate-sbom.sh"
       - ".github/scripts/check-archive-digest.sh"
+      - ".github/scripts/check-artefact-files.sh"
+      - ".github/scripts/check-notes-digest.sh"
       - ".github/scripts/fetch-review-host.sh"
       - ".github/scripts/fixtures/release-dry-run/**"
       - "review-host/**"
@@ -56,6 +58,11 @@ jobs:
           EIP_SOURCE_COMMIT: ${{ github.sha }}
           EIP_PUBLISH_DIR: ${{ runner.temp }}/dry-run-publish
         run: bash .github/scripts/build-release.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-dist"
+
+      # The release's build output holds exactly the archive and its checksum (the release adds release-notes.md when the tag has notes).
+      - name: Check the build output holds exactly its files
+        shell: bash
+        run: bash .github/scripts/check-artefact-files.sh "${RUNNER_TEMP}/dry-run-dist" eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256
 
       # The consumer's extraction logic: checksum, one regular file entry named ReviewHost. Attestation does not apply to a dry run.
       - name: Extract as a consumer does

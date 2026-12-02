@@ -2,7 +2,7 @@
 # its SHA-256 checksum, a build provenance attestation, and a CycloneDX SBOM (a separate asset with its own checksum)
 # that is attested to the archive. Four jobs: build (builds and smoke-tests, reads only), sbom (generates the SBOM from a fresh
 # checkout, reads only), attest (the only job that signs; it re-checks both digests and validates the SBOM as data) and upload
-# (re-checks both digests again, then publishes). Releases are immutable once published,
+# (re-checks the digests of the archive, the SBOM and the release notes, then publishes). Releases are immutable once published,
 # so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
 # pushes the version tag; the workflow does the rest. A tag with a suffix (v1.2.0-rc.1) is published as a
 # pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
@@ -42,6 +42,8 @@ jobs:
       # The digest of the smoke-tested archive. It travels as a job output, apart from the artefact, so the later jobs compare the
       # artefact they download with it.
       archive-sha256: ${{ steps.archive.outputs.sha256 }}
+      # The digest of release-notes.md, or none when the tag has no CHANGELOG.md section. The upload job checks the notes against it.
+      notes-sha256: ${{ steps.notes.outputs.sha256 }}
     steps:
       - name: Validate release tag
         id: tag
@@ -71,7 +73,7 @@ jobs:
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
 
       - name: Checkout tag
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
           persist-credentials: false
@@ -85,7 +87,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}" || { echo "::error::checked-out commit differs from the commit ${TAG} the run started from"; exit 1; }
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
 
@@ -136,8 +138,33 @@ jobs:
           set -euo pipefail
           echo "sha256=$(sha256sum dist/eip-review-host-linux-x64.tar.gz | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
 
+      - name: Record the release notes digest
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s dist/release-notes.md ]]; then
+            echo "sha256=$(sha256sum dist/release-notes.md | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          else
+            rm -f dist/release-notes.md
+            echo "sha256=none" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # The files the later jobs expect: they check the downloaded artefact against the same list.
+      - name: Check the build output holds exactly its files
+        shell: bash
+        env:
+          NOTES_SHA256: ${{ steps.notes.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)
+          if [[ "${NOTES_SHA256}" != "none" ]]; then
+            expected+=(release-notes.md)
+          fi
+          bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"
+
       - name: Upload build output
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: eip-review-host-linux-x64
           path: dist/
@@ -190,7 +217,7 @@ jobs:
           echo "sha256=$(sha256sum sbom-dist/eip-review-host-linux-x64.cdx.json | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
 
       - name: Upload the SBOM
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: eip-review-host-linux-x64-sbom
           path: sbom-dist/
@@ -234,7 +261,22 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64-sbom
-          path: dist
+          path: sbom-dist
+
+      # Each artefact is downloaded into a directory of its own and holds exactly its expected files, so the SBOM job cannot add or
+      # replace a file of the build output (the archive, its checksum or the release notes).
+      - name: Check the artefacts hold exactly their files
+        shell: bash
+        env:
+          NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}
+        run: |
+          set -euo pipefail
+          expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)
+          if [[ "${NOTES_SHA256}" != "none" ]]; then
+            expected+=(release-notes.md)
+          fi
+          bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"
+          bash .github/scripts/check-artefact-files.sh sbom-dist eip-review-host-linux-x64.cdx.json eip-review-host-linux-x64.cdx.json.sha256
 
       - name: Check the archive is unchanged
         shell: bash
@@ -246,13 +288,13 @@ jobs:
         shell: bash
         env:
           EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist eip-review-host-linux-x64.cdx.json
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist eip-review-host-linux-x64.cdx.json
 
       - name: Validate the SBOM as data
         shell: bash
         env:
           TAG: ${{ needs.build.outputs.tag }}
-        run: bash .github/scripts/validate-sbom.sh "${TAG#v}" dist/eip-review-host-linux-x64.cdx.json
+        run: bash .github/scripts/validate-sbom.sh "${TAG#v}" sbom-dist/eip-review-host-linux-x64.cdx.json
 
       - name: Generate build provenance
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
@@ -266,7 +308,7 @@ jobs:
         with:
           subject-name: eip-review-host-linux-x64.tar.gz
           subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}
-          sbom-path: dist/eip-review-host-linux-x64.cdx.json
+          sbom-path: sbom-dist/eip-review-host-linux-x64.cdx.json
 
   upload:
     name: Attach assets and publish the release
@@ -283,6 +325,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
+      - name: Check the checkout is the tag commit
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}" || { echo "::error::checked-out commit differs from the commit ${TAG} the run started from"; exit 1; }
+
       - name: Download build output
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -293,7 +343,22 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64-sbom
-          path: dist
+          path: sbom-dist
+
+      # Each artefact is downloaded into a directory of its own and holds exactly its expected files, so the SBOM job cannot add or
+      # replace a file of the build output (the archive, its checksum or the release notes).
+      - name: Check the artefacts hold exactly their files
+        shell: bash
+        env:
+          NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}
+        run: |
+          set -euo pipefail
+          expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)
+          if [[ "${NOTES_SHA256}" != "none" ]]; then
+            expected+=(release-notes.md)
+          fi
+          bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"
+          bash .github/scripts/check-artefact-files.sh sbom-dist eip-review-host-linux-x64.cdx.json eip-review-host-linux-x64.cdx.json.sha256
 
       # The attestations cover the digests the build and sbom jobs recorded. A file that differs is not published: a published release
       # is immutable, so the check runs before the draft is created or changed.
@@ -307,7 +372,13 @@ jobs:
         shell: bash
         env:
           EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist eip-review-host-linux-x64.cdx.json
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist eip-review-host-linux-x64.cdx.json
+
+      - name: Re-check the release notes digest before publishing
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.build.outputs.notes-sha256 }}
+        run: bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist
 
       - name: Create or reuse the draft release, attach assets, publish
         shell: bash
@@ -318,7 +389,7 @@ jobs:
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           set -euo pipefail
-          assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256 dist/eip-review-host-linux-x64.cdx.json dist/eip-review-host-linux-x64.cdx.json.sha256)
+          assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256 sbom-dist/eip-review-host-linux-x64.cdx.json sbom-dist/eip-review-host-linux-x64.cdx.json.sha256)
           # Notes: the CHANGELOG.md section when the build job found one, else generated notes.
           if [[ -s dist/release-notes.md ]]; then
             notes_args=(--notes-file dist/release-notes.md)

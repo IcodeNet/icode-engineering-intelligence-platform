@@ -133,6 +133,9 @@ jobs:
       - name: Test validate-sbom.sh (a valid CycloneDX document passes; each defect is refused; nothing is written)
         run: bash .github/scripts/tests/test-validate-sbom.sh
 
+      - name: Test check-artefact-files.sh and check-notes-digest.sh (exact file set, notes digest)
+        run: bash .github/scripts/tests/test-check-artefact-files.sh
+
       - name: Test check-archive-digest.sh (unchanged archive or SBOM passes, a changed file or checksum fails)
         run: bash .github/scripts/tests/test-check-archive-digest.sh
 

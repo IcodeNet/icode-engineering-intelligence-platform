@@ -41,6 +41,17 @@ doc "${good}"; expect_refused "another version is refused" 1.3.0 "metadata.compo
 doc '{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"name":"Anthropic"}]}'; expect_refused "no metadata is refused" 1.2.0 "metadata.component is missing"
 doc "${good%%\"components\"*}\"components\":[]}"; expect_refused "no components is refused" 1.2.0 "components is missing or empty"
 doc "${good/\{\"name\":\"OpenAI\",\"version\":\"2.15.0\"\}/\{\"version\":\"2.15.0\"\}}"; expect_refused "an unnamed component is refused" 1.2.0 "have no name"
+doc '{"bomFormat":"CycloneDX","bomFormat":"CycloneDX","specVersion":"1.7","metadata":{"component":{"name":"ReviewHost","version":"1.2.0"}},"components":[{"name":"A"}]}'
+expect_refused "a duplicate key is refused" 1.2.0 "duplicate key"
+doc "${good/\"components\":[/\"extra\":NaN,\"components\":[}"; expect_refused "NaN is refused" 1.2.0 "NaN"
+doc "${good/\"components\":[/\"extra\":Infinity,\"components\":[}"; expect_refused "Infinity is refused" 1.2.0 "Infinity"
+for spec in 1.3 1.8 2.0 1.10 "1.7.1" ""; do
+  doc "${good/\"1.7\"/\"${spec}\"}"; expect_refused "specVersion '${spec}' is refused" 1.2.0 "specVersion"
+done
+for spec in 1.4 1.5 1.6; do doc "${good/\"1.7\"/\"${spec}\"}"; expect_ok "specVersion ${spec} passes" 1.2.0; done
+doc '{"bomFormat":"CycloneDX","specVersion":1.7,"metadata":{"component":{"name":"ReviewHost","version":"1.2.0"}},"components":[{"name":"A"}]}'; expect_refused "a numeric specVersion is refused" 1.2.0 "specVersion"
+python3 -c "print('[' * 100000)" > "${root}/sbom.json"; expect_refused "deep nesting is refused cleanly" 1.2.0 "does not parse"
+python3 -c "print('{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.7\",\"pad\":\"' + 'x' * (5 * 1024 * 1024) + '\"}')" > "${root}/sbom.json"; expect_refused "a document over 5 MB is refused" 1.2.0 "larger than 5 MB"
 doc "${good}"
 for bad in v1.2.0 1.2 "1.2.0 rc" '1.2.0;x'; do
   if bash "${script}" "${bad}" "${root}/sbom.json" > "${root}/log.txt" 2>&1; then fail "version '${bad}' is refused"; else pass "version '${bad}' is refused"; fi
