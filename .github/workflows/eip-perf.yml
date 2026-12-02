@@ -1,0 +1,200 @@
+# Performance run of the Review Host on a generated synthetic repository: 20,000 files (TypeScript, C#, Python and Java)
+# and a pull request that changes 600 of them. The host is built from source in locked mode and runs with the same
+# environment as the reusable workflow. The job fails when the host process, or the host's own clock (Cost.HostDurationMs
+# in run-summary.json), takes longer than the budget. The timings, the files analysed and the Limits array are in the job
+# summary, and run-summary.json is uploaded. See "Performance" in docs/wiki/Troubleshooting.md.
+#
+# Runs on demand, every week, and on pull requests that touch the host sources or the perf scripts. It needs no secret,
+# calls no AI provider and writes nothing to the repository.
+name: EIP performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: Files in the generated repository
+        type: string
+        default: "20000"
+      changed:
+        description: Files that the generated pull request changes
+        type: string
+        default: "600"
+      budget-seconds:
+        description: Seconds the host may take (wall time and Cost.HostDurationMs) before the job fails
+        type: string
+        default: "30"
+  schedule:
+    # Monday 05:17 UTC
+    - cron: "17 5 * * 1"
+  pull_request:
+    branches: [master]
+    paths:
+      - review-host/src/**
+      - review-host/policy/**
+      - .github/scripts/perf/**
+      - .github/workflows/eip-perf.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    name: Review Host on a synthetic repository
+    # A scheduled run on a fork would spend the fork owner's minutes for nothing.
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EIP_PERF_FILES: ${{ inputs.files || '20000' }}
+      EIP_PERF_CHANGED: ${{ inputs.changed || '600' }}
+      EIP_PERF_BUDGET_SECONDS: ${{ inputs.budget-seconds || '30' }}
+    steps:
+      - name: Check the inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in EIP_PERF_FILES EIP_PERF_CHANGED EIP_PERF_BUDGET_SECONDS; do
+            value="${!name}"
+            if [[ ! "${value}" =~ ^[1-9][0-9]{0,6}$ ]]; then
+              echo "::error::${name} must be a whole number from 1 to 9999999, got '${value}'"
+              exit 1
+            fi
+          done
+          if (( EIP_PERF_CHANGED > EIP_PERF_FILES )); then
+            echo "::error::changed (${EIP_PERF_CHANGED}) must not exceed files (${EIP_PERF_FILES})"
+            exit 1
+          fi
+          echo "EIP_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_ENV}"
+
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          path: eip
+
+      # The Review Host reads the repository under test from GITHUB_WORKSPACE, which a step cannot override. As in the reusable
+      # workflow, the EIP checkout moves out of the workspace, which then holds only the generated repository.
+      - name: Move the EIP checkout outside the workspace
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip
+        run: |
+          set -euo pipefail
+          mv eip "${EIP_DIR}"
+          ls -A "${GITHUB_WORKSPACE}" | wc -l
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      # The same restore and publish as the self-test's build from source (a locked restore, the host project only).
+      - name: Build Review Host
+        working-directory: ${{ runner.temp }}/eip/review-host
+        env:
+          EIP_COMMIT: ${{ github.sha }}
+        run: |
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -p:RestoreLockedMode=true -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}" -p:IncludeSourceRevisionInInformationalVersion=false
+
+      - name: Generate the synthetic repository
+        id: generate
+        env:
+          EIP_PERF_DIR: ${{ runner.temp }}/eip-perf
+          EIP_SCRIPT: ${{ runner.temp }}/eip/.github/scripts/perf/make-synthetic-repo.py
+        run: |
+          set -euo pipefail
+          mkdir -p "${EIP_PERF_DIR}"
+          start=$(date +%s)
+          python3 "${EIP_SCRIPT}" "${GITHUB_WORKSPACE}" \
+            --files "${EIP_PERF_FILES}" --changed "${EIP_PERF_CHANGED}" --meta "${EIP_PERF_DIR}/meta.json" > /dev/null
+          echo "generated in $(( $(date +%s) - start )) s"
+          python3 - <<'PY'
+          import json, os
+          meta = json.load(open(os.environ["EIP_PERF_DIR"] + "/meta.json"))
+          out = open(os.environ["GITHUB_OUTPUT"], "a")
+          out.write(f"base-sha={meta['baseSha']}\nhead-sha={meta['headSha']}\nchanged={meta['changedFiles']}\n")
+          print(json.dumps({k: meta[k] for k in ("files", "changedFiles", "filesByKind", "importersOfChanged")}))
+          PY
+
+      # The host reads the change with git, so the generated range must hold the changed files before the host is timed.
+      - name: Check the generated repository
+        env:
+          EIP_PERF_REPO: ${{ github.workspace }}
+          EIP_BASE_SHA: ${{ steps.generate.outputs.base-sha }}
+          EIP_HEAD_SHA: ${{ steps.generate.outputs.head-sha }}
+          EIP_PERF_EXPECTED: ${{ steps.generate.outputs.changed }}
+        run: |
+          set -euo pipefail
+          git -C "${EIP_PERF_REPO}" log --oneline | wc -l
+          git -C "${EIP_PERF_REPO}" rev-parse --is-inside-work-tree
+          found=$(git -C "${EIP_PERF_REPO}" diff --name-only "${EIP_BASE_SHA}" "${EIP_HEAD_SHA}" | wc -l)
+          echo "the range holds ${found} changed file(s); the generator reported ${EIP_PERF_EXPECTED}"
+          if [[ "${found}" != "${EIP_PERF_EXPECTED}" ]]; then
+            echo "::error::the generated range does not hold the changed files"
+            exit 1
+          fi
+          git -C "${EIP_PERF_REPO}" diff --no-color "${EIP_BASE_SHA}" "${EIP_HEAD_SHA}" | wc -c
+
+      # The environment of the reusable workflow's "Run Review Host" step. The workspace is the generated repository; the output
+      # and the policy sit outside it. No AI key, no baseline, no ingest and no organisation policy.
+      - name: Run Review Host
+        id: host
+        timeout-minutes: 10
+        env:
+          EIP_POLICY_PATH: ${{ runner.temp }}/eip/review-host/policy/policy.yml
+          EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip/review-host/policy/policy.yml
+          EIP_POLICY_SOURCE: base
+          EIP_ADVISORY_ONLY: "true"
+          EIP_REF: ${{ github.sha }}
+          EIP_COMMIT: ${{ github.sha }}
+          EIP_HOST_DLL: ${{ runner.temp }}/eip/review-host/publish/ReviewHost.dll
+          EIP_OUTPUT: ${{ runner.temp }}/eip-perf/out
+          EIP_BASE_SHA: ${{ steps.generate.outputs.base-sha }}
+          EIP_HEAD_SHA: ${{ steps.generate.outputs.head-sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_PULL_REQUEST_NUMBER: "1"
+          GITHUB_HEAD_REF: perf/synthetic
+          EIP_PR_TITLE: Synthetic pull request for the performance run
+          EIP_PR_BODY: A generated change of the synthetic repository.
+        run: |
+          mkdir -p "${EIP_OUTPUT}"
+          start=$(date +%s%N)
+          set +e
+          dotnet "${EIP_HOST_DLL}"
+          code=$?
+          set -e
+          wall_ms=$(( ($(date +%s%N) - start) / 1000000 ))
+          echo "wall-ms=${wall_ms}" >> "${GITHUB_OUTPUT}"
+          echo "The host exited with ${code} after ${wall_ms} ms."
+          # Exit 1 is a failed gate, which is not what this job measures; any other code is a crash.
+          if (( code > 1 )); then
+            exit "${code}"
+          fi
+
+      # Fails the job when the host process or Cost.HostDurationMs is over the budget; writes the timings and Limits to the job summary.
+      - name: Assert the budget
+        if: ${{ !cancelled() && steps.host.outputs.wall-ms != '' }}
+        env:
+          EIP_PERF_WALL_MS: ${{ steps.host.outputs.wall-ms }}
+          EIP_PERF_SUMMARY: ${{ runner.temp }}/eip-perf/out/run-summary.json
+          EIP_SCRIPT: ${{ runner.temp }}/eip/.github/scripts/perf/check-perf-budget.py
+        run: |
+          python3 "${EIP_SCRIPT}" \
+            --summary "${EIP_PERF_SUMMARY}" --wall-ms "${EIP_PERF_WALL_MS}" \
+            --budget-seconds "${EIP_PERF_BUDGET_SECONDS}" --expect-changed "${EIP_PERF_CHANGED}" \
+            --markdown "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload run-summary.json
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-perf-run-summary
+          path: |
+            ${{ runner.temp }}/eip-perf/out/run-summary.json
+            ${{ runner.temp }}/eip-perf/meta.json
+          if-no-files-found: warn
+          retention-days: 30
