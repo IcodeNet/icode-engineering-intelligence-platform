@@ -25,6 +25,9 @@ public sealed record OrgPolicyDocument
     /// <summary>The dotted policy keys a repository policy cannot set, such as <c>ai.allowedProviders</c> or a whole section such as <c>secretScan</c>.</summary>
     public required IReadOnlyList<string> Locked { get; init; }
 
+    /// <summary>The built-in lock bundles the file names under <c>lockPresets</c>, lower-case. Their keys are part of <see cref="Locked"/>.</summary>
+    public IReadOnlyList<string> Presets { get; init; } = [];
+
     /// <summary>What a repository policy that sets a locked key causes.</summary>
     public OrgLockViolationMode Mode { get; init; } = OrgLockViolationMode.Warn;
 
@@ -50,7 +53,10 @@ public sealed record OrgPolicySummary
     /// <summary><c>warn</c> or <c>block</c>.</summary>
     public string LockViolation { get; init; } = "warn";
 
-    /// <summary>The keys the organisation policy locks.</summary>
+    /// <summary>The lock presets the organisation policy names.</summary>
+    public IReadOnlyList<string> LockPresets { get; init; } = [];
+
+    /// <summary>The keys the organisation policy locks, its own and those of its presets.</summary>
     public IReadOnlyList<string> Locked { get; init; } = [];
 
     /// <summary>The locked keys that the repository policy set. Their repository values were ignored.</summary>
@@ -68,7 +74,29 @@ public static class OrgPolicyLayer
     /// <summary>Rule id of the Major finding that a lock violation raises when the organisation policy sets <c>lockViolation: block</c>.</summary>
     public const string LockViolationRule = "EIP-Policy-Lock";
 
+    /// <summary>
+    /// The built-in lock bundles. <c>security</c> locks the keys through which a repository policy can switch off or weaken the secret scan,
+    /// the gate, the suppression routes and the AI review governance. A lock freezes a value; the organisation policy still sets it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Presets { get; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+    {
+        ["security"] =
+        [
+            "secretScan", "plugins.SecretScan",
+            "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly",
+            "inlineSuppressions", "suppressions",
+            "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun"
+        ]
+    };
+
+    /// <summary>The most nodes (map entries, list items and scalars) one policy layer may hold once its YAML aliases are expanded.</summary>
+    public const int MaxNodes = 50_000;
+
+    /// <summary>The deepest nesting of maps and lists one policy layer may have.</summary>
+    public const int MaxDepth = 64;
+
     private const string LockedKey = "locked";
+    private const string LockPresetsKey = "lockPresets";
     private const string LockViolationKey = "lockViolation";
 
     /// <summary>
@@ -97,7 +125,9 @@ public static class OrgPolicyLayer
                 return $"the file is larger than {RepositoryPolicyGuard.MaxBytes / 1024} KB";
 
             var bytes = File.ReadAllBytes(full);
-            var text = File.ReadAllText(full);
+            string text;
+            using (var reader = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+                text = reader.ReadToEnd();
             Dictionary<string, object>? raw;
             try
             {
@@ -110,7 +140,15 @@ public static class OrgPolicyLayer
             if (raw == null || raw.Count == 0)
                 return "the file is empty";
 
-            var policy = NormaliseMap(raw);
+            Dictionary<string, object> policy;
+            try
+            {
+                policy = NormaliseMap(raw, new Budget(), 1);
+            }
+            catch (PolicyTooComplexException)
+            {
+                return TooComplexReason;
+            }
 
             var locked = new List<string>();
             if (policy.Remove(LockedKey, out var lockedValue))
@@ -124,6 +162,25 @@ public static class OrgPolicyLayer
                         return "'locked' has an entry that is not a dotted policy key such as 'ai.allowedProviders'";
                     if (!locked.Contains(key, StringComparer.Ordinal))
                         locked.Add(key);
+                }
+            }
+
+            var presets = new List<string>();
+            if (policy.Remove(LockPresetsKey, out var presetValue))
+            {
+                if (presetValue is not List<object> presetItems)
+                    return "'lockPresets' is not a list of preset names";
+                foreach (var item in presetItems)
+                {
+                    var name = (item as string)?.Trim().ToLowerInvariant();
+                    if (name == null || !Presets.TryGetValue(name, out var presetKeys))
+                        return $"'lockPresets' has an entry that is not a preset ({string.Join(", ", Presets.Keys)})";
+                    if (presets.Contains(name, StringComparer.Ordinal))
+                        continue;
+                    presets.Add(name);
+                    foreach (var presetKey in presetKeys)
+                        if (!locked.Contains(presetKey, StringComparer.Ordinal))
+                            locked.Add(presetKey);
                 }
             }
 
@@ -141,6 +198,7 @@ public static class OrgPolicyLayer
             {
                 Policy = policy,
                 Locked = locked,
+                Presets = presets,
                 Mode = mode,
                 Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
             };
@@ -207,10 +265,19 @@ public static class OrgPolicyLayer
     /// the repository layer first (names match without regard to case, so <c>plugins.Name</c> also catches <c>plugins.name</c>), and
     /// <paramref name="violations"/> lists each locked key whose repository value was removed, in the order of <see cref="OrgPolicyDocument.Locked"/>.
     /// </summary>
-    public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations)
+    public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations) =>
+        Compose(basePath, org, repoPath, out violations, out _);
+
+    /// <summary>
+    /// As <c>Compose</c> without the refusal output, and <paramref name="layerRefusal"/> says why a layer was left out: the
+    /// base or repository policy holds more than <see cref="MaxNodes"/> nodes once its YAML aliases are expanded, or nests deeper than <see cref="MaxDepth"/>.
+    /// A refused layer counts as empty. It is null when no layer was refused.
+    /// </summary>
+    public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations, out string? layerRefusal)
     {
-        var baseLayer = ReadLayer(basePath);
-        var repoLayer = ReadLayer(repoPath);
+        layerRefusal = null;
+        var baseLayer = ReadLayer(basePath, "base", ref layerRefusal);
+        var repoLayer = ReadLayer(repoPath, "repository", ref layerRefusal);
 
         var found = new List<string>();
         foreach (var key in org.Locked)
@@ -231,6 +298,15 @@ public static class OrgPolicyLayer
         return tempPath;
     }
 
+    /// <summary>
+    /// The note for a policy layer that <c>Compose</c> left out. A gating run fails, because a
+    /// repository could otherwise drop its policy (and the gate in it) with a document built to be expensive; an advisory run continues without the layer.
+    /// </summary>
+    public static string LayerRefusalNote(string reason, bool advisoryOnly) =>
+        advisoryOnly
+            ? $"Policy: {reason}; the run continues without that layer"
+            : $"Policy: {reason}; a gating run does not continue without that layer, so the run fails";
+
     /// <summary>Makes a workflow-stated source safe to echo: control and format characters become <c>?</c> and the text is cut at 200 characters. Null for blank text.</summary>
     public static string? CleanSource(string? source)
     {
@@ -240,10 +316,20 @@ public static class OrgPolicyLayer
         return cleaned.Length <= 200 ? cleaned : cleaned[..200];
     }
 
-    private static Dictionary<string, object> ReadLayer(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && File.Exists(path)
-            ? NormaliseMap(PolicyLoader.DeserializeRoot(path))
-            : new Dictionary<string, object>(StringComparer.Ordinal);
+    private static Dictionary<string, object> ReadLayer(string? path, string name, ref string? refusal)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new Dictionary<string, object>(StringComparer.Ordinal);
+        try
+        {
+            return NormaliseMap(PolicyLoader.DeserializeRoot(path), new Budget(), 1);
+        }
+        catch (PolicyTooComplexException)
+        {
+            refusal ??= $"the {name} policy has more than {MaxNodes} nodes once its YAML aliases are expanded, or is nested deeper than {MaxDepth} levels";
+            return new Dictionary<string, object>(StringComparer.Ordinal);
+        }
+    }
 
     /// <summary>Removes <paramref name="segments"/> from <paramref name="node"/> and returns whether anything was removed. A value of the wrong shape on the way (a scalar where a map is needed) is removed whole, because it would replace the map that holds the locked key.</summary>
     private static bool RemoveLocked(Dictionary<string, object> node, string[] segments, int index)
@@ -284,23 +370,42 @@ public static class OrgPolicyLayer
         return result;
     }
 
-    /// <summary>Copies a deserialised map into string-keyed dictionaries and lists, dropping null values (a null key is ignored by the loaders).</summary>
-    private static Dictionary<string, object> NormaliseMap(System.Collections.IDictionary source)
+    private const string TooComplexReason = "the file has more than 50000 nodes once its YAML aliases are expanded, or is nested deeper than 64 levels";
+
+    private sealed class Budget
     {
+        public int Nodes;
+    }
+
+    private sealed class PolicyTooComplexException : Exception
+    {
+    }
+
+    /// <summary>
+    /// Copies a deserialised map into string-keyed dictionaries and lists, dropping null values (a null key is ignored by the loaders).
+    /// YamlDotNet returns one object for every occurrence of an alias, and the copy expands each occurrence, so the copy is bounded:
+    /// more than <see cref="MaxNodes"/> nodes or more than <see cref="MaxDepth"/> levels throws <see cref="PolicyTooComplexException"/>.
+    /// </summary>
+    private static Dictionary<string, object> NormaliseMap(System.Collections.IDictionary source, Budget budget, int depth)
+    {
+        if (depth > MaxDepth)
+            throw new PolicyTooComplexException();
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (System.Collections.DictionaryEntry entry in source)
         {
             var key = entry.Key?.ToString();
             if (key == null)
                 continue;
-            var value = NormaliseValue(entry.Value);
+            if (++budget.Nodes > MaxNodes)
+                throw new PolicyTooComplexException();
+            var value = NormaliseValue(entry.Value, budget, depth + 1);
             if (value != null)
                 result[key] = value;
         }
         return result;
     }
 
-    private static object? NormaliseValue(object? value)
+    private static object? NormaliseValue(object? value, Budget budget, int depth)
     {
         switch (value)
         {
@@ -309,12 +414,16 @@ public static class OrgPolicyLayer
             case string:
                 return value;
             case System.Collections.IDictionary map:
-                return NormaliseMap(map);
+                return NormaliseMap(map, budget, depth);
             case System.Collections.IEnumerable sequence:
+                if (depth > MaxDepth)
+                    throw new PolicyTooComplexException();
                 var list = new List<object>();
                 foreach (var item in sequence)
                 {
-                    var normalised = NormaliseValue(item);
+                    if (++budget.Nodes > MaxNodes)
+                        throw new PolicyTooComplexException();
+                    var normalised = NormaliseValue(item, budget, depth + 1);
                     if (normalised != null)
                         list.Add(normalised);
                 }

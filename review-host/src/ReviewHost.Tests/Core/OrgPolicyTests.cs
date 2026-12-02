@@ -50,6 +50,15 @@ public class OrgPolicyTests : IDisposable
         return effective;
     }
 
+    private string Compose(string? baseYaml, string orgYaml, string? repoYaml, out IReadOnlyList<string> violations, out string? refusal)
+    {
+        var basePath = baseYaml == null ? null : Write($"base-{Guid.NewGuid():N}.yml", baseYaml);
+        var repoPath = repoYaml == null ? null : Write($"repo-{Guid.NewGuid():N}.yml", repoYaml);
+        var effective = OrgPolicyLayer.Compose(basePath, LoadOrg(orgYaml), repoPath, out violations, out refusal);
+        _composed.Add(effective);
+        return effective;
+    }
+
     // --- Merge: base, organisation, repository ---
 
     [Fact]
@@ -571,5 +580,191 @@ public class OrgPolicyTests : IDisposable
         Assert.Equal(2, org.GetProperty("Locked").GetArrayLength());
         Assert.Equal("secretScan", org.GetProperty("LockViolations")[0].GetString());
         Assert.Equal("1.3", json.RootElement.GetProperty("SchemaVersion").GetString());
+    }
+
+    // --- Lock presets ---
+
+    private static readonly string[] SecurityKeys =
+    {
+        "secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly",
+        "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun"
+    };
+
+    [Fact]
+    public void Preset_Security_LocksTheDocumentedKeys()
+    {
+        var org = LoadOrg("lockPresets: [security]\n");
+
+        Assert.Equal(new[] { "security" }, org.Presets.ToArray());
+        Assert.Equal(SecurityKeys, org.Locked.ToArray());
+        Assert.False(org.Policy.ContainsKey("lockPresets"));
+        Assert.Empty(OrgPolicyLayer.GetLockWarnings(org.Locked));
+    }
+
+    [Fact]
+    public void Preset_NamesAreCaseInsensitive_AndMergeWithExplicitLocksWithoutDuplicates()
+    {
+        var org = LoadOrg("locked:\n  - gate.advisoryOnly\n  - crossRepo\nlockPresets:\n  - ' Security '\n  - security\n");
+
+        Assert.Equal(new[] { "security" }, org.Presets.ToArray());
+        Assert.Equal("gate.advisoryOnly", org.Locked[0]);
+        Assert.Equal("crossRepo", org.Locked[1]);
+        Assert.Equal(SecurityKeys.Length + 1, org.Locked.Count);
+        Assert.Single(org.Locked, k => k == "gate.advisoryOnly");
+    }
+
+    [Theory]
+    [InlineData("lockPresets: [strict]\n")]
+    [InlineData("lockPresets: security\n")]
+    [InlineData("lockPresets:\n  - a: b\n")]
+    [InlineData("lockPresets: ['']\n")]
+    public void Preset_Unknown_IsRefused(string yaml)
+    {
+        var path = Write($"preset-{Guid.NewGuid():N}.yml", yaml);
+
+        var refusal = OrgPolicyLayer.Load(_checkout, path, out var document);
+
+        Assert.Contains("lockPresets", refusal);
+        Assert.Null(document);
+    }
+
+    [Fact]
+    public void Preset_Security_ClosesTheBypassRoutes()
+    {
+        var effective = Compose(
+            "gate:\n  failThreshold: Blocker\n  advisoryOnly: true\n",
+            """
+            lockPresets: [security]
+            lockViolation: block
+            gate:
+              failThreshold: Major
+              advisoryOnly: false
+            inlineSuppressions:
+              enabled: false
+            ai:
+              allowedProviders: [azure-openai]
+            """,
+            """
+            plugins:
+              SecretScan:
+                enabled: false
+                advisoryOnly: true
+            gate:
+              advisoryOnly: true
+              failThreshold: Blocker
+              newFindingsOnly: true
+            inlineSuppressions:
+              enabled: true
+            suppressions:
+              - rule: SecretScan
+                reason: hide
+            secretScan:
+              enabled: false
+            ai:
+              allowedProviders: [openai]
+              allowedModels: ['*']
+              allowedHosts: [example.test]
+              maxCostPerRun: 100
+              model: gpt-repo
+            """,
+            out var violations);
+
+        Assert.Equal(
+            new[] { "secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly", "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun" },
+            violations.ToArray());
+        var gate = PolicyLoader.LoadGate(effective);
+        Assert.False(gate.AdvisoryOnly);
+        Assert.Equal(Severity.Major, gate.FailThreshold);
+        Assert.False(gate.NewFindingsOnly);
+        Assert.False(PolicyLoader.LoadInlineSuppressionsEnabled(effective));
+        Assert.Empty(PolicyLoader.LoadSuppressions(effective));
+        Assert.True(PolicyLoader.LoadSecretScan(effective).Enabled);
+        Assert.DoesNotContain("SecretScan", PolicyLoader.LoadAdvisoryOnlyPluginNames(effective));
+        Assert.False(PolicyLoader.LoadPluginConfig(effective).TryGetValue("SecretScan", out var enabled) && !enabled);
+        var ai = PolicyLoader.LoadAIConfig(effective);
+        Assert.Equal(new[] { "azure-openai" }, ai.AllowedProviders.ToArray());
+        Assert.Empty(ai.AllowedModels);
+        Assert.Empty(ai.AllowedHosts);
+        Assert.Null(ai.MaxCostPerRun);
+        Assert.Equal("gpt-repo", ai.Model);
+    }
+
+    // --- Alias expansion ---
+
+    /// <summary>A document of <paramref name="levels"/> anchored lists, each holding nine aliases of the one before: about 9^levels nodes once expanded.</summary>
+    private static string AliasBomb(int levels)
+    {
+        var text = new System.Text.StringBuilder("l0: &l0 [x, x, x, x, x, x, x, x, x]\n");
+        for (var i = 1; i <= levels; i++)
+            text.Append($"l{i}: &l{i} [{string.Join(", ", Enumerable.Repeat($"*l{i - 1}", 9))}]\n");
+        return text.ToString();
+    }
+
+    private static string DeepNesting(int levels) => "x: " + new string('[', levels) + new string(']', levels) + "\n";
+
+    [Fact]
+    public void Load_AliasBomb_IsRefusedWithoutExpandingIt()
+    {
+        var path = Write("bomb-org.yml", AliasBomb(12));
+        Assert.True(new FileInfo(path).Length < RepositoryPolicyGuard.MaxBytes);
+
+        var refusal = OrgPolicyLayer.Load(_checkout, path, out var document);
+
+        Assert.Contains("more than 50000 nodes", refusal);
+        Assert.Null(document);
+    }
+
+    [Fact]
+    public void Load_TooDeepNesting_IsRefused()
+    {
+        Assert.Contains("deeper than 64 levels", OrgPolicyLayer.Load(_checkout, Write("deep-org.yml", DeepNesting(70)), out _));
+        Assert.Null(OrgPolicyLayer.Load(_checkout, Write("ok-org.yml", DeepNesting(30)), out var document));
+        Assert.NotNull(document);
+    }
+
+    [Fact]
+    public void Load_AliasesThatStayWithinTheBudget_AreExpanded()
+    {
+        var path = Write("small-alias-org.yml", "base: &b [a, b]\nsuppressions:\n  - rule: R1\n    reason: shared\n  - rule: R2\n    reason: shared\nother: *b\n");
+
+        Assert.Null(OrgPolicyLayer.Load(_checkout, path, out var document));
+        Assert.Equal(2, ((List<object>)document!.Policy["other"]).Count);
+    }
+
+    [Fact]
+    public void Compose_AliasBombInTheRepositoryPolicy_LeavesTheLayerOut()
+    {
+        var effective = Compose(
+            "gate:\n  failThreshold: Major\n",
+            "gate:\n  advisoryOnly: false\n",
+            AliasBomb(12) + "gate:\n  advisoryOnly: true\n",
+            out var violations,
+            out var refusal);
+
+        Assert.Contains("repository policy", refusal);
+        Assert.Contains("more than 50000 nodes", refusal);
+        Assert.Empty(violations);
+        var gate = PolicyLoader.LoadGate(effective);
+        Assert.False(gate.AdvisoryOnly);                      // the repository value did not apply
+        Assert.Equal(Severity.Major, gate.FailThreshold);
+        Assert.Contains("a gating run does not continue", OrgPolicyLayer.LayerRefusalNote(refusal!, advisoryOnly: false));
+        Assert.Contains("the run continues without that layer", OrgPolicyLayer.LayerRefusalNote(refusal!, advisoryOnly: true));
+    }
+
+    [Fact]
+    public void Compose_AliasBombInTheBasePolicy_LeavesThatLayerOut()
+    {
+        var effective = Compose(AliasBomb(12), "gate:\n  advisoryOnly: false\n", null, out _, out var refusal);
+
+        Assert.Contains("base policy", refusal);
+        Assert.False(PolicyLoader.LoadGate(effective).AdvisoryOnly);
+    }
+
+    [Fact]
+    public void Compose_NormalPolicies_ReportNoRefusal()
+    {
+        Compose("gate:\n  failThreshold: Major\n", "gate:\n  advisoryOnly: false\n", "prRisk:\n  enabled: true\n", out _, out var refusal);
+
+        Assert.Null(refusal);
     }
 }

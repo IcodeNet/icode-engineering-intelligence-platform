@@ -77,8 +77,15 @@ if (orgPolicy != null)
     if (!overlayEnabled)
         configWarnings.Add("EIP_POLICY_OVERLAY is false, which an organisation policy overrides: the base, organisation and repository layers are merged");
     configWarnings.AddRange(OrgPolicyLayer.GetLockWarnings(orgPolicy.Locked));
-    effectivePolicyPath = OrgPolicyLayer.Compose(basePolicyPath, orgPolicy, fullRepoPolicyPath, out orgLockViolations);
-}
+    effectivePolicyPath = OrgPolicyLayer.Compose(basePolicyPath, orgPolicy, fullRepoPolicyPath, out orgLockViolations, out var policyLayerRefusal);
+    // A layer that expands past the node or depth limit is left out: a gating run fails, an advisory run continues without it.
+    if (policyLayerRefusal != null)
+    {
+        var layerNote = OrgPolicyLayer.LayerRefusalNote(policyLayerRefusal, advisoryRun);
+        configWarnings.Add(layerNote);
+        orgPolicyNote ??= layerNote;
+        orgPolicyFailsRun = orgPolicyFailsRun || !advisoryRun;
+    }}
 else
 {
     effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
@@ -305,6 +312,7 @@ OrgPolicySummary? orgSummary = !orgPolicyConfigured
             Source = orgPolicySource,
             Sha256 = orgPolicy.Sha256,
             LockViolation = orgPolicy.Mode == OrgLockViolationMode.Block ? "block" : "warn",
+            LockPresets = orgPolicy.Presets,
             Locked = orgPolicy.Locked,
             LockViolations = orgLockViolations
         };

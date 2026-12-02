@@ -20,6 +20,7 @@
 #
 # A repository is skipped when both files already exist on its default branch or when an onboarding pull request from the branch
 # is open. A file that is already on the branch is not written again, so a repeated run finishes an interrupted one.
+# A private organisation policy repository needs the org-policy-token secret added to each workflow by hand.
 # Authentication is whatever `gh` uses (GH_TOKEN or `gh auth login`); the token needs contents and pull requests write access.
 # The environment variable GH names the gh executable (default gh); the tests set it to a stub.
 set -euo pipefail
@@ -52,7 +53,7 @@ done
 [[ -n "${repos_file}" && -f "${repos_file}" ]] || die "--repos must name a file"
 [[ -n "${eip_ref}" ]] || die "--eip-ref is required"
 [[ "${eip_ref}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ || "${eip_ref}" =~ ^[0-9a-f]{40}$ ]] || die "--eip-ref must be a release tag such as v1.2.3 or a full 40-character commit SHA"
-[[ "${branch}" =~ ^[A-Za-z0-9._/-]+$ && "${branch}" != */ && "${branch}" != *..* && "${branch}" != /* ]] || die "--branch is not a valid branch name"
+[[ "${branch}" =~ ^[A-Za-z0-9._/-]+$ && "${branch}" != */ && "${branch}" != *..* && "${branch}" != /* && "${branch}" != -* && "${branch}" != *.lock ]] || die "--branch is not a valid branch name"
 if [[ -n "${org_repo}${org_ref}${org_path}" ]]; then
   [[ "${org_repo}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "--org-policy-repo must look like <owner>/<repository>"
   [[ "${org_ref}" =~ ^[0-9a-f]{40}$ ]] || die "--org-policy-ref must be a full 40-character lower-case commit SHA"
@@ -120,7 +121,7 @@ onboard() {
   exists() { # exists <path> <ref>: 0 present, 1 absent, 2 error
     local out
     if out="$("${gh_bin}" api "repos/${repo}/contents/$1?ref=$2" --silent 2>&1)"; then return 0; fi
-    if grep -q '404' <<<"${out}"; then return 1; fi
+    if grep -q 'HTTP 404' <<<"${out}"; then return 1; fi
     echo "  failed: ${out}"
     return 2
   }
@@ -167,7 +168,7 @@ onboard() {
   put_file "${policy_path}" "$(render_policy)" "${existing_policy}" || return 1
 
   local body url
-  body="This pull request adds the EIP review workflow (\`${workflow_path}\`) and a repository policy overlay (\`${policy_path}\`). The workflow starts in advisory mode: findings are reported and never fail the check. Review the policy, then merge."
+  body="This pull request adds the EIP review workflow (\`${workflow_path}\`) and a repository policy overlay (\`${policy_path}\`). The workflow starts in advisory mode: findings are reported and never fail the check. Review the policy, then merge. Before gating, protect the caller workflow: add CODEOWNERS for \`.github/workflows/\` and \`.github/eip/\` and require the check with a ruleset, because a pull request that edits the caller workflow can change \`advisory-only\` or drop the organisation policy inputs. A private organisation policy repository also needs the \`org-policy-token\` secret under \`secrets:\` in the workflow."
   url="$("${gh_bin}" api -X POST "repos/${repo}/pulls" -f "title=Add EIP review" -f "head=${branch}" -f "base=${default_branch}" -f "body=${body}" --jq .html_url)" \
     || { echo "  failed: cannot open the pull request"; return 1; }
   echo "  opened ${url}"

@@ -72,6 +72,7 @@ done
 # --- real run against the stub ---
 run --repos "${root}/repos.txt" --eip-ref v1.2.3
 if [[ ${rc} -eq 0 ]]; then pass "the run succeeds"; else fail "the run succeeds"; cat "${root}/out.log"; fi
+if grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" | grep -q 'CODEOWNERS' && grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" | grep -q 'org-policy-token'; then pass "the pull request body names CODEOWNERS, rulesets and org-policy-token"; else fail "the pull request body names CODEOWNERS and org-policy-token"; fi
 grep -qF "opened https://github.example/acme-co/fresh/pull/1" "${root}/out.log" && pass "a fresh repository gets a pull request" || { fail "a fresh repository gets a pull request"; cat "${root}/out.log"; }
 grep -qF "skipped: both files are already on main" "${root}/out.log" && pass "an onboarded repository is skipped" || fail "an onboarded repository is skipped"
 grep -qF "skipped: an onboarding pull request from eip/onboard is open" "${root}/out.log" && pass "a repository with an open pull request is skipped" || fail "a repository with an open pull request is skipped"
@@ -109,6 +110,8 @@ expect_refused "a branch name as the EIP reference" --repos "${root}/one.txt" --
 expect_refused "a short organisation SHA" --repos "${root}/one.txt" --eip-ref v1.2.3 --org-policy-repo acme-co/eip-policy --org-policy-ref abc123
 expect_refused "an organisation repository without a commit" --repos "${root}/one.txt" --eip-ref v1.2.3 --org-policy-repo acme-co/eip-policy
 expect_refused "a parent segment in the organisation path" --repos "${root}/one.txt" --eip-ref v1.2.3 --org-policy-repo acme-co/eip-policy --org-policy-ref "${sha40}" --org-policy-path ../x.yml
+expect_refused "a branch with a leading dash" --repos "${root}/one.txt" --eip-ref v1.2.3 --branch -x
+expect_refused "a branch ending in .lock" --repos "${root}/one.txt" --eip-ref v1.2.3 --branch eip/onboard.lock
 expect_refused "an unknown option" --repos "${root}/one.txt" --eip-ref v1.2.3 --force
 
 # An invalid repository name in the list fails that line and the run, with no call for it.

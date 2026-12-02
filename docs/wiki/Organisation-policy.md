@@ -44,21 +44,20 @@ The effective gate is `failThreshold: Major`, `advisoryOnly: false`, `pluginTime
 
 ## The organisation policy file
 
-The file is an ordinary policy file plus two settings that belong to the layer. They are not part of the effective policy.
+The file is an ordinary policy file plus three settings that belong to the layer: `locked`, `lockPresets` and `lockViolation`. They are not part of the effective policy.
 
 ```yaml
 # eip/org-policy.yml in the repository acme-co/eip-policy
-lockViolation: warn        # warn (default) or block
-locked:
-  - ai.allowedProviders
-  - ai.allowedModels
-  - ai.maxCostPerRun
-  - gate.newFindingsOnly
-  - secretScan
+lockViolation: block       # warn (default) or block
+lockPresets: [security]    # the lock bundle below; add locked: for more keys
 
 gate:
+  advisoryOnly: false      # a lock freezes a value; the policy still has to set it
   failThreshold: Major
   newFindingsOnly: true
+
+inlineSuppressions:
+  enabled: false           # eip-ignore markers hide nothing
 
 secretScan:
   enabled: true
@@ -73,7 +72,7 @@ ai:
   maxCostPerRun: 0.5
 ```
 
-The file is at most 256 KB.
+The file is at most 256 KB. Once its YAML aliases are expanded, a policy layer may hold at most 50,000 nodes and nest at most 64 levels. A layer over either limit is refused: a gating run fails and an advisory run continues without the layer, with an Info `EIP-Config` finding. The limit applies to the organisation, repository and base layers when an organisation policy is set.
 
 ## Locks
 
@@ -85,9 +84,35 @@ Before the repository policy is merged, the host removes every locked key from i
 - Names match without regard to case, so `plugins.sarifingest.enabled` is caught by a lock on `plugins.SarifIngest.enabled`.
 - A repository value of the wrong shape that would replace a map holding a locked key (for example `ai: off` with `ai.allowedProviders` locked) is removed whole and counts as a violation.
 - A lock whose key is not a policy key (a misspelling, or a key of a later EIP version) still applies, and the host reports an Info note.
-- `locked` and `lockViolation` in a repository policy are unknown sections: they have no effect and the validator reports them.
+- `locked`, `lockPresets` and `lockViolation` in a repository policy are unknown sections: they have no effect and the validator reports them.
 
-Lock at least the governance keys of the AI review (`ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`, `ai.maxCostPerRun`), `secretScan`, and the gate keys you want to hold constant.
+A lock freezes a value; it does not choose it. The value that applies is the organisation value, else the base value, and the base policy is advisory (`gate.advisoryOnly: true`) with inline markers on. Set the values you rely on in the organisation policy, as in the example above.
+
+### Lock presets
+
+`lockPresets: [security]` locks the keys through which a repository policy can switch off or weaken the checks the organisation relies on:
+
+| Locked key | Route it closes |
+|------------|-----------------|
+| `secretScan` | Turning off or weakening the secret scan section (`enabled`, `severity`, `patterns`) |
+| `plugins.SecretScan` | Disabling the plugin (`enabled: false`) or removing it from the gate (`advisoryOnly: true`). A section lock covers only the keys of its own section, so the plugin entry needs its own lock. Lock the entry of any other plugin the organisation relies on. |
+| `gate.advisoryOnly` | Making the gate advisory. With `advisoryOnly: true` in the effective policy, `lockViolation: block` never fails a run either. |
+| `gate.failThreshold` | Raising the threshold so that nothing fails |
+| `gate.newFindingsOnly` | Ignoring findings that are already in the baseline |
+| `inlineSuppressions` | `eip-ignore` markers in changed files, which hide findings (a secret scan finding too) unless the organisation policy sets `inlineSuppressions.enabled: false` |
+| `suppressions` | Policy suppressions that hide organisation findings |
+| `ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`, `ai.maxCostPerRun` | The governance of the AI review |
+
+The preset adds to `locked`; both can be used together. `Locked` in `run-summary.json` lists the keys of the preset too. Without the preset, list each of these keys under `locked`.
+
+### Protect the caller workflow
+
+The organisation layer constrains a repository only while the repository cannot change the caller workflow and `.github/eip/`. On a `pull_request` trigger the caller workflow comes from the merge ref, so a pull request that edits it can set `advisory-only: true`, which makes every gate advisory, or drop the `org-policy-*` inputs, which removes the layer. Without protection the organisation policy is advisory in practice. Protect it with:
+
+- A required workflow or a ruleset that requires the EIP check and applies the workflow from the policy repository, so a pull request cannot edit it.
+- CODEOWNERS entries for `.github/workflows/` and `.github/eip/`, with code owner review required by a ruleset.
+
+See [Require the check with a ruleset](#require-the-check-with-a-ruleset) and [cross-repo-consumption.md](../cross-repo-consumption.md#12-organisation-policy).
 
 ### What a violation causes
 
@@ -102,7 +127,7 @@ A policy suppression for `EIP-Policy-Lock` hides the finding but does not stop t
 
 ## Where the organisation policy comes from
 
-The file comes from outside the pull request. The workflow checks out a repository at a full commit SHA that the caller sets, copies the one file to `$RUNNER_TEMP/eip-org-policy/policy.yml`, removes the checkout from the workspace and gives the host the path in `EIP_ORG_POLICY_PATH`. The host refuses a path inside the pull request checkout, a symbolic link, a file over 256 KB, a file that is not a YAML map, an empty file, a `locked` that is not a list of dotted keys, and a `lockViolation` that is not `warn` or `block`.
+The file comes from outside the pull request. The workflow checks out a repository at a full commit SHA that the caller sets, copies the one file to `$RUNNER_TEMP/eip-org-policy/policy.yml`, removes the checkout from the workspace and gives the host the path in `EIP_ORG_POLICY_PATH`. The host refuses a path inside the pull request checkout, a symbolic link, a file over 256 KB, a file that is not a YAML map, an empty file, a file over the node or depth limit, a `locked` that is not a list of dotted keys, a `lockPresets` entry that is not a preset, and a `lockViolation` that is not `warn` or `block`.
 
 | Input | Meaning |
 |-------|---------|
@@ -141,7 +166,8 @@ A configured organisation policy that cannot be read is never replaced by a weak
 | `Source` | `<owner>/<repository>@<commit>:<path>` as the workflow states it |
 | `Sha256` | Hash of the organisation policy file |
 | `LockViolation` | `warn` or `block` |
-| `Locked` | The locked keys |
+| `LockPresets` | The lock presets the file names |
+| `Locked` | The locked keys, including those of the presets |
 | `LockViolations` | The locked keys the repository policy set |
 
 `Policy.Sha256` is the hash of the effective policy of all layers.
@@ -184,7 +210,8 @@ A repository ruleset can require the EIP check before merge. The recipe is [tool
 # One repository
 gh api -X POST repos/acme-co/orders-web/rulesets --input tools/rollout/ruleset-require-eip.json
 
-# Many repositories: an organisation ruleset that targets them by name
+# Many repositories: an organisation ruleset that targets them by name.
+# Edit repository_name.include in the JSON first; it lists the example names orders-web and orders-api.
 gh api -X POST orgs/acme-co/rulesets --input tools/rollout/ruleset-require-eip-org.json
 ```
 
