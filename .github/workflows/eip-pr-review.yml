@@ -9,32 +9,32 @@ on:
         default: .github/eip/policy.yml
         type: string
       policy-source:
-        description: "Where the repository policy is read from. base: the PR base commit, so a pull request cannot change the policy it is judged by (falls back to the PR head copy, with a notice, when the base has no policy file and advisory-only is true; gating runs with advisory-only false fail instead). head: the PR merge ref, so policy edits in the PR apply to that PR."
+        description: "Where the repository policy is read from. base: the PR base commit, so a pull request cannot change the policy it is judged by (falls back to the PR head copy, with a notice, when the base has no policy file and advisory-only is true; gating runs with advisory-only false fail instead). head: the PR merge ref, so policy edits in the PR apply to that PR; with advisory-only false it also needs allow-head-policy-gating true."
         required: false
         default: base
         type: string
       test-watch-paths:
-        description: Comma-separated source path prefixes that should trigger a test expectation check
+        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads testExpectation from the policy file. Comma-separated source path prefixes that should trigger a test expectation check"
         required: false
         default: ""
         type: string
       test-file-regex:
-        description: Regex to identify test file paths when watched source paths change
+        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads testExpectation from the policy file. Regex to identify test file paths when watched source paths change"
         required: false
         default: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
         type: string
       architecture-scan-prefixes:
-        description: Comma-separated code path prefixes to scan for forbidden architecture text patterns
+        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads architecture from the policy file. Comma-separated code path prefixes to scan for forbidden architecture text patterns"
         required: false
         default: ""
         type: string
       architecture-forbidden-text:
-        description: Regex text pattern to flag inside files under architecture-scan-prefixes
+        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads architecture from the policy file. Regex text pattern to flag inside files under architecture-scan-prefixes"
         required: false
         default: ""
         type: string
       secret-regex-overrides:
-        description: Optional JSON array of objects [{\"pattern\":\"...\",\"label\":\"...\"}] to replace built-in secret patterns
+        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads secretScan from the policy file. Optional JSON array of objects [{\"pattern\":\"...\",\"label\":\"...\"}] to replace built-in secret patterns"
         required: false
         default: ""
         type: string
@@ -42,6 +42,11 @@ on:
         description: If true, findings do not fail the job
         required: false
         default: true
+        type: boolean
+      allow-head-policy-gating:
+        description: "Opt-in. With policy-source head and advisory-only false, the policy file of the pull request itself decides the gate, so the pull request can loosen the policy it is judged by. The run fails early with an error unless this input is true. It has no effect with policy-source base or with advisory-only true. Off by default."
+        required: false
+        default: false
         type: boolean
       artifact-prefix:
         description: Prefix for uploaded artifacts
@@ -180,6 +185,7 @@ jobs:
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Collect changed files
         shell: bash
@@ -212,6 +218,7 @@ jobs:
           POLICY_SOURCE: ${{ inputs.policy-source }}
           POLICY_PATH: ${{ inputs.policy-path }}
           ADVISORY_ONLY: ${{ inputs.advisory-only }}
+          ALLOW_HEAD_POLICY_GATING: ${{ inputs.allow-head-policy-gating }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           OUT_FILE: ${{ runner.temp }}/eip-policy.yml
         run: |
@@ -220,6 +227,12 @@ jobs:
             base|head) ;;
             *) echo "::error::policy-source must be 'base' or 'head', got '${POLICY_SOURCE}'"; exit 1 ;;
           esac
+
+          # A gating run that reads the policy from the pull request lets the pull request judge itself.
+          if [[ "${POLICY_SOURCE}" == "head" && "${ADVISORY_ONLY}" != "true" && "${ALLOW_HEAD_POLICY_GATING:-false}" != "true" ]]; then
+            echo "::error::policy-source 'head' with advisory-only false lets a pull request loosen the policy that gates it. Use policy-source 'base', or set allow-head-policy-gating to true to accept that."
+            exit 1
+          fi
 
           # Notice when the PR edits the policy file itself.
           if grep -Fxq -- "${POLICY_PATH}" .eip_changed_files.txt; then
@@ -327,6 +340,7 @@ jobs:
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
 
       - name: Log EIP ref and commit (verify which EIP version runs)
         id: eipref
@@ -341,8 +355,7 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
       # eip-version selects a prebuilt binary, so the scripts the workflow runs (eip-ref) and the binary
-      # (eip-version) must be the same commit. Checked in the fresh checkout, before it moves, because
-      # the checkout's git credentials are tied to its original path.
+      # (eip-version) must be the same commit. Checked in the fresh checkout, before it moves.
       - name: Check eip-ref matches eip-version
         id: tagcheck
         if: ${{ inputs.eip-version != '' }}
@@ -350,6 +363,7 @@ jobs:
         env:
           EIP_REF: ${{ inputs.eip-ref }}
           EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPO_TOKEN: ${{ secrets.eip-repo-token || github.token }}
         run: |
           set -euo pipefail
           if [[ -z "${EIP_REF}" ]]; then
@@ -361,7 +375,11 @@ jobs:
             exit 1
           fi
           cd .eip-repo
-          git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
+          # The checkout keeps no credential, so the token reaches this one command through the environment.
+          auth="$(printf 'x-access-token:%s' "${EIP_REPO_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
           tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
           head_sha="$(git rev-parse HEAD)"
           if [[ "${tag_sha}" != "${head_sha}" ]]; then
@@ -397,10 +415,15 @@ jobs:
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
 
       - name: Warn that the bootstrap path is not pinned
         if: ${{ inputs.eip-ref == '' }}
         run: echo "::warning title=EIP not pinned::eip-ref is empty, so the bootstrap scripts come from the EIP default branch. Set eip-ref to a release tag or full commit SHA to pin them."
+
+      - name: Warn that the bootstrap engine is deprecated
+        if: ${{ inputs.eip-ref == '' }}
+        run: echo "::warning title=EIP bootstrap engine deprecated::eip-ref is empty, so the deprecated bootstrap engine runs. It lacks the new features (no AI review, baseline, ingest, organisation policy, SARIF or risk dimensions) and is planned for removal. Set eip-ref to a release tag or full commit SHA to run the Review Host."
 
       # --- Prebuilt binary (eip-version) ---
       # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
@@ -931,6 +954,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
 
       - name: Checkout EIP (Review Host)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -939,6 +964,7 @@ jobs:
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
 
       - name: Log EIP ref and commit
         id: eipref
@@ -955,6 +981,7 @@ jobs:
         shell: bash
         env:
           EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPO_TOKEN: ${{ secrets.eip-repo-token || github.token }}
         run: |
           set -euo pipefail
           if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
@@ -962,7 +989,11 @@ jobs:
             exit 1
           fi
           cd .eip-repo
-          git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
+          # The checkout keeps no credential, so the token reaches this one command through the environment.
+          auth="$(printf 'x-access-token:%s' "${EIP_REPO_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
           tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
           head_sha="$(git rev-parse HEAD)"
           if [[ "${tag_sha}" != "${head_sha}" ]]; then
