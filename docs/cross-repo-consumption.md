@@ -66,11 +66,6 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip
-      # Optional, keep in line with .github/eip/policy.yml:
-      test-watch-paths: "src/"
-      test-file-regex: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
-      architecture-scan-prefixes: "src/ui/"
-      architecture-forbidden-text: "src/server/db"
     secrets:
       eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional; only when the caller's token cannot read EIP (private or another organisation)
 ```
@@ -117,15 +112,23 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 - The workflow outputs `policy-source-used`, `gate-passed`, `risk-tier` and `active-findings` report the policy source and the values in `run-summary.json`. The last three are empty when no run summary exists. `findings.json` and `run-summary.json` also carry the SHA-256 of the effective (merged) policy, the SHA-256 of the repository policy file as read (`repoSha256`), the policy source and the EIP version and commit, so a run can be tied to the exact policy and build.
 - Each finding in `findings.json` (schema 1.3) carries `sourcePlugin` (the producing plugin, or `null` for host and configuration findings) and `advisoryOnly` (`true` when the finding cannot affect the gate: AI plugin, `EIP-Config` or an advisory-only plugin). `results.sarif` carries `sourcePlugin` in each result's `properties`. `advisoryOnly` describes the finding's source only: a suppressed finding keeps its own value (`isSuppressed` shows suppression), and `gate.advisoryOnly: true` does not change it. Consumers use these fields to separate AI findings from deterministic ones.
 - Each finding in `findings.json` (schema 1.4) also carries `fingerprintV2` (no line number; stable when lines shift) and `status` (`new` or `existing`), and `results.sarif` has `partialFingerprints["eip/v2"]` beside `eip/v1`. The Review Host writes `baseline.json` (the v2 fingerprints of the active findings) beside the other artefacts in `EIP_OUTPUT`. When `EIP_BASELINE_PATH` names a previous `baseline.json` or `findings.json`, `status` is `existing` for a fingerprint in it and `new` otherwise, and `run-summary.json` has `Baseline` (`Provided`, `NewFindings`, `ExistingFindings`, `ResolvedCount`, `ResolvedFingerprints` capped at 100). Without a baseline every finding is `new`. The baseline path must lie outside the checkout, reach a regular file of at most 5 MB through no symbolic link, and come from the default branch run artefact; AI and `EIP-Config` findings are not part of it. The reusable workflow can publish the default-branch baseline and supply it to pull requests; see [Baseline for new findings only](#10-baseline-for-new-findings-only).
+- `allow-head-policy-gating` is a boolean input, `false` by default. With `policy-source: head` and `advisory-only: false`, the policy file of the pull request decides the gate, so the pull request can loosen the policy it is judged by. The workflow fails early with an error unless `allow-head-policy-gating` is `true`. The input has no effect with `policy-source: base`, or with `advisory-only: true`; the advisory `head-fallback` source arises only in an advisory run. Set it only for a repository whose pull requests are trusted to edit their own policy.
 - `advisory-only` is a boolean input. With `true`, a gate failure is reported but does not fail the job; with `false`, a gate failure fails the job.
+- Every checkout in the workflow sets `persist-credentials: false`, so no token stays in a `.git/config` file for a later step to read. The one command that needs a credential, the fetch of the `eip-version` tag in the EIP checkout, receives the token through the environment of that command only.
 - `policy-source` is `base` by default. The workflow reads `policy-path` as data from the PR base commit (`git cat-file blob`), writes it under `runner.temp` and passes that absolute path to the Review Host, so a pull request cannot edit the policy it is judged by. Nothing from the pull request runs to read it. `policy-path` must be a relative file path without `..` or a trailing `/`. With `request-reviewers: true` and `eip-ref` set, the `CODEOWNERS` files that feed `routing.json` are also taken from the base commit. A symlinked parent directory (`.github` or `docs`) is removed as a link, with a warning, before the base file is written, so nothing outside the workspace is touched. With `head` the policy comes from the merge ref. The `policy-source-used` workflow output reports `base`, `head` or `head-fallback`.
 - Repository-specific checks come from inputs and policy, not from a hard-coded layout.
+
+### Deprecated bootstrap engine and its inputs
+
+An empty `eip-ref` runs the bootstrap engine, a smaller Python check from the EIP default branch. The engine is deprecated: it lacks AI review, the baseline, scanner ingest, the organisation policy, SARIF and the risk dimensions, and the workflow prints a `::warning::` saying so. Set `eip-ref` to run the Review Host. Plan for the engine to be removed in a later release.
+
+Five inputs are read only by the bootstrap engine and are deprecated: `test-watch-paths`, `test-file-regex`, `architecture-scan-prefixes`, `architecture-forbidden-text` and `secret-regex-overrides`. The Review Host ignores them; set `testExpectation`, `architecture` and `secretScan` in the policy file instead. The inputs stay accepted so existing callers keep working, and no example sets them.
 
 ---
 
 ## 5) Cross-organisation token
 
-When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the bootstrap path also checks it out for scripts; with `eip-ref` empty that checkout takes the EIP default branch, so set `eip-ref` to pin it). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
+When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the deprecated bootstrap engine also checks it out for scripts; with `eip-ref` empty that checkout takes the EIP default branch, so set `eip-ref` to pin it). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
 
 1. Create a fine-grained personal access token, or a GitHub App installation token, restricted to the EIP repo with **Contents: Read-only**.
 2. In the caller repository, add it as the secret `EIP_REPO_READ_TOKEN`.
@@ -286,6 +289,7 @@ jobs:
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
+          persist-credentials: false
 
       - name: EIP review
         id: eip
@@ -338,6 +342,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |
 | `policy-source` | `base` | `base` reads the policy from the pull request base commit as data; `head` reads the checkout's copy. Same rules as the workflow input. |
 | `advisory-only` | `"true"` | `"true"`: a failed gate does not fail the step. `"false"`: it does. |
+| `allow-head-policy-gating` | `"false"` | `"true"` accepts `policy-source: head` together with `advisory-only: "false"`, where the pull request's own policy decides the gate. Without it that combination fails the step early. |
 | `artifact-prefix` | `eip` | Prefix of the uploaded artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`). |
 | `upload-artifacts` | `"true"` | `"false"` leaves the upload to the caller. |
 | `build-comment` | `"false"` | `"true"` builds the comment body and risk label with `build-pr-comment.sh`. The action does not post it. |
@@ -364,6 +369,6 @@ With `advisory-only: "true"`, the step succeeds even when the Review Host crashe
 - **Validation.** `validate-action-inputs.sh` checks every input before anything is downloaded. Inputs and pull request values reach scripts through `env:`, never inside a `run:` body.
 - **Fail closed.** The release path uses `fetch-review-host.sh`, as the workflow does: the SHA-256 must match, the archive must hold exactly one regular file named `ReviewHost`, and `gh attestation verify` must confirm that `release.yml` of the EIP repository built it from `refs/tags/<eip-version>` at the tag's commit on a GitHub-hosted runner. The tag's commit is resolved through the API, and the EIP default policy is read at that commit, so the binary and its default policy are one version whichever ref `uses:` pins. A failure stops the job before anything runs.
 - **Permissions.** The action itself needs `contents: read` for the checkout the caller performs. It calls the EIP repository with `eip-repo-token`, which is the run's own token by default; for a public EIP repository that reads release assets and attestations without a further scope. Add `pull-requests: write` and `security-events: write` only for the comment and SARIF steps you write.
-- **Checkout.** The caller checks out the pull request merge ref with `fetch-depth: 0`, as the workflow does. The action runs on `pull_request` events and stops with an error elsewhere.
-- **Not in the action.** Reviewer routing from CODEOWNERS, risk labels on the pull request, the organisation policy layer, baseline download and publishing, and the bootstrap path belong to the reusable workflow. The action accepts a baseline or scanner results that the caller has already placed on the runner (`baseline-path`, `ingest-dir`).
+- **Checkout.** The caller checks out the pull request merge ref with `fetch-depth: 0` and `persist-credentials: false`, as the workflow does. The full history holds the base commit, so the action needs no credential to read the policy from it. The action runs on `pull_request` events and stops with an error elsewhere.
+- **Not in the action.** Reviewer routing from CODEOWNERS, risk labels on the pull request, the organisation policy layer, baseline download and publishing, and the deprecated bootstrap engine belong to the reusable workflow. The action accepts a baseline or scanner results that the caller has already placed on the runner (`baseline-path`, `ingest-dir`).
 - **Marketplace.** Listing an action on GitHub Marketplace is a repository setting that the owner of the repository controls. Until it is set, the action is used by repository reference as shown above.

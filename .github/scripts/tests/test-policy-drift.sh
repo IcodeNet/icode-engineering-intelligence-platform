@@ -3,7 +3,7 @@
 # .github/workflows/eip-pr-review.yml implement the same decisions. The step's script is extracted from the workflow with
 # a YAML parser, so the workflow keeps its own inline copy (a pinned eip-ref can predate resolve-policy.sh). Both run
 # against the same synthetic repositories for every combination of policy on the base commit, policy on the head commit,
-# advisory-only and policy-source, and must agree on the exit status, the outputs, the policy copy and the notices.
+# advisory-only, policy-source and allow-head-policy-gating, and must agree on the exit status, the outputs, the policy copy and the notices.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,9 +56,9 @@ def normalise(result, out_file, gh_output, root):
 
 with tempfile.TemporaryDirectory() as root:
     cases = 0
-    for on_base, on_head, advisory, source in itertools.product((True, False), (True, False), ("true", "false"), ("base", "head")):
+    for on_base, on_head, advisory, source, allow in itertools.product((True, False), (True, False), ("true", "false"), ("base", "head"), ("true", "false")):
         repo, base, head = make_repo(root, on_base, on_head)
-        label = f"base={'yes' if on_base else 'no'} head={'yes' if on_head else 'no'} advisory={advisory} source={source}"
+        label = f"base={'yes' if on_base else 'no'} head={'yes' if on_head else 'no'} advisory={advisory} source={source} allow-head-gating={allow}"
         results = {}
         for name in ("resolve-policy.sh", "workflow step"):
             out_file = os.path.join(root, "out.yml")
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as root:
             changed = git(repo, "diff", "--name-only", base, head)
             open(os.path.join(repo, ".eip_changed_files.txt"), "w").write(changed + "\n")
             env = {"PATH": os.environ["PATH"], "HOME": root, "POLICY_SOURCE": source, "POLICY_PATH": policy_path,
-                   "ADVISORY_ONLY": advisory, "BASE_SHA": base, "OUT_FILE": out_file, "GITHUB_OUTPUT": gh_output}
+                   "ADVISORY_ONLY": advisory, "ALLOW_HEAD_POLICY_GATING": allow, "BASE_SHA": base, "OUT_FILE": out_file, "GITHUB_OUTPUT": gh_output}
             if name == "resolve-policy.sh":
                 env["HEAD_SHA"] = head
                 cmd = ["bash", resolve_script]

@@ -12,6 +12,7 @@
 #   POLICY_SOURCE   base or head (required)
 #   POLICY_PATH     repository-relative path of the policy file (required)
 #   ADVISORY_ONLY   true or false; a gating run (false) fails when the base commit has no policy file
+#   ALLOW_HEAD_POLICY_GATING   true or false (default false); a gating run with POLICY_SOURCE head fails unless true
 #   BASE_SHA        base commit of the pull request (required for base, and for the changed-file notice)
 #   HEAD_SHA        head commit of the pull request (optional; enables the changed-file notice)
 #   OUT_FILE        where the base copy is written (required for base)
@@ -21,6 +22,7 @@ set -euo pipefail
 source_kind="${POLICY_SOURCE:?POLICY_SOURCE is required}"
 policy_path="${POLICY_PATH:?POLICY_PATH is required}"
 advisory="${ADVISORY_ONLY:-true}"
+allow_head_gating="${ALLOW_HEAD_POLICY_GATING:-false}"
 base_sha="${BASE_SHA:-}"
 head_sha="${HEAD_SHA:-}"
 out="${GITHUB_OUTPUT:-/dev/null}"
@@ -29,6 +31,12 @@ case "${source_kind}" in
   base|head) ;;
   *) echo "::error::policy-source must be 'base' or 'head', got '${source_kind}'"; exit 1 ;;
 esac
+
+# A gating run that reads the policy from the pull request lets the pull request judge itself.
+if [[ "${source_kind}" == "head" && "${advisory}" != "true" && "${allow_head_gating}" != "true" ]]; then
+  echo "::error::policy-source 'head' with advisory-only false lets a pull request loosen the policy that gates it. Use policy-source 'base', or set allow-head-policy-gating to true to accept that."
+  exit 1
+fi
 
 if [[ "${policy_path}" == /* || "${policy_path}" == */ || "${policy_path}" == *..* || "${policy_path}" == *$'\n'* ]]; then
   echo "::error::policy-path must be a relative file path without '..' or a trailing '/'"

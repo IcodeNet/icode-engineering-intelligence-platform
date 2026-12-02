@@ -27,7 +27,7 @@ The workflow downloads the prebuilt `linux-x64` Review Host of the release, chec
 
 All of these default to off or empty. The inputs marked "needs `eip-ref`" need the Review Host path of the workflow.
 
-**Set `eip-ref`.** A caller with an empty `eip-ref` runs the bootstrap path, which reads none of the new features: the AI providers, AI governance, baseline, ingest, organisation policy and suggestions all need `eip-ref` (with `eip-version` to use the prebuilt binary).
+**Set `eip-ref`.** A caller with an empty `eip-ref` runs the deprecated bootstrap engine, which reads none of the new features: the AI providers, AI governance, baseline, ingest, organisation policy and suggestions all need `eip-ref` (with `eip-version` to use the prebuilt binary).
 
 | Input | Default | Turns on | Guide |
 |-------|---------|----------|-------|

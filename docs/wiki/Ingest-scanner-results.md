@@ -28,11 +28,14 @@ jobs:
     steps:
       # The pull request head is what gets scanned.
       - uses: actions/checkout@<full-sha> # vX.Y.Z
+        with:
+          persist-credentials: false
       # Scanner configuration, rule sets and ignore files come from the base commit, in a separate path.
       - uses: actions/checkout@<full-sha> # vX.Y.Z
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base-config
+          persist-credentials: false
       - run: |
           mkdir -p scan-out
           <scanner command> --config base-config/<config file> --ignore-file base-config/<ignore file> \

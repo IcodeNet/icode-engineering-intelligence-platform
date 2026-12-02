@@ -55,7 +55,7 @@ if [[ -z "${policy_path}" || "${policy_path}" == /* || "${policy_path}" == */ ||
 fi
 
 # Switches and names.
-for pair in "advisory-only:${ADVISORY_ONLY-}" "upload-artifacts:${UPLOAD_ARTIFACTS-}" "build-comment:${BUILD_COMMENT-}"; do
+for pair in "advisory-only:${ADVISORY_ONLY-}" "allow-head-policy-gating:${ALLOW_HEAD_POLICY_GATING-false}" "upload-artifacts:${UPLOAD_ARTIFACTS-}" "build-comment:${BUILD_COMMENT-}"; do
   [[ "${pair#*:}" == "true" || "${pair#*:}" == "false" ]] || fail "${pair%%:*} must be 'true' or 'false'"
 done
 [[ "${prefix}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "artifact-prefix must be 1 to 64 characters: letters, digits, '.', '_' and '-'"
