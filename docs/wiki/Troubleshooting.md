@@ -71,7 +71,9 @@ Each entry names an area and a kind. What to do about each one:
 | `CustomRules` | `cap`, `timeout`, `truncated` | A custom rule hit a cap (matches per file, lines per file, findings in total), a time budget, or a line over 2,000 characters that was matched only up to that length. |
 | `AI` | `truncated` | The diff was cut to `ai.costBudgetPerRun`, the pull request text was cut to its length limit, or the reply stopped at `ai.maxTokens`. The AI review is advisory and did not see the rest. |
 
-Entries from the same area are not repeated: an identical entry is listed once. At most 50 entries are kept.
+Entries from the same area are not repeated: an identical entry is listed once. At most 50 entries are listed, the last one included. When more distinct limits were recorded, the first 49 in the order of the table's areas (sorted by area, kind and detail) are listed and the last entry, in the area `Limits`, says how many were left out.
+
+A dimension that did not run shows twice by design: as a `PrRisk.<Dimension>` limit and as a `PrRisk-DimensionSkipped` finding. A shallow checkout always shows a `PrRisk.HotspotChurn` limit, because the history is cut; set `fetch-depth: 0` to remove it.
 
 ## The gate does not fail the job
 

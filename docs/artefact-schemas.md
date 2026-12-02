@@ -57,7 +57,7 @@ jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 | `truncated` | An input or an output was cut to fit a length limit (the diff sent to the AI review, a scanner file with more results than are read, a shallow history). |
 | `excluded` | Files were left out on purpose by the policy (`paths.exclude`). |
 
-A consumer reads a `Kind` it does not know as unknown. The array holds at most 50 entries, sorted by `Area`, `Kind` and `Detail`; when more were recorded, the last entry (`Area` is `Limits`) says how many were not listed. `report.md`, the pull request comment and the job summary list the same entries under "Analysis limits", and show nothing when the array is empty. See [Why does my report say analysis was limited?](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited).
+A consumer reads a `Kind` it does not know as unknown. The array holds at most 50 entries, the last one included, sorted by `Area`, `Kind` and `Detail`; when more than 50 distinct entries were recorded, the first 49 in that order are listed and the last entry (`Area` is `Limits`) says how many were not listed. `report.md`, the pull request comment and the job summary list the same entries under "Analysis limits", and show nothing when the array is empty. See [Why does my report say analysis was limited?](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited).
 
 ## Validating an artefact
 

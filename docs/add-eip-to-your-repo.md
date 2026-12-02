@@ -18,8 +18,9 @@ On every pull request:
 | Topic | Page |
 |-------|------|
 | Pin a release and run the prebuilt binary | [Pin a release](cross-repo-consumption.md#pin-a-release-and-run-the-prebuilt-binary) |
-| Where the policy is read from, and protecting the caller workflow before gating | [Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay) |
+| Where the policy is read from, protecting the caller workflow and setting `inlineSuppressions: { enabled: false }` before gating | [Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay), [Adoption 2: Enforce](wiki/Adoption-2-Enforce.md) |
 | A private EIP repository or another organisation | [Cross-organisation token](cross-repo-consumption.md#5-cross-organisation-token) |
+| Azure DevOps token for work-item context | [Optional secrets: AI and persistence](cross-repo-consumption.md#9-optional-secrets-ai-and-persistence) |
 | Merge queue | [Merge queue](cross-repo-consumption.md#merge-queue) |
 | Artefact retention for the trend report | [Artefact retention](cross-repo-consumption.md#artefact-retention) |
 | Gate on new findings only | [Baseline for new findings only](cross-repo-consumption.md#10-baseline-for-new-findings-only) |

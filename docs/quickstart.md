@@ -144,7 +144,7 @@ Inputs, outputs, permissions and a complete job are in [Use as a step](cross-rep
 ## Next steps
 
 1. **Observe.** [Adoption 1: Observe](wiki/Adoption-1-Observe.md) adds the secret scan, an architecture rule and a test expectation, and says what to measure over the first 20 pull requests.
-2. **Enforce.** [Adoption 2: Enforce](wiki/Adoption-2-Enforce.md) turns on the gate and requires the check.
+2. **Enforce.** [Adoption 2: Enforce](wiki/Adoption-2-Enforce.md) turns on the gate and requires the check. If the repository uses a merge queue, add `merge_group:` to the caller's `on:` before switching to gating (see [Merge queue](cross-repo-consumption.md#merge-queue)), so the required check also runs on queued commits.
 3. **Organisation.** [Adoption 3: Organisation](wiki/Adoption-3-Organisation.md) and [Organisation policy](wiki/Organisation-policy.md) roll EIP out across many repositories under one policy.
 4. **AI review.** [Adoption 4: AI-assisted](wiki/Adoption-4-AI-assisted.md) adds advisory AI. [Choose your model provider](wiki/Choose-your-model-provider.md) compares the providers; [AI providers](ai-providers.md) is the reference.
 
