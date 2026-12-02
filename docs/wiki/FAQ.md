@@ -47,7 +47,7 @@ The caller grants four, because a called workflow gets at most what its caller g
 
 ## What happens on pull requests from forks?
 
-The review runs and uploads artefacts. The sticky comment, the risk label, the SARIF upload and reviewer requests are skipped, because a fork pull request has a read-only token. Secrets are not available to fork runs, so AI review and persistence do not run.
+The review runs and uploads artefacts. The sticky comment, the risk label, the SARIF upload and reviewer requests are skipped, because a fork pull request has a read-only token. Secrets are not available to fork runs, so AI review and persistence do not run. An optional second workflow posts the sticky comment for fork pull requests; see [Fork pull requests](Fork-pull-requests.md).
 
 ## Can a pull request weaken its own policy?
 

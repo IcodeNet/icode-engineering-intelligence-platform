@@ -13,7 +13,7 @@ The inspection engine and its place in the PR workflow.
 - Parallel plugin runtime with failure isolation and timeouts
 - Architecture boundary, secret scan, test expectation and PR risk plugins
 - Reusable GitHub Actions workflow on the merge ref, artefact upload and a single sticky PR comment
-- Hardening: size limits, binary skip, pinned actions, fork safety, artefacts on failure
+- Hardening: size limits, binary skip, pinned actions, fork safety (including a `workflow_run` publisher for the fork pull request comment, [Fork pull requests](wiki/Fork-pull-requests.md)), artefacts on failure
 - Onboarding docs and a workflow template so any company's repository can adopt EIP
 - A five-minute onboarding guide with a worked example, `docs/add-eip-to-your-repo.md`
 - A CI self-test that runs the reusable review workflow on EIP's own pull requests and checks that the findings and run summary artefacts parse
