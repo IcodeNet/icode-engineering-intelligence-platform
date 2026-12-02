@@ -152,6 +152,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
 
     private int EstimateImporterCount(ReviewContext context, ScanState scan, TimeSpan timeLimit)
     {
+        var clock = Stopwatch.StartNew();
         scan.SkippedChangedFiles = context.ChangedFiles.Count(f => ChangedFileClassifier.IsSkipped(f));
 
         var index = new ChangedModuleIndex();
@@ -160,7 +161,9 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
             var n = NormalizePath(file);
             if (ChangedFileClassifier.IsSkipped(n) || !IsImportableFile(n))
                 continue;
-            index.Add(n, n.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ? ChangedModuleIndex.ReadDeclaredNamespace(context.RepoRoot, n) : null);
+            // Declared namespaces are read within the time budget; past it a C# file is matched by its directory-qualified name.
+            var readNamespace = n.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && clock.Elapsed < timeLimit;
+            index.Add(n, readNamespace ? ChangedModuleIndex.ReadDeclaredNamespace(context.RepoRoot, n) : null);
         }
 
         if (index.Count == 0)
@@ -176,7 +179,6 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
                 context.ChangedFiles.Select(f => NormalizePath(f)),
                 StringComparer.OrdinalIgnoreCase);
 
-            var clock = Stopwatch.StartNew();
             foreach (var fileInfo in EnumerateWorkspaceFiles(repoDir, scan))
             {
                 if (clock.Elapsed >= timeLimit)

@@ -8,7 +8,8 @@ namespace ReviewHost.Skills.Dimensions;
 /// Files changed frequently in recent history are defect-prone (CodeScene hotspot concept).
 /// One <c>git log --name-only</c> pass reads the history of the whole window, bounded by a commit cap and a timeout;
 /// the churn of every changed file comes from that one pass. Documentation, binary and config-only changed files
-/// (<see cref="ChangedFileClassifier"/>) are not counted and cannot be the hotspot; the summary names how many were left out.
+/// (<see cref="ChangedFileClassifier"/>) are not counted and cannot be the hotspot; the summary names how many were left out. CI and deploy definitions and dependency
+/// manifests (<see cref="ChangedFileClassifier.IsPipelineOrDependencyFile"/>) stay counted, because their frequent change is a defect signal.
 /// <c>paths.exclude</c> removes its files before the checks run.
 /// </summary>
 public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
@@ -49,7 +50,7 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 
     public DimensionResult Analyze(ReviewContext context, AnalysisBudget budget)
     {
-        var files = context.ChangedFiles.Where(f => !ChangedFileClassifier.IsSkipped(f)).ToList();
+        var files = context.ChangedFiles.Where(f => !ChangedFileClassifier.IsSkippedForChurn(f)).ToList();
         var skippedFiles = context.ChangedFiles.Count - files.Count;
         var churn = ComputeMaxChurn(context, files, budget);
         if (churn.SkipReason != null)

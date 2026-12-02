@@ -6,7 +6,7 @@ internal enum ChangedFileKind
     /// <summary>Anything that is not documentation, a binary or a config-only file. Source code and every unknown extension.</summary>
     Source,
 
-    /// <summary>Prose: <c>*.md</c>, <c>*.mdx</c>, <c>*.markdown</c>, <c>*.rst</c>, <c>*.txt</c>, <c>*.adoc</c>, a file under a <c>docs</c> directory, and the extensionless <c>README</c>, <c>LICENSE</c>, <c>NOTICE</c>, <c>AUTHORS</c>, <c>COPYING</c> and <c>CHANGELOG</c>.</summary>
+    /// <summary>Prose: <c>*.md</c>, <c>*.mdx</c>, <c>*.markdown</c>, <c>*.rst</c>, <c>*.txt</c>, <c>*.adoc</c>, <c>*.svg</c> (text, not binary), a file under a <c>docs</c> directory, and the extensionless <c>README</c>, <c>LICENSE</c>, <c>NOTICE</c>, <c>AUTHORS</c>, <c>COPYING</c> and <c>CHANGELOG</c>.</summary>
     Documentation,
 
     /// <summary>Images, fonts, archives, PDFs, media and compiled output.</summary>
@@ -24,7 +24,7 @@ internal enum ChangedFileKind
 internal static class ChangedFileClassifier
 {
     private static readonly HashSet<string> DocumentationExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { ".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc", ".asciidoc" };
+        { ".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc", ".asciidoc", ".svg" };
 
     private static readonly HashSet<string> DocumentationNames = new(StringComparer.OrdinalIgnoreCase)
         { "readme", "license", "licence", "notice", "authors", "copying", "changelog" };
@@ -32,7 +32,7 @@ internal static class ChangedFileClassifier
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         // images
-        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg", ".tif", ".tiff", ".avif",
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tif", ".tiff", ".avif",
         // fonts
         ".woff", ".woff2", ".ttf", ".otf", ".eot",
         // archives and documents
@@ -77,8 +77,41 @@ internal static class ChangedFileClassifier
         return ChangedFileKind.Source;
     }
 
-    /// <summary>True when the file is documentation, a binary or a config-only file, so that churn and importers of it say nothing about code risk.</summary>
+    /// <summary>True when the file is documentation, a binary or a config-only file, so that importers of it say nothing about code risk. Blast radius skips every such file.</summary>
     internal static bool IsSkipped(string path) => Classify(path) != ChangedFileKind.Source;
+
+    /// <summary>
+    /// True when hotspot churn skips the file: <see cref="IsSkipped"/>, except CI and deploy definitions and dependency manifests, whose frequent change is a
+    /// real defect signal (<see cref="IsPipelineOrDependencyFile"/>). Blast radius still skips them, because nothing imports them.
+    /// </summary>
+    internal static bool IsSkippedForChurn(string path) => IsSkipped(path) && !IsPipelineOrDependencyFile(path);
+
+    /// <summary>
+    /// CI and deploy definitions (<c>.github/workflows/**</c>, <c>azure-pipelines*.yml</c>, <c>.gitlab-ci.yml</c>, <c>docker-compose*.yml</c>, YAML under a
+    /// <c>deploy</c>, <c>k8s</c>, <c>charts</c> or <c>helm</c> directory) and dependency manifests (<c>package.json</c>; <c>*.csproj</c> is source already).
+    /// </summary>
+    internal static bool IsPipelineOrDependencyFile(string path)
+    {
+        var normalized = DiffAnalysisHelpers.NormalizePath(path).ToLowerInvariant();
+        var segments = normalized.Split('/');
+        var name = segments[^1];
+        var isYaml = name.EndsWith(".yml", StringComparison.Ordinal) || name.EndsWith(".yaml", StringComparison.Ordinal);
+
+        if (name == "package.json" || name.EndsWith(".csproj", StringComparison.Ordinal))
+            return true;
+        if (!isYaml)
+            return false;
+        if (name == ".gitlab-ci.yml" || name.StartsWith("azure-pipelines", StringComparison.Ordinal) || name.StartsWith("docker-compose", StringComparison.Ordinal))
+            return true;
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            if (segments[i] == ".github" && i + 1 < segments.Length - 1 && segments[i + 1] == "workflows")
+                return true;
+            if (segments[i] is "deploy" or "k8s" or "charts" or "helm")
+                return true;
+        }
+        return false;
+    }
 
     private static bool HasDocsDirectory(string directory)
     {

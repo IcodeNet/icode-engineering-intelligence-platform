@@ -15,7 +15,7 @@ It reports no check and never gates.
 
 ## Caller template
 
-Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref` (the script refuses an `eip-ref` that is neither a 40-character SHA nor a `v*` tag), and use the same `artifact-prefix` as the review workflow.
+Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, and use the same `artifact-prefix` as the review workflow. The script checks that `eip-ref` is a 40-character SHA or a release tag that starts with `v` and a digit. The checkout has already fetched the ref by then, so this is a consistency check on a trusted caller input, not a guard.
 
 ```yaml
 name: EIP Fork Comment

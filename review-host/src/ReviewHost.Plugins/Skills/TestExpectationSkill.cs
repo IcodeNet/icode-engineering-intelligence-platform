@@ -20,7 +20,11 @@ public sealed class TestExpectationSkill : IReviewSkill
         if (string.IsNullOrEmpty(context.PolicyPath))
             return [];
         var config = PolicyLoader.LoadTestExpectation(context.PolicyPath);
-        if (!config.Enabled || config.WatchPathPrefixes.Count == 0 || config.TestPathPrefixes.Count == 0)
+        var stacks = config.ResolvedStacks;
+        var hasStacks = stacks.Count > 0;
+        if (!config.Enabled)
+            return [];
+        if (!hasStacks && (config.WatchPathPrefixes.Count == 0 || config.TestPathPrefixes.Count == 0))
             return [];
 
         var changed = context.ChangedFiles;
@@ -28,12 +32,20 @@ public sealed class TestExpectationSkill : IReviewSkill
         foreach (var file in changed)
         {
             var n = file.Replace('\\', '/');
-            foreach (var prefix in config.WatchPathPrefixes)
+            if (hasStacks)
             {
-                if (PathPrefix.Matches(n, prefix))
-                {
+                if (TestExpectationStacks.IsSource(stacks, n) && UnderAny(n, config.WatchPathPrefixes))
                     hasWatchChange = true;
-                    break;
+            }
+            else
+            {
+                foreach (var prefix in config.WatchPathPrefixes)
+                {
+                    if (PathPrefix.Matches(n, prefix))
+                    {
+                        hasWatchChange = true;
+                        break;
+                    }
                 }
             }
             if (hasWatchChange) break;
@@ -46,15 +58,24 @@ public sealed class TestExpectationSkill : IReviewSkill
         foreach (var file in changed)
         {
             var n = file.Replace('\\', '/');
-            foreach (var prefix in config.TestPathPrefixes)
+            if (hasStacks)
             {
-                if (!PathPrefix.Matches(n, prefix))
-                    continue;
-                var fileName = System.IO.Path.GetFileName(n);
-                if (MatchesAny(fileName, config.EffectiveTestFileNameRegexes) || MatchesAny(n, config.EffectiveTestFilePathRegexes))
-                {
+                if (UnderAny(n, config.TestPathPrefixes)
+                    && (TestExpectationStacks.IsTest(stacks, n) || MatchesAny(System.IO.Path.GetFileName(n), config.TestFileNameRegexes)))
                     hasTestChange = true;
-                    break;
+            }
+            else
+            {
+                foreach (var prefix in config.TestPathPrefixes)
+                {
+                    if (!PathPrefix.Matches(n, prefix))
+                        continue;
+                    var fileName = System.IO.Path.GetFileName(n);
+                    if (MatchesAny(fileName, config.EffectiveTestFileNameRegexes) || MatchesAny(n, config.EffectiveTestFilePathRegexes))
+                    {
+                        hasTestChange = true;
+                        break;
+                    }
                 }
             }
             if (hasTestChange) break;
@@ -77,6 +98,20 @@ public sealed class TestExpectationSkill : IReviewSkill
                 Confidence = 0.9
             }
         };
+    }
+
+    /// <summary>True when <paramref name="prefixes"/> is empty (the whole repository) or <paramref name="path"/> lies under one of them.</summary>
+    private static bool UnderAny(string path, IReadOnlyList<string> prefixes)
+    {
+        if (prefixes.Count == 0)
+            return true;
+        foreach (var prefix in prefixes)
+        {
+            if (PathPrefix.Matches(path, prefix))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool MatchesAny(string text, IReadOnlyList<string> patterns)

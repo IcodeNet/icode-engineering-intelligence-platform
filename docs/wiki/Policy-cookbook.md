@@ -185,6 +185,30 @@ testExpectation:
     - "Tests?\\.cs$"
 ```
 
+### Stacks
+
+Name the stacks of the repository and the check needs no path prefixes. `testExpectation.stacks` takes one or more of `dotnet`, `node` (also written `js` or `ts`), `python`, `java` and `go`:
+
+```yaml
+testExpectation:
+  enabled: true
+  stacks: [dotnet, python]
+```
+
+A changed source file of a listed stack, with no changed test file of a listed stack, raises the `Minor` finding. A source file is a file of the stack that is not a test file; a test file alone never asks for another test. Each stack has a source regex and a test regex, both matched against the whole repository-relative path (case-sensitive, `/` separators):
+
+| Stack | Source file | Test file |
+|-------|-------------|-----------|
+| `dotnet` | `\.(cs\|fs\|vb)$` | A file under a `tests/`, `test/` or `*Tests/` folder, or a name ending `Test`, `Tests`, `Spec` or `Specs` (`src/Orders.Tests/OrderTests.cs`; an interface `ITests.cs` is not a test) |
+| `node` | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | `order.test.ts`, `order.spec.js`, `order.cy.ts`, or a file under `__tests__/` |
+| `python` | `\.py$` | A file under `tests/` or `test/`, `test_order.py`, `order_test.py`, `order_tests.py` |
+| `java` | `.java`, `.kt`, `.kts`, `.scala` | A file under `src/test/`, `OrderTest.java`, `OrderTestCase.java`, `OrderSpec.scala`, `OrderIT.java`, `TestOrder.java` |
+| `go` | `\.go$` | `order_test.go` |
+
+With a stack, an empty `watchPathPrefixes` or `testPathPrefixes` means the whole repository, and an entry narrows the check to that folder (`watchPathPrefixes: [src]` ignores a changed `tools/build.py`). A `testFileNameRegexes` entry adds a file name pattern to the stack's test regex instead of replacing it. A name that is not a stack is ignored and reported as an Info `EIP-Config` note. Without a stack, the behaviour above applies unchanged: both prefix lists need an entry, and the built-in file name patterns of every language decide what a test file is.
+
+`ReviewHost --init-policy --stack dotnet,python` writes the section above into the starter policy (the option can be repeated: `--stack dotnet --stack python`). `ReviewHost --explain-policy` prints a `Test expectation` block that says whether the check is on, which stacks it reads and, when it is off, a hint with the stack names.
+
 ## Secret scan
 
 The scan matches each regex against added lines of the diff. The default severity is `Blocker`, and a pattern can set its own `severity` and a `description`. The base policy ships 13 named patterns, listed on the [Secret scan](Secret-scan.md) page. A `secretScan` section replaces the base section, so keep the built-in patterns by copying all 13 of them from [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml) and add your own. Omit the section to use the built-in patterns as they are. The same list drives redaction before any AI call.
@@ -381,7 +405,8 @@ report:
 - **What does not change.** `findings.json`, `report.md`, the comment, the gate and `run-summary.json` carry every finding. Only `results.sarif`, and so the Code Scanning alerts, shrinks.
 - **Keep the Info annotations.** Set `minSeverity: Info` to annotate every finding that names a file. Findings without a file stay out of `results.sarif`.
 - **Annotate less.** `Major` leaves Minor findings in the comment and the report; `Blocker` annotates Blocker findings only.
-- **How you can tell.** When findings are held back, `report.md` and the comment say `N lower-severity findings are in this report only`. `results.sarif` records the minimum and the count in the run property `eip/annotationBudget` (`minSeverity`, `heldBack`).
+- **How you can tell.** When findings are held back, `report.md` and the comment say `N findings are in this report only`. `results.sarif` records the minimum and the count in the run property `eip/annotationBudget` (`minSeverity`, `heldBack`).
+- **Required Code Scanning results.** A repository ruleset that requires Code Scanning results sees only the annotated alerts, so a repository that raises `minSeverity` also narrows what that rule sees; the EIP gate is unaffected. An organisation can lock `report.annotations.minSeverity` to keep one value everywhere.
 - **Names and mistakes.** The value is a severity name in any case. Anything else (a number, another word) is reported as an Info `EIP-Config` finding and the default `Minor` applies.
 - **Section and lock.** `report` replaces the whole base section like any other section. The setting changes only what Code Scanning shows, so the `security` lock preset of an [organisation policy](Organisation-policy.md) does not lock it; an organisation that wants one value everywhere lists `report.annotations.minSeverity` under `locked`.
 
@@ -561,25 +586,25 @@ Two PR risk dimensions look beyond the diff. Both leave out the changed files th
 
 | Kind | Files |
 |------|-------|
-| Documentation | `*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.txt`, `*.adoc`, any file under a `docs` directory, and extensionless `README`, `LICENSE`, `NOTICE`, `AUTHORS`, `COPYING` and `CHANGELOG` |
-| Binary | images (`*.png`, `*.jpg`, `*.gif`, `*.svg` and others), fonts, archives, PDFs, media and compiled output |
+| Documentation | `*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.txt`, `*.adoc`, `*.svg` (text, not binary), any file under a `docs` directory, and extensionless `README`, `LICENSE`, `NOTICE`, `AUTHORS`, `COPYING` and `CHANGELOG` |
+| Binary | images (`*.png`, `*.jpg`, `*.gif` and others), fonts, archives, PDFs, media and compiled output |
 | Config only | `*.json`, `*.yml`, `*.yaml`, `*.toml`, `*.ini`, `*.cfg`, `*.conf`, `*.properties`, `*.lock`, `go.sum`, `.editorconfig` and `.gitignore` |
 
-Hotspot churn does not count the commits of these files and they cannot be the hotspot, so a pull request that touches `README.md` is never flagged for its churn. Blast radius looks for importers of source files only. Each dimension names how many changed files it left out in its summary, for example `3 changed file(s) skipped as documentation, config or binary.` A pull request that changes only such files has nothing to measure: both dimensions score 0. That is a measured zero, not a skipped dimension, so the rule for a dimension that did not run is unchanged: a skipped dimension (time budget or git timeout) still counts at its own weight as unknown and never lowers the score.
+Hotspot churn does not count the commits of these files and they cannot be the hotspot, so a pull request that touches `README.md` is never flagged for its churn. One exception: hotspot churn keeps CI and deploy definitions (`.github/workflows/**`, `azure-pipelines*.yml`, `.gitlab-ci.yml`, `docker-compose*.yml`, YAML under a `deploy`, `k8s`, `charts` or `helm` directory) and dependency manifests (`package.json`, `*.csproj`), because a file that changes often there is a real defect signal even though it is configuration. Blast radius still skips them, because no source file imports them. Blast radius looks for importers of source files only. Each dimension names how many changed files it left out in its summary, for example `3 changed file(s) skipped as documentation, config or binary.` A pull request that changes only such files has nothing to measure: both dimensions score 0. That is a measured zero, not a skipped dimension, so the rule for a dimension that did not run is unchanged: a skipped dimension (time budget or git timeout) still counts at its own weight as unknown and never lowers the score.
 
 **How blast radius matches an importer.** A file counts as an importer of a changed file when one of its imports names that file's module path, not its base name. The match is made per language:
 
 | Language | Match | Confidence |
 |----------|-------|------------|
 | TypeScript and JavaScript | A relative specifier (`./utils`, `../lib/utils`) that resolves to the changed file, with or without an extension, and a directory specifier (`../lib`) that resolves to the changed `index` file of that directory. A repository path (`src/lib/utils`) | High |
-| TypeScript and JavaScript | A path under an alias root (`@/lib/utils`, `~/lib/utils`) or relative to an unknown root (`lib/utils`) | Medium |
+| TypeScript and JavaScript | A path under an assumed alias root (`@/lib/utils`, `~/lib/utils`) or relative to an unknown root (`lib/utils`) | Medium |
 | Python | A dotted module path from the repository root (`src.pkg.orders`), a relative import (`from .orders import place`, `from .. import orders`) and `from <package> import <module>`; `__init__.py` is the module of its package | High |
 | Python | A dotted suffix of the module path (`pkg.orders`) | Medium |
 | Java | The dotted path of the file from the repository root | High |
 | Java | The qualified class name (`com.acme.Orders`) as a suffix of the path, including `import static` | Medium |
 | C# | `using` of the namespace that the changed file declares and its type name (`using static Acme.Orders.Checkout;`, `using Shipping = Acme.Orders.Checkout;`) | High |
-| C# | `using` of the directory-qualified name (`Orders.Checkout`) | Medium |
-| All | The base name alone (a package named like the changed file, `using Other.Checkout;`) | Low |
+| C# | `using` of the directory-qualified name (`Orders.Checkout`) when the changed file declares no namespace | Medium |
+| All | The base name alone (a package named like the changed file, `using Other.Checkout;`), and a C# `using` that names another namespace than the one the changed file declares | Low |
 
 C# imports namespaces, not files, so `using Acme.Orders;` is not attributed to one file. The base names `index`, `utils`, `util`, `types`, `helpers`, `helper`, `common`, `constants` and `__init__` never match on the base name alone, so a changed `index.ts`, `utils.cs` or `types.py` does not match every import that happens to contain that word.
 

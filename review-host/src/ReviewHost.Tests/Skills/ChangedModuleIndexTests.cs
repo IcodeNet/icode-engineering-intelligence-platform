@@ -178,6 +178,7 @@ public class ChangedModuleIndexTests
     [InlineData("global using Acme.Orders.Checkout;", "High")]
     [InlineData("using Acme.Orders;", "None")]
     [InlineData("using Acme.Billing.Checkout;", "Low")]
+    [InlineData("using Shop.Orders.Checkout;", "Low")]
     [InlineData("using Checkout;", "Low")]
     [InlineData("var page = new Checkout();", "None")]
     [InlineData("// using Acme.Orders.Checkout;", "None")]

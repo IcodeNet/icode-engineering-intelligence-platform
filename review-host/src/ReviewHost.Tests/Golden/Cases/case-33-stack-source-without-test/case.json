@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-api: a C# service changes with no test file. The dotnet stack needs no path prefixes, so TestExpectation raises a Minor finding, which does not fail a Major gate.",
+  "skills": [
+    "TestExpectation"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/Acme.Orders/OrderService.cs",
+    "tools/report/build_report.py"
+  ],
+  "unifiedDiff": "diff --git a/src/Acme.Orders/OrderService.cs b/src/Acme.Orders/OrderService.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/Acme.Orders/OrderService.cs\n@@ -0,0 +1,1 @@\n+// synthetic\ndiff --git a/tools/report/build_report.py b/tools/report/build_report.py\nnew file mode 100644\n--- /dev/null\n+++ b/tools/report/build_report.py\n@@ -0,0 +1,1 @@\n+// synthetic\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ntestExpectation:\n  enabled: true\n  stacks: [dotnet, python]\n",
+  "expectGatePass": true
+}

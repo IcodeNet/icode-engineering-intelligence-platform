@@ -184,7 +184,7 @@ public class AnnotationBudgetTests : IDisposable
         WriteArtefacts(MixedFindings(), out var report, out var doc);
         using (doc)
         {
-            Assert.Contains("2 lower-severity findings are in this report only", report);
+            Assert.Contains("2 findings are in this report only", report);
             Assert.Contains("`report.annotations.minSeverity`", report);
             Assert.True(report.IndexOf("in this report only", StringComparison.Ordinal) < report.IndexOf("Findings (", StringComparison.Ordinal));
         }
@@ -195,7 +195,7 @@ public class AnnotationBudgetTests : IDisposable
     {
         WriteArtefacts(new[] { Make("M", Severity.Major), Make("I", Severity.Info) }, out var report, out var doc);
         using (doc)
-            Assert.Contains("1 lower-severity finding is in this report only", report);
+            Assert.Contains("1 finding is in this report only", report);
     }
 
     [Fact]
@@ -215,7 +215,7 @@ public class AnnotationBudgetTests : IDisposable
     {
         WriteArtefacts(MixedFindings(), out var report, out var doc, Severity.Info);
         using (doc)
-            Assert.Contains("1 lower-severity finding is in this report only", report);
+            Assert.Contains("1 finding is in this report only", report);
     }
 
     [Fact]

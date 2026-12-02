@@ -29,7 +29,7 @@ public static class PolicyCommands
         switch (parsed.Kind)
         {
             case PolicyCommandKind.Init:
-                var result = PolicyStarter.Write(currentDirectory, parsed.Profile, parsed.Output, parsed.Force);
+                var result = PolicyStarter.Write(currentDirectory, parsed.Profile, parsed.Output, parsed.Force, parsed.Stacks);
                 if (!result.Written)
                 {
                     error.WriteLine(result.Message);

@@ -393,7 +393,7 @@ _PATTERNS = {
     "server_url": r"https://[A-Za-z0-9.-]{1,100}",
 }
 _OWNER = r"[A-Za-z0-9_-]{1,60}"
-_REF = r"[0-9a-f]{40}|v[0-9A-Za-z][0-9A-Za-z.+-]{0,59}"
+_REF = r"[0-9a-f]{40}|v[0-9][0-9A-Za-z.+-]{0,59}"
 _ENV = {
     "repository": "EIP_REPOSITORY",
     "repository_id": "EIP_REPOSITORY_ID",
@@ -416,7 +416,7 @@ def read_context(environ):
         if not re.fullmatch(pattern, ctx[key]):
             raise ConfigError(f"{_ENV[key]} is missing or malformed")
     if not re.fullmatch(_REF, ctx["eip_ref"]):
-        raise ConfigError("EIP_REF must be a full 40-character commit SHA or a v* release tag")
+        raise ConfigError("EIP_REF must be a full 40-character commit SHA or a release tag such as v1.2.0")
     if not re.fullmatch(_OWNER, ctx["head_owner"]):
         ctx["head_owner"] = ""
     if len(ctx["head_branch"]) > 250 or "\n" in ctx["head_branch"] or "\r" in ctx["head_branch"]:

@@ -181,6 +181,31 @@ jobs:
             echo "${f} parses"
           done
 
+      # The fixture policy is read from the base commit, so a pull request that adds report.annotations.minSeverity
+      # to it is judged by the older copy. The expected value follows the base file: Major when it sets
+      # minSeverity: Major, otherwise the default Minor.
+      - name: Check the annotation budget reached results.sarif
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${GITHUB_REPOSITORY}/contents/.github/eip-self-test/policy.yml?ref=${BASE_SHA}" > base-policy.yml
+          expected=Minor
+          if grep -Eq '^[[:space:]]+minSeverity:[[:space:]]*Major([[:space:]]|$)' base-policy.yml; then expected=Major; fi
+          echo "expected minSeverity: ${expected}"
+          EXPECTED_MIN="${expected}" python3 - <<'PY'
+          import json, os
+          run = json.load(open("artefacts/results.sarif"))["runs"][0]
+          budget = run["properties"]["eip/annotationBudget"]
+          assert budget["minSeverity"] == os.environ["EXPECTED_MIN"], budget
+          assert isinstance(budget["heldBack"], int) and budget["heldBack"] >= 0, budget
+          print("results.sarif carries eip/annotationBudget", budget)
+          PY
+
       # The stamp ties each artefact to the policy and EIP build that produced it.
       - name: Check the policy and EIP stamp
         shell: bash

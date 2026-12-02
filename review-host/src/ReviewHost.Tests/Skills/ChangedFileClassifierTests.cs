@@ -17,7 +17,7 @@ public class ChangedFileClassifierTests
     [InlineData("docs\\guide.md", "Documentation")]
     [InlineData("src/logo.png", "Binary")]
     [InlineData("assets/Photo.JPG", "Binary")]
-    [InlineData("assets/icon.svg", "Binary")]
+    [InlineData("assets/icon.svg", "Documentation")]
     [InlineData("fonts/body.woff2", "Binary")]
     [InlineData("release/acme-orders-web.zip", "Binary")]
     [InlineData("lib/Acme.Orders.dll", "Binary")]
@@ -43,6 +43,41 @@ public class ChangedFileClassifierTests
     public void ClassifiesByPathOnly(string path, string expected)
     {
         Assert.Equal(expected, ChangedFileClassifier.Classify(path).ToString());
+    }
+
+    [Theory]
+    [InlineData(".github/workflows/ci.yml", true)]
+    [InlineData("services/api/.github/workflows/build.yaml", true)]
+    [InlineData("azure-pipelines.yml", true)]
+    [InlineData("build/azure-pipelines-release.yml", true)]
+    [InlineData(".gitlab-ci.yml", true)]
+    [InlineData("docker-compose.yml", true)]
+    [InlineData("docker-compose.override.yaml", true)]
+    [InlineData("deploy/api.yaml", true)]
+    [InlineData("k8s/base/deployment.yml", true)]
+    [InlineData("charts/acme-orders-web/values.yaml", true)]
+    [InlineData("package.json", true)]
+    [InlineData("src/Acme.Orders/Acme.Orders.csproj", true)]
+    [InlineData("config/app.yaml", false)]
+    [InlineData(".github/dependabot.yml", false)]
+    [InlineData("tsconfig.json", false)]
+    [InlineData("README.md", false)]
+    [InlineData("src/orders/checkout.ts", false)]
+    public void PipelineAndDependencyFilesAreRecognised(string path, bool expected)
+    {
+        Assert.Equal(expected, ChangedFileClassifier.IsPipelineOrDependencyFile(path));
+    }
+
+    [Theory]
+    [InlineData(".github/workflows/ci.yml", true, false)]
+    [InlineData("package.json", true, false)]
+    [InlineData("config/app.yaml", true, true)]
+    [InlineData("README.md", true, true)]
+    [InlineData("src/orders/checkout.ts", false, false)]
+    public void HotspotChurnKeepsPipelineFilesThatBlastRadiusSkips(string path, bool skippedForBlastRadius, bool skippedForChurn)
+    {
+        Assert.Equal(skippedForBlastRadius, ChangedFileClassifier.IsSkipped(path));
+        Assert.Equal(skippedForChurn, ChangedFileClassifier.IsSkippedForChurn(path));
     }
 
     [Theory]

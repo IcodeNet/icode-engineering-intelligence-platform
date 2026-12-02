@@ -119,6 +119,7 @@
       "type": "object",
       "properties": {
         "enabled": {"type": ["boolean", "integer", "string"]},
+        "stacks": {"description": "Named stacks: dotnet, node (also js, ts), python, java, go. A changed source file of a stack with no changed test file of a stack is a finding. With a stack, empty watchPathPrefixes and testPathPrefixes mean the whole repository.", "type": "array", "items": {"type": "string", "enum": ["dotnet", "node", "python", "java", "go", "js", "ts", "javascript", "typescript"]}},
         "watchPathPrefixes": {"type": "array", "items": {"type": "string"}},
         "testPathPrefixes": {"type": "array", "items": {"type": "string"}},
         "testFileNameRegexes": {"description": "Regular expressions matched against a file name (not the path). Empty or missing: the built-in patterns for C# and other .NET, Java, Kotlin and Scala, Python, Go, JavaScript and TypeScript, and Ruby test files.", "type": "array", "items": {"type": "string"}}
@@ -339,7 +340,7 @@
           "type": "object",
           "properties": {
             "minSeverity": {
-              "description": "The lowest severity that is annotated: Info, Minor, Major or Blocker. Default Minor. The host reads the name in any case; an editor accepts the capitalised names. A finding with no file (a pull request level signal such as the PR risk score) is never annotated. Info restores the annotation of Info findings that name a file. A value that is not a severity name is reported as an EIP-Config finding and uses Minor.",
+              "description": "The lowest severity that is annotated: Info, Minor, Major or Blocker. Default Minor. The host reads the name in any case; an editor accepts the capitalised names. A finding with no file (a pull request level signal such as the PR risk score) is never annotated. Info annotates Info findings that name a file. A value that is not a severity name is reported as an EIP-Config finding and uses Minor.",
               "type": "string",
               "enum": ["Info", "Minor", "Major", "Blocker"]
             }

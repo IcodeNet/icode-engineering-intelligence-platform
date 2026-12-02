@@ -143,6 +143,10 @@ public static class PolicyExplainer
             : $"  The policy gates: the job fails when the worst active finding is {gate.FailThreshold} or above (the workflow input advisory-only must be false too).\n");
         sb.Append('\n');
 
+        // Test expectation.
+        AppendTestExpectation(sb, PolicyLoader.LoadTestExpectation(effectivePath));
+        sb.Append('\n');
+
         // AI review.
         AppendAi(sb, PolicyLoader.LoadAIConfig(effectivePath));
         sb.Append('\n');
@@ -185,6 +189,23 @@ public static class PolicyExplainer
             sb.Append("Result: the policy is read without a refusal. Exit code 0.\n");
         }
         return sb.ToString();
+    }
+
+    private static void AppendTestExpectation(StringBuilder sb, TestExpectationConfig config)
+    {
+        sb.Append("Test expectation\n");
+        var stacks = config.ResolvedStacks;
+        if (!config.Enabled)
+        {
+            sb.Append("  enabled: false (a change to source files is not checked for a test change)\n");
+            sb.Append("  hint: set testExpectation.enabled: true and testExpectation.stacks to one or more of ").Append(TestExpectationStacks.NameList)
+                .Append(", for example stacks: [dotnet]; or run ReviewHost --init-policy --stack <name>\n");
+            return;
+        }
+
+        sb.Append("  enabled: true; stacks: ").Append(stacks.Count == 0 ? "none" : string.Join(", ", stacks.Select(stack => stack.Name))).Append('\n');
+        if (stacks.Count == 0 && (config.WatchPathPrefixes.Count == 0 || config.TestPathPrefixes.Count == 0))
+            sb.Append("  no check runs: without a stack, both watchPathPrefixes and testPathPrefixes need an entry\n");
     }
 
     private static void AppendAi(StringBuilder sb, AIConfig ai)

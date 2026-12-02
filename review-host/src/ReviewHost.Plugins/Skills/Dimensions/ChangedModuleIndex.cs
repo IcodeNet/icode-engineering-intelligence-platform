@@ -259,7 +259,7 @@ internal sealed class ChangedModuleIndex
             return resolved != null && _script.Exact.Contains(resolved) ? ImportConfidence.High : ImportConfidence.None;
         }
 
-        // A package-relative path: a repository path, or one under a configured alias root (`@/`, `~/`, `#/`).
+        // A package-relative path: a repository path, or one under an assumed alias root (`@/`, `~/`, `#/`).
         if (spec.Length > 2 && spec[1] == '/' && (spec[0] == '@' || spec[0] == '~' || spec[0] == '#'))
             spec = spec[2..];
         return _script.Lookup(spec.TrimStart('/'));
@@ -420,7 +420,11 @@ internal sealed class ChangedModuleIndex
         if (module.Namespace != null && target.Equals(module.Namespace + "." + module.BaseName, StringComparison.OrdinalIgnoreCase))
             return ImportConfidence.High;
 
-        // The directory and file name qualify the name when the namespace is not declared in the file or differs from it.
+        // The file declares a namespace and the using names another one: the directory name is a coincidence, not a match.
+        if (module.Namespace != null)
+            return CommonModuleNames.IsCommon(module.BaseName) ? ImportConfidence.None : ImportConfidence.Low;
+
+        // The directory and file name qualify the name when the file declares no namespace.
         if (module.ParentDirectory != null)
         {
             var qualified = module.ParentDirectory + "." + module.BaseName;
