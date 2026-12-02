@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Fixed
+
+- **Walkthrough: skipped files, deletion order and the combined row.** The "Docs and config" row names the binary files and the files over the size limit that the host leaves out before any check reads them, for example ``skips `docs/diagram.png` (binary)``, and counts no file or line for them, so the numbers still agree with the review effort estimate. A row that only deletes files sorts by the lines it deletes, so the 10-row cap does not hide a large deletion first, and the "Docs and config" row is always last. A C-quoted path in a diff header is unquoted before it is escaped. The PR comment treats a walkthrough section that holds only white space as absent and shows `report.md` as it is.
+
 ## [1.5.0]
 
 For what an adopter must or may change, see [Upgrade to 1.5](docs/upgrade-to-1.5.md).

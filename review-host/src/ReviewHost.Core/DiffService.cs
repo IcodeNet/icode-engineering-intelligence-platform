@@ -21,6 +21,9 @@ public static class DiffService
         ".mp3", ".mp4", ".wav", ".webm", ".mov", ".avi"
     };
 
+    /// <summary>True when <see cref="FilterForReview"/> leaves the path out as binary, by its extension.</summary>
+    public static bool IsBinaryPath(string path) => BinaryExtensions.Contains(Path.GetExtension(path));
+
     /// <summary>Returns list of changed file paths (git diff --name-only base head).</summary>
     public static IReadOnlyList<string> GetChangedFiles(string repoRoot, string baseSha, string headSha)
     {
@@ -49,8 +52,7 @@ public static class DiffService
         var tooLarge = 0;
         foreach (var path in paths)
         {
-            var ext = Path.GetExtension(path);
-            if (BinaryExtensions.Contains(ext))
+            if (IsBinaryPath(path))
                 continue;
             var fullPath = Path.Combine(repoRoot, path.Replace('/', Path.DirectorySeparatorChar));
             try

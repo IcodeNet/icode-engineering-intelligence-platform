@@ -28,14 +28,39 @@ public enum WalkthroughFileKind
 /// <summary>One changed file of the walkthrough: its repository-relative path, kind, added and removed lines, and whether the change adds it.</summary>
 public sealed record WalkthroughFile(string Path, WalkthroughFileKind Kind, int Added, int Removed, bool IsNew);
 
+/// <summary>Why no check reads a changed file that is in the diff.</summary>
+public enum WalkthroughSkipReason
+{
+    /// <summary>A binary file by its extension.</summary>
+    Binary,
+
+    /// <summary>A file larger than <c>EIP_MAX_FILE_BYTES</c>.</summary>
+    OverSizeLimit
+}
+
+/// <summary>A changed file of the diff that the host leaves out before any check reads it: its repository-relative path and why.</summary>
+public sealed record WalkthroughSkippedFile(string Path, WalkthroughSkipReason Reason);
+
 /// <summary>
 /// One row of the walkthrough. <see cref="Name"/> is a module (the first two directory levels, as the review effort estimate counts modules), or
 /// <c>.</c> for files at the repository root; <see cref="IsDocsAndConfig"/> marks the one combined row of the files that the estimate skips.
 /// <see cref="Files"/> are the analysed files; <see cref="Deleted"/> are the files the change deletes, which no check reads, so their lines count only in the
-/// "What changed" text and the Files and Lines columns agree with the review effort estimate.
+/// "What changed" text and the Files and Lines columns agree with the review effort estimate. <see cref="Skipped"/> are the binary files and the files over the
+/// size limit that the host leaves out before any check reads them; only the combined row has them, and they too are named only in the "What changed" text.
 /// </summary>
-public sealed record WalkthroughArea(string Name, bool IsDocsAndConfig, IReadOnlyList<WalkthroughFile> Files, IReadOnlyList<WalkthroughFile> Deleted)
+public sealed record WalkthroughArea(
+    string Name,
+    bool IsDocsAndConfig,
+    IReadOnlyList<WalkthroughFile> Files,
+    IReadOnlyList<WalkthroughFile> Deleted,
+    IReadOnlyList<WalkthroughSkippedFile>? Skipped = null)
 {
+    /// <summary>The skipped files, or none.</summary>
+    public IReadOnlyList<WalkthroughSkippedFile> SkippedFiles => Skipped ?? Array.Empty<WalkthroughSkippedFile>();
+
+    /// <summary>The lines that order the row: the changed lines of the analysed files, or the removed lines of the deleted files when the row has only deletions.</summary>
+    public int SortLines => Files.Count == 0 ? Deleted.Sum(f => f.Removed) : Added + Removed;
+
     /// <summary>Added lines of the analysed files.</summary>
     public int Added => Files.Sum(f => f.Added);
 
@@ -67,18 +92,21 @@ public static class WalkthroughMarkdown
     /// <summary>At most this many added or deleted files are named in a row; the rest are counted.</summary>
     public const int MaxNamedFiles = 3;
 
-    /// <summary>The name of the combined row of documentation, config-only, generated and binary files.</summary>
+    /// <summary>The name of the combined row of documentation, config-only, generated and binary files and the files over the size limit.</summary>
     public const string DocsAndConfigName = "Docs and config";
 
     private const char Minus = '−';
 
-    /// <summary>The rows in table order: most changed lines first, then most files, then the area name; the combined row comes last on a tie.</summary>
+    /// <summary>
+    /// The rows in table order: most changed lines first (for a row that only deletes files, the lines it deletes), then most files, then the area name.
+    /// The combined row always comes last.
+    /// </summary>
     public static IReadOnlyList<WalkthroughArea> Order(ChangeWalkthrough walkthrough) =>
         walkthrough.Areas
-            .Where(a => a.Files.Count > 0 || a.Deleted.Count > 0)
-            .OrderByDescending(a => a.Added + a.Removed)
+            .Where(a => a.Files.Count > 0 || a.Deleted.Count > 0 || a.SkippedFiles.Count > 0)
+            .OrderBy(a => a.IsDocsAndConfig ? 1 : 0)
+            .ThenByDescending(a => a.SortLines)
             .ThenByDescending(a => a.Files.Count)
-            .ThenBy(a => a.IsDocsAndConfig ? 1 : 0)
             .ThenBy(a => a.Name, StringComparer.Ordinal)
             .ToList();
 
@@ -111,7 +139,7 @@ public static class WalkthroughMarkdown
         lines.Add("");
     }
 
-    /// <summary>The "What changed" text of a row: the counts by kind, the added and deleted files and the largest file, from data only.</summary>
+    /// <summary>The "What changed" text of a row: the counts by kind, the added, deleted and skipped files and the largest file, from data only.</summary>
     public static string WhatChanged(WalkthroughArea area)
     {
         var parts = new List<string>();
@@ -132,6 +160,8 @@ public static class WalkthroughMarkdown
             var names = NameList(area, area.Deleted.Select(f => f.Path).OrderBy(p => p, StringComparer.Ordinal).ToList());
             parts.Add("deletes " + names + string.Create(CultureInfo.InvariantCulture, $" ({Minus}{removed})"));
         }
+        if (area.SkippedFiles.Count > 0)
+            parts.Add("skips " + SkippedList(area));
 
         if (area.Files.Count > 1)
         {
@@ -204,18 +234,27 @@ public static class WalkthroughMarkdown
         _ => "binary"
     };
 
-    private static string NameList(WalkthroughArea area, IReadOnlyList<string> paths)
+    private static string NameList(WalkthroughArea area, IReadOnlyList<string> paths) =>
+        JoinNamed(paths.Take(MaxNamedFiles).Select(p => PathSpan(Relative(area, p))).ToList(), paths.Count);
+
+    // "a, b and c", or "a, b, c and 2 more" when total is more than the named items.
+    private static string JoinNamed(IReadOnlyList<string> named, int total)
     {
-        var named = paths.Take(MaxNamedFiles).Select(p => PathSpan(Relative(area, p))).ToList();
-        var rest = paths.Count - named.Count;
+        var rest = total - named.Count;
         if (rest > 0)
             return string.Join(", ", named) + string.Create(CultureInfo.InvariantCulture, $" and {rest} more");
-        return named.Count switch
-        {
-            1 => named[0],
-            _ => string.Join(", ", named.Take(named.Count - 1)) + " and " + named[^1]
-        };
+        return named.Count == 1 ? named[0] : string.Join(", ", named.Take(named.Count - 1)) + " and " + named[^1];
     }
+
+    // `a.png` (binary), `b.json` (over the size limit) and 1 more: by path, at most MaxNamedFiles named.
+    private static string SkippedList(WalkthroughArea area)
+    {
+        var sorted = area.SkippedFiles.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        return JoinNamed(sorted.Take(MaxNamedFiles).Select(f => $"{PathSpan(Relative(area, f.Path))} ({SkipWord(f.Reason)})").ToList(), sorted.Count);
+    }
+
+    private static string SkipWord(WalkthroughSkipReason reason) =>
+        reason == WalkthroughSkipReason.Binary ? "binary" : "over the size limit";
 
     // A file inside a module row is named relative to the module; the root and the combined row name the whole path.
     private static string Relative(WalkthroughArea area, string path)

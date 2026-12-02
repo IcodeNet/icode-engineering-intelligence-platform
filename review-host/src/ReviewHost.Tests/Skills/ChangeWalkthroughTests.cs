@@ -75,9 +75,9 @@ public class ChangeWalkthroughTests
             "| Area | Files | Lines | What changed |",
             "| --- | --- | --- | --- |",
             "| `src/orders` | 3 | +120 / −30 | 2 source, 1 test; adds `pricing.ts`; largest `checkout.ts` (+40 / −25) |",
+            "| `src/legacy` | 0 | +0 / −0 | deletes `oldExport.ts` (−30) |",
             "| `src/billing` | 1 | +12 / −3 | 1 source |",
             "| Repository root | 1 | +1 / −1 | 1 source |",
-            "| `src/legacy` | 0 | +0 / −0 | deletes `oldExport.ts` (−30) |",
             WalkthroughMarkdown.EndMarker,
             ""
         }, section);
@@ -163,6 +163,106 @@ public class ChangeWalkthroughTests
 
         Assert.Equal(new[] { "src/empty.ts", "src/my file.ts" }, added.OrderBy(p => p, StringComparer.Ordinal));
         Assert.Equal(new[] { "src/gone.ts" }, deleted);
+    }
+
+    [Fact]
+    public void BinaryAndOversizeFiles_OfTheDiff_AreNamedInTheCombinedRow_WithoutLines()
+    {
+        // The file list is the one DiffService.FilterForReview keeps: the logo (binary) and the seed data (over the size limit) are only in the diff.
+        var files = new[] { "src/orders/pricing.ts", "README.md" };
+        var diff = FileDiff("src/orders/pricing.ts", 5, 1) + FileDiff("README.md", 2, 0)
+            + "diff --git a/assets/logo.png b/assets/logo.png\nnew file mode 100644\nindex 0000000..1111111\nBinary files /dev/null and b/assets/logo.png differ\n"
+            + FileDiff("src/orders/seed.ts", 900, 0, "new")
+            + FileDiff("src/legacy/old.ts", 0, 4, "deleted");
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+        var effort = ReviewEffortEstimator.Estimate(files, diff, null)!;
+        var docs = Assert.Single(walkthrough.Areas, a => a.IsDocsAndConfig);
+
+        Assert.Equal(new[] { ("assets/logo.png", WalkthroughSkipReason.Binary), ("src/orders/seed.ts", WalkthroughSkipReason.OverSizeLimit) },
+            docs.SkippedFiles.Select(f => (f.Path, f.Reason)).OrderBy(x => x.Path, StringComparer.Ordinal));
+        Assert.Equal(new[] { "README.md" }, docs.Files.Select(f => f.Path));
+        Assert.Equal((2, 0), (docs.Added, docs.Removed));
+        var modules = walkthrough.Areas.Where(a => !a.IsDocsAndConfig).ToList();
+        Assert.Equal(effort.LinesAdded, modules.Sum(a => a.Added));
+        Assert.Equal(effort.Files, modules.Sum(a => a.Files.Count));
+        Assert.Contains("| Docs and config | 1 | +2 / −0 | 1 doc; skips `assets/logo.png` (binary) and `src/orders/seed.ts` (over the size limit) |", Rows(walkthrough));
+    }
+
+    [Fact]
+    public void OnlySkippedFiles_StillGiveTheCombinedRow_AndManyAreCounted()
+    {
+        var diff = string.Concat(Enumerable.Range(1, 5).Select(i => $"diff --git a/img/p{i}.png b/img/p{i}.png\nBinary files a/img/p{i}.png and b/img/p{i}.png differ\n"));
+        var row = Assert.Single(Rows(ChangeWalkthroughBuilder.Build(Array.Empty<string>(), diff)));
+        Assert.Equal("| Docs and config | 0 | +0 / −0 | skips `img/p1.png` (binary), `img/p2.png` (binary), `img/p3.png` (binary) and 2 more |", row);
+    }
+
+    [Fact]
+    public void ARenamedFileLeftOut_IsNamedByItsNewPath()
+    {
+        var diff = string.Join('\n', new[]
+        {
+            "diff --git a/data/old seed.sql b/data/new seed.sql", "similarity index 90%", "rename from data/old seed.sql", "rename to data/new seed.sql",
+            "--- a/data/old seed.sql", "+++ b/data/new seed.sql", "@@ -1,1 +1,2 @@", " a", "+b",
+        }) + "\n";
+        var docs = Assert.Single(ChangeWalkthroughBuilder.Build(Array.Empty<string>(), diff)!.Areas);
+        Assert.Equal(new WalkthroughSkippedFile("data/new seed.sql", WalkthroughSkipReason.OverSizeLimit), Assert.Single(docs.SkippedFiles));
+        Assert.True(DiffService.IsBinaryPath("assets/Logo.PNG"));
+        Assert.False(DiffService.IsBinaryPath("data/seed.sql"));
+    }
+
+    [Fact]
+    public void DeletionOnlyRows_SortByTheLinesTheyDelete_SoTheCapKeepsALargeDeletion()
+    {
+        var files = Enumerable.Range(1, 11).Select(i => $"src/m{i:00}/feature.ts").ToList();
+        var diff = string.Concat(files.Select((f, i) => FileDiff(f, 40 - i, 0))) + FileDiff("src/legacy/big.ts", 0, 500, "deleted");
+
+        var rows = Rows(ChangeWalkthroughBuilder.Build(files, diff));
+
+        Assert.Equal("| `src/legacy` | 0 | +0 / −0 | deletes `big.ts` (−500) |", rows[0]);
+        Assert.Equal(WalkthroughMarkdown.MaxRows, rows.Count);
+    }
+
+    [Fact]
+    public void TheCombinedRow_IsAlwaysLast_EvenWithTheMostLines()
+    {
+        var files = new[] { "src/a/x.ts", "docs/guide.md" };
+        var diff = FileDiff("src/a/x.ts", 1, 0) + FileDiff("docs/guide.md", 300, 0) + FileDiff("src/b/old.ts", 0, 2, "deleted");
+        var rows = Rows(ChangeWalkthroughBuilder.Build(files, diff));
+        Assert.StartsWith("| `src/b`", rows[0]);
+        Assert.StartsWith("| `src/a`", rows[1]);
+        Assert.StartsWith("| Docs and config | 1 | +300 / −0", rows[2]);
+    }
+
+    [Theory]
+    [InlineData("\"a/src/tab\\there.ts\"", "a/src/tab\there.ts")]
+    [InlineData("\"a/src/caf\\303\\251.ts\"", "a/src/café.ts")]
+    [InlineData("\"a/src/say \\\"hi\\\".ts\"", "a/src/say \"hi\".ts")]
+    [InlineData("\"a/src/back\\\\slash.ts\"", "a/src/back\\slash.ts")]
+    [InlineData("a/src/plain.ts", "a/src/plain.ts")]
+    [InlineData("\"", "\"")]
+    public void UnquoteGitPath_ReadsCQuotedPaths(string quoted, string expected)
+    {
+        Assert.Equal(expected, ChangeWalkthroughBuilder.UnquoteGitPath(quoted));
+    }
+
+    [Fact]
+    public void CQuotedHeaders_AreUnquoted_ThenEscapedForTheTable()
+    {
+        var diff = string.Join('\n', new[]
+        {
+            "diff --git \"a/src/orders/new\\tfile.ts\" \"b/src/orders/new\\tfile.ts\"", "new file mode 100644", "index 0000000..e69de29",
+            "diff --git \"a/src/legacy/caf\\303\\251 `x`.ts\" \"b/src/legacy/caf\\303\\251 `x`.ts\"", "deleted file mode 100644",
+            "--- \"a/src/legacy/caf\\303\\251 `x`.ts\"", "+++ /dev/null", "@@ -1,2 +0,0 @@", "-a", "-b",
+        }) + "\n";
+
+        var (added, deleted) = ChangeWalkthroughBuilder.AddedAndDeleted(diff);
+        Assert.Equal(new[] { "src/orders/new\tfile.ts" }, added);
+        Assert.Equal(new[] { "src/legacy/café `x`.ts" }, deleted);
+
+        var rows = Rows(ChangeWalkthroughBuilder.Build(new[] { "src/orders/new\tfile.ts" }, diff));
+        Assert.Contains("| `src/legacy` | 0 | +0 / −0 | deletes `café x.ts` (−2) |", rows);
+        Assert.Contains(rows, r => r.Contains("adds `new file.ts`", StringComparison.Ordinal));
     }
 
     [Fact]

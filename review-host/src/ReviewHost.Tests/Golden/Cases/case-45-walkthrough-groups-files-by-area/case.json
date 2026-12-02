@@ -1,5 +1,5 @@
 {
-  "description": "acme-orders-web: a pricing feature. The walkthrough has one row per module (the first two directory levels, as the review effort estimate counts them), sorted by changed lines: src/orders with a new pricing.ts, a changed checkout.ts and its test; src/billing with one change; a CI definition under .github/workflows, shown as config; src/legacy, whose only file the change deletes; and one combined row for README.md, docs/guide.md and config/app.json. The deleted file adds no file or line, and PR hygiene has no rule on, so there is no finding.",
+  "description": "acme-orders-web: a pricing feature. The walkthrough has one row per module (the first two directory levels, as the review effort estimate counts them), sorted by changed lines: src/orders with a new pricing.ts, a changed checkout.ts and its test; src/legacy, whose only file the change deletes, sorted by the 30 lines it deletes; src/billing with one change; a CI definition under .github/workflows, shown as config; and, always last, one combined row for README.md, docs/guide.md and config/app.json. docs/diagram.png (binary) and data/seed.sql (over the size limit) are in the diff but not in the file list, as the host leaves them out before any check reads them, so the combined row names them with their reason and counts no file or line for them. The deleted file adds no file or line, and PR hygiene has no rule on, so there is no finding.",
   "skills": [
     "PrHygiene"
   ],
@@ -285,7 +285,20 @@
     "-old line 0",
     "-old line 1",
     "+export const v0 = 0;",
-    "+export const v1 = 1;"
+    "+export const v1 = 1;",
+    "diff --git a/docs/diagram.png b/docs/diagram.png",
+    "new file mode 100644",
+    "index 0000000..1111111",
+    "Binary files /dev/null and b/docs/diagram.png differ",
+    "diff --git a/data/seed.sql b/data/seed.sql",
+    "index 1111111..2222222 100644",
+    "--- a/data/seed.sql",
+    "+++ b/data/seed.sql",
+    "@@ -1,1 +1,4 @@",
+    " -- context",
+    "+INSERT INTO orders VALUES (1);",
+    "+INSERT INTO orders VALUES (2);",
+    "+INSERT INTO orders VALUES (3);"
   ],
   "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\n",
   "expectGatePass": true
