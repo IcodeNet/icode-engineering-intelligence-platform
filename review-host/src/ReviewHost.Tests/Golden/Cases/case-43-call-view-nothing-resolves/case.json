@@ -1,0 +1,21 @@
+{
+  "description": "A changed TypeScript function calls only methods that no parsed file declares (toFixed), so no call resolves: no diagram and one Report.CallView skip limit.",
+  "skills": [
+    "PrRisk"
+  ],
+  "changedFiles": [
+    "src/format/amounts.ts"
+  ],
+  "files": {
+    "src/format/amounts.ts": "export function formatAmount(value: number): string {\n  return value.toFixed(2);\n}\n\nexport function formatSku(sku: string): string {\n  return sku.trim().toUpperCase();\n}\n"
+  },
+  "unifiedDiff": [
+    "diff --git a/src/format/amounts.ts b/src/format/amounts.ts",
+    "--- a/src/format/amounts.ts",
+    "+++ b/src/format/amounts.ts",
+    "@@ -2,0 +2,1 @@",
+    "+  return value.toFixed(2);"
+  ],
+  "policyYaml": "prRisk:\n  enabled: true\n  warnIfChangedFilesOver: 100\n  warnIfDiffLinesOver: 5000\n  warnIfDeletesUnderPaths: []\ngate:\n  failThreshold: Major\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}

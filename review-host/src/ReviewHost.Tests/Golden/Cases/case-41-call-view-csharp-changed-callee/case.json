@@ -1,0 +1,25 @@
+{
+  "description": "A changed C# method (PaymentGateway.Capture): the call view draws its direct caller in OrderService and its own callee, and leaves out the calls of OrderService that do not touch it.",
+  "skills": [
+    "PrRisk"
+  ],
+  "changedFiles": [
+    "src/Orders/OrderService.cs",
+    "src/Orders/PaymentGateway.cs",
+    "src/Orders/StockClient.cs"
+  ],
+  "files": {
+    "src/Orders/OrderService.cs": "namespace Acme.Orders;\n\npublic sealed class OrderService\n{\n    private readonly StockClient _stock;\n    private readonly PaymentGateway _payments;\n\n    public OrderService(StockClient stock, PaymentGateway payments)\n    {\n        _stock = stock;\n        _payments = payments;\n    }\n\n    public void PlaceOrder(Order order)\n    {\n        Validate(order);\n        _stock.Reserve(order.Sku, order.Quantity);\n        _payments.Capture(order.Total);\n    }\n\n    private static void Validate(Order order)\n    {\n        if (order.Quantity <= 0)\n            throw new ArgumentException(\"quantity\");\n    }\n}\n",
+    "src/Orders/PaymentGateway.cs": "namespace Acme.Orders;\n\npublic sealed class PaymentGateway\n{\n    public void Capture(decimal amount)\n    {\n        Authorise(amount);\n    }\n\n    private void Authorise(decimal amount)\n    {\n    }\n}\n",
+    "src/Orders/StockClient.cs": "namespace Acme.Orders;\n\npublic sealed class StockClient\n{\n    public void Reserve(string sku, int quantity)\n    {\n    }\n}\n"
+  },
+  "unifiedDiff": [
+    "diff --git a/src/Orders/PaymentGateway.cs b/src/Orders/PaymentGateway.cs",
+    "--- a/src/Orders/PaymentGateway.cs",
+    "+++ b/src/Orders/PaymentGateway.cs",
+    "@@ -7,0 +7,1 @@",
+    "+        Authorise(amount);"
+  ],
+  "policyYaml": "prRisk:\n  enabled: true\n  warnIfChangedFilesOver: 100\n  warnIfDiffLinesOver: 5000\n  warnIfDeletesUnderPaths: []\ngate:\n  failThreshold: Major\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}

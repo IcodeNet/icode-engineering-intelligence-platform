@@ -51,10 +51,15 @@
 | `case-37-docs-and-config-changes-have-no-blast-radius` | PrRisk | `README.md`, `docs/guide.md` and `config/app.json` change while twenty-five files import `app.json`; documentation and config-only files are skipped, so there is no finding. |
 | `case-38-pr-hygiene-rules-fail` | PrHygiene | Every `prHygiene` rule is on: a title that does not follow the conventional style, a short description without the required heading and checkbox, and a work item reference only inside an HTML comment give five findings; the Minor gate fails. |
 | `case-39-pr-hygiene-rules-pass` | PrHygiene | The same rules pass a conventional title, a description with the required heading and a ticked checkbox, and an `ACME-77` reference that a policy pattern accepts. |
+| `case-40-call-view-typescript-checkout` | PrRisk, call view | A changed `checkout` function: the call view draws its calls into the parsed `pricing.ts` and `reservations.ts` modules and to its own helper, in source order; `forEach` and `console.log` are not declared in a parsed file and are not drawn (`expected_call_view.md`). |
+| `case-41-call-view-csharp-changed-callee` | PrRisk, call view | A changed `PaymentGateway.Capture`: the view draws its caller in `OrderService` and its own callee, and leaves out the other calls of `OrderService`. |
+| `case-42-call-view-over-the-participant-cap` | PrRisk, call view | A changed Python function calls nine classes: ten lifelines are over the cap of eight, so there is no diagram and one `Report.CallView` cap limit. |
+| `case-43-call-view-nothing-resolves` | PrRisk, call view | A changed function calls only `toFixed`, which no parsed file declares: no diagram and one `Report.CallView` skip limit. |
+| `case-44-call-view-off-by-policy` | PrRisk, call view | The change of case 40 with `report.sequenceDiagram.enabled: false`: no call view and no limit. |
 
 ## Case format
 
-Each case is a folder under `Cases/` with two files.
+Each case is a folder under `Cases/` with two files, and an optional third.
 
 **`case.json`**
 
@@ -70,6 +75,8 @@ Each case is a folder under `Cases/` with two files.
 | `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
 | `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
+
+**`expected_call_view.md`** (optional): the call view section of `report.md` that the case must produce, followed by its `Report.CallView` analysis limit lines, as the report lists them. An empty file means no call view and no limit. A case without the file does not check the call view. The bootstrap tool rewrites the file only when it exists.
 
 **`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`, each with an optional `"Fix": { "StartLine": n, "EndLine": n, "ReplacementText": "..." }` for the expected patch. Matching is one-to-one by `Id`; `File`, `Line` and `Fix` are checked when not null (a `Fix` must equal the finding's patch).
 

@@ -1,0 +1,25 @@
+{
+  "description": "A changed TypeScript checkout function: the call view draws its calls into the parsed pricing and stock modules and to its own helper, in source order; forEach and console.log are not declared in a parsed file and are not drawn.",
+  "skills": [
+    "PrRisk"
+  ],
+  "changedFiles": [
+    "src/orders/checkout.ts",
+    "src/orders/pricing.ts",
+    "src/stock/reservations.ts"
+  ],
+  "files": {
+    "src/orders/checkout.ts": "import { priceBasket } from './pricing';\nimport { reserveStock } from '../stock/reservations';\n\nexport function checkout(basket: Basket) {\n  const total = priceBasket(basket);\n  basket.items.forEach(item => reserveStock(item.sku, item.quantity));\n  sendReceipt(basket, total);\n  return total;\n}\n\nfunction sendReceipt(basket: Basket, total: number) {\n  console.log(`receipt for ${basket.id}: ${total}`);\n}\n",
+    "src/orders/pricing.ts": "export class PriceList {\n  lookup(sku: string): number {\n    return 1;\n  }\n}\n\nexport function priceBasket(basket: Basket): number {\n  const list = new PriceList();\n  return basket.items.reduce((sum, i) => sum + list.lookup(i.sku) * i.quantity, 0);\n}\n",
+    "src/stock/reservations.ts": "export function reserveStock(sku: string, quantity: number) {\n  return { sku, quantity };\n}\n"
+  },
+  "unifiedDiff": [
+    "diff --git a/src/orders/checkout.ts b/src/orders/checkout.ts",
+    "--- a/src/orders/checkout.ts",
+    "+++ b/src/orders/checkout.ts",
+    "@@ -6,0 +6,1 @@",
+    "+  basket.items.forEach(item => reserveStock(item.sku, item.quantity));"
+  ],
+  "policyYaml": "prRisk:\n  enabled: true\n  warnIfChangedFilesOver: 100\n  warnIfDiffLinesOver: 5000\n  warnIfDeletesUnderPaths: []\ngate:\n  failThreshold: Major\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}

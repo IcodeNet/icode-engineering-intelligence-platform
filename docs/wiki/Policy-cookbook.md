@@ -29,6 +29,7 @@ Defaults that matter when you write a section:
 | `incidentFeedback` | `enabled` | Off |
 | `review` | `suggestions.enabled` | Off |
 | `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
+| `report` | `sequenceDiagram.enabled` | On: `report.md` carries the [call view of changed code](#call-view-of-changed-code) |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
@@ -414,6 +415,29 @@ report:
 - **Required Code Scanning results.** A repository ruleset that requires Code Scanning results sees only the annotated alerts, so a repository that raises `minSeverity` also narrows what that rule sees; the EIP gate is unaffected. An organisation can lock `report.annotations.minSeverity` to keep one value everywhere.
 - **Names and mistakes.** The value is a severity name in any case. Anything else (a number, another word) is reported as an Info `EIP-Config` finding and the default `Minor` applies.
 - **Section and lock.** `report` replaces the whole base section like any other section. The setting changes only what Code Scanning shows, so the `security` lock preset of an [organisation policy](Organisation-policy.md) does not lock it; an organisation that wants one value everywhere lists `report.annotations.minSeverity` under `locked`.
+
+## Call view of changed code
+
+`report.md`, and so the pull request comment, carries a collapsed section "Call view of changed code (drawn from the parsed source, not AI)" with a Mermaid sequence diagram, which GitHub renders in the comment. It is deterministic and display-only: it adds no finding and never affects the gate, so it is on by default.
+
+```yaml
+report:
+  sequenceDiagram:
+    enabled: false   # leave the call view out of report.md (default true)
+```
+
+```mermaid
+sequenceDiagram
+    participant p1_checkout_ts as checkout.ts
+    participant p2_pricing_ts as pricing.ts
+    p1_checkout_ts->>p2_pricing_ts: priceBasket()
+```
+
+- **What is drawn.** The changed files are parsed with tree-sitter (C#, TypeScript, TSX, JavaScript, Python and Java). A named function is changed when an added or removed line of the diff falls inside it. The lifelines are the classes, or the file for a module-level function, of the changed functions and of their direct callers and callees in the changed files. An arrow is a call to or from a changed function, labelled with the name that is called, in source order within each caller.
+- **What is not drawn.** A call is drawn only when its name resolves within the parsed files: to the caller's own class or module for a call with no receiver or on `this` or `self`, or to the one class or module that declares the name. A name that two classes declare, a library call, and a call into a file that is not part of the change are left out, so the view never guesses.
+- **No diagram.** A view with more than 8 lifelines or 20 calls, a change with more than 40 source files, or changed functions with no call that resolves give no diagram and one `Report.CallView` line under [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited). A change with no changed function in a parsed file (documentation or config only) has neither.
+- **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
+- **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
 
 ## Suppressions with expiry
 

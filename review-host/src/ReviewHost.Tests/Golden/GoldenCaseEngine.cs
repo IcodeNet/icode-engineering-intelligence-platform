@@ -81,7 +81,25 @@ public static class GoldenCaseEngine
         var advisoryOnly = PolicyLoader.LoadAdvisoryOnlyPluginNames(policyPath);
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
-        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count);
+        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, CallView(ctx, policyPath));
+    }
+
+    /// <summary>
+    /// The call view as <c>report.md</c> carries it (report.sequenceDiagram.enabled), followed by its analysis limit lines, if any, as the
+    /// "Analysis limits" section lists them. Empty when there is neither. Compared with <c>expected_call_view.md</c> when a case has that file.
+    /// </summary>
+    public static string CallView(ReviewContext ctx, string policyPath)
+    {
+        if (!PolicyLoader.LoadReportSequenceDiagram(policyPath).Enabled)
+            return "";
+        var limits = new AnalysisLimits();
+        using var builder = new ReviewHost.Skills.CallGraph.ChangeCallViewBuilder();
+        var diagram = builder.Build(ctx.RepoRoot, ctx.ChangedFiles, ctx.UnifiedDiff, limits);
+        var lines = new List<string>();
+        CallViewMermaid.AppendSection(lines, diagram);
+        foreach (var limit in limits.Snapshot())
+            lines.Add($"- **{MarkdownText.Escape(limit.Area)}** ({MarkdownText.Escape(limit.Kind)}): {MarkdownText.Escape(limit.Detail)}");
+        return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
     }
 
     /// <summary>Deletes temp files and directories created by <see cref="Run"/>.</summary>
@@ -136,4 +154,5 @@ public static class GoldenCaseEngine
 
 /// <summary>Findings and gate result from one golden case run.</summary>
 /// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0);
+/// <remarks><see cref="CallView"/> is the call view section of <c>report.md</c> and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string CallView = "");

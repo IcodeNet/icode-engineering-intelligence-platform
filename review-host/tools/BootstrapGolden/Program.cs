@@ -79,6 +79,21 @@ internal static class Program
                     .ToList();
                 var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
 
+                // A case with expected_call_view.md also pins the call view section of report.md; a case without one does not.
+                var callViewPath = Path.Combine(caseDir, "expected_call_view.md");
+                var callViewOk = true;
+                if (File.Exists(callViewPath))
+                {
+                    if (!check)
+                        File.WriteAllText(callViewPath, NormaliseCallView(output.CallView));
+                    else if (NormaliseCallView(File.ReadAllText(callViewPath)) != NormaliseCallView(output.CallView))
+                    {
+                        callViewOk = false;
+                        Console.WriteLine("  [{0}] CALL VIEW MISMATCH. Actual:", name);
+                        Console.WriteLine(output.CallView);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -90,7 +105,11 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (result)
+                if (!callViewOk)
+                {
+                    mismatches++;
+                }
+                else if (result)
                 {
                     Console.WriteLine("  [{0}] OK ({1} finding(s); gate passed={2})", name, actual.Count, output.GatePassed);
                 }
@@ -115,6 +134,12 @@ internal static class Program
         {
             GoldenCaseEngine.Cleanup(tempPaths);
         }
+    }
+
+    private static string NormaliseCallView(string text)
+    {
+        var flat = text.Replace("\r\n", "\n").TrimEnd();
+        return flat.Length == 0 ? "" : flat + "\n";
     }
 
     private static bool Compare(string name, ExpectedFinding[] expected, GoldenRunOutput output, bool? expectGatePass, int? expectSuppressed)
