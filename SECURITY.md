@@ -6,7 +6,7 @@ This policy covers the iCode Engineering Intelligence Platform (EIP) in this rep
 
 | Version | Supported |
 |---------|-----------|
-| The latest minor release | Yes: fixes ship in a patch release |
+| The latest minor release | Yes: fixes ship in the next release, a patch or a new minor |
 | `master` | Yes: fixes land here first |
 | Older minor releases | No: upgrade to the latest minor release |
 
@@ -41,6 +41,6 @@ Out of scope:
 
 ## How a report is handled
 
-The maintainers acknowledge a report, assess it and agree a fix and a disclosure plan with the reporter. A confirmed vulnerability is fixed on `master`, released as a patch of the latest minor release, and described under Security in [CHANGELOG.md](CHANGELOG.md). The reporter is credited on request. A report that is not a vulnerability is closed with an explanation.
+The maintainers acknowledge a report, assess it and agree a fix and a disclosure plan with the reporter. A confirmed vulnerability is fixed on `master`, shipped in the next release of the latest minor line, a patch or a new minor, and described under Security in [CHANGELOG.md](CHANGELOG.md). The reporter is credited on request. A report that is not a vulnerability is closed with an explanation.
 
 Verify a release before you use it: check the SHA-256 of the archive and its build provenance with `gh attestation verify`. The SBOM lists the NuGet packages of the Review Host for your own vulnerability scanning; it does not list the .NET runtime that the self-contained binary bundles, so track runtime advisories separately. `gh attestation verify --predicate-type https://cyclonedx.org/bom` verifies it, as [Releasing](docs/releasing.md) describes.
