@@ -45,6 +45,16 @@ The reporting module follows these rules. The trend report reads `findings.json`
 jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 ```
 
+## Code Scanning annotations
+
+`results.sarif` has no schema file here, but its run carries the annotation budget (`report.annotations.minSeverity`) in the run property `eip/annotationBudget`:
+
+```json
+"properties": { "eip/annotationBudget": { "minSeverity": "Minor", "heldBack": 3 } }
+```
+
+`minSeverity` is the lowest severity that `results.sarif` carries (`Info`, `Minor`, `Major` or `Blocker`; the default is `Minor`) and `heldBack` is the number of findings of the run that it leaves out: those below `minSeverity` and those with no file. They stay in `findings.json`, `report.md` and the comment, so a consumer that needs every finding reads `findings.json`. The count is in the SARIF run and not in `run-summary.json`, so the version of `run-summary.json` does not change.
+
 ## Analysis limits
 
 `run-summary.json` has a `Limits` array (since 1.5) that lists where the analysis of the run was limited. It is always written, and is an empty array when nothing was limited. Each entry has `Area` (the part of the analysis, for example `PrRisk.BlastRadius`, `PrRisk.HotspotChurn`, `SarifIngest`, `SafeFileReader`, `AI`, `CustomRules`, `Paths` or `Diff`), `Kind`, `Detail` (one sentence) and `Count` (how many files, results or commits were affected, or `null`). `Kind` is one of:

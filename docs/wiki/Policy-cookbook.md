@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback` and `review`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`, `review` and `report`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -28,6 +28,7 @@ Defaults that matter when you write a section:
 | `businessContext` | `enabled` | Off |
 | `incidentFeedback` | `enabled` | Off |
 | `review` | `suggestions.enabled` | Off |
+| `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
 | `gate` | `newFindingsOnly` | `false` |
@@ -360,6 +361,25 @@ The workflow then posts the fixes as `suggestion` blocks in one review, at most 
 Two limits come from what the artefacts record. The host drops the carriage return at the end of each line it reads and `findings.json` does not record the line ending of the file, so a suggestion always uses line feeds; applying one to a line of a file with CRLF line endings can turn that line to LF, so check the diff after you commit it. In `results.sarif` the `deletedRegion` of a fix ends at column 1 of the line after the replaced lines. For a fix on the last line of a file that has no final line break (the diff marks it with `\ No newline at end of file`), the region ends after the last character of that line and the inserted content has no line break, so no point lies past the end of the file.
 
 The `suggestions` input belongs to the reusable workflow; the composite action does not post suggestions, though it still writes `fix` and `fixes` to the artefacts. A finding that is suppressed gets no comment. The comment text is escaped, and a replacement that contains backticks is placed inside a longer fence, so it cannot close the block early. If GitHub refuses the review because a line is outside the diff, the script posts the comments one by one and skips the ones GitHub refuses.
+
+## Code Scanning annotations
+
+Code Scanning shows the findings of `results.sarif` as annotations on the diff. Too many low-value annotations hide the real ones, so the annotation budget keeps Info findings and pull request level signals out of Code Scanning by default. They stay in the sticky comment, `report.md` and `findings.json`, and the gate counts them as before.
+
+```yaml
+report:
+  annotations:
+    minSeverity: Minor   # Info, Minor (default), Major or Blocker
+```
+
+- **What is annotated.** A finding whose severity is at or above `minSeverity` and that names a file. The default is `Minor`, so Minor, Major and Blocker findings are annotated and Info findings are not.
+- **What is never annotated.** A finding with no file, such as the PR risk score or the size of the pull request. Code Scanning cannot place it on the diff, so it appears in the comment and the report only, whatever `minSeverity` is.
+- **What does not change.** `findings.json`, `report.md`, the comment, the gate and `run-summary.json` carry every finding. Only `results.sarif`, and so the Code Scanning alerts, shrinks.
+- **Keep the Info annotations.** Set `minSeverity: Info` to annotate every finding that names a file. Findings without a file stay out of `results.sarif`.
+- **Annotate less.** `Major` leaves Minor findings in the comment and the report; `Blocker` annotates Blocker findings only.
+- **How you can tell.** When findings are held back, `report.md` and the comment say `N lower-severity findings are in this report only`. `results.sarif` records the minimum and the count in the run property `eip/annotationBudget` (`minSeverity`, `heldBack`).
+- **Names and mistakes.** The value is a severity name in any case. Anything else (a number, another word) is reported as an Info `EIP-Config` finding and the default `Minor` applies.
+- **Section and lock.** `report` replaces the whole base section like any other section. The setting changes only what Code Scanning shows, so the `security` lock preset of an [organisation policy](Organisation-policy.md) does not lock it; an organisation that wants one value everywhere lists `report.annotations.minSeverity` under `locked`.
 
 ## Suppressions with expiry
 

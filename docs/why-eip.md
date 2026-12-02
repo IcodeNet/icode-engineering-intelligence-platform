@@ -73,7 +73,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 - One sticky comment, updated on each push.
 - An `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label.
-- SARIF 2.1.0 uploaded to Code Scanning, so findings annotate the diff. Each result carries a `partialFingerprints` entry (`eip/v1`).
+- SARIF 2.1.0 uploaded to Code Scanning, so findings annotate the diff. Each result carries a `partialFingerprints` entry (`eip/v1`). Annotations cover Minor findings and above that name a file (`report.annotations.minSeverity`), so Info findings and pull request level signals stay in the comment.
 - The job result, which branch protection or a ruleset can require.
 - Reviewer suggestions from `CODEOWNERS` in `routing.json`, with optional reviewer requests.
 
