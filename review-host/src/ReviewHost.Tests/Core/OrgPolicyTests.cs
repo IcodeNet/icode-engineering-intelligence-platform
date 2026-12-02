@@ -689,6 +689,34 @@ public class OrgPolicyTests : IDisposable
         Assert.Equal("gpt-repo", ai.Model);
     }
 
+    [Fact]
+    public void Preset_Security_LocksALowerCasePluginKey()
+    {
+        var effective = Compose(
+            null,
+            "lockPresets: [security]\nplugins:\n  SecretScan:\n    enabled: true\n",
+            "plugins:\n  secretscan:\n    enabled: false\n",
+            out var violations);
+
+        Assert.Equal(new[] { "plugins.SecretScan" }, violations.ToArray());
+        Assert.DoesNotContain("secretscan", File.ReadAllText(effective));
+        Assert.False(PolicyLoader.LoadPluginConfig(effective).TryGetValue("SecretScan", out var enabled) && !enabled);
+    }
+
+    [Fact]
+    public void Preset_Security_ANullPluginsSectionInTheRepositoryDoesNotRemoveTheOrganisationPlugins()
+    {
+        var effective = Compose(
+            null,
+            "lockPresets: [security]\nplugins:\n  SecretScan:\n    enabled: true\n",
+            "plugins: null\n",
+            out var violations);
+
+        Assert.Empty(violations);
+        Assert.Contains("SecretScan", File.ReadAllText(effective));
+        Assert.False(PolicyLoader.LoadPluginConfig(effective).TryGetValue("SecretScan", out var enabled) && !enabled);
+    }
+
     // --- Alias expansion ---
 
     /// <summary>A document of <paramref name="levels"/> anchored lists, each holding nine aliases of the one before: about 9^levels nodes once expanded.</summary>
@@ -757,6 +785,46 @@ public class OrgPolicyTests : IDisposable
         var effective = Compose(AliasBomb(12), "gate:\n  advisoryOnly: false\n", null, out _, out var refusal);
 
         Assert.Contains("base policy", refusal);
+        Assert.False(PolicyLoader.LoadGate(effective).AdvisoryOnly);
+    }
+
+    [Fact]
+    public void Compose_SyntacticallyInvalidRepositoryPolicy_LeavesTheLayerOut()
+    {
+        var effective = Compose(
+            "gate:\n  failThreshold: Major\n",
+            "gate:\n  advisoryOnly: false\n",
+            "gate: [unclosed\n",
+            out var violations,
+            out var refusal);
+
+        Assert.Contains("repository policy", refusal);
+        Assert.Contains("not a valid YAML map", refusal);
+        Assert.Empty(violations);
+        var gate = PolicyLoader.LoadGate(effective);
+        Assert.False(gate.AdvisoryOnly);
+        Assert.Equal(Severity.Major, gate.FailThreshold);
+        Assert.Contains("a gating run does not continue", OrgPolicyLayer.LayerRefusalNote(refusal!, advisoryOnly: false));
+        Assert.Contains("the run continues without that layer", OrgPolicyLayer.LayerRefusalNote(refusal!, advisoryOnly: true));
+    }
+
+    [Fact]
+    public void Compose_SyntacticallyInvalidBasePolicy_LeavesThatLayerOut()
+    {
+        var effective = Compose("gate: [unclosed\n", "gate:\n  advisoryOnly: false\n", null, out _, out var refusal);
+
+        Assert.Contains("base policy", refusal);
+        Assert.Contains("not a valid YAML map", refusal);
+        Assert.False(PolicyLoader.LoadGate(effective).AdvisoryOnly);
+    }
+
+    [Fact]
+    public void Compose_SelfReferencingAlias_LeavesTheLayerOut()
+    {
+        var effective = Compose(null, "gate:\n  advisoryOnly: false\n", "a: &a [*a]\ngate:\n  advisoryOnly: true\n", out _, out var refusal);
+
+        Assert.Contains("repository policy", refusal);
+        Assert.Contains("refer to themselves", refusal);
         Assert.False(PolicyLoader.LoadGate(effective).AdvisoryOnly);
     }
 
