@@ -116,7 +116,7 @@ The merged, closed or open state of a pull request comes from a best-effort look
 
 ### Retention
 
-The review workflow keeps `findings.json` and `run-summary.json` for 14 days. A window longer than the retention reports the runs that remain. Run the report at least weekly, and keep the JSON artefact if you want a longer record.
+The review workflow keeps `findings.json` and `run-summary.json` for `artifact-retention-days` days (default 14). The report reads 28 days by default, so a window longer than the retention reports the runs that remain: with the default retention the report covers about 14 days. Set `artifact-retention-days: 30` in the caller workflow to fill the default window; longer retention uses more artefact storage (see [Artefact retention](../cross-repo-consumption.md#artefact-retention)). Run the report at least weekly, and keep the JSON artefact if you want a longer record.
 
 ## Run it by hand
 
