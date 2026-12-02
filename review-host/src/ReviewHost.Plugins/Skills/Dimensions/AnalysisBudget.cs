@@ -46,15 +46,36 @@ public interface IBudgetedDimensionAnalyzer : IDimensionAnalyzer
 
 internal static class SkippedDimension
 {
-    /// <summary>A dimension that did not run: no score, no weight and no finding, so it never moves the risk score or the gate.</summary>
-    internal static DimensionResult Result(string dimension, string label, string reason) =>
+    /// <summary>The raw score a skipped dimension counts at, at least: neutral, not zero.</summary>
+    internal const double NeutralScore = 0.5;
+
+    /// <summary>
+    /// A dimension that did not run. It keeps its weight and counts as unknown in the risk score (see <see cref="RiskAggregator"/>), so a skip never
+    /// lowers the score, and it raises an Info finding that names the dimension and the reason.
+    /// </summary>
+    internal static DimensionResult Result(string dimension, string label, string reason, double weight) =>
         new()
         {
             Dimension = dimension,
-            RawScore = 0,
-            Weight = 0,
-            Level = DimensionSeverityLevel.Low,
+            RawScore = NeutralScore,
+            Weight = weight,
+            Level = DimensionSeverityLevel.Medium,
+            SkippedReason = reason,
             Summary = $"{label} skipped ({reason}).",
-            Findings = []
+            Findings =
+            [
+                new Finding
+                {
+                    Id = "PrRisk-DimensionSkipped",
+                    Severity = Severity.Info,
+                    Rule = "PrRisk",
+                    Message = $"{label} did not run ({reason}); the risk score counts it as unknown, not as zero.",
+                    File = "",
+                    Category = "Risk",
+                    Suggestion = "Raise prRisk.timeBudgetSeconds, or run the review on a smaller change.",
+                    Confidence = 1.0,
+                    RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-DimensionSkipped")
+                }
+            ]
         };
 }

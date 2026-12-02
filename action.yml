@@ -141,6 +141,8 @@ runs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         OUT_FILE: ${{ runner.temp }}/eip-policy.yml
+        EIP_FETCH_TOKEN: ${{ github.token }}
+        EIP_SERVER_URL: ${{ github.server_url }}
         EIP_ACTION_PATH: ${{ github.action_path }}
       run: bash "${EIP_ACTION_PATH}/.github/scripts/resolve-policy.sh"
 

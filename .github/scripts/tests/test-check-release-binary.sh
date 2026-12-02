@@ -31,10 +31,10 @@ sarif_version="${plain}"; stamp="${info}"; banner="${info}"
 [[ "${mode}" == "wrong-sarif" ]] && sarif_version="1.0.0"
 [[ "${mode}" == "wrong-stamp" ]] && stamp="1.0.0"
 [[ "${mode}" == "wrong-banner" ]] && banner="1.0.0"
-line=12; message='Cyclomatic complexity is 9; threshold is 3. Function `Route` has complexity 9.'
+line=12; message='Function `Route` is over its per-function limits: cyclomatic complexity 9 (limit 3).'
 [[ "${mode}" == "no-line" ]] && line=null
 [[ "${mode}" == "regex-fallback" ]] && message='Cyclomatic complexity proxy is high (9); threshold is 3. This file contributes 9 complexity signal(s).'
-findings='[{"Id":"PrRisk-CyclomaticComplexity","Line":'"${line}"',"Message":"'"${message}"'"}]'
+findings='[{"Id":"PrRisk-FunctionComplexity","Line":'"${line}"',"Message":"'"${message}"'"}]'
 [[ "${mode}" == "no-ast" ]] && findings='[]'
 printf '{"eip":{"version":"%s","commit":"x"},"findings":%s}' "${stamp}" "${findings}" > "${out}/findings.json"
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"EIP","version":"%s"}}}]}' "${sarif_version}" > "${out}/results.sarif"
@@ -52,7 +52,7 @@ run_check() { # run_check <mode>
     bash "${script}" "${root}/ReviewHost" "${version}" "${commit}" > "${root}/run.log" 2>&1
 }
 
-if run_check ok && grep -q "Release binary check passed" "${root}/run.log" && grep -q "AST findings: PrRisk-CyclomaticComplexity" "${root}/run.log"; then
+if run_check ok && grep -q "Release binary check passed" "${root}/run.log" && grep -q "AST findings: PrRisk-FunctionComplexity" "${root}/run.log"; then
   echo "ok   - a correct binary passes"
 else
   echo "FAIL - a correct binary passes"; cat "${root}/run.log"; failures=$((failures + 1))

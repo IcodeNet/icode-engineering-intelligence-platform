@@ -1,5 +1,5 @@
 {
-  "description": "acme-orders-web: one file holds two touched functions. shippingBand (cyclomatic 7) is below the per-function limit of 15 and gets no finding. classifyOrder (cyclomatic 21, cognitive 20, 20 conditionals, 21 branches) is over the limit on four dimensions: each dimension reports one finding anchored at the function's first line. Nesting depth is 1, below its limit, so there is no nesting finding. The Minor gate fails.",
+  "description": "acme-orders-web: one file holds two touched functions. shippingBand (cyclomatic 7) is below the per-function limit of 15 and gets no finding. classifyOrder (cyclomatic 21, cognitive 20, 20 conditionals, 21 branches) is over the limit on four dimensions: one finding for the function lists all four metrics, anchored at the function's first line. Nesting depth is 1, below its limit, so there is no nesting finding. The Minor gate fails.",
   "skills": [
     "PrRisk"
   ],

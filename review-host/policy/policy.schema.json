@@ -142,7 +142,7 @@
         "warnIfFunctionBranchingOver": {"description": "A function with more return, throw, break and continue statements than this is a finding at the function. Default 15.", "type": "integer"},
         "warnIfDataApiDependencyFilesOver": {"type": "integer"},
         "warnIfRiskScoreOver": {"type": "integer"},
-        "timeBudgetSeconds": {"description": "Wall-clock budget in seconds for one PR risk run. When it is used up, blast radius and hotspot churn that have not run yet are skipped and say so in their summary. 0 or less: no budget. Default 60.", "type": "integer"},
+        "timeBudgetSeconds": {"description": "Wall-clock budget in seconds for one PR risk run. When it is used up, blast radius and hotspot churn that have not run yet are skipped and raise an Info finding; the risk score counts a skipped dimension as unknown, not as zero. 0 or less: no budget. Default 25, under the 30 seconds of gate.pluginTimeoutSeconds, which stops the whole PrRisk plugin.", "type": "integer"},
         "componentPathIndicators": {"type": "array", "items": {"type": "string"}},
         "testPathIndicators": {"type": "array", "items": {"type": "string"}},
         "apiPathIndicators": {"type": "array", "items": {"type": "string"}},

@@ -40,20 +40,30 @@ public sealed class PrRiskSkill : IReviewSkill
         if (!config.Enabled)
             return [];
 
+        // AstMetricsCache keeps its state per thread ([ThreadStatic]): Initialize, every analyzer and Reset must run on this one thread.
+        // Evaluate must stay synchronous. An await between them can resume on another pool thread, which would see an empty cache and silently report no function findings.
         AstMetricsCache.Initialize(context);
+
+        bool IsEnabled(string dimension) =>
+            !config.DimensionAnalyzersEnabled.TryGetValue(dimension, out var isOn) || isOn;
 
         var budget = AnalysisBudget.FromSeconds(config.TimeBudgetSeconds);
         IReadOnlyList<DimensionResult> dimensionResults;
+        IReadOnlyList<Finding> functionFindings = [];
         try
         {
             dimensionResults = RunAnalyzers(Analyzers, context, config, budget);
+
+            // One finding for each function that is over a per-function limit, listing every metric that is over: the complexity dimensions report no function findings of their own.
+            if (AstMetricsCache.HasMetrics)
+                functionFindings = AstFindingBuilder.BuildFunctionFindings(AstMetricsCache.Metrics, config, IsEnabled);
         }
         finally
         {
             AstMetricsCache.Reset();
         }
 
-        var aggregated = RiskAggregator.Aggregate(dimensionResults, config.WarnIfRiskScoreOver);
+        var aggregated = RiskAggregator.Aggregate(dimensionResults, config.WarnIfRiskScoreOver, functionFindings);
 
         LastAggregatedResult = aggregated;
 

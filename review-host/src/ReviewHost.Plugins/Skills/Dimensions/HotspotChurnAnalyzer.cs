@@ -13,9 +13,11 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 {
     public string Name => "HotspotChurn";
 
+    private const double Weight = 1.0;
+
     private const int DefaultThreshold = 10;
     private const int RecentDays = 90;
-    // `--format=%x01` prints this character alone on the line that starts each commit.
+    // With `-z`, git ends every item with a NUL and C-quotes no path. `--format=%x01` prints this character as the item that starts each commit.
     private const char CommitMarker = '\u0001';
 
     /// <summary>The most commits one run reads. A history with more commits in the window gives churn counts that are lower bounds, and the summary says so.</summary>
@@ -45,7 +47,7 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
     {
         var churn = ComputeMaxChurn(context, budget);
         if (churn.SkipReason != null)
-            return SkippedDimension.Result(Name, "Hotspot churn", churn.SkipReason);
+            return SkippedDimension.Result(Name, "Hotspot churn", churn.SkipReason, Weight);
 
         var maxChurn = churn.MaxChurn;
         var hotspotFile = churn.HotspotFile;
@@ -74,7 +76,7 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
         {
             Dimension = Name,
             RawScore = rawScore,
-            Weight = 1.0,
+            Weight = Weight,
             Level = level,
             Summary = (string.IsNullOrEmpty(hotspotFile)
                 ? $"Max file churn: {maxChurn} commits in {RecentDays} days."
@@ -107,6 +109,7 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
             "--no-merges",
             "--no-renames",
             "--name-only",
+            "-z",
             "--format=%x01"
         };
 
@@ -142,18 +145,18 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
     }
 
     /// <summary>
-    /// Parses the output of the one log pass: a line holding only <see cref="CommitMarker"/> starts a commit and every other
-    /// non-empty line is a path that the commit touched. Returns, for each wanted path, the number of commits that touched it,
-    /// and the number of commits read.
+    /// Parses the NUL-separated output of the one log pass: an item holding only <see cref="CommitMarker"/> starts a commit and
+    /// every other non-empty item is a path that the commit touched (git puts one line feed before the first path of a commit).
+    /// Returns, for each wanted path, the number of commits that touched it, and the number of commits read.
     /// </summary>
     private static (Dictionary<string, int> Counts, int Commits) CountCommitsPerFile(GitRunResult result, HashSet<string> wanted)
     {
         var text = result.StandardOutput;
         if (result.Truncated)
         {
-            // The last line may be cut short.
-            var lastNewline = text.LastIndexOf('\n');
-            text = lastNewline >= 0 ? text[..(lastNewline + 1)] : "";
+            // The last item may be cut short.
+            var lastSeparator = text.LastIndexOf('\0');
+            text = lastSeparator >= 0 ? text[..(lastSeparator + 1)] : "";
         }
 
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -161,20 +164,22 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
         var position = 0;
         while (position < text.Length)
         {
-            var end = text.IndexOf('\n', position);
+            var end = text.IndexOf('\0', position);
             if (end < 0)
                 end = text.Length;
-            var line = text.AsSpan(position, end - position).TrimEnd('\r');
+            var item = text.AsSpan(position, end - position);
             position = end + 1;
-            if (line.IsEmpty)
+            if (!item.IsEmpty && item[0] == '\n')
+                item = item[1..];
+            if (item.IsEmpty)
                 continue;
-            if (line.Length == 1 && line[0] == CommitMarker)
+            if (item.Length == 1 && item[0] == CommitMarker)
             {
                 commits++;
                 continue;
             }
 
-            var path = line.ToString();
+            var path = item.ToString();
             if (wanted.Contains(path))
                 counts[path] = counts.GetValueOrDefault(path) + 1;
         }

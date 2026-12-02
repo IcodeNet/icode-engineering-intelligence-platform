@@ -1,4 +1,5 @@
 using ReviewHost.Contracts;
+using ReviewHost.Core;
 using ReviewHost.Skills.AstMetrics;
 
 namespace ReviewHost.Tests.Skills;
@@ -13,6 +14,21 @@ public class AstFindingBuilderTests
         EndLine = line + 10,
         CyclomaticComplexity = cyclomatic
     };
+
+    private static FunctionMetrics Multi(string name, int cyclomatic = 0, int cognitive = 0, int conditional = 0, int branching = 0, int nesting = 0, int line = 1, string file = "src/orders/rules.ts") => new()
+    {
+        File = file,
+        FunctionName = name,
+        StartLine = line,
+        EndLine = line + 10,
+        CyclomaticComplexity = cyclomatic,
+        CognitiveComplexity = cognitive,
+        ConditionalCount = conditional,
+        BranchingCount = branching,
+        MaxNestingDepth = nesting
+    };
+
+    private static readonly Func<string, bool> AllEnabled = _ => true;
 
     private static Func<FunctionMetrics, int> Cyclomatic => f => f.CyclomaticComplexity;
 
@@ -33,7 +49,7 @@ public class AstFindingBuilderTests
 
         Assert.Equal(140, metrics.Sum(f => f.CyclomaticComplexity));
         Assert.Empty(AstFindingBuilder.Offenders(metrics, Cyclomatic, 15));
-        Assert.Empty(AstFindingBuilder.BuildFindings("PrRisk-CyclomaticComplexity", Array.Empty<FunctionMetrics>(), Cyclomatic, 15, "cyclomatic complexity {0}"));
+        Assert.Empty(AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled));
     }
 
     [Fact]
@@ -49,47 +65,6 @@ public class AstFindingBuilderTests
 
         Assert.Equal(new[] { "big", "b", "a", "z" }, forward);
         Assert.Equal(forward, backward);
-    }
-
-    [Fact]
-    public void BuildFindings_OneFindingPerOffendingFunction_AtItsFileAndLine()
-    {
-        var offenders = new[] { Fn("route", 21, line: 12, file: "src/orders/router.ts"), Fn("price", 18, line: 40) };
-
-        var findings = AstFindingBuilder.BuildFindings("PrRisk-CyclomaticComplexity", offenders, Cyclomatic, 15, "cyclomatic complexity {0}");
-
-        Assert.Equal(2, findings.Count);
-        Assert.All(findings, f =>
-        {
-            Assert.Equal("PrRisk-CyclomaticComplexity", f.Id);
-            Assert.Equal("PrRisk", f.Rule);
-            Assert.Equal(Severity.Minor, f.Severity);
-        });
-        Assert.Equal("src/orders/router.ts", findings[0].File);
-        Assert.Equal(12, findings[0].Line);
-        Assert.Equal("src/orders/rules.ts", findings[1].File);
-        Assert.Equal(40, findings[1].Line);
-    }
-
-    [Fact]
-    public void BuildFindings_MessageStatesTheFunctionValueAndTheLimit_AndNoPrTotal()
-    {
-        var finding = Assert.Single(AstFindingBuilder.BuildFindings(
-            "PrRisk-CyclomaticComplexity", new[] { Fn("route", 21) }, Cyclomatic, 15, "cyclomatic complexity {0}"));
-
-        Assert.Equal("Function `route` has cyclomatic complexity 21; the limit per function is 15.", finding.Message);
-    }
-
-    [Fact]
-    public void BuildFindings_AreCappedAtTheTopFiveByValue()
-    {
-        var metrics = Enumerable.Range(1, 8).Select(i => Fn($"f{i}", 15 + i, line: i * 20)).ToArray();
-        var offenders = AstFindingBuilder.Offenders(metrics, Cyclomatic, 15);
-
-        var findings = AstFindingBuilder.BuildFindings("PrRisk-CyclomaticComplexity", offenders, Cyclomatic, 15, "cyclomatic complexity {0}");
-
-        Assert.Equal(5, findings.Count);
-        Assert.Equal(new[] { "f8", "f7", "f6", "f5", "f4" }, findings.Select(f => f.Message.Split('`')[1]).ToArray());
     }
 
     [Fact]
@@ -126,12 +101,87 @@ public class AstFindingBuilderTests
     }
 
     [Fact]
-    public void BuildFindings_UsesTheSuggestionItIsGiven()
+    public void BuildFunctionFindings_OneFindingForAFunctionOverSeveralLimits_ListingEveryMetric()
     {
-        var finding = Assert.Single(AstFindingBuilder.BuildFindings(
-            "PrRisk-NestingDepth", new[] { Fn("deep", 7) }, Cyclomatic, 5, "nesting depth {0}", "Extract deeply nested logic into helper functions."));
+        var metrics = new[] { Multi("classifyOrder", cyclomatic: 21, cognitive: 20, conditional: 20, branching: 21, nesting: 1, line: 13) };
 
-        Assert.Equal("Extract deeply nested logic into helper functions.", finding.Suggestion);
-        Assert.Equal("Function `deep` has nesting depth 7; the limit per function is 5.", finding.Message);
+        var finding = Assert.Single(AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled));
+
+        Assert.Equal("PrRisk-FunctionComplexity", finding.Id);
+        Assert.Equal("PrRisk", finding.Rule);
+        Assert.Equal(Severity.Minor, finding.Severity);
+        Assert.Equal("src/orders/rules.ts", finding.File);
+        Assert.Equal(13, finding.Line);
+        Assert.Equal(
+            "Function `classifyOrder` is over its per-function limits: cyclomatic complexity 21 (limit 15); cognitive complexity 20 (limit 15); 20 conditional(s) (limit 15); 21 branch(es) (limit 15).",
+            finding.Message);
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_ListsOnlyTheMetricsThatAreOverTheirLimit()
+    {
+        var metrics = new[] { Multi("route", cyclomatic: 21, cognitive: 15, conditional: 3, branching: 2, nesting: 6) };
+
+        var finding = Assert.Single(AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled));
+
+        Assert.Equal("Function `route` is over its per-function limits: cyclomatic complexity 21 (limit 15); nesting depth 6 (limit 5).", finding.Message);
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_UsesTheConfiguredLimits()
+    {
+        var metrics = new[] { Multi("route", cyclomatic: 12, cognitive: 12) };
+        var config = new PrRiskConfig { WarnIfFunctionCyclomaticOver = 10, WarnIfFunctionCognitiveOver = 20 };
+
+        var finding = Assert.Single(AstFindingBuilder.BuildFunctionFindings(metrics, config, AllEnabled));
+
+        Assert.Equal("Function `route` is over its per-function limits: cyclomatic complexity 12 (limit 10).", finding.Message);
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_AFunctionAtItsLimitsHasNoFinding_WhateverThePrTotal()
+    {
+        var metrics = Enumerable.Range(0, 10).Select(i => Multi($"f{i}", cyclomatic: 15, cognitive: 15, conditional: 15, branching: 15, nesting: 5, line: i * 20 + 1)).ToArray();
+
+        Assert.Empty(AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled));
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_IgnoresADimensionWhoseAnalyzerIsSwitchedOff()
+    {
+        var metrics = new[] { Multi("route", cyclomatic: 21, cognitive: 20, nesting: 7), Multi("onlyCognitive", cognitive: 30, line: 50) };
+
+        var findings = AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), name => name != "CognitiveComplexity" && name != "NestingDepth");
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("Function `route` is over its per-function limits: cyclomatic complexity 21 (limit 15).", finding.Message);
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_AreCappedAtFiveFunctionsOverall_MostOverTheirLimitsFirst()
+    {
+        // f1..f7 are over the cyclomatic limit by 1..7; "wide" is over four limits by 1 each (excess 4), so it ties with f4 and comes after it (same file, later line).
+        var metrics = Enumerable.Range(1, 7).Select(i => Multi($"f{i}", cyclomatic: 15 + i, line: i * 20))
+            .Append(Multi("wide", cyclomatic: 16, cognitive: 16, conditional: 16, branching: 16, line: 500))
+            .ToArray();
+
+        var findings = AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled);
+
+        Assert.Equal(5, findings.Count);
+        Assert.Equal(new[] { "f7", "f6", "f5", "f4", "wide" }, findings.Select(f => f.Message.Split('`')[1]).ToArray());
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_OrderEqualExcessByFileLineAndName_WhateverTheInputOrder()
+    {
+        var a = Multi("b", cyclomatic: 20, line: 5, file: "src/a.ts");
+        var b = Multi("a", cyclomatic: 20, line: 9, file: "src/a.ts");
+        var c = Multi("z", cyclomatic: 20, line: 1, file: "src/b.ts");
+
+        var forward = AstFindingBuilder.BuildFunctionFindings(new[] { a, b, c }, new PrRiskConfig(), AllEnabled).Select(f => f.Message.Split('`')[1]).ToArray();
+        var backward = AstFindingBuilder.BuildFunctionFindings(new[] { c, b, a }, new PrRiskConfig(), AllEnabled).Select(f => f.Message.Split('`')[1]).ToArray();
+
+        Assert.Equal(new[] { "b", "a", "z" }, forward);
+        Assert.Equal(forward, backward);
     }
 }

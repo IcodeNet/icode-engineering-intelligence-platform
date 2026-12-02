@@ -27,7 +27,7 @@ public interface IGitRunner
 /// </summary>
 public sealed class ProcessGitRunner : IGitRunner
 {
-    private const int MaxOutputChars = 64 * 1024 * 1024;
+    private const int MaxOutputChars = 32 * 1024 * 1024;
     private static readonly TimeSpan ExitGrace = TimeSpan.FromSeconds(5);
 
     public GitRunResult Run(string workingDirectory, IReadOnlyList<string> arguments, TimeSpan timeout)
@@ -43,6 +43,7 @@ public sealed class ProcessGitRunner : IGitRunner
                 WorkingDirectory = workingDirectory,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
@@ -54,7 +55,8 @@ public sealed class ProcessGitRunner : IGitRunner
                 return GitRunResult.NotRun;
 
             // Drain stderr so a full pipe never blocks git; its text is not used.
-            _ = process.StandardError.ReadToEndAsync();
+            var errorDrain = process.StandardError.ReadToEndAsync();
+            _ = errorDrain.ContinueWith(static t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
 
             var output = new StringBuilder();
             var truncated = false;

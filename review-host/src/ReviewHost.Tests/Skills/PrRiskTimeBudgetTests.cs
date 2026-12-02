@@ -51,12 +51,12 @@ public class PrRiskTimeBudgetTests : IDisposable
     }
 
     [Fact]
-    public void TimeBudgetDefaultsToSixtySeconds()
+    public void TimeBudgetDefaultsToTwentyFiveSeconds()
     {
         var path = WritePolicy("prRisk:\n  enabled: true\n");
 
-        Assert.Equal(60, PolicyLoader.LoadPrRisk(path).TimeBudgetSeconds);
-        Assert.Equal(60, new PrRiskConfig().TimeBudgetSeconds);
+        Assert.Equal(25, PolicyLoader.LoadPrRisk(path).TimeBudgetSeconds);
+        Assert.Equal(25, new PrRiskConfig().TimeBudgetSeconds);
     }
 
     [Theory]
@@ -110,7 +110,8 @@ public class PrRiskTimeBudgetTests : IDisposable
         Assert.Equal("Blast radius skipped (time budget).", results[1].Summary);
         Assert.Equal("Hotspot churn skipped (time budget).", results[2].Summary);
         Assert.Empty(git.Calls);
-        Assert.All(results.Skip(1), r => Assert.Equal(0.0, r.Weight));
+        Assert.All(results.Skip(1), r => Assert.Equal("PrRisk-DimensionSkipped", Assert.Single(r.Findings).Id));
+        Assert.All(results.Skip(1), r => Assert.NotNull(r.SkippedReason));
     }
 
     [Fact]

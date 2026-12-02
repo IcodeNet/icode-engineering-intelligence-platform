@@ -119,6 +119,17 @@ public class TestExpectationSkillTests : IDisposable
     [InlineData("src/orders/orders_spec.rb")]
     [InlineData("tests/orders_test.rb")]
     [InlineData("tests/test_orders.rb")]
+    [InlineData("src/orders/TestOrder.java")]
+    [InlineData("src/orders/TestOrderService.kt")]
+    [InlineData("src/orders/OrderServiceTestCase.java")]
+    [InlineData("src/orders/Test.java")]
+    [InlineData("src/orders/orders.cy.ts")]
+    [InlineData("src/orders/checkout.cy.js")]
+    [InlineData("src/__tests__/orders.ts")]
+    [InlineData("src/__tests__/nested/helpers.js")]
+    [InlineData("src/orders/__tests__/orders.tsx")]
+    [InlineData("src/orders/Test.cs")]
+    [InlineData("src/orders/IBANTests.cs")]
     public void DefaultPatterns_RecogniseTheTestFilesOfCommonLanguages(string testFile)
     {
         Assert.Empty(Run(new[] { "src/orders/source.file", testFile }));
@@ -135,12 +146,38 @@ public class TestExpectationSkillTests : IDisposable
     [InlineData("src/orders/orders.go")]
     [InlineData("src/orders/orders.ts")]
     [InlineData("src/orders/orders.rb")]
+    [InlineData("src/orders/ITest.cs")]
+    [InlineData("src/orders/ITests.cs")]
+    [InlineData("src/orders/ISpec.cs")]
+    [InlineData("src/orders/ITest.java")]
+    [InlineData("src/orders/Testing.java")]
+    [InlineData("src/orders/Testimonial.kt")]
+    [InlineData("src/__tests__/fixtures/orders.json")]
+    [InlineData("src/__tests__/README.md")]
+    [InlineData("src/orders/__tests__x/orders.ts")]
+    [InlineData("src/orders/orders.cy.json")]
     public void DefaultPatterns_DoNotTreatOtherFilesUnderATestPathAsTests(string file)
     {
         var findings = Run(new[] { "src/orders/source.file", file });
 
         Assert.Single(findings);
         Assert.Equal("TestExpectation-MissingTest", findings[0].Id);
+    }
+
+    [Fact]
+    public void ATestsFolderAtTheRepositoryRoot_CountsWhenItIsATestPathPrefix()
+    {
+        var yaml = "testExpectation:\n  enabled: true\n  watchPathPrefixes: [src]\n  testPathPrefixes: [__tests__]\n";
+
+        Assert.Empty(Run(new[] { "src/orders/source.file", "__tests__/foo.ts" }, yaml));
+    }
+
+    [Fact]
+    public void ConfiguredRegexes_ReplaceTheDefaultPathPatternsToo()
+    {
+        var yaml = string.Join("\n", DefaultPolicy) + "\n  testFileNameRegexes: [\"^check_.*\\\\.py$\"]\n";
+
+        Assert.Single(Run(new[] { "src/a.py", "src/__tests__/a.ts" }, yaml));
     }
 
     [Fact]
@@ -155,7 +192,7 @@ public class TestExpectationSkillTests : IDisposable
     [Fact]
     public void TheDefaultPatterns_AreValidRegexes_AndTheConfigStaysDisabledByDefault()
     {
-        foreach (var pattern in TestExpectationConfig.DefaultTestFileNameRegexes)
+        foreach (var pattern in TestExpectationConfig.DefaultTestFileNameRegexes.Concat(TestExpectationConfig.DefaultTestFilePathRegexes))
             _ = new System.Text.RegularExpressions.Regex(pattern);
 
         Assert.False(new TestExpectationConfig().Enabled);

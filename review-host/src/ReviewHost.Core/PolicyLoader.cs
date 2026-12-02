@@ -465,7 +465,7 @@ public static class PolicyLoader
         var functionBranchingOver = GetInt(section, "warnIfFunctionBranchingOver") ?? 15;
         var dataApiDependencyFilesOver = GetInt(section, "warnIfDataApiDependencyFilesOver") ?? 3;
         var riskScoreOver = GetInt(section, "warnIfRiskScoreOver") ?? 70;
-        var timeBudgetSeconds = GetInt(section, "timeBudgetSeconds") ?? 60;
+        var timeBudgetSeconds = GetInt(section, "timeBudgetSeconds") ?? 25;
         var componentPathIndicators = GetStringList(section, "componentPathIndicators");
         var testPathIndicators = GetStringList(section, "testPathIndicators");
         var apiPathIndicators = GetStringList(section, "apiPathIndicators");

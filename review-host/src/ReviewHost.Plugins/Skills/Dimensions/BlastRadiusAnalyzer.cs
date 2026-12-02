@@ -18,6 +18,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
     public string Name => "BlastRadius";
 
     private const int DefaultThreshold = 20;
+    private const double Weight = 1.2;
     private const int MaxImporters = 100;
     private const long MaxFileBytes = 512 * 1024;
 
@@ -50,7 +51,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
     public DimensionResult Analyze(ReviewContext context, AnalysisBudget budget)
     {
         if (budget.IsExhausted)
-            return SkippedDimension.Result(Name, "Blast radius", "time budget");
+            return SkippedDimension.Result(Name, "Blast radius", "time budget", Weight);
 
         var scan = new ScanState();
         var importerCount = EstimateImporterCount(context, scan, budget.RemainingUpTo(_timeBudget));
@@ -78,7 +79,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
         {
             Dimension = Name,
             RawScore = rawScore,
-            Weight = 1.2,
+            Weight = Weight,
             Level = level,
             Summary = $"~{importerCount} downstream importer(s) of changed modules." + SkippedNote(scan.SkippedDirectories) + CapNote(scan),
             Findings = findings

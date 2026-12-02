@@ -25,11 +25,9 @@ public sealed class CyclomaticComplexityAnalyzer : IDimensionAnalyzer
         var total = AstMetricsCache.TotalCyclomaticComplexity;
         var rawScore = NormalizeToUnit(total, threshold);
         var level = DeriveLevel(rawScore);
-        // A finding exists only for a function whose own complexity is over the per-function limit; the PR total scores the dimension and appears in the summary.
+        // The PR total scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
         var limit = config.WarnIfFunctionCyclomaticOver;
         var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.CyclomaticComplexity, limit);
-        var findings = AstFindingBuilder.BuildFindings(
-            "PrRisk-CyclomaticComplexity", offenders, f => f.CyclomaticComplexity, limit, "cyclomatic complexity {0}");
         var summary = AstFindingBuilder.BuildSummary(
             $"Cyclomatic complexity: PR total {total} (AST, scored against {threshold}).", offenders, f => f.CyclomaticComplexity, limit);
 
@@ -39,8 +37,7 @@ public sealed class CyclomaticComplexityAnalyzer : IDimensionAnalyzer
             RawScore = rawScore,
             Weight = config.Weights.CyclomaticComplexity,
             Level = level,
-            Summary = summary,
-            Findings = findings
+            Summary = summary
         };
     }
 

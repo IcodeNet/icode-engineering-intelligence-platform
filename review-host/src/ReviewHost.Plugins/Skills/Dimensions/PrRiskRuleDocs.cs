@@ -15,6 +15,7 @@ internal static class PrRiskRuleDocs
         ["PrRisk-ConditionalLogic"] = "#conditional-logic",
         ["PrRisk-BranchingLogic"] = "#branching-logic",
         ["PrRisk-NestingDepth"] = "#nesting-depth",
+        ["PrRisk-FunctionComplexity"] = "#function-complexity",
         ["PrRisk-ComponentComplexity"] = "#component-complexity",
         ["PrRisk-DataApiDependency"] = "#data-api-dependency",
         ["PrRisk-TestImpactGap"] = "#test-impact",
@@ -26,6 +27,7 @@ internal static class PrRiskRuleDocs
         ["PrRisk-OwnershipDispersion"] = "#ownership-dispersion",
         ["PrRisk-BlastRadius"] = "#blast-radius",
         ["PrRisk-HotspotChurn"] = "#hotspot-churn",
+        ["PrRisk-DimensionSkipped"] = "#dimension-skipped",
         ["PrRisk-InterfaceChangeRisk"] = "#interface-change-risk",
     };
 

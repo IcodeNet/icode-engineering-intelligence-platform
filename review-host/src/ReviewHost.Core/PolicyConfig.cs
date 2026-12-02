@@ -49,20 +49,30 @@ public sealed record TestExpectationConfig
 {
     /// <summary>
     /// The file name patterns that count as a test file when <c>testFileNameRegexes</c> is empty: C# and other .NET (<c>OrderTests.cs</c>), Java, Kotlin and Scala
-    /// (<c>OrderTest.java</c>, <c>OrderIT.java</c>, <c>OrderSpec.scala</c>), Python (<c>test_order.py</c>, <c>order_test.py</c>), Go (<c>order_test.go</c>),
-    /// JavaScript and TypeScript (<c>order.test.ts</c>, <c>order.spec.js</c>) and Ruby (<c>order_spec.rb</c>, <c>order_test.rb</c>, <c>test_order.rb</c>).
-    /// Each is matched against the file name, not the path, and is case-sensitive.
+    /// (<c>OrderTest.java</c>, <c>TestOrder.java</c>, <c>OrderTestCase.java</c>, <c>OrderIT.java</c>, <c>OrderSpec.scala</c>), Python (<c>test_order.py</c>, <c>order_test.py</c>),
+    /// Go (<c>order_test.go</c>), JavaScript and TypeScript (<c>order.test.ts</c>, <c>order.spec.js</c>, <c>order.cy.ts</c>) and Ruby (<c>order_spec.rb</c>, <c>order_test.rb</c>, <c>test_order.rb</c>).
+    /// Each is matched against the file name, not the path, and is case-sensitive. An interface named <c>ITest</c>, <c>ITests</c>, <c>ISpec</c> or <c>ISpecs</c> is not a test.
     /// </summary>
     public static IReadOnlyList<string> DefaultTestFileNameRegexes { get; } =
     [
-        @"(Tests?|Specs?)\.(cs|fs|vb)$",
-        @"(Tests?|[a-z0-9]IT|Spec)\.(java|kt|kts|scala)$",
+        @"(?<!^I)(Tests?|Specs?)\.(cs|fs|vb)$",
+        @"(?<!^I)(Tests?|TestCase|[a-z0-9]IT|Spec)\.(java|kt|kts|scala)$",
+        @"^Test[A-Z0-9_].*\.(java|kt|kts|scala)$",
         @"^test_.+\.py$",
         @"_tests?\.py$",
         @"_test\.go$",
-        @"\.(test|spec)\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$",
+        @"\.(test|spec|cy)\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$",
         @"_(spec|test)\.rb$",
         @"^test_.+\.rb$"
+    ];
+
+    /// <summary>
+    /// The patterns that count a file as a test file by its whole repository-relative path (with <c>/</c> separators) when <c>testFileNameRegexes</c> is empty: every JavaScript or
+    /// TypeScript file under a <c>__tests__</c> folder (<c>src/__tests__/order.ts</c>), as Jest treats it. Case-sensitive.
+    /// </summary>
+    public static IReadOnlyList<string> DefaultTestFilePathRegexes { get; } =
+    [
+        @"(^|/)__tests__/.+\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$"
     ];
 
     public bool Enabled { get; init; }
@@ -73,6 +83,9 @@ public sealed record TestExpectationConfig
 
     /// <summary>The patterns that decide whether a file is a test file: the configured ones, or <see cref="DefaultTestFileNameRegexes"/> when none is configured.</summary>
     public IReadOnlyList<string> EffectiveTestFileNameRegexes => TestFileNameRegexes.Count > 0 ? TestFileNameRegexes : DefaultTestFileNameRegexes;
+
+    /// <summary>The patterns matched against the whole path: <see cref="DefaultTestFilePathRegexes"/> when no <c>testFileNameRegexes</c> is configured, else none (the configured patterns replace every built-in pattern).</summary>
+    public IReadOnlyList<string> EffectiveTestFilePathRegexes => TestFileNameRegexes.Count > 0 ? Array.Empty<string>() : DefaultTestFilePathRegexes;
 }
 
 public sealed record PrRiskConfig
@@ -95,8 +108,8 @@ public sealed record PrRiskConfig
     public int WarnIfFunctionBranchingOver { get; init; } = 15;
     public int WarnIfDataApiDependencyFilesOver { get; init; } = 3;
     public int WarnIfRiskScoreOver { get; init; } = 70;
-    /// <summary>Wall-clock budget in seconds for one PR risk run. When it is used up, the analyzers that walk the tree or run git (blast radius, hotspot churn) that have not run yet are skipped with a note. Zero or less means no budget.</summary>
-    public int TimeBudgetSeconds { get; init; } = 60;
+    /// <summary>Wall-clock budget in seconds for one PR risk run. When it is used up, the analyzers that walk the tree or run git (blast radius, hotspot churn) that have not run yet are skipped with a note. Zero or less means no budget. The default of 25 stays under the 30 seconds of <c>gate.pluginTimeoutSeconds</c>, which stops the whole PrRisk plugin.</summary>
+    public int TimeBudgetSeconds { get; init; } = 25;
     public IReadOnlyList<string> ComponentPathIndicators { get; init; } = new[] { "component", "components", ".tsx", ".jsx" };
     public IReadOnlyList<string> TestPathIndicators { get; init; } = new[] { "test", "tests", "spec", "__tests__" };
     public IReadOnlyList<string> ApiPathIndicators { get; init; } = new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" };

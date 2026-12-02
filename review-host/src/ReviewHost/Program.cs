@@ -285,6 +285,7 @@ var metadata = new ArtifactMetadata
     Timestamp = DateTime.UtcNow,
     ChangedFiles = changedFiles,
     ChangedFileCount = changedFiles.Count,
+    AnalysedFileCount = context.ChangedFiles.Count,
     DiffLineCount = diffLineCount,
     BaseSha = baseSha?.Trim(),
     HeadSha = headSha?.Trim(),
@@ -390,7 +391,7 @@ if (configWarnings.Count > 0)
 
 var suppressedCount = findings.Count(f => f.IsSuppressed);
 var suppressedNote = suppressedCount > 0 ? $"; {suppressedCount} suppressed" : "";
-var excludedNote = excludedFileCount > 0 ? $" ({excludedFileCount} more excluded by paths.exclude)" : "";
+var analysedNote = $", {context.ChangedFiles.Count} analysed" + (excludedFileCount > 0 ? $" ({excludedFileCount} excluded by paths.exclude)" : "");
 var routingNote = routing.SuggestedReviewers.Count > 0 ? $"; routing.json ({routing.SuggestedReviewers.Count} suggested reviewer(s))" : "";
-Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {context.ChangedFiles.Count} changed file(s){excludedNote}; {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
+Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {changedFiles.Count} changed file(s){analysedNote}; {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
 return 0;

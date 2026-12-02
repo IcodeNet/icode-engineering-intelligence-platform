@@ -46,6 +46,27 @@ public class RunSummaryWriterTests
     }
 
     [Fact]
+    public void Build_AnalysedFileCount_IsTheChangedFilesLessThoseThatPathsExcludeRemoved()
+    {
+        var metadata = new ArtifactMetadata { ChangedFileCount = 12, AnalysedFileCount = 9 };
+
+        var summary = RunSummaryWriter.Build(Array.Empty<Finding>(), metadata, gatePassed: true);
+
+        Assert.Equal(12, summary.ChangedFileCount);
+        Assert.Equal(9, summary.AnalysedFileCount);
+    }
+
+    [Fact]
+    public void Build_AnalysedFileCount_EqualsTheChangedFileCountWhenNothingIsExcluded()
+    {
+        var withoutExclusion = RunSummaryWriter.Build(Array.Empty<Finding>(), new ArtifactMetadata { ChangedFileCount = 7 }, gatePassed: true);
+        var withoutMetadata = RunSummaryWriter.Build(Array.Empty<Finding>(), null, gatePassed: true);
+
+        Assert.Equal(7, withoutExclusion.AnalysedFileCount);
+        Assert.Equal(0, withoutMetadata.AnalysedFileCount);
+    }
+
+    [Fact]
     public void Build_WithFindings_CountsBySeverityAndRule()
     {
         var findings = new List<Finding>

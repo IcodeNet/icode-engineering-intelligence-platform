@@ -67,8 +67,9 @@ prRisk:
   warnIfFunctionBranchingOver: 15
   warnIfDataApiDependencyFilesOver: 3
   warnIfRiskScoreOver: 70
-  # Seconds one PR risk run may spend; blast radius and hotspot churn that have not run when it is used up are skipped. 0 = no budget.
-  timeBudgetSeconds: 60
+  # Seconds one PR risk run may spend; blast radius and hotspot churn that have not run when it is used up are skipped and raise an Info finding.
+  # Keep it under gate.pluginTimeoutSeconds (30), which stops the whole PrRisk plugin. 0 = no budget.
+  timeBudgetSeconds: 25
   componentPathIndicators: [component, components, .tsx, .jsx]
   testPathIndicators: [test, tests, spec, __tests__]
   apiPathIndicators: [api, client, controller, endpoint, contract, swagger, openapi]

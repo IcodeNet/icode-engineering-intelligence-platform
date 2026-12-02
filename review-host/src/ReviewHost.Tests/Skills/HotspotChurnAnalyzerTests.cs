@@ -31,18 +31,22 @@ public class HotspotChurnAnalyzerTests : IDisposable
 
     private static GitRunResult Log(string text) => new(0, text);
 
+    // The -z format: a commit marker item, then the paths, every item ended by a NUL; git puts one line feed before the first path.
+    private static string Commit(params string[] files) => $"{Marker}\0\n" + string.Concat(files.Select(f => f + "\0"));
+
     [Fact]
     public void OneLogPassCountsEveryChangedFile()
     {
         var root = CreateRepo();
-        // The marker line starts a commit; git prints a blank line after it, and the parser also accepts none.
-        var log = $"{Marker}\n\nsrc/a.cs\nsrc/b.cs\n{Marker}\nsrc/a.cs\n{Marker}\r\n\r\nsrc/a.cs\r\nsrc/c.cs\r\nsrc/not-changed.cs\r\n";
+        // A path with a quote or a tab is read as it is, because -z stops git from quoting it.
+        var log = Commit("src/a.cs", "src/b.cs") + Commit("src/a.cs") + Commit("src/a.cs", "src/c.cs", "src/not-changed.cs", "src/\"q\"\t.cs");
         var git = new FakeGitRunner(Log(log));
 
         var result = new HotspotChurnAnalyzer(git).Analyze(Context(root, "src/a.cs", "src/b.cs", "src/c.cs"));
 
         Assert.Equal("Max file churn: src/a.cs (3 commits in 90 days).", result.Summary);
         Assert.Equal(1.0, result.Weight);
+        Assert.Contains("-z", git.Calls[0]);
         Assert.Single(git.Calls);
         var call = git.Calls[0];
         Assert.Contains("log", call);
@@ -59,7 +63,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
         var root = CreateRepo();
         var log = new StringBuilder();
         for (var i = 0; i < 10; i++)
-            log.Append(Marker).Append("\n\nsrc/hot.cs\n");
+            log.Append(Commit("src/hot.cs"));
 
         var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(log.ToString()))).Analyze(Context(root, "src/hot.cs", "src/cold.cs"));
 
@@ -73,7 +77,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
     public void FirstFileWinsATie()
     {
         var root = CreateRepo();
-        var log = $"{Marker}\n\nsrc/b.cs\nsrc/a.cs\n";
+        var log = Commit("src/b.cs", "src/a.cs");
 
         var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(log))).Analyze(Context(root, "src/a.cs", "src/b.cs"));
 
@@ -84,7 +88,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
     public void BackslashPathsInTheChangedListMatchGitPaths()
     {
         var root = CreateRepo();
-        var log = $"{Marker}\n\nsrc/a.cs\n{Marker}\n\nsrc/a.cs\n";
+        var log = Commit("src/a.cs") + Commit("src/a.cs");
 
         var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(log))).Analyze(Context(root, "src\\a.cs"));
 
@@ -100,22 +104,41 @@ public class HotspotChurnAnalyzerTests : IDisposable
         var result = new HotspotChurnAnalyzer(git).Analyze(Context(root, "src/a.cs"));
 
         Assert.Equal("Hotspot churn skipped (timeout).", result.Summary);
-        Assert.Equal(0.0, result.Weight);
-        Assert.Equal(0.0, result.RawScore);
-        Assert.Empty(result.Findings);
+        Assert.Equal("timeout", result.SkippedReason);
+        Assert.Equal(1.0, result.Weight);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("PrRisk-DimensionSkipped", finding.Id);
+        Assert.Equal(Severity.Info, finding.Severity);
+        Assert.Contains("Hotspot churn did not run (timeout)", finding.Message);
     }
 
-    [Fact]
-    public void ASkippedDimensionDoesNotMoveTheRiskScore()
+    [Theory]
+    [InlineData(0.9)]
+    [InlineData(0.2)]
+    public void ASkippedDimensionNeverLowersTheRiskScore(double otherScore)
     {
         var root = CreateRepo();
         var skipped = new HotspotChurnAnalyzer(new FakeGitRunner(new GitRunResult(-1, "", TimedOut: true))).Analyze(Context(root, "src/a.cs"));
-        var other = new DimensionResult { Dimension = "Other", RawScore = 0.8, Weight = 1.0 };
+        var other = new DimensionResult { Dimension = "Other", RawScore = otherScore, Weight = 1.0 };
 
         var withSkipped = RiskAggregator.Aggregate(new[] { other, skipped });
         var without = RiskAggregator.Aggregate(new[] { other });
 
-        Assert.Equal(without.RiskScore, withSkipped.RiskScore);
+        Assert.True(withSkipped.RiskScore >= without.RiskScore, $"{withSkipped.RiskScore} < {without.RiskScore}");
+        Assert.Contains(withSkipped.Findings, f => f.Id == "PrRisk-DimensionSkipped");
+    }
+
+    [Fact]
+    public void ASkippedDimensionKeepsTheRiskScoreFindingOfARiskyPullRequest()
+    {
+        var root = CreateRepo();
+        var skipped = new HotspotChurnAnalyzer(new FakeGitRunner(new GitRunResult(-1, "", TimedOut: true))).Analyze(Context(root, "src/a.cs"));
+        var risky = new DimensionResult { Dimension = "Risky", RawScore = 1.0, Weight = 1.0 };
+
+        var result = RiskAggregator.Aggregate(new[] { risky, skipped }, riskScoreThreshold: 70);
+
+        Assert.Equal(100, result.RiskScore);
+        Assert.Contains(result.Findings, f => f.Id == "PrRisk-RiskScore");
     }
 
     [Fact]
@@ -134,7 +157,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
     public void ReachingTheCommitCapIsReported()
     {
         var root = CreateRepo();
-        var log = $"{Marker}\n\nsrc/a.cs\n{Marker}\n\nsrc/a.cs\n{Marker}\n\nsrc/a.cs\n";
+        var log = Commit("src/a.cs") + Commit("src/a.cs") + Commit("src/a.cs");
 
         var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(log)), maxCommits: 3).Analyze(Context(root, "src/a.cs"));
 
@@ -148,7 +171,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
     {
         var root = CreateRepo();
         // The last line stopped in the middle of "src/a.cs"; as "src/a.c" it must not count for a file of that name.
-        var log = $"{Marker}\n\nsrc/a.cs\n{Marker}\n\nsrc/a.c";
+        var log = Commit("src/a.cs") + $"{Marker}\0\nsrc/a.c";
         var git = new FakeGitRunner(new GitRunResult(0, log, Truncated: true));
 
         var result = new HotspotChurnAnalyzer(git).Analyze(Context(root, "src/a.c", "src/a.cs"));
@@ -161,7 +184,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
     {
         var root = CreateRepo();
         File.WriteAllText(Path.Combine(root, ".git", "shallow"), "0123456789abcdef0123456789abcdef01234567\n");
-        var log = $"{Marker}\n\nsrc/a.cs\n";
+        var log = Commit("src/a.cs");
 
         var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(log))).Analyze(Context(root, "src/a.cs"));
 
@@ -216,7 +239,7 @@ public class HotspotChurnAnalyzerTests : IDisposable
         var result = new HotspotChurnAnalyzer(git).Analyze(Context(root, "src/a.cs"), new AnalysisBudget(TimeSpan.Zero));
 
         Assert.Equal("Hotspot churn skipped (time budget).", result.Summary);
-        Assert.Equal(0.0, result.Weight);
+        Assert.Equal("time budget", result.SkippedReason);
         Assert.Empty(git.Calls);
     }
 

@@ -18,7 +18,7 @@ public sealed class ConditionalLogicAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalConditionals;
             var rawScore = NormalizeToUnit(total, threshold);
-            // A finding exists only for a function whose own count is over the per-function limit; the PR total scores the dimension and appears in the summary.
+            // The PR total scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
             var limit = config.WarnIfFunctionConditionalOver;
             var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.ConditionalCount, limit);
             return new DimensionResult
@@ -26,9 +26,7 @@ public sealed class ConditionalLogicAnalyzer : IDimensionAnalyzer
                 Dimension = Name, RawScore = rawScore, Weight = config.Weights.ConditionalLogic,
                 Level = DeriveLevel(rawScore),
                 Summary = AstFindingBuilder.BuildSummary(
-                    $"{total} conditional(s) in total (AST, scored against {threshold}).", offenders, f => f.ConditionalCount, limit),
-                Findings = AstFindingBuilder.BuildFindings(
-                    "PrRisk-ConditionalLogic", offenders, f => f.ConditionalCount, limit, "{0} conditional(s)")
+                    $"{total} conditional(s) in total (AST, scored against {threshold}).", offenders, f => f.ConditionalCount, limit)
             };
         }
 

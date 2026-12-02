@@ -53,13 +53,13 @@ public class PrRiskPerformanceTests : IDisposable
         var log = new StringBuilder();
         for (var k = 0; k < CommitCount; k++)
         {
-            log.Append('\u0001').Append("\n\n");
+            log.Append("\u0001\0\n");
             var f = k % ChangedFileCount;
-            log.Append("src/pkg").Append(f).Append("/mod").Append(f).Append(".cs\n");
-            log.Append("src/other/x").Append(k).Append(".cs\n");
-            log.Append("docs/readme").Append(k).Append(".md\n");
+            log.Append("src/pkg").Append(f).Append("/mod").Append(f).Append(".cs\0");
+            log.Append("src/other/x").Append(k).Append(".cs\0");
+            log.Append("docs/readme").Append(k).Append(".md\0");
             if (k % 4 == 0 && f != 0)
-                log.Append("src/pkg0/mod0.cs\n");
+                log.Append("src/pkg0/mod0.cs\0");
         }
         return log.ToString();
     }
@@ -94,7 +94,7 @@ public class PrRiskPerformanceTests : IDisposable
         var results = PrRiskSkill.RunAnalyzers(analyzers, context, new PrRiskConfig(), AnalysisBudget.Unlimited());
 
         Assert.Equal("Hotspot churn skipped (timeout).", results[0].Summary);
-        Assert.Equal(0.0, results[0].Weight);
+        Assert.Equal("timeout", results[0].SkippedReason);
         Assert.Equal("BlastRadius", results[1].Dimension);
         Assert.StartsWith("~0 downstream importer(s)", results[1].Summary);
     }

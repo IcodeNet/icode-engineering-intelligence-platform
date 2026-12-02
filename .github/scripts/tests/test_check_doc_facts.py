@@ -150,6 +150,12 @@ class FactsGuardTests(unittest.TestCase):
         problems = tree.problems()
         self.assertTrue(any(p.startswith(facts.ARTIFACT_WRITER) and "cannot extract" in p for p in problems), problems)
 
+    def test_a_constant_split_over_two_lines_is_not_skipped_silently(self):
+        tree = Tree(self)
+        tree.edit(facts.AI_AUDIT, 'public const string Timeout = "timeout";', 'public const string Timeout =\n        "timeout";')
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(facts.AI_AUDIT) and "cannot extract every `const string`" in p for p in problems), problems)
+
     def test_missing_source_file_is_a_problem_not_a_skip(self):
         tree = Tree(self)
         (tree.root / facts.AI_AUDIT).unlink()

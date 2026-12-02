@@ -212,8 +212,12 @@ public class BlastRadiusAnalyzerTests : IDisposable
             new AnalysisBudget(TimeSpan.Zero));
 
         Assert.Equal("Blast radius skipped (time budget).", result.Summary);
-        Assert.Equal(0.0, result.Weight);
-        Assert.Empty(result.Findings);
+        Assert.Equal(1.2, result.Weight);
+        Assert.Equal("time budget", result.SkippedReason);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("PrRisk-DimensionSkipped", finding.Id);
+        Assert.Equal(Severity.Info, finding.Severity);
+        Assert.Contains("Blast radius did not run (time budget)", finding.Message);
     }
 
     [Fact]
