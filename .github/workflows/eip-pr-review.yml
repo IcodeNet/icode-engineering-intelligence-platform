@@ -58,6 +58,16 @@ on:
         required: false
         default: ""
         type: string
+      eip-repository:
+        description: "Repository (<owner>/<name>) that the workflow checks out for the Review Host and the scripts (eip-ref) and downloads the prebuilt Review Host from (eip-version). Default: the upstream EIP repository. Set it to a mirror or a fork, for example on GitHub Enterprise Server or in an organisation that hosts its own copy. The value must look like owner/name. It names where the code comes from; it does not change who must have signed the release (see eip-signer-repository). The repository is read with the run's token or the eip-repo-token secret."
+        required: false
+        default: IcodeNet/icode-engineering-intelligence-platform
+        type: string
+      eip-signer-repository:
+        description: "Repository (<owner>/<name>) whose release workflow (.github/workflows/release.yml) must have built and attested the prebuilt Review Host. Default: the upstream EIP repository, which is right for a mirror that re-hosts the upstream release assets unmodified. A fork that builds its own releases sets its own repository here. Build provenance is always verified; there is no way to skip it. Used only with eip-version."
+        required: false
+        default: IcodeNet/icode-engineering-intelligence-platform
+        type: string
       engine:
         description: "Review engine. reviewhost (default): the Review Host, which needs eip-ref. bootstrap: the deprecated Python engine, planned for removal one release later; it prints a deprecation warning, needs an empty eip-ref and runs only with advisory-only true (a gating run is refused). Any other value fails the run."
         required: false
@@ -249,6 +259,25 @@ jobs:
               exit 1
               ;;
           esac
+
+      # eip-repository and eip-signer-repository name the repositories that supply code and provenance. They are checked before any
+      # checkout, and reach the script through env only; the value is never echoed, so a malformed one cannot inject a workflow command.
+      - name: Validate EIP repository inputs
+        shell: bash
+        env:
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
+        run: |
+          set -euo pipefail
+          check() {
+            local name="$1" value="$2"
+            if [[ ! "${value}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ || "${value}" == */. || "${value}" == */.. ]]; then
+              echo "::error title=${name} is not owner/name::${name} must look like owner/name (letters, digits, '.', '_' and '-')"
+              exit 1
+            fi
+          }
+          check eip-repository "${EIP_REPOSITORY}"
+          check eip-signer-repository "${EIP_SIGNER_REPOSITORY}"
 
       - name: Validate artifact-retention-days
         shell: bash
@@ -487,7 +516,7 @@ jobs:
         if: ${{ inputs.eip-ref != '' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          repository: IcodeNet/icode-engineering-intelligence-platform
+          repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
@@ -563,7 +592,7 @@ jobs:
         if: ${{ inputs.engine == 'bootstrap' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          repository: IcodeNet/icode-engineering-intelligence-platform
+          repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
@@ -581,7 +610,8 @@ jobs:
         shell: bash
         env:
           EIP_VERSION: ${{ inputs.eip-version }}
-          EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
           EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
           EIP_DEST_DIR: ${{ runner.temp }}/eip-host
           GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
@@ -1261,6 +1291,25 @@ jobs:
               ;;
           esac
 
+      # eip-repository and eip-signer-repository name the repositories that supply code and provenance. They are checked before any
+      # checkout, and reach the script through env only; the value is never echoed, so a malformed one cannot inject a workflow command.
+      - name: Validate EIP repository inputs
+        shell: bash
+        env:
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
+        run: |
+          set -euo pipefail
+          check() {
+            local name="$1" value="$2"
+            if [[ ! "${value}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ || "${value}" == */. || "${value}" == */.. ]]; then
+              echo "::error title=${name} is not owner/name::${name} must look like owner/name (letters, digits, '.', '_' and '-')"
+              exit 1
+            fi
+          }
+          check eip-repository "${EIP_REPOSITORY}"
+          check eip-signer-repository "${EIP_SIGNER_REPOSITORY}"
+
       - name: Validate baseline-retention-days
         shell: bash
         env:
@@ -1301,7 +1350,7 @@ jobs:
       - name: Checkout EIP (Review Host)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          repository: IcodeNet/icode-engineering-intelligence-platform
+          repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
@@ -1360,7 +1409,8 @@ jobs:
         shell: bash
         env:
           EIP_VERSION: ${{ inputs.eip-version }}
-          EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
           EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
           EIP_DEST_DIR: ${{ runner.temp }}/eip-host
           GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}

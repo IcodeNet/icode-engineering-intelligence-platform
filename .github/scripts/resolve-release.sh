@@ -8,6 +8,7 @@
 #   EIP_VERSION      release tag, for example v1.2.0 (required)
 #   EIP_REPOSITORY   <owner>/<repo> that publishes the release (required)
 #   GH_TOKEN         token for gh (required)
+#   GITHUB_SERVER_URL, GH_HOST   on a server other than github.com, `gh` is pointed at it (eip-gh-host.sh)
 #   EIP_POLICY_DEST  file that receives the default policy (required)
 #   GITHUB_OUTPUT    receives commit=<40-hex SHA of the tag> and base-policy=<EIP_POLICY_DEST>
 set -euo pipefail
@@ -17,6 +18,14 @@ repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
 dest="${EIP_POLICY_DEST:?EIP_POLICY_DEST is required}"
 out="${GITHUB_OUTPUT:-/dev/null}"
 max_bytes=262144
+
+if [[ ! "${repo}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ || "${repo}" == */. || "${repo}" == */.. ]]; then
+  echo "::error::EIP_REPOSITORY must look like owner/name (letters, digits, '.', '_' and '-')"
+  exit 1
+fi
+# shellcheck source=eip-gh-host.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/eip-gh-host.sh"
+eip_gh_host_setup || exit 1
 
 if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
   echo "::error::eip-version must look like v1.2.3, got '${version}'"

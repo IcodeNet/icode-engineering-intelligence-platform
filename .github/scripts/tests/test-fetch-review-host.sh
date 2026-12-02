@@ -123,9 +123,11 @@ make_good "${root}/att"
 
 verify=true commit="${sha40}" stubpath="${root}/bin-ok:${PATH}"
 expect_pass "attestation verified with source ref, digest and hosted runners" "${root}/att" "${root}/dest-att"
-for want in "--source-ref refs/tags/v1.2.3" "--source-digest ${sha40}" "--deny-self-hosted-runners" "--signer-workflow acme-co/eip/.github/workflows/release.yml" "--repo acme-co/eip"; do
+upstream=IcodeNet/icode-engineering-intelligence-platform
+for want in "--source-ref refs/tags/v1.2.3" "--source-digest ${sha40}" "--deny-self-hosted-runners" "--signer-workflow ${upstream}/.github/workflows/release.yml" "--repo ${upstream}"; do
   grep -q -- "${want}" "${root}/gh-args.txt" || { echo "FAIL - gh verify missing: ${want}"; failures=$((failures + 1)); }
 done
+if grep -q -- "acme-co/eip" "${root}/gh-args.txt"; then echo "FAIL - the signer defaults to the repository that hosts the release"; failures=$((failures + 1)); else echo "ok   - the signer defaults to upstream, not to the repository that hosts the release"; fi
 
 stubpath="${root}/bin-noattest:${PATH}"
 expect_fail "missing gh attestation command fails" "${root}/att" "${root}/dest-att2"
@@ -139,6 +141,80 @@ expect_fail "missing expected commit fails" "${root}/att" "${root}/dest-att4"
 commit="not-a-sha"
 expect_fail "malformed expected commit fails" "${root}/att" "${root}/dest-att5"
 unset verify commit stubpath
+
+# 8b. a custom repository and signer, with a stub gh that serves the download from a directory and records every call
+mkdir -p "${root}/bin-rec"
+cat > "${root}/bin-rec/gh" <<STUB
+#!/bin/sh
+echo "\$@" >> "${root}/gh-calls.txt"
+echo "GH_HOST=\${GH_HOST:-} GH_ENTERPRISE_TOKEN=\${GH_ENTERPRISE_TOKEN:-} GH_TOKEN=\${GH_TOKEN:-}" >> "${root}/gh-env.txt"
+[ "\$1 \$2" = "attestation verify" ] && [ "\$3" = "--help" ] && exit 0
+if [ "\$1 \$2" = "release download" ]; then
+  dir=""; prev=""
+  for a in "\$@"; do [ "\$prev" = "--dir" ] && dir="\$a"; prev="\$a"; done
+  cp "${root}/dl/"* "\$dir/"
+  exit 0
+fi
+[ "\$1 \$2" = "attestation verify" ] && exit "\${STUB_VERIFY_RC:-0}"
+exit 0
+STUB
+chmod +x "${root}/bin-rec/gh"
+make_good "${root}/dl"
+
+run_dl() { # run_dl <dest> VAR=value ...  (download through the stub gh, attestation on)
+  local dest="$1"; shift
+  rm -f "${root}/gh-calls.txt" "${root}/gh-env.txt"
+  env -i PATH="${root}/bin-rec:${PATH}" RUNNER_ARCH=X64 EIP_VERSION=v1.2.3 EIP_DEST_DIR="${dest}" EIP_EXPECTED_COMMIT="${sha40}" GH_TOKEN=tok \
+    "$@" bash "${script}" >"${root}/out.log" 2>&1
+}
+want_call() { # want_call <label> <fragment> <file>
+  if grep -q -- "$2" "$3"; then echo "ok   - $1"; else echo "FAIL - $1 (missing: $2)"; cat "$3"; failures=$((failures + 1)); fi
+}
+
+# (a) a mirror that re-hosts the upstream assets: the download is from the mirror, the attestation is the upstream one
+if run_dl "${root}/dest-mirror" EIP_REPOSITORY=acme-co/eip-mirror; then
+  want_call "mirror: the release is downloaded from the mirror" "release download v1.2.3 --repo acme-co/eip-mirror" "${root}/gh-calls.txt"
+  want_call "mirror: --repo of the attestation is upstream" "attestation verify .* --repo ${upstream}" "${root}/gh-calls.txt"
+  want_call "mirror: the signer workflow is the upstream release workflow" "--signer-workflow ${upstream}/.github/workflows/release.yml" "${root}/gh-calls.txt"
+  [[ "$("${root}/dest-mirror/ReviewHost")" == "fake-review-host" ]] && echo "ok   - mirror: the binary extracts" || { echo "FAIL - mirror: no binary"; failures=$((failures + 1)); }
+else echo "FAIL - mirror run"; cat "${root}/out.log"; failures=$((failures + 1)); fi
+
+# (b) a fork that builds its own releases: the signer is the fork
+if run_dl "${root}/dest-fork" EIP_REPOSITORY=acme-co/eip-fork EIP_SIGNER_REPOSITORY=acme-co/eip-fork; then
+  want_call "fork: the release is downloaded from the fork" "release download v1.2.3 --repo acme-co/eip-fork" "${root}/gh-calls.txt"
+  want_call "fork: --repo of the attestation is the fork" "attestation verify .* --repo acme-co/eip-fork " "${root}/gh-calls.txt"
+  want_call "fork: the signer workflow is the fork's release workflow" "--signer-workflow acme-co/eip-fork/.github/workflows/release.yml" "${root}/gh-calls.txt"
+else echo "FAIL - fork run"; cat "${root}/out.log"; failures=$((failures + 1)); fi
+
+# a failed verification stops the run and names the signer; it is never skipped
+if run_dl "${root}/dest-vfail" EIP_REPOSITORY=acme-co/eip-mirror STUB_VERIFY_RC=1; then
+  echo "FAIL - a failed verification passed"; failures=$((failures + 1))
+elif [[ -e "${root}/dest-vfail/ReviewHost" ]]; then echo "FAIL - a failed verification left an executable"; failures=$((failures + 1))
+else grep -q "must have been built and attested by the release workflow of ${upstream}" "${root}/out.log" && echo "ok   - a failed verification fails closed and names the signer" || { echo "FAIL - signer not named"; cat "${root}/out.log"; failures=$((failures + 1)); }; fi
+
+# repository values are validated and never echoed
+for bad_repo in "eip" "acme-co/" "acme-co/eip extra" 'acme-co/$(id)' "acme-co/eip;id" "acme-co/.." "https://x/acme-co/eip" ""; do
+  if run_dl "${root}/dest-badrepo" "EIP_REPOSITORY=${bad_repo}"; then echo "FAIL - repository '${bad_repo}' accepted"; failures=$((failures + 1))
+  elif grep -q "EIP_REPOSITORY must look like owner/name" "${root}/out.log" || [[ -z "${bad_repo}" ]]; then echo "ok   - repository '${bad_repo}' is refused"
+  else echo "FAIL - repository '${bad_repo}' refused without the right message"; cat "${root}/out.log"; failures=$((failures + 1)); fi
+  if [[ -n "${bad_repo}" ]] && grep -qF -- "${bad_repo}" "${root}/out.log"; then echo "FAIL - the refused value '${bad_repo}' is echoed"; failures=$((failures + 1)); fi
+  if run_dl "${root}/dest-badsigner" EIP_REPOSITORY=acme-co/eip-mirror "EIP_SIGNER_REPOSITORY=${bad_repo}" && [[ -n "${bad_repo}" ]]; then echo "FAIL - signer '${bad_repo}' accepted"; failures=$((failures + 1))
+  elif [[ -n "${bad_repo}" ]]; then grep -q "EIP_SIGNER_REPOSITORY must look like owner/name" "${root}/out.log" && echo "ok   - signer '${bad_repo}' is refused" || { echo "FAIL - signer '${bad_repo}' refused without the right message"; failures=$((failures + 1)); }; fi
+  [[ -n "${bad_repo}" && ( -e "${root}/dest-badrepo/ReviewHost" || -e "${root}/dest-badsigner/ReviewHost" ) ]] && { echo "FAIL - an executable was left behind"; failures=$((failures + 1)); }
+done
+
+# the server URL: GH_HOST is set for a server other than github.com and for none other
+run_dl "${root}/dest-ghes" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com
+want_call "GHES: gh is pointed at the server of the job" "GH_HOST=ghes.example.com GH_ENTERPRISE_TOKEN=tok" "${root}/gh-env.txt"
+run_dl "${root}/dest-ghes2" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com:8443/
+want_call "GHES: a port and a trailing slash are accepted" "GH_HOST=ghes.example.com GH_ENTERPRISE_TOKEN=tok" "${root}/gh-env.txt"
+run_dl "${root}/dest-ghes3" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com GH_HOST=other.example.com GH_ENTERPRISE_TOKEN=ent
+want_call "GHES: a GH_HOST and a token that the caller sets are kept" "GH_HOST=other.example.com GH_ENTERPRISE_TOKEN=ent" "${root}/gh-env.txt"
+run_dl "${root}/dest-gh" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://github.com
+want_call "GitHub.com: GH_HOST stays unset" "GH_HOST= GH_ENTERPRISE_TOKEN= GH_TOKEN=tok" "${root}/gh-env.txt"
+if run_dl "${root}/dest-badurl" EIP_REPOSITORY=acme-co/eip-mirror 'GITHUB_SERVER_URL=https://x.example.com/evil path'; then echo "FAIL - a malformed server URL accepted"; failures=$((failures + 1)); else grep -q "GITHUB_SERVER_URL is not a plain" "${root}/out.log" && echo "ok   - a malformed server URL is refused" || { echo "FAIL - malformed URL message"; failures=$((failures + 1)); }; fi
+if run_dl "${root}/dest-ghesfail" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com STUB_VERIFY_RC=1; then echo "FAIL - GHES failed verification passed"; failures=$((failures + 1))
+else grep -q "GitHub-Enterprise-Server.md" "${root}/out.log" && grep -q "does not skip the check" "${root}/out.log" && echo "ok   - on a server other than github.com a failed verification says so and stops" || { echo "FAIL - GHES hint"; cat "${root}/out.log"; failures=$((failures + 1)); }; fi
 
 # 9. invalid version string
 if RUNNER_ARCH=X64 EIP_VERSION='v1.2.3; rm -rf /' EIP_LOCAL_ASSET_DIR="${root}/good" EIP_DEST_DIR="${root}/dest-ver" bash "${script}" >/dev/null 2>&1; then

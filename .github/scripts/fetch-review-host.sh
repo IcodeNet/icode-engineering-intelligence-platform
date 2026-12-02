@@ -7,7 +7,12 @@
 #
 # Environment:
 #   EIP_VERSION            release tag, for example v1.2.0 or the pre-release v1.2.0-rc.1 (required)
-#   EIP_REPOSITORY         <owner>/<repo> that publishes the release (required unless EIP_LOCAL_ASSET_DIR)
+#   EIP_REPOSITORY         <owner>/<repo> that publishes the release: the assets are downloaded from it (required unless EIP_LOCAL_ASSET_DIR)
+#   EIP_SIGNER_REPOSITORY  <owner>/<repo> whose .github/workflows/release.yml must have built and attested the archive (default
+#                          IcodeNet/icode-engineering-intelligence-platform). It is passed to `gh attestation verify` as --repo and
+#                          as the signer workflow's repository. A mirror that re-hosts the upstream assets unmodified keeps the
+#                          default, so the upstream attestations still verify; a fork that builds its own releases sets its own
+#                          repository. It never defaults to EIP_REPOSITORY: a repository does not vouch for its own releases.
 #   EIP_DEST_DIR           directory that receives the ReviewHost executable (required)
 #   GH_TOKEN               token for gh (required unless EIP_LOCAL_ASSET_DIR)
 #   EIP_EXPECTED_COMMIT    full commit SHA of the release tag; the attestation must be bound to it
@@ -16,6 +21,8 @@
 #                          (source ref, source commit, hosted runner); false skips it (tests only).
 #                          A missing `gh attestation` command is an error.
 #   RUNNER_ARCH            X64 or ARM64 (required; GitHub Actions sets it on every runner)
+#   GITHUB_SERVER_URL, GH_HOST   on a server other than github.com, `gh` is pointed at it (eip-gh-host.sh); see
+#                          docs/wiki/GitHub-Enterprise-Server.md, which says what is and is not verified there
 #   EIP_LOCAL_ASSET_DIR    test hook: read the two assets from this directory instead of the release
 set -euo pipefail
 
@@ -29,6 +36,17 @@ asset="eip-review-host-${rid}.tar.gz"
 version="${EIP_VERSION:?EIP_VERSION is required}"
 dest="${EIP_DEST_DIR:?EIP_DEST_DIR is required}"
 verify_attestation="${EIP_VERIFY_ATTESTATION:-true}"
+upstream="IcodeNet/icode-engineering-intelligence-platform"
+signer="${EIP_SIGNER_REPOSITORY:-${upstream}}"
+
+# <owner>/<name> as GitHub allows it; the value is never echoed, so a malformed one cannot inject a workflow command.
+repo_pattern='^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$'
+check_repo() { # check_repo <variable name> <value>
+  if [[ ! "$2" =~ ${repo_pattern} || "$2" == */. || "$2" == */.. ]]; then
+    echo "::error::$1 must look like owner/name (letters, digits, '.', '_' and '-')"
+    exit 1
+  fi
+}
 
 if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
   echo "::error::eip-version must look like v1.2.3 or v1.2.3-rc.1, got '${version}'"
@@ -41,6 +59,11 @@ if [[ "${rid}" == "linux-arm64" ]]; then
   missing_hint=" A release without ${asset} has no arm64 binary: build from source instead (leave eip-version empty and set eip-ref), or use an X64 runner."
 fi
 
+# On a server other than github.com `gh` is pointed at that server for the download and for the attestation lookup.
+# shellcheck source=eip-gh-host.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/eip-gh-host.sh"
+eip_gh_host_setup || exit 1
+
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
@@ -49,6 +72,7 @@ if [[ -n "${EIP_LOCAL_ASSET_DIR:-}" ]]; then
     || { echo "::error::${asset} and its checksum were not found in ${EIP_LOCAL_ASSET_DIR}.${missing_hint}"; exit 1; }
 else
   repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
+  check_repo EIP_REPOSITORY "${repo}"
   gh release download "${version}" --repo "${repo}" \
     --pattern "${asset}" --pattern "${asset}.sha256" --dir "${work}" \
     || { echo "::error::could not download ${asset} and its checksum from release ${version} of ${repo}. Check that the release exists and has binaries attached.${missing_hint}"; exit 1; }
@@ -69,8 +93,10 @@ echo "Checksum verified: ${actual}"
 
 # Provenance: proves the archive was built by this repository's release workflow, run from the
 # release tag, at the tag's commit, on a GitHub-hosted runner. Fails closed.
+# The repository that must have signed it is EIP_SIGNER_REPOSITORY: the upstream repository unless the caller names a fork that
+# builds its own releases. Verification cannot be switched off for a real run.
 if [[ "${verify_attestation}" == "true" ]]; then
-  repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
+  check_repo EIP_SIGNER_REPOSITORY "${signer}"
   commit="${EIP_EXPECTED_COMMIT:-}"
   if [[ ! "${commit}" =~ ^[0-9a-f]{40}$ ]]; then
     echo "::error::EIP_EXPECTED_COMMIT must be the full 40-character commit SHA of ${version}"
@@ -80,12 +106,18 @@ if [[ "${verify_attestation}" == "true" ]]; then
     echo "::error::gh attestation is not available; cannot verify build provenance"
     exit 1
   fi
-  gh attestation verify "${work}/${asset}" --repo "${repo}" \
-    --signer-workflow "${repo}/.github/workflows/release.yml" \
+  gh attestation verify "${work}/${asset}" --repo "${signer}" \
+    --signer-workflow "${signer}/.github/workflows/release.yml" \
     --source-ref "refs/tags/${version}" \
     --source-digest "${commit}" \
     --deny-self-hosted-runners \
-    || { echo "::error::build provenance verification failed for ${asset}"; exit 1; }
+    || {
+      echo "::error::build provenance verification failed for ${asset}: it must have been built and attested by the release workflow of ${signer}"
+      if [[ "${EIP_GH_HOST_NON_DEFAULT:-false}" == "true" ]]; then
+        echo "::error::the GitHub CLI is pointed at ${GH_HOST:-a server other than github.com}, so the attestation was looked up there. Attestation verification needs the attestation service of the server that holds the attestations; if that server does not offer it, the run stops here and does not skip the check. See docs/wiki/GitHub-Enterprise-Server.md"
+      fi
+      exit 1
+    }
   echo "Build provenance verified"
 fi
 

@@ -26,6 +26,14 @@ inputs:
     description: "Token that reads the EIP repository (release assets, attestations, default policy). The run's own token reads a public EIP repository; pass a token only when EIP is private or in another organisation."
     required: false
     default: ${{ github.token }}
+  eip-repository:
+    description: "Repository (<owner>/<name>) that publishes the release (eip-version) or supplies the source (eip-ref). Default: the upstream EIP repository. Set it to a mirror or a fork, for example on GitHub Enterprise Server. The value must look like owner/name; it is read with eip-repo-token. It does not change who must have signed the release (see eip-signer-repository)."
+    required: false
+    default: IcodeNet/icode-engineering-intelligence-platform
+  eip-signer-repository:
+    description: "Repository (<owner>/<name>) whose release workflow must have built and attested the prebuilt Review Host (eip-version). Default: the upstream EIP repository, which is right for a mirror that re-hosts the upstream release assets unmodified. A fork that builds its own releases sets its own repository here. Build provenance is always verified; there is no way to skip it."
+    required: false
+    default: IcodeNet/icode-engineering-intelligence-platform
   policy-path:
     description: "Repository-relative path of the repository policy file."
     required: false
@@ -127,6 +135,8 @@ runs:
         BASELINE_PATH: ${{ inputs.baseline-path }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         EVENT_NAME: ${{ github.event_name }}
+        EIP_REPOSITORY_INPUT: ${{ inputs.eip-repository }}
+        EIP_SIGNER_REPOSITORY_INPUT: ${{ inputs.eip-signer-repository }}
         BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         GITHUB_WORKSPACE: ${{ github.workspace }}
@@ -157,7 +167,7 @@ runs:
       shell: bash
       env:
         EIP_VERSION: ${{ inputs.eip-version }}
-        EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+        EIP_REPOSITORY: ${{ inputs.eip-repository }}
         EIP_POLICY_DEST: ${{ runner.temp }}/eip-base-policy.yml
         GH_TOKEN: ${{ inputs.eip-repo-token }}
         EIP_ACTION_PATH: ${{ github.action_path }}
@@ -169,7 +179,8 @@ runs:
       shell: bash
       env:
         EIP_VERSION: ${{ inputs.eip-version }}
-        EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+        EIP_REPOSITORY: ${{ inputs.eip-repository }}
+        EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
         EIP_EXPECTED_COMMIT: ${{ steps.release.outputs.commit }}
         EIP_DEST_DIR: ${{ runner.temp }}/eip-host
         GH_TOKEN: ${{ inputs.eip-repo-token }}
@@ -181,7 +192,7 @@ runs:
       if: ${{ steps.validate.outputs.mode == 'source' }}
       uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       with:
-        repository: IcodeNet/icode-engineering-intelligence-platform
+        repository: ${{ inputs.eip-repository }}
         ref: ${{ inputs.eip-ref }}
         path: .eip-repo
         token: ${{ inputs.eip-repo-token }}

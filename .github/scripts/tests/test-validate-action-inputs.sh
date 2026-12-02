@@ -16,6 +16,7 @@ printf '{}' > "${root}/ws/in-ws.json"
 run() { # run VAR=value ... -> sets rc; output in out.log and gh-output
   : > "${root}/gh-output"
   env -i PATH="${PATH}" \
+    EIP_REPOSITORY_INPUT=IcodeNet/icode-engineering-intelligence-platform EIP_SIGNER_REPOSITORY_INPUT=IcodeNet/icode-engineering-intelligence-platform \
     EIP_VERSION=v1.2.0 EIP_REF= POLICY_PATH=.github/eip/policy.yml POLICY_SOURCE=base ADVISORY_ONLY=true \
     UPLOAD_ARTIFACTS=true BUILD_COMMENT=false ARTIFACT_PREFIX=eip INGEST_DIR= BASELINE_PATH= \
     PR_NUMBER=7 BASE_SHA="${sha40}" HEAD_SHA="${sha40}" GITHUB_WORKSPACE="${root}/ws" RUNNER_TEMP="${root}/tmp" \
@@ -48,6 +49,17 @@ bad "a branch name as eip-ref" EIP_VERSION= EIP_REF=main
 bad "a short SHA as eip-ref" EIP_VERSION= EIP_REF=abc1234
 bad "an upper-case SHA as eip-ref" EIP_VERSION= EIP_REF="$(printf 'A%.0s' $(seq 1 40))"
 bad "no pull request number" PR_NUMBER=
+
+ok "a mirror as eip-repository" EIP_REPOSITORY_INPUT=acme-co/eip-mirror
+ok "a fork as signer" EIP_SIGNER_REPOSITORY_INPUT=acme-co/eip-fork
+ok "a repository name that starts with a dot" EIP_REPOSITORY_INPUT=acme-co/.github
+for value in "" "eip" "acme-co/" "/eip" "acme-co/eip/extra" "acme co/eip" "acme-co/eip;id" 'acme-co/$(id)' "acme-co/.." "acme-co/." "-acme/eip" "https://github.com/acme-co/eip" "acme-co/eip
+x"; do
+  bad "eip-repository '${value//$'\n'/\\n}' is refused" EIP_REPOSITORY_INPUT="${value}"
+  bad "eip-signer-repository '${value//$'\n'/\\n}' is refused" EIP_SIGNER_REPOSITORY_INPUT="${value}"
+done
+run EIP_REPOSITORY_INPUT='acme-co/eip;id'
+if grep -q 'eip;id' "${root}/out.log"; then echo "FAIL - the refused value is echoed"; failures=$((failures + 1)); else echo "ok   - the refused value is not echoed"; fi
 ok "merge_group event without a pull request number" PR_NUMBER= EVENT_NAME=merge_group
 bad "merge_group event without a base SHA" PR_NUMBER= EVENT_NAME=merge_group BASE_SHA=
 bad "merge_group event without a head SHA" PR_NUMBER= EVENT_NAME=merge_group HEAD_SHA=

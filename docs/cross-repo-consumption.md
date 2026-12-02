@@ -15,10 +15,50 @@ The callee workflow is `IcodeNet/icode-engineering-intelligence-platform/.github
 | EIP repo is public | Nothing in the EIP repo. The consumer organisation's Actions policy must allow reusable workflows from public repositories. |
 | EIP repo is private, consumer in the same organisation | EIP repo owner: **Settings → Actions → General → Access** → allow repositories in the organisation. |
 | EIP repo is private, consumer in another organisation of the same enterprise account | EIP repo owner: allow access from repositories in the enterprise. |
-| EIP repo is private, consumer in an unrelated organisation | Use a fork of EIP that the consumer organisation controls and call its workflow by the fork's own `uses:` path (the workflows name the upstream repository for their EIP checkout, so a fork needs those names changed), or ask the owner to grant access. |
+| EIP repo is private, consumer in an unrelated organisation | Use a fork or mirror of EIP that the consumer organisation controls, call its workflow by its own `uses:` path and name it in `eip-repository` (see [Mirrors and forks](#mirrors-and-forks)), or ask the owner to grant access. |
 | Consumer organisation restricts actions | Add the EIP workflow, pinned to a tag or SHA, to the allow list. |
 
 **PR comments:** EIP posts a sticky PR comment. If it does not appear, enable **Allow GitHub Actions to create and approve pull requests** under **Actions → General → Workflow permissions** in the consumer organisation or repository.
+
+### Mirrors and forks
+
+By default the review workflow and the action take EIP from the upstream repository: the checkout for `eip-ref`, the release download for `eip-version` and the build provenance check all name it. Two inputs change that.
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `eip-repository` | `IcodeNet/icode-engineering-intelligence-platform` | Repository (`owner/name`) that the workflow checks out for `eip-ref` and downloads the prebuilt Review Host from for `eip-version`. Use a mirror or a fork. The value is checked against `owner/name` before any checkout and reaches the scripts through the environment only. It is read with the run's token or the `eip-repo-token` secret. It does not change who must have signed the release. |
+| `eip-signer-repository` | `IcodeNet/icode-engineering-intelligence-platform` | Repository whose `.github/workflows/release.yml` must have built and attested the prebuilt Review Host. It is passed to `gh attestation verify` as `--repo` and as the repository of `--signer-workflow`. Used only with `eip-version`. It never defaults to `eip-repository`, so a mirror or fork that does not name its signer fails verification instead of vouching for itself. |
+
+Build provenance is always verified for a prebuilt binary. No input turns it off. Which attestations hold depends on who built the release you download:
+
+| Situation | `eip-repository` | `eip-signer-repository` | What is verified |
+|-----------|------------------|-------------------------|------------------|
+| Upstream (default) | default | default | The archive was built by the upstream release workflow, from the release tag, at the tag's commit, on a GitHub-hosted runner. |
+| (a) A mirror that copies the upstream release assets and git history unmodified | the mirror | default (upstream) | The checksum comes from the mirror's copy of the asset. The attestation is the upstream one, looked up for the archive's digest, so it still proves that the upstream release workflow built these bytes. The mirror needs no attestations of its own. The tag in the mirror must point at the upstream tag's commit, because the attestation is bound to that commit. |
+| (b) A fork that builds and attests its own releases with its own `release.yml` | the fork | the fork | The archive was built by the fork's release workflow. The check proves that the fork built it, not that the fork's code equals upstream's: the fork is the trust anchor. |
+| A mirror of the source only, without release assets | the mirror | not used | Build from source: leave `eip-version` empty and set `eip-ref`. No attestation applies, so the commit is the trust: pin `eip-ref` to a full 40-character SHA that you have reviewed. |
+
+Rules that hold in every case:
+
+- With `eip-version` set, `eip-ref` must be the commit that the tag points at in `eip-repository`; the workflow fetches the tag there and compares.
+- The attestation lookup runs against the server that `gh` is pointed at. On GitHub.com that is GitHub.com, which serves the upstream attestations for case (a). On another server the lookup goes to that server; see [GitHub Enterprise Server](wiki/GitHub-Enterprise-Server.md).
+- A failed verification stops the run before the archive is extracted. The error names the signer repository that was required.
+- The other reusable workflows (`eip-record-pr-outcome.yml`, `eip-trend-report.yml`, `eip-delivery-metrics.yml`, `eip-findings-to-workitems.yml` and `eip-publish-fork-comment.yml`) check out the upstream repository for their scripts and take no `eip-repository` input. A mirror or fork that uses them names its own repository in the `repository:` of that checkout in its copy of the workflow. `tools/rollout/onboard.sh` names the upstream repository as a constant, so that a rollout cannot be redirected by an argument or the environment.
+
+Caller example for a fork that builds its own releases:
+
+```yaml
+jobs:
+  eip:
+    uses: acme-co/eip-fork/.github/workflows/eip-pr-review.yml@0123456789abcdef0123456789abcdef01234567 # v1.3.0
+    with:
+      eip-repository: acme-co/eip-fork
+      eip-signer-repository: acme-co/eip-fork
+      eip-ref: 0123456789abcdef0123456789abcdef01234567
+      eip-version: v1.3.0
+    secrets:
+      eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
+```
 
 ---
 
@@ -415,6 +455,8 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | `eip-version` | empty | Release tag such as `v1.3.0`, or a pre-release tag such as `v1.3.0-rc.1`. Downloads the prebuilt Review Host of that release for the runner's architecture (linux-x64 or linux-arm64). Set this or `eip-ref`. The reusable workflow and the action accept the same forms. |
 | `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. Any 40-character SHA is accepted, including a commit that only exists in the fork network of the EIP repository, so use only a SHA you have reviewed and trust. |
 | `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
+| `eip-repository` | `IcodeNet/icode-engineering-intelligence-platform` | Repository (`owner/name`) that publishes the release (`eip-version`) or supplies the source (`eip-ref`). Use a mirror or a fork; see [Mirrors and forks](#mirrors-and-forks). It does not change who must have signed the release. |
+| `eip-signer-repository` | `IcodeNet/icode-engineering-intelligence-platform` | Repository whose `release.yml` must have built and attested the prebuilt Review Host (`eip-version`). The upstream default is right for a mirror that copies the upstream release assets; a fork that builds its own releases names itself. Provenance is always verified. |
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |
 | `policy-source` | `base` | `base` reads the policy from the pull request base commit as data; `head` reads the checkout's copy. Same rules as the workflow input. |
 | `advisory-only` | `"true"` | `"true"`: a failed gate does not fail the step. `"false"`: it does. |

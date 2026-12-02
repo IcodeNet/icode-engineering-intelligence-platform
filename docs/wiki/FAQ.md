@@ -70,7 +70,7 @@ Use the same full commit SHA in `uses:` and in `eip-ref:`. The SHA is the recomm
 
 ## Does it work with a private mirror of EIP?
 
-Not by changing `uses:` alone. The workflow, the action and the outcome and trend workflows check out and download from `IcodeNet/icode-engineering-intelligence-platform` by name, so a mirror needs a fork of EIP whose workflow files name the mirror. Use a fork you control and review, call it by its own `uses:` path, and pass `eip-repo-token` when the caller's token cannot read it. See [cross-repo-consumption.md](../cross-repo-consumption.md#5-cross-organisation-token).
+Yes. Set `eip-repository` to the mirror (`owner/name`) and call the mirror's workflow by its own `uses:` path. Pass `eip-repo-token` when the caller's token cannot read the mirror. A mirror that copies the upstream release assets keeps the default `eip-signer-repository`, so the upstream build provenance still verifies; a fork that builds its own releases names itself there. Verification is never skipped. The other reusable workflows (outcome, trend, delivery metrics, work items, fork comment) name the upstream repository in their own checkout, so a mirror edits that line in its copy. See [Mirrors and forks](../cross-repo-consumption.md#mirrors-and-forks) and [GitHub Enterprise Server](GitHub-Enterprise-Server.md).
 
 ## What does it cost?
 

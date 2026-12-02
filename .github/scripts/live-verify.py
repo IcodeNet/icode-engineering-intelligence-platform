@@ -411,7 +411,7 @@ def release_check(env):
 
         # 1. fetch-review-host.sh: the script adopters run (download, checksum, provenance, archive shape, extraction).
         try:
-            code, last = fetch_script({"EIP_VERSION": tag, "EIP_REPOSITORY": repo, "EIP_EXPECTED_COMMIT": commit,
+            code, last = fetch_script({"EIP_VERSION": tag, "EIP_REPOSITORY": repo, "EIP_SIGNER_REPOSITORY": repo, "EIP_EXPECTED_COMMIT": commit,
                                        "EIP_DEST_DIR": binary_dir})
         except (OSError, subprocess.SubprocessError) as error:
             code, last = 1, "the script could not run: " + type(error).__name__
