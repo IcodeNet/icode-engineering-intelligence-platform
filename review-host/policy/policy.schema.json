@@ -89,7 +89,7 @@
               "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor.", "type": "string"},
               "message": {"description": "Finding message. Default: Custom rule '<id>' matched.", "type": "string"},
               "suggestion": {"description": "How to fix it.", "type": "string"},
-              "replacement": {"description": "Optional regular expression replacement ($1, ${name}, $& and $$) applied to the matched line; the result is the fix that findings.json, results.sarif and, when review.suggestions is on, a pull request suggestion carry. An empty text removes the line. At most 500 characters and 10 lines. Only a matched added line gets a fix.", "type": "string"},
+              "replacement": {"description": "Optional regular expression replacement ($1, ${name}, $& and $$) applied to the matched line; the result is the fix that findings.json, results.sarif and, when review.suggestions is on, a pull request suggestion carry. An empty text removes the line. At most 500 characters and 10 lines. Only a matched added line gets a fix. A replacement that uses $& or a group repeats the matched text, so a secret on that line that SecretScan does not detect would be repeated in findings.json, results.sarif and the suggestion; never put a secret in a matched line or rely on a replacement to drop one.", "type": "string"},
               "addedLinesOnly": {"description": "true (default): match the added lines of the pull request diff. false: match every line of each changed file.", "type": ["boolean", "integer", "string"]}
             },
             "additionalProperties": false

@@ -333,7 +333,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | Input | Default | Effect |
 |-------|---------|--------|
 | `eip-version` | empty | Release tag such as `v1.2.0` (exactly `v<major>.<minor>.<patch>`). Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. |
-| `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. |
+| `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. Any 40-character SHA is accepted, including a commit that only exists in the fork network of the EIP repository, so use only a SHA you have reviewed and trust. |
 | `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |
 | `policy-source` | `base` | `base` reads the policy from the pull request base commit as data; `head` reads the checkout's copy. Same rules as the workflow input. |
@@ -350,12 +350,14 @@ AI and storage credentials are not inputs. Set the variables of your `ai.provide
 
 | Output | Value |
 |--------|-------|
-| `gate-passed`, `risk-tier`, `active-findings` | From `run-summary.json`, as in the workflow outputs. Empty when no summary was written. |
+| `gate-passed`, `risk-tier`, `active-findings` | From `run-summary.json`, as in the workflow outputs. Each is written only when it has the expected shape (`true` or `false`; `Low`, `Medium` or `High`; a non-negative whole number); any other value is a warning and the output stays empty. All three are empty when no summary was written. |
 | `policy-source-used` | `base`, `head` or `head-fallback`. |
 | `eip-commit` | Commit of the release tag, or `eip-ref`. |
 | `output-dir` | Directory of the artefacts, under `$RUNNER_TEMP`. |
 | `findings-path`, `report-path`, `sarif-path`, `routing-path`, `run-summary-path` | Path of each artefact the host wrote; empty for one it did not write. |
 | `comment-path`, `risk-label` | With `build-comment`: the comment body (it starts with `<!-- REVIEW_HOST_REPORT -->`) and `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`. |
+
+With `advisory-only: "true"`, the step succeeds even when the Review Host crashes or rejects its configuration (exit status 2 or higher), and `gate-passed` is then empty. A follow-on step that enforces the gate treats an empty `gate-passed` as a failure, for example `if: steps.eip.outputs.gate-passed != 'true'`, and not only `== 'false'`.
 
 ### Safety and permissions
 
