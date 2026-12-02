@@ -18,6 +18,9 @@ public sealed class AzureDevOpsCredential
         Token = token;
     }
 
+    /// <summary>A fixed text, so a credential that reaches a log line or an exception message by string interpolation shows no token.</summary>
+    public override string ToString() => "AzureDevOpsCredential(redacted)";
+
     internal void ApplyTo(HttpRequestMessage request)
     {
         if (UseBearer)

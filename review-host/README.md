@@ -103,18 +103,18 @@ EIP follows a **secrets-outside-config** model so credentials are not in policy 
 
 1. **Resolve** — At startup, the host calls `AzureDevOpsCredentialResolver.GetCredential()`: read PAT from env, or run `az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798` and use the token. No credential is ever logged or printed.
 2. **Use** — The credential object is passed only into the work-item provider. It is used solely to call `ApplyTo(HttpRequestMessage)`, which sets the `Authorization` header (Basic for PAT, Bearer for `az` token). The token is never serialized or written to disk.
-3. **When missing** — If no credential is available, work-item context is skipped (console message suggests setting PAT or `az login`). No crash; other plugins still run.
+3. **When missing** — If no credential is available, work-item context is skipped and the host adds one Info `EIP-Config` note (`WorkItemContextSetup.NoCredentialNote`) that names `EIP_AZURE_DEVOPS_PAT`, the `azure-devops-pat` secret and `az login`. A missing organisation or project adds one more note when the pull request links work items. No crash; other plugins still run.
 
 **Setup:**
 
 - **Local:** Either set `EIP_AZURE_DEVOPS_PAT` (or `AZURE_DEVOPS_PAT`) in your environment, or run `az login` and leave PAT unset — the host will use the Azure CLI token. Org/project can come from policy (`businessContext.azureDevOpsOrg` / `azureDevOpsProject`) or from `EIP_AZURE_DEVOPS_ORG` / `EIP_AZURE_DEVOPS_PROJECT`.
-- **CI (e.g. GitHub Actions):** Add a repo or org secret for the PAT (e.g. `EIP_AZURE_DEVOPS_PAT`), map it to the same env var in the workflow, and pass it into the job that runs the host. Do not put the PAT in the workflow YAML or in policy.
+- **CI (GitHub Actions):** With the reusable workflow, pass a repository or organisation secret as `azure-devops-pat` (scope Work Items: Read); the workflow maps it to `EIP_AZURE_DEVOPS_PAT` for the host step on pull request runs only. With the composite action, set `EIP_AZURE_DEVOPS_PAT` in the `env:` of the step that uses it. Do not put the PAT in the workflow YAML or in policy.
 
 **Security alignment:**
 
 - **No secrets in config** — Policy files may contain org/project names and URLs; they must not contain PATs, API keys, or connection strings.
 - **No secrets in artifacts** — findings.json, report.md, results.sarif, run-summary.json, and routing.json never include credentials.
-- **No credential logging** — The host does not log the PAT, the `az` token, or any part of them. Only presence/absence of credential can be inferred from messages like "Work item context skipped" or "fetch returned no data".
+- **No credential logging** — The host does not log the PAT, the `az` token, or any part of them. `AzureDevOpsCredential.ToString()` returns a fixed text, so an interpolated credential shows no token. Only presence/absence of credential can be inferred from messages like "Work item context skipped" or "fetch returned no data".
 - **Short-lived tokens** — When using `az`, the token is from `get-access-token` and is short-lived; when using a PAT, use a PAT with the minimum scope needed (e.g. Work Items Read) and rotate it regularly.
 
 ```bash

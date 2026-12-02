@@ -188,7 +188,7 @@ The full file also sets `businessContext` for a repository that tracks work in G
     enabled: true
     workItemLinkCheckEnabled: true
     workItemRequireRef: true   # advisory finding when a PR has no #123 or AB#456 reference
-    fetchFullContext: true     # load linked Azure DevOps work items (set org and project; the workflow passes no Azure DevOps credential, so the host skips the full context unless its environment has one)
+    fetchFullContext: true     # load linked Azure DevOps work items (set org and project, and pass the azure-devops-pat secret; without a credential the host adds one note and skips the full context)
   ```
 
   A section in your repository policy replaces the base section as a whole, so list every key you need. Without `enabled: true` the section is off.
