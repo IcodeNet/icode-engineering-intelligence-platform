@@ -13,7 +13,7 @@ public sealed record CallViewMessage(int From, int To, string Callee);
 
 /// <summary>
 /// The call view of a change: the classes and modules of the changed functions and of their direct callers and callees in the changed files,
-/// and the calls between them that resolve by name within the parsed files. <see cref="Participants"/> are in the order they first appear in
+/// and the calls between them that resolve from what the caller's file declares. <see cref="Participants"/> are in the order they first appear in
 /// <see cref="Messages"/>; a message names participants by their index in that list.
 /// </summary>
 public sealed record CallViewDiagram(IReadOnlyList<CallViewParticipant> Participants, IReadOnlyList<CallViewMessage> Messages);
@@ -44,7 +44,7 @@ public static class CallViewMermaid
 
     // Words that start a Mermaid directive or interaction in some diagram type. Kept as text with a trailing underscore, so they never act as keywords.
     private static readonly Regex DirectiveWords = new(
-        @"\b(click|call|href|link|links|init|initialize|properties|details)\b",
+        @"(?<![A-Za-z0-9])(click|call|href|link|links|init|initialize|properties|details)(?![A-Za-z0-9])",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
     /// <summary>
@@ -116,7 +116,7 @@ public static class CallViewMermaid
         lines.Add("<details>");
         lines.Add($"<summary><strong>{Title}</strong></summary>");
         lines.Add("");
-        lines.Add("Lifelines are the classes and modules of the changed functions and of their direct callers and callees in the changed files. An arrow is a call that resolves by name within the parsed files, in source order within each caller; calls into files that were not parsed are not drawn.");
+        lines.Add("Lifelines are the classes and modules of the changed functions and of their direct callers and callees in the changed files. An arrow is a call, in source order within each caller, that resolves from what the caller's file declares: its own class or module, an imported symbol or module, or a receiver whose class the file shows (`new`, a typed field, property, parameter or local, or the class name). Other calls, including library calls, constructors and property access, are not drawn.");
         lines.Add("");
         lines.AddRange(Render(diagram));
         lines.Add("");

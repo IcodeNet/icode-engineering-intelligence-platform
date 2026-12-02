@@ -9,8 +9,8 @@ namespace ReviewHost.Skills.CallGraph;
 /// <summary>
 /// Builds the call view of a change for <c>report.md</c>: the changed functions (diff lines mapped to the spans of the functions that tree-sitter
 /// parses), their direct callers and callees in the changed files, and the calls between them. Deterministic and display-only: it never adds a
-/// finding and never affects the gate. A call is drawn only when its name resolves within the parsed files to the functions of one class or module;
-/// a name that two classes declare, or that no parsed file declares, is not drawn. When the view is larger than
+/// finding and never affects the gate. A call is drawn only when <see cref="ResolutionIndex"/> resolves it to one class or module of the parsed files
+/// from what the caller's file declares (its own class or module, a typed name, a <c>new</c>, or an import); any other call is not drawn. When the view is larger than
 /// <see cref="CallViewMermaid.MaxParticipants"/> participants or <see cref="CallViewMermaid.MaxMessages"/> messages, or when no call resolves,
 /// there is no diagram and one analysis limit in the area <see cref="CallViewMermaid.LimitArea"/> says why.
 /// </summary>
@@ -19,7 +19,11 @@ public sealed class ChangeCallViewBuilder : IDisposable
     /// <summary>The most changed source files that are parsed for the call view; a larger change has no diagram.</summary>
     public const int MaxFiles = 40;
 
-    private static readonly HashSet<string> SelfReceivers = new(StringComparer.Ordinal) { "this", "self" };
+    /// <summary>The most functions that are read from the changed source files for the call view; a larger change has no diagram.</summary>
+    public const int MaxFunctions = 5_000;
+
+    /// <summary>The most characters of changed source that are parsed for the call view in one run; a larger change has no diagram.</summary>
+    public const int MaxCharacters = 2_000_000;
 
     private readonly Dictionary<string, Language> _languages = new(StringComparer.Ordinal);
     private bool _disposed;
@@ -47,104 +51,116 @@ public sealed class ChangeCallViewBuilder : IDisposable
 
         var changedLines = ChangedLines(unifiedDiff);
         var withoutDiff = string.IsNullOrWhiteSpace(unifiedDiff);
-        var functions = new List<ParsedFunction>();
+        var files = new List<ParsedFile>();
         var changed = new HashSet<ParsedFunction>(ReferenceEqualityComparer.Instance);
+        var functionCount = 0;
+        long characters = 0;
         foreach (var file in sources)
         {
             var read = SafeFileReader.ReadText(repoRoot, file);
             if (read.Status != SafeReadStatus.Ok || string.IsNullOrWhiteSpace(read.Text) || read.Text.Length > AstMetricsService.MaxFileCharacters)
                 continue;
-            var parsed = Parse(file, read.Text);
-            functions.AddRange(parsed);
-            changedLines.TryGetValue(file, out var lines);
-            foreach (var function in parsed)
+            characters += read.Text.Length;
+            if (characters > MaxCharacters)
             {
-                if (withoutDiff || (lines != null && IsTouched(function, lines, parsed)))
+                limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap,
+                    $"No call view is drawn: the changed source files hold more than the {MaxCharacters} characters that are parsed for it.");
+                return null;
+            }
+            var parsed = Parse(file, read.Text, MaxFunctions - functionCount);
+            if (parsed == null)
+                continue;
+            functionCount += parsed.Functions.Count;
+            if (functionCount > MaxFunctions)
+            {
+                limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap,
+                    $"No call view is drawn: the changed source files hold more than the {MaxFunctions} functions that are read for it.");
+                return null;
+            }
+            files.Add(parsed);
+            if (withoutDiff)
+            {
+                foreach (var function in parsed.Functions)
                     changed.Add(function);
+            }
+            else if (changedLines.TryGetValue(file, out var lines))
+            {
+                MarkChanged(parsed.Functions, lines, changed);
             }
         }
         if (changed.Count == 0)
             return null;
 
-        return Assemble(functions, changed, limits);
+        return Assemble(files, changed, limits);
     }
 
-    /// <summary>The diagram of parsed functions, the changed ones marked. Internal for tests.</summary>
-    internal static CallViewDiagram? Assemble(IReadOnlyList<ParsedFunction> functions, IReadOnlySet<ParsedFunction> changed, AnalysisLimits? limits)
+    /// <summary>The diagram of parsed files, the changed functions marked. Stops as soon as the view is larger than a diagram holds. Internal for tests.</summary>
+    internal static CallViewDiagram? Assemble(IReadOnlyList<ParsedFile> files, IReadOnlySet<ParsedFunction> changed, AnalysisLimits? limits)
     {
-        var byName = functions.GroupBy(f => f.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
-        var changedOwnersByName = new HashSet<(string Owner, string Name)>(changed.Select(f => (f.OwnerKey, f.Name)));
-        var labels = new Dictionary<string, (string Label, string File)>(StringComparer.Ordinal);
-        foreach (var f in functions)
-            labels.TryAdd(f.OwnerKey, (f.OwnerLabel, f.File));
+        var index = new ResolutionIndex(files);
+        var changedOwnerNames = new HashSet<(string Owner, string Name)>(changed.Select(f => (f.OwnerKey, f.Name)));
+        var changedNames = new HashSet<string>(changed.Select(f => f.Name), StringComparer.Ordinal);
 
         var edges = new List<(string From, string To, string Callee)>();
-        foreach (var caller in functions.OrderBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.StartLine).ThenBy(f => f.StartColumn))
+        var order = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in files)
         {
-            foreach (var call in caller.Calls.OrderBy(c => c.Line).ThenBy(c => c.Column))
+            foreach (var caller in file.Functions.OrderBy(f => f.StartLine).ThenBy(f => f.StartColumn))
             {
-                var owner = Resolve(caller, call, byName);
-                if (owner == null)
-                    continue;
-                if (!changed.Contains(caller) && !changedOwnersByName.Contains((owner, call.Callee)))
-                    continue;
-                edges.Add((caller.OwnerKey, owner, call.Callee));
+                foreach (var call in caller.Calls.OrderBy(c => c.Line).ThenBy(c => c.Column))
+                {
+                    var callerChanged = changed.Contains(caller);
+                    // A call that neither leaves nor reaches a changed function is not resolved at all.
+                    if (!callerChanged && !changedNames.Contains(call.Callee))
+                        continue;
+                    var owner = index.Resolve(file, caller, call);
+                    if (owner == null)
+                        continue;
+                    if (!callerChanged && !changedOwnerNames.Contains((owner, call.Callee)))
+                        continue;
+                    edges.Add((caller.OwnerKey, owner, call.Callee));
+                    foreach (var key in new[] { caller.OwnerKey, owner })
+                    {
+                        if (seen.Add(key))
+                            order.Add(key);
+                    }
+                    if (order.Count > CallViewMermaid.MaxParticipants || edges.Count > CallViewMermaid.MaxMessages)
+                    {
+                        limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap,
+                            $"No call view is drawn: the change has more than the {CallViewMermaid.MaxParticipants} participants or {CallViewMermaid.MaxMessages} calls a diagram holds.");
+                        return null;
+                    }
+                }
             }
         }
 
         if (edges.Count == 0)
         {
             limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Skip,
-                $"No call view is drawn: no call to or from the {changed.Count} changed function(s) resolves by name within the parsed files.", changed.Count);
-            return null;
-        }
-
-        var order = new List<string>();
-        foreach (var (from, to, _) in edges)
-        {
-            if (!order.Contains(from)) order.Add(from);
-            if (!order.Contains(to)) order.Add(to);
-        }
-        if (order.Count > CallViewMermaid.MaxParticipants || edges.Count > CallViewMermaid.MaxMessages)
-        {
-            limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap,
-                $"No call view is drawn: the change has {order.Count} participant(s) and {edges.Count} call(s), more than the {CallViewMermaid.MaxParticipants} participants or {CallViewMermaid.MaxMessages} calls a diagram holds.",
-                edges.Count);
+                $"No call view is drawn: no call to or from the {changed.Count} changed function(s) resolves within the parsed files.", changed.Count);
             return null;
         }
 
         // Two participants with the same name (two `index.ts` modules, two `Handler` classes) are told apart by their path.
+        var labels = order.ToDictionary(k => k, index.LabelOf, StringComparer.Ordinal);
         var duplicate = order.GroupBy(k => labels[k].Label, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         var participants = order.Select(k =>
         {
             var (label, file) = labels[k];
             return new CallViewParticipant(k, duplicate.Contains(label) ? $"{label} ({file})" : label);
         }).ToList();
-        var index = order.Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i, StringComparer.Ordinal);
-        var messages = edges.Select(e => new CallViewMessage(index[e.From], index[e.To], e.Callee)).ToList();
+        var position = order.Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i, StringComparer.Ordinal);
+        var messages = edges.Select(e => new CallViewMessage(position[e.From], position[e.To], e.Callee)).ToList();
         return new CallViewDiagram(participants, messages);
     }
 
-    /// <summary>
-    /// The owner the call resolves to, or null. A call on <c>this</c>, <c>self</c> or with no receiver resolves to the caller's own class or module when that
-    /// declares the name. Otherwise it resolves when every parsed function of that name belongs to one class or module.
-    /// </summary>
-    internal static string? Resolve(ParsedFunction caller, CallSite call, IReadOnlyDictionary<string, List<ParsedFunction>> byName)
-    {
-        if (!byName.TryGetValue(call.Callee, out var candidates) || candidates.Count == 0)
-            return null;
-        if ((call.Receiver == null || SelfReceivers.Contains(call.Receiver)) && candidates.Any(c => c.OwnerKey == caller.OwnerKey))
-            return caller.OwnerKey;
-        var owners = candidates.Select(c => c.OwnerKey).Distinct(StringComparer.Ordinal).ToList();
-        return owners.Count == 1 ? owners[0] : null;
-    }
-
-    /// <summary>The functions of one file, or none when the language is not parsed or the parse fails.</summary>
-    internal IReadOnlyList<ParsedFunction> Parse(string file, string content)
+    /// <summary>The functions, types and imports of one file, or null when the language is not parsed or the parse fails.</summary>
+    internal ParsedFile? Parse(string file, string content, int maxFunctions = MaxFunctions)
     {
         var languageId = LanguageMap.GetLanguageId(file);
         if (languageId == null)
-            return Array.Empty<ParsedFunction>();
+            return null;
         try
         {
             NativeLibraryLocator.EnsureBaseDirectory();
@@ -155,32 +171,45 @@ public sealed class ChangeCallViewBuilder : IDisposable
             }
             using var parser = new Parser(language);
             using var tree = parser.Parse(content);
-            return tree?.RootNode == null ? Array.Empty<ParsedFunction>() : CallGraphExtractor.Extract(file, tree.RootNode);
+            return tree?.RootNode == null ? null : CallGraphExtractor.Extract(file, tree.RootNode, maxFunctions);
         }
         catch
         {
-            return Array.Empty<ParsedFunction>();
+            return null;
         }
     }
 
     /// <summary>
-    /// A function is changed when a changed line falls inside its span and not inside a named function nested in it, so a change to a nested
-    /// function does not mark the one around it.
+    /// Marks each function that holds a changed line outside every named function nested in it. The functions are swept once in start order with a
+    /// stack of the open spans, and the sorted changed lines are walked alongside: each line marks the innermost open function, and any other open
+    /// function with the same span. Cost: one sort of the functions and of the lines.
     /// </summary>
-    private static bool IsTouched(ParsedFunction function, IReadOnlySet<int> lines, IReadOnlyList<ParsedFunction> fileFunctions)
+    internal static void MarkChanged(IReadOnlyList<ParsedFunction> functions, IReadOnlySet<int> changedLines, ISet<ParsedFunction> changed)
     {
+        if (functions.Count == 0 || changedLines.Count == 0)
+            return;
+        var sorted = functions.OrderBy(f => f.StartLine).ThenByDescending(f => f.EndLine).ThenBy(f => f.StartColumn).ToList();
+        var lines = changedLines.OrderBy(l => l).ToArray();
+        var stack = new List<ParsedFunction>();
+        var next = 0;
         foreach (var line in lines)
         {
-            if (line < function.StartLine || line > function.EndLine)
+            while (next < sorted.Count && sorted[next].StartLine <= line)
+            {
+                var opening = sorted[next++];
+                while (stack.Count > 0 && stack[^1].EndLine < opening.StartLine)
+                    stack.RemoveAt(stack.Count - 1);
+                stack.Add(opening);
+            }
+            while (stack.Count > 0 && stack[^1].EndLine < line)
+                stack.RemoveAt(stack.Count - 1);
+            if (stack.Count == 0)
                 continue;
-            var nested = fileFunctions.Any(other => !ReferenceEquals(other, function)
-                && other.StartLine >= function.StartLine && other.EndLine <= function.EndLine
-                && (other.StartLine > function.StartLine || other.EndLine < function.EndLine)
-                && line >= other.StartLine && line <= other.EndLine);
-            if (!nested)
-                return true;
+            // The innermost open function holds the line; an open function with the same span (one-line functions side by side) is changed too.
+            var innermost = stack[^1];
+            for (var i = stack.Count - 1; i >= 0 && stack[i].StartLine == innermost.StartLine && stack[i].EndLine == innermost.EndLine; i--)
+                changed.Add(stack[i]);
         }
-        return false;
     }
 
     /// <summary>

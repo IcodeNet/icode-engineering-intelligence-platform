@@ -270,7 +270,7 @@ public class ChangeCallViewBuilderTests : IDisposable
         var limit = Assert.Single(limits.Snapshot());
         Assert.Equal(CallViewMermaid.LimitArea, limit.Area);
         Assert.Equal(AnalysisLimitKinds.Cap, limit.Kind);
-        Assert.Contains("10 participant(s)", limit.Detail);
+        Assert.Contains("more than the 8 participants", limit.Detail);
     }
 
     [Fact]
@@ -284,7 +284,7 @@ public class ChangeCallViewBuilderTests : IDisposable
         Assert.Null(_builder.Build(root, new[] { "src/Loop.cs" }, Diff("src/Loop.cs", 5), limits));
         var limit = Assert.Single(limits.Snapshot());
         Assert.Equal(AnalysisLimitKinds.Cap, limit.Kind);
-        Assert.Contains("21 call(s)", limit.Detail);
+        Assert.Contains("20 calls", limit.Detail);
     }
 
     [Fact]
@@ -316,9 +316,9 @@ public class ChangeCallViewBuilderTests : IDisposable
     public void TwoModulesWithTheSameFileName_AreToldApartByPath()
     {
         var root = Repo(
-            ("src/a/index.ts", "export function start() {\n  finish();\n}\n"),
+            ("src/a/index.ts", "import { finish } from '../b';\n\nexport function start() {\n  finish();\n}\n"),
             ("src/b/index.ts", "export function finish() {\n  return 1;\n}\n"));
-        var diagram = _builder.Build(root, new[] { "src/a/index.ts", "src/b/index.ts" }, Diff("src/a/index.ts", 2));
+        var diagram = _builder.Build(root, new[] { "src/a/index.ts", "src/b/index.ts" }, Diff("src/a/index.ts", 4));
 
         Assert.NotNull(diagram);
         Assert.Equal(new[] { "index.ts (src/a/index.ts)", "index.ts (src/b/index.ts)" }, diagram.Participants.Select(p => p.Label));
@@ -339,5 +339,211 @@ public class ChangeCallViewBuilderTests : IDisposable
             " four");
         var lines = ChangeCallViewBuilder.ChangedLines(diff);
         Assert.Equal(new[] { 2 }, lines["src/a.ts"].OrderBy(x => x));
+    }
+
+    [Fact]
+    public void CSharp_ACallOnAListField_IsNotDrawnToAChangedClassWithTheSameMethodName()
+    {
+        var root = Repo(
+            ("src/Cart.cs", """
+                using System.Collections.Generic;
+
+                public class Cart
+                {
+                    private readonly List<int> _items = new();
+
+                    public void AddItem(int id)
+                    {
+                        _items.Add(id);
+                    }
+                }
+                """),
+            ("src/Ledger.cs", """
+                public class Ledger
+                {
+                    public void Add(int amount)
+                    {
+                    }
+                }
+                """));
+        var limits = new AnalysisLimits();
+        var diagram = _builder.Build(root, new[] { "src/Cart.cs", "src/Ledger.cs" },
+            Diff("src/Cart.cs", 9) + "\n" + Diff("src/Ledger.cs", 4), limits);
+
+        Assert.Null(diagram);
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
+    public void CSharp_ACallOnATypedField_IsDrawnToThatClass()
+    {
+        var root = Repo(
+            ("src/Cart.cs", """
+                public class Cart
+                {
+                    private readonly Ledger _ledger;
+
+                    public Cart(Ledger ledger) { _ledger = ledger; }
+
+                    public void Checkout(int amount)
+                    {
+                        _ledger.Add(amount);
+                    }
+                }
+                """),
+            ("src/Ledger.cs", """
+                public class Ledger
+                {
+                    public void Add(int amount) { }
+                }
+
+                public class Journal
+                {
+                    public void Add(int amount) { }
+                }
+                """));
+        var diagram = _builder.Build(root, new[] { "src/Cart.cs", "src/Ledger.cs" }, Diff("src/Cart.cs", 9));
+
+        Assert.NotNull(diagram);
+        Assert.Equal("Cart -> Ledger: Add", Text(diagram));
+    }
+
+    [Fact]
+    public void Python_ABuiltinCall_IsNotDrawnToAChangedModuleThatDeclaresTheName()
+    {
+        var root = Repo(
+            ("app/report.py", "def summary(total):\n    print(total)\n"),
+            ("app/console.py", "def print(text):\n    return text\n"));
+        var limits = new AnalysisLimits();
+
+        Assert.Null(_builder.Build(root, new[] { "app/console.py", "app/report.py" },
+            Diff("app/report.py", 2) + "\n" + Diff("app/console.py", 2), limits));
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
+    public void Python_AnImportedFunction_IsDrawnToItsModule()
+    {
+        var root = Repo(
+            ("app/report.py", "from app.console import emit\n\n\ndef summary(total):\n    emit(total)\n"),
+            ("app/console.py", "def emit(text):\n    return text\n"));
+
+        var diagram = _builder.Build(root, new[] { "app/console.py", "app/report.py" }, Diff("app/report.py", 5));
+
+        Assert.NotNull(diagram);
+        Assert.Equal("report.py -> console.py: emit", Text(diagram));
+    }
+
+    [Fact]
+    public void JavaScript_AGlobalFetch_IsNotDrawnToAChangedModuleThatDeclaresFetch()
+    {
+        var root = Repo(
+            ("web/orders.js", "export function loadOrders() {\n  return fetch('/orders');\n}\n"),
+            ("web/http.js", "export function fetch(url) {\n  return url;\n}\n"));
+        var limits = new AnalysisLimits();
+
+        Assert.Null(_builder.Build(root, new[] { "web/http.js", "web/orders.js" },
+            Diff("web/orders.js", 2) + "\n" + Diff("web/http.js", 2), limits));
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
+    public void JavaScript_AnUnknownReceiver_IsNotDrawn()
+    {
+        var root = Repo(
+            ("web/orders.js", "export function save(store, order) {\n  store.put(order);\n}\n"),
+            ("web/cache.js", "export class Cache {\n  put(value) {\n    return value;\n  }\n}\n"));
+        var limits = new AnalysisLimits();
+
+        Assert.Null(_builder.Build(root, new[] { "web/cache.js", "web/orders.js" }, Diff("web/orders.js", 2), limits));
+    }
+
+    [Fact]
+    public void MarkChanged_MarksTheInnermostFunctionOnly()
+    {
+        ParsedFunction F(string name, int start, int end) => new("a.ts", name, "a.ts", "a.ts", start, end, 0, Array.Empty<CallSite>());
+        var outer = F("outer", 1, 10);
+        var inner = F("inner", 3, 5);
+        var later = F("later", 12, 14);
+        var oneA = F("oneA", 20, 20);
+        var oneB = F("oneB", 20, 20);
+        var changed = new HashSet<ParsedFunction>(ReferenceEqualityComparer.Instance);
+
+        ChangeCallViewBuilder.MarkChanged(new[] { later, inner, outer, oneB, oneA }, new HashSet<int> { 4, 20 }, changed);
+        Assert.Equal(new[] { "inner", "oneA", "oneB" }, changed.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal));
+
+        changed.Clear();
+        ChangeCallViewBuilder.MarkChanged(new[] { later, inner, outer }, new HashSet<int> { 7, 13 }, changed);
+        Assert.Equal(new[] { "later", "outer" }, changed.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal));
+    }
+
+    /// <summary>A diff that adds every line of each file: a new file per path.</summary>
+    private static string NewFilesDiff(IEnumerable<(string Path, string Content)> files) =>
+        string.Join("\n", files.Select(f =>
+        {
+            var lines = f.Content.Split('\n');
+            return $"diff --git a/{f.Path} b/{f.Path}\n--- /dev/null\n+++ b/{f.Path}\n@@ -0,0 +1,{lines.Length} @@\n" + string.Join("\n", lines.Select(l => "+" + l));
+        }));
+
+    [Fact]
+    public void HostileManyFunctions_StopAtTheFunctionCap_Quickly()
+    {
+        // Forty files of about 480 KB, each with about 15,700 one-line functions, every line changed.
+        var files = Enumerable.Range(1, ChangeCallViewBuilder.MaxFiles).Select(i =>
+        {
+            var body = string.Join("\n", Enumerable.Range(1, 15_700).Select(j => $"function f{j}() {{ f{j + 1}(); }}"));
+            return ($"src/gen{i:D2}.js", body[..Math.Min(body.Length, 480_000)]);
+        }).ToArray();
+        var root = Repo(files);
+        var limits = new AnalysisLimits();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        var diagram = _builder.Build(root, files.Select(f => f.Item1).ToArray(), NewFilesDiff(files), limits);
+
+        timer.Stop();
+        Assert.Null(diagram);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal(AnalysisLimitKinds.Cap, limit.Kind);
+        Assert.Contains("5000 functions", limit.Detail);
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), $"The call view took {timer.Elapsed.TotalSeconds:F1} s.");
+    }
+
+    [Fact]
+    public void ManyChangedFunctionsUnderTheFunctionCap_StopAtTheDiagramCap_Quickly()
+    {
+        // 4,900 one-line functions, every line changed, each calling the next: the view stops at the twenty-first call.
+        var body = string.Join("\n", Enumerable.Range(1, 4_900).Select(j => $"function f{j}() {{ f{j + 1}(); }}"));
+        var files = new[] { ("src/chain.js", body) };
+        var root = Repo(files);
+        var limits = new AnalysisLimits();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Null(_builder.Build(root, new[] { "src/chain.js" }, NewFilesDiff(files), limits));
+
+        timer.Stop();
+        Assert.Equal(AnalysisLimitKinds.Cap, Assert.Single(limits.Snapshot()).Kind);
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), $"The call view took {timer.Elapsed.TotalSeconds:F1} s.");
+    }
+
+    [Fact]
+    public void LargeSourceFiles_StopAtTheCharacterCap_Quickly()
+    {
+        // Forty files of about 480 KB, each one function with tens of thousands of calls.
+        var files = Enumerable.Range(1, ChangeCallViewBuilder.MaxFiles).Select(i =>
+        {
+            var body = "function big() {\n" + string.Join("\n", Enumerable.Range(0, 40_000).Select(j => $"  store{j % 7}.put{j}(x);")) + "\n}\n";
+            return ($"src/big{i:D2}.js", body[..Math.Min(body.Length, 480_000)]);
+        }).ToArray();
+        var root = Repo(files);
+        var limits = new AnalysisLimits();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Null(_builder.Build(root, files.Select(f => f.Item1).ToArray(), null, limits));
+
+        timer.Stop();
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal(AnalysisLimitKinds.Cap, limit.Kind);
+        Assert.Contains("2000000 characters", limit.Detail);
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), $"The call view took {timer.Elapsed.TotalSeconds:F1} s.");
     }
 }

@@ -1,1 +1,1 @@
-- **Report.CallView** (skip): No call view is drawn: no call to or from the 1 changed function\(s\) resolves by name within the parsed files.
+- **Report.CallView** (skip): No call view is drawn: no call to or from the 1 changed function\(s\) resolves within the parsed files.
