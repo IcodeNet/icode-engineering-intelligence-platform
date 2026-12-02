@@ -30,33 +30,47 @@ Use the finding **fingerprint** as the de-duplication key so the same finding do
 
 ---
 
-## 1. GitHub issues with the GitHub CLI
+## 1. GitHub issues with `findings-to-issues.sh`
 
-Open one issue per new, active finding at or above a chosen severity. The `jq` filter drops suppressed findings and findings whose `status` is `existing`, and the fingerprint check skips a finding that already has an issue. Run this in a job after the EIP review job, with `issues: write` permission and `GH_TOKEN: ${{ github.token }}`.
+`tools/integrations/findings-to-issues.sh` opens one issue per finding that is new (`status` is `new`; an absent status counts as new), not suppressed and at or above `--min-severity` (`Info`, `Minor`, `Major` or `Blocker`, default `Major`). It reads `findings.json` with `jq` and talks to GitHub through `gh api`; it never evaluates finding text.
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-REPO="${GITHUB_REPOSITORY}"          # e.g. acme-co/acme-orders-web
-PR="${PR_NUMBER}"
-MIN_SEVERITY="${MIN_SEVERITY:-Major}" # Info | Minor | Major | Blocker
+bash tools/integrations/findings-to-issues.sh --repo acme-co/acme-orders-web \
+  --findings findings.json --min-severity Major --dry-run
+```
 
-jq -c --arg min "$MIN_SEVERITY" '
-  def rank: {"Info":0,"Minor":1,"Major":2,"Blocker":3}[.];
-  .findings[]
-  | select((.IsSuppressed // false) | not)
-  | select((.status // "new") == "new")
-  | select((.severity | rank) >= ($min | rank))' findings.json |
-while read -r f; do
-  fp=$(jq -r '.Fingerprint' <<<"$f")
-  # Skip if an issue already carries this fingerprint.
-  if gh issue list -R "$REPO" --state all --search "eip-fp:$fp in:body" --json number -q '.[0].number' | grep -q .; then
-    continue
-  fi
-  title="EIP: $(jq -r '.Rule' <<<"$f") in $(jq -r '.File // "PR"' <<<"$f")"
-  body=$(jq -r --arg pr "$PR" '"\(.Message)\n\nSuggestion: \(.Suggestion // "n/a")\nFile: \(.File // "-") line \(.Line // "-")\nPR: #\($pr)\n\neip-fp:\(.Fingerprint)"' <<<"$f")
-  gh issue create -R "$REPO" --title "$title" --body "$body" --label eip
-done
+- **De-duplication.** Each issue body ends with the marker `<!-- eip-fingerprint: <FingerprintV2> -->` (`Fingerprint` when a finding has no `FingerprintV2`) and carries the label `eip` (`--label`). Before the first create the script reads the open and closed issues with that label (`gh api repos/<repo>/issues?labels=eip&state=all`, 100 per page, at most `--max-pages` pages, default 10) and skips every finding whose marker it finds, so a second run, or the next push, creates nothing. A fingerprint that appears twice in the file is created once. A search that fails stops the run before any issue is created; a search that reaches the page cap warns that older issues were not checked and that a duplicate is possible (more than 1,000 labelled issues). `--trusted-author <login>` counts only markers in issues that this login created (for the token of a workflow, `github-actions[bot]`), so a marker in an issue opened by someone else cannot suppress a finding; the default counts any author. Apply the label by hand or by the script only, and give no issue template a preset `eip` label: a template applies its label to every issue it opens.
+- **Cap.** At most `--max-issues` issues are created per run (default 20); the run warns how many more findings qualify. An author of a pull request in the same repository controls the findings, so such an author can cause up to `--max-issues` new issues per run; lower the cap or run the step only for trusted authors where that matters.
+- **Escaping.** The text of a finding is untrusted. Control characters, line and paragraph separators and bidirectional controls become a space, and every `&` is escaped first, then `<`, `>`, `@`, `[`, `]` and `#` before a digit become character references. A reference written in a finding (`@&#111;name`) stays literal text, and no @-mention, markdown link or image, HTML tag or issue cross-reference is created. A title is escaped like a body (at most 250 characters), and a body stays under 60,000 characters: a longer message is cut with a note. The fingerprint, the only value written unescaped, must match `[A-Za-z0-9_-]+` or the finding is skipped with a warning.
+- **Arguments.** `--repo` is required and must look like `owner/name`. `--pr-url` adds a pull request link to each body. `--dry-run` prints the issues that would be created and makes no `gh` call, so it does not look for existing issues.
+- **Exit codes.** 0 done (including nothing to do), 1 a `gh` call failed, 2 a usage error or a findings file that is not a `findings.json`. A finding with a missing or unknown severity is counted and reported.
+- **Token.** Least privilege is the `issues: write` permission of the repository: in a workflow set `permissions: issues: write` and `GH_TOKEN: ${{ github.token }}`. The script needs no other permission. A fork pull request gets a read-only token, so run it on pushes, on `workflow_run` or on pull requests from the same repository.
+
+```yaml
+  issues:
+    needs: eip
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: <eip-ref>                # the same full commit SHA as the workflow call
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-findings            # artefact-prefix of the EIP call
+      - name: Open issues for new findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}
+        run: |
+          bash tools/integrations/findings-to-issues.sh --repo "$REPO" \
+            --findings findings.json --min-severity Major --pr-url "$PR_URL"
 ```
 
 Other useful `gh` calls:
@@ -67,6 +81,8 @@ Other useful `gh` calls:
 ---
 
 ## 2. Azure Boards work items with the Azure DevOps CLI
+
+`tools/integrations/findings-to-boards.sh` is the boards entry point next to `findings-to-issues.sh`. It adds no logic: it runs `.github/scripts/create-ado-work-items.sh` of the same checkout with every argument unchanged, so everything below applies to both names. Use it from a checkout of this repository.
 
 Requires the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`) and a credential: `AZURE_DEVOPS_EXT_PAT` set from a secret (scope **Work Items: Read & write**), or `az login` with a federated identity.
 
@@ -86,12 +102,13 @@ Requires the Azure CLI with the `azure-devops` extension (`az extension add --na
       - name: Open work items for new findings
         env:
           AZURE_DEVOPS_EXT_PAT: ${{ secrets.AZURE_DEVOPS_WORK_ITEMS_PAT }}
+          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}
         run: |
           az extension add --name azure-devops
           curl -fsSL "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/<eip-ref>/.github/scripts/create-ado-work-items.sh" -o create-ado-work-items.sh
           bash create-ado-work-items.sh --findings findings.json --min-severity Major \
             --org-url "https://dev.azure.com/<your-org>" --project "<your-project>" \
-            --pr-url "${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+            --pr-url "$PR_URL"
 ```
 
 Pin `<eip-ref>` to the same full commit SHA as the workflow call (and compare the script's hash with the one in that commit), and use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it locally with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
