@@ -27,7 +27,7 @@ from decimal import Decimal, InvalidOperation
 
 import outcomes
 
-REPORT_SCHEMA_VERSION = "1.1"
+REPORT_SCHEMA_VERSION = "1.2"
 SUPPORTED_MAJOR = 1
 
 MAX_SUMMARY_BYTES = 1024 * 1024
@@ -605,6 +605,10 @@ def section_outcomes(runs, options):
     return summary
 
 
+def section_rule_health(runs, options):
+    return outcomes.rule_health(runs)
+
+
 SECTIONS = [
     ("gate", section_gate),
     ("weeks", section_weeks),
@@ -616,6 +620,7 @@ SECTIONS = [
     ("ai", section_ai),
     ("baseline", section_baseline),
     ("outcomes", section_outcomes),
+    ("ruleHealth", section_rule_health),
 ]
 
 

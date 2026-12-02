@@ -156,6 +156,29 @@ def outcomes_html(out):
     return parts
 
 
+def rule_health_html(health, outcomes_seen):
+    """HTML fragments for the rule-health section."""
+    parts = ["<h2>Rule health</h2>"]
+    if not health["rows"]:
+        parts.append("<p>{}</p>".format(
+            "No rule has findings in a merged or closed pull request yet, so there is nothing to rate."
+            if outcomes_seen else "No pull request data was found, so there is nothing to rate."))
+        return parts
+    parts.append(table("Rule health",
+                       ["Rule", "Findings", "Pull requests", "Suppressed", "Fixed", "Present at merge", "Hint"],
+                       [[esc(r["rule"]), r["findings"], r["pullRequests"], pct(r["suppressedShare"]),
+                         pct(r["fixedShare"]), pct(r["presentAtMergeShare"]),
+                         html.escape(r["hintText"]) or "&ndash;"] for r in health["rows"]],
+                       numeric=(1, 2, 3, 4, 5), text=(0,)))
+    parts.append("<p>Findings are those of merged and closed pull requests. The shares are of those findings. A hint "
+                 "needs at least {} findings of a rule; a rule with fewer reads &ldquo;too few findings&rdquo;.</p>"
+                 .format(health["minFindings"]))
+    if health["truncated"]:
+        parts.append("<p>Showing the {} rules with the most findings of {}.</p>".format(
+            len(health["rows"]), health["distinct"]))
+    return parts
+
+
 def render(report, title="EIP trend report", repository=None):
     """Return the complete HTML document for the aggregate data."""
     runs, gate = report["runs"], report["gate"]
@@ -265,6 +288,7 @@ def render(report, title="EIP trend report", repository=None):
                              numeric=(1,)))
 
         out += outcomes_html(report["outcomes"])
+        out += rule_health_html(report["ruleHealth"], report["outcomes"]["pullRequests"]["seen"] > 0)
 
     if runs["skipped"] or runs["summaryOnly"]:
         out.append("<h2>Data quality</h2>")

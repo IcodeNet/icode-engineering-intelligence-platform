@@ -586,6 +586,74 @@ svg text { fill: var(--fg); font: 12px system-ui, sans-serif; }
 <td class="n">1</td>
 </tr>
 </tbody></table>
+<h2>Rule health</h2>
+<table>
+<caption>Rule health</caption>
+<thead><tr>
+<th scope="col">Rule</th>
+<th scope="col" class="n">Findings</th>
+<th scope="col" class="n">Pull requests</th>
+<th scope="col" class="n">Suppressed</th>
+<th scope="col" class="n">Fixed</th>
+<th scope="col" class="n">Present at merge</th>
+<th scope="col">Hint</th>
+</tr></thead><tbody>
+<tr>
+<td class="t">TestExpectation</td>
+<td class="n">6</td>
+<td class="n">3</td>
+<td class="n">16.7%</td>
+<td class="n">33.3%</td>
+<td class="n">50.0%</td>
+<td>too few findings</td>
+</tr>
+<tr>
+<td class="t">ArchitectureBoundary</td>
+<td class="n">3</td>
+<td class="n">2</td>
+<td class="n">0.0%</td>
+<td class="n">33.3%</td>
+<td class="n">0.0%</td>
+<td>too few findings</td>
+</tr>
+<tr>
+<td class="t">SecretScan</td>
+<td class="n">2</td>
+<td class="n">2</td>
+<td class="n">50.0%</td>
+<td class="n">50.0%</td>
+<td class="n">0.0%</td>
+<td>too few findings</td>
+</tr>
+<tr>
+<td class="t">AI-General</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">0.0%</td>
+<td class="n">0.0%</td>
+<td class="n">0.0%</td>
+<td>too few findings</td>
+</tr>
+<tr>
+<td class="t">Custom-no-console-log</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">0.0%</td>
+<td class="n">0.0%</td>
+<td class="n">100.0%</td>
+<td>too few findings</td>
+</tr>
+<tr>
+<td class="t">PrRisk</td>
+<td class="n">1</td>
+<td class="n">1</td>
+<td class="n">0.0%</td>
+<td class="n">100.0%</td>
+<td class="n">0.0%</td>
+<td>too few findings</td>
+</tr>
+</tbody></table>
+<p>Findings are those of merged and closed pull requests. The shares are of those findings. A hint needs at least 10 findings of a rule; a rule with fewer reads &ldquo;too few findings&rdquo;.</p>
 <h2>Data quality</h2>
 <table>
 <caption>Runs skipped or read from the run summary alone</caption>
