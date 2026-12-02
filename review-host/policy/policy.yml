@@ -168,6 +168,10 @@ ai:
   # costPerMillionInputTokens: 2.50
   # costPerMillionOutputTokens: 10.00
   # costCurrency: USD
+  # Reviewer notes per path glob, sent only when the glob matches a changed file (at most 20 notes, 500 characters each, 2,000 characters per review).
+  # pathNotes:
+  #   - path: "src/api/**"
+  #     note: "Check input validation and authorisation on every endpoint."
 
 # Finding persistence (Azure Blob Storage). Credentials via env vars.
 persistence:

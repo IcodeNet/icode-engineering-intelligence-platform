@@ -30,6 +30,7 @@ Defaults that matter when you write a section:
 | `review` | `suggestions.enabled` | Off |
 | `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
 | `report` | `sequenceDiagram.enabled` | On: `report.md` carries the [call view of changed code](#call-view-of-changed-code) |
+| `report` | `reviewEffort.enabled` | On: the run writes the [review effort](#review-effort) estimate |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
@@ -443,6 +444,22 @@ sequenceDiagram
 - **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
 - **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
 
+## Review effort
+
+The run estimates how much effort the review of the pull request takes: a score from 1 to 5 and a time in minutes, from the changed lines, files and modules, a hotspot file and whether tests changed. It is written to `run-summary.json` (`ReviewEffort`) and shown in the header line of the sticky comment after the risk, for example `**Effort:** 2/5 (~35 min)`. It is on by default and never gates a merge.
+
+```yaml
+report:
+  reviewEffort:
+    enabled: false   # default true
+```
+
+- **What counts.** The analysed files (after `paths.exclude`) less documentation, binary, config-only, lock and generated files, whose lines count as zero. A pull request that changes only documentation or config scores 1, however large it is.
+- **Minutes and score.** The minutes follow the lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
+- **How it is scored.** Each signal adds points by band and the sum gives the score. The bands, the minutes formula and every property are in [Artefact schemas](../artefact-schemas.md#review-effort).
+- **Off.** `enabled: false` writes `ReviewEffort` as `null`, and the comment has no Effort part. A value that is not a boolean is reported as an Info `EIP-Config` finding and the estimate stays on.
+- **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the estimate on, because the key defaults to on.
+
 ## Suppressions with expiry
 
 A policy suppression matches a finding by rule and, optionally, by file glob. The glob supports `**` (any path) and `*` (any characters except `/`). The `file` glob uses the same dialect as custom rules (see [Custom rules](#custom-rules)): `**/` also matches no directory, so `src/**/*.ts` matches `src/app.ts` as well as `src/deep/app.ts`; `?` matches one character, not a literal `?`; and a leading `./` is ignored. The examples below do not change meaning.
@@ -717,6 +734,38 @@ How the rules read the pull request:
 - **Overlay.** A `prHygiene` section in your repository policy replaces the whole base section, so list every rule you want in your file. The base policy has no `prHygiene` section.
 
 `businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
+
+## AI reviewer notes per path
+
+Give the advisory AI review guidance for parts of the repository. `ai.pathNotes` sits in the `ai` section, so set it in the same section as `ai.enabled` (a repository `ai` section replaces the whole base section):
+
+```yaml
+ai:
+  enabled: true
+  provider: azure-openai
+  model: gpt-4o
+  pathNotes:
+    - path: "src/api/**"
+      note: "Check input validation and authorisation on every endpoint."
+    - path: "**/*.sql"
+      note: "Flag queries built from strings; acme-orders-web uses parameterised queries only."
+```
+
+| Key | Meaning |
+|-----|---------|
+| `pathNotes[].path` | A path glob with the syntax of `customRules`: `**` matches any number of segments, `*` and `?` stay inside one segment, compared without regard to case. Required. |
+| `pathNotes[].note` | The guidance for the files the glob matches, at most 500 characters. Required. |
+
+How the notes reach the model:
+
+- **Only from the base commit.** The prompt presents the notes as maintainer guidance, so they are used only when the pull request cannot have written the repository policy: the policy source is `base` (the default of the reusable workflow and the composite action, which always set `EIP_POLICY_SOURCE`). With `head` or `head-fallback` the pull request wrote the policy. With no source or an unknown one (a local run or a custom pipeline) the notes are used only when there is no repository policy file or the file is outside both the checkout and `GITHUB_WORKSPACE`. In every other case the notes are not sent and the run adds one Info `EIP-Config` note that says why. A pull request therefore cannot add, change or remove the notes it is reviewed with. The other `ai` keys follow the policy source as described in [AI providers](../ai-providers.md#where-to-set-these-keys). AI findings stay advisory either way.
+- **Only matching notes.** A note goes into the prompt only when its glob matches at least one changed file (after `paths.exclude`). A pull request that touches no matching file sends the prompt without notes.
+- **Limits.** The first 20 entries are read, a note longer than 500 characters or with a path longer than 200 characters is not used, and matching notes are taken in policy order while their text stays within 2,000 characters; a note that does not fit is left out and a shorter later one can still be taken. Notes left out by a limit add one Info `EIP-Config` note per run, which names the limits and never a note. An entry without a `path` or a `note` adds an Info `EIP-Config` note and is ignored.
+- **Guidance apart from the pull request.** The notes come first in the user message, between `<reviewer-guidance>` and `</reviewer-guidance>`, as `Note N (path <glob>)` and the note text only. Format characters (such as zero-width spaces) are removed from a note, full-width `＜` and `＞` count as `<` and `>`, and any spelling of the tags is then replaced, so a note cannot close the block early. The changed files each note matches follow the block in a separate section, labelled as data from the pull request, not guidance: at most 10 per note and then a count. Each name is redacted first and then reduced: cut to 200 characters, with every character other than letters, digits and `. _ / @ + ~ -` replaced with `_`. The pull request text and the diff come after that.
+- **Redaction.** The globs, the notes and the listed file names pass through the same secret patterns and PII redaction as the diff, counted in `Ai.Redactions.PathNotes`. Still keep secrets out of the policy.
+- **Prompt version.** A run with notes records `Ai.PromptVersion` `review-v1-notes.2`, and `Ai.PromptSha256` also covers the notes (their globs and text as written in the policy, not the file names), so a redaction timeout does not change it. A run without a used note records `review-v1` and the hash of that prompt; so does a run that governance refuses before any prompt is built. See [AI evaluation](../ai-evaluation.md#prompt-versions).
+
+`ai.systemPromptOverrides` replaces the whole system prompt for a path prefix; `ai.pathNotes` keeps the built-in prompt and adds guidance for the files that match. See [Adoption stage 4](Adoption-4-AI-assisted.md#policy-to-switch-on) for the other `ai` keys.
 
 ## Ingest scanner results
 

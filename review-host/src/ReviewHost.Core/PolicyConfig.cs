@@ -253,7 +253,15 @@ public sealed record AIConfig
     public string? SystemPrompt { get; init; }
     /// <summary>Tier 2: Optional per-path system prompt overrides. Key = path prefix (e.g. apps/web), value = system prompt. Longest matching prefix wins.</summary>
     public IReadOnlyDictionary<string, string> SystemPromptOverrides { get; init; } = new Dictionary<string, string>();
+    /// <summary>
+    /// Reviewer notes per path glob (<c>ai.pathNotes</c>), in policy order. Only the notes whose glob matches a changed file go into the user message,
+    /// within the limits of <see cref="AiPathNotes"/>. Entries without a path or a note are left out and reported by <see cref="PolicyLoader.GetAIConfigWarnings"/>.
+    /// </summary>
+    public IReadOnlyList<AiPathNote> PathNotes { get; init; } = Array.Empty<AiPathNote>();
 }
+
+/// <summary>One <c>ai.pathNotes</c> entry: a path glob (the syntax of <see cref="CustomRuleGlob"/>) and the reviewer note for the files it matches.</summary>
+public sealed record AiPathNote(string Path, string Note);
 
 /// <summary>Finding persistence configuration (Azure Blob Storage).</summary>
 public sealed record PersistenceConfig
@@ -288,6 +296,12 @@ public sealed record ReportAnnotationsConfig
 public sealed record ReportSequenceDiagramConfig
 {
     /// <summary><c>report.sequenceDiagram.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
+/// <summary>The <c>report.reviewEffort</c> key: whether <c>run-summary.json</c> and the pull request comment carry the review effort estimate. On by default.</summary>
+public sealed record ReportReviewEffortConfig
+{
     public bool Enabled { get; init; } = true;
 }
 

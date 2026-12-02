@@ -68,7 +68,7 @@ public class AiAuditBuilderTests
         {
             RunSummaryWriter.Write(dir, summary);
             using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "run-summary.json")));
-            Assert.Equal("1.6", doc.RootElement.GetProperty("SchemaVersion").GetString());
+            Assert.Equal("1.8", doc.RootElement.GetProperty("SchemaVersion").GetString());
             var ai = doc.RootElement.GetProperty("Ai");
             Assert.False(ai.GetProperty("Enabled").GetBoolean());
             Assert.Equal("disabled", ai.GetProperty("Status").GetString());

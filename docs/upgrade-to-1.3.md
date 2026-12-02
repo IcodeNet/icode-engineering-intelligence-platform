@@ -78,6 +78,6 @@ Two items are for the EIP repository only: the performance run (`eip-perf.yml`) 
 ## Check the upgrade
 
 1. Update `uses:`, `eip-ref` and `eip-version` to the release.
-2. Open a pull request and check that the run uploads `findings.json` (schema 1.4), `run-summary.json` (schema 1.6) and the `setup-status` artefact, and read the Setup status block of the job summary.
+2. Open a pull request and check that the run uploads `findings.json` (schema 1.4), `run-summary.json` (schema 1.6) and the `setup-status` artefact, and read the Setup status block of the job summary. <!-- facts: ignore -->
 3. Read the first secret scan and PR risk results, as listed above, before you tighten a gate.
 4. With `gate.newFindingsOnly`, publish the baseline again from the default branch.

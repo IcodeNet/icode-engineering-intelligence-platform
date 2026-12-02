@@ -93,7 +93,7 @@ if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
 }
 var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
 var prBody = Environment.GetEnvironmentVariable("EIP_PR_BODY");
-var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PrTitle = prTitle, PrBody = prBody, Limits = analysisLimits };
+var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PolicySource = policySource, RepositoryPolicyPath = fullRepoPolicyPath, PrTitle = prTitle, PrBody = prBody, Limits = analysisLimits };
 
 // paths.exclude: generated, vendored and lock files are removed from the file list and the diff before any check runs.
 // SecretScan and SARIF ingest still read the whole change (ReviewContext.AllChangedFiles); secretScan.excludePaths removes a path from the secret scan.
@@ -180,6 +180,9 @@ var findings = AiAuditBuilder.DropBelowMinConfidence(rawFindings, aiAuditConfig.
 findings = FixGuard.RemoveFixesOnSecretLines(findings!);
 var aiPluginFailed = pluginOutcomes.Any(o => o.Name == AIPluginNames.AICodeReview && o.Status != "success");
 var aiAudit = AiAuditBuilder.Build(aiAuditConfig, context.AiAudit.Call, aiFindingsReturned, aiFindingsBelowMin, aiPluginFailed);
+// ai.pathNotes beyond the limits: one Info EIP-Config note per run. The selection is the one the AI plugin made for the same changed files.
+if (aiAuditConfig.Enabled && AiPathNotes.ConfigNote(aiAuditConfig.PathNotes, context.ChangedFiles, AiPathNotes.IsTrusted(policySource, fullRepoPolicyPath, repoRoot)) is { } pathNotesNote)
+    configWarnings.Add(pathNotesNote);
 
 // When work item context was truncated, add advisory findings so the user is warned.
 if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && warnings.Count > 0)
@@ -320,7 +323,11 @@ var runCost = RunCostBuilder.Build(
     outputDir,
     Environment.GetEnvironmentVariable(RunCostBuilder.JobStartedAtVariable),
     DateTimeOffset.UtcNow);
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost);
+// report.reviewEffort.enabled (default true): the review effort estimate from the analysed files, the diff and the hotspot signal of PR risk.
+var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
+    ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
+    : null;
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present

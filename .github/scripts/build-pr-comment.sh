@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
-# Build pr-comment.md from report.md (marker + risk rationale + "What is EIP?" + report + artifact link).
+# Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
+# severity, gate result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the collapsed risk
+# rationale (a plain-English paragraph and the triggered signals) and "What is EIP?", then report.md.
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 set -euo pipefail
 [[ -f report.md ]] || exit 0
 marker='<!-- REVIEW_HOST_REPORT -->'
-{
-  risk_tier="Low"
-  risk_reasons="No elevated deterministic risk signals were detected above configured thresholds."
-  python_bin=""
-  if command -v python3 >/dev/null 2>&1; then
-    python_bin="python3"
-  elif command -v python >/dev/null 2>&1; then
-    python_bin="python"
-  fi
-  if [[ -n "$python_bin" ]]; then
-    risk_payload="$("$python_bin" - <<'PY'
+# Python helpers shared by the two summary steps below: escaping of untrusted text, a tolerant JSON reader and a
+# one-line cut. Output errors are replaced, so a lone surrogate in an artefact cannot stop a step.
+read -r -d '' py_common <<'PY' || true
 import json
 import os
+import sys
+import unicodedata
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 def md_escape(text):
+    # Untrusted text as literal Markdown: no links, images, HTML, table breaks or "@" mentions.
     out = []
     for ch in str(text):
         if ch in "\r\n\t":
@@ -30,6 +29,8 @@ def md_escape(text):
             out.append("&lt;")
         elif ch == ">":
             out.append("&gt;")
+        elif ch == "@":
+            out.append("&#64;")
         elif ch in "\\`*_{}[]()#+!|~":
             out.append("\\" + ch)
         else:
@@ -41,50 +42,289 @@ def read_json(path):
         return {}
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
+def one_line(text, limit):
+    # Control characters become spaces, runs of white space fold to one, and the text is cut to limit characters.
+    text = "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in str(text or ""))
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+PY
+py_run() { # py_run: run the Python program on stdin after the shared helpers
+  { printf '%s\n' "$py_common"; cat; } | "$python_bin" -
+}
+{
+  risk_tier="Low"
+  risk_paragraph="EIP rates this pull request **Low** risk."
+  risk_reasons="No elevated deterministic risk signals were detected above configured thresholds."
+  python_bin=""
+  if command -v python3 >/dev/null 2>&1; then
+    python_bin="python3"
+  elif command -v python >/dev/null 2>&1; then
+    python_bin="python"
+  fi
+  if [[ -n "$python_bin" ]]; then
+    risk_payload="$(py_run <<'PY'
+import re
+
+# The collapsed "Why" section: a short deterministic paragraph built from run-summary.json and findings.json, then the
+# same signals as bullets. Output: line 1 the tier, line 2 the paragraph, every later line one bullet.
+PATH_MAX = 200
+MAX_SENTENCES = 2
 run_summary = read_json("run-summary.json")
 findings_doc = read_json("findings.json")
-pr_metrics = run_summary.get("PrRiskMetrics") or {}
+pr_metrics = run_summary.get("PrRiskMetrics")
+pr_metrics = pr_metrics if isinstance(pr_metrics, dict) else {}
+raw_findings = findings_doc.get("findings")
+raw_findings = [f for f in (raw_findings if isinstance(raw_findings, list) else []) if isinstance(f, dict)]
 
-# Prefer computed risk tier and signals from run-summary.json when present
-tier = (pr_metrics.get("RiskTier") or "").strip() or None
-triggered = pr_metrics.get("TriggeredSignals") or []
-reasons = []
+def get(obj, name):
+    # findings.json writes some properties in PascalCase and the rest in lower camel case.
+    value = obj.get(name)
+    return obj.get(name[:1].lower() + name[1:]) if value is None else value
+
+def whole(value, low=0, high=10**9):
+    # A whole number in range, or None: no other value from an artefact reaches the paragraph.
+    return value if type(value) is int and low <= value <= high else None
+
+def no_format(text):
+    # Format characters (such as a right-to-left override) can make text read differently from what it is.
+    return "".join(ch for ch in str(text or "") if unicodedata.category(ch) != "Cf")
+
+def code(text):
+    # An untrusted path as a code span: one line, no backticks or format characters, at most PATH_MAX characters.
+    text = one_line(no_format(text).replace("`", ""), PATH_MAX)
+    return f"`{text}`" if text else ""
+
+def plain(text, limit=PATH_MAX):
+    # Untrusted text as literal Markdown on one line.
+    return md_escape(one_line(no_format(text), limit))
+
+def number(pattern, text):
+    match = re.search(pattern, str(text or ""))
+    return int(match.group(1)) if match else None
+
+def plural(count, word, many=None):
+    return f"{count} {word if count == 1 else (many or word + 's')}"
+
+active = [f for f in raw_findings if not get(f, "IsSuppressed")]
+prrisk = [f for f in active if str(get(f, "Rule") or "") == "PrRisk"]
+
+def first_finding(signal, with_file=False):
+    for f in prrisk:
+        if str(get(f, "Id") or "") == signal and (not with_file or str(get(f, "File") or "").strip()):
+            return f
+    return None
+
+def message(signal):
+    f = first_finding(signal)
+    return str(get(f, "Message") or "") if f else ""
+
+def file_of(signal):
+    f = first_finding(signal, with_file=True)
+    return code(get(f, "File")) if f else ""
+
+effort = run_summary.get("ReviewEffort")
+effort = effort if isinstance(effort, dict) else {}
+
+def scope():
+    files = whole(effort.get("Files")) or whole(pr_metrics.get("ChangedFileCount")) or whole(run_summary.get("ChangedFileCount"))
+    modules = whole(effort.get("Modules"))
+    added, removed = whole(effort.get("LinesAdded")), whole(effort.get("LinesRemoved"))
+    lines = added + removed if added is not None and removed is not None else (whole(pr_metrics.get("DiffLineCount")) or whole(run_summary.get("DiffLineCount")))
+    return files, modules, lines
+
+# Signal id -> dimension of the PrRisk skill.
+DIMENSION = {
+    "PrRisk-ChangedFilesOver": "FilesTouched", "PrRisk-DiffLinesOver": "FilesTouched", "PrRisk-DeletesUnderPath": "FilesTouched",
+    "PrRisk-TestImpactGap": "TestImpact",
+}
+
+def dimension_of(signal):
+    return DIMENSION.get(signal, signal[len("PrRisk-"):] if signal.startswith("PrRisk-") else signal)
+
+# One sentence template per dimension: (sentence, file or area to review first). Only whole numbers and sanitised paths go in.
+def s_files_touched(signals):
+    sized = bool(signals & {"PrRisk-ChangedFilesOver", "PrRisk-DiffLinesOver"})
+    text = ""
+    if sized:
+        files, modules, lines = scope()
+        if files is None:
+            text = "It is a large change"
+        else:
+            text = f"It changes {plural(files, 'file')}"
+            if modules:
+                text += f" across {plural(modules, 'module')}"
+            if lines:
+                text += f" ({plural(lines, 'line')})"
+    if "PrRisk-DeletesUnderPath" in signals:
+        prefix = code(next(iter(re.findall(r"deletes files under '(.*)'\.", message("PrRisk-DeletesUnderPath"))), ""))
+        deletes = f"deletes files under {prefix}" if prefix else "deletes files under a sensitive path"
+        text = f"{text} and {deletes}" if text else f"It {deletes}"
+        return text + ".", prefix or "the deleted files"
+    return text + ".", "the scope of the change"
+
+def s_hotspot(signals):
+    msg = message("PrRisk-HotspotChurn")
+    commits, days = number(r"has (\d+) commits", msg), number(r"in the last (\d+) days", msg)
+    path = file_of("PrRisk-HotspotChurn")
+    history = f"{plural(commits, 'time')} in the last {days} days" if commits and days else "often in recent history"
+    subject = path or "A changed file"
+    return f"{subject} changed {history}, so it is a hotspot where defects cluster.", path or "the hotspot file"
+
+def s_interface(signals):
+    count = number(r"modifies (\d+) public", message("PrRisk-InterfaceChangeRisk"))
+    what = plural(count, "public interface or API surface", "public interfaces or API surfaces") if count else "public interfaces or API surfaces"
+    return f"It changes {what}, so callers may break.", "the API changes"
+
+def s_test_impact(signals):
+    return "Source code changes without a matching test change.", "the untested source changes"
+
+def s_unknowns(signals):
+    msg, path = message("PrRisk-RiskUnknowns"), file_of("PrRisk-RiskUnknowns")
+    if "Critical path(s) touched" in msg:
+        return (f"It touches the critical path {path}." if path else "It touches a critical path."), path or "the critical paths"
+    if "Sensitive deletes under" in msg:
+        return "It deletes files under a sensitive path.", "the deleted files"
+    return (f"{path} changes without a test change." if path else "Source code changes without a test change."), path or "the untested source changes"
+
+def s_blast(signals):
+    count = number(r"blast radius: (\d+) file", message("PrRisk-BlastRadius"))
+    who = f"About {plural(count, 'file imports', 'files import')}" if count else "Many files import"
+    return f"{who} the changed modules, so the change can reach far.", "the shared modules"
+
+def s_ownership(signals):
+    count = number(r"touches (\d+) distinct", message("PrRisk-OwnershipDispersion"))
+    areas = plural(count, "ownership area") if count else "several ownership areas"
+    return f"It touches {areas}, so more than one owner may need to review it.", "the cross-team changes"
+
+def s_data_api(signals):
+    count = number(r"touches (\d+) data", message("PrRisk-DataApiDependency"))
+    files = plural(count, "data or API dependency file") if count else "data or API dependency files"
+    return f"It changes {files}, so data contracts may shift.", "the data and API changes"
+
+def complexity(signal, label, aggregate=True):
+    # Cyclomatic, cognitive, conditional and branching messages carry the PR-wide total and what each file contributes;
+    # the sentence gives the total and names the file that contributes the most. Nesting depth is a maximum, so it names the file.
+    def sentence(signals):
+        msg = message(signal)
+        threshold = number(r"threshold is (\d+)", msg)
+        match = re.search(r"(?:\((\d+)\)|is (\d+))[;.]", msg)
+        value = int(match.group(1) or match.group(2)) if match else None
+        measure = f" of {value} against a threshold of {threshold}" if value is not None and threshold is not None else ""
+        if not aggregate:
+            path = file_of(signal)
+            where = f"Added code in {path}" if path else "The added code"
+            return f"{where} has a high {label}{measure}.", path or "the complex code"
+        top, top_share = "", None
+        for f in prrisk:
+            if str(get(f, "Id") or "") != signal:
+                continue
+            share = number(r"contributes (\d+)", get(f, "Message"))
+            path = code(get(f, "File"))
+            if path and share is not None and (top_share is None or share > top_share):
+                top, top_share = path, share
+        text = f"The added code has a high {label}{measure}"
+        if top:
+            text += f"; {top} contributes the most ({top_share})"
+        return text + ".", top or "the complex code"
+    return sentence
+
+def s_function(signals):
+    path = file_of("PrRisk-FunctionComplexity")
+    return (f"Functions in {path} are over the per-function complexity limits." if path else "Some functions are over the per-function complexity limits."), path or "the complex functions"
+
+def s_skipped(signals):
+    return "Some checks did not run, so the score counts them as unknown.", None
+
+TEMPLATES = {
+    "FilesTouched": s_files_touched, "HotspotChurn": s_hotspot, "InterfaceChangeRisk": s_interface,
+    "TestImpact": s_test_impact, "RiskUnknowns": s_unknowns, "BlastRadius": s_blast,
+    "OwnershipDispersion": s_ownership, "DataApiDependency": s_data_api,
+    "CyclomaticComplexity": complexity("PrRisk-CyclomaticComplexity", "cyclomatic complexity"),
+    "CognitiveComplexity": complexity("PrRisk-CognitiveComplexity", "cognitive complexity"),
+    "NestingDepth": complexity("PrRisk-NestingDepth", "nesting depth", aggregate=False),
+    "ConditionalLogic": complexity("PrRisk-ConditionalLogic", "count of conditionals"),
+    "BranchingLogic": complexity("PrRisk-BranchingLogic", "count of branches"),
+    "ComponentComplexity": complexity("PrRisk-ComponentComplexity", "component complexity", aggregate=False),
+    "FunctionComplexity": s_function, "DimensionSkipped": s_skipped,
+}
+
+scores = {}
+summaries = {}
+for entry in pr_metrics.get("DimensionScores") or []:
+    if isinstance(entry, dict) and isinstance(entry.get("Name"), str):
+        raw = entry.get("RawScore")
+        scores[entry["Name"]] = float(raw) if type(raw) in (int, float) and 0 <= raw <= 1 else 0.0
+        summaries[entry["Name"]] = entry.get("Summary")
+
+tier_raw = pr_metrics.get("RiskTier")
+tier = next((t for t in ("Low", "Medium", "High") if isinstance(tier_raw, str) and tier_raw.strip().lower() == t.lower()), None)
+triggered = pr_metrics.get("TriggeredSignals")
+triggered = [s.strip() for s in (triggered if isinstance(triggered, list) else []) if isinstance(s, str) and s.strip()]
+
+head = str(run_summary.get("HeadSha") or "")
+if not re.fullmatch(r"[0-9a-f]{7,40}", head):
+    head = os.environ.get("EIP_HEAD_SHA", "")
+commit = f" at commit `{head[:7]}`" if re.fullmatch(r"[0-9a-f]{7,40}", head) else ""
+risk_score = whole(pr_metrics.get("RiskScore"), 0, 100)
+
+sentences, bullets = [], []
 if tier:
-    if triggered:
-        for sig in triggered:
-            reasons.append(f"Triggered: {md_escape(sig)}.")
-    if not reasons:
-        score = pr_metrics.get("RiskScore")
-        if score is not None:
-            reasons.append(f"PR risk score: {md_escape(score)}/100.")
-    if not reasons:
-        reasons.append("Risk tier from EIP dimension aggregation.")
+    rated = f" (score {risk_score}/100)" if risk_score is not None and triggered else ""
+    opening = f"EIP rates this pull request **{tier}** risk{rated}{commit}."
+    # Group the signals by dimension; a dimension ranks by its score, ties by name.
+    groups = {}
+    for sig in triggered:
+        if sig != "PrRisk-RiskScore":
+            groups.setdefault(dimension_of(sig), []).append(sig)
+    ranked = sorted(groups, key=lambda d: (-scores.get(d, 0.0), d))
+    focus = []
+    for dim in ranked:
+        template = TEMPLATES.get(dim)
+        if template is None or len(sentences) >= MAX_SENTENCES:
+            continue
+        text, area = template(set(groups[dim]))
+        sentences.append(text)
+        if area and area not in focus:
+            focus.append(area)
+    if sentences:
+        names = focus[:2]
+        if names:
+            sentences.append("Review " + " and ".join(names) + " first.")
+        paragraph = " ".join([opening] + sentences)
+    elif risk_score is not None:
+        paragraph = f"{opening} No risk dimension reached its threshold, and the risk score is {risk_score}/100."
+    else:
+        paragraph = f"{opening} No risk dimension reached its threshold."
+    # Bullets: every triggered signal in the same order, with its dimension score and summary.
+    order = {d: i for i, d in enumerate(ranked)}
+    summarised = set()  # a dimension's summary shows on its first bullet only
+    for sig in sorted(triggered, key=lambda s: (order.get(dimension_of(s), len(order)), s)):
+        dim = dimension_of(sig)
+        line = code(sig) or "`PrRisk`"
+        if dim in scores:
+            line += f" ({plain(dim, 60)}, score {scores[dim]:.2f})"
+        summary = summaries.get(dim) if dim not in summarised else None
+        summarised.add(dim)
+        if isinstance(summary, str) and summary.strip():
+            line += ": " + plain(summary)
+        bullets.append(line)
 
 # Cross-repo / architecture drift summary (advisory)
-raw_findings = findings_doc.get("findings") or []
-cross_repo_findings = [
-    f for f in raw_findings
-    if (f.get("Rule") == "CrossRepo-BoundaryViolation" or f.get("rule") == "CrossRepo-BoundaryViolation")
-    and not (f.get("IsSuppressed") or f.get("isSuppressed"))
-]
+cross_repo_findings = [f for f in active if get(f, "Rule") == "CrossRepo-BoundaryViolation"]
 if cross_repo_findings:
-    reasons.append(f"Cross-repo/architecture drift: {len(cross_repo_findings)} boundary violation(s).")
+    bullets.append(f"Cross-repo/architecture drift: {len(cross_repo_findings)} boundary violation(s).")
 
-# Fallback: derive tier and reasons from findings and counts when PrRiskMetrics missing
+# Fallback for a run without PrRiskMetrics: derive tier and reasons from findings and counts.
 if not tier:
-    active_prrisk = [
-        f for f in raw_findings
-        if (f.get("Rule") == "PrRisk" or f.get("rule") == "PrRisk")
-        and not (f.get("IsSuppressed") or f.get("isSuppressed"))
-    ]
-    prrisk_ids = set((f.get("Id") or f.get("id") or "").strip() for f in active_prrisk)
-    changed_file_count = run_summary.get("ChangedFileCount") or findings_doc.get("changedFileCount") or 0
-    diff_line_count = run_summary.get("DiffLineCount") or findings_doc.get("diffLineCount") or 0
-
+    prrisk_ids = set(str(get(f, "Id") or "").strip() for f in prrisk)
+    changed_file_count = whole(run_summary.get("ChangedFileCount")) or whole(findings_doc.get("changedFileCount")) or 0
+    diff_line_count = whole(run_summary.get("DiffLineCount")) or whole(findings_doc.get("diffLineCount")) or 0
+    reasons = []
     if changed_file_count >= 80:
         reasons.append(f"Broad change scope ({changed_file_count} files touched).")
     elif changed_file_count >= 40:
@@ -99,28 +339,27 @@ if not tier:
         reasons.append("Changed-file threshold was exceeded.")
     if "PrRisk-DiffLinesOver" in prrisk_ids:
         reasons.append("Diff-line threshold was exceeded.")
-
-    if len(active_prrisk) >= 4 or changed_file_count >= 80 or diff_line_count >= 2500:
+    if len(prrisk) >= 4 or changed_file_count >= 80 or diff_line_count >= 2500:
         tier = "High"
-    elif len(active_prrisk) >= 2 or changed_file_count >= 40 or diff_line_count >= 1200:
+    elif len(prrisk) >= 2 or changed_file_count >= 40 or diff_line_count >= 1200:
         tier = "Medium"
     else:
         tier = "Low"
-    if not reasons:
+    paragraph = f"EIP rates this pull request **{tier}** risk{commit}. No risk tier is available, so the rating comes from the findings and the size of the change."
+    if not reasons and not bullets:
         reasons.append("No elevated deterministic risk signals were detected above configured thresholds.")
+    bullets = reasons + bullets
 
-tier = tier or "Low"
-if not reasons:
-    reasons.append("No elevated deterministic risk signals were detected above configured thresholds.")
-
-print("".join(ch for ch in tier if ch.isalpha()) or "Low")
-for r in reasons:
-    print(r.replace("\n", " "))
+print(tier)
+print(paragraph.replace("\n", " "))
+for b in bullets:
+    print(b.replace("\n", " "))
 PY
-)"
+)" || risk_payload=""
     if [[ -n "${risk_payload:-}" ]]; then
       risk_tier="$(printf '%s\n' "$risk_payload" | sed -n '1p')"
-      risk_reasons="$(printf '%s\n' "$risk_payload" | sed -n '2,$p')"
+      risk_paragraph="$(printf '%s\n' "$risk_payload" | sed -n '2p')"
+      risk_reasons="$(printf '%s\n' "$risk_payload" | sed -n '3,$p')"
     fi
   fi
   risk_label="eip-risk-${risk_tier,,}"
@@ -147,7 +386,92 @@ PY
   fi
   echo "# iCode Engineering Intelligence Platform (EIP) Report"
   echo ""
-  echo "**Risk label:** ![${risk_label}](${risk_badge_url})"
+  risk_badge="![${risk_label}](${risk_badge_url})"
+  summary_md=""
+  if [[ -n "$python_bin" ]]; then
+    summary_md="$(EIP_RISK_BADGE="$risk_badge" EIP_RISK_TIER="$risk_tier" EIP_MAX_TABLE_ROWS=20 py_run <<'PY'
+import re
+
+SEVERITIES = ["Blocker", "Major", "Minor", "Info"]
+MESSAGE_MAX = 120
+PATH_MAX = 200
+
+def field(obj, name):
+    # findings.json writes some finding properties in PascalCase and the rest in lower camel case.
+    if not isinstance(obj, dict):
+        return None
+    value = obj.get(name)
+    if value is None:
+        value = obj.get(name[:1].lower() + name[1:])
+    if value is None:
+        value = obj.get(name[:1].upper() + name[1:])
+    return value
+
+
+run_summary = read_json("run-summary.json")
+findings_doc = read_json("findings.json")
+raw = findings_doc.get("findings")
+active = [f for f in (raw if isinstance(raw, list) else []) if isinstance(f, dict) and not field(f, "IsSuppressed")]
+
+def severity_of(f):
+    value = str(field(f, "severity") or "")
+    return next((s for s in SEVERITIES if s.lower() == value.lower()), "Info")
+
+counts = {s: 0 for s in SEVERITIES}
+for f in active:
+    counts[severity_of(f)] += 1
+by_severity = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES if counts[s])
+
+parts = [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']}"]
+# Review effort (run-summary.json 1.7): left out when the block is missing (an older summary, report.reviewEffort.enabled false) or not whole numbers in range.
+effort = run_summary.get("ReviewEffort")
+if isinstance(effort, dict):
+    score, minutes = effort.get("Score"), effort.get("Minutes")
+    if type(score) is int and 1 <= score <= 5 and type(minutes) is int and 5 <= minutes <= 240:
+        parts.append(f"**Effort:** {score}/5 (~{minutes} min)")
+parts.append(f"**Findings:** {by_severity or 'none'}")
+gate = run_summary.get("GatePassed")
+if isinstance(gate, bool):
+    parts.append("**Gate:** " + ("passed" if gate else "failed"))
+stamp = run_summary.get("Eip") or findings_doc.get("eip") or {}
+version = str(field(stamp, "Version") or "").split("+", 1)[0]
+commit = str(field(stamp, "Commit") or "")
+if re.fullmatch(r"[0-9A-Za-z.-]{1,40}", version):
+    label = f"EIP {version}"
+    if re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        label += f" ({commit[:7]})"
+    parts.append(label)
+print(" · ".join(parts))
+
+if active:
+    try:
+        max_rows = max(1, int(os.environ.get("EIP_MAX_TABLE_ROWS", "20")))
+    except ValueError:
+        max_rows = 20
+    rank = {s: i for i, s in enumerate(SEVERITIES)}
+    ordered = sorted(active, key=lambda f: (rank[severity_of(f)], str(field(f, "File") or ""), field(f, "Line") if type(field(f, "Line")) is int else 0))
+    print("")
+    print("| Severity | Rule | File:line | Message |")
+    print("|----------|------|-----------|---------|")
+    for f in ordered[:max_rows]:
+        path = str(field(f, "File") or "")
+        line = field(f, "Line")
+        where = md_escape(one_line(path, PATH_MAX)) if path else "—"
+        if path and type(line) is int and line > 0:
+            where += f":{line}"
+        rule = md_escape(one_line(field(f, "Rule"), MESSAGE_MAX))
+        print(f"| {severity_of(f)} | {rule} | {where} | {md_escape(one_line(field(f, 'Message'), MESSAGE_MAX))} |")
+    if len(ordered) > max_rows:
+        print("")
+        print(f"…and {len(ordered) - max_rows} more in `findings.json`.")
+PY
+)" || summary_md=""
+  fi
+  if [[ -n "$summary_md" ]]; then
+    printf '%s\n' "$summary_md" | sed -n '1p'
+  else
+    echo "**Risk:** ${risk_badge} ${risk_tier}"
+  fi
   echo ""
   # Explicit run link so the comment clearly reflects this run (avoids stale display).
   if [[ -n "${GITHUB_RUN_URL:-}" ]]; then
@@ -158,12 +482,16 @@ PY
     fi
     echo ""
   fi
-  echo "**Engineering Intelligence** = policy checks, heuristics (e.g. PR size), and expectations (e.g. test-with-source). Complementary to lint, tests, E2E, and security. Not a replacement."
-  echo ""
+  # Findings table (lines after the header line); empty when there is no active finding.
+  summary_table="$(printf '%s\n' "$summary_md" | sed -n '2,$p')"
+  if [[ -n "${summary_table//[[:space:]]/}" ]]; then
+    printf '%s\n' "$summary_table" | sed '/./,$!d'
+    echo ""
+  fi
   echo "<details>"
   echo "<summary>Why EIP identified this PR as <strong>${risk_tier}</strong> risk</summary>"
   echo ""
-  echo "This risk level is derived from deterministic PR signals (scope, diff volume, and policy-triggered PR risk findings)."
+  echo "${risk_paragraph}"
   echo ""
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
@@ -175,6 +503,8 @@ PY
   echo ""
   echo "<details>"
   echo "<summary>What is EIP?</summary>"
+  echo ""
+  echo "**Engineering Intelligence** = policy checks, heuristics (e.g. PR size), and expectations (e.g. test-with-source). Complementary to lint, tests, E2E, and security. Not a replacement."
   echo ""
   echo "EIP is an **inspection and policy** layer that runs alongside your existing CI. It does not run your app, linters, or tests. It adds:"
   echo ""

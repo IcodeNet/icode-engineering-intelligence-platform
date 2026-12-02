@@ -271,7 +271,19 @@
         "costPerMillionOutputTokens": {"description": "Price of one million output tokens. With the input rate it gives estimatedCost in run-summary.json. No default.", "type": "number", "minimum": 0},
         "costCurrency": {"description": "Currency code for the rates and the estimated cost. Default USD.", "type": "string"},
         "systemPrompt": {"type": "string"},
-        "systemPromptOverrides": {"type": "object", "additionalProperties": {"type": "string"}}
+        "systemPromptOverrides": {"type": "object", "additionalProperties": {"type": "string"}},
+        "pathNotes": {
+          "description": "Reviewer guidance per path glob for the advisory AI review. A note goes into the prompt only when the policy is read from the base commit (policy-source: base; with head, head-fallback, or no source and a policy file in the checkout or workspace, the notes are ignored with an EIP-Config note) and its glob matches a changed file, in a delimited reviewer-guidance block before the pull request content and the diff, after the same redaction as the rest of the prompt. At most 20 entries are read, a note longer than 500 characters or with a path longer than 200 characters is not used, and at most 2,000 characters of notes go into one review; notes left out by a limit add one EIP-Config note.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"description": "Path glob, as in customRules: ** matches any number of segments, * and ? stay inside one segment, compared without regard to case. At most 200 characters. Required.", "type": "string", "maxLength": 200},
+              "note": {"description": "The guidance for the files the glob matches, at most 500 characters. Required.", "type": "string", "maxLength": 500}
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": false
     },
@@ -393,6 +405,17 @@
             "enabled": {
               "description": "Whether report.md carries the call view. Default true. A change with more than 8 participants or 20 calls, or with no call that resolves, has no diagram and one Report.CallView entry under the analysis limits.",
               "type": ["boolean", "integer", "string"]
+            }
+          },
+          "additionalProperties": false
+        },
+        "reviewEffort": {
+          "description": "The review effort estimate: a score from 1 to 5 and an estimated review time from the changed lines, files and modules, a hotspot and whether tests changed. It is written to run-summary.json (ReviewEffort) and shown in the header line of the pull request comment. It never gates a merge.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Write the estimate. Default true; false writes ReviewEffort as null and leaves it out of the comment.",
+              "type": "boolean"
             }
           },
           "additionalProperties": false

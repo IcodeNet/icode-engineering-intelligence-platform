@@ -89,7 +89,7 @@ public static class PolicySchema
             Items("fallback", S("provider"), S("model"), S("baseUrl")), N("maxCostPerRun"), S("responseFormat"), I("timeoutSeconds"),
             I("maxTokens"), N("costBudgetPerRun"), S("promptVersion"), S("systemPrompt"),
             N("minConfidence"), N("costPerMillionInputTokens"), N("costPerMillionOutputTokens"), S("costCurrency"),
-            new PolicyNode("systemPromptOverrides", PolicyKind.StringMap)),
+            new PolicyNode("systemPromptOverrides", PolicyKind.StringMap), Items("pathNotes", S("path"), S("note"))),
         Obj("persistence", B("enabled"), S("containerName")),
         Obj("crossRepo",
             B("enabled"),
@@ -103,7 +103,7 @@ public static class PolicySchema
             Obj("linkedWorkItem", B("enabled"), L("patterns"), S("severity"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),
-        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled"))));
+        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled"))));
 
     /// <summary>
     /// Keys that no check reads. The validator reports each with <c>has no effect</c> instead of <c>unknown key</c>,
