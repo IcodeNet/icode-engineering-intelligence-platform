@@ -4,7 +4,7 @@ EIP measures how well a model reviews a pull request instead of assuming it. The
 
 AI review stays advisory whatever the score. The harness does not change what the Review Host does on a pull request.
 
-**Status.** The offline part runs on every pull request in EIP's own CI: a set of 15 cases, recorded replies for two synthetic targets, the matcher, the scorecard and the redaction canary test for every provider. The recorded replies in the repository are synthetic: they were written by hand to exercise the harness and say nothing about any model. The live run (`.github/workflows/eip-ai-eval.yml`) exists and needs provider keys held as repository secrets; no live scorecard is published yet, so the documentation makes no quality claim about any provider.
+**Status.** The offline part runs on every pull request in EIP's own CI: a set of 15 cases, recorded replies for two synthetic targets, the matcher, the scorecard and the redaction canary test for every provider. The recorded replies in the repository are synthetic: they were written by hand to exercise the harness and say nothing about any model. The live run (`.github/workflows/eip-ai-eval.yml`) exists and needs provider keys held as secrets of the `ai-eval` environment; no live scorecard is published yet, so the documentation makes no quality claim about any provider.
 
 ## What it covers
 
@@ -90,15 +90,15 @@ A case has one reply, or two when the first was not JSON and the plugin asked on
 
 A live run calls real providers, so it needs keys and costs money. It is never part of a pull request build.
 
-**In GitHub Actions.** Run the workflow `EIP AI evaluation (live)` (`.github/workflows/eip-ai-eval.yml`) from the Actions tab. It runs on `workflow_dispatch` only, with `contents: read` permission.
+**In GitHub Actions.** Run the workflow `EIP AI evaluation (live)` (`.github/workflows/eip-ai-eval.yml`) from the Actions tab. It runs on `workflow_dispatch` only, with `contents: read` permission, and its job runs in the GitHub environment `ai-eval`.
 
 | Input | Meaning |
 |-------|---------|
 | `targets` | A JSON array of the providers and models to score (see below) |
 | `budget` | The most the whole run may spend, in the currency of the prices (default `1.00`) |
-| `max-cases` | Optional: run only the first N cases |
+| `max-cases` | Optional: run only the first N cases. Empty runs all of them; anything that is not a whole number above zero fails the run |
 
-Keys are repository secrets, all optional: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_AI_ENDPOINT` with `AZURE_AI_KEY`, and `EIP_AI_API_KEY` for an `openai-compatible` server. A target whose key is missing is listed as skipped and costs nothing. With no key at all, the job ends after one notice, without building anything.
+**The `ai-eval` environment.** The repository owner creates the environment `ai-eval` (Settings, Environments) and restricts it: deployment branches limited to the default branch, and required reviewers who approve each run. The provider keys are secrets of that environment, not repository secrets, so a run that the protection rules do not allow cannot read them. Anyone who can change the workflow file on an allowed branch and gets a run approved can read the keys, so the workflow file changes only through a reviewed pull request. The keys are all optional: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_AI_ENDPOINT` with `AZURE_AI_KEY`, and `EIP_AI_API_KEY` for an `openai-compatible` server. A target whose key is missing is listed as skipped and costs nothing. With no key at all, the job ends after one notice, without building anything.
 
 A target is a JSON object:
 
@@ -109,7 +109,27 @@ A target is a JSON object:
 ]
 ```
 
-Replace the placeholders with the model name and the provider's current prices per million tokens. The prices are required: they turn the token counts into the cost that the budget is checked against. `openai-compatible` and `ollama` targets can also set `baseUrl`, `allowedHosts` and `allowPrivateNetwork`, which follow the rules of [AI providers](ai-providers.md#endpoint-allow-list).
+Replace the placeholders with the model name and the provider's current prices per million tokens. The prices are required: they turn the token counts into the cost that the budget is checked against. Every target of one run uses the same currency (`currency`, default `USD`), because the budget is one amount; a run that mixes currencies fails before any call.
+
+**Endpoints are not an input.** A key is sent to the host the endpoint names, so a dispatch input never carries one. A target that has `baseUrl`, `allowedHosts` or `allowPrivateNetwork` fails the run. The default hosts (`api.openai.com`, `api.anthropic.com`) need nothing, and `azure-openai` takes its endpoint from the `AZURE_AI_ENDPOINT` secret. Any other endpoint is an entry of the committed file `eval/ai/live-endpoints.json`, which a target selects by name:
+
+```json
+{
+  "endpoints": {
+    "acme-gateway": {
+      "provider": "openai-compatible",
+      "baseUrl": "https://models.acme-co.example/v1",
+      "allowedHosts": ["models.acme-co.example"]
+    }
+  }
+}
+```
+
+```json
+[ { "provider": "openai-compatible", "model": "<model>", "inputPerMillion": 0.0, "outputPerMillion": 0.0, "endpoint": "acme-gateway" } ]
+```
+
+The file ships with no endpoint (`{ "endpoints": {} }`), so the workflow can reach only the default hosts and the Azure secret until a pull request adds one; a reviewer then approves each host. An entry follows the rules of [AI providers](ai-providers.md#endpoint-allow-list), and a live run never allows a private network, so a local server is not a live target. A target whose endpoint name is not in the file, or whose endpoint belongs to another provider, is listed as skipped. `baseUrl` is therefore used only through this file, for the providers that accept it (`openai-compatible`, `anthropic` for a hosted Claude and `azure-openai`).
 
 **Budget.** The run holds one total budget. Before each case it sets `ai.maxCostPerRun` to what is left, so the plugin refuses a call whose estimate would take the run over it, and it stops the target when nothing is left. The scorecard says `stopped by budget` and lists how many cases ran. A call is billed at the provider-reported token counts and the prices given; a count the provider does not report is charged at the plugin's estimate.
 

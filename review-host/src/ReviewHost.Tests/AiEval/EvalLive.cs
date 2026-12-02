@@ -14,9 +14,22 @@ internal sealed class EvalLiveTarget
     public decimal? InputPerMillion { get; init; }
     public decimal? OutputPerMillion { get; init; }
     public string Currency { get; init; } = "USD";
-    public string? BaseUrl { get; init; }
+
+    /// <summary>The name of an entry of <c>eval/ai/live-endpoints.json</c>. Without one the provider's default host is used (Azure: <c>AZURE_AI_ENDPOINT</c>).</summary>
+    public string? Endpoint { get; init; }
+}
+
+/// <summary>An endpoint that a reviewed change to <c>eval/ai/live-endpoints.json</c> has approved: a base URL and the hosts it may name. Private networks are never allowed.</summary>
+internal sealed class EvalEndpoint
+{
+    public string Provider { get; init; } = "";
+    public string BaseUrl { get; init; } = "";
     public List<string> AllowedHosts { get; init; } = new();
-    public bool AllowPrivateNetwork { get; init; }
+}
+
+internal sealed class EvalEndpointFile
+{
+    public Dictionary<string, EvalEndpoint> Endpoints { get; init; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>A file the live run wants written beside the scorecard, with a path relative to the output folder.</summary>
@@ -33,12 +46,56 @@ internal static class EvalLive
 {
     public const string LiveNote = "Live run against the providers listed below, on the labelled synthetic cases, one run per case. The numbers describe these cases only; the set is small, so read the intervals.";
 
+    private static readonly string[] RefusedFields = { "baseUrl", "allowedHosts", "allowPrivateNetwork" };
+
+    /// <summary>The endpoints of <c>eval/ai/live-endpoints.json</c>, or none when the file is absent.</summary>
+    public static IReadOnlyDictionary<string, EvalEndpoint> LoadEndpoints(string root)
+    {
+        var path = Path.Combine(root, "live-endpoints.json");
+        if (!File.Exists(path))
+            return new Dictionary<string, EvalEndpoint>(StringComparer.Ordinal);
+        var file = JsonSerializer.Deserialize<EvalEndpointFile>(File.ReadAllText(path), EvalDataset.JsonOptions)
+            ?? throw new InvalidDataException("live-endpoints.json is empty.");
+        return file.Endpoints;
+    }
+
+    /// <summary>The case limit: empty means all cases; anything else must be a whole number above zero.</summary>
+    public static int? ParseMaxCases(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        if (!int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
+            throw new InvalidDataException("max-cases must be a whole number above zero, or empty for all cases.");
+        return value;
+    }
+
+    /// <summary>
+    /// Reads the targets of the dispatch input. A key can be sent to the host an input names, so an input never carries an endpoint:
+    /// <c>baseUrl</c>, <c>allowedHosts</c> and <c>allowPrivateNetwork</c> are refused, and a target names an entry of the committed endpoint file instead.
+    /// </summary>
     public static IReadOnlyList<EvalLiveTarget> ParseTargets(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
             return Array.Empty<EvalLiveTarget>();
         try
         {
+            using (var document = JsonDocument.Parse(json))
+            {
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var element in document.RootElement.EnumerateArray())
+                    {
+                        if (element.ValueKind != JsonValueKind.Object)
+                            continue;
+                        foreach (var property in element.EnumerateObject())
+                        {
+                            if (RefusedFields.Any(name => string.Equals(name, property.Name, StringComparison.OrdinalIgnoreCase)))
+                                throw new InvalidDataException("A target in the input cannot set an endpoint; use the endpoint field to name an entry of eval/ai/live-endpoints.json.");
+                        }
+                    }
+                }
+            }
+
             return JsonSerializer.Deserialize<List<EvalLiveTarget>>(json, EvalDataset.JsonOptions) ?? new List<EvalLiveTarget>();
         }
         catch (JsonException)
@@ -50,6 +107,7 @@ internal static class EvalLive
     public static EvalLiveResult Run(
         IReadOnlyList<EvalCase> cases,
         IReadOnlyList<EvalLiveTarget> targets,
+        IReadOnlyDictionary<string, EvalEndpoint> endpoints,
         decimal budget,
         int? maxCases,
         Func<AiProviderConfig, IAiChatClient> clientFactory,
@@ -61,6 +119,8 @@ internal static class EvalLive
         var promptSha256 = EvalRecordings.CurrentPromptSha256();
         var spent = 0m;
         var currency = targets.Count > 0 ? targets[0].Currency : "USD";
+        if (targets.Any(t => !string.Equals(t.Currency, currency, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Every target of one run must use the same currency, because the budget is one amount.");
         var leaked = false;
 
         foreach (var target in targets)
@@ -78,6 +138,26 @@ internal static class EvalLive
                 continue;
             }
 
+            string? baseUrl = null;
+            IReadOnlyList<string> allowedHosts = Array.Empty<string>();
+            if (!string.IsNullOrEmpty(target.Endpoint))
+            {
+                if (!endpoints.TryGetValue(target.Endpoint, out var endpoint))
+                {
+                    Skip(scorecard, provider, target.Model, "the endpoint name is not in eval/ai/live-endpoints.json");
+                    continue;
+                }
+
+                if (AiClientFactory.NormaliseProvider(endpoint.Provider) != provider)
+                {
+                    Skip(scorecard, provider, target.Model, "the endpoint belongs to another provider");
+                    continue;
+                }
+
+                baseUrl = endpoint.BaseUrl;
+                allowedHosts = endpoint.AllowedHosts;
+            }
+
             IAiChatClient client;
             try
             {
@@ -85,9 +165,9 @@ internal static class EvalLive
                     provider,
                     target.Model,
                     TimeSpan.FromSeconds(60),
-                    target.BaseUrl,
-                    target.AllowPrivateNetwork,
-                    AllowedHosts: target.AllowedHosts));
+                    baseUrl,
+                    false,
+                    AllowedHosts: allowedHosts));
             }
             catch (AiConfigurationException ex)
             {
@@ -120,9 +200,9 @@ internal static class EvalLive
                     Enabled = true,
                     Provider = provider,
                     Deployment = target.Model,
-                    BaseUrl = target.BaseUrl,
-                    AllowPrivateNetwork = target.AllowPrivateNetwork,
-                    AllowedHosts = target.AllowedHosts,
+                    BaseUrl = baseUrl,
+                    AllowPrivateNetwork = false,
+                    AllowedHosts = allowedHosts,
                     TimeoutSeconds = 60,
                     MaxCostPerRun = remaining,
                     CostPerMillionInputTokens = inputRate,

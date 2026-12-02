@@ -1,7 +1,8 @@
 # Live AI evaluation: runs the labelled synthetic cases under eval/ai against real model providers and uploads a scorecard.
 #
 # Manual only. The only trigger is workflow_dispatch, so a pull request, a push and a schedule never start it and never spend a provider's budget.
-# It reads the provider keys from repository secrets, all optional:
+# The job runs in the GitHub environment ai-eval. The repository owner creates it, restricts it to the default branch and to named reviewers, and stores the keys there as environment secrets.
+# It reads the provider keys from those secrets, all optional:
 #   OPENAI_API_KEY, ANTHROPIC_API_KEY, AZURE_AI_ENDPOINT with AZURE_AI_KEY, EIP_AI_API_KEY (an OpenAI-compatible server)
 # A target whose key is missing is listed as skipped in the scorecard and costs nothing. With no key at all, the job ends after one notice.
 # The run holds one total budget (input "budget"): it sets ai.maxCostPerRun to what is left before each case and stops when nothing is left.
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: 'JSON array of targets, for example [{"provider":"openai","model":"<model>","inputPerMillion":0.0,"outputPerMillion":0.0}]. The prices per million tokens are required.'
+        description: 'JSON array of targets, for example [{"provider":"openai","model":"<model>","inputPerMillion":0.0,"outputPerMillion":0.0}]. The prices per million tokens are required. An endpoint is not an input: name an entry of eval/ai/live-endpoints.json with "endpoint".'
         required: true
         type: string
       budget:
@@ -37,6 +38,8 @@ concurrency:
 jobs:
   live:
     name: Live evaluation
+    # The provider keys are secrets of this environment, so only a run that the environment's protection rules allow can read them.
+    environment: ai-eval
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -52,18 +55,18 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No provider key is set as a repository secret, so the live evaluation did nothing."
+            echo "::notice::No provider key is set as a secret of the ai-eval environment, so the live evaluation did nothing."
           fi
 
       - name: Checkout
         if: steps.keys.outputs.present == 'true'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
 
       - name: Setup .NET
         if: steps.keys.outputs.present == 'true'
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
 

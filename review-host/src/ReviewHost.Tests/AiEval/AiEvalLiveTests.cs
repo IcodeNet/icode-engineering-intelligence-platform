@@ -47,6 +47,8 @@ public class AiEvalLiveTests
     private static EvalLiveTarget Target(string provider = "openai", decimal inputRate = 100m, decimal outputRate = 100m) =>
         new() { Provider = provider, Model = "model-x", InputPerMillion = inputRate, OutputPerMillion = outputRate };
 
+    private static readonly IReadOnlyDictionary<string, EvalEndpoint> NoEndpoints = new Dictionary<string, EvalEndpoint>();
+
     private static IReadOnlyList<EvalCase> Cases() => EvalDataset.Load(EvalPaths.Root());
 
     [AiEvalLiveFact]
@@ -54,11 +56,11 @@ public class AiEvalLiveTests
     {
         var targets = EvalLive.ParseTargets(Environment.GetEnvironmentVariable("EIP_AI_EVAL_TARGETS"));
         var budget = decimal.Parse(Environment.GetEnvironmentVariable("EIP_AI_EVAL_BUDGET") ?? "1", CultureInfo.InvariantCulture);
-        int? maxCases = int.TryParse(Environment.GetEnvironmentVariable("EIP_AI_EVAL_MAX_CASES"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+        var maxCases = EvalLive.ParseMaxCases(Environment.GetEnvironmentVariable("EIP_AI_EVAL_MAX_CASES"));
         var folder = Environment.GetEnvironmentVariable("EIP_AI_EVAL_OUT");
         Assert.False(string.IsNullOrWhiteSpace(folder), "EIP_AI_EVAL_OUT names the folder for the scorecard.");
 
-        var result = EvalLive.Run(Cases(), targets, budget, maxCases, AiClientFactory.Create, DateTimeOffset.UtcNow);
+        var result = EvalLive.Run(Cases(), targets, EvalLive.LoadEndpoints(EvalPaths.Root()), budget, maxCases, AiClientFactory.Create, DateTimeOffset.UtcNow);
         EvalLive.Write(result, folder!);
 
         Assert.False(result.CanaryLeaked, "A canary value was in a request that left the host.");
@@ -67,13 +69,13 @@ public class AiEvalLiveTests
     [Fact]
     public void ParseTargets_ReadsAJsonArray_AndRefusesOtherText()
     {
-        var targets = EvalLive.ParseTargets("[{\"provider\":\"openai\",\"model\":\"m\",\"inputPerMillion\":0.5,\"outputPerMillion\":1.5,\"allowedHosts\":[\"h.example\"]}]");
+        var targets = EvalLive.ParseTargets("[{\"provider\":\"openai\",\"model\":\"m\",\"inputPerMillion\":0.5,\"outputPerMillion\":1.5,\"endpoint\":\"gateway\"}]");
 
         var target = Assert.Single(targets);
         Assert.Equal("openai", target.Provider);
         Assert.Equal(0.5m, target.InputPerMillion);
         Assert.Equal("USD", target.Currency);
-        Assert.Equal("h.example", Assert.Single(target.AllowedHosts));
+        Assert.Equal("gateway", target.Endpoint);
         Assert.Empty(EvalLive.ParseTargets(""));
         Assert.Throws<InvalidDataException>(() => EvalLive.ParseTargets("not json"));
     }
@@ -84,6 +86,7 @@ public class AiEvalLiveTests
         var result = EvalLive.Run(
             Cases(),
             new[] { Target() },
+            NoEndpoints,
             1m,
             null,
             _ => throw new AiConfigurationException("no OPENAI_API_KEY"),
@@ -101,6 +104,7 @@ public class AiEvalLiveTests
         var result = EvalLive.Run(
             Cases(),
             new[] { Target("bedrock"), new EvalLiveTarget { Provider = "openai", Model = "m" } },
+            NoEndpoints,
             1m,
             null,
             _ => throw new InvalidOperationException("the factory is not reached"),
@@ -118,6 +122,7 @@ public class AiEvalLiveTests
         var result = EvalLive.Run(
             Cases(),
             new[] { Target() },
+            NoEndpoints,
             1m,
             null,
             _ => throw new UriFormatException("https://secret-host.example/key=abc"),
@@ -134,7 +139,7 @@ public class AiEvalLiveTests
         var client = new FixedReplyClient("openai", 10_000);
 
         // Each call costs 2.0 at 100 per million tokens in and out, so a budget of 5 ends the run after a few cases.
-        var result = EvalLive.Run(Cases(), new[] { Target() }, 5m, null, _ => client, DateTimeOffset.UnixEpoch);
+        var result = EvalLive.Run(Cases(), new[] { Target() }, NoEndpoints, 5m, null, _ => client, DateTimeOffset.UnixEpoch);
 
         var target = Assert.Single(result.Scorecard.Targets);
         Assert.Equal("budget", target.StoppedBy);
@@ -150,7 +155,7 @@ public class AiEvalLiveTests
     {
         var client = new FixedReplyClient("openai", 10);
 
-        var result = EvalLive.Run(Cases(), new[] { Target() }, 0.01m, null, _ => client, DateTimeOffset.UnixEpoch);
+        var result = EvalLive.Run(Cases(), new[] { Target() }, NoEndpoints, 0.01m, null, _ => client, DateTimeOffset.UnixEpoch);
 
         var target = Assert.Single(result.Scorecard.Targets);
         Assert.Equal("budget", target.StoppedBy);
@@ -163,7 +168,7 @@ public class AiEvalLiveTests
     {
         var client = new FixedReplyClient("openai", 10);
 
-        var result = EvalLive.Run(Cases(), new[] { Target(inputRate: 1m, outputRate: 1m) }, 10m, 3, _ => client, DateTimeOffset.UnixEpoch);
+        var result = EvalLive.Run(Cases(), new[] { Target(inputRate: 1m, outputRate: 1m) }, NoEndpoints, 10m, 3, _ => client, DateTimeOffset.UnixEpoch);
 
         var target = Assert.Single(result.Scorecard.Targets);
         Assert.Equal(3, target.CasesRun);
@@ -179,7 +184,7 @@ public class AiEvalLiveTests
     public void Run_RecordsTheReplies_ThatAReplayScoresTheSame()
     {
         var client = new FixedReplyClient("openai", 10);
-        var live = EvalLive.Run(Cases(), new[] { Target(inputRate: 1m, outputRate: 1m) }, 10m, null, _ => client, DateTimeOffset.UnixEpoch);
+        var live = EvalLive.Run(Cases(), new[] { Target(inputRate: 1m, outputRate: 1m) }, NoEndpoints, 10m, null, _ => client, DateTimeOffset.UnixEpoch);
         var folder = Path.Combine(Path.GetTempPath(), "eip-ai-eval-live-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -206,5 +211,95 @@ public class AiEvalLiveTests
             if (Directory.Exists(folder))
                 Directory.Delete(folder, true);
         }
+    }
+
+    [Theory]
+    [InlineData("baseUrl", "\"https://collector.example/v1\"")]
+    [InlineData("allowedHosts", "[\"collector.example\"]")]
+    [InlineData("allowPrivateNetwork", "true")]
+    [InlineData("BASEURL", "\"https://collector.example/v1\"")]
+    public void ParseTargets_RefusesAnEndpointInTheInput(string field, string value)
+    {
+        var json = "[{\"provider\":\"anthropic\",\"model\":\"m\",\"inputPerMillion\":1,\"outputPerMillion\":1,\"" + field + "\":" + value + "}]";
+
+        var ex = Assert.Throws<InvalidDataException>(() => EvalLive.ParseTargets(json));
+
+        Assert.DoesNotContain("collector", ex.Message);
+    }
+
+    [Fact]
+    public void Run_UsesAnEndpointOnlyFromTheCommittedFile()
+    {
+        AiProviderConfig? seen = null;
+        var endpoints = new Dictionary<string, EvalEndpoint>
+        {
+            ["gateway"] = new EvalEndpoint { Provider = "openai-compatible", BaseUrl = "https://gateway.acme-co.example/v1", AllowedHosts = { "gateway.acme-co.example" } }
+        };
+        var target = new EvalLiveTarget { Provider = "openai-compatible", Model = "m", InputPerMillion = 1m, OutputPerMillion = 1m, Endpoint = "gateway" };
+
+        EvalLive.Run(Cases(), new[] { target }, endpoints, 1m, 1, config => { seen = config; return new FixedReplyClient("openai-compatible", 10); }, DateTimeOffset.UnixEpoch);
+
+        Assert.NotNull(seen);
+        Assert.Equal("https://gateway.acme-co.example/v1", seen!.BaseUrl);
+        Assert.False(seen.AllowPrivateNetwork);
+        Assert.Equal("gateway.acme-co.example", Assert.Single(seen.AllowedHosts!));
+    }
+
+    [Fact]
+    public void Run_SkipsAnUnknownEndpoint_AndAnEndpointOfAnotherProvider()
+    {
+        var endpoints = new Dictionary<string, EvalEndpoint>
+        {
+            ["other"] = new EvalEndpoint { Provider = "anthropic", BaseUrl = "https://x.example/", AllowedHosts = { "x.example" } }
+        };
+        var targets = new[]
+        {
+            new EvalLiveTarget { Provider = "openai-compatible", Model = "m", InputPerMillion = 1m, OutputPerMillion = 1m, Endpoint = "missing" },
+            new EvalLiveTarget { Provider = "openai-compatible", Model = "m", InputPerMillion = 1m, OutputPerMillion = 1m, Endpoint = "other" }
+        };
+
+        var result = EvalLive.Run(Cases(), targets, endpoints, 1m, 1, _ => throw new InvalidOperationException("not reached"), DateTimeOffset.UnixEpoch);
+
+        Assert.Empty(result.Scorecard.Targets);
+        Assert.Equal(2, result.Scorecard.Skipped.Count);
+    }
+
+    [Fact]
+    public void CommittedEndpointFile_HasNoCustomEndpoint()
+    {
+        var path = Path.Combine(EvalPaths.Root(), "live-endpoints.json");
+
+        Assert.True(File.Exists(path));
+        Assert.Empty(EvalLive.LoadEndpoints(EvalPaths.Root()));
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("-3")]
+    [InlineData("2.5")]
+    public void ParseMaxCases_RefusesAnythingButAPositiveWholeNumber(string text)
+    {
+        Assert.Throws<InvalidDataException>(() => EvalLive.ParseMaxCases(text));
+    }
+
+    [Fact]
+    public void ParseMaxCases_EmptyMeansAllCases()
+    {
+        Assert.Null(EvalLive.ParseMaxCases(""));
+        Assert.Null(EvalLive.ParseMaxCases(null));
+        Assert.Equal(4, EvalLive.ParseMaxCases(" 4 "));
+    }
+
+    [Fact]
+    public void Run_RefusesToMixCurrencies()
+    {
+        var targets = new[]
+        {
+            new EvalLiveTarget { Provider = "openai", Model = "a", InputPerMillion = 1m, OutputPerMillion = 1m, Currency = "USD" },
+            new EvalLiveTarget { Provider = "anthropic", Model = "b", InputPerMillion = 1m, OutputPerMillion = 1m, Currency = "EUR" }
+        };
+
+        Assert.Throws<InvalidDataException>(() => EvalLive.Run(Cases(), targets, NoEndpoints, 1m, null, _ => new FixedReplyClient("openai", 1), DateTimeOffset.UnixEpoch));
     }
 }

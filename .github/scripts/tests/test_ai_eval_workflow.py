@@ -6,6 +6,7 @@ The live evaluation spends provider budget, so the workflow must never start by 
   - an action is not pinned to a full commit SHA,
   - a secret is used anywhere but as an environment variable of a step,
   - an expression is written inside a run script,
+  - the live job does not run in the ai-eval environment (where the owner keeps the keys behind branch and reviewer protection),
 and when the repository's own CI sets the variable that turns the live test on.
 """
 
@@ -63,6 +64,15 @@ class AiEvalWorkflowTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^permissions:\n  contents: read\n(?!  )")
         self.assertNotRegex(self.text, r"(?m)^[ \t]+permissions:")
         self.assertNotRegex(self.text, r":\s*write\b")
+
+    def test_the_live_job_runs_in_the_ai_eval_environment(self):
+        self.assertRegex(self.text, r"(?m)^    environment: ai-eval$")
+        self.assertEqual(len(re.findall(r"(?m)^\s+environment:", self.text)), 1)
+
+    def test_every_pinned_action_names_its_version(self):
+        for line in self.text.splitlines():
+            if re.match(r"^\s*(?:- )?uses:", line):
+                self.assertRegex(line, r"@[0-9a-f]{40} # v\d+(\.\d+)*$", line)
 
     def test_every_action_is_pinned_to_a_full_commit_sha(self):
         uses = re.findall(r"^\s*(?:- )?uses:\s*(\S+)", self.text, re.M)
