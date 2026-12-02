@@ -111,8 +111,8 @@ def rule_health_lines(health, outcomes_seen):
                      pct(r["presentAtMergeShare"]), r["hintText"] or "–"] for r in health["rows"]])
     lines.append("")
     lines.append("Findings are those of merged and closed pull requests. The shares are of those findings. A hint "
-                 "needs at least {} findings of a rule; a rule with fewer reads \"too few findings\".".format(
-                     health["minFindings"]))
+                 "needs at least {} findings of a rule from at least {} pull requests; a rule with less reads "
+                 "\"too little data\".".format(health["minFindings"], health["minPullRequests"]))
     if health["truncated"]:
         lines.append("")
         lines.append("Showing the {} rules with the most findings of {}.".format(len(health["rows"]), health["distinct"]))
@@ -229,7 +229,6 @@ def render(report, title="EIP trend report", repository=None):
             lines.append("")
 
         lines += outcomes_lines(report["outcomes"])
-        lines += rule_health_lines(report["ruleHealth"], report["outcomes"]["pullRequests"]["seen"] > 0)
 
     if runs["skipped"] or runs["summaryOnly"]:
         lines += ["## Data quality", ""]
@@ -237,6 +236,10 @@ def render(report, title="EIP trend report", repository=None):
         rows += [[DEGRADED_REASONS[s["reason"]], "summary only", s["runs"]] for s in runs["summaryOnly"]]
         lines += table(["Reason", "Effect", "Runs"], rows)
         lines.append("")
+
+    # Last, so that the 60,000-byte cut of an issue body removes rule-health rows before it removes Data quality.
+    if runs["analysed"] != 0:
+        lines += rule_health_lines(report["ruleHealth"], report["outcomes"]["pullRequests"]["seen"] > 0)
 
     body = "\n".join(lines).rstrip() + "\n"
     raw = body.encode("utf-8")

@@ -30,13 +30,14 @@ MAX_RULE_RECORDS = 500
 
 # Rule health (see rule_health). The shares are over the settled findings of a rule. Every comparison uses
 # whole counts, so a share of exactly 50% or 80% meets its threshold whatever the rounding of the report.
-HEALTH_MIN_FINDINGS = 10          # fewer settled findings than this: no hint, "too few findings"
+HEALTH_MIN_FINDINGS = 10          # fewer settled findings than this: "too little data" instead of a judgement
+HEALTH_MIN_PULL_REQUESTS = 3      # fewer pull requests than this: "too little data" instead of a judgement
 HEALTH_SUPPRESSED_PERCENT = 50    # suppressed share at or above this: "often suppressed"
 HEALTH_PRESENT_PERCENT = 80       # present-at-merge share at or above this: "rarely acted on"
 HEALTH_FIXED_PERCENT = 50         # fixed share at or above this: "effective"
 HEALTH_MAX_ROWS = 50
 HEALTH_HINTS = {
-    "too-few-findings": "too few findings",
+    "too-little-data": "too little data",
     "often-suppressed": "often suppressed: review the rule or its threshold",
     "rarely-acted-on": "rarely acted on",
     "effective": "effective",
@@ -215,14 +216,16 @@ def derive(runs, top):
     return summary, document
 
 
-def health_hint(findings, fixed, suppressed, present_at_merge):
-    """Return the hint code for one rule, or None when no hint applies.
+def health_hint(findings, pull_requests, fixed, suppressed, present_at_merge):
+    """Return the hint code for one rule, or None when no judgement applies.
 
-    The checks run in order, and the first that holds wins: often suppressed, rarely acted on, effective.
-    A rule with fewer than HEALTH_MIN_FINDINGS settled findings gets "too-few-findings" and nothing else.
+    A rule needs at least HEALTH_MIN_FINDINGS settled findings from at least HEALTH_MIN_PULL_REQUESTS pull
+    requests to be judged; below either minimum the code is "too-little-data", which is a note and not a
+    judgement, and no other hint is given. Otherwise the checks run in order and the first that holds wins:
+    often suppressed, rarely acted on, effective; None when none holds.
     """
-    if findings < HEALTH_MIN_FINDINGS:
-        return "too-few-findings"
+    if findings < HEALTH_MIN_FINDINGS or pull_requests < HEALTH_MIN_PULL_REQUESTS:
+        return "too-little-data"
     if suppressed * 100 >= HEALTH_SUPPRESSED_PERCENT * findings:
         return "often-suppressed"
     if present_at_merge * 100 >= HEALTH_PRESENT_PERCENT * findings:
@@ -259,7 +262,8 @@ def rule_health(runs):
     rows = []
     for rule, counts in per_rule.items():
         findings = counts["fixed"] + counts["suppressed"] + counts["presentAtMerge"] + counts["presentAtClose"]
-        code = health_hint(findings, counts["fixed"], counts["suppressed"], counts["presentAtMerge"])
+        code = health_hint(findings, len(pull_requests[rule]), counts["fixed"], counts["suppressed"],
+                           counts["presentAtMerge"])
         rows.append({
             "rule": rule, "findings": findings, "pullRequests": len(pull_requests[rule]),
             "suppressedShare": percent(counts["suppressed"], findings),
@@ -270,6 +274,7 @@ def rule_health(runs):
     rows.sort(key=lambda row: (-row["findings"], row["rule"]))
     return {
         "minFindings": HEALTH_MIN_FINDINGS,
+        "minPullRequests": HEALTH_MIN_PULL_REQUESTS,
         "thresholds": {"suppressedPercent": HEALTH_SUPPRESSED_PERCENT, "presentAtMergePercent": HEALTH_PRESENT_PERCENT,
                        "fixedPercent": HEALTH_FIXED_PERCENT},
         "distinct": len(rows),
