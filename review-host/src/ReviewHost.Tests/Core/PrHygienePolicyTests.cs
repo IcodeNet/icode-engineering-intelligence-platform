@@ -1,0 +1,190 @@
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+/// <summary><c>PolicyLoader.LoadPrHygiene</c>, the boolean warnings of the section and <see cref="WorkItemReferences"/>.</summary>
+public class PrHygienePolicyTests : IDisposable
+{
+    private readonly List<string> _tempPaths = new();
+
+    public void Dispose()
+    {
+        foreach (var p in _tempPaths)
+        {
+            try { if (File.Exists(p)) File.Delete(p); } catch { }
+        }
+    }
+
+    private string Policy(string yaml)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eip-prh-policy-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(path, yaml);
+        _tempPaths.Add(path);
+        return path;
+    }
+
+    [Fact]
+    public void MissingFileOrSection_EveryRuleOff_NoWarnings()
+    {
+        var missing = PolicyLoader.LoadPrHygiene(Path.Combine(Path.GetTempPath(), $"absent-{Guid.NewGuid():N}.yml"));
+        var none = PolicyLoader.LoadPrHygiene(Policy("gate: { failThreshold: Info }\n"));
+
+        foreach (var config in new[] { missing, none })
+        {
+            Assert.False(config.AnyEnabled);
+            Assert.Empty(config.Warnings);
+        }
+    }
+
+    [Fact]
+    public void BasePolicy_LeavesEveryRuleOff()
+    {
+        var basePolicy = Path.Combine(AppContext.BaseDirectory, "policy", "policy.yml");
+        Assert.False(PolicyLoader.LoadPrHygiene(basePolicy).AnyEnabled);
+    }
+
+    [Fact]
+    public void EnabledRules_TakeTheDefaults()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("""
+            prHygiene:
+              title: { enabled: true }
+              description: { enabled: yes }
+              linkedWorkItem: { enabled: 1 }
+            """));
+
+        Assert.True(config.Title.Enabled);
+        Assert.Equal(PrHygieneLimits.DefaultTitleMinLength, config.Title.MinLength);
+        Assert.Null(config.Title.Pattern);
+        Assert.Equal(Severity.Minor, config.Title.Severity);
+        Assert.True(config.Description.Enabled);
+        Assert.Equal(PrHygieneLimits.DefaultDescriptionMinLength, config.Description.MinLength);
+        Assert.Empty(config.Description.RequiredLines);
+        Assert.True(config.LinkedWorkItem.Enabled);
+        Assert.Empty(config.LinkedWorkItem.Patterns);
+        Assert.Empty(config.Warnings);
+    }
+
+    [Fact]
+    public void SetValues_AreRead()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("""
+            prHygiene:
+              title: { enabled: true, minLength: 0, pattern: '^feat: ', severity: Major }
+              description: { enabled: true, minLength: 5, requiredLines: ['## Summary', '- [ ] Tests added'], severity: info }
+              linkedWorkItem: { enabled: true, patterns: ['ACME-[0-9]+'], severity: BLOCKER }
+            """));
+
+        Assert.Equal(0, config.Title.MinLength);
+        Assert.Matches(config.Title.Pattern!, "feat: x");
+        Assert.Equal(Severity.Major, config.Title.Severity);
+        Assert.Equal(5, config.Description.MinLength);
+        Assert.Equal(["## Summary", "- [ ] Tests added"], config.Description.RequiredLines);
+        Assert.Equal(Severity.Info, config.Description.Severity);
+        Assert.Single(config.LinkedWorkItem.Patterns);
+        Assert.Equal(Severity.Blocker, config.LinkedWorkItem.Severity);
+        Assert.Empty(config.Warnings);
+    }
+
+    [Fact]
+    public void UnusableValues_AreReported_AndTheDefaultsUsed()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("""
+            prHygiene:
+              title: { enabled: true, minLength: -1, pattern: '(', severity: Critical }
+              description: { enabled: true, minLength: lots, requiredLines: ['', '## Summary'] }
+              linkedWorkItem: { enabled: true, patterns: ['[', 'ACME-[0-9]+'] }
+            """));
+
+        Assert.Equal(PrHygieneLimits.DefaultTitleMinLength, config.Title.MinLength);
+        Assert.Null(config.Title.Pattern);
+        Assert.Equal(Severity.Minor, config.Title.Severity);
+        Assert.Equal(PrHygieneLimits.DefaultDescriptionMinLength, config.Description.MinLength);
+        Assert.Equal(["## Summary"], config.Description.RequiredLines);
+        Assert.Single(config.LinkedWorkItem.Patterns);
+        Assert.Contains(config.Warnings, w => w.StartsWith("prHygiene.title.minLength:"));
+        Assert.Contains(config.Warnings, w => w.StartsWith("prHygiene.title.pattern:"));
+        Assert.Contains(config.Warnings, w => w.StartsWith("prHygiene.title.severity:"));
+        Assert.Contains(config.Warnings, w => w.StartsWith("prHygiene.description.minLength:"));
+        Assert.Contains(config.Warnings, w => w.StartsWith("prHygiene.description.requiredLines[0]:"));
+        Assert.Contains(config.Warnings, w => w.StartsWith("prHygiene.linkedWorkItem.patterns[0]:"));
+        Assert.Equal(6, config.Warnings.Count);
+    }
+
+    [Fact]
+    public void TooManyEntries_AreCut_AndReported()
+    {
+        var lines = string.Join(", ", Enumerable.Range(1, PrHygieneLimits.MaxRequiredLines + 2).Select(i => $"'## Part {i}'"));
+        var patterns = string.Join(", ", Enumerable.Range(1, PrHygieneLimits.MaxPatterns + 1).Select(i => $"'ACME{i}-[0-9]+'"));
+        var config = PolicyLoader.LoadPrHygiene(Policy($"""
+            prHygiene:
+              description: {"{"} enabled: true, requiredLines: [{lines}] {"}"}
+              linkedWorkItem: {"{"} enabled: true, patterns: [{patterns}] {"}"}
+            """));
+
+        Assert.Equal(PrHygieneLimits.MaxRequiredLines, config.Description.RequiredLines.Count);
+        Assert.Equal(PrHygieneLimits.MaxPatterns, config.LinkedWorkItem.Patterns.Count);
+        Assert.Equal(2, config.Warnings.Count);
+    }
+
+    [Fact]
+    public void ADisabledRule_IsNotRead_SoItsValuesRaiseNoWarning()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  title: { enabled: false, pattern: '(' }\n"));
+        Assert.False(config.AnyEnabled);
+        Assert.Empty(config.Warnings);
+    }
+
+    [Fact]
+    public void BooleanWarnings_NameTheNestedEnabledKeys()
+    {
+        var warnings = PolicyLoader.GetBooleanWarnings(Policy("prHygiene:\n  title: { enabled: maybe }\n  linkedWorkItem: { enabled: true }\n"));
+        Assert.Equal(["prHygiene.title.enabled: 'maybe' is not a boolean; using false"], warnings);
+    }
+
+    [Fact]
+    public void Validator_AcceptsEveryKey_AndReportsAnUnknownOne()
+    {
+        var known = Policy("""
+            prHygiene:
+              title: { enabled: true, minLength: 10, pattern: '^feat', severity: Minor }
+              description: { enabled: true, minLength: 20, requiredLines: ['## Summary'], severity: Minor }
+              linkedWorkItem: { enabled: true, patterns: ['ACME-[0-9]+'], severity: Minor }
+            """);
+        Assert.Empty(PolicyValidator.Validate(known));
+
+        var unknown = Policy("prHygiene:\n  title: { enabeld: true }\n");
+        Assert.Contains(PolicyValidator.Validate(unknown), w => w.Contains("prHygiene.title.enabeld"));
+    }
+
+    [Theory]
+    [InlineData("Closes #12", true)]
+    [InlineData("acme-co/acme-orders-web#12", true)]
+    [InlineData("AB#4567", true)]
+    [InlineData("No reference here", false)]
+    [InlineData("Fixes https://github.com/acme-co/acme-orders-web/issues/12", false)]
+    public void NumberedReference_IsTheWorkItemLinkageCheck(string text, bool expected)
+    {
+        Assert.Equal(expected, WorkItemReferences.HasNumberedReference(text));
+    }
+
+    [Theory]
+    [InlineData("Fixes https://github.com/acme-co/acme-orders-web/issues/12", true)]
+    [InlineData("resolved: https://github.example.test/acme-co/acme-orders-web/issues/7", true)]
+    [InlineData("See https://github.com/acme-co/acme-orders-web/issues/12", false)]
+    [InlineData("Closes https://github.com/acme-co/acme-orders-web/pull/12", false)]
+    public void ClosingKeywordUrl_NeedsAKeywordAndAnIssueUrl(string text, bool expected)
+    {
+        Assert.Equal(expected, WorkItemReferences.HasClosingKeywordUrl(text));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void BlankText_HasNoReference(string? text)
+    {
+        Assert.False(WorkItemReferences.HasBuiltInReference(text));
+    }
+}

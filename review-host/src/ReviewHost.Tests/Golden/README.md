@@ -49,6 +49,8 @@
 | `case-35-index-ts-change-has-no-blast-radius` | PrRisk | `src/orders/index.ts` and `README.md` change while twenty-six other files import a different `index` module; blast radius matches by resolved module path, not by the word `index`, so there is no finding and the README is not analysed. |
 | `case-36-index-ts-importers-resolve-by-path` | PrRisk | Twenty files import `../orders`, which resolves to the changed `src/orders/index.ts` by path (high confidence), so one Info `PrRisk-BlastRadius` finding is reported; a twenty-first file that imports `../billing` is not counted. |
 | `case-37-docs-and-config-changes-have-no-blast-radius` | PrRisk | `README.md`, `docs/guide.md` and `config/app.json` change while twenty-five files import `app.json`; documentation and config-only files are skipped, so there is no finding. |
+| `case-38-pr-hygiene-rules-fail` | PrHygiene | Every `prHygiene` rule is on: a title that does not follow the conventional style, a short description without the required heading and checkbox, and a work item reference only inside an HTML comment give five findings; the Minor gate fails. |
+| `case-39-pr-hygiene-rules-pass` | PrHygiene | The same rules pass a conventional title, a description with the required heading and a ticked checkbox, and an `ACME-77` reference that a policy pattern accepts. |
 
 ## Case format
 
@@ -59,11 +61,11 @@ Each case is a folder under `Cases/` with two files.
 | Field | Required | Meaning |
 |-------|----------|---------|
 | `description` | no | What the case shows (documentation only). |
-| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `ReasoningStub`, `AICodeReview`. Empty means `PrRisk`. |
+| `skills` | no | Skills or plugins to run: `PrRisk`, `ArchitectureBoundary`, `SecretScan`, `CustomRules`, `TestExpectation`, `CrossRepoBoundary`, `WorkItemLinkage`, `PrHygiene`, `ReasoningStub`, `AICodeReview`. Empty means `PrRisk`. |
 | `repoRoot` | no | Repository root (default `"."`). Ignored when `files` is set. |
 | `changedFiles` | yes | Changed file paths. |
 | `files` | no | Map of repository-relative path to file content; written to a temporary repository root (needed by checks that read files, such as ArchitectureBoundary). |
-| `prTitle`, `prBody` | no | PR text (work-item linkage, AI context). |
+| `prTitle`, `prBody` | no | PR text (work-item linkage, PR hygiene, AI context). |
 | `unifiedDiff` | no | Unified diff, as a string or an array of lines. |
 | `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |

@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: the same rules as case 38. A conventional title, a description with the required heading and a ticked checkbox, and an ACME-77 reference that a policy pattern accepts give no finding. The Minor gate passes.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/orders/export.ts"
+  ],
+  "prTitle": "refactor(orders): name the exported ids",
+  "prBody": "## Summary\nNames the exported order ids before joining them, so the export reads more clearly.\n\n- [x] Tests added\n\nRefs ACME-77\n",
+  "unifiedDiff": "diff --git a/src/orders/export.ts b/src/orders/export.ts\n--- a/src/orders/export.ts\n+++ b/src/orders/export.ts\n@@ -1,3 +1,4 @@\n export function exportOrders(orders: Order[]): string {\n-  return orders.map(o => o.id).join(',');\n+  const ids = orders.map(o => o.id);\n+  return ids.join(',');\n }\n",
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprHygiene:\n  title:\n    enabled: true\n    minLength: 12\n    pattern: '^(feat|fix|docs|chore|refactor|test|ci)(\\([a-z0-9-]+\\))?: .+'\n  description:\n    enabled: true\n    minLength: 30\n    requiredLines: ['## Summary', '- [ ] Tests added']\n  linkedWorkItem:\n    enabled: true\n    patterns: ['ACME-[0-9]+']\n",
+  "expectGatePass": true
+}

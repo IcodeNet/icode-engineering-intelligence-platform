@@ -78,6 +78,7 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 | `EIP_BASE_POLICY_PATH` | Path to base policy (for policy overlay) |
 | `EIP_OUTPUT` | Output directory for artefacts |
 | `EIP_BASE_SHA` / `EIP_HEAD_SHA` | Git refs for diff computation |
+| `EIP_PR_TITLE` / `EIP_PR_BODY` | Pull request title and description, set by the reusable workflow and the composite action from the `pull_request` event (the description cut to 8,192 characters); read by `prHygiene`, `WorkItemLinkage`, work-item context and the AI review. Without a title the `prHygiene` rules do not run |
 | `EIP_POLICY_SOURCE` | Where the repository policy came from: `base`, `head` or `head-fallback`; recorded in the run stamp |
 | `EIP_ADVISORY_ONLY` | `true` makes the run advisory; any other value or none is a gating run, which fails on a refused repository policy |
 | `EIP_ORG_POLICY_PATH` | Path to an organisation policy file outside the checkout, merged between the base policy and the repository policy |
@@ -159,14 +160,14 @@ dotnet run --project tools/BootstrapGolden -- --cases src/ReviewHost.Tests/Golde
 
 - **Deterministic foundation:** runnable host and policy file; `Finding`, `Severity`, `IReviewPlugin` contracts; `ArtifactWriter` and gate logic; `DiffService` and `ReviewContext`; `PluginRunner` (parallel, isolated, time-limited); architecture, secret, test-expectation and PR-risk plugins; GitHub Actions workflow, sticky PR comment, hardening and the reusable workflow for any repository.
 - **Enterprise trust:** `routing.json` from CODEOWNERS; policy overlay; SARIF 2.1.0 and Code Scanning; suppression engine; fingerprints; schema v1.1 metadata; automated tests and the golden set.
-- **Extensibility:** `IReviewSkill` and extracted skills; policy-driven plugin enablement; advisory-only plugins and `Finding.SourcePlugin`; `ReasoningStubPlugin`; multi-assembly split; `crossRepo:` boundaries; `customRules:` house rules written in policy; `businessContext:` and `incidentFeedback:` hooks.
+- **Extensibility:** `IReviewSkill` and extracted skills; policy-driven plugin enablement; advisory-only plugins and `Finding.SourcePlugin`; `ReasoningStubPlugin`; multi-assembly split; `crossRepo:` boundaries; `customRules:` house rules written in policy; `businessContext:` and `incidentFeedback:` hooks; `prHygiene:` rules for the pull request title, description and linked work item.
 - **AI and analytics:** `AICodeReviewPlugin` with secret redaction and cost limits; Azure Blob persistence; `run-summary.json` with trend aggregates and the weekly trend report; PR title/body in context; full Azure DevOps work-item context.
 
 Future candidates are listed in [docs/roadmap.md](../docs/roadmap.md).
 
 ## Policy
 
-See `policy/policy.yml` for schema. The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off (the loader also treats absent keys as off); set either to `true` in your repo policy to opt in. A section in the repo policy replaces the base section as a whole, so include `enabled: true` and any other `businessContext` keys you need. Key sections: `gate`, `architecture`, `paths`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
+See `policy/policy.yml` for schema. The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off (the loader also treats absent keys as off); set either to `true` in your repo policy to opt in. A section in the repo policy replaces the base section as a whole, so include `enabled: true` and any other `businessContext` keys you need. Key sections: `gate`, `architecture`, `paths`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
 
 ### PR Risk dimensions (deterministic)
 

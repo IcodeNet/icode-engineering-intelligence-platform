@@ -1,0 +1,27 @@
+[
+  {
+    "Id": "PrHygiene-TitlePattern",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrHygiene-DescriptionTooShort",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrHygiene-DescriptionMissingLine",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrHygiene-DescriptionMissingLine",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrHygiene-NoWorkItem",
+    "File": null,
+    "Line": null
+  }
+]

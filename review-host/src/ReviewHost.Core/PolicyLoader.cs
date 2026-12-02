@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 using YamlDotNet.Serialization;
 
@@ -247,6 +248,15 @@ public static class PolicyLoader
 
         if (GetSection(root, "review") is { } review && review.TryGetValue("suggestions", out var suggestionsNode) && suggestionsNode is Dictionary<object, object> suggestions)
             Check(suggestions, "review.suggestions.", "enabled", false);
+
+        if (GetSection(root, "prHygiene") is { } prHygiene)
+        {
+            foreach (var rule in new[] { "title", "description", "linkedWorkItem" })
+            {
+                if (AsMap(prHygiene, rule) is { } ruleMap)
+                    Check(ruleMap, $"prHygiene.{rule}.", "enabled", false);
+            }
+        }
 
         if (GetSection(root, "plugins") is { } plugins)
         {
@@ -985,6 +995,151 @@ public static class PolicyLoader
             AzureDevOpsOrg = azureDevOpsOrg,
             AzureDevOpsProject = azureDevOpsProject
         };
+    }
+
+    /// <summary>
+    /// Loads the <c>prHygiene</c> section: the <c>title</c>, <c>description</c> and <c>linkedWorkItem</c> rules about the pull request itself.
+    /// Each rule is off unless its <c>enabled</c> is true, so a missing file, section or rule gives a config with every rule off and no warnings.
+    /// A value that cannot be used (a <c>minLength</c> that is not a whole number from 0 to <see cref="PrHygieneLimits.MaxMinLength"/>, an unknown severity,
+    /// a pattern that is missing, too long or not valid, a required line that is empty or too long, too many entries) is reported in
+    /// <see cref="PrHygieneConfig.Warnings"/> and the default is used, or the entry is skipped; the rule still runs.
+    /// </summary>
+    public static PrHygieneConfig LoadPrHygiene(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new PrHygieneConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "prHygiene");
+        if (section == null)
+            return new PrHygieneConfig();
+
+        var warnings = new List<string>();
+        var title = new PrTitleRule();
+        if (AsMap(section, "title") is { } t && GetBool(t, "enabled", false))
+        {
+            Regex? pattern = null;
+            if (GetString(t, "pattern") is { } patternText && patternText.Length > 0)
+                pattern = ReadHygienePattern(patternText, "prHygiene.title.pattern", warnings);
+            title = new PrTitleRule
+            {
+                Enabled = true,
+                MinLength = ReadMinLength(t, "prHygiene.title", PrHygieneLimits.DefaultTitleMinLength, warnings),
+                Pattern = pattern,
+                Severity = ReadHygieneSeverity(t, "prHygiene.title", warnings)
+            };
+        }
+
+        var description = new PrDescriptionRule();
+        if (AsMap(section, "description") is { } d && GetBool(d, "enabled", false))
+        {
+            var lines = new List<string>();
+            var raw = GetList(d, "requiredLines") ?? new List<object>();
+            for (var i = 0; i < raw.Count; i++)
+            {
+                if (i >= PrHygieneLimits.MaxRequiredLines)
+                {
+                    warnings.Add($"prHygiene.description.requiredLines: more than {PrHygieneLimits.MaxRequiredLines} lines; the lines from number {PrHygieneLimits.MaxRequiredLines + 1} onward are ignored");
+                    break;
+                }
+                var line = StripUnsafeCharacters(raw[i]?.ToString()).Trim();
+                if (line.Length == 0)
+                    warnings.Add($"prHygiene.description.requiredLines[{i}]: empty; ignored");
+                else if (line.Length > PrHygieneLimits.MaxRequiredLineLength)
+                    warnings.Add($"prHygiene.description.requiredLines[{i}]: longer than {PrHygieneLimits.MaxRequiredLineLength} characters; ignored");
+                else
+                    lines.Add(line);
+            }
+            description = new PrDescriptionRule
+            {
+                Enabled = true,
+                MinLength = ReadMinLength(d, "prHygiene.description", PrHygieneLimits.DefaultDescriptionMinLength, warnings),
+                RequiredLines = lines,
+                Severity = ReadHygieneSeverity(d, "prHygiene.description", warnings)
+            };
+        }
+
+        var linked = new PrLinkedWorkItemRule();
+        if (AsMap(section, "linkedWorkItem") is { } w && GetBool(w, "enabled", false))
+        {
+            var patterns = new List<Regex>();
+            var raw = GetList(w, "patterns") ?? new List<object>();
+            for (var i = 0; i < raw.Count; i++)
+            {
+                if (i >= PrHygieneLimits.MaxPatterns)
+                {
+                    warnings.Add($"prHygiene.linkedWorkItem.patterns: more than {PrHygieneLimits.MaxPatterns} patterns; the patterns from number {PrHygieneLimits.MaxPatterns + 1} onward are ignored");
+                    break;
+                }
+                if (ReadHygienePattern(raw[i]?.ToString() ?? "", $"prHygiene.linkedWorkItem.patterns[{i}]", warnings) is { } regex)
+                    patterns.Add(regex);
+            }
+            linked = new PrLinkedWorkItemRule
+            {
+                Enabled = true,
+                Patterns = patterns,
+                Severity = ReadHygieneSeverity(w, "prHygiene.linkedWorkItem", warnings)
+            };
+        }
+
+        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, Warnings = warnings };
+    }
+
+    /// <summary>A nested map of a section, whichever dictionary type the YAML reader produced; null when the key is absent or not a map.</summary>
+    private static Dictionary<object, object>? AsMap(Dictionary<object, object> dict, string key)
+    {
+        if (!dict.TryGetValue(key, out var node))
+            return null;
+        return node switch
+        {
+            Dictionary<object, object> map => map,
+            Dictionary<string, object> stringMap => stringMap.ToDictionary(kv => (object)kv.Key, kv => kv.Value),
+            _ => null
+        };
+    }
+
+    private static int ReadMinLength(Dictionary<object, object> rule, string loc, int defaultValue, List<string> warnings)
+    {
+        if (!rule.TryGetValue("minLength", out var value) || value == null)
+            return defaultValue;
+        var parsed = GetInt(rule, "minLength");
+        if (parsed is >= 0 and <= PrHygieneLimits.MaxMinLength)
+            return parsed.Value;
+        warnings.Add($"{loc}.minLength: '{SanitiseForMessage(value.ToString())}' is not a whole number from 0 to {PrHygieneLimits.MaxMinLength}; using {defaultValue}");
+        return defaultValue;
+    }
+
+    private static Severity ReadHygieneSeverity(Dictionary<object, object> rule, string loc, List<string> warnings)
+    {
+        if (GetString(rule, "severity") is not { } text)
+            return Severity.Minor;
+        var name = Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, text.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (name != null)
+            return Enum.Parse<Severity>(name);
+        warnings.Add($"{loc}.severity: '{SanitiseForMessage(text)}' is not Info, Minor, Major or Blocker; using Minor");
+        return Severity.Minor;
+    }
+
+    private static Regex? ReadHygienePattern(string pattern, string loc, List<string> warnings)
+    {
+        if (string.IsNullOrEmpty(pattern))
+        {
+            warnings.Add($"{loc}: empty; ignored");
+            return null;
+        }
+        if (pattern.Length > CustomRuleLimits.MaxPatternLength)
+        {
+            warnings.Add($"{loc}: longer than {CustomRuleLimits.MaxPatternLength} characters; ignored");
+            return null;
+        }
+        try
+        {
+            return CompileCustomPattern(pattern);
+        }
+        catch (ArgumentException ex)
+        {
+            var reason = ex is RegexParseException parse ? $" ({parse.Error})" : "";
+            warnings.Add($"{loc}: not a valid regular expression{reason}; ignored");
+            return null;
+        }
     }
 
     /// <summary>Load incident feedback configuration.</summary>
