@@ -55,14 +55,14 @@ Each EIP release carries a self-contained single-file Review Host for linux-x64 
 
 The download takes the asset of the runner's architecture (`RUNNER_ARCH`: `X64` takes `linux-x64`, `ARM64` takes `linux-arm64`), so the caller sets nothing for it. A release that carries no `linux-arm64` asset fails on an arm64 runner with a message that suggests a build from source: leave `eip-version` empty and set `eip-ref`.
 
-The release workflow (`release.yml`) runs when the EIP owner pushes a version tag (for example `v1.2.0`). It builds the assets from that tag, records a build provenance attestation, creates the release as a draft with the assets attached, and then publishes it. Releases in this repository are immutable once published, so assets are attached before publishing and a published release's assets and tag cannot change. The workflow fails unless it runs from the version tag, and it fails if the release for that tag is already published: a new binary needs a new version tag. A manual run for a tag whose release is not yet published is `gh workflow run release.yml --ref <tag> -f tag=<tag>`. A tag with a suffix (`v1.2.0-rc.1`) is published as a pre-release. The owner steps and the checks that run before a tag are in [releasing.md](releasing.md).
+The release workflow (`release.yml`) runs when the EIP owner pushes a version tag (for example `v1.3.0`). It builds the assets from that tag, records a build provenance attestation, creates the release as a draft with the assets attached, and then publishes it. Releases in this repository are immutable once published, so assets are attached before publishing and a published release's assets and tag cannot change. The workflow fails unless it runs from the version tag, and it fails if the release for that tag is already published: a new binary needs a new version tag. A manual run for a tag whose release is not yet published is `gh workflow run release.yml --ref <tag> -f tag=<tag>`. A tag with a suffix (`v1.3.0-rc.1`) is published as a pre-release. The owner steps and the checks that run before a tag are in [releasing.md](releasing.md).
 To use the binary, set `eip-version` to the release tag and pin `eip-ref` and `uses:` to the full 40-character commit SHA of that tag (add the tag as a comment):
 
 ```yaml
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.2.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.3.0
     with:
       eip-ref: <tag-commit-sha>
-      eip-version: v1.2.0
+      eip-version: v1.3.0
 ```
 
 With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary together and the tag check still passes. With the commit SHA, a moved tag fails the check.
@@ -354,9 +354,9 @@ jobs:
 
       - name: EIP review
         id: eip
-        uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.2.0
+        uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.3.0
         with:
-          eip-version: v1.2.0
+          eip-version: v1.3.0
           policy-path: .github/eip/policy.yml
           policy-source: base
           advisory-only: "true"
@@ -397,7 +397,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `eip-version` | empty | Release tag such as `v1.2.0`, or a pre-release tag such as `v1.2.0-rc.1`. Downloads the prebuilt Review Host of that release for the runner's architecture (linux-x64 or linux-arm64). Set this or `eip-ref`. The reusable workflow and the action accept the same forms. |
+| `eip-version` | empty | Release tag such as `v1.3.0`, or a pre-release tag such as `v1.3.0-rc.1`. Downloads the prebuilt Review Host of that release for the runner's architecture (linux-x64 or linux-arm64). Set this or `eip-ref`. The reusable workflow and the action accept the same forms. |
 | `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. Any 40-character SHA is accepted, including a commit that only exists in the fork network of the EIP repository, so use only a SHA you have reviewed and trust. |
 | `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |

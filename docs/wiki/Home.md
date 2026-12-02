@@ -35,6 +35,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Delivery metrics](Delivery-metrics.md) | Report pull request lead time, time to first review, size, merge rate, gate pass rate and findings per pull request, with the DORA keys it covers |
 | [Fork pull requests](Fork-pull-requests.md) | Post the sticky comment for pull requests from forks with a second workflow, and read the trust boundary |
 | [Verification status](../verification-status.md) | See how each capability is verified today and which paths a live run has not covered |
+| [Upgrade to 1.3](../upgrade-to-1.3.md) | See which defaults change in a run (annotations, secret patterns, PR risk, artefacts), who is affected and what to do, and how to pin the release |
 | [Upgrade to 1.2](../upgrade-to-1.2.md) | See the new optional inputs, secrets and policy keys, the behaviour to check and how to pin the release. The [changelog](../../CHANGELOG.md) lists every release |
 | [FAQ](FAQ.md) | Data flow, AI providers, permissions, forks, cost, pinning |
 | [Troubleshooting](Troubleshooting.md) | Fix missing comments, skipped SARIF uploads, ignored policy, read-only tokens and AI review reason codes |

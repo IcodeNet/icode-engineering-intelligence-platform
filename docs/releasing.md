@@ -13,7 +13,7 @@ A release carries the same four assets for each of two architectures, `linux-x64
 - An SBOM attestation per architecture: the archive of that architecture is the subject and its SBOM is the predicate (predicate type `https://cyclonedx.org/bom`), signed by the release workflow and bound to the tag like the provenance attestation.
 - Release notes: the tag's section of `CHANGELOG.md` when it has one, else generated notes.
 
-A tag with a suffix after the version (`v1.2.0-rc.1`) is published as a pre-release. A tag without one is a full release.
+A tag with a suffix after the version (`v1.3.0-rc.1`) is published as a pre-release. A tag without one is a full release.
 
 ### The architectures
 
@@ -90,12 +90,12 @@ diff <(gh attestation verify eip-review-host-linux-x64.tar.gz --repo IcodeNet/ic
 
 The tag names the version, and the binary reports it.
 
-| Where | Value for the tag `v1.2.0` |
+| Where | Value for the tag `v1.3.0` |
 |-------|----------------------------|
-| `ReviewHost --version` | `EIP Review Host 1.2.0+<first 12 characters of the tag commit>` |
-| Run banner | `EIP Review Host (1.2.0+<commit>): wrote findings.json, ...` |
-| `results.sarif`, `runs[0].tool.driver.version` | `1.2.0` |
-| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.2.0+<commit>` |
+| `ReviewHost --version` | `EIP Review Host 1.3.0+<first 12 characters of the tag commit>` |
+| Run banner | `EIP Review Host (1.3.0+<commit>): wrote findings.json, ...` |
+| `results.sarif`, `runs[0].tool.driver.version` | `1.3.0` |
+| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.3.0+<commit>` |
 
 `EipVersion` (in `ReviewHost.Core`) reads the informational version of its assembly: `Current` is the version without the `+<commit>` metadata, `Build` is the metadata and `Informational` is the whole string. A build without a version reports `0.0.0-dev`. A build from source in the reusable workflow or the composite action (`eip-ref`) reports `0.0.0-dev+<first 12 characters of the EIP commit>`. `review-host/Directory.Build.props` sets the default `Version`, and `.github/scripts/build-release.sh` passes `-p:Version` and `-p:InformationalVersion` for a release.
 
@@ -144,3 +144,30 @@ These steps need repository settings or a tag push, which only the owner can do.
 3. **Release.** Push `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
 
 A failed run before the publish step leaves at most a draft release. Run the workflow again for the same tag (`gh workflow run release.yml --ref <tag> -f tag=<tag>`); it reuses the draft and replaces its assets. When the `attest` job succeeded and the `upload` job failed, the attestations of that run stay in place for an archive that is not published; the new run attests its own archive.
+
+## Verify a published release
+
+Run this sequence after the release candidate and again after the release, with `T` set to the tag and `SHA` to the release commit. It checks both architectures; `EIP live verify` checks `linux-x64` only, so the `linux-arm64` archive, provenance and SBOM are verified by these commands alone.
+
+```bash
+R=IcodeNet/icode-engineering-intelligence-platform; T=v<x.y.z>-rc.1; SHA=<release commit sha>
+gh release view $T --repo $R --json assets,isDraft,isPrerelease \
+  --jq '{isDraft,isPrerelease,count:(.assets|length),names:[.assets[].name]|sort}'   # count 8, isDraft false; isPrerelease true for a candidate
+mkdir $T && cd $T && gh release download $T --repo $R && sha256sum -c *.sha256      # four OK lines
+for rid in linux-x64 linux-arm64; do
+  gh attestation verify eip-review-host-$rid.tar.gz --repo $R \
+    --signer-workflow $R/.github/workflows/release.yml \
+    --source-ref refs/tags/$T --source-digest $SHA --deny-self-hosted-runners
+  gh attestation verify eip-review-host-$rid.tar.gz --repo $R \
+    --predicate-type https://cyclonedx.org/bom \
+    --signer-workflow $R/.github/workflows/release.yml --source-ref refs/tags/$T
+  diff <(gh attestation verify eip-review-host-$rid.tar.gz --repo $R \
+      --predicate-type https://cyclonedx.org/bom \
+      --signer-workflow $R/.github/workflows/release.yml --source-ref refs/tags/$T \
+      --format json | jq -S '.[0].verificationResult.statement.predicate') \
+    <(jq -S . eip-review-host-$rid.cdx.json) && echo "$rid: the attested SBOM is the attached file"
+done
+gh workflow run eip-live-verify.yml --repo $R -f checks=release -f tag=$T
+```
+
+For the release, set `T=v<x.y.z>` on the same `SHA`; `isPrerelease` is then false. The provenance flags are the ones `fetch-review-host.sh` uses.
