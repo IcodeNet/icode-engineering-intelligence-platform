@@ -59,4 +59,4 @@ Suppressed findings stay in `findings.json` with the reason and the source. See 
 2. Add `.github/eip/policy.yml` with the sections you want to change.
 3. Open a pull request.
 
-Start advisory, learn which rules are accurate for your code, then enforce. The step-by-step guide is [Add EIP to your repository](add-eip-to-your-repo.md), and the stages are in [Adoption 1: Observe](wiki/Adoption-1-Observe.md).
+Start advisory, learn which rules are accurate for your code, then enforce. The step-by-step guide is [Quickstart](quickstart.md), and the stages are in [Adoption 1: Observe](wiki/Adoption-1-Observe.md).

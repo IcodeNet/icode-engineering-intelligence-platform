@@ -257,9 +257,10 @@ See [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md#13-use-as-a-
 
 ### 3. Onboarding a repository
 
-Any company's GitHub repository can adopt EIP by adding one workflow file and one policy file:
+Any company's GitHub repository can adopt EIP by adding one workflow file and one policy file. Start with [docs/quickstart.md](docs/quickstart.md): ten minutes to a first advisory review on a pull request.
 
-- [docs/add-eip-to-your-repo.md](docs/add-eip-to-your-repo.md): step-by-step onboarding checklist
+- [docs/quickstart.md](docs/quickstart.md): the canonical setup path
+- [docs/add-eip-to-your-repo.md](docs/add-eip-to-your-repo.md): where each further topic is documented
 - [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md): access, cross-organisation tokens, inputs and troubleshooting
 - [docs/workflow-template.yml](docs/workflow-template.yml): copy-paste caller workflow
 - [docs/wiki/Organisation-policy.md](docs/wiki/Organisation-policy.md): one policy for many repositories, locked keys, the rollout script and a ruleset recipe

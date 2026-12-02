@@ -4,7 +4,7 @@ The iCode Engineering Intelligence Platform (EIP) reviews every pull request wit
 
 Every claim names the file or artefact that backs it. Planned work is labelled as planned.
 
-Adoption path: [wiki home](wiki/Home.md). Set-up: [Add EIP to your repository](add-eip-to-your-repo.md).
+Adoption path: [wiki home](wiki/Home.md). Set-up: [Quickstart](quickstart.md).
 
 ---
 
