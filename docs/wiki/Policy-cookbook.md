@@ -67,7 +67,7 @@ Boolean text that is not a boolean is reported as described under [Booleans](#bo
 # yaml-language-server: $schema=https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/review-host/policy/policy.schema.json
 ```
 
-Pin the URL to a release tag or commit SHA to match the `eip-ref` you run. A local copy works too: `# yaml-language-server: $schema=../../path/to/policy.schema.json`.
+`ReviewHost --init-policy` writes a starter policy that begins with this line (see the [quickstart](../quickstart.md#3-add-a-minimal-policy-one-minute)). Pin the URL to a release tag or commit SHA to match the `eip-ref` you run. A local copy works too: `# yaml-language-server: $schema=../../path/to/policy.schema.json`.
 
 ## Architecture boundaries
 

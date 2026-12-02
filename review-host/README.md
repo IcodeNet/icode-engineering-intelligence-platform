@@ -40,6 +40,24 @@ dotnet run
 
 Set `EIP_POLICY_PATH` to override the policy path in any environment.
 
+### Policy commands
+
+Two commands read or write the policy and exit before any review run. They make no network call and read no credential.
+
+```bash
+ReviewHost --init-policy [--profile advisory|enforce] [--output <path>] [--force]
+ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
+```
+
+- `--init-policy` writes a commented starter policy: profile `advisory` (the default: `gate.advisoryOnly: true`, AI review off) or `enforce` (`failThreshold: Major`, `advisoryOnly: false`, `inlineSuppressions.enabled: false`, AI review off). The default output is `.github/eip/policy.yml`. The output must be a file inside the current directory: a path with `..` segments, an absolute path elsewhere, a directory, a symbolic link and a path under a symbolic link are refused. An existing file is kept unless `--force` is given. The file starts with the `yaml-language-server` modeline and the starter loads with no validator note.
+- `--explain-policy` prints the effective policy with the layer that set each key (`base`, `org` or `repo`), the locks of the organisation policy, the keys that no layer sets, the notes that a run reports as `EIP-Config` findings and the AI provider and governance settings. It composes the layers with the same code as a run (`PolicyComposer`) and reads the same settings: `GITHUB_WORKSPACE`, `EIP_POLICY_PATH` (default `.github/eip/policy.yml`), `EIP_BASE_POLICY_PATH`, `EIP_ORG_POLICY_PATH`, `EIP_ORG_POLICY_SOURCE`, `EIP_POLICY_SOURCE`, `EIP_POLICY_OVERLAY` and `EIP_ADVISORY_ONLY`; `--policy` and `--org-policy` take precedence over the first and the third, relative to the current directory. An organisation policy file must lie outside the checkout, as in a run. A value that looks like a credential, or sits under a key named like one, prints as `***`; an endpoint prints as scheme, host and port.
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | `--init-policy` wrote the file; `--explain-policy` read the policy without a refusal |
+| 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, or a locked key set under `lockViolation: block` in a gating run |
+| 2 | Invalid arguments; the usage text is printed |
+
 ### Where the host writes artefacts
 
 Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:

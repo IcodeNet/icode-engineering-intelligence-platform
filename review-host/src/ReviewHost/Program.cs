@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using ReviewHost;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
@@ -15,6 +16,10 @@ if (args.Length == 1 && (args[0] == "--version" || args[0] == "-v"))
     Console.WriteLine($"EIP Review Host {EipVersion.Informational}");
     return 0;
 }
+
+// `--init-policy` writes a starter policy and `--explain-policy` prints the effective policy; both exit before a review run starts and make no network call.
+if (PolicyCommandLine.IsPolicyCommand(args))
+    return PolicyCommands.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 
 var executionTimer = Stopwatch.StartNew();
 
@@ -27,86 +32,39 @@ var headSha = Environment.GetEnvironmentVariable("EIP_HEAD_SHA") ?? Environment.
 // Configuration warnings: missing optional settings; emit as Info findings + console; never cause step failure.
 var configWarnings = new List<string>();
 
-// Resolve repo policy path: repo root (Actions) or review-host root (local run from src/ReviewHost).
-var fullRepoPolicyPath = Path.IsPathRooted(policyPath)
-    ? policyPath
-    : Path.Combine(repoRoot, policyPath);
-
-// A policy path inside the checkout (any source but base) is part of the pull request: refuse a symbolic link, a non-regular file or an oversize file
-// (one Info note, no repository policy). A base-commit policy lives under the runner's temporary directory and is not checked.
+// The layers of the policy: EIP base, optional organisation policy, repository policy (see PolicyComposer; `--explain-policy` composes the same way).
+// A policy path inside the checkout (any source but base) is part of the pull request and must pass the file checks of RepositoryPolicyGuard.
 // A gating run (EIP_ADVISORY_ONLY not true) fails on a refused policy instead of falling back to the base policy; see the exit below.
 var policySource = Environment.GetEnvironmentVariable("EIP_POLICY_SOURCE");
 var advisoryRun = RepositoryPolicyGuard.ParseAdvisoryOnly(Environment.GetEnvironmentVariable("EIP_ADVISORY_ONLY"));
-fullRepoPolicyPath = RepositoryPolicyGuard.Resolve(repoRoot, fullRepoPolicyPath, policySource, out var repositoryPolicyNote, advisoryRun);
-var policyRefusalFailsRun = RepositoryPolicyGuard.FailsRun(repositoryPolicyNote, advisoryRun);
-if (repositoryPolicyNote != null)
-    configWarnings.Add(repositoryPolicyNote);
-
-if (repositoryPolicyNote == null && !File.Exists(fullRepoPolicyPath) && policyPath.TrimStart('/').Replace('\\', '/').StartsWith("policy/", StringComparison.Ordinal))
-{
-    var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
-    fullRepoPolicyPath = Path.Combine(reviewHostRoot, "policy", Path.GetFileName(policyPath) ?? "policy.yml");
-}
-
-// Resolve base policy path (EIP default). Overlay = base + repo; repo sections override base.
-var basePolicyPath = Environment.GetEnvironmentVariable("EIP_BASE_POLICY_PATH");
-if (string.IsNullOrWhiteSpace(basePolicyPath))
-{
-    var reviewHostRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
-    basePolicyPath = Path.Combine(reviewHostRoot, "policy", "policy.yml");
-}
-var overlaySetting = Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY");
-var overlayEnabled = PolicyLoader.ParseOverlayEnabled(overlaySetting);
-if (PolicyLoader.GetOverlayWarning(overlaySetting) is { } overlayWarning)
-    configWarnings.Add(overlayWarning);
-
-// Optional organisation layer: EIP_ORG_POLICY_PATH names a file the workflow fetched from a pinned repository commit outside the checkout.
-// Layers: EIP base, organisation, repository. A refused file fails a gating run and is a note in an advisory run; see OrgPolicyLayer.
-var orgPolicyPathSetting = Environment.GetEnvironmentVariable("EIP_ORG_POLICY_PATH");
-var orgPolicyConfigured = !string.IsNullOrWhiteSpace(orgPolicyPathSetting);
 var orgPolicySource = OrgPolicyLayer.CleanSource(Environment.GetEnvironmentVariable("EIP_ORG_POLICY_SOURCE"));
-OrgPolicyDocument? orgPolicy = null;
-string? orgPolicyNote = null;
-if (orgPolicyConfigured)
+var composition = PolicyComposer.Compose(new PolicyCompositionRequest
 {
-    var orgRefusal = OrgPolicyLayer.Load(repoRoot, orgPolicyPathSetting!.Trim(), out orgPolicy);
-    if (orgRefusal != null)
-        orgPolicyNote = OrgPolicyLayer.RefusalNote(orgRefusal, advisoryRun);
-}
-var orgPolicyFailsRun = OrgPolicyLayer.RefusalFailsRun(orgPolicyNote, advisoryRun);
-if (orgPolicyNote != null)
-    configWarnings.Add(orgPolicyNote);
+    RepoRoot = repoRoot,
+    PolicyPath = policyPath,
+    PolicySource = policySource,
+    AdvisoryRun = advisoryRun,
+    BasePolicyPath = Environment.GetEnvironmentVariable("EIP_BASE_POLICY_PATH"),
+    OverlaySetting = Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY"),
+    OrgPolicyPath = Environment.GetEnvironmentVariable("EIP_ORG_POLICY_PATH"),
+    OrgPolicySource = Environment.GetEnvironmentVariable("EIP_ORG_POLICY_SOURCE")
+});
+var fullRepoPolicyPath = composition.FullRepoPolicyPath;
+var repositoryPolicyNote = composition.RepositoryPolicyNote;
+var policyRefusalFailsRun = composition.PolicyRefusalFailsRun;
+var orgPolicyConfigured = composition.OrgPolicyConfigured;
+var orgPolicy = composition.OrgPolicy;
+var orgPolicyNote = composition.OrgPolicyNote;
+var orgPolicyFailsRun = composition.OrgPolicyFailsRun;
+var orgLockViolations = composition.OrgLockViolations;
+var effectivePolicyPath = composition.EffectivePolicyPath;
+configWarnings.AddRange(composition.Warnings);
 
-IReadOnlyList<string> orgLockViolations = Array.Empty<string>();
-string effectivePolicyPath;
-if (orgPolicy != null)
-{
-    if (!overlayEnabled)
-        configWarnings.Add("EIP_POLICY_OVERLAY is false, which an organisation policy overrides: the base, organisation and repository layers are merged");
-    configWarnings.AddRange(OrgPolicyLayer.GetLockWarnings(orgPolicy.Locked));
-    effectivePolicyPath = OrgPolicyLayer.Compose(basePolicyPath, orgPolicy, fullRepoPolicyPath, out orgLockViolations, out var policyLayerRefusal);
-    // A layer that expands past the node or depth limit is left out: a gating run fails, an advisory run continues without it.
-    if (policyLayerRefusal != null)
-    {
-        var layerNote = OrgPolicyLayer.LayerRefusalNote(policyLayerRefusal, advisoryRun);
-        configWarnings.Add(layerNote);
-        orgPolicyNote ??= layerNote;
-        orgPolicyFailsRun = orgPolicyFailsRun || !advisoryRun;
-    }
-}
-else
-{
-    effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
-}
-
-if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPath))
-    configWarnings.Add("Policy file missing or not found; using default gate and plugin config.");
 if (string.IsNullOrWhiteSpace(baseSha) || string.IsNullOrWhiteSpace(headSha))
     configWarnings.Add("EIP_BASE_SHA or EIP_HEAD_SHA not set; diff and changed files unavailable.");
 
-configWarnings.AddRange(PolicyLoader.GetBooleanWarnings(effectivePolicyPath));
-// Unknown sections and keys and wrong types in the effective (merged) policy; reported once, never thrown.
-configWarnings.AddRange(PolicyValidator.Validate(effectivePolicyPath));
+// Boolean spellings, then unknown sections and keys and wrong types in the effective (merged) policy; reported once, never thrown.
+configWarnings.AddRange(PolicyDiagnostics.StructureWarnings(effectivePolicyPath));
 var gate = PolicyLoader.LoadGate(effectivePolicyPath);
 
 // Lock violations: an Info note by default; with lockViolation: block a Major finding, and a gating run fails (see the exit below).
@@ -174,16 +132,7 @@ if (businessContext.Enabled && businessContext.FetchFullContext)
 }
 
 // Optional config warnings (no step failure; report still generated).
-if (!string.IsNullOrEmpty(effectivePolicyPath) && File.Exists(effectivePolicyPath))
-{
-    var incidentFeedback = PolicyLoader.LoadIncidentFeedback(effectivePolicyPath);
-    if (incidentFeedback.Enabled && string.IsNullOrWhiteSpace(incidentFeedback.IncidentDataPath))
-        configWarnings.Add("incidentFeedback enabled but incidentDataPath is empty; incident correlation will produce no findings.");
-    configWarnings.AddRange(PolicyLoader.GetAIConfigWarnings(effectivePolicyPath));
-    var aiConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
-    if (aiConfig.Enabled)
-        configWarnings.AddRange(ReviewHost.Plugins.AiClientFactory.GetConfigWarnings(aiConfig));
-}
+configWarnings.AddRange(PolicyDiagnostics.FeatureWarnings(effectivePolicyPath));
 
 // V1 plugins. filter by policy plugins.enabled (missing = enabled). AICodeReviewPlugin replaces ReasoningStub.
 var prRiskPlugin = new ReviewHost.Plugins.PrRiskPlugin();
