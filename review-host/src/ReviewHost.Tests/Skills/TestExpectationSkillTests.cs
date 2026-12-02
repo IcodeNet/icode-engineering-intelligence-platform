@@ -1,4 +1,5 @@
 using ReviewHost.Contracts;
+using ReviewHost.Core;
 using ReviewHost.Skills;
 
 namespace ReviewHost.Tests.Skills;
@@ -81,5 +82,84 @@ public class TestExpectationSkillTests : IDisposable
             ChangedFiles = new[] { "apps/web/src-legacy/old.ts" }
         };
         Assert.Empty(skill.Evaluate(ctx));
+    }
+
+    // --- Built-in test file patterns (no testFileNameRegexes in the policy) ---
+
+    private static readonly string[] DefaultPolicy =
+    [
+        "testExpectation:",
+        "  enabled: true",
+        "  watchPathPrefixes: [src]",
+        "  testPathPrefixes: [src, tests]"
+    ];
+
+    private IReadOnlyList<Finding> Run(string[] changed, string? policyYaml = null)
+    {
+        var policy = WriteTempPolicy(policyYaml ?? string.Join("\n", DefaultPolicy) + "\n");
+        return new TestExpectationSkill().Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, ChangedFiles = changed });
+    }
+
+    [Theory]
+    [InlineData("src/Orders/OrderServiceTests.cs")]
+    [InlineData("src/Orders/OrderServiceTest.cs")]
+    [InlineData("src/Orders/OrderServiceSpec.cs")]
+    [InlineData("src/orders/OrderTests.fs")]
+    [InlineData("src/orders/OrderTest.java")]
+    [InlineData("src/orders/OrderServiceIT.java")]
+    [InlineData("src/orders/OrderTest.kt")]
+    [InlineData("src/orders/OrderSpec.scala")]
+    [InlineData("tests/test_orders.py")]
+    [InlineData("tests/orders_test.py")]
+    [InlineData("src/orders/orders_test.go")]
+    [InlineData("src/orders/orders.test.ts")]
+    [InlineData("src/orders/orders.spec.tsx")]
+    [InlineData("src/orders/orders.test.js")]
+    [InlineData("src/orders/orders.test.mjs")]
+    [InlineData("src/orders/orders_spec.rb")]
+    [InlineData("tests/orders_test.rb")]
+    [InlineData("tests/test_orders.rb")]
+    public void DefaultPatterns_RecogniseTheTestFilesOfCommonLanguages(string testFile)
+    {
+        Assert.Empty(Run(new[] { "src/orders/source.file", testFile }));
+    }
+
+    [Theory]
+    [InlineData("src/orders/OrderService.cs")]
+    [InlineData("src/orders/Contest.cs")]
+    [InlineData("src/orders/Latest.java")]
+    [InlineData("src/orders/WAIT.java")]
+    [InlineData("tests/conftest.py")]
+    [InlineData("tests/fixtures/orders.json")]
+    [InlineData("tests/README.md")]
+    [InlineData("src/orders/orders.go")]
+    [InlineData("src/orders/orders.ts")]
+    [InlineData("src/orders/orders.rb")]
+    public void DefaultPatterns_DoNotTreatOtherFilesUnderATestPathAsTests(string file)
+    {
+        var findings = Run(new[] { "src/orders/source.file", file });
+
+        Assert.Single(findings);
+        Assert.Equal("TestExpectation-MissingTest", findings[0].Id);
+    }
+
+    [Fact]
+    public void ConfiguredRegexes_ReplaceTheDefaultPatterns()
+    {
+        var yaml = string.Join("\n", DefaultPolicy) + "\n  testFileNameRegexes: [\"^check_.*\\\\.py$\"]\n";
+
+        Assert.Single(Run(new[] { "src/a.py", "tests/test_a.py" }, yaml));
+        Assert.Empty(Run(new[] { "src/a.py", "tests/check_a.py" }, yaml));
+    }
+
+    [Fact]
+    public void TheDefaultPatterns_AreValidRegexes_AndTheConfigStaysDisabledByDefault()
+    {
+        foreach (var pattern in TestExpectationConfig.DefaultTestFileNameRegexes)
+            _ = new System.Text.RegularExpressions.Regex(pattern);
+
+        Assert.False(new TestExpectationConfig().Enabled);
+        Assert.Equal(TestExpectationConfig.DefaultTestFileNameRegexes, new TestExpectationConfig().EffectiveTestFileNameRegexes);
+        Assert.Equal(new[] { "x" }, new TestExpectationConfig { TestFileNameRegexes = new[] { "x" } }.EffectiveTestFileNameRegexes.ToArray());
     }
 }

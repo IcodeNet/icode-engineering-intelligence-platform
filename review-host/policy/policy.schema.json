@@ -52,6 +52,18 @@
       },
       "additionalProperties": false
     },
+    "paths": {
+      "description": "Repository-wide path rules.",
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "description": "Globs of the changed files that no check analyses: generated, vendored and lock files, build output. The dialect is that of custom rules: ** spans directories, * and ? stay inside one path segment, the whole repository-relative path must match, case is ignored. The list replaces the default (**/node_modules/**, **/dist/**, **/vendor/**, **/generated/**, **/*.lock, **/package-lock.json, **/pnpm-lock.yaml, **/*.snap, **/*.min.js); [] excludes nothing. SecretScan and SARIF ingest still read an excluded file; secretScan.excludePaths removes a path from the secret scan. At most 100 globs of 200 characters.",
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      },
+      "additionalProperties": false
+    },
     "secretScan": {
       "type": "object",
       "properties": {
@@ -67,6 +79,11 @@
             "properties": {"id": {"type": "string"}, "regex": {"type": "string"}},
             "additionalProperties": false
           }
+        },
+        "excludePaths": {
+          "description": "Globs of the changed files the secret scan skips (the dialect of paths.exclude). Default: none, so a file that paths.exclude removes from the other checks is still scanned. At most 100 globs of 200 characters.",
+          "type": "array",
+          "items": {"type": "string"}
         }
       },
       "additionalProperties": false
@@ -104,7 +121,7 @@
         "enabled": {"type": ["boolean", "integer", "string"]},
         "watchPathPrefixes": {"type": "array", "items": {"type": "string"}},
         "testPathPrefixes": {"type": "array", "items": {"type": "string"}},
-        "testFileNameRegexes": {"type": "array", "items": {"type": "string"}}
+        "testFileNameRegexes": {"description": "Regular expressions matched against a file name (not the path). Empty or missing: the built-in patterns for C# and other .NET, Java, Kotlin and Scala, Python, Go, JavaScript and TypeScript, and Ruby test files.", "type": "array", "items": {"type": "string"}}
       },
       "additionalProperties": false
     },
@@ -119,6 +136,10 @@
         "warnIfConditionalLogicOver": {"type": "integer"},
         "warnIfBranchingLogicOver": {"type": "integer"},
         "warnIfCyclomaticComplexityOver": {"type": "integer"},
+        "warnIfFunctionCyclomaticOver": {"description": "A function whose own cyclomatic complexity is above this value is a finding at the function. Default 15. warnIfCyclomaticComplexityOver scores the PR total and raises no finding of its own.", "type": "integer"},
+        "warnIfFunctionCognitiveOver": {"description": "A function whose own cognitive complexity is above this value is a finding at the function. Default 15.", "type": "integer"},
+        "warnIfFunctionConditionalOver": {"description": "A function with more decision points and logical operators than this is a finding at the function. Default 15.", "type": "integer"},
+        "warnIfFunctionBranchingOver": {"description": "A function with more return, throw, break and continue statements than this is a finding at the function. Default 15.", "type": "integer"},
         "warnIfDataApiDependencyFilesOver": {"type": "integer"},
         "warnIfRiskScoreOver": {"type": "integer"},
         "componentPathIndicators": {"type": "array", "items": {"type": "string"}},

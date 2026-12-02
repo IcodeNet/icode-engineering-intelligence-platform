@@ -18,23 +18,17 @@ public sealed class ConditionalLogicAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalConditionals;
             var rawScore = NormalizeToUnit(total, threshold);
-            var findings = new List<Finding>();
-            if (total > threshold)
-            {
-                findings.AddRange(AstFindingBuilder.BuildFindings(
-                    "PrRisk-ConditionalLogic",
-                    $"Conditional logic is high ({total}); threshold is {threshold}.",
-                    "Function `{0}` has {1} conditional(s).",
-                    f => f.ConditionalCount));
-                if (findings.Count == 0)
-                    findings.Add(MakeFallback(total, threshold));
-            }
+            // A finding exists only for a function whose own count is over the per-function limit; the PR total scores the dimension and appears in the summary.
+            var limit = config.WarnIfFunctionConditionalOver;
+            var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.ConditionalCount, limit);
             return new DimensionResult
             {
                 Dimension = Name, RawScore = rawScore, Weight = config.Weights.ConditionalLogic,
                 Level = DeriveLevel(rawScore),
-                Summary = AstFindingBuilder.BuildSummary($"{total} conditional(s) detected (AST).", f => f.ConditionalCount),
-                Findings = findings
+                Summary = AstFindingBuilder.BuildSummary(
+                    $"{total} conditional(s) in total (AST, scored against {threshold}).", offenders, f => f.ConditionalCount, limit),
+                Findings = AstFindingBuilder.BuildFindings(
+                    "PrRisk-ConditionalLogic", offenders, f => f.ConditionalCount, limit, "{0} conditional(s)")
             };
         }
 

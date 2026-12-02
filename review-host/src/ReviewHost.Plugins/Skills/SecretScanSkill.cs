@@ -28,14 +28,23 @@ public sealed class SecretScanSkill : IReviewSkill
         var findings = new List<Finding>();
         var repoRoot = context.RepoRoot.TrimEnd(Path.DirectorySeparatorChar, '/');
 
-        if (!string.IsNullOrEmpty(context.UnifiedDiff))
+        // The secret scan reads the whole change: paths.exclude does not apply to it, because a secret in a generated file leaks all the same.
+        // Only secretScan.excludePaths removes a path from the scan.
+        var fullDiff = context.FullUnifiedDiff;
+        if (!string.IsNullOrEmpty(fullDiff))
         {
-            ScanDiff(context.UnifiedDiff, config, findings, repoRoot, context.ReadSkips);
+            var diff = config.ExcludePaths.Count == 0
+                ? fullDiff
+                : UnifiedDiffLines.RemoveFiles(fullDiff, p => PathExclusion.IsExcluded(config.ExcludePaths, p));
+            if (!string.IsNullOrEmpty(diff))
+                ScanDiff(diff, config, findings, repoRoot, context.ReadSkips);
         }
         else
         {
-            foreach (var file in context.ChangedFiles)
+            foreach (var file in context.AllChangedFiles)
             {
+                if (config.ExcludePaths.Count > 0 && PathExclusion.IsExcluded(config.ExcludePaths, file))
+                    continue;
                 var read = SafeFileReader.ReadText(repoRoot, file);
                 context.ReadSkips.Record(read.Status, file);
                 if (read.Status == SafeReadStatus.Ok)

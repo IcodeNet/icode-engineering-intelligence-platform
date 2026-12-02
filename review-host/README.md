@@ -148,7 +148,7 @@ Future candidates are listed in [docs/roadmap.md](../docs/roadmap.md).
 
 ## Policy
 
-See `policy/policy.yml` for schema. The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off (the loader also treats absent keys as off); set either to `true` in your repo policy to opt in. A section in the repo policy replaces the base section as a whole, so include `enabled: true` and any other `businessContext` keys you need. Key sections: `gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
+See `policy/policy.yml` for schema. The base policy leaves `businessContext.workItemRequireRef` and `businessContext.fetchFullContext` off (the loader also treats absent keys as off); set either to `true` in your repo policy to opt in. A section in the repo policy replaces the base section as a whole, so include `enabled: true` and any other `businessContext` keys you need. Key sections: `gate`, `architecture`, `paths`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`. Consuming repos supply their own policy (e.g. `.github/eip/policy.yml`) when calling the reusable workflow.
 
 ### PR Risk dimensions (deterministic)
 
@@ -158,6 +158,7 @@ See `policy/policy.yml` for schema. The base policy leaves `businessContext.work
 - `warnIfChangedFilesOver` / `warnIfDiffLinesOver` (scope and size)
 - `warnIfConditionalLogicOver` / `warnIfBranchingLogicOver` (branch growth)
 - `warnIfCyclomaticComplexityOver` (cyclomatic proxy from diff additions)
+- `warnIfFunctionCyclomaticOver` / `warnIfFunctionCognitiveOver` / `warnIfFunctionConditionalOver` / `warnIfFunctionBranchingOver` (the limit for one function, default 15 each: a finding exists only for a function over its limit, and its message states the function's value and the limit; the PR totals above only score the dimensions)
 - `warnIfDataApiDependencyFilesOver` (API/data dependency touch count)
 - `warnIfRiskScoreOver` (aggregate weighted score threshold)
 - `componentPathIndicators`, `testPathIndicators`, `apiPathIndicators`, `criticalPathPrefixes`
@@ -174,6 +175,10 @@ prRisk:
   warnIfConditionalLogicOver: 20
   warnIfBranchingLogicOver: 10
   warnIfCyclomaticComplexityOver: 30
+  warnIfFunctionCyclomaticOver: 15
+  warnIfFunctionCognitiveOver: 15
+  warnIfFunctionConditionalOver: 15
+  warnIfFunctionBranchingOver: 15
   warnIfDataApiDependencyFilesOver: 3
   warnIfRiskScoreOver: 70
   componentPathIndicators: [component, components, .tsx, .jsx]
@@ -190,6 +195,8 @@ prRisk:
     testImpact: 0.14
     riskUnknowns: 0.10
 ```
+
+Files that `paths.exclude` removes (generated, vendored and lock files and build output by default) take no part in any dimension: they add nothing to the file count, the totals, the hotspot or the blast radius. See [Exclude paths](../docs/wiki/Policy-cookbook.md#exclude-paths).
 
 ### Best-practice alignment
 

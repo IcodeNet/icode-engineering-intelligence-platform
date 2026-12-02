@@ -4,13 +4,21 @@ namespace ReviewHost.Skills.AstMetrics;
 
 /// <summary>
 /// Caches AST-based function metrics for the current review run.
-/// <see cref="PrRiskSkill"/> resets this before running dimension analyzers;
-/// each analyzer reads from the shared cache.
+/// <see cref="PrRiskSkill"/> resets this before running dimension analyzers and clears it afterwards;
+/// each analyzer reads from the shared cache. A review run evaluates PrRisk on one thread from start to end,
+/// so the state is kept per thread: two runs in one process (parallel tests) never read each other's metrics.
 /// </summary>
 internal static class AstMetricsCache
 {
-    private static IReadOnlyList<FunctionMetrics> _metrics = Array.Empty<FunctionMetrics>();
-    private static bool _initialized;
+    [ThreadStatic] private static IReadOnlyList<FunctionMetrics>? _metrics;
+    [ThreadStatic] private static bool _initialized;
+
+    /// <summary>Forgets the metrics of the run that just ended on this thread.</summary>
+    public static void Reset()
+    {
+        _metrics = null;
+        _initialized = false;
+    }
 
     /// <summary>
     /// Pre-compute AST metrics for all supported changed files. Called once per review run.
@@ -40,33 +48,23 @@ internal static class AstMetricsCache
     }
 
     /// <summary>True when AST produced at least one function metric.</summary>
-    public static bool HasMetrics => _initialized && _metrics.Count > 0;
+    public static bool HasMetrics => _initialized && Metrics.Count > 0;
 
     /// <summary>All function metrics from the current run.</summary>
-    public static IReadOnlyList<FunctionMetrics> Metrics => _metrics;
+    public static IReadOnlyList<FunctionMetrics> Metrics => _metrics ?? Array.Empty<FunctionMetrics>();
 
     /// <summary>Total cyclomatic complexity across all touched functions.</summary>
-    public static int TotalCyclomaticComplexity => _metrics.Sum(f => f.CyclomaticComplexity);
+    public static int TotalCyclomaticComplexity => Metrics.Sum(f => f.CyclomaticComplexity);
 
     /// <summary>Total cognitive complexity across all touched functions.</summary>
-    public static int TotalCognitiveComplexity => _metrics.Sum(f => f.CognitiveComplexity);
+    public static int TotalCognitiveComplexity => Metrics.Sum(f => f.CognitiveComplexity);
 
     /// <summary>Maximum nesting depth across all touched functions.</summary>
-    public static int MaxNestingDepth => _metrics.Count > 0 ? _metrics.Max(f => f.MaxNestingDepth) : 0;
+    public static int MaxNestingDepth => Metrics.Count > 0 ? Metrics.Max(f => f.MaxNestingDepth) : 0;
 
     /// <summary>Total conditional count across all touched functions.</summary>
-    public static int TotalConditionals => _metrics.Sum(f => f.ConditionalCount);
+    public static int TotalConditionals => Metrics.Sum(f => f.ConditionalCount);
 
     /// <summary>Total branching count across all touched functions.</summary>
-    public static int TotalBranching => _metrics.Sum(f => f.BranchingCount);
-
-    /// <summary>Top N functions by the given metric selector, for use in findings and summaries.</summary>
-    public static List<FunctionMetrics> TopBy(Func<FunctionMetrics, int> selector, int max = 3)
-    {
-        return _metrics
-            .Where(f => selector(f) > 0)
-            .OrderByDescending(selector)
-            .Take(max)
-            .ToList();
-    }
+    public static int TotalBranching => Metrics.Sum(f => f.BranchingCount);
 }

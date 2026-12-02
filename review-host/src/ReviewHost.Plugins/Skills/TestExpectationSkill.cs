@@ -51,12 +51,7 @@ public sealed class TestExpectationSkill : IReviewSkill
                 if (!PathPrefix.Matches(n, prefix))
                     continue;
                 var fileName = System.IO.Path.GetFileName(n);
-                if (config.TestFileNameRegexes.Count == 0)
-                {
-                    hasTestChange = true;
-                    break;
-                }
-                foreach (var regex in config.TestFileNameRegexes)
+                foreach (var regex in config.EffectiveTestFileNameRegexes)
                 {
                     try
                     {

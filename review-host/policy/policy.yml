@@ -16,9 +16,25 @@ architecture:
   matchMode: substring
   forbiddenDependencies: []  # e.g. [ { fromPrefix: "client", toPrefix: "server" } ]
 
+# Files that no check analyses: generated, vendored and lock files, build output. Globs match the whole repository-relative
+# path, ignoring case: ** spans directories, * and ? stay inside one path segment. A repository policy that sets paths.exclude
+# replaces this list, and exclude: [] excludes nothing. SecretScan and SARIF ingest still read an excluded file.
+paths:
+  exclude:
+    - "**/node_modules/**"
+    - "**/dist/**"
+    - "**/vendor/**"
+    - "**/generated/**"
+    - "**/*.lock"
+    - "**/package-lock.json"
+    - "**/pnpm-lock.yaml"
+    - "**/*.snap"
+    - "**/*.min.js"
+
 secretScan:
   enabled: true
   severity: Blocker
+  # excludePaths: []   # globs the secret scan skips (the dialect of paths.exclude); none by default
   patterns:
     - id: aws-access-key
       regex: "AKIA[0-9A-Z]{16}"
@@ -33,7 +49,7 @@ testExpectation:
   enabled: false
   watchPathPrefixes: []
   testPathPrefixes: []
-  testFileNameRegexes: []
+  testFileNameRegexes: []  # empty: the built-in patterns for C#, Java, Kotlin, Scala, Python, Go, JavaScript, TypeScript and Ruby test files
 
 prRisk:
   enabled: true
@@ -44,6 +60,11 @@ prRisk:
   warnIfConditionalLogicOver: 20
   warnIfBranchingLogicOver: 10
   warnIfCyclomaticComplexityOver: 30
+  # A function that is over its own limit is a finding at that function; the PR totals above only score the dimensions.
+  warnIfFunctionCyclomaticOver: 15
+  warnIfFunctionCognitiveOver: 15
+  warnIfFunctionConditionalOver: 15
+  warnIfFunctionBranchingOver: 15
   warnIfDataApiDependencyFilesOver: 3
   warnIfRiskScoreOver: 70
   componentPathIndicators: [component, components, .tsx, .jsx]

@@ -676,4 +676,42 @@ public class PolicyLoaderTests : IDisposable
         }
         finally { File.Delete(path); }
     }
+
+    [Fact]
+    public void LoadPrRisk_PerFunctionLimits_DefaultTo15_AndReadTheirKeys()
+    {
+        var defaults = PolicyLoader.LoadPrRisk(WriteTempYaml("prRisk:\n  enabled: true\n"));
+        Assert.Equal(15, defaults.WarnIfFunctionCyclomaticOver);
+        Assert.Equal(15, defaults.WarnIfFunctionCognitiveOver);
+        Assert.Equal(15, defaults.WarnIfFunctionConditionalOver);
+        Assert.Equal(15, defaults.WarnIfFunctionBranchingOver);
+        Assert.Equal(15, PolicyLoader.LoadPrRisk("/nonexistent/policy.yml").WarnIfFunctionCyclomaticOver);
+
+        var custom = PolicyLoader.LoadPrRisk(WriteTempYaml("""
+            prRisk:
+              warnIfCyclomaticComplexityOver: 100
+              warnIfFunctionCyclomaticOver: 10
+              warnIfFunctionCognitiveOver: 12
+              warnIfFunctionConditionalOver: 9
+              warnIfFunctionBranchingOver: 20
+            """));
+        Assert.Equal(100, custom.WarnIfCyclomaticComplexityOver);
+        Assert.Equal(10, custom.WarnIfFunctionCyclomaticOver);
+        Assert.Equal(12, custom.WarnIfFunctionCognitiveOver);
+        Assert.Equal(9, custom.WarnIfFunctionConditionalOver);
+        Assert.Equal(20, custom.WarnIfFunctionBranchingOver);
+    }
+
+    [Fact]
+    public void BasePolicy_SetsThePerFunctionLimitsToTheirDefaults()
+    {
+        var basePolicy = Path.Combine(AppContext.BaseDirectory, "policy", "policy.yml");
+        var fromFile = PolicyLoader.LoadPrRisk(basePolicy);
+        var defaults = new PrRiskConfig();
+
+        Assert.Equal(defaults.WarnIfFunctionCyclomaticOver, fromFile.WarnIfFunctionCyclomaticOver);
+        Assert.Equal(defaults.WarnIfFunctionCognitiveOver, fromFile.WarnIfFunctionCognitiveOver);
+        Assert.Equal(defaults.WarnIfFunctionConditionalOver, fromFile.WarnIfFunctionConditionalOver);
+        Assert.Equal(defaults.WarnIfFunctionBranchingOver, fromFile.WarnIfFunctionBranchingOver);
+    }
 }

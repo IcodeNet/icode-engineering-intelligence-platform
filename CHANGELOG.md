@@ -6,6 +6,17 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Added
+
+- **Path exclusion.** `paths.exclude` lists globs of files that no check analyses: generated, vendored and lock files and build output. The built-in list covers `node_modules`, `dist`, `vendor` and `generated` folders, `*.lock`, `package-lock.json`, `pnpm-lock.yaml`, `*.snap` and `*.min.js`; a repository list replaces it and `[]` excludes nothing. The secret scan and ingested scanner results still see excluded files, and `secretScan.excludePaths` skips paths in the secret scan. An organisation policy can lock the key. See [Exclude paths](docs/wiki/Policy-cookbook.md#exclude-paths).
+- **Per-function complexity limits.** `prRisk.warnIfFunctionCyclomaticOver`, `warnIfFunctionCognitiveOver`, `warnIfFunctionConditionalOver` and `warnIfFunctionBranchingOver` (15 each) set the limit for one function. See [Risk thresholds](docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths).
+
+### Changed
+
+- Complexity findings (`PrRisk-CyclomaticComplexity`, `PrRisk-CognitiveComplexity`, `PrRisk-ConditionalLogic`, `PrRisk-BranchingLogic` and `PrRisk-NestingDepth`, from AST metrics) exist only for a function that is over its own limit, at most five per dimension, highest value first. The message states the function's value and the limit (``Function `Route` has cyclomatic complexity 21; the limit per function is 15.``) and carries no PR total. The PR total stays in the dimension summary and scores the dimension. A pull request whose functions are all within their limits has no complexity finding, whatever its total.
+- With no `testFileNameRegexes`, the test expectation check recognises the test files of C#, Java, Kotlin, Scala, Python, Go, JavaScript, TypeScript and Ruby by file name; a fixture or a README under a test path is not a test. The check stays off until `testExpectation.enabled` is set.
+- The files that `paths.exclude` removes take no part in PR risk (file counts, totals, hotspot, blast radius), custom rules, architecture rules, test expectation, cross-repo boundaries or AI review.
+
 ## [1.2.0]
 
 ### Added

@@ -1,0 +1,20 @@
+{
+  "description": "acme-orders-web: the policy excludes src/legacy/** with paths.exclude. A console.log in that folder is not reported by the custom rule, which does not see the file, while the same console.log in src/orders is. A hard-coded (invented) key in the excluded folder is still found by the secret scan, which reads the whole change; the Blocker finding fails the gate.",
+  "skills": [
+    "CustomRules",
+    "SecretScan"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/legacy/report.ts",
+    "src/orders/shipping.ts"
+  ],
+  "files": {
+    "src/legacy/report.ts": "export function render(order: Order) {\n  console.log('rendering', order.id);\n  const apiKey = 'acme_live_H4sJ9dQwE2nLpX7vB5tKm8Zc';\n  return apiKey;\n}\n",
+    "src/orders/shipping.ts": "export function ship(order: Order) {\n  console.log('shipping', order.id);\n  return order.id;\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/legacy/report.ts b/src/legacy/report.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/legacy/report.ts\n@@ -0,0 +1,5 @@\n+export function render(order: Order) {\n+  console.log('rendering', order.id);\n+  const apiKey = 'acme_live_H4sJ9dQwE2nLpX7vB5tKm8Zc';\n+  return apiKey;\n+}\ndiff --git a/src/orders/shipping.ts b/src/orders/shipping.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/orders/shipping.ts\n@@ -0,0 +1,4 @@\n+export function ship(order: Order) {\n+  console.log('shipping', order.id);\n+  return order.id;\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\npaths:\n  exclude:\n    - 'src/legacy/**'\nsecretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: acme-live-key\n      regex: \"acme_live_[A-Za-z0-9]{24}\"\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-console-log\n      pattern: 'console\\.log\\('\n      include: ['src/**']\n      severity: Major\n      message: 'console.log is not allowed in server code.'\n      suggestion: 'Use the structured logger.'\n      addedLinesOnly: true\n",
+  "expectGatePass": false,
+  "expectSuppressed": 0
+}

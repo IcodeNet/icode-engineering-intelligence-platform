@@ -25,22 +25,13 @@ public sealed class CyclomaticComplexityAnalyzer : IDimensionAnalyzer
         var total = AstMetricsCache.TotalCyclomaticComplexity;
         var rawScore = NormalizeToUnit(total, threshold);
         var level = DeriveLevel(rawScore);
-        var findings = new List<Finding>();
-
-        if (total > threshold)
-        {
-            findings.AddRange(AstFindingBuilder.BuildFindings(
-                "PrRisk-CyclomaticComplexity",
-                $"Cyclomatic complexity is {total}; threshold is {threshold}.",
-                "Function `{0}` has complexity {1}.",
-                f => f.CyclomaticComplexity));
-
-            if (findings.Count == 0)
-                findings.Add(FallbackFinding(total, threshold));
-        }
-
+        // A finding exists only for a function whose own complexity is over the per-function limit; the PR total scores the dimension and appears in the summary.
+        var limit = config.WarnIfFunctionCyclomaticOver;
+        var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.CyclomaticComplexity, limit);
+        var findings = AstFindingBuilder.BuildFindings(
+            "PrRisk-CyclomaticComplexity", offenders, f => f.CyclomaticComplexity, limit, "cyclomatic complexity {0}");
         var summary = AstFindingBuilder.BuildSummary(
-            $"Cyclomatic complexity: {total} (AST).", f => f.CyclomaticComplexity);
+            $"Cyclomatic complexity: PR total {total} (AST, scored against {threshold}).", offenders, f => f.CyclomaticComplexity, limit);
 
         return new DimensionResult
         {

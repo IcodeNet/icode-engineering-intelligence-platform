@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "Custom-no-console-log",
+    "File": "src/orders/shipping.ts",
+    "Line": 2
+  },
+  {
+    "Id": "SecretScan-acme-live-key",
+    "File": "src/legacy/report.ts",
+    "Line": 3
+  }
+]

@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback` and `review`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback` and `review`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -18,6 +18,7 @@ Defaults that matter when you write a section:
 
 | Section | Key you must set | Default when the section is present and the key is absent |
 |---------|------------------|-----------------------------------------------------------|
+| `paths` | `exclude` | The built-in list of [excluded paths](#exclude-paths) |
 | `secretScan` | `patterns` | No patterns, so nothing is scanned |
 | `customRules` | `rules` | No rules, so nothing is checked (`enabled` defaults to on) |
 | `testExpectation` | `enabled` | Off |
@@ -130,9 +131,45 @@ crossRepo:
       toPrefix: acme-payments-internal
 ```
 
+## Exclude paths
+
+`paths.exclude` lists globs of the files that no check analyses: generated, vendored and lock files and build output. A matching file is removed from the changed file list and from the diff before any check runs, so it produces no finding from architecture rules, custom rules, test expectation, cross-repo boundaries, PR risk (file counts, complexity, hotspot and blast radius) or AI review, and it counts towards no PR total.
+
+The base policy lists these globs:
+
+```yaml
+paths:
+  exclude:
+    - "**/node_modules/**"
+    - "**/dist/**"
+    - "**/vendor/**"
+    - "**/generated/**"
+    - "**/*.lock"
+    - "**/package-lock.json"
+    - "**/pnpm-lock.yaml"
+    - "**/*.snap"
+    - "**/*.min.js"
+```
+
+- **Glob dialect:** the one custom rules use. `**` spans directories, `*` and `?` stay inside one path segment, the whole repository-relative path must match and case is ignored. `**/dist/**` matches `dist/app.js` and `web/dist/app.js`; `dist/**` matches only the top-level folder.
+- **Your list replaces the base list.** To keep the defaults and add a path, copy the list and add your glob. `exclude: []` excludes nothing. A key you leave out, or a `paths` section without `exclude`, uses the base list. At most 100 globs of 200 characters each count; the rest are ignored with an Info `EIP-Config` note.
+- **The secret scan still reads excluded files.** A secret in a generated file leaks all the same, so `SecretScan` and [ingested scanner results](Ingest-scanner-results.md) see the whole change. To skip a path in the secret scan, list it under `secretScan.excludePaths` (see [Secret scan](#secret-scan)).
+- **Organisation policy:** lock `paths.exclude` (or the whole `paths` section) with `locked` so that a repository cannot widen the list and hide files from review. See [Organisation policy](Organisation-policy.md).
+- **Run log:** the final line of the Review Host says how many changed files `paths.exclude` removed.
+
+```yaml
+paths:
+  exclude:
+    - "**/node_modules/**"
+    - "**/dist/**"
+    - "**/*.lock"
+    - "src/legacy/**"
+    - "**/*.g.cs"
+```
+
 ## Test expectations
 
-When a changed file is under a `watchPathPrefixes` entry, at least one changed file must lie under a `testPathPrefixes` entry and match a `testFileNameRegexes` entry (a file name regex; with no regexes, any file under the test prefix counts). Otherwise EIP raises one `Minor` finding.
+When a changed file is under a `watchPathPrefixes` entry, at least one changed file must lie under a `testPathPrefixes` entry and match a `testFileNameRegexes` entry (a regular expression matched against the file name, not the path). With no `testFileNameRegexes`, built-in patterns recognise the test files of common languages: `OrderTests.cs`, `OrderTest.java`, `OrderServiceIT.java`, `OrderSpec.scala`, `test_order.py`, `order_test.py`, `order_test.go`, `order.test.ts`, `order.spec.js` and `order_spec.rb` (also `.fs`, `.vb`, `.kt`, `.tsx`, `.mjs` and `test_order.rb`). A file under a test prefix that matches no pattern, such as a fixture or a README, is not a test. Set `testFileNameRegexes` to use your own patterns instead of the built-in ones. Otherwise EIP raises one `Minor` finding.
 
 ```yaml
 testExpectation:
@@ -166,6 +203,19 @@ secretScan:
 ```
 
 The scan is regex-based. It does not detect secrets by entropy.
+
+The scan reads every changed file, including those that [`paths.exclude`](#exclude-paths) removes from the other checks. `excludePaths` lists globs (the dialect of `paths.exclude`) of files the scan skips. It is empty by default.
+
+```yaml
+secretScan:
+  enabled: true
+  severity: Blocker
+  patterns:
+    - id: aws-access-key
+      regex: "AKIA[0-9A-Z]{16}"
+  excludePaths:
+    - "docs/samples/**"
+```
 
 ## Custom rules
 
@@ -457,6 +507,23 @@ prRisk:
     dataApiDependency: 0.12
     testImpact: 0.14
     riskUnknowns: 0.10
+```
+
+A complexity finding exists only for a function whose own value is over its limit. These keys set the limit per function; the PR-wide keys (`warnIfConditionalLogicOver`, `warnIfBranchingLogicOver`, `warnIfCyclomaticComplexityOver`) only score each dimension from the PR total.
+
+| Key | Default | A finding when one function has more than this |
+|-----|---------|-----------------------------------------------|
+| `warnIfFunctionCyclomaticOver` | 15 | cyclomatic complexity (`PrRisk-CyclomaticComplexity`) |
+| `warnIfFunctionCognitiveOver` | 15 | cognitive complexity (`PrRisk-CognitiveComplexity`) |
+| `warnIfFunctionConditionalOver` | 15 | decision points and logical operators (`PrRisk-ConditionalLogic`) |
+| `warnIfFunctionBranchingOver` | 15 | `return`, `throw`, `break` and `continue` statements (`PrRisk-BranchingLogic`) |
+
+A function nested six levels deep or more raises `PrRisk-NestingDepth`; that limit is fixed. Each finding names one function and states its value and the limit, for example ``Function `Route` has cyclomatic complexity 21; the limit per function is 15.`` The PR total appears only in the dimension summary of the report. A dimension reports at most five functions, the highest values first, and its summary says how many more are over the limit. A function that is within its limit raises no finding, however large the PR total is. Where no changed file is in a language the AST reader covers (C#, TypeScript, JavaScript, Python and Java), a per-file count from the diff is compared with the PR-wide thresholds instead.
+
+```yaml
+prRisk:
+  warnIfFunctionCyclomaticOver: 12
+  warnIfFunctionCognitiveOver: 12
 ```
 
 ## Work-item references

@@ -34,14 +34,45 @@ public sealed record SecretScanConfig
     public bool Enabled { get; init; } = true;
     public Severity Severity { get; init; } = Severity.Blocker;
     public IReadOnlyList<SecretPattern> Patterns { get; init; } = Array.Empty<SecretPattern>();
+
+    /// <summary>
+    /// Path globs the secret scan skips (<c>secretScan.excludePaths</c>, the dialect of <see cref="CustomRuleGlob"/>). Empty by default: the scan reads every changed file,
+    /// including those that <c>paths.exclude</c> removes from the other checks, because a secret in a generated file leaks all the same.
+    /// </summary>
+    public IReadOnlyList<string> ExcludePaths { get; init; } = Array.Empty<string>();
+
+    /// <summary>Problems found while reading the section.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
 public sealed record TestExpectationConfig
 {
+    /// <summary>
+    /// The file name patterns that count as a test file when <c>testFileNameRegexes</c> is empty: C# and other .NET (<c>OrderTests.cs</c>), Java, Kotlin and Scala
+    /// (<c>OrderTest.java</c>, <c>OrderIT.java</c>, <c>OrderSpec.scala</c>), Python (<c>test_order.py</c>, <c>order_test.py</c>), Go (<c>order_test.go</c>),
+    /// JavaScript and TypeScript (<c>order.test.ts</c>, <c>order.spec.js</c>) and Ruby (<c>order_spec.rb</c>, <c>order_test.rb</c>, <c>test_order.rb</c>).
+    /// Each is matched against the file name, not the path, and is case-sensitive.
+    /// </summary>
+    public static IReadOnlyList<string> DefaultTestFileNameRegexes { get; } =
+    [
+        @"(Tests?|Specs?)\.(cs|fs|vb)$",
+        @"(Tests?|[a-z0-9]IT|Spec)\.(java|kt|kts|scala)$",
+        @"^test_.+\.py$",
+        @"_tests?\.py$",
+        @"_test\.go$",
+        @"\.(test|spec)\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$",
+        @"_(spec|test)\.rb$",
+        @"^test_.+\.rb$"
+    ];
+
     public bool Enabled { get; init; }
     public IReadOnlyList<string> WatchPathPrefixes { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> TestPathPrefixes { get; init; } = Array.Empty<string>();
+    /// <summary>The <c>testFileNameRegexes</c> of the policy. Empty means <see cref="DefaultTestFileNameRegexes"/>; read <see cref="EffectiveTestFileNameRegexes"/>.</summary>
     public IReadOnlyList<string> TestFileNameRegexes { get; init; } = Array.Empty<string>();
+
+    /// <summary>The patterns that decide whether a file is a test file: the configured ones, or <see cref="DefaultTestFileNameRegexes"/> when none is configured.</summary>
+    public IReadOnlyList<string> EffectiveTestFileNameRegexes => TestFileNameRegexes.Count > 0 ? TestFileNameRegexes : DefaultTestFileNameRegexes;
 }
 
 public sealed record PrRiskConfig
@@ -54,6 +85,14 @@ public sealed record PrRiskConfig
     public int WarnIfConditionalLogicOver { get; init; } = 20;
     public int WarnIfBranchingLogicOver { get; init; } = 10;
     public int WarnIfCyclomaticComplexityOver { get; init; } = 30;
+    /// <summary>A function's own cyclomatic complexity above this value is a finding. Unlike <see cref="WarnIfCyclomaticComplexityOver"/>, which scores the PR total, it applies to one function.</summary>
+    public int WarnIfFunctionCyclomaticOver { get; init; } = 15;
+    /// <summary>A function's own cognitive complexity above this value is a finding.</summary>
+    public int WarnIfFunctionCognitiveOver { get; init; } = 15;
+    /// <summary>A function's own count of decision points and logical operators above this value is a finding.</summary>
+    public int WarnIfFunctionConditionalOver { get; init; } = 15;
+    /// <summary>A function's own count of return, throw, break and continue statements above this value is a finding.</summary>
+    public int WarnIfFunctionBranchingOver { get; init; } = 15;
     public int WarnIfDataApiDependencyFilesOver { get; init; } = 3;
     public int WarnIfRiskScoreOver { get; init; } = 70;
     public IReadOnlyList<string> ComponentPathIndicators { get; init; } = new[] { "component", "components", ".tsx", ".jsx" };

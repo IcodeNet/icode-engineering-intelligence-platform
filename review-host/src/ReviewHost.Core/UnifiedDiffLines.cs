@@ -147,6 +147,131 @@ public static class UnifiedDiffLines
         return result;
     }
 
+    /// <summary>One file section of a unified diff, from its first header line to the line before the next section.</summary>
+    private sealed class FileSection(int start)
+    {
+        public int Start { get; } = start;
+        public bool HasNewHeader { get; set; }
+        public string? NewPath { get; set; }
+        public string? OldPath { get; set; }
+        public string? GitHeaderPath { get; set; }
+
+        /// <summary>The path the section is about: the new path, or the old path of a deleted file, or the path of the <c>diff --git</c> line (a mode change or a binary file has no other).</summary>
+        public string? Path => NewPath ?? OldPath ?? GitHeaderPath;
+    }
+
+    /// <summary>
+    /// Returns <paramref name="diff"/> without the file sections for which <paramref name="isExcluded"/> returns true for the file's path
+    /// (the new path, or the old path of a deleted file). A section starts at a <c>diff --git</c> line, or at a <c>---</c> or <c>+++</c> header
+    /// outside a hunk when the section before it already has its <c>+++</c> header, and ends before the next one; hunks are followed by their line counts,
+    /// as in <see cref="ParseAddedLines"/>, so a content line that looks like a header does not start a section. Lines before the first section are kept.
+    /// The same string is returned when no section is removed, and null when nothing but blank lines is left. A section whose path cannot be read is kept.
+    /// </summary>
+    public static string? RemoveFiles(string? diff, Func<string, bool> isExcluded)
+    {
+        if (string.IsNullOrEmpty(diff))
+            return diff;
+
+        var endsWithNewline = diff.EndsWith('\n');
+        var lines = diff.Split('\n').ToList();
+        if (endsWithNewline)
+            lines.RemoveAt(lines.Count - 1);
+
+        var sections = new List<FileSection>();
+        FileSection? current = null;
+        var oldRemaining = 0;
+        var newRemaining = 0;
+
+        FileSection Begin(int index)
+        {
+            var created = new FileSection(index);
+            sections.Add(created);
+            return created;
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var raw = lines[i];
+            if ((oldRemaining > 0 || newRemaining > 0)
+                && (raw.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(raw)))
+            {
+                oldRemaining = 0;
+                newRemaining = 0;
+            }
+
+            if (raw.StartsWith('\\'))
+                continue;
+
+            if (oldRemaining > 0 || newRemaining > 0)
+            {
+                if (raw.StartsWith('+'))
+                    newRemaining--;
+                else if (raw.StartsWith('-'))
+                    oldRemaining--;
+                else
+                {
+                    newRemaining--;
+                    oldRemaining--;
+                }
+                continue;
+            }
+
+            if (raw.StartsWith("diff --git ", StringComparison.Ordinal)
+                || raw.StartsWith("diff --cc ", StringComparison.Ordinal)
+                || raw.StartsWith("diff --combined ", StringComparison.Ordinal))
+            {
+                current = Begin(i);
+                var rest = raw[(raw.IndexOf(' ', 5) + 1)..];
+                var split = rest.LastIndexOf(" b/", StringComparison.Ordinal);
+                if (raw.StartsWith("diff --git ", StringComparison.Ordinal) && split >= 0)
+                    current.GitHeaderPath = NormalisePath(rest[(split + 3)..]);
+            }
+            else if (raw.StartsWith("--- ", StringComparison.Ordinal))
+            {
+                if (current == null || current.HasNewHeader)
+                    current = Begin(i);
+                current.OldPath = ParseFileHeader(raw[4..], "a/");
+            }
+            else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
+            {
+                if (current == null || current.HasNewHeader)
+                    current = Begin(i);
+                current.HasNewHeader = true;
+                current.NewPath = ParseFileHeader(raw[4..]);
+            }
+            else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                current ??= Begin(i);
+                var renamed = raw["rename to ".Length..].Trim();
+                if (renamed.Length > 0 && renamed[0] != '"')
+                    current.NewPath = NormalisePath(renamed);
+            }
+            else if (HunkHeader.Match(raw) is { Success: true } m)
+            {
+                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
+                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
+            }
+        }
+
+        var dropped = sections.Where(section => section.Path is { } path && isExcluded(path)).ToHashSet();
+        if (dropped.Count == 0)
+            return diff;
+
+        var kept = new List<string>();
+        kept.AddRange(lines.Take(sections[0].Start));
+        for (var n = 0; n < sections.Count; n++)
+        {
+            if (dropped.Contains(sections[n]))
+                continue;
+            var end = n + 1 < sections.Count ? sections[n + 1].Start : lines.Count;
+            kept.AddRange(lines.Skip(sections[n].Start).Take(end - sections[n].Start));
+        }
+
+        if (kept.All(string.IsNullOrWhiteSpace))
+            return null;
+        return string.Join('\n', kept) + (endsWithNewline ? "\n" : "");
+    }
+
     private static void AddHunk(AddedLines result, string file, int start, int end)
     {
         if (!result.Hunks.TryGetValue(file, out var list))
@@ -168,7 +293,7 @@ public static class UnifiedDiffLines
         list.Add(new ScanLine(number, text));
     }
 
-    private static string? ParseFileHeader(string header)
+    private static string? ParseFileHeader(string header, string stripPrefix = "b/")
     {
         var path = header.Trim();
         var tab = path.IndexOf('\t');
@@ -178,8 +303,8 @@ public static class UnifiedDiffLines
             path = path[1..^1];
         if (path == "/dev/null")
             return null;
-        if (path.StartsWith("b/", StringComparison.Ordinal))
-            path = path[2..];
+        if (path.StartsWith(stripPrefix, StringComparison.Ordinal))
+            path = path[stripPrefix.Length..];
         path = NormalisePath(path);
         return path.Length == 0 ? null : path;
     }

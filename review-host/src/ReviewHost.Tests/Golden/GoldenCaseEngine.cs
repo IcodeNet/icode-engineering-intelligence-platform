@@ -53,6 +53,8 @@ public static class GoldenCaseEngine
             PrTitle = input.PrTitle,
             PrBody = input.PrBody,
         };
+        // As in the host: paths.exclude removes files from the file list and the diff before any check runs.
+        ctx = PathExclusion.Apply(ctx, PolicyLoader.LoadPaths(policyPath).Exclude);
 
         var skills = input.Skills.Length > 0 ? input.Skills : DefaultSkills;
         var findings = new List<Finding>();

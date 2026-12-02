@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "PrRisk-CyclomaticComplexity",
+    "File": "src/orders/orderRules.ts",
+    "Line": 2
+  },
+  {
+    "Id": "PrRisk-CognitiveComplexity",
+    "File": "src/orders/orderRules.ts",
+    "Line": 2
+  }
+]

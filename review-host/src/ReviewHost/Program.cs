@@ -133,6 +133,14 @@ var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
 var prBody = Environment.GetEnvironmentVariable("EIP_PR_BODY");
 var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PrTitle = prTitle, PrBody = prBody };
 
+// paths.exclude: generated, vendored and lock files are removed from the file list and the diff before any check runs.
+// SecretScan and SARIF ingest still read the whole change (ReviewContext.AllChangedFiles); secretScan.excludePaths removes a path from the secret scan.
+var pathsConfig = PolicyLoader.LoadPaths(effectivePolicyPath);
+configWarnings.AddRange(pathsConfig.Warnings);
+configWarnings.AddRange(PolicyLoader.LoadSecretScan(effectivePolicyPath).Warnings);
+context = PathExclusion.Apply(context, pathsConfig.Exclude);
+var excludedFileCount = context.AllChangedFiles.Count - context.ChangedFiles.Count;
+
 // Full work-item context (host + Azure DevOps API or MCP). When fetchFullContext and org/project/credential set, enrich context. Credentials from env (PAT) or az CLI only; never from policy.
 var businessContext = PolicyLoader.LoadBusinessContext(effectivePolicyPath);
 if (businessContext.Enabled && businessContext.FetchFullContext)
@@ -304,7 +312,7 @@ metadata = metadata with
 };
 
 // optional routing.json from CODEOWNERS + changed files
-var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.ChangedFiles);
+var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChangedFiles);
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
 ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins);
 BaselineStore.Write(outputDir, findings, metadata);
@@ -382,6 +390,7 @@ if (configWarnings.Count > 0)
 
 var suppressedCount = findings.Count(f => f.IsSuppressed);
 var suppressedNote = suppressedCount > 0 ? $"; {suppressedCount} suppressed" : "";
+var excludedNote = excludedFileCount > 0 ? $" ({excludedFileCount} more excluded by paths.exclude)" : "";
 var routingNote = routing.SuggestedReviewers.Count > 0 ? $"; routing.json ({routing.SuggestedReviewers.Count} suggested reviewer(s))" : "";
-Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {context.ChangedFiles.Count} changed file(s); {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
+Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {context.ChangedFiles.Count} changed file(s){excludedNote}; {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
 return 0;
