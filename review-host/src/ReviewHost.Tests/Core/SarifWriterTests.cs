@@ -239,6 +239,36 @@ public class SarifWriterTests : IDisposable
     }
 
     [Fact]
+    public void Write_FixOnTheLastLineOfAFileWithoutAFinalNewline_EndsTheRegionAtTheEndOfTheLine()
+    {
+        var fix = new FindingFix { StartLine = 4, EndLine = 4, ReplacementText = "  let sum = 0;", FinalLineLength = 15 };
+        SarifWriter.Write(OutputPath, new[] { WithFix(fix) }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var replacement = FirstResult(doc).GetProperty("fixes")[0].GetProperty("artifactChanges")[0].GetProperty("replacements")[0];
+        var region = replacement.GetProperty("deletedRegion");
+        Assert.Equal(4, region.GetProperty("startLine").GetInt32());
+        Assert.Equal(1, region.GetProperty("startColumn").GetInt32());
+        Assert.Equal(4, region.GetProperty("endLine").GetInt32());
+        Assert.Equal(16, region.GetProperty("endColumn").GetInt32());
+        Assert.Equal("  let sum = 0;", replacement.GetProperty("insertedContent").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void Write_RemovingTheLastLineOfAFileWithoutAFinalNewline_InsertsNothing()
+    {
+        var fix = new FindingFix { StartLine = 2, EndLine = 3, ReplacementText = "", FinalLineLength = 6 };
+        SarifWriter.Write(OutputPath, new[] { WithFix(fix) }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var replacement = FirstResult(doc).GetProperty("fixes")[0].GetProperty("artifactChanges")[0].GetProperty("replacements")[0];
+        var region = replacement.GetProperty("deletedRegion");
+        Assert.Equal(3, region.GetProperty("endLine").GetInt32());
+        Assert.Equal(7, region.GetProperty("endColumn").GetInt32());
+        Assert.Equal("", replacement.GetProperty("insertedContent").GetProperty("text").GetString());
+    }
+
+    [Fact]
     public void Write_FixWithEmptyText_InsertsNothing()
     {
         SarifWriter.Write(OutputPath, new[] { WithFix(new FindingFix { StartLine = 7, EndLine = 7, ReplacementText = "" }) }, "1.0.0");

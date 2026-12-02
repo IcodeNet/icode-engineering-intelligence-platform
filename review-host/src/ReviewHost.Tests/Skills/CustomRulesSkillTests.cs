@@ -553,6 +553,28 @@ public class CustomRulesSkillTests : IDisposable
     }
 
     [Fact]
+    public void Fix_OnTheLastLineOfAFileWithoutAFinalNewline_RecordsTheLengthOfTheLine()
+    {
+        var diff = Diff("+++ b/src/app.ts", "@@ -0,0 +2,2 @@", "+one", "+  var total = 0;", "\\ No newline at end of file");
+
+        var finding = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement), diff, ["src/app.ts"]));
+
+        Assert.Equal(2, finding.Fix!.StartLine);
+        Assert.Equal("  let total = 0;", finding.Fix.ReplacementText);
+        Assert.Equal("  var total = 0;".Length, finding.Fix.FinalLineLength);
+    }
+
+    [Fact]
+    public void Fix_OnALineBeforeTheLastLineOfAFileWithoutAFinalNewline_HasNoFinalLineLength()
+    {
+        var diff = Diff("+++ b/src/app.ts", "@@ -0,0 +1,2 @@", "+var total = 0;", "+done", "\\ No newline at end of file");
+
+        var finding = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement), diff, ["src/app.ts"]));
+
+        Assert.Null(finding.Fix!.FinalLineLength);
+    }
+
+    [Fact]
     public void Replacement_AppliesToEveryMatchInTheLine()
     {
         var finding = Assert.Single(Run(Rule("no-console", @"console\.log\(", "      replacement: 'logger.info('\n"), VarDiff("console.log(a); console.log(b);"), ["src/app.ts"]));
