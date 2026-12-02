@@ -161,7 +161,8 @@ public class SecretPatternPackTests : IDisposable
             foreach (var name in new[] { "findings.json", "report.md", "results.sarif" })
             {
                 var text = File.ReadAllText(Path.Combine(dir, name));
-                Assert.Contains(name == "report.md" ? "Potential secret detected" : $"SecretScan-{id}", text);
+                // findings.json carries the id, results.sarif the message (its ruleId is the rule, SecretScan), and report.md the escaped message.
+                Assert.Contains(name switch { "findings.json" => $"SecretScan-{id}", "results.sarif" => $"(pattern: {id})", _ => "Potential secret detected" }, text);
                 Assert.DoesNotContain(positive, text);
                 Assert.DoesNotContain(positive[^12..], text);
             }
