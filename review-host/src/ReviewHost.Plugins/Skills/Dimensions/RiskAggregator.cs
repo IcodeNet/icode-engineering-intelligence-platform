@@ -21,9 +21,20 @@ public static class RiskAggregator
         var weightedSum = 0.0;
         var allFindings = new List<Finding>();
 
+        // A dimension that did not run counts at its own weight as unknown: the larger of a neutral score and the average of the
+        // dimensions that ran. So a skip never lowers the score, and a risky pull request keeps its PrRisk-RiskScore finding.
+        var measuredWeight = 0.0;
+        var measuredSum = 0.0;
+        foreach (var d in dimensionResults.Where(r => r.SkippedReason == null))
+        {
+            measuredSum += d.RawScore * d.Weight;
+            measuredWeight += d.Weight;
+        }
+        var skippedScore = Math.Max(SkippedDimension.NeutralScore, measuredWeight > 0 ? measuredSum / measuredWeight : 0.0);
+
         foreach (var d in dimensionResults)
         {
-            weightedSum += d.RawScore * d.Weight;
+            weightedSum += (d.SkippedReason != null ? skippedScore : d.RawScore) * d.Weight;
             totalWeight += d.Weight;
             allFindings.AddRange(d.Findings);
         }

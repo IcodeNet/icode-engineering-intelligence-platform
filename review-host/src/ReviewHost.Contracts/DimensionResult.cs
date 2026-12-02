@@ -21,6 +21,9 @@ public sealed record DimensionResult
     /// <summary>Human-readable explanation of what the analyzer detected.</summary>
     public string Summary { get; init; } = "";
 
+    /// <summary>Why the dimension did not run (for example <c>timeout</c> or <c>time budget</c>), or null when it ran. The risk score counts a skipped dimension as unknown, not as zero.</summary>
+    public string? SkippedReason { get; init; }
+
     /// <summary>Advisory findings produced by this dimension (zero or more).</summary>
     public IReadOnlyList<Finding> Findings { get; init; } = [];
 }

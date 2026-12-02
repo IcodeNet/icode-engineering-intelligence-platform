@@ -70,6 +70,7 @@ public static class PolicySchema
             I("warnIfFunctionBranchingOver"),
             I("warnIfDataApiDependencyFilesOver"),
             I("warnIfRiskScoreOver"),
+            I("timeBudgetSeconds"),
             L("componentPathIndicators"),
             L("testPathIndicators"),
             L("apiPathIndicators"),

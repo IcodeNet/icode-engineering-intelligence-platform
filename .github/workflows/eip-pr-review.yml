@@ -108,6 +108,11 @@ on:
         required: false
         default: false
         type: boolean
+      fetch-depth:
+        description: "Commits of history the checkout of the pull request merge ref fetches: 0 (default) is the full history, a positive number a shallow checkout. The review needs only the base and head commits of the pull request, which the workflow fetches one commit deep when the checkout does not hold them. Hotspot churn reads the history that is there, so a shallow checkout gives lower churn counts, which its summary states; no other check reads history. 1 is the fastest checkout on a large repository. Use 0 to keep the full 90-day churn window."
+        required: false
+        default: 0
+        type: number
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -180,12 +185,50 @@ jobs:
 
     steps:
       # --- Checkout & diff ---
+      - name: Validate fetch-depth
+        shell: bash
+        env:
+          FETCH_DEPTH: ${{ inputs.fetch-depth }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${FETCH_DEPTH}" =~ ^[0-9]+$ ]]; then
+            echo "::error::fetch-depth must be a non-negative whole number (0 for the full history), got '${FETCH_DEPTH}'"
+            exit 1
+          fi
+
       - name: Checkout PR merge ref
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.fetch-depth }}
           persist-credentials: false
+
+      # A shallow checkout (fetch-depth above 0) holds neither parent of the merge commit. The base and head commits
+      # are fetched one commit deep, with the job token scoped to this one command: the checkout keeps no credential,
+      # so a private repository needs it. A commit that cannot be fetched fails the run with a message that says so.
+      - name: Fetch the base and head commits of a shallow checkout
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_FETCH_TOKEN: ${{ github.token }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse --is-shallow-repository)" != "true" || -z "${BASE_SHA}" || -z "${HEAD_SHA}" ]]; then
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "${EIP_FETCH_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          for sha in "${BASE_SHA}" "${HEAD_SHA}"; do
+            if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${EIP_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+                git fetch --no-tags --depth=1 origin "${sha}" || {
+                  echo "::error::The base or head commit ${sha} of the pull request could not be fetched into the shallow checkout. The job token needs read access to this repository's contents; use fetch-depth 0 if it does not have it."
+                  exit 1
+                }
+            fi
+          done
 
       - name: Collect changed files
         shell: bash
@@ -195,12 +238,15 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${BASE_SHA}" && -n "${HEAD_SHA}" ]]; then
-            # Ensure both PR endpoints are available before diffing.
-            git fetch --no-tags origin "${BASE_SHA}" "${HEAD_SHA}" || true
+            # Ensure both PR endpoints are available before diffing. A shallow checkout got them in the step above.
+            if [[ "$(git rev-parse --is-shallow-repository)" != "true" ]]; then
+              git fetch --no-tags origin "${BASE_SHA}" "${HEAD_SHA}" || true
+            fi
             # Use two-ref diff (no merge base required); same as "changed in PR".
             git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" > .eip_changed_files.txt
           else
-            # Fallback for non-standard payloads.
+            # Fallback for non-standard payloads. It reads the first parent of the merge commit.
+            git rev-parse --verify --quiet "HEAD^1" > /dev/null || { echo "::error::The event has no base and head commit and the checkout holds no parent of HEAD; use a fetch-depth of 0 or 2 or more."; exit 1; }
             git diff --name-only HEAD^1 HEAD > .eip_changed_files.txt
           fi
           echo "Changed files:"
@@ -256,7 +302,10 @@ jobs:
             exit 1
           fi
 
-          git fetch --no-tags origin "${BASE_SHA}" || true
+          # A shallow checkout got the base commit in the fetch step above.
+          if [[ "$(git rev-parse --is-shallow-repository)" != "true" ]]; then
+            git fetch --no-tags origin "${BASE_SHA}" || true
+          fi
           mode="$(git ls-tree "${BASE_SHA}" -- "${POLICY_PATH}" | awk '{print $1}')"
           if [[ -z "${mode}" ]]; then
             if [[ "${ADVISORY_ONLY}" != "true" ]]; then
@@ -298,7 +347,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "${BASE_SHA}" || true
+          # A shallow checkout got the base commit in the fetch step above.
+          if [[ "$(git rev-parse --is-shallow-repository)" != "true" ]]; then
+            git fetch --no-tags origin "${BASE_SHA}" || true
+          fi
           root="$(realpath -- "${GITHUB_WORKSPACE:-$PWD}")"
           cd -- "${root}"
           for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do

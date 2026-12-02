@@ -88,6 +88,61 @@ jobs:
       advisory-only: true
       artifact-prefix: eip-self-test
 
+  # The same workflow with a one-commit checkout: the review needs only the base and head commits, which the
+  # workflow fetches one commit deep. It runs after the first review so that the two runs do not race to update
+  # the one sticky comment.
+  review-shallow:
+    name: Reusable review, shallow checkout (self-test)
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    needs: review
+    uses: ./.github/workflows/eip-pr-review.yml
+    with:
+      fetch-depth: 1
+      eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      policy-path: .github/eip-self-test/policy.yml
+      policy-source: base
+      advisory-only: true
+      artifact-prefix: eip-shallow-selftest
+
+  assert-shallow:
+    name: Assert shallow-checkout artefacts
+    needs: review-shallow
+    if: ${{ needs.review-shallow.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Download findings and run-summary artefacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: eip-shallow-selftest-*
+          merge-multiple: true
+          path: artefacts
+
+      - name: Check the artefacts and that hotspot churn saw a shallow history
+        shell: bash
+        env:
+          GATE_PASSED: ${{ needs.review-shallow.outputs.gate-passed }}
+          POLICY_SOURCE_USED: ${{ needs.review-shallow.outputs.policy-source-used }}
+        run: |
+          set -euo pipefail
+          ls -l artefacts
+          python3 - <<'PY'
+          import json, os
+          findings = json.load(open("artefacts/findings.json"))
+          summary = json.load(open("artefacts/run-summary.json"))
+          assert os.environ["GATE_PASSED"] == "true", os.environ["GATE_PASSED"]
+          assert os.environ["POLICY_SOURCE_USED"] == "base", os.environ["POLICY_SOURCE_USED"]
+          assert findings["policy"]["source"] == "base", findings["policy"]["source"]
+          dimensions = {d["Name"]: d for d in summary["PrRiskMetrics"]["DimensionScores"]}
+          hotspot = dimensions.get("HotspotChurn")
+          assert hotspot is not None, sorted(dimensions)
+          print("HotspotChurn:", hotspot["Summary"])
+          assert "shallow" in hotspot["Summary"], hotspot["Summary"]
+          print("a one-commit checkout ran the review and hotspot churn reported the shallow history")
+          PY
+
   assert:
     name: Assert artefacts
     needs: [scanner, review]
