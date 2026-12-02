@@ -72,6 +72,22 @@ class HelperTests(unittest.TestCase):
         for char in "|`<>[]@\n‮":
             self.assertNotIn(char, text)
 
+    def test_plain_keeps_characters_and_drops_control_characters(self):
+        self.assertEqual(lv.plain("from github-actions[bot] <a> & b\n\u202e|"), "from github-actions[bot] <a> & b |")
+        self.assertEqual(lv.plain("x" * 500, 10), "x" * 10)
+
+    def test_clean_truncates_before_expanding_entities(self):
+        self.assertEqual(lv.clean("[[[", 2), "&#91;&#91;")
+        self.assertEqual(lv.clean("a&b", 2), "a&amp;")
+        self.assertNotRegex(lv.clean("|" * 50, 7), r"&[#a-z0-9]*$")
+
+    def test_notice_encodes_percent_and_line_breaks(self):
+        self.assertEqual(lv.workflow_command_data("50% a\r\nb"), "50%25 a%0D%0Ab")
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            lv.notice("error", "100% done\nnext")
+        self.assertEqual(out.getvalue().strip(), "::error title=EIP live verify::100%25 done next")
+
     def test_github_url_accepts_only_github(self):
         self.assertTrue(lv.github_url("https://github.com/acme-co/r/actions/runs/1"))
         self.assertEqual(lv.github_url("https://evil.example/x"), "")
@@ -500,6 +516,21 @@ class SummaryTests(Env):
                 self.assertEqual(row.count("|"), 5, row)
         lv.write_record(self.env, "release-download", "fail", "bad")
         self.assertEqual(lv.summary_command(self.env), 1)
+
+    def test_log_and_json_keep_plain_text_and_only_the_table_is_escaped(self):
+        detail = "no sticky EIP comment from github-actions[bot] <x> & y"
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            lv.write_record(self.env, "caller-banner-comment", "unavailable", detail)
+        self.assertEqual(out.getvalue().strip(), "caller-banner-comment: unavailable - " + detail)
+        self.assertEqual(self.record("caller-banner-comment")["detail"], detail)
+        doc = lv.build_summary(self.env)
+        by_id = {r["id"]: r for r in doc["results"]}
+        self.assertEqual(by_id["caller-banner-comment"]["detail"], detail)
+        markdown = lv.render_markdown(doc)
+        self.assertIn("github-actions&#91;bot&#93; &lt;x&gt; &amp; y", markdown)
+        self.assertNotIn("&amp;#91;", markdown)
+        self.assertNotIn("github-actions[bot]", markdown)
 
     def test_evidence_url_is_revalidated(self):
         lv.write_record(self.env, "release-download", "pass", "ok", "https://github.com/acme-co/acme-eip/releases/tag/v1")
