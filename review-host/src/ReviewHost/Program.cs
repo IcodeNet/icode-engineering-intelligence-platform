@@ -98,6 +98,9 @@ var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFil
 var pathsConfig = PolicyLoader.LoadPaths(effectivePolicyPath);
 configWarnings.AddRange(pathsConfig.Warnings);
 configWarnings.AddRange(PolicyLoader.LoadSecretScan(effectivePolicyPath).Warnings);
+// report.annotations.minSeverity: the annotation budget of results.sarif; a value that is not a severity name is a note and uses Minor.
+var reportAnnotations = PolicyLoader.LoadReportAnnotations(effectivePolicyPath);
+configWarnings.AddRange(reportAnnotations.Warnings);
 context = PathExclusion.Apply(context, pathsConfig.Exclude);
 var excludedFileCount = context.AllChangedFiles.Count - context.ChangedFiles.Count;
 
@@ -271,7 +274,7 @@ var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChange
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

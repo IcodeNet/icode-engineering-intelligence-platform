@@ -695,6 +695,34 @@ public class OrgPolicyTests : IDisposable
     }
 
     [Fact]
+    public void Preset_Security_DoesNotLockTheAnnotationBudget()
+    {
+        // report.annotations.minSeverity changes only what Code Scanning shows; the gate, findings.json, report.md and the comment keep every finding.
+        Assert.DoesNotContain(OrgPolicyLayer.Presets["security"], key => key == "report" || key.StartsWith("report.", StringComparison.Ordinal));
+
+        var effective = Compose(null, "lockPresets: [security]\n", "report:\n  annotations:\n    minSeverity: Info\n", out var violations);
+
+        Assert.Empty(violations);
+        Assert.Equal(Severity.Info, PolicyLoader.LoadReportAnnotations(effective).MinSeverity);
+    }
+
+    [Fact]
+    public void AnOrganisation_CanLockTheAnnotationBudget_ByItsKey()
+    {
+        var org = LoadOrg("locked: [report.annotations.minSeverity]\nreport:\n  annotations:\n    minSeverity: Major\n");
+        Assert.Empty(OrgPolicyLayer.GetLockWarnings(org.Locked));
+
+        var effective = Compose(
+            null,
+            "locked: [report.annotations.minSeverity]\nreport:\n  annotations:\n    minSeverity: Major\n",
+            "report:\n  annotations:\n    minSeverity: Info\n",
+            out var violations);
+
+        Assert.Equal(new[] { "report.annotations.minSeverity" }, violations.ToArray());
+        Assert.Equal(Severity.Major, PolicyLoader.LoadReportAnnotations(effective).MinSeverity);
+    }
+
+    [Fact]
     public void Preset_Security_LocksALowerCasePluginKey()
     {
         var effective = Compose(

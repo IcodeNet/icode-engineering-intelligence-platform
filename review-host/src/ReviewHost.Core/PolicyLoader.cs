@@ -1223,6 +1223,39 @@ public static class PolicyLoader
     }
 
     /// <summary>
+    /// Reads <c>report.annotations.minSeverity</c>: the lowest severity that <c>results.sarif</c> carries to Code Scanning. The value is Info, Minor, Major or Blocker in any case.
+    /// A missing file, section or key gives Minor. A value that is not one of the four names (a number, another word, a list) gives Minor and one warning, so a typo never hides findings
+    /// from the annotations without a note. Like every severity of the policy it is matched by name, never by number.
+    /// </summary>
+    public static ReportAnnotationsConfig LoadReportAnnotations(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportAnnotationsConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || !report.TryGetValue("annotations", out var node))
+            return new ReportAnnotationsConfig();
+        Dictionary<object, object>? annotations = null;
+        if (node is Dictionary<object, object> map)
+            annotations = map;
+        else if (node is Dictionary<string, object> stringMap)
+            annotations = stringMap.ToDictionary(kv => (object)kv.Key, kv => kv.Value);
+        if (annotations == null || !annotations.TryGetValue("minSeverity", out var value) || value == null)
+            return new ReportAnnotationsConfig();
+
+        // A map or list is a wrong-type problem that PolicyValidator reports once.
+        if (value is not string && value is System.Collections.IEnumerable)
+            return new ReportAnnotationsConfig();
+        var text = value.ToString() ?? "";
+        var name = Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, text.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (name != null)
+            return new ReportAnnotationsConfig { MinSeverity = Enum.Parse<Severity>(name) };
+        return new ReportAnnotationsConfig
+        {
+            Warnings = new[] { $"report.annotations.minSeverity: '{SanitiseForMessage(text)}' is not Info, Minor, Major or Blocker; using Minor" }
+        };
+    }
+
+    /// <summary>
     /// Compiles a rule pattern culture-invariant with the match timeout. The linear-time non-backtracking engine is used when the
     /// pattern supports it; patterns with lookarounds, backreferences, atomic groups or similar fall back to the backtracking engine.
     /// A pattern that is not valid throws <see cref="ArgumentException"/>.
