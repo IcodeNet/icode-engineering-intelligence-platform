@@ -555,7 +555,7 @@ public class CustomRulesSkillTests : IDisposable
     [Fact]
     public void Fix_OnTheLastLineOfAFileWithoutAFinalNewline_RecordsTheLengthOfTheLine()
     {
-        var diff = Diff("+++ b/src/app.ts", "@@ -0,0 +2,2 @@", "+one", "+  var total = 0;", "\\ No newline at end of file");
+        var diff = Diff("+++ b/src/app.ts", "@@ -0,0 +1,2 @@", "+one", "+  var total = 0;", "\\ No newline at end of file");
 
         var finding = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement), diff, ["src/app.ts"]));
 
