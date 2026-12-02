@@ -667,12 +667,14 @@ jobs:
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           EIP_PR_TITLE: ${{ github.event.pull_request.title }}
           EIP_PR_BODY: ${{ github.event.pull_request.body }}
-          AZURE_AI_ENDPOINT: ${{ secrets.azure-ai-endpoint }}
-          AZURE_AI_KEY: ${{ secrets.azure-ai-key }}
-          AZURE_AI_DEPLOYMENT: ${{ secrets.azure-ai-deployment }}
-          OPENAI_API_KEY: ${{ secrets.openai-api-key }}
-          EIP_AI_API_KEY: ${{ secrets.ai-api-key }}
-          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
+          # AI provider keys reach the host on pull request runs only. A merge queue run gets none, so the AI plugin skips with its
+          # key-not-set note: AI never gates, and queued code (including code from fork pull requests) is not sent to a provider.
+          AZURE_AI_ENDPOINT: ${{ github.event.pull_request.number != null && secrets.azure-ai-endpoint || '' }}
+          AZURE_AI_KEY: ${{ github.event.pull_request.number != null && secrets.azure-ai-key || '' }}
+          AZURE_AI_DEPLOYMENT: ${{ github.event.pull_request.number != null && secrets.azure-ai-deployment || '' }}
+          OPENAI_API_KEY: ${{ github.event.pull_request.number != null && secrets.openai-api-key || '' }}
+          EIP_AI_API_KEY: ${{ github.event.pull_request.number != null && secrets.ai-api-key || '' }}
+          ANTHROPIC_API_KEY: ${{ github.event.pull_request.number != null && secrets.anthropic-api-key || '' }}
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
         run: |
           mkdir -p "$EIP_OUTPUT"

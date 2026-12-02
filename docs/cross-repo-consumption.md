@@ -131,11 +131,13 @@ on:
     types: [checks_requested]
 ```
 
-- **What runs.** The reusable workflow reviews the merge group: it checks out `github.event.merge_group.head_sha`, diffs `github.event.merge_group.base_sha` against it, and reads the policy from that base commit (`policy-source: base`). The deterministic checks gate in the queue as they do on the pull request, with the same `advisory-only` and policy rules. AI review, if enabled in the policy, runs as it does for a pull request, with an empty pull request title and body.
+- **What runs.** The reusable workflow reviews the merge group: it checks out `github.event.merge_group.head_sha`, diffs `github.event.merge_group.base_sha` against it, and reads the policy from that base commit (`policy-source: base`). The deterministic checks gate in the queue as they do on the pull request, with the same `advisory-only` and policy rules. AI review does not run in the queue: the AI provider secrets are not passed to the host on a merge group, so the AI plugin reports its key-not-set note. AI never gates, so the gate is the same.
 - **What is skipped.** A merge group has no pull request, so the sticky comment, the risk label, reviewer requests, fix suggestions and the Code Scanning upload are skipped. The report goes to the job summary and the artefacts, which carry the same names as for a pull request. A structure test asserts that every step that reads the pull request context is guarded.
 - **Required-check name.** The check is named after the caller's job and the called job (for example `eip / EIP deterministic review`). Pull request and merge group runs report the same name, so the one required check covers both. Keep the caller's job name unchanged between the two events.
 - **Concurrency.** A caller `concurrency` group built from `github.head_ref || github.ref` gives each merge group its own group, because the queue ref is unique per group.
-- **Not verified live.** The merge queue path has not run in a repository with a merge queue; the checks are structural.
+- **Secrets and the workflow file.** A `merge_group` run executes in the base repository with the caller's repository secrets, unlike a `pull_request` run from a fork. The caller workflow file comes from the queued commit, so protect `.github/workflows/` and `.github/eip/` with `CODEOWNERS` and a review before a pull request is queued, as for `pull_request`. Only reviewed pull requests, including those from forks, should enter the queue. The AI provider keys are withheld in the queue, which keeps queued code away from a provider; `azure-storage-connection-string` and `baseline-token` are still passed when the caller sets them. The Review Host is built from `eip-ref` outside the workspace, so no workspace code runs.
+- **Policy in a queue.** The `base_sha` of a merge group is its parent commit. For a group queued behind another group it is that group's head, so a policy edit from an earlier queued pull request applies to the groups behind it.
+- **Coverage.** Covered by structure tests; no live merge queue run is part of CI.
 
 ---
 

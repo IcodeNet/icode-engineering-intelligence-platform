@@ -75,6 +75,18 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         self.assertEqual(first["name"], "Validate artifact-retention-days")
         self.assertIn("1 to 90", first["run"])
 
+    def test_ai_keys_are_not_passed_on_merge_group(self):
+        step = next(s for s in REVIEW["steps"] if s["name"] == "Run Review Host")
+        secrets = {"AZURE_AI_ENDPOINT": "azure-ai-endpoint", "AZURE_AI_KEY": "azure-ai-key",
+                   "AZURE_AI_DEPLOYMENT": "azure-ai-deployment", "OPENAI_API_KEY": "openai-api-key",
+                   "EIP_AI_API_KEY": "ai-api-key", "ANTHROPIC_API_KEY": "anthropic-api-key"}
+        for var, name in secrets.items():
+            self.assertEqual(step["env"][var], "${{ %s && secrets.%s || '' }}" % ("github.event.pull_request.number != null", name), var)
+        # No other step reads an AI secret.
+        for other in REVIEW["steps"]:
+            if other is not step:
+                self.assertNotRegex(yaml.safe_dump(other), r"secrets\.(azure-ai|openai-api|ai-api|anthropic)", other["name"])
+
     def test_composite_action_takes_the_merge_group_range(self):
         text = (ROOT / "action.yml").read_text()
         self.assertIn("github.event.pull_request.base.sha || github.event.merge_group.base_sha", text)
