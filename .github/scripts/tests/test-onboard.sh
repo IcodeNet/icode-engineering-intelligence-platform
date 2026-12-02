@@ -157,7 +157,7 @@ assert_pin "the workflow carries the explicit pre-release tag and its commit" v1
 rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-ref "${sha40}"
 if [[ ${rc} -eq 0 ]] && ! grep -qF 'IcodeNet' "${STUB_LOG}"; then pass "an explicit SHA needs no EIP lookup"; else fail "an explicit SHA needs no EIP lookup"; cat "${root}/out.log"; fi
 assert_pin "the workflow carries the explicit SHA without a version" "" "${sha40}"
-grep -qE '^      # eip-version: v1.2.0$' "${STUB_FILES}/fresh/.github/workflows/eip-review.yml" && pass "eip-version stays commented with an explicit SHA" || fail "eip-version stays commented with an explicit SHA"
+grep -qE '^      # eip-version: v[0-9]+\.[0-9]+\.[0-9]+$' "${STUB_FILES}/fresh/.github/workflows/eip-review.yml" && pass "eip-version stays commented with an explicit SHA" || fail "eip-version stays commented with an explicit SHA"
 
 # explicit tag and SHA: the SHA must be the tag's commit
 rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-version v1.2.0 --eip-ref "${sha_a}"

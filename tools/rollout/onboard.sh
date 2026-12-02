@@ -130,7 +130,7 @@ render_workflow() {
   [[ -z "${eip_tag}" ]] || note=" # ${eip_tag}"
   text="$(sed -e "s|@EIP_REF\$|@${eip_sha}${note}|" -e "s|^\\(      eip-ref: \\)EIP_REF\$|\\1${eip_sha}|" "${template}")"
   if [[ -n "${eip_tag}" ]]; then
-    text="$(printf '%s\n' "${text}" | sed -e "s|^      # eip-version: v1\\.2\\.0\$|      eip-version: ${eip_tag}|")"
+    text="$(printf '%s\n' "${text}" | sed -e "s|^      # eip-version: v[0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\$|      eip-version: ${eip_tag}|")"
   fi
   if [[ -n "${org_repo}" ]]; then
     text="$(printf '%s\n' "${text}" | sed \

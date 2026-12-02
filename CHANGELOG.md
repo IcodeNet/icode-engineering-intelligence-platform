@@ -2,9 +2,11 @@
 
 All notable changes to the iCode Engineering Intelligence Platform (EIP) are listed here, newest version first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versions are [semantic](https://semver.org/spec/v2.0.0.html).
 
-Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.2](docs/upgrade-to-1.2.md).
+Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.3](docs/upgrade-to-1.3.md) (and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the release before it).
 
 ## [Unreleased]
+
+## [1.3.0]
 
 ### Added
 
