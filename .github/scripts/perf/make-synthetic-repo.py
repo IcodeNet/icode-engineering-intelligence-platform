@@ -153,11 +153,11 @@ def ts_specifier(src, dst):
 
 def body_lines(rng, style, name, rev, extra):
     """Plausible function bodies with branches and loops, so that the AST metrics have something to measure.
-    Every function stays under the per-function complexity limits, so a run of the host records no limit for it.
+    Every function has one branch in a loop, which is under the per-function complexity limits, so a run of the host records no limit for it.
     `extra` is the number of branches of one more function that a changed file gains (0 for none)."""
     lines = []
-    for n in range(rng.randint(2, 4)):
-        lines.append((style, f"{name}_step{n}", rng.randint(1, 3), rng.randint(0, 9)))
+    for n in range(rng.randint(4, 8)):
+        lines.append((style, f"{name}_step{n}", 1, rng.randint(0, 9)))
     if extra:
         lines.append((style, f"{name}_rev{rev}", extra, rng.randint(0, 9)))
     return lines
@@ -351,7 +351,7 @@ def generate(out_dir, files, changed_count, seed, history_commits, importers, ep
     # Every changed file gains a small function. The first few changed source files gain a complex one, as a real pull request has.
     heavy = [i for i in ordered_changed if items[i].is_source][:HEAVY_FILES]
     for index in ordered_changed:
-        write(out_dir, items[index], content(items[index], seed, head_rev, extra=9 if index in heavy else 3))
+        write(out_dir, items[index], content(items[index], seed, head_rev, extra=9 if index in heavy else 1))
     head = commit(out_dir, "Change the pull request files", now - 300)
 
     diff = git(out_dir, "diff", "--name-only", base, head).splitlines()
