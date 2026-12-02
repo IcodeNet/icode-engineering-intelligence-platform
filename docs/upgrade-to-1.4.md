@@ -43,4 +43,4 @@ The [rollout kit](wiki/Organisation-policy.md#rollout-kit) writes this pin for y
 ## Check the upgrade
 
 1. Update `uses:` (and, for the reusable workflow, `eip-ref`) and `eip-version` to the release.
-2. Open a pull request and check that the review run passes the `Validate engine` step of the reusable workflow, or the `Download and verify prebuilt Review Host` step of the composite action, and uploads its artefacts (with `upload-artifacts: true`, the default).
+2. Open a pull request and check that the review run passes the `Validate engine` step of the reusable workflow, or the `Download and verify prebuilt Review Host` step of the composite action, and uploads its artefacts. For the composite action, artefacts upload when `upload-artifacts` is `true`, the default.
