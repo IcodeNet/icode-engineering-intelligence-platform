@@ -1,7 +1,6 @@
 // Work-item linkage (PR ↔ task/work item references). Uses PrTitle/PrBody when set (EIP_PR_TITLE, EIP_PR_BODY).
 
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
 
@@ -11,10 +10,6 @@ public sealed class WorkItemLinkageSkill : IReviewSkill
 {
     public string Name => "WorkItemLinkage";
     public string Version => "1.0";
-
-    // GitHub: #123; Azure DevOps: AB#123, org/project#123 style
-    private static readonly Regex GitHubRef = new(@"#\d+", RegexOptions.Compiled);
-    private static readonly Regex AzureDevOpsRef = new(@"[A-Za-z0-9_-]+#\d+", RegexOptions.Compiled);
 
     public bool IsApplicable(ReviewContext context) =>
         !string.IsNullOrEmpty(context.PolicyPath) && HasPrText(context);
@@ -60,11 +55,6 @@ public sealed class WorkItemLinkageSkill : IReviewSkill
         return parts.Count == 0 ? "" : string.Join("\n", parts);
     }
 
-    private static bool HasWorkItemRef(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        if (GitHubRef.IsMatch(text)) return true;
-        if (AzureDevOpsRef.IsMatch(text)) return true;
-        return false;
-    }
+    // GitHub #123, owner/repo#123 and Azure DevOps AB#123.
+    private static bool HasWorkItemRef(string text) => WorkItemReferences.HasNumberedReference(text);
 }

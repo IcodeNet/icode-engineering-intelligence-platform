@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`, `review` and `report`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review` and `report`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -30,6 +30,7 @@ Defaults that matter when you write a section:
 | `review` | `suggestions.enabled` | Off |
 | `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
+| `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
 | `gate` | `newFindingsOnly` | `false` |
 
@@ -45,7 +46,7 @@ One parser reads every policy boolean, and the `EIP_POLICY_OVERLAY` environment 
 | Key group | Unrecognised value means |
 |-----------|--------------------------|
 | `gate.advisoryOnly`, `secretScan.enabled`, `customRules.enabled`, `customRules.rules[].addedLinesOnly`, `prRisk.enabled`, `prRisk.dimensions.analyzers.<n>.enabled`, `plugins.<n>.enabled`, `businessContext.workItemLinkCheckEnabled` | `true` |
-| `testExpectation`, `ai`, `persistence`, `crossRepo`, `incidentFeedback` and `businessContext` `enabled`; `businessContext.workItemRequireRef` and `fetchFullContext`; `plugins.<n>.advisoryOnly` | `false` |
+| `testExpectation`, `ai`, `persistence`, `crossRepo`, `incidentFeedback` and `businessContext` `enabled`; `businessContext.workItemRequireRef` and `fetchFullContext`; `prHygiene.title.enabled`, `prHygiene.description.enabled` and `prHygiene.linkedWorkItem.enabled`; `plugins.<n>.advisoryOnly` | `false` |
 | `inlineSuppressions.enabled` | `false`: inline markers are ignored |
 | `EIP_POLICY_OVERLAY` | `true`: the overlay stays on, and the same Info `EIP-Config` finding names the variable |
 
@@ -435,7 +436,7 @@ suppressions:
     expires: "2027-01-31"
 ```
 
-`rule` is the finding rule: `SecretScan`, `Custom-<id>` (see [Custom rules](#custom-rules)), `ArchitectureBoundary`, `TestExpectation`, `PrRisk`, `CrossRepo-BoundaryViolation`, `WorkItemLinkage` or `*` for any rule. A finding with no file (such as `TestExpectation`) cannot match a rule that has a `file` glob, so leave `file` out for those.
+`rule` is the finding rule: `SecretScan`, `Custom-<id>` (see [Custom rules](#custom-rules)), `ArchitectureBoundary`, `TestExpectation`, `PrRisk`, `CrossRepo-BoundaryViolation`, `WorkItemLinkage`, `PrHygiene-Title`, `PrHygiene-Description`, `PrHygiene-WorkItem` (see [PR hygiene](#pr-hygiene)) or `*` for any rule. A finding with no file (such as `TestExpectation`) cannot match a rule that has a `file` glob, so leave `file` out for those.
 
 For one line of code, use an inline marker on the line or on the line above it:
 
@@ -535,7 +536,7 @@ plugins:
     enabled: false
 ```
 
-Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
+Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `PrHygiene`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
 
 ## Risk thresholds and critical paths
 
@@ -625,6 +626,69 @@ businessContext:
   workItemRequireRef: true
   fetchFullContext: false
 ```
+
+## PR hygiene
+
+`prHygiene` holds rules about the pull request itself: its title, its description and a linked issue or work item. Each rule is off until its `enabled` is `true`, so a policy without the section, or with a rule left out, reports nothing.
+
+```yaml
+prHygiene:
+  title:
+    enabled: true
+    minLength: 12
+    pattern: '^(feat|fix|docs|chore|refactor|test|ci)(\([a-z0-9-]+\))?!?: .+'
+    severity: Minor
+  description:
+    enabled: true
+    minLength: 40
+    requiredLines:
+      - '## Summary'
+      - '## Testing'
+      - '- [x] No secrets or personal data in the diff'
+    severity: Minor
+  linkedWorkItem:
+    enabled: true
+    patterns: ['ACME-[0-9]+']
+    severity: Major
+```
+
+| Key | Meaning | Default |
+|-----|---------|---------|
+| `title.enabled` | Turns the title rule on. | `false` |
+| `title.minLength` | Fewest characters of the trimmed title, from 0 to 2000. `0` checks no length. | `10` |
+| `title.pattern` | A .NET regular expression the title must match, at most 500 characters. It is case-sensitive; start it with `(?i)` to ignore case. | None |
+| `title.severity` | `Info`, `Minor`, `Major` or `Blocker`, in any case. | `Minor` |
+| `description.enabled` | Turns the description rule on. An empty description is then a finding. | `false` |
+| `description.minLength` | Fewest characters of the trimmed description, from 0 to 2000. `0` checks only that it is not empty. | `20` |
+| `description.requiredLines` | Headings or checkbox lines the description must hold, at most 20 of 200 characters. | None |
+| `description.severity` | As `title.severity`. | `Minor` |
+| `linkedWorkItem.enabled` | Turns the linked work item rule on. | `false` |
+| `linkedWorkItem.patterns` | More reference forms, as .NET regular expressions, at most 10 of 500 characters. | None |
+| `linkedWorkItem.severity` | As `title.severity`. | `Minor` |
+
+What each rule reports. Every finding has no file and a fixed message that never repeats the pull request text:
+
+| Finding id | Rule | When |
+|------------|------|------|
+| `PrHygiene-TitleTooShort` | `PrHygiene-Title` | The trimmed title is shorter than `title.minLength`. |
+| `PrHygiene-TitlePattern` | `PrHygiene-Title` | `title.pattern` is set and the trimmed title does not match it. |
+| `PrHygiene-DescriptionEmpty` | `PrHygiene-Description` | The description is empty. |
+| `PrHygiene-DescriptionTooShort` | `PrHygiene-Description` | The description is not empty and shorter than `description.minLength`. |
+| `PrHygiene-DescriptionMissingLine` | `PrHygiene-Description` | One finding for each entry of `description.requiredLines` that no line of the description matches; the message names the entry. |
+| `PrHygiene-NoWorkItem` | `PrHygiene-WorkItem` | The title and the description reference no issue or work item. |
+
+How the rules read the pull request:
+
+- **Source.** The title and the description come from `EIP_PR_TITLE` and `EIP_PR_BODY`. The reusable workflow and the composite action set both from the `pull_request` event and pass the first 8,192 characters of the description, so a required line after that point is not seen. A run without a title (a local run that does not set `EIP_PR_TITLE`, or a merge queue run) skips the rules and lists the skip under Analysis limits. The caller template runs on `opened`, `synchronize`, `reopened` and `ready_for_review`; add `edited` to its `pull_request` types to check the pull request again when its title or description changes.
+- **HTML comments.** `<!-- ... -->` comments are removed from the description before every check, so a description that holds only the comments of a pull request template is empty, and a heading or a `Closes #123` inside a comment does not count.
+- **Required lines.** A line of the description matches an entry when the two are equal after trimming, case ignored, so `## summary` matches `## Summary` and `### Summary` does not. An entry written as an unticked checkbox (`- [ ] Tests added`) matches a box with the same text, ticked or not, after any of the bullets `-`, `*` and `+`; an entry written ticked (`- [x] Tests added`) matches only a ticked box.
+- **Work item references.** The built-in forms are those of `WorkItemLinkage`: `#123`, `acme-co/acme-orders-web#123` (both also after a closing keyword such as `Closes` or `Fixes`) and the Azure DevOps `AB#123`, and also a closing keyword followed by an issue URL (`Fixes https://github.com/acme-co/acme-orders-web/issues/12`). Any `#` followed by digits counts, wherever it is in the title or the description. `linkedWorkItem.patterns` adds forms, such as the keys of another tracker.
+- **Regular expressions.** Each pattern has a 250 ms match timeout. A title pattern that times out counts as not matching, a work item pattern that times out counts as no match, and each adds an Info `EIP-Config` note.
+- **Configuration problems.** A `minLength` that is not a whole number from 0 to 2000, an unknown `severity`, an empty, over-long or invalid pattern and an empty or over-long required line are Info `EIP-Config` findings; the default is used or the entry is skipped, and the rule still runs.
+- **Pipeline.** Findings carry `SourcePlugin: PrHygiene` and gate by `gate.failThreshold` like the other deterministic checks. They appear in `findings.json`, `report.md` and the pull request comment and have fingerprints. Like the other findings that have no file, they are not in `results.sarif`, so Code Scanning does not annotate them. `plugins.PrHygiene.advisoryOnly: true` keeps them out of the gate, and a policy suppression with `rule: PrHygiene-Title` (no `file`) suppresses the title findings.
+- **Overlay.** A `prHygiene` section in your repository policy replaces the whole base section, so list every rule you want in your file. The base policy has no `prHygiene` section.
+
+`businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
 
 ## Ingest scanner results
 

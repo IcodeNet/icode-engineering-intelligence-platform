@@ -97,6 +97,10 @@ public static class PolicySchema
         Obj("businessContext",
             B("enabled"), B("workItemLinkCheckEnabled"), B("workItemRequireRef"), S("workItemBaseUrl"),
             B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
+        Obj("prHygiene",
+            Obj("title", B("enabled"), I("minLength"), S("pattern"), S("severity")),
+            Obj("description", B("enabled"), I("minLength"), L("requiredLines"), S("severity")),
+            Obj("linkedWorkItem", B("enabled"), L("patterns"), S("severity"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),
         Obj("report", Obj("annotations", S("minSeverity"))));

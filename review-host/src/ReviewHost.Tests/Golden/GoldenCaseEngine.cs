@@ -18,7 +18,7 @@ public static class GoldenCaseEngine
     public static readonly string[] KnownSkills =
     [
         "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
-        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview",
+        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview", "PrHygiene",
     ];
 
     /// <summary>
@@ -126,6 +126,7 @@ public static class GoldenCaseEngine
         "TestExpectation" => new TestExpectationSkill().Evaluate(ctx),
         "CrossRepoBoundary" => new CrossRepoBoundarySkill().Evaluate(ctx),
         "WorkItemLinkage" => new WorkItemLinkageSkill().Evaluate(ctx),
+        "PrHygiene" => new PrHygieneSkill().Evaluate(ctx),
         "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
         "CustomRules" => new CustomRulesSkill().Evaluate(ctx),
         "AICodeReview" => EvaluateAiReview(ctx),

@@ -151,6 +151,7 @@ var allPlugins = new IReviewPlugin[]
     prRiskPlugin,
     new ReviewHost.Plugins.CrossRepoBoundaryPlugin(),
     new ReviewHost.Plugins.WorkItemLinkagePlugin(),
+    new ReviewHost.Plugins.PrHygienePlugin(),
     new ReviewHost.Plugins.IncidentCorrelationPlugin(),
     new ReviewHost.Plugins.AICodeReviewPlugin(),
     new ReasoningStubPlugin()
