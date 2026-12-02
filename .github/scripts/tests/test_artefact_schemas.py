@@ -1,0 +1,81 @@
+"""Structure tests for the published artefact schemas under schemas/.
+
+The schemas are checked against real writer output by the .NET tests (`ArtefactSchemaTests`); versions and `$id` values are checked by
+check-doc-facts.py. These tests keep the files themselves well formed: every property is documented, every local reference resolves,
+every required property is declared, and the top level stays open for later minor versions.
+"""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+SCHEMAS = sorted((REPO / "schemas").glob("*.schema.json"))
+SUPPORTED = {"$schema", "$id", "$defs", "$ref", "$comment", "title", "description", "type", "properties", "required", "items",
+             "additionalProperties", "const", "pattern", "format"}
+
+
+def walk(schema, path):
+    """Yield (path, node) for every schema object, following properties, items, additionalProperties and $defs."""
+    yield path, schema
+    for name, sub in schema.get("properties", {}).items():
+        yield from walk(sub, f"{path}.properties.{name}")
+    for name, sub in schema.get("$defs", {}).items():
+        yield from walk(sub, f"{path}.$defs.{name}")
+    if isinstance(schema.get("items"), dict):
+        yield from walk(schema["items"], f"{path}.items")
+    if isinstance(schema.get("additionalProperties"), dict):
+        yield from walk(schema["additionalProperties"], f"{path}.additionalProperties")
+
+
+class ArtefactSchemaStructureTests(unittest.TestCase):
+    def test_the_four_schemas_are_published(self):
+        self.assertEqual([p.name for p in SCHEMAS], ["baseline.schema.json", "findings.schema.json", "routing.schema.json", "run-summary.schema.json"])
+
+    def test_each_schema_is_well_formed(self):
+        for path in SCHEMAS:
+            with self.subTest(schema=path.name):
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(data["$schema"], "https://json-schema.org/draft/2020-12/schema")
+                self.assertEqual(data["$id"], f"https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/{path.name}")
+                self.assertRegex(data["x-eip-schemaVersion"], r"^\d+\.\d+$")
+                self.assertTrue(data["title"].startswith("EIP "))
+                self.assertIn("minor version adds optional properties", data["description"])
+                self.assertIs(data["additionalProperties"], True, "the top level stays open for later minor versions")
+                version_property = next(k for k in data["properties"] if k.lower() == "schemaversion")
+                self.assertIn(version_property, data["required"])
+
+    def test_every_property_is_documented_and_every_keyword_is_supported(self):
+        for path in SCHEMAS:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for where, node in walk(data, "$"):
+                with self.subTest(schema=path.name, at=where):
+                    unknown = [k for k in node if k not in SUPPORTED and not k.startswith("x-")]
+                    self.assertEqual(unknown, [], "the .NET contract tests read only the keywords in SUPPORTED")
+                    for name, sub in node.get("properties", {}).items():
+                        self.assertTrue(sub.get("description"), f"{where}.properties.{name} has no description")
+
+    def test_references_resolve_and_required_names_are_declared(self):
+        for path in SCHEMAS:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for where, node in walk(data, "$"):
+                with self.subTest(schema=path.name, at=where):
+                    if "$ref" in node:
+                        match = re.fullmatch(r"#/\$defs/(\w+)", node["$ref"])
+                        self.assertIsNotNone(match, node["$ref"])
+                        self.assertIn(match.group(1), data.get("$defs", {}))
+                    for name in node.get("required", []):
+                        self.assertIn(name, node.get("properties", {}), f"required {name} is not declared")
+
+    def test_every_definition_is_used(self):
+        for path in SCHEMAS:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            for name in data.get("$defs", {}):
+                with self.subTest(schema=path.name, definition=name):
+                    self.assertIn(f'"#/$defs/{name}"', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

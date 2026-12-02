@@ -22,6 +22,7 @@
   <ItemGroup>
     <None Include="..\..\policy\policy.yml" Link="policy\policy.yml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\policy\policy.schema.json" Link="policy\policy.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\schemas\*.schema.json" Link="schemas\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

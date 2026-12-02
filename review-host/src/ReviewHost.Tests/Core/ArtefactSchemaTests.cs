@@ -1,0 +1,240 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+
+namespace ReviewHost.Tests.Core;
+
+/// <summary>
+/// Contract tests for the published JSON Schemas under <c>schemas/</c> (docs/artefact-schemas.md). Each test writes real artefacts with the
+/// host's writers and checks them against the schema file: the output validates, the schema describes every property the writer emits
+/// (a strict pass that rejects unlisted properties), and every property the schema lists is emitted by at least one of the samples.
+/// </summary>
+public class ArtefactSchemaTests : IDisposable
+{
+    private const string RawBase = "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/";
+    private static readonly DateTime RunTime = new(2030, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"eip-schema-test-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); } catch { }
+    }
+
+    private static string SchemaPath(string name) => Path.Combine(AppContext.BaseDirectory, "schemas", name);
+
+    private string Sample(string kind) => Path.Combine(_root, kind);
+
+    private static JsonDocument ReadJson(string path) => JsonDocument.Parse(File.ReadAllText(path));
+
+    private static List<Finding> RichFindings() => new()
+    {
+        new Finding
+        {
+            Id = "SecretScan-1", Severity = Severity.Blocker, Rule = "SecretScan", Message = "Possible credential in source.",
+            File = "src/Config.cs", Category = "Security", Line = 12, Suggestion = "Read it from a secret store.",
+            Fingerprint = "fp-1", FingerprintV2 = "v2-1", RuleDocUrl = "https://example.invalid/rules/secret-scan",
+            SourcePlugin = "SecretScan", Status = FindingStatus.New,
+            Fix = new FindingFix { StartLine = 12, EndLine = 12, ReplacementText = "var key = Environment.GetEnvironmentVariable(\"KEY\");", Description = "Read the key from the environment." }
+        },
+        new Finding
+        {
+            Id = "Arch-1", Severity = Severity.Major, Rule = "ArchitectureBoundary", Message = "Controller reaches into the data layer.",
+            File = "src/Api/OrdersController.cs", Category = "Architecture", Line = 40, Fingerprint = "fp-2", FingerprintV2 = "v2-2",
+            SourcePlugin = "Architecture", Status = FindingStatus.Existing, IsSuppressed = true, SuppressionReason = "Accepted until the split.", SuppressionSource = "policy"
+        },
+        new Finding
+        {
+            Id = "AI-1", Severity = Severity.Minor, Rule = "AI-NullCheck", Message = "The coupon can be null here.",
+            File = "src/Orders.cs", Category = "Quality", Line = 7, Confidence = 0.8, FingerprintV2 = "v2-3", SourcePlugin = "AICodeReview"
+        }
+    };
+
+    private static ArtifactMetadata RichMetadata() => new()
+    {
+        RunId = "1001", Repository = "acme-co/acme-orders-web", PullRequestNumber = 42, Timestamp = RunTime,
+        BaseSha = "0000000000000000000000000000000000000001", HeadSha = "0000000000000000000000000000000000000002", Branch = "feature/address-form",
+        ChangedFiles = new[] { "src/Config.cs", "src/Orders.cs" }, ChangedFileCount = 3, AnalysedFileCount = 2, DiffLineCount = 120, ExecutionDurationMs = 1500,
+        PluginOutcomes = new List<PluginOutcome> { new() { Name = "SecretScan", Status = "success", FindingCount = 1, DurationMs = 20 } },
+        PrRiskMetrics = new PrRiskMetricsSummary
+        {
+            RiskScore = 55, RiskTier = "Medium", ActivePrRiskFindings = 1, TriggeredSignals = new[] { "large-diff" },
+            SignalCounts = new Dictionary<string, int> { ["large-diff"] = 1 }, ChangedFileCount = 3, DiffLineCount = 120, HasTestImpactGap = true,
+            DimensionScores = new[] { new DimensionScoreEntry { Name = "Complexity", RawScore = 2.5, Level = "Medium", Summary = "One function is over its limit." } }
+        },
+        Stamp = new RunStamp(new PolicyStamp("aa11", "base", "bb22"), new EipStamp("1.2.0+abc123", "abc123")),
+        SuggestionsEnabled = true
+    };
+
+    private static AiAudit RichAi() => new()
+    {
+        Enabled = true, Status = AiAuditStatus.Completed, Reason = null, Provider = "azure-openai", Model = "review-model",
+        PromptVersion = "1", PromptSha256 = "cc33", InputTokens = 1200, OutputTokens = 300, CachedInputTokens = 100,
+        EstimatedCost = 0.0123m, Currency = "USD", Truncated = false, Redactions = new AiRedactionCounts(1, 0, 0, 2, 0),
+        FindingsReturned = 2, FindingsKept = 1, MinConfidence = 0.6, FindingsBelowMinConfidence = 1, Attempts = 1, ResponseFormat = "json-schema",
+        ResponseFormatFallback = false, FinishReason = "stop", OutputTruncated = false, Validation = new AiValidationCounts(0, 1, 0, 0, 0),
+        Chain = new[] { new AiChainEntry("azure-openai", "review-model", "completed") }
+    };
+
+    private void WriteRich()
+    {
+        var dir = Sample("rich");
+        var findings = RichFindings();
+        var metadata = RichMetadata();
+        var routing = new RoutingResult
+        {
+            SuggestedReviewers = new[] { new SuggestedReviewer { Login = "alice" }, new SuggestedReviewer { Team = "acme-co/platform" } }
+        };
+        ArtifactWriter.Write(dir, findings, metadata, routing);
+        BaselineStore.Write(dir, findings, metadata);
+        var baseline = new BaselineSummary { Provided = true, NewFindings = 1, ExistingFindings = 1, ResolvedCount = 1, ResolvedFingerprints = new[] { "v2-9" } };
+        var organisation = new OrgPolicySummary
+        {
+            Applied = true, Source = "acme-co/eip-policy@abc123:policy.yml", Sha256 = "dd44", LockViolation = "warn",
+            LockPresets = new[] { "security" }, Locked = new[] { "gate" }, LockViolations = new[] { "gate.advisoryOnly" }
+        };
+        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation));
+    }
+
+    private void WriteMinimal()
+    {
+        var dir = Sample("minimal");
+        var none = Array.Empty<Finding>();
+        ArtifactWriter.Write(dir, none);
+        BaselineStore.Write(dir, none, null);
+        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(none, null, gatePassed: true));
+    }
+
+    public static IEnumerable<object[]> Artefacts() => new[]
+    {
+        new object[] { "findings.json", "findings.schema.json" },
+        new object[] { "run-summary.json", "run-summary.schema.json" },
+        new object[] { "routing.json", "routing.schema.json" },
+        new object[] { "baseline.json", "baseline.schema.json" }
+    };
+
+    [Theory]
+    [MemberData(nameof(Artefacts))]
+    public void SchemaFile_IsDraft2020_WithAnIdAndOnlySupportedKeywords(string artefact, string schemaFile)
+    {
+        using var doc = ReadJson(SchemaPath(schemaFile));
+        var root = doc.RootElement;
+        Assert.Equal("https://json-schema.org/draft/2020-12/schema", root.GetProperty("$schema").GetString());
+        Assert.Equal(RawBase + schemaFile, root.GetProperty("$id").GetString());
+        Assert.True(root.GetProperty("additionalProperties").GetBoolean(), $"{schemaFile}: the top level stays open so that later minor versions validate");
+        Assert.Empty(new MiniJsonSchema(root).UnsupportedKeywords());
+        Assert.Contains(artefact, root.GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public void SchemaVersions_AreTheWritersConstants()
+    {
+        var summary = RunSummaryWriter.Build(Array.Empty<Finding>(), null, gatePassed: true);
+        var expected = new Dictionary<string, string>
+        {
+            ["findings.schema.json"] = ArtifactWriter.SchemaVersion,
+            ["routing.schema.json"] = ArtifactWriter.SchemaVersion,
+            ["run-summary.schema.json"] = summary.SchemaVersion,
+            ["baseline.schema.json"] = BaselineStore.SchemaVersion
+        };
+        foreach (var (file, version) in expected)
+        {
+            using var doc = ReadJson(SchemaPath(file));
+            Assert.Equal(version, doc.RootElement.GetProperty("x-eip-schemaVersion").GetString());
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Artefacts))]
+    public void WriterOutput_ValidatesAgainstTheSchema_AndTheSchemaDescribesEveryEmittedProperty(string artefact, string schemaFile)
+    {
+        WriteRich();
+        WriteMinimal();
+        using var schemaDoc = ReadJson(SchemaPath(schemaFile));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+        foreach (var kind in new[] { "rich", "minimal" })
+        {
+            using var instance = ReadJson(Path.Combine(Sample(kind), artefact));
+            Assert.Empty(schema.Validate(instance.RootElement, rejectUndescribed: true));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Artefacts))]
+    public void EveryPropertyTheSchemaDescribes_IsEmittedByTheWriter(string artefact, string schemaFile)
+    {
+        WriteRich();
+        WriteMinimal();
+        using var schemaDoc = ReadJson(SchemaPath(schemaFile));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var kind in new[] { "rich", "minimal" })
+        {
+            using var instance = ReadJson(Path.Combine(Sample(kind), artefact));
+            MiniJsonSchema.CollectEmittedPaths(instance.RootElement, "$", emitted);
+        }
+        var neverEmitted = schema.DescribedPaths().Where(p => !emitted.Contains(p)).OrderBy(p => p, StringComparer.Ordinal).ToList();
+        if (neverEmitted.Count > 0)
+            Assert.Fail($"{schemaFile} describes properties that no writer sample emits: {string.Join(", ", neverEmitted)}");
+    }
+
+    [Fact]
+    public void WrittenSchemaVersion_MatchesTheSchemaMajor()
+    {
+        WriteRich();
+        foreach (var (artefact, property) in new[] { ("findings.json", "schemaVersion"), ("routing.json", "schemaVersion"), ("baseline.json", "schemaVersion"), ("run-summary.json", "SchemaVersion") })
+        {
+            var schemaFile = artefact.Replace(".json", ".schema.json", StringComparison.Ordinal);
+            using var schemaDoc = ReadJson(SchemaPath(schemaFile));
+            using var instance = ReadJson(Path.Combine(Sample("rich"), artefact));
+            Assert.Equal(schemaDoc.RootElement.GetProperty("x-eip-schemaVersion").GetString(), instance.RootElement.GetProperty(property).GetString());
+        }
+    }
+
+    [Fact]
+    public void RunSummary_WithAiDisabled_ValidatesWithTheDisabledBlock()
+    {
+        WriteMinimal();
+        using var instance = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        Assert.Equal("disabled", instance.RootElement.GetProperty("Ai").GetProperty("Status").GetString());
+        Assert.Equal(JsonValueKind.Null, instance.RootElement.GetProperty("Baseline").ValueKind);
+    }
+
+    [Fact]
+    public void Validator_RejectsAMissingRequiredProperty_AWrongType_AndAWrongConstant()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("findings.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+        var findings = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "findings.json")))!.AsObject();
+        findings.Remove("findings");
+        using (var withoutFindings = JsonDocument.Parse(findings.ToJsonString()))
+            Assert.Contains(schema.Validate(withoutFindings.RootElement, false), e => e.Contains("'findings' is missing", StringComparison.Ordinal));
+
+        var wrongType = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "findings.json")))!.AsObject();
+        wrongType["findings"]!.AsArray()[0]!.AsObject()["Line"] = "twelve";
+        using (var doc = JsonDocument.Parse(wrongType.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("findings[0].Line", StringComparison.Ordinal));
+
+        using var baselineSchemaDoc = ReadJson(SchemaPath("baseline.schema.json"));
+        var baselineSchema = new MiniJsonSchema(baselineSchemaDoc.RootElement);
+        var baseline = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "baseline.json")))!.AsObject();
+        baseline["kind"] = "something-else";
+        using (var doc = JsonDocument.Parse(baseline.ToJsonString()))
+            Assert.Contains(baselineSchema.Validate(doc.RootElement, false), e => e.Contains("$.kind", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Validator_AcceptsAnUnknownTopLevelProperty_UnlessStrict()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("findings.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+        var findings = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "findings.json")))!.AsObject();
+        findings["addedInALaterMinorVersion"] = true;
+        using var doc = JsonDocument.Parse(findings.ToJsonString());
+        Assert.Empty(schema.Validate(doc.RootElement, rejectUndescribed: false));
+        Assert.Contains(schema.Validate(doc.RootElement, rejectUndescribed: true), e => e.Contains("addedInALaterMinorVersion", StringComparison.Ordinal));
+    }
+}

@@ -264,6 +264,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/workflow-template.yml](docs/workflow-template.yml): copy-paste caller workflow
 - [docs/wiki/Organisation-policy.md](docs/wiki/Organisation-policy.md): one policy for many repositories, locked keys, the rollout script and a ruleset recipe
 - [docs/integrations.md](docs/integrations.md): issues, work items, follow-on workflows and dashboards
+- [docs/artefact-schemas.md](docs/artefact-schemas.md): JSON Schemas of the run artefacts and the versioning rules for readers
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
 - [CHANGELOG.md](CHANGELOG.md): what each release adds, changes, secures and fixes
 - [docs/upgrade-to-1.2.md](docs/upgrade-to-1.2.md): what adopters may change in release 1.2, and how to pin it
@@ -280,6 +281,8 @@ Each PR run produces:
 * `routing.json`: optional reviewer suggestions (CODEOWNERS-based)
 * `baseline.json`: fingerprints of the active findings; the reusable workflow uploads it from the default branch as `eip-baseline` (`publish-baseline`) and gives it to pull requests (`use-baseline`)
 * `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.3, with an `Ai` audit block and a `Baseline` comparison)
+
+`findings.json`, `run-summary.json`, `routing.json` and `baseline.json` have published JSON Schemas in [`schemas/`](schemas/findings.schema.json); see [docs/artefact-schemas.md](docs/artefact-schemas.md) for the versioning rules and how a consumer matches versions.
 
 These artefacts provide:
 

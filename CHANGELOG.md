@@ -10,6 +10,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 - **Path exclusion.** `paths.exclude` lists globs of files that no check analyses: generated, vendored and lock files and build output. The built-in list covers `node_modules`, `dist`, `vendor` and `generated` folders, `*.lock`, `package-lock.json`, `pnpm-lock.yaml`, `*.snap` and `*.min.js`; a repository list replaces it and `[]` excludes nothing. The secret scan and ingested scanner results still see excluded files, and `secretScan.excludePaths` skips paths in the secret scan. An organisation policy can lock the key. See [Exclude paths](docs/wiki/Policy-cookbook.md#exclude-paths).
 - **Per-function complexity limits.** `prRisk.warnIfFunctionCyclomaticOver`, `warnIfFunctionCognitiveOver`, `warnIfFunctionConditionalOver` and `warnIfFunctionBranchingOver` (15 each) set the limit for one function. See [Risk thresholds](docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths).
+- **Artefact schemas.** `schemas/findings.schema.json`, `schemas/run-summary.schema.json`, `schemas/routing.schema.json` and `schemas/baseline.schema.json` are JSON Schemas (draft 2020-12) of the run artefacts, with the version in `x-eip-schemaVersion`. Contract tests check them against real writer output, and the docs facts guard checks their versions against the writers. [Artefact schemas](docs/artefact-schemas.md) explains the versioning rules: a minor version adds optional properties, a major version breaks, and readers match the major only.
 
 ### Changed
 

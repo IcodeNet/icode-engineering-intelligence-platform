@@ -1,0 +1,444 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/findings.schema.json",
+  "title": "EIP findings.json",
+  "description": "findings.json: every finding of one Review Host run, with the run metadata. Schema version note: this schema describes findings.json at schema version 1.4. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.4",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Schema version of this file, the same constant that routing.json carries. Currently \"1.4\". Match on the major part only.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "runId": {
+      "description": "CI run id; null outside CI.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "repository": {
+      "description": "owner/name of the repository under review; null when unknown.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pullRequest": {
+      "description": "Pull request number; null when the run is not for a pull request.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "timestamp": {
+      "description": "UTC time of the run, ISO 8601.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "baseSha": {
+      "description": "Base commit of the diff.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "headSha": {
+      "description": "Head commit of the diff.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "branch": {
+      "description": "Head branch name.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "changedFileCount": {
+      "description": "Changed files the host reads (binary and oversized files left out); paths.exclude is not applied. Null without run metadata.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "diffLineCount": {
+      "description": "Lines in the analysed diff.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "executionDurationMs": {
+      "description": "Run time of the host in milliseconds.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "changedFiles": {
+      "description": "Repository-relative paths of the changed files.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "pluginOutcomes": {
+      "description": "One entry per plugin that ran.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/pluginOutcome"
+      }
+    },
+    "prRiskMetrics": {
+      "$ref": "#/$defs/prRiskMetrics",
+      "description": "PR risk summary; null without run metadata."
+    },
+    "policy": {
+      "$ref": "#/$defs/policyStamp",
+      "description": "Which policy produced the run (schema 1.2 and later). Null when the host has no run stamp."
+    },
+    "eip": {
+      "$ref": "#/$defs/eipStamp",
+      "description": "Which EIP build produced the run (schema 1.2 and later). Null when the host has no run stamp."
+    },
+    "findings": {
+      "description": "Every finding of the run, suppressed ones included (see IsSuppressed).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "suggestions": {
+      "description": "Present only when the effective policy sets review.suggestions.enabled; the workflow step that posts suggestions reads it.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "True when the effective policy sets review.suggestions.enabled.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "findings"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "finding": {
+      "description": "One finding. Property casing is as the writer emits it: Id, Rule, Message, File, Category, Line, Suggestion, Confidence, Fingerprint, RuleDocUrl, IsSuppressed, SuppressionReason and SuppressionSource are PascalCase; the rest are lower camel case.",
+      "type": "object",
+      "properties": {
+        "Id": {
+          "description": "Finding id, unique within the run.",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Info, Minor, Major or Blocker. Written in lower camel case, unlike the other finding properties.",
+          "type": "string"
+        },
+        "Rule": {
+          "description": "Rule id, for example SecretScan or PrRisk-FunctionComplexity.",
+          "type": "string"
+        },
+        "Message": {
+          "description": "What the finding says. Never holds a secret value.",
+          "type": "string"
+        },
+        "File": {
+          "description": "Repository-relative path of the file; empty for a finding that has no file.",
+          "type": "string"
+        },
+        "Category": {
+          "description": "Finding category, for example Quality, Security or Governance.",
+          "type": "string"
+        },
+        "Line": {
+          "description": "1-based line in the new file; null when the finding has no line.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "Suggestion": {
+          "description": "Advice for the reviewer; null when there is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Confidence": {
+          "description": "Confidence from 0 to 1 for AI findings; null for deterministic findings.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "Fingerprint": {
+          "description": "Version 1 fingerprint (includes the line); null when not computed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fingerprintV2": {
+          "description": "Version 2 fingerprint: no line number, stable when lines shift (schema 1.4 and later); null when not computed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Lifecycle against the baseline: new or existing (schema 1.4 and later). Every finding is new without a baseline.",
+          "type": "string"
+        },
+        "RuleDocUrl": {
+          "description": "URL of the rule documentation; null when there is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "IsSuppressed": {
+          "description": "True when a policy suppression or an eip-ignore marker suppressed the finding.",
+          "type": "boolean"
+        },
+        "SuppressionReason": {
+          "description": "Why the finding was suppressed; null when it is not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SuppressionSource": {
+          "description": "What suppressed it, for example policy or inline; null when it is not suppressed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourcePlugin": {
+          "description": "Plugin that produced the finding (schema 1.3 and later); null for host and configuration findings.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "advisoryOnly": {
+          "description": "True when the finding can never affect the gate (AI plugin, EIP-Config or an advisory-only plugin) (schema 1.3 and later).",
+          "type": "boolean"
+        },
+        "fix": {
+          "description": "Machine-applicable fix. Present only when the finding has one.",
+          "type": "object",
+          "properties": {
+            "startLine": {
+              "description": "First line replaced, 1-based in the new file.",
+              "type": "integer"
+            },
+            "endLine": {
+              "description": "Last line replaced, 1-based and not before startLine.",
+              "type": "integer"
+            },
+            "replacementText": {
+              "type": "string",
+              "description": "Text that replaces the lines, without a trailing line break; an empty text removes them."
+            },
+            "description": {
+              "description": "Short sentence that says what the fix does; null when there is none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "startLine",
+            "endLine",
+            "replacementText"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "Id",
+        "severity",
+        "Rule",
+        "Message",
+        "File",
+        "Category"
+      ],
+      "additionalProperties": true
+    },
+    "pluginOutcome": {
+      "description": "What one plugin did in this run.",
+      "type": "object",
+      "properties": {
+        "Name": {
+          "description": "Plugin name.",
+          "type": "string"
+        },
+        "Status": {
+          "description": "success, failure or timeout.",
+          "type": "string"
+        },
+        "FindingCount": {
+          "description": "Findings the plugin returned.",
+          "type": "integer"
+        },
+        "DurationMs": {
+          "description": "Plugin run time in milliseconds.",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "prRiskMetrics": {
+      "description": "PR risk summary of the run.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "RiskScore": {
+          "description": "Risk score from 0 to 100; null when no score was computed.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "RiskTier": {
+          "description": "Risk tier: Low, Medium, High or Critical.",
+          "type": "string"
+        },
+        "ActivePrRiskFindings": {
+          "description": "Active (not suppressed) findings that come from the PR risk checks.",
+          "type": "integer"
+        },
+        "TriggeredSignals": {
+          "description": "Names of the risk signals that fired.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "SignalCounts": {
+          "description": "Count of findings per risk signal.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "ChangedFileCount": {
+          "description": "Changed files the host reads.",
+          "type": "integer"
+        },
+        "DiffLineCount": {
+          "description": "Added and removed lines in the analysed diff.",
+          "type": "integer"
+        },
+        "HasTestImpactGap": {
+          "description": "True when changed production code has no matching test change.",
+          "type": "boolean"
+        },
+        "DimensionScores": {
+          "description": "One entry per PR risk dimension.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dimensionScore"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "dimensionScore": {
+      "description": "The score of one PR risk dimension.",
+      "type": "object",
+      "properties": {
+        "Name": {
+          "description": "Dimension name, for example Complexity or Coupling.",
+          "type": "string"
+        },
+        "RawScore": {
+          "description": "Raw dimension score.",
+          "type": "number"
+        },
+        "Level": {
+          "description": "Dimension level: Low, Medium, High or Critical.",
+          "type": "string"
+        },
+        "Summary": {
+          "description": "One-line summary of the dimension.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "policyStamp": {
+      "description": "Policy stamp.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sha256": {
+          "description": "SHA-256 (lower-case hex) of the effective (merged) policy file bytes; null when the file is missing or unreadable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repoSha256": {
+          "description": "SHA-256 of the repository policy file as read; null when missing or unreadable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "Where the repository policy was read from: base, head or head-fallback; null when the workflow does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "eipStamp": {
+      "description": "EIP build stamp.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "version": {
+          "description": "Assembly informational version of the Review Host build.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "description": "Commit of the EIP checkout (from EIP_COMMIT, else EIP_REF); null when neither is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
