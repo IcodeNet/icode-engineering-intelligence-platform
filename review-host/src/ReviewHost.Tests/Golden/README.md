@@ -44,6 +44,8 @@
 | `case-30-excluded-path-is-not-analysed` | PrRisk | With no `paths` section the default `paths.exclude` list removes `src/generated/ordersClient.ts`; only the hand-written file with the same over-limit function gets findings. |
 | `case-31-paths-exclude-keeps-the-secret-scan` | CustomRules, SecretScan | `paths.exclude: [src/legacy/**]` hides the folder from the custom rule, but the secret scan still finds the invented key in it; the Blocker gate fails. |
 | `case-32-pattern-severity-overrides-the-section` | SecretScan | A pattern with its own `severity: Minor` under a section severity of `Blocker` reports the invented sandbox key at its line in the file at the pull request head as a Minor finding; the Blocker gate passes. |
+| `case-33-stack-source-without-test` | TestExpectation | `testExpectation.stacks: [dotnet, python]` with no path prefixes: a changed C# service without a test file gives a Minor finding, which does not fail a Major gate. |
+| `case-34-stack-test-included` | TestExpectation | A test under a `*.Tests` project satisfies the dotnet stack. |
 
 ## Case format
 

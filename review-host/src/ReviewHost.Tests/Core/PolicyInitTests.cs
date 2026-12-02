@@ -344,4 +344,66 @@ public class PolicyInitTests : IDisposable
         Assert.Contains("symbolic link", error);
         Assert.Empty(Directory.GetFileSystemEntries(_outside));
     }
+
+    // --- --stack ---
+
+    [Fact]
+    public void Arguments_Stack_IsRepeatableAndCommaSeparatedAndKeepsTheOrderOfTheStackList()
+    {
+        var parsed = PolicyCommandLine.Parse(["--init-policy", "--stack", "python,dotnet", "--stack=Go", "--stack", "ts"]);
+
+        Assert.Null(parsed.Error);
+        Assert.Equal(new[] { "dotnet", "node", "python", "go" }, parsed.Stacks);
+        Assert.Empty(PolicyCommandLine.Parse(["--init-policy"]).Stacks);
+    }
+
+    [Theory]
+    [InlineData("unknown stack 'ruby'", "--init-policy --stack dotnet,ruby")]
+    [InlineData("--stack needs a value", "--init-policy --stack")]
+    [InlineData("--stack needs a value", "--init-policy --stack --force")]
+    [InlineData("--stack needs at least one of", "--init-policy --stack ,")]
+    [InlineData("belong to --init-policy", "--explain-policy --stack dotnet")]
+    public void Arguments_Stack_RefusesABadValueAndExplainPolicy(string expected, string line)
+    {
+        var parsed = PolicyCommandLine.Parse(line.Split(' '));
+
+        Assert.NotNull(parsed.Error);
+        Assert.Contains(expected, parsed.Error);
+    }
+
+    [Theory]
+    [InlineData(PolicyProfile.Advisory)]
+    [InlineData(PolicyProfile.Enforce)]
+    public void StarterWithStacks_TurnsTheTestExpectationOnAndStaysFreeOfNotes(PolicyProfile profile)
+    {
+        var (exit, output, error) = Run("--init-policy", "--profile", profile == PolicyProfile.Advisory ? "advisory" : "enforce", "--stack", "dotnet,python");
+        var path = Path.Combine(_cwd, ".github", "eip", "policy.yml");
+
+        Assert.Equal(0, exit);
+        Assert.Equal("", error);
+        Assert.Contains("Wrote", output);
+        Assert.Empty(PolicyValidator.Validate(path));
+        Assert.Empty(PolicyLoader.GetBooleanWarnings(path));
+        var config = PolicyLoader.LoadTestExpectation(path);
+        Assert.True(config.Enabled);
+        Assert.Equal(new[] { "dotnet", "python" }, config.Stacks);
+        Assert.Empty(config.UnknownStacks);
+        var text = File.ReadAllText(path);
+        Assert.DoesNotContain("@TESTEXPECTATION@", text);
+        Assert.DoesNotContain("@DOCS@", text);
+        Assert.Contains("docs/wiki/Policy-cookbook.md#test-expectations", text);
+    }
+
+    [Fact]
+    public void StarterWithoutStacks_KeepsTheTestExpectationOffAsAComment()
+    {
+        PolicyStarter.Write(_cwd, PolicyProfile.Advisory, null, force: false);
+        var path = Path.Combine(_cwd, ".github", "eip", "policy.yml");
+
+        Assert.False(PolicyLoader.LoadTestExpectation(path).Enabled);
+        var text = File.ReadAllText(path);
+        Assert.Contains("# testExpectation:", text);
+        Assert.Contains("#   stacks: [dotnet]", text);
+        Assert.DoesNotContain("@TESTEXPECTATION@", text);
+    }
 }

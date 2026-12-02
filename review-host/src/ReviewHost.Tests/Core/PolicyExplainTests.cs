@@ -458,4 +458,31 @@ public class PolicyExplainTests : IDisposable
         Assert.Equal(PolicyOrigins.OrgLayer, PolicyOrigins.Of(["gate", "advisoryOnly"], three, out locked));
         Assert.True(locked);
     }
+
+    [Fact]
+    public void TestExpectation_WhenOff_PrintsAHintWithTheStackNames()
+    {
+        WriteRepo(RepoYaml);
+
+        var (exit, output, _) = Explain(Env());
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Test expectation", output);
+        Assert.Contains("enabled: false", output);
+        Assert.Contains("testExpectation.stacks to one or more of dotnet, node, python, java, go", output);
+        Assert.Contains("--init-policy --stack <name>", output);
+    }
+
+    [Fact]
+    public void TestExpectation_WhenOn_PrintsTheStacksAndNotesAnUnknownOne()
+    {
+        WriteRepo(RepoYaml + "\ntestExpectation:\n  enabled: true\n  stacks: [python, dotnet, ruby]\n");
+
+        var (exit, output, _) = Explain(Env());
+
+        Assert.Equal(0, exit);
+        Assert.Contains("enabled: true; stacks: dotnet, python", output);
+        Assert.DoesNotContain("hint: set testExpectation", output);
+        Assert.Contains("testExpectation.stacks: unknown stack 'ruby' is ignored", output);
+    }
 }

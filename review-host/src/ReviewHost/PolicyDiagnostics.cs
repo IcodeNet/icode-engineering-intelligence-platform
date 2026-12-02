@@ -19,7 +19,7 @@ public static class PolicyDiagnostics
     }
 
     /// <summary>
-    /// Notes on the optional features: <c>incidentFeedback</c> without data, AI settings that are corrected, and an AI review that cannot run as configured (an unusable provider,
+    /// Notes on the optional features: a <c>testExpectation.stacks</c> name that no stack has, <c>incidentFeedback</c> without data, AI settings that are corrected, and an AI review that cannot run as configured (an unusable provider,
     /// a refused model or host, an unreadable governance key, a missing credential variable; the notes name the variable and never its value). A missing file gives none.
     /// </summary>
     public static IReadOnlyList<string> FeatureWarnings(string effectivePolicyPath)
@@ -28,6 +28,9 @@ public static class PolicyDiagnostics
         if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPath))
             return warnings;
 
+        var testExpectation = PolicyLoader.LoadTestExpectation(effectivePolicyPath);
+        foreach (var unknown in testExpectation.UnknownStacks)
+            warnings.Add($"testExpectation.stacks: unknown stack '{PolicyLoader.SanitiseForMessage(unknown)}' is ignored; the stacks are {TestExpectationStacks.NameList}.");
         var incidentFeedback = PolicyLoader.LoadIncidentFeedback(effectivePolicyPath);
         if (incidentFeedback.Enabled && string.IsNullOrWhiteSpace(incidentFeedback.IncidentDataPath))
             warnings.Add("incidentFeedback enabled but incidentDataPath is empty; incident correlation will produce no findings.");

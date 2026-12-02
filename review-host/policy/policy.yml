@@ -94,6 +94,7 @@ secretScan:
 
 testExpectation:
   enabled: false
+  stacks: []  # dotnet, node, python, java, go: with a stack, a changed source file needs a changed test file of the stack, with no path prefixes
   watchPathPrefixes: []
   testPathPrefixes: []
   testFileNameRegexes: []  # empty: the built-in patterns for C#, Java, Kotlin, Scala, Python, Go, JavaScript, TypeScript and Ruby test files

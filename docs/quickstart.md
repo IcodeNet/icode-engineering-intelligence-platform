@@ -95,6 +95,25 @@ dotnet run --project <eip-checkout>/review-host/src/ReviewHost -c Release -- --i
 
 The file is `.github/eip/policy.yml`. It starts with the editor-completion line, carries a comment for each section with a link to its documentation, and keeps AI review off. The command refuses to overwrite an existing file (add `--force`), and refuses an output path outside the current directory or under a symbolic link (`--output <path>` names another file inside it). It exits 0 when it writes the file, 1 when it refuses and 2 for invalid arguments. `ReviewHost --explain-policy` prints the policy that EIP reads and the layer that set each key; see [Policy not picked up](wiki/Troubleshooting.md#policy-not-picked-up).
 
+To check that a change to source files comes with a change to a test, name the stacks of the repository. The test expectation is off by default; `--stack` turns it on for the stacks `dotnet`, `node`, `python`, `java` and `go` (separate several with commas or repeat the option), and the policy key `testExpectation.stacks` does the same without the command:
+
+```bash
+ReviewHost --init-policy --stack dotnet            # .NET: .cs, .fs and .vb files, tests under Tests folders or named *Tests.cs
+ReviewHost --init-policy --stack node              # JavaScript and TypeScript: *.test.ts, *.spec.js, __tests__/
+ReviewHost --init-policy --stack python            # Python: tests/, test_*.py, *_test.py
+ReviewHost --init-policy --stack java              # Java, Kotlin and Scala: src/test/, *Test.java, *IT.java
+ReviewHost --init-policy --stack go                # Go: *_test.go
+ReviewHost --init-policy --stack dotnet,node       # a repository with two stacks
+```
+
+```yaml
+testExpectation:
+  enabled: true
+  stacks: [dotnet, node]
+```
+
+The regexes of each stack are in the [Policy cookbook](wiki/Policy-cookbook.md#stacks).
+
 A repository without the policy file on its base branch is normal for this first pull request: an advisory run reads the policy from the pull request and logs a notice. Once the pull request merges, the base branch holds the policy and later runs read it from there ([Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay)).
 
 ## 4. Open a pull request (one minute)
