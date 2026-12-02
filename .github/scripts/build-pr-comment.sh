@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build pr-comment.md from report.md (marker + risk rationale + "What is EIP?" + report + artifact link).
-# Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env.
+# Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
+# regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 set -euo pipefail
 [[ -f report.md ]] || exit 0
 marker='<!-- REVIEW_HOST_REPORT -->'
@@ -141,6 +142,9 @@ PY
   risk_badge_url="https://img.shields.io/badge/eip--risk-${risk_badge_message}-${risk_badge_color}?style=flat-square"
 
   echo "$marker"
+  if [[ -n "${EIP_CALLER_BANNER_PATH:-}" && -f "${EIP_CALLER_BANNER_PATH}" && ! -L "${EIP_CALLER_BANNER_PATH}" ]]; then
+    cat "${EIP_CALLER_BANNER_PATH}"
+  fi
   echo "# iCode Engineering Intelligence Platform (EIP) Report"
   echo ""
   echo "**Risk label:** ![${risk_label}](${risk_badge_url})"
