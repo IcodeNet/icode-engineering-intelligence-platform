@@ -476,7 +476,7 @@ class RunTests(unittest.TestCase):
 
     def test_malformed_environment_is_a_configuration_error(self):
         for key, value in (("EIP_HEAD_SHA", "abc"), ("EIP_RUN_ID", "1; rm"), ("EIP_ARTIFACT_PREFIX", "a b"), ("EIP_SERVER_URL", "http://x"),
-                           ("EIP_REPOSITORY", ""), ("EIP_REF", "main"), ("EIP_REF", "abc123"), ("EIP_REF", ""), ("EIP_REF", "v1.2.0; rm")):
+                           ("EIP_REPOSITORY", ""), ("EIP_REF", "main"), ("EIP_REF", "abc123"), ("EIP_REF", ""), ("EIP_REF", "v1.2.0; rm"), ("EIP_REF", "vNext"), ("EIP_REF", "victor-dev"), ("EIP_REF", "v")):
             with self.assertRaises(pub.ConfigError, msg=(key, value)):
                 self.run_it(self.gh(), **{key: value})
 

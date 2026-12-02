@@ -181,6 +181,19 @@ jobs:
             echo "${f} parses"
           done
 
+      # The fixture policy sets report.annotations.minSeverity to Major, which is not the default, so the value must travel from the policy to the SARIF run.
+      - name: Check the annotation budget reached results.sarif
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          run = json.load(open("artefacts/results.sarif"))["runs"][0]
+          budget = run["properties"]["eip/annotationBudget"]
+          assert budget["minSeverity"] == "Major", budget
+          assert isinstance(budget["heldBack"], int) and budget["heldBack"] >= 0, budget
+          print("results.sarif carries eip/annotationBudget", budget)
+          PY
+
       # The stamp ties each artefact to the policy and EIP build that produced it.
       - name: Check the policy and EIP stamp
         shell: bash

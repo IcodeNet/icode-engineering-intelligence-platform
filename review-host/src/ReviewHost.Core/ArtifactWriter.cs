@@ -238,8 +238,8 @@ public static class ArtifactWriter
             return;
 
         var count = annotations.HeldBack;
-        var subject = count == 1 ? "1 lower-severity finding is" : $"{count} lower-severity findings are";
-        lines.Add($"{subject} in this report only: Code Scanning annotations cover findings of {annotations.MinSeverity} or above that name a file (`report.annotations.minSeverity`).");
+        var subject = count == 1 ? "1 finding is" : $"{count} findings are";
+        lines.Add($"{subject} in this report only (below the annotation minimum, or with no file): Code Scanning annotations cover findings of {annotations.MinSeverity} or above that name a file (`report.annotations.minSeverity`).");
         lines.Add("");
     }
 

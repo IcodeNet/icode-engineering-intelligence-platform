@@ -39,3 +39,8 @@ ingest:
     path: selftest-scan/*.sarif
     advisory: true
     scope: all
+
+# A value other than the default, so the self-test can tell that the policy value reaches results.sarif.
+report:
+  annotations:
+    minSeverity: Major
