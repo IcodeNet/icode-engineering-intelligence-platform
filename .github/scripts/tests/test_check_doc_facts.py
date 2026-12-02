@@ -1,0 +1,165 @@
+"""Tests for check-doc-facts.py: the real repository passes, and each fact group fails when a doc or a source drifts.
+
+Each test copies the files the guard reads into a temporary tree, changes one thing and checks the message.
+"""
+
+import contextlib
+import importlib.util
+import io
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+SPEC = importlib.util.spec_from_file_location("check_doc_facts", HERE.parent / "check-doc-facts.py")
+facts = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(facts)
+
+COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml",
+          "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
+          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.AI_AUDIT, facts.AI_FACTORY]
+
+
+class Tree:
+    def __init__(self, test):
+        self.root = Path(tempfile.mkdtemp())
+        test.addCleanup(shutil.rmtree, self.root, True)
+        for rel in COPIED:
+            src, dst = REPO / rel, self.root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(src, dst)
+            else:
+                shutil.copy(src, dst)
+
+    def edit(self, rel, old, new, count=1):
+        path = self.root / rel
+        text = path.read_text(encoding="utf-8")
+        assert old in text, f"{old!r} not in {rel}"
+        path.write_text(text.replace(old, new, count), encoding="utf-8")
+
+    def problems(self):
+        return facts.run(self.root)
+
+
+class FactsGuardTests(unittest.TestCase):
+    def test_the_repository_agrees_with_its_code(self):
+        self.assertEqual(facts.run(REPO), [])
+
+    def test_main_reports_and_exits_zero_on_a_clean_tree(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(facts.main(["--root", str(REPO)]), 0)
+        self.assertIn("0 problem(s)", out.getvalue())
+
+    def test_stale_findings_schema_is_reported_with_file_and_line(self):
+        tree = Tree(self)
+        tree.edit("README.md", "(schema v1.4,", "(schema v1.3,")
+        problems = tree.problems()
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], r"^README\.md:\d+: findings\.json is documented as schema 1\.3")
+
+    def test_stale_run_summary_schema_is_reported(self):
+        tree = Tree(self)
+        tree.edit("README.md", "(schema 1.3, with an `Ai`", "(schema 1.2, with an `Ai`")
+        self.assertTrue(any("run-summary.json is documented as schema 1.2" in p for p in tree.problems()))
+
+    def test_since_and_or_later_mentions_pass_unless_newer_than_the_code(self):
+        tree = Tree(self)
+        tree.edit("README.md", "(schema v1.4,", "(since schema 1.2, schema 1.3 or later,")
+        self.assertEqual(tree.problems(), [])
+        tree.edit("README.md", "since schema 1.2", "since schema 1.9")
+        self.assertTrue(any("newer than" in p for p in tree.problems()))
+
+    def test_ignore_marker_silences_a_historical_line(self):
+        tree = Tree(self)
+        tree.edit("README.md", "(schema v1.4,", "(schema v1.0, <!-- facts: ignore -->")
+        self.assertEqual(tree.problems(), [])
+
+    def test_changelog_is_not_scanned(self):
+        tree = Tree(self)
+        (tree.root / "CHANGELOG.md").write_text("`findings.json` schema 1.0\n", encoding="utf-8")
+        self.assertEqual(tree.problems(), [])
+
+    def test_undocumented_workflow_input_and_unknown_documented_input(self):
+        tree = Tree(self)
+        tree.edit(facts.CONSUMPTION_DOC, "`baseline-retention-days` | `30`", "`baseline-retention-dayz` | `30`")
+        problems = tree.problems()
+        self.assertTrue(any("input `baseline-retention-days` is not documented" in p for p in problems))
+        self.assertTrue(any("documents workflow input `baseline-retention-dayz`" in p for p in problems))
+
+    def test_deprecated_input_missing_from_the_deprecated_section(self):
+        tree = Tree(self)
+        tree.edit(facts.CONSUMPTION_DOC, "`secret-regex-overrides`.", "`secret-regex-override`.")
+        self.assertTrue(any("`secret-regex-overrides` is deprecated" in p for p in tree.problems()))
+
+    def test_unknown_with_key_in_a_workflow_call_example(self):
+        tree = Tree(self)
+        tree.edit("docs/workflow-template.yml", "    with:\n", "    with:\n      no-such-input: true\n")
+        self.assertTrue(any("passes with `no-such-input`" in p for p in tree.problems()))
+
+    def test_undocumented_secret(self):
+        tree = Tree(self)
+        tree.edit(facts.CONSUMPTION_DOC, "`baseline-token`", "`baseline-tokn`", count=10)
+        self.assertTrue(any("secret `baseline-token` is not documented" in p for p in tree.problems()))
+
+    def test_action_input_and_output_drift(self):
+        tree = Tree(self)
+        tree.edit(facts.CONSUMPTION_DOC, "| `build-comment` |", "| `build-comments` |")
+        tree.edit(facts.CONSUMPTION_DOC, "| `policy-source-used` |", "| `policy-source-usd` |")
+        problems = "\n".join(tree.problems())
+        self.assertIn("action input `build-comment` is not in the inputs table", problems)
+        self.assertIn("documents action input `build-comments`", problems)
+        self.assertIn("action output `policy-source-used` is not in the outputs table", problems)
+
+    def test_reason_code_missing_and_extra(self):
+        tree = Tree(self)
+        tree.edit(facts.AI_AUDIT, 'Timeout = "timeout";', 'Timeout = "timed-out";')
+        problems = "\n".join(tree.problems())
+        self.assertIn("reason code `timed-out` (Timeout) is not documented", problems)
+        self.assertIn("documents reason `timeout`", problems)
+
+    def test_policy_section_drift_both_ways(self):
+        tree = Tree(self)
+        tree.edit(facts.COOKBOOK_DOC, "`ingest`, ", "`bogus`, ")
+        problems = "\n".join(tree.problems())
+        self.assertIn("lacks `ingest`", problems)
+        self.assertIn("names `bogus`", problems)
+
+    def test_provider_env_var_and_name_drift(self):
+        tree = Tree(self)
+        tree.edit(facts.PROVIDERS_DOC, "| `anthropic` | `anthropic-api-key` | `ANTHROPIC_API_KEY` |", "| `anthropic` | `anthropic-api-key` | `CLAUDE_API_KEY` |")
+        problems = "\n".join(tree.problems())
+        self.assertIn("`anthropic` reads ['ANTHROPIC_API_KEY']", problems)
+
+    def test_unknown_provider_written_in_a_doc(self):
+        tree = Tree(self)
+        (tree.root / "docs" / "extra.md").write_text("Set `ai.provider: mistral` here.\n", encoding="utf-8")
+        self.assertTrue(any("docs/extra.md:1" in p and "mistral" in p for p in tree.problems()))
+
+    def test_new_provider_in_code_must_be_documented(self):
+        tree = Tree(self)
+        tree.edit(facts.AI_FACTORY, "AzureOpenAi, OpenAi, OpenAiCompatible, Anthropic, Ollama]", "AzureOpenAi, OpenAi, OpenAiCompatible, Anthropic]")
+        self.assertTrue(any("lists provider `ollama`, which" in p for p in tree.problems()))
+
+    def test_unextractable_fact_names_the_file(self):
+        tree = Tree(self)
+        tree.edit(facts.ARTIFACT_WRITER, 'SchemaVersion = "1.4"', "SchemaVersion = Compute()")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(facts.ARTIFACT_WRITER) and "cannot extract" in p for p in problems), problems)
+
+    def test_missing_source_file_is_a_problem_not_a_skip(self):
+        tree = Tree(self)
+        (tree.root / facts.AI_AUDIT).unlink()
+        self.assertTrue(any(p.startswith(facts.AI_AUDIT) and "missing" in p for p in tree.problems()))
+
+    def test_unextractable_doc_table_names_the_file(self):
+        tree = Tree(self)
+        tree.edit(facts.TROUBLESHOOTING_DOC, "| `Ai.Reason` |", "| Reason |", count=2)
+        self.assertTrue(any(p.startswith(facts.TROUBLESHOOTING_DOC) and "cannot extract" in p for p in tree.problems()))
+
+
+if __name__ == "__main__":
+    unittest.main()

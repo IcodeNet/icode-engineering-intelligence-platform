@@ -91,6 +91,9 @@ jobs:
       - name: Test build-pr-comment.sh (risk score is escaped)
         run: bash .github/scripts/tests/test-build-pr-comment.sh
 
+      - name: Check that the docs state the facts of the code (schema versions, inputs, secrets, reason codes, providers)
+        run: python3 .github/scripts/check-doc-facts.py
+
       - name: Test post-suggestions.py (stubbed gh, fork skip, opt-ins, idempotency, fence escaping, cap)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py' -v
 
