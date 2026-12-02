@@ -99,7 +99,7 @@ To check that a change to source files comes with a change to a test, name the s
 
 ```bash
 ReviewHost --init-policy --stack dotnet            # .NET: .cs, .fs and .vb files, tests under Tests folders or named *Tests.cs
-ReviewHost --init-policy --stack node              # JavaScript and TypeScript: *.test.ts, *.spec.js, __tests__/
+ReviewHost --init-policy --stack node              # JavaScript and TypeScript: *.test.ts, *.spec.js, __tests__/, tests/
 ReviewHost --init-policy --stack python            # Python: tests/, test_*.py, *_test.py
 ReviewHost --init-policy --stack java              # Java, Kotlin and Scala: src/test/, *Test.java, *IT.java
 ReviewHost --init-policy --stack go                # Go: *_test.go
@@ -112,7 +112,7 @@ testExpectation:
   stacks: [dotnet, node]
 ```
 
-The regexes of each stack are in the [Policy cookbook](wiki/Policy-cookbook.md#stacks).
+The finding is `Minor`, so it is advisory under the default policy and the enforce profile and gates a merge only when `gate.failThreshold` is `Minor` or lower and `advisoryOnly` is `false`. The regexes of each stack are in the [Policy cookbook](wiki/Policy-cookbook.md#stacks).
 
 A repository without the policy file on its base branch is normal for this first pull request: an advisory run reads the policy from the pull request and logs a notice. Once the pull request merges, the base branch holds the policy and later runs read it from there ([Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay)).
 

@@ -136,6 +136,49 @@ class BootstrapPolicyParser(unittest.TestCase):
         patterns, _, _ = self.read("    - id: x\n      severity: Minor\n      regex: a\n    - id: y\n      regex: b\n")
         self.assertEqual([("a", "x", "Minor"), ("b", "y", "Blocker")], patterns)
 
+    def test_a_nested_id_item_is_not_counted_as_a_pattern(self):
+        body = (
+            "    - id: x\n      regex: a\n      examples:\n        - id: ex\n          regex: nested\n"
+            "    - id: y\n      regex: b\n      notes:\n      - id: compact-nested\n"
+        )
+        patterns, entries, _ = self.read(body)
+        self.assertEqual(2, entries)
+        self.assertEqual([("a", "x", "Blocker"), ("b", "y", "Blocker")], patterns)
+
+    def test_an_entry_whose_first_key_is_not_id_is_read_and_counted(self):
+        body = (
+            "    - regex: a[0-9]+\n      id: first\n"
+            "    - severity: Minor\n      regex: b\n      id: second # comment\n"
+            "    - id: third\n      regex: c\n"
+        )
+        patterns, entries, _ = self.read(body)
+        self.assertEqual(3, entries)
+        self.assertEqual([("a[0-9]+", "first", "Blocker"), ("b", "second", "Minor"), ("c", "third", "Blocker")], patterns)
+
+    def test_an_entry_in_flow_style_counts_without_being_read(self):
+        patterns, entries, _ = self.read("    - id: x\n      regex: a\n    - {id: y, regex: b}\n")
+        self.assertEqual(2, entries)
+        self.assertEqual([("a", "x", "Blocker")], patterns)
+
+    def test_the_list_may_sit_at_the_indentation_of_its_key(self):
+        text = "secretScan:\n  patterns:\n  - regex: a\n    id: x\n  - id: y\n    regex: b\nother:\n  - id: z\n    regex: c\n"
+        patterns, entries, _ = bootstrap.read_secret_policy_lines(text.splitlines())
+        self.assertEqual(2, entries)
+        self.assertEqual([("a", "x", "Blocker"), ("b", "y", "Blocker")], patterns)
+
+    def test_severity_is_a_section_default_only_at_the_indentation_of_the_section_keys(self):
+        nested = (
+            "secretScan:\n  options:\n    severity: Minor\n  patterns:\n    - id: x\n      regex: a\n"
+            "  excludePaths:\n    nested:\n      severity: Info\n"
+        )
+        self.assertEqual("Blocker", bootstrap.read_secret_policy_lines(nested.splitlines())[2])
+        _, _, own = bootstrap.read_secret_policy_lines("secretScan:\n  severity: Major\n  patterns:\n    - id: x\n      regex: a\n".splitlines())
+        self.assertEqual("Major", own)
+        after = "secretScan:\n  patterns:\n    - id: x\n      regex: a\n  severity: Minor\n"
+        self.assertEqual("Minor", bootstrap.read_secret_policy_lines(after.splitlines())[2])
+        deep_after = "secretScan:\n  patterns:\n    - id: x\n      regex: a\n  other:\n    severity: Info\n"
+        self.assertEqual("Blocker", bootstrap.read_secret_policy_lines(deep_after.splitlines())[2])
+
     def test_the_line_reader_equals_pyyaml_on_the_base_policy(self):
         patterns, entries, _ = bootstrap.read_secret_policy_lines(POLICY.read_text().splitlines())
         self.assertEqual(13, entries)

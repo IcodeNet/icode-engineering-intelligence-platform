@@ -124,6 +124,36 @@ public class OrgPolicyTests : IDisposable
     }
 
     [Fact]
+    public void Compose_TestExpectationStacksAreReplacedByTheRepositoryList()
+    {
+        var effective = Compose(
+            null,
+            "testExpectation:\n  enabled: true\n  stacks: [dotnet, python]\n",
+            "testExpectation:\n  stacks: [node]\n",
+            out var violations);
+
+        var config = PolicyLoader.LoadTestExpectation(effective);
+        Assert.Equal(new[] { "node" }, config.Stacks.ToArray());
+        Assert.True(config.Enabled);
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void Lock_OnTestExpectationStacks_KeepsTheOrganisationListAndRecordsTheAttempt()
+    {
+        var effective = Compose(
+            null,
+            "locked:\n  - testExpectation.stacks\ntestExpectation:\n  enabled: true\n  stacks: [dotnet, python]\n",
+            "testExpectation:\n  stacks: [node]\n  watchPathPrefixes: [src]\n",
+            out var violations);
+
+        var config = PolicyLoader.LoadTestExpectation(effective);
+        Assert.Equal(new[] { "dotnet", "python" }, config.Stacks.ToArray());
+        Assert.Equal(new[] { "src" }, config.WatchPathPrefixes.ToArray());   // a key that is not locked still applies
+        Assert.Equal(new[] { "testExpectation.stacks" }, violations.ToArray());
+    }
+
+    [Fact]
     public void Compose_NamedMapsMergeByName()
     {
         var effective = Compose(

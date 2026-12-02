@@ -7,7 +7,9 @@ public sealed record TestExpectationStack(string Name, string SourceRegex, strin
 
 /// <summary>
 /// The stacks that <c>testExpectation.stacks</c> and <c>ReviewHost --init-policy --stack</c> accept. Every regex is anchored, has no nested quantifier and is matched against a path with
-/// <c>/</c> separators, case-sensitively, under a one-second limit. A source file is a file that matches a source regex and no test regex.
+/// <c>/</c> separators, case-sensitively, under a one-second limit. A source file is a file that matches a source regex and no test regex. The dotnet source regex leaves out generated
+/// <c>*.Designer.*</c>, <c>*.g.*</c> and <c>*.g.i.*</c> files and the node source regex leaves out declaration files (<c>*.d.ts</c>, <c>*.d.mts</c>, <c>*.d.cts</c>); configuration
+/// (<c>*.config.js</c>) and Storybook (<c>*.stories.tsx</c>) files count as source, and <c>paths.exclude</c> removes any file that should not.
 /// </summary>
 public static class TestExpectationStacks
 {
@@ -16,8 +18,8 @@ public static class TestExpectationStacks
     /// <summary>The stacks, in the order that the documentation lists them.</summary>
     public static IReadOnlyList<TestExpectationStack> All { get; } =
     [
-        new("dotnet", @"\.(cs|fs|vb)$", @"(^|/)([Tt]ests?|[^/]*Tests?)/.+\.(cs|fs|vb)$|(?<!(^|/)I)(Tests?|Specs?)\.(cs|fs|vb)$"),
-        new("node", @"\.(" + NodeExtensions + ")$", @"\.(test|spec|cy)\.(" + NodeExtensions + @")$|(^|/)__tests__/.+\.(" + NodeExtensions + ")$"),
+        new("dotnet", @"(?<!\.Designer|\.g|\.g\.i)\.(cs|fs|vb)$", @"(^|/)([Tt]ests?|[^/]*Tests?)/.+\.(cs|fs|vb)$|(?<!(^|/)I)(Tests?|Specs?)\.(cs|fs|vb)$"),
+        new("node", @"(?<!\.d)\.(ts|mts|cts)$|\.(js|jsx|mjs|cjs|tsx)$", @"\.(test|spec|cy)\.(" + NodeExtensions + @")$|(^|/)(__tests__|tests?)/.+\.(" + NodeExtensions + ")$"),
         new("python", @"\.py$", @"(^|/)tests?/.+\.py$|(^|/)test_[^/]+\.py$|_tests?\.py$"),
         new("java", @"\.(java|kt|kts|scala)$", @"(^|/)src/test/.+\.(java|kt|kts|scala)$|(?<!(^|/)I)(Tests?|TestCase|Spec)\.(java|kt|kts|scala)$|[a-z0-9]IT\.(java|kt|kts|scala)$|(^|/)Test[A-Z0-9_][^/]*\.(java|kt|kts|scala)$"),
         new("go", @"\.go$", @"_test\.go$")
