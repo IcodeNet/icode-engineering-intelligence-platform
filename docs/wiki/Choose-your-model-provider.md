@@ -4,7 +4,7 @@ EIP sends the redacted diff of a pull request to one model endpoint and reads ad
 
 [Wiki home](Home.md) | Next: [Gateway safety](Gateway-safety.md)
 
-AI findings are advisory whichever provider you pick: they never gate a merge. EIP makes no claim that one provider or model reviews better than another, because no live scorecard is published yet (see [The scorecard](#the-scorecard)). Choose on where the data goes, what it costs, whether it can stay local and what your organisation allows.
+AI findings are advisory whichever provider you pick: they never gate a merge. EIP makes no claim that one provider or model reviews better than another, because the one live scorecard recorded covers a single model (see [The scorecard](#the-scorecard)). Choose on where the data goes, what it costs, whether it can stay local and what your organisation allows.
 
 ## Start here
 
@@ -118,7 +118,7 @@ Pass the secret under `secrets:` in the caller workflow, or set the variable in 
 
 EIP has a labelled set of 15 synthetic pull requests, a matcher and a scorecard that reports, per provider and model, what the model found, what it missed, what it invented, whether it followed instructions hidden in the diff, whether its reply was valid and what the call cost. The offline part runs in EIP's CI on every pull request. A redaction canary test checks that no seeded secret reaches the request of any of the five providers.
 
-No live scorecard is published yet. The recorded replies in the repository are synthetic and say nothing about any model. Until a live scorecard exists, this documentation names no provider or model as better than another, and you should run the live evaluation on your own keys before you rely on the findings: [AI evaluation](../ai-evaluation.md#run-it-live) explains how, under a budget you set.
+One live scorecard is recorded, for `anthropic` / `claude-haiku-5-5` on prompt `review-v1` ([Live results](../ai-evaluation.md#live-results)). It covers one model on 15 synthetic cases, so it is not a comparison. The recorded replies committed in the repository are synthetic and say nothing about any model. This documentation names no provider or model as better than another, and you should run the live evaluation on your own keys before you rely on the findings: [AI evaluation](../ai-evaluation.md#run-it-live) explains how, under a budget you set.
 
 ## If it does not work
 
