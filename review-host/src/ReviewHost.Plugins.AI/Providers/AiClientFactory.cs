@@ -327,7 +327,7 @@ public static class AiClientFactory
 
     /// <summary>
     /// The client for <c>ollama</c>: the OpenAI SDK against <see cref="ResolveOllamaBaseUrl"/>. The server needs no key, so no key variable is read (not even <c>EIP_AI_API_KEY</c>) and
-    /// <see cref="OllamaHeaderFilter"/> removes the <c>Authorization</c> header that the SDK adds for its placeholder credential: no bearer value of any kind leaves the process.
+    /// <see cref="OllamaHeaderFilter"/> removes every header that is not an ordinary request header, among them the <c>Authorization</c> header that the SDK adds for its placeholder credential: no bearer value of any kind leaves the process.
     /// </summary>
     private static IChatClient BuildOllama(AiProviderConfig config, HttpMessageHandler? handler)
     {

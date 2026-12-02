@@ -69,6 +69,11 @@ public sealed class AiAnthropicEnvironmentTests : IDisposable
         Assert.DoesNotContain(headers, h => h.Value.Contains(InjectedHeaderValue, StringComparison.Ordinal));
         Assert.DoesNotContain(headers, h => string.Equals(h.Key, InjectedHeader, StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(headers, h => h.Value.Contains(InjectedHost, StringComparison.Ordinal));
+
+        // The allow-list of the header filter must keep what the API needs: a client update that adds a required header fails here, not in production.
+        Assert.Contains(headers, h => string.Equals(h.Key, "x-api-key", StringComparison.OrdinalIgnoreCase) || string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(headers, h => string.Equals(h.Key, "anthropic-version", StringComparison.OrdinalIgnoreCase));
+        Assert.All(headers, h => Assert.True(AnthropicHeaderFilter.IsKept(h.Key), $"Header '{h.Key}' is not on the allow-list."));
     }
 
     [Fact]

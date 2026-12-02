@@ -143,6 +143,15 @@ public class ImportExtractorTests
     }
 
     [Fact]
+    public void Script_ImportClauseOfFiveThousandNames_IsStillRead()
+    {
+        var names = string.Join(", ", Enumerable.Range(1, 5000).Select(n => "name" + n));
+        var text = Lines("import { " + names + " } from '../server/db';", "export { " + names + " } from '../server/other';");
+
+        Assert.Equal(new[] { "../server/db", "../server/other" }, Specifiers(ImportLanguage.Script, text));
+    }
+
+    [Fact]
     public void Script_CommentsStringsAndTemplates_AreNotImports()
     {
         var text = Lines(

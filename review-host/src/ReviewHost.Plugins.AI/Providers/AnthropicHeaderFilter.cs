@@ -2,9 +2,9 @@ namespace ReviewHost.Plugins;
 
 /// <summary>
 /// Removes every request header that the Anthropic client did not set for the Messages API, so a header that the runner environment injects
-/// (the client reads <c>ANTHROPIC_CUSTOM_HEADERS</c> and adds its headers to every request) never leaves the process. The headers the client
-/// sets itself (<c>User-Agent</c>, <c>Authorization</c>, <c>anthropic-version</c> and the <c>X-Stainless-*</c> telemetry headers) and the
-/// standard negotiation headers are kept; content headers are not touched.
+/// (the client reads <c>ANTHROPIC_CUSTOM_HEADERS</c> and adds its headers to every request) never leaves the process. The headers kept are
+/// <c>User-Agent</c>, <c>Authorization</c>, <c>X-Api-Key</c>, <c>Anthropic-Version</c>, <c>Anthropic-Beta</c>, <c>Accept</c>, <c>Accept-Encoding</c>,
+/// <c>Idempotency-Key</c> and the <c>X-Stainless-*</c> telemetry headers; content headers are not touched.
 /// </summary>
 internal sealed class AnthropicHeaderFilter : DelegatingHandler
 {

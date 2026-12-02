@@ -51,7 +51,7 @@ public sealed record ImportReference(string Specifier, string? Alias, ImportForm
 public static class ImportExtractor
 {
     /// <summary>The most tokens one import clause may span.</summary>
-    private const int MaxClauseTokens = 2000;
+    private const int MaxClauseTokens = 100000;
 
     private static readonly ImportToken End = new(ImportTokenKind.Newline, "", 0);
 
