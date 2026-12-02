@@ -120,7 +120,7 @@ jobs:
           merge-multiple: true
           path: artefacts
 
-      - name: Check the artefacts and that hotspot churn saw a shallow history
+      - name: Check the artefacts and that hotspot churn saw a shallow history or a docs-only change
         shell: bash
         env:
           GATE_PASSED: ${{ needs.review-shallow.outputs.gate-passed }}
