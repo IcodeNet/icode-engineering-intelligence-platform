@@ -155,6 +155,13 @@ class BotAndRunTests(unittest.TestCase):
             report = build_report(prs_path=path)
         self.assertEqual(report["pullRequests"]["excluded"], [{"reason": "invalid", "pullRequests": 3}])
 
+    def test_pull_request_file_is_read_by_major_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp, "prs.json")
+            path.write_text(json.dumps({"schemaVersion": "1.99", "pullRequests": []}))
+            records, _meta = delivery.load_pull_requests(str(path), when(NOW), 28)
+        self.assertEqual(records, [])
+
     def test_unsupported_pull_request_file_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp, "prs.json")

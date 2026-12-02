@@ -284,11 +284,20 @@ class SanitiseTests(unittest.TestCase):
 
 class GateLineTests(unittest.TestCase):
     def line(self, doc):
+        if isinstance(doc, dict):
+            doc = {"SchemaVersion": "1.5", **doc}
         return pub.gate_line(json.dumps(doc).encode())
 
     def test_valid_summary(self):
         out = self.line({"GatePassed": False, "ActiveFindings": 3, "PrRiskMetrics": {"RiskTier": "High"}})
         self.assertEqual(out, "**Gate result as reported by the run (not verified):** failed; 3 active finding(s); risk tier High")
+
+    def test_only_major_version_1_is_read(self):
+        for version, shown in (("1.0", True), ("1.99", True), ("2.0", False), ("0.9", False), ("1", False), ("x", False), (1, False), (None, False)):
+            with self.subTest(version=version):
+                out = pub.gate_line(json.dumps({"SchemaVersion": version, "GatePassed": True}).encode())
+                self.assertEqual(out is not None, shown)
+        self.assertIsNone(pub.gate_line(b'{"GatePassed": true}'))
 
     def test_passed_without_optional_fields(self):
         self.assertIn("passed", self.line({"GatePassed": True}))
@@ -314,7 +323,7 @@ class BodyTests(unittest.TestCase):
     URL = "https://github.com/acme-co/acme-orders-web/actions/runs/555"
 
     def test_marker_once_first_and_hostile_report(self):
-        body = pub.build_body(f"{pub.MARKER}\n@octocat <b>x</b>", b'{"GatePassed": true}', self.URL, SHA)
+        body = pub.build_body(f"{pub.MARKER}\n@octocat <b>x</b>", b'{"SchemaVersion": "1.5", "GatePassed": true}', self.URL, SHA)
         self.assertTrue(body.startswith(pub.MARKER))
         self.assertEqual(body.count(pub.MARKER), 1)
         self.assertIn("Gate result", body)
@@ -439,7 +448,7 @@ class RunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             zr, zs = Path(d) / "r.zip", Path(d) / "s.zip"
             make_zip(zr, [("report.md", report)])
-            make_zip(zs, [("run-summary.json", b'{"GatePassed": true, "ActiveFindings": 0}')])
+            make_zip(zs, [("run-summary.json", b'{"SchemaVersion": "1.5", "GatePassed": true, "ActiveFindings": 0}')])
             zips = {f"repos/{REPO}/actions/artifacts/1/zip": zr.read_bytes(), f"repos/{REPO}/actions/artifacts/2/zip": zs.read_bytes()}
         gh = FakeGh(commit_prs=[pr(7)], artefacts={
             "eip-report": [{"id": 1, "name": "eip-report", "size_in_bytes": 10, "workflow_run": {"id": 555, "head_sha": SHA}}],

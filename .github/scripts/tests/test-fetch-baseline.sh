@@ -122,7 +122,7 @@ expect_skipped "two baseline.json members: notice and no baseline"
 
 # 12. headSha with a newline is not logged
 mkdir -p "${root}/zips/111"
-jq -n '{kind:"eip-baseline",headSha:"abc\n::error::injected",fingerprints:["aa"]}' > "${root}/b-nl.json"; make_zip 111 "${root}/b-nl.json" baseline.json
+jq -n '{schemaVersion:"1.0",kind:"eip-baseline",headSha:"abc\n::error::injected",fingerprints:["aa"]}' > "${root}/b-nl.json"; make_zip 111 "${root}/b-nl.json" baseline.json
 run "$(list "$(artefact 111 2026-03-11T00:00:00Z main false)")"
 if [[ ${rc} -eq 0 ]] && grep -q "^path=" "${root}/gh-output" && ! grep -q "injected" "${root}/out.log" && ! grep -q "headSha" "${root}/out.log"; then echo "ok   - non-hex headSha is not logged"
 else echo "FAIL - non-hex headSha is logged or the baseline was refused"; cat "${root}/out.log"; failures=$((failures + 1)); fi
@@ -148,6 +148,16 @@ expect_skipped "workflow lookup failure: notice and no baseline"
 # 17. artefact list without workflow_run.id
 run "$(list "$(artefact 102 2026-03-02T00:00:00Z main false | jq -c 'del(.workflow_run.id)')")"
 expect_skipped "missing workflow_run.id: notice and no baseline"
+
+# 18. only major version 1 is read: 1.x is used, any other major or a missing version is not
+for version in '"1.9"' '"2.0"' '"0.9"' '"1"' '1' 'null' 'missing'; do
+  if [[ "${version}" == missing ]]; then jq -c 'del(.schemaVersion)' "${root}/b-new.json" > "${root}/b-ver.json"
+  else jq -c --argjson v "${version}" '.schemaVersion = $v | .headSha = "sha-ver"' "${root}/b-new.json" > "${root}/b-ver.json"; fi
+  make_zip 120 "${root}/b-ver.json" baseline.json
+  run "$(list "$(artefact 120 2026-03-20T00:00:00Z main false)")"
+  if [[ "${version}" == '"1.9"' ]]; then expect_used "schemaVersion 1.9: baseline used" sha-ver
+  else expect_skipped "schemaVersion ${version}: notice and no baseline"; fi
+done
 
 if [[ ${failures} -gt 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all fetch-baseline tests passed"

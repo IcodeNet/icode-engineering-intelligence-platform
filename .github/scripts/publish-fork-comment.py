@@ -36,6 +36,7 @@ BODY_CAP = 60000                   # characters of the comment (GitHub allows 65
 MAX_COMMENT_PAGES = 30
 REPORT_NAME = "report.md"
 SUMMARY_NAME = "run-summary.json"
+SUPPORTED_SUMMARY_VERSION = re.compile(r"^1\.[0-9]+")  # major version 1 only
 ZWSP = "\u200b"
 CUT_NOTE = "_The report is cut here. The full report is in the artefact of the run._"
 
@@ -190,6 +191,9 @@ def gate_line(summary_bytes):
         return None
     if not isinstance(doc, dict):
         return None
+    version = doc.get("SchemaVersion")
+    if not (isinstance(version, str) and SUPPORTED_SUMMARY_VERSION.match(version)):
+        return None  # only major version 1 of run-summary.json is read
     passed = doc.get("GatePassed")
     if type(passed) is not bool:
         return None

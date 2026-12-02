@@ -9,7 +9,7 @@ Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 
-`setup-status.json` (the Setup status rows, `schemaVersion` 1.0) has no published schema and is for people and dashboards, not a stable contract. `routing.json` carries the same version constant as `findings.json`. `results.sarif` follows SARIF 2.1.0 and `report.md` is for people, so neither has a schema file here. The reporting module also writes `outcomes.json` and `trend-report.json`; they are described in [Trend report](wiki/Trend-report.md) and have no schema file yet. `trend-report.json` is schema 1.2: 1.2 adds the `ruleHealth` section (additive; a reader of 1.x ignores it), and the docs facts guard checks the version against `reporting/trend/aggregate.py`. The policy file has its own schema, [`review-host/policy/policy.schema.json`](../review-host/policy/policy.schema.json).
+`setup-status.json` (the Setup status rows, `schemaVersion` 1.0) has no published schema and is for people and dashboards, not a stable contract. `routing.json` carries the same version constant as `findings.json`. `results.sarif` follows SARIF 2.1.0 and `report.md` is for people, so neither has a schema file here. The reporting module also writes `outcomes.json` and `trend-report.json`; they are described in [Trend report](wiki/Trend-report.md) and have no schema file. `trend-report.json` is schema 1.2 and has a `ruleHealth` section (a reader of 1.x ignores a section it does not know), and the docs facts guard checks the version against `reporting/trend/aggregate.py`. [Schema versioning](schema-versioning.md) lists the version of every artefact and the compatibility rules. The policy file has its own schema, [`review-host/policy/policy.schema.json`](../review-host/policy/policy.schema.json).
 
 Each schema carries its version in `x-eip-schemaVersion`, repeats it in the description, and names itself in `$id`, for example `https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/findings.schema.json`. The `master` copy is the unreleased head. To validate against the schema of a release, read the file from the release tag instead.
 
@@ -27,6 +27,8 @@ Property names are case-sensitive in the schemas. A property that does not apply
 
 ## Versioning
 
+The full rules, with the version of every artefact, the previous-major promise and the deprecation notice, are in [Schema versioning](schema-versioning.md). In short:
+
 Each artefact has a version `<major>.<minor>` in its `schemaVersion` (`SchemaVersion` in `run-summary.json`).
 
 - **A minor version adds.** It adds optional properties, or a new optional block, and changes nothing that exists: names, types and meanings stay as they are.
@@ -37,7 +39,7 @@ How a consumer matches versions:
 
 1. Read the major part of the version and accept the majors you support. Do not compare the whole string: a reader that requires `1.3` rejects `1.4` for no reason.
 2. Ignore properties you do not know, and read a value you do not know from a documented set (a `Status`, a reason code, a rule id) as unknown instead of failing.
-3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. Where a property was added after the first version of its artefact, its description in the schema names the version (for example `AnalysedFileCount`, since 1.4, and `Limits`, since 1.5).
+3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. Where a property is not in the first version of its artefact, its description in the schema names the version (for example `AnalysedFileCount`, since 1.4, and `Limits`, since 1.5).
 
 The reporting module follows these rules. The trend report reads `findings.json` and `run-summary.json` of major 1 and counts a run with any other major as degraded (`findings-schema-unsupported`, `summary-schema-unsupported`) instead of reading it. A shell check on the major looks like this:
 
@@ -89,4 +91,4 @@ A file that fails validation is not necessarily wrong: a writer from a later maj
 - `.github/scripts/check-doc-facts.py` compares the `x-eip-schemaVersion` and the `$id` of each schema file with the version constant and the path in the repository, and the versions that the documentation states.
 - `.github/scripts/tests/test_artefact_schemas.py` checks that every schema file is well formed and that every property has a description.
 
-A change to a writer that adds a property raises the minor version of the artefact in the writer, in the schema file (`x-eip-schemaVersion`, the description of the new property) and in [`review-host/VERIFICATION.md`](../review-host/VERIFICATION.md). A change that breaks a consumer raises the major version.
+A writer change that adds a property raises the minor version of the artefact in the writer, in the schema file (`x-eip-schemaVersion`, the description of the new property) and in [`review-host/VERIFICATION.md`](../review-host/VERIFICATION.md). A change that breaks a consumer raises the major version.
