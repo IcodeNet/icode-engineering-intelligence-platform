@@ -1,8 +1,10 @@
 # Release dry run: builds the same self-contained single-file linux-x64 Review Host as release.yml (through the same script,
 # .github/scripts/build-release.sh), packs it the same way, extracts it with fetch-review-host.sh and runs it on a small
 # fixture repository. It checks that the binary starts, reports the build version (--version, the run banner, SARIF
-# tool.driver.version, the run stamp) and loads the tree-sitter libraries (an AST finding exists). It also generates and
-# validates the CycloneDX SBOM with .github/scripts/generate-sbom.sh. It uploads nothing, signs nothing and creates no
+# tool.driver.version, the run stamp) and loads the tree-sitter libraries (an AST finding exists). A second job, `sbom`, is the
+# release's sbom job: a fresh checkout, the restore for linux-x64 and the pinned CycloneDX tool through .github/scripts/generate-sbom.sh,
+# then the data check of the attest job (.github/scripts/validate-sbom.sh) and the digest check of both jobs
+# (.github/scripts/check-archive-digest.sh) on the files it made. It uploads nothing, signs nothing and creates no
 # release or tag. A pull request that touches the release build, the Review Host source or the scripts it uses runs it;
 # it can also be started by hand.
 name: EIP release dry run
@@ -16,6 +18,10 @@ on:
       - ".github/scripts/check-release-binary.sh"
       - ".github/scripts/extract-release-notes.sh"
       - ".github/scripts/generate-sbom.sh"
+      - ".github/scripts/validate-sbom.sh"
+      - ".github/scripts/check-archive-digest.sh"
+      - ".github/scripts/check-artefact-files.sh"
+      - ".github/scripts/check-notes-digest.sh"
       - ".github/scripts/fetch-review-host.sh"
       - ".github/scripts/fixtures/release-dry-run/**"
       - "review-host/**"
@@ -53,6 +59,11 @@ jobs:
           EIP_PUBLISH_DIR: ${{ runner.temp }}/dry-run-publish
         run: bash .github/scripts/build-release.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-dist"
 
+      # The release's build output holds exactly the archive and its checksum (the release adds release-notes.md when the tag has notes).
+      - name: Check the build output holds exactly its files
+        shell: bash
+        run: bash .github/scripts/check-artefact-files.sh "${RUNNER_TEMP}/dry-run-dist" eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256
+
       # The consumer's extraction logic: checksum, one regular file entry named ReviewHost. Attestation does not apply to a dry run.
       - name: Extract as a consumer does
         shell: bash
@@ -74,10 +85,45 @@ jobs:
           ls -l "${EIP_DEST_DIR}/ReviewHost"
           bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${DRY_RUN_VERSION}" "${EIP_SOURCE_COMMIT}"
 
-      # The SBOM step of a release: the pinned CycloneDX tool, the file name and the checks (non-empty, components, ReviewHost as the
-      # metadata component). It is validated here and not signed.
+  # The release's sbom job without the artefact hand-off: the same fresh checkout, restore and tool, then the checks that the attest
+  # and upload jobs run on the SBOM (the data check and the digest check). Nothing is signed.
+  sbom:
+    name: Generate and validate the CycloneDX SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      # The SBOM step of a release: the restore, the pinned CycloneDX tool, the file name and the checks (non-empty, components,
+      # ReviewHost as the metadata component).
       - name: Generate and validate the CycloneDX SBOM
         shell: bash
         env:
           DRY_RUN_VERSION: 1.2.0-dryrun
-        run: bash .github/scripts/generate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-dist"
+        run: bash .github/scripts/generate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-sbom"
+
+      - name: Record the SBOM digest
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(sha256sum "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-linux-x64.cdx.json" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+
+      # What the attest job checks before signing and the upload job before publishing, run on the files the step above wrote.
+      - name: Validate the SBOM as data and check its digest
+        shell: bash
+        env:
+          DRY_RUN_VERSION: 1.2.0-dryrun
+          EXPECTED: ${{ steps.digest.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/validate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-linux-x64.cdx.json"
+          bash .github/scripts/check-archive-digest.sh "${EXPECTED}" "${RUNNER_TEMP}/dry-run-sbom" eip-review-host-linux-x64.cdx.json
