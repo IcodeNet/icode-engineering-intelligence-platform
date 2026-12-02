@@ -39,6 +39,7 @@ public class PolicyValidatorTests : IDisposable
             schemaVersion: "1.0"
             gate: { failThreshold: Major, advisoryOnly: false, pluginTimeoutSeconds: 20 }
             architecture:
+              matchMode: imports
               forbiddenDependencies:
                 - { fromPrefix: client, toPrefix: server }
             secretScan:

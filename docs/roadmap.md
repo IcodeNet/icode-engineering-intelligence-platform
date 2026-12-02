@@ -46,6 +46,7 @@ Room to grow without reworking the core.
 - AI reasoning plugin framework (`IAIReviewPlugin`, stub plugin)
 - Multi-assembly split (Contracts, Core, Plugins, Plugins.AI)
 - Cross-repo boundary checks; work-item linkage and incident correlation hooks
+- Import-aware architecture rules: `architecture.matchMode: imports` reads the import statements of C#, TypeScript, JavaScript, Python and Java files (comments and strings ignored), resolves relative imports and tsconfig path aliases, checks added lines only and reports the resolved import at its line; `substring` is the default and the fallback for other languages
 - Custom rules in policy: regex rules with a path scope, severity, message, suggestion and an added-lines or whole-file scope, run with a match timeout through the same suppression, fingerprint and SARIF path as the built-in checks
 - SARIF ingest: the `ingest` policy section reads SARIF 2.1.0 files from the directory in `EIP_INGEST_DIR` (outside the checkout), maps scanner levels to EIP severities and reports the results as findings with a per-source advisory switch, scope and suppression setting. See [Ingest scanner results](wiki/Ingest-scanner-results.md). The `ingest-artifacts` input of the reusable workflow downloads scanner artefacts of the same run into that directory.
 

@@ -29,6 +29,11 @@
     "architecture": {
       "type": "object",
       "properties": {
+        "matchMode": {
+          "description": "How a rule finds a reference to toPrefix. substring (default): the changed file contains the text anywhere. imports: an import statement on an added line names the target, with comments and strings ignored; languages without an import reader (anything but C#, TypeScript, JavaScript, Python and Java) fall back to substring.",
+          "type": "string",
+          "enum": ["substring", "imports"]
+        },
         "forbiddenDependencies": {
           "type": "array",
           "items": {

@@ -138,7 +138,7 @@ The synthetic golden set under `review-host/src/ReviewHost.Tests/Golden/Cases` h
 - Not a full secret scanner: the secret scan matches the regexes in your policy against added lines.
 - Not a conversational reviewer.
 - Not a hosted dashboard. Run summaries feed the dashboard you already use ([integrations](integrations.md)).
-- Architecture rules check whether a file contains given text. They do not resolve imports.
+- Architecture rules check whether a file contains given text, or, with `matchMode: imports`, whether an import statement on an added line names the target. They read the imports of C#, TypeScript, JavaScript, Python and Java files and resolve relative imports and simple tsconfig path aliases. They do not follow project references, `extends` chains or package manifests.
 
 ## What it costs
 

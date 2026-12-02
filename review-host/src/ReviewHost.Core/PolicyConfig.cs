@@ -7,9 +7,24 @@ namespace ReviewHost.Core;
 /// <summary>One forbidden dependency rule: files under FromPrefix must not reference ToPrefix.</summary>
 public sealed record ArchitectureRule(string FromPrefix, string ToPrefix);
 
+/// <summary>How an architecture rule finds a reference to its target.</summary>
+public enum ArchitectureMatchMode
+{
+    /// <summary>The changed file contains the target text anywhere.</summary>
+    Substring,
+    /// <summary>An import statement on an added line of a supported language names the target; other languages fall back to <see cref="Substring"/>.</summary>
+    Imports
+}
+
 public sealed record ArchitectureConfig
 {
     public IReadOnlyList<ArchitectureRule> ForbiddenDependencies { get; init; } = Array.Empty<ArchitectureRule>();
+
+    /// <summary>The <c>architecture.matchMode</c> key; <see cref="ArchitectureMatchMode.Substring"/> when absent or not recognised.</summary>
+    public ArchitectureMatchMode MatchMode { get; init; } = ArchitectureMatchMode.Substring;
+
+    /// <summary>Problems found while reading the section.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
 public sealed record SecretPattern(string Id, string Regex);

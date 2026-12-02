@@ -1,0 +1,16 @@
+{
+  "description": "acme-orders-web: with matchMode imports, a Ruby file has no import reader, so the check falls back to substring matching and reports the file without a line number. The Major gate fails.",
+  "skills": [
+    "ArchitectureBoundary"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/ui/orders/summary.rb"
+  ],
+  "files": {
+    "src/ui/orders/summary.rb": "# Summary view helper.\nrequire_relative '../../server/db/orders_repository'\n\nmodule Orders\n  def self.summary(id)\n    # reads src/server/db/orders_repository\n    id\n  end\nend\n"
+  },
+  "unifiedDiff": "diff --git a/src/ui/orders/summary.rb b/src/ui/orders/summary.rb\nnew file mode 100644\n--- /dev/null\n+++ b/src/ui/orders/summary.rb\n@@ -0,0 +1,9 @@\n+# Summary view helper.\n+require_relative '../../server/db/orders_repository'\n+\n+module Orders\n+  def self.summary(id)\n+    # reads src/server/db/orders_repository\n+    id\n+  end\n+end\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\narchitecture:\n  matchMode: imports\n  forbiddenDependencies:\n    - fromPrefix: src/ui\n      toPrefix: src/server/db\n",
+  "expectGatePass": false
+}

@@ -62,11 +62,11 @@ GitHub Actions minutes for the review job (it has a 15-minute timeout), plus Azu
 
 ## Which languages does it support?
 
-The secret scan, architecture, test expectation and cross-boundary checks work on any text file, because they match prefixes and text. The PR risk dimensions that measure complexity per function parse C# (`.cs`), TypeScript (`.ts`, `.tsx`), JavaScript (`.js`, `.jsx`), Python (`.py`) and Java (`.java`); other files still count towards size, scope and test-impact signals. Binary files and files over 1 MiB (`EIP_MAX_FILE_BYTES`) are skipped.
+The secret scan, architecture (in `substring` mode), test expectation and cross-boundary checks work on any text file, because they match prefixes and text. The architecture check in `imports` mode reads the imports of C# (`.cs`), TypeScript and JavaScript (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), Python (`.py`, `.pyi`) and Java (`.java`) files, and checks other files as text. The PR risk dimensions that measure complexity per function parse C# (`.cs`), TypeScript (`.ts`, `.tsx`), JavaScript (`.js`, `.jsx`), Python (`.py`) and Java (`.java`); other files still count towards size, scope and test-impact signals. Binary files and files over 1 MiB (`EIP_MAX_FILE_BYTES`) are skipped.
 
 ## Why does the architecture check not see my import?
 
-It checks whether a changed file contains the text in `toPrefix`. It does not resolve imports or project references. Choose text that appears in the import line, such as a package name or a path fragment.
+By default (`architecture.matchMode: substring`) it checks whether a changed file contains the text in `toPrefix`, so choose text that appears in the import line, such as a package name or a path fragment. With `matchMode: imports` it reads the import statements of the file instead, ignores comments and strings, resolves relative imports and tsconfig `paths` aliases, and reports the import on its line. It does not follow project references or `extends` chains; see [Architecture boundaries](Policy-cookbook.md#architecture-boundaries).
 
 ## Can I turn a check off?
 
