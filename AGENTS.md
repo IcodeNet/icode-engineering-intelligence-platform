@@ -13,7 +13,8 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | `review-host/` | .NET solution `ReviewHost.slnx`: console host, contracts, core, deterministic plugins, AI plugins, tests (including the synthetic golden set), default policy, `VERIFICATION.md` |
 | `reporting/` | Python reporting module: weekly repo health, daily delivery digest, trend report, Teams playbook, unit tests in `reporting/tests` |
 | `.github/workflows/` | Reusable review workflow (`eip-pr-review.yml`), outcome recording, trend report and the repository's own CI (`ci.yml`) |
-| `.github/scripts/` | Helpers for the PR comment, baseline, ingest and outcome payload |
+| `action.yml` | Composite action that runs the prebuilt Review Host as a step; its scripts are in `.github/scripts/` |
+| `.github/scripts/` | Helpers for the PR comment, baseline, ingest, outcome payload and the composite action |
 | `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
 | `docs/` | Onboarding, integrations, Azure AI setup, roadmap, workflow template |
 
@@ -34,7 +35,7 @@ python3 -m unittest discover -s reporting/tests -v
 
 Warnings are errors in the .NET build. Run the golden drift check whenever plugin output or golden cases change.
 
-The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/workflows/eip-pr-review.yml` from the same pull request with the fixture policy `.github/eip-self-test/policy.yml`, builds the Review Host from the PR head and asserts that `findings.json` and `run-summary.json` are uploaded and parse. It runs on PRs that touch the workflow, its scripts, `review-host/` or the fixture, and skips fork PRs and Dependabot PRs, whose tokens are read-only. Consumer repositories that call the workflow exercise it further. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
+The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/workflows/eip-pr-review.yml` from the same pull request with the fixture policy `.github/eip-self-test/policy.yml`, builds the Review Host from the PR head and asserts that `findings.json` and `run-summary.json` are uploaded and parse. It runs on PRs that touch the workflow, its scripts, `review-host/` or the fixture, and skips fork PRs and Dependabot PRs, whose tokens are read-only. The same file self-tests the composite action (`uses: ./`, building from the PR head) and asserts its outputs and artefacts. Consumer repositories that call the workflow exercise it further. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
 
 ## Rules
 

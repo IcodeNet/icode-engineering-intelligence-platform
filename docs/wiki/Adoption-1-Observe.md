@@ -9,6 +9,7 @@ Run EIP on one repository in advisory mode. Nothing blocks a merge. The goal is 
 - One repository and a named owner who reads the findings.
 - The caller workflow has all four permissions: `contents: read`, `pull-requests: write`, `issues: write`, `security-events: write`.
 - The workflow input `advisory-only` is `true` and the EIP ref is a pinned tag or commit SHA.
+- A team that prefers a step to a reusable workflow can run the composite action instead, with `advisory-only: "true"` and a pinned `eip-version`; see [Use as a step](../cross-repo-consumption.md#13-use-as-a-step). The caller then grants only the permissions of the steps it writes.
 
 ## Policy to switch on
 
