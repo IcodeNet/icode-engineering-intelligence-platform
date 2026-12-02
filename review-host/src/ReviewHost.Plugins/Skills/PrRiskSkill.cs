@@ -47,27 +47,12 @@ public sealed class PrRiskSkill : IReviewSkill
         bool IsEnabled(string dimension) =>
             !config.DimensionAnalyzersEnabled.TryGetValue(dimension, out var isOn) || isOn;
 
-        var dimensionResults = new List<DimensionResult>();
+        var budget = AnalysisBudget.FromSeconds(config.TimeBudgetSeconds);
+        IReadOnlyList<DimensionResult> dimensionResults;
         IReadOnlyList<Finding> functionFindings = [];
         try
         {
-            foreach (var analyzer in Analyzers)
-            {
-                if (!IsEnabled(analyzer.Name))
-                    continue;
-                try
-                {
-                    dimensionResults.Add(analyzer.Analyze(context));
-                }
-                catch
-                {
-                    dimensionResults.Add(new DimensionResult
-                    {
-                        Dimension = analyzer.Name,
-                        Summary = "Analyzer failed."
-                    });
-                }
-            }
+            dimensionResults = RunAnalyzers(Analyzers, context, config, budget);
 
             // One finding for each function that is over a per-function limit, listing every metric that is over: the complexity dimensions report no function findings of their own.
             if (AstMetricsCache.HasMetrics)
@@ -83,6 +68,36 @@ public sealed class PrRiskSkill : IReviewSkill
         LastAggregatedResult = aggregated;
 
         return aggregated.Findings.ToList();
+    }
+
+    /// <summary>
+    /// Runs the enabled analyzers in order. An analyzer that spends real time (<see cref="IBudgetedDimensionAnalyzer"/>) gets
+    /// the run budget and reports itself skipped when the budget is already used up; the other analyzers always run.
+    /// </summary>
+    internal static IReadOnlyList<DimensionResult> RunAnalyzers(
+        IEnumerable<IDimensionAnalyzer> analyzers, ReviewContext context, PrRiskConfig config, AnalysisBudget budget)
+    {
+        var results = new List<DimensionResult>();
+        foreach (var analyzer in analyzers)
+        {
+            if (config.DimensionAnalyzersEnabled.Count > 0 && config.DimensionAnalyzersEnabled.TryGetValue(analyzer.Name, out var dimOn) && !dimOn)
+                continue;
+            try
+            {
+                results.Add(analyzer is IBudgetedDimensionAnalyzer budgeted
+                    ? budgeted.Analyze(context, budget)
+                    : analyzer.Analyze(context));
+            }
+            catch
+            {
+                results.Add(new DimensionResult
+                {
+                    Dimension = analyzer.Name,
+                    Summary = "Analyzer failed."
+                });
+            }
+        }
+        return results;
     }
 
     /// <summary>

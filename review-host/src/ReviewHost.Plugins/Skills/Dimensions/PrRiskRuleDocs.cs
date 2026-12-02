@@ -27,6 +27,7 @@ internal static class PrRiskRuleDocs
         ["PrRisk-OwnershipDispersion"] = "#ownership-dispersion",
         ["PrRisk-BlastRadius"] = "#blast-radius",
         ["PrRisk-HotspotChurn"] = "#hotspot-churn",
+        ["PrRisk-DimensionSkipped"] = "#dimension-skipped",
         ["PrRisk-InterfaceChangeRisk"] = "#interface-change-risk",
     };
 

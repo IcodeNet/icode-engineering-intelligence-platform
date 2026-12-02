@@ -86,8 +86,39 @@ for m in re.finditer(r'git fetch[^\n]*refs/tags/', wf_text):
         errors.append("the tag fetch credential is not scoped to ${EIP_SERVER_URL}")
 if "https://github.com/.extraheader" in wf_text:
     errors.append("the extraheader key hard-codes https://github.com/")
-if wf_text.count("EIP_SERVER_URL: ${{ github.server_url }}") != len(fetches):
-    errors.append("each tag fetch step must set EIP_SERVER_URL from github.server_url")
+# The shallow-checkout fetch of the base and head commits is authenticated the same way (mask first, scoped to the server URL,
+# token through the environment of the one command), does not hide a failure with "|| true", and every plain fetch of those
+# commits runs only when the checkout is not shallow.
+shallow_texts = {"eip-pr-review.yml": wf_text, "resolve-policy.sh": open(os.path.join(root, ".github", "scripts", "resolve-policy.sh")).read()}
+shallow_fetches = 0
+for name, text in shallow_texts.items():
+    for m in re.finditer(r'git fetch --no-tags --depth=1 origin', text):
+        shallow_fetches += 1
+        prefix = text[max(0, m.start() - 700):m.start()]
+        mask = prefix.rfind("::add-mask::${auth}")
+        cfg = prefix.rfind("GIT_CONFIG_COUNT=1")
+        if mask < 0 or cfg < 0 or mask > cfg or "GIT_CONFIG_VALUE_0=" not in prefix[cfg:]:
+            errors.append(f"{name}: a shallow fetch runs without a preceding ::add-mask:: and GIT_CONFIG credential")
+        if "GIT_CONFIG_KEY_0=\"http.${EIP_SERVER_URL" not in prefix[cfg:]:
+            errors.append(f"{name}: the shallow fetch credential is not scoped to the server URL")
+        line_end = text.find("\n", m.start())
+        if "|| true" in text[m.start():line_end]:
+            errors.append(f"{name}: a shallow fetch hides its failure with || true")
+        if "could not be fetched" not in text[m.start():m.start() + 400]:
+            errors.append(f"{name}: a shallow fetch has no explicit error message")
+    for m in re.finditer(r'git fetch --no-tags origin "\$\{(?:BASE|base)_(?:SHA|sha)\}"', text):
+        prefix = text[max(0, m.start() - 400):m.start()]
+        if "is-shallow-repository" not in prefix:
+            errors.append(f"{name}: a plain fetch of the base or head commit is not guarded by the shallow check")
+if shallow_fetches < 2:
+    errors.append("expected the shallow fetch in the workflow and in resolve-policy.sh")
+if wf_text.count("EIP_SERVER_URL: ${{ github.server_url }}") != len(fetches) + 1:
+    errors.append("each fetch step that sends a token must set EIP_SERVER_URL from github.server_url")
+action_text = open(os.path.join(root, "action.yml")).read()
+if "EIP_FETCH_TOKEN: ${{ github.token }}" not in action_text or "EIP_SERVER_URL: ${{ github.server_url }}" not in action_text:
+    errors.append("action.yml: the policy step must pass EIP_FETCH_TOKEN and EIP_SERVER_URL for the shallow fetch")
+if '"${FETCH_DEPTH}" =~ ^[0-9]+$' not in wf_text:
+    errors.append("the workflow must validate fetch-depth as a non-negative whole number")
 
 # The reusable workflow declares the opt-in and the documentation lists it.
 review = yaml.safe_load(open(os.path.join(root, ".github", "workflows", "eip-pr-review.yml")))

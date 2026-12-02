@@ -108,6 +108,8 @@ public sealed record PrRiskConfig
     public int WarnIfFunctionBranchingOver { get; init; } = 15;
     public int WarnIfDataApiDependencyFilesOver { get; init; } = 3;
     public int WarnIfRiskScoreOver { get; init; } = 70;
+    /// <summary>Wall-clock budget in seconds for one PR risk run. When it is used up, the analyzers that walk the tree or run git (blast radius, hotspot churn) that have not run yet are skipped with a note. Zero or less means no budget. The default of 25 stays under the 30 seconds of <c>gate.pluginTimeoutSeconds</c>, which stops the whole PrRisk plugin.</summary>
+    public int TimeBudgetSeconds { get; init; } = 25;
     public IReadOnlyList<string> ComponentPathIndicators { get; init; } = new[] { "component", "components", ".tsx", ".jsx" };
     public IReadOnlyList<string> TestPathIndicators { get; init; } = new[] { "test", "tests", "spec", "__tests__" };
     public IReadOnlyList<string> ApiPathIndicators { get; init; } = new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" };

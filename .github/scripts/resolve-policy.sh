@@ -16,6 +16,7 @@
 #   BASE_SHA        base commit of the pull request (required for base, and for the changed-file notice)
 #   HEAD_SHA        head commit of the pull request (optional; enables the changed-file notice)
 #   OUT_FILE        where the base copy is written (required for base)
+#   EIP_FETCH_TOKEN, EIP_SERVER_URL   token and server URL for fetching a missing base or head commit in a shallow checkout
 #   GITHUB_OUTPUT   receives path=<policy path> and source-used=base|head|head-fallback
 set -euo pipefail
 
@@ -26,6 +27,24 @@ allow_head_gating="${ALLOW_HEAD_POLICY_GATING:-false}"
 base_sha="${BASE_SHA:-}"
 head_sha="${HEAD_SHA:-}"
 out="${GITHUB_OUTPUT:-/dev/null}"
+
+# A shallow checkout holds neither parent of the merge commit. Each missing commit is fetched one commit deep with the
+# token scoped to that one git command (the checkout keeps no credential, so a private repository needs it). A commit that
+# cannot be fetched stops the run with a message that says so.
+fetch_shallow_commit() {
+  local sha auth
+  auth="$(printf 'x-access-token:%s' "${EIP_FETCH_TOKEN:-}" | base64 | tr -d '\n')"
+  echo "::add-mask::${auth}"
+  for sha in "$@"; do
+    if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${EIP_SERVER_URL:-https://github.com}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+        git fetch --no-tags --depth=1 origin "${sha}" >/dev/null 2>&1 || {
+          echo "::error::The base or head commit ${sha} of the pull request could not be fetched into the shallow checkout. The token needs read access to this repository's contents; use a fetch-depth of 0 in the checkout step if it does not have it."
+          exit 1
+        }
+    fi
+  done
+}
 
 case "${source_kind}" in
   base|head) ;;
@@ -45,7 +64,11 @@ fi
 
 # Notice when the pull request edits the policy file itself.
 if [[ -n "${base_sha}" && -n "${head_sha}" ]]; then
-  git fetch --no-tags origin "${base_sha}" "${head_sha}" >/dev/null 2>&1 || true
+  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    fetch_shallow_commit "${base_sha}" "${head_sha}"
+  else
+    git fetch --no-tags origin "${base_sha}" "${head_sha}" >/dev/null 2>&1 || true
+  fi
   if git diff --name-only "${base_sha}" "${head_sha}" 2>/dev/null | grep -Fxq -- "${policy_path}"; then
     if [[ "${source_kind}" == "base" ]]; then
       echo "::notice title=EIP policy changed::This pull request changes ${policy_path}. Policy changes take effect after merge; this run uses the policy from the base branch."
@@ -69,7 +92,11 @@ if [[ ! "${base_sha}" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
-git fetch --no-tags origin "${base_sha}" >/dev/null 2>&1 || true
+if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+  fetch_shallow_commit "${base_sha}"
+else
+  git fetch --no-tags origin "${base_sha}" >/dev/null 2>&1 || true
+fi
 mode="$(git ls-tree "${base_sha}" -- "${policy_path}" 2>/dev/null | awk '{print $1}')"
 if [[ -z "${mode}" ]]; then
   if [[ "${advisory}" != "true" ]]; then

@@ -99,6 +99,17 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 - **What stays the same.** Policy resolution, the base-commit policy and CODEOWNERS handling, artefacts, the PR comment and SARIF upload are identical on both paths. The repository default policy and the comment scripts still come from the `eip-ref` checkout.
 - **Private EIP.** The download uses `eip-repo-token` when it is set, otherwise the run's own token.
 
+### Checkout depth and cost limits
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `fetch-depth` | `0` | Commits of history that the checkout of the pull request merge ref fetches. `0` is the full history; `1` or more is a shallow checkout. |
+
+- **What reads history.** Hotspot churn counts the commits that touched each changed file in the last 90 days with one `git log` pass. No other check reads history: the diff needs only the base and head commits of the pull request, and a baseline comes from an artefact.
+- **Shallow checkout.** The workflow validates `fetch-depth` as a non-negative whole number. It then fetches the base and head commits, one commit deep, only when the checkout does not hold them, so a shallow checkout never pulls the history of either side. The checkout keeps no credential, so the fetch sends the job token (`github.token`), masked and scoped to that one git command. The token needs read access to the repository's contents, which the default `contents: read` gives, including on a private repository; a commit that cannot be fetched stops the run with an error that names the commit, and `fetch-depth: 0` avoids the fetch. Hotspot churn then counts only the history that is there, and its summary says `The checkout is shallow, so churn counts cover only the history that was fetched.` A shallow checkout gives lower churn counts, so fewer hotspot findings (Info). `fetch-depth: 1` is the fastest checkout on a large repository; keep `0` for the full 90-day window.
+- **Your own checkout step.** A caller that uses the composite action chooses the depth in its own checkout step; the policy step fetches a missing base or head commit one commit deep with the run's token when that checkout is shallow, and fails with an error when it cannot. The `fetch-depth` input applies to the reusable workflow's checkout.
+- **Cost limits.** The two PR risk dimensions that scale with the repository are bounded. Hotspot churn runs one `git log` pass limited to 20,000 commits and 20 seconds; when git is still running at the limit it is stopped and the dimension reports `skipped (timeout)`. Blast radius reads at most 20,000 source files and stops after 10 seconds; its summary then says that the count is a lower bound. `prRisk.timeBudgetSeconds` (default 25, which keeps the run under the 30 seconds of `gate.pluginTimeoutSeconds`; `0` for no budget) bounds the whole PR risk run: when it is used up, a dimension that has not run yet reports `skipped (time budget)`. A skipped dimension raises an Info finding, `PrRisk-DimensionSkipped`, that names it and the reason, so the skip shows in the comment and in the SARIF file. The risk score counts a skipped dimension at its own weight as unknown (the larger of 0.5 and the average of the other dimensions), so a skip does not lower the score and the `PrRisk-RiskScore` finding is kept for a risky pull request.
+
 ---
 
 ## 4) How the reusable workflow stays safe across repositories
