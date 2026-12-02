@@ -22,7 +22,7 @@ on:
       budget-seconds:
         description: Seconds the host may take (wall time and Cost.HostDurationMs) before the job fails
         type: string
-        default: "120"
+        default: "30"
   schedule:
     # Monday 05:17 UTC
     - cron: "17 5 * * 1"
@@ -51,7 +51,7 @@ jobs:
     env:
       EIP_PERF_FILES: ${{ inputs.files || '20000' }}
       EIP_PERF_CHANGED: ${{ inputs.changed || '600' }}
-      EIP_PERF_BUDGET_SECONDS: ${{ inputs.budget-seconds || '120' }}
+      EIP_PERF_BUDGET_SECONDS: ${{ inputs.budget-seconds || '30' }}
     steps:
       - name: Check the inputs
         shell: bash

@@ -138,6 +138,15 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(summary["importersOfChanged"], 10)
         self.assertEqual(importers, 10)
 
+    def test_the_contents_of_a_file_differ_between_revisions_only_in_the_body(self):
+        repo, summary = self.generate("s")
+        name = next(n for n in git(repo, "diff", "--name-only", summary["baseSha"], summary["headSha"]).splitlines() if n.endswith((".ts", ".py", ".java", ".cs")))
+        before = git(repo, "show", f"{summary['baseSha']}:{name}").splitlines()
+        after = git(repo, "show", f"{summary['headSha']}:{name}").splitlines()
+        self.assertEqual([l for l in before if l.startswith(("import ", "using ", "from ", "package ", "namespace "))],
+                         [l for l in after if l.startswith(("import ", "using ", "from ", "package ", "namespace "))])
+        self.assertGreater(len(after), len(before))
+
     def test_the_contents_hold_no_secret_shaped_value(self):
         repo, _ = self.generate("m")
         pattern = re.compile(r"AKIA[0-9A-Z]{16}|-----BEGIN|ghp_[A-Za-z0-9]{20}|(?i:password|secret|token|api[_-]?key)\s*[:=]")
@@ -225,6 +234,24 @@ class BudgetCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("### Limits (1)", markdown)
         self.assertIn("| PrRisk.BlastRadius | cap | 20000 | Stopped \\| at the limit. |", markdown)
+
+    def test_a_time_limit_that_stopped_work_fails_the_run(self):
+        limits = [{"Area": "PrRisk.BlastRadius", "Kind": "timeout", "Detail": "The importer scan stopped at its time budget.", "Count": 900}]
+        result, _ = self.run_cli(self.summary(limits=limits), 1000)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("A time limit stopped work in: PrRisk.BlastRadius", result.stdout)
+
+    def test_a_cap_is_reported_without_failing_the_run(self):
+        limits = [{"Area": "PrRisk.BlastRadius", "Kind": "cap", "Detail": "The scan stopped at its limit.", "Count": 20000}]
+        result, _ = self.run_cli(self.summary(limits=limits), 1000)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_plugin_that_did_not_succeed_fails_the_run(self):
+        summary = self.summary()
+        summary["PluginOutcomes"][0]["Status"] = "timeout"
+        result, _ = self.run_cli(summary, 1000)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("did not succeed: PrRisk", result.stdout)
 
     def test_an_unreadable_summary_is_an_input_error(self):
         result = subprocess.run([sys.executable, "-I", str(CHECKER), "--summary", os.path.join(self.tmp.name, "missing.json"),

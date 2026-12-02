@@ -2,7 +2,8 @@
 """Checks one Review Host run of the performance harness (.github/workflows/eip-perf.yml) against its time budget.
 
 Reads run-summary.json, compares the wall time of the host process and the host's own clock (Cost.HostDurationMs)
-with the budget, writes a Markdown table of the timings, the files analysed, the PR risk dimension summaries, the
+with the budget (a run in which a time limit stopped work or a plugin did not succeed fails too, because its timing
+is that of a run that did less than it should), writes a Markdown table of the timings, the files analysed, the PR risk dimension summaries, the
 slowest plugins and the Limits array, and exits 1 when either time is over the budget.
 
   check-perf-budget.py --summary run-summary.json --wall-ms 41230 --budget-seconds 120 [--expect-changed 600]
@@ -56,6 +57,14 @@ def build_report(summary, wall_ms, budget_s, expect_changed):
         problems.append("The host analysed no files, so the timing says nothing.")
     elif expect_changed and analysed < expect_changed * 0.9:
         problems.append(f"The host analysed {analysed} files for {expect_changed} changed files; the run is not the intended size.")
+
+    # A time limit that stopped work, or a plugin that did not succeed, means the timing is of a run that did less than it should.
+    stopped = sorted({str(l.get("Area")) for l in (summary.get("Limits") or []) if l.get("Kind") == "timeout"})
+    if stopped:
+        problems.append("A time limit stopped work in: " + ", ".join(stopped) + ".")
+    broken = sorted(str(p.get("Name")) for p in (summary.get("PluginOutcomes") or []) if p.get("Status") != "success")
+    if broken:
+        problems.append("These plugins did not succeed: " + ", ".join(broken) + ".")
 
     lines = ["## EIP performance run", ""]
     lines.append("**Result:** " + ("within budget" if not problems else "over budget or invalid") + f" (budget {budget_s:g} s)")

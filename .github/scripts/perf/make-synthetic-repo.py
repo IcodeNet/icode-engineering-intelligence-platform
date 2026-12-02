@@ -37,6 +37,7 @@ DOMAINS = ("orders", "billing", "catalog", "inventory", "shipping", "payments", 
 LAYERS = ("api", "domain", "infra", "util")
 GROUP_SIZE = 50
 OTHER_PERCENT = 5  # share of files that are Markdown or JSON
+HEAVY_FILES = 3  # changed files that gain a function over the complexity limits (the host reports at most 5 without a limit entry)
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Perf Generator",
@@ -151,12 +152,14 @@ def ts_specifier(src, dst):
 
 
 def body_lines(rng, style, name, rev, extra):
-    """Plausible function bodies with branches and loops, so that the AST metrics have something to measure."""
+    """Plausible function bodies with branches and loops, so that the AST metrics have something to measure.
+    Every function stays under the per-function complexity limits, so a run of the host records no limit for it.
+    `extra` is the number of branches of one more function that a changed file gains (0 for none)."""
     lines = []
     for n in range(rng.randint(2, 4)):
-        lines.append((style, f"{name}_step{n}", rng.randint(2, 6), rng.randint(0, 9)))
+        lines.append((style, f"{name}_step{n}", rng.randint(1, 3), rng.randint(0, 9)))
     if extra:
-        lines.append((style, f"{name}_rev{rev}", 9, rng.randint(0, 9)))
+        lines.append((style, f"{name}_rev{rev}", extra, rng.randint(0, 9)))
     return lines
 
 
@@ -268,7 +271,7 @@ def render_json(it, rng, rev, extra):
 RENDER = {"ts": render_ts, "py": render_py, "java": render_java, "cs": render_cs, "md": render_md, "json": render_json}
 
 
-def content(it, seed, rev, extra=False):
+def content(it, seed, rev, extra=0):
     """The text of one file at one revision. The random stream depends on the seed, the file and the revision only."""
     rng = random.Random(f"{seed}:{it.index}:{rev}")
     return RENDER[it.kind](it, rng, rev, extra)
@@ -345,8 +348,10 @@ def generate(out_dir, files, changed_count, seed, history_commits, importers, ep
         base = commit(out_dir, f"History {n}", first + n * spacing)
 
     head_rev = history_commits + 1
+    # Every changed file gains a small function. The first few changed source files gain a complex one, as a real pull request has.
+    heavy = [i for i in ordered_changed if items[i].is_source][:HEAVY_FILES]
     for index in ordered_changed:
-        write(out_dir, items[index], content(items[index], seed, head_rev, extra=True))
+        write(out_dir, items[index], content(items[index], seed, head_rev, extra=9 if index in heavy else 3))
     head = commit(out_dir, "Change the pull request files", now - 300)
 
     diff = git(out_dir, "diff", "--name-only", base, head).splitlines()
