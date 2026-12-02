@@ -147,7 +147,10 @@ jobs:
           m = re.search(r" (\d+) changed file\(s\) skipped as documentation, config or binary\.", s)
           docs_only = m is not None and int(m.group(1)) == summary["AnalysedFileCount"]
           assert "shallow" in s or docs_only, (s, summary["AnalysedFileCount"])
-          print("a one-commit checkout ran the review and hotspot churn reported the shallow history")
+          if "shallow" in s:
+              print("a one-commit checkout ran the review and hotspot churn reported the shallow history")
+          else:
+              print("a one-commit checkout ran the review; docs-only: every changed file skipped, no history read")
           PY
 
   assert:
