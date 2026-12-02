@@ -90,10 +90,10 @@ public static class OrgPolicyLayer
     };
 
     /// <summary>The most nodes (map entries, list items and scalars) one policy layer may hold once its YAML aliases are expanded.</summary>
-    public const int MaxNodes = 50_000;
+    public const int MaxNodes = PolicyYamlBudget.MaxNodes;
 
     /// <summary>The deepest nesting of maps and lists one policy layer may have.</summary>
-    public const int MaxDepth = 64;
+    public const int MaxDepth = PolicyYamlBudget.MaxDepth;
 
     private const string LockedKey = "locked";
     private const string LockPresetsKey = "lockPresets";
@@ -128,6 +128,8 @@ public static class OrgPolicyLayer
             string text;
             using (var reader = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
                 text = reader.ReadToEnd();
+            if (PolicyYamlBudget.IsTooComplex(text))
+                return TooComplexReason;
             Dictionary<string, object>? raw;
             try
             {
@@ -145,7 +147,7 @@ public static class OrgPolicyLayer
             {
                 policy = NormaliseMap(raw, new Budget(), 1);
             }
-            catch (PolicyTooComplexException)
+            catch (PolicyYamlTooComplexException)
             {
                 return TooComplexReason;
             }
@@ -270,7 +272,7 @@ public static class OrgPolicyLayer
 
     /// <summary>
     /// As <c>Compose</c> without the refusal output, and <paramref name="layerRefusal"/> says why a layer was left out: the
-    /// base or repository policy holds more than <see cref="MaxNodes"/> nodes once its YAML aliases are expanded, or nests deeper than <see cref="MaxDepth"/>.
+    /// base or repository policy is over the <see cref="PolicyYamlBudget"/> limits (<see cref="MaxNodes"/> nodes once its YAML aliases are expanded, <see cref="MaxDepth"/> levels) or is not a valid YAML map.
     /// A refused layer counts as empty. It is null when no layer was refused.
     /// </summary>
     public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations, out string? layerRefusal)
@@ -324,11 +326,19 @@ public static class OrgPolicyLayer
         {
             return NormaliseMap(PolicyLoader.DeserializeRoot(path), new Budget(), 1);
         }
-        catch (PolicyTooComplexException)
+        catch (PolicyYamlTooComplexException)
         {
-            refusal ??= $"the {name} policy has more than {MaxNodes} nodes once its YAML aliases are expanded, or is nested deeper than {MaxDepth} levels";
-            return new Dictionary<string, object>(StringComparer.Ordinal);
+            refusal ??= $"the {name} policy is too complex: its {PolicyYamlBudget.Reason}";
         }
+        catch (Exception ex) when (ex is YamlDotNet.Core.YamlException or InvalidCastException)
+        {
+            refusal ??= $"the {name} policy is not a valid YAML map";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            refusal ??= $"the {name} policy could not be read";
+        }
+        return new Dictionary<string, object>(StringComparer.Ordinal);
     }
 
     /// <summary>Removes <paramref name="segments"/> from <paramref name="node"/> and returns whether anything was removed. A value of the wrong shape on the way (a scalar where a map is needed) is removed whole, because it would replace the map that holds the locked key.</summary>
@@ -370,26 +380,22 @@ public static class OrgPolicyLayer
         return result;
     }
 
-    private const string TooComplexReason = "the file has more than 50000 nodes once its YAML aliases are expanded, or is nested deeper than 64 levels";
+    private static string TooComplexReason => $"the file's {PolicyYamlBudget.Reason}";
 
     private sealed class Budget
     {
         public int Nodes;
     }
 
-    private sealed class PolicyTooComplexException : Exception
-    {
-    }
-
     /// <summary>
     /// Copies a deserialised map into string-keyed dictionaries and lists, dropping null values (a null key is ignored by the loaders).
     /// YamlDotNet returns one object for every occurrence of an alias, and the copy expands each occurrence, so the copy is bounded:
-    /// more than <see cref="MaxNodes"/> nodes or more than <see cref="MaxDepth"/> levels throws <see cref="PolicyTooComplexException"/>.
+    /// more than <see cref="MaxNodes"/> nodes or more than <see cref="MaxDepth"/> levels throws <see cref="PolicyYamlTooComplexException"/>.
     /// </summary>
     private static Dictionary<string, object> NormaliseMap(System.Collections.IDictionary source, Budget budget, int depth)
     {
         if (depth > MaxDepth)
-            throw new PolicyTooComplexException();
+            throw new PolicyYamlTooComplexException();
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (System.Collections.DictionaryEntry entry in source)
         {
@@ -397,7 +403,7 @@ public static class OrgPolicyLayer
             if (key == null)
                 continue;
             if (++budget.Nodes > MaxNodes)
-                throw new PolicyTooComplexException();
+                throw new PolicyYamlTooComplexException();
             var value = NormaliseValue(entry.Value, budget, depth + 1);
             if (value != null)
                 result[key] = value;
@@ -417,12 +423,12 @@ public static class OrgPolicyLayer
                 return NormaliseMap(map, budget, depth);
             case System.Collections.IEnumerable sequence:
                 if (depth > MaxDepth)
-                    throw new PolicyTooComplexException();
+                    throw new PolicyYamlTooComplexException();
                 var list = new List<object>();
                 foreach (var item in sequence)
                 {
                     if (++budget.Nodes > MaxNodes)
-                        throw new PolicyTooComplexException();
+                        throw new PolicyYamlTooComplexException();
                     var normalised = NormaliseValue(item, budget, depth + 1);
                     if (normalised != null)
                         list.Add(normalised);

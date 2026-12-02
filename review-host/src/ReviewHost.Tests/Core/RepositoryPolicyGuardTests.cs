@@ -215,6 +215,28 @@ public class RepositoryPolicyGuardTests : IDisposable
         Assert.Null(note);
     }
 
+    [Theory]
+    [InlineData("base")]
+    [InlineData("head")]
+    public void OutsideTheCheckout_AFileOverTheUncheckedCap_IsRefusedBeforeItIsRead(string source)
+    {
+        var path = Write(_outside, "big/policy.yml", new string('#', (int)RepositoryPolicyGuard.MaxUncheckedBytes + 1));
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, source, out var note);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("larger than 1024 KB", note);
+    }
+
+    [Fact]
+    public void OutsideTheCheckout_AFileBetweenTheTwoCaps_IsStillRead()
+    {
+        var path = Write(_outside, "mid/policy.yml", Policy + new string('#', (int)RepositoryPolicyGuard.MaxBytes + 10));
+
+        Assert.Equal(path, RepositoryPolicyGuard.Resolve(_root, path, "base", out var note));
+        Assert.Null(note);
+    }
+
     [Fact]
     public void HeadMode_Directory_IsRefused()
     {
