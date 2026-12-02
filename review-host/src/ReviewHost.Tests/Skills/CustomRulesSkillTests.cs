@@ -522,4 +522,181 @@ public class CustomRulesSkillTests : IDisposable
         var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
         Assert.Empty(Run(policy, null, ["src/sub"], repo));
     }
+
+
+    private const string VarPattern = @"^(\s*)var\s+(\w+)";
+    private const string VarReplacement = "      replacement: '${1}let $2'\n";
+
+    private static string VarDiff(params string[] added) =>
+        Diff(new[] { "+++ b/src/app.ts", $"@@ -0,0 +1,{added.Length} @@" }.Concat(added.Select(a => "+" + a)).ToArray());
+
+    [Fact]
+    public void Replacement_GivesTheFindingAFixForTheAddedLine_KeepingTheIndentation()
+    {
+        var diff = Diff(
+            "diff --git a/src/app.ts b/src/app.ts",
+            "--- a/src/app.ts",
+            "+++ b/src/app.ts",
+            "@@ -1,2 +1,4 @@",
+            " one",
+            " two",
+            "+function f() {",
+            "+  var total = 0;");
+
+        var finding = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement), diff, ["src/app.ts"]));
+
+        Assert.Equal(4, finding.Line);
+        var fix = Assert.IsType<FindingFix>(finding.Fix);
+        Assert.Equal(4, fix.StartLine);
+        Assert.Equal(4, fix.EndLine);
+        Assert.Equal("  let total = 0;", fix.ReplacementText);
+    }
+
+    [Fact]
+    public void Replacement_AppliesToEveryMatchInTheLine()
+    {
+        var finding = Assert.Single(Run(Rule("no-console", @"console\.log\(", "      replacement: 'logger.info('\n"), VarDiff("console.log(a); console.log(b);"), ["src/app.ts"]));
+
+        Assert.Equal("logger.info(a); logger.info(b);", finding.Fix!.ReplacementText);
+    }
+
+    [Fact]
+    public void Fix_Description_IsTheRuleSuggestion_OrNamesTheRule()
+    {
+        var withSuggestion = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement + "      suggestion: 'Declare with let.'\n"), VarDiff("var a = 1;"), ["src/app.ts"]));
+        Assert.Equal("Declare with let.", withSuggestion.Fix!.Description);
+
+        var without = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement), VarDiff("var a = 1;"), ["src/app.ts"]));
+        Assert.Equal("Apply the replacement of rule 'no-var'.", without.Fix!.Description);
+    }
+
+    [Fact]
+    public void RuleWithoutReplacement_HasNoFix()
+    {
+        var finding = Assert.Single(Run(Rule("no-var", VarPattern), VarDiff("var a = 1;"), ["src/app.ts"]));
+
+        Assert.Null(finding.Fix);
+    }
+
+    [Fact]
+    public void EmptyReplacement_RemovesTheLine()
+    {
+        var finding = Assert.Single(Run(Rule("no-debugger", @"^\s*debugger;\s*$", "      replacement: ''\n"), VarDiff("  debugger;"), ["src/app.ts"]));
+
+        Assert.Equal("", finding.Fix!.ReplacementText);
+        Assert.Equal(1, finding.Fix.StartLine);
+    }
+
+    [Fact]
+    public void ReplacementThatChangesNothing_HasNoFix()
+    {
+        var finding = Assert.Single(Run(Rule("same", "console", "      replacement: 'console'\n"), VarDiff("console.log(1);"), ["src/app.ts"]));
+
+        Assert.Null(finding.Fix);
+    }
+
+    [Fact]
+    public void FixThatExceedsTheLineCap_IsNotReported_ButTheFindingIs()
+    {
+        var policy = Rule("explode", "x", "      replacement: \"a\\nb\\nc\\nd\\ne\\nf\"\n");
+
+        var findings = Run(policy, VarDiff("x", "xx"), ["src/app.ts"]);
+
+        Assert.Equal(2, findings.Count);
+        var single = findings.Single(f => f.Line == 1);
+        Assert.Equal("a\nb\nc\nd\ne\nf", single.Fix!.ReplacementText);
+        var doubled = findings.Single(f => f.Line == 2);
+        Assert.Null(doubled.Fix);
+    }
+
+    [Fact]
+    public void FixThatExceedsTheLengthCap_IsNotReported()
+    {
+        var policy = Rule("grow", "a", $"      replacement: '{new string('b', 400)}'\n");
+
+        var finding = Assert.Single(Run(policy, VarDiff(new string('a', 12)), ["src/app.ts"]));
+
+        Assert.Null(finding.Fix);
+    }
+
+    [Fact]
+    public void LineLongerThanTheMatchedLength_HasNoFix()
+    {
+        var longLine = "var x = '" + new string('a', CustomRuleLimits.MaxLineLength + 100) + "';";
+
+        var finding = Assert.Single(Run(Rule("no-var", VarPattern, VarReplacement), VarDiff(longLine), ["src/app.ts"]));
+
+        Assert.Equal(1, finding.Line);
+        Assert.Null(finding.Fix);
+    }
+
+    [Fact]
+    public void WholeFileRule_FixesOnlyLinesThatTheDiffAdds()
+    {
+        var repo = MakeRepo(("src/app.ts", "var old = 1;\ncontext line\nvar added = 2;\n"));
+        var diff = Diff(
+            "diff --git a/src/app.ts b/src/app.ts",
+            "--- a/src/app.ts",
+            "+++ b/src/app.ts",
+            "@@ -1,2 +1,3 @@",
+            " var old = 1;",
+            " context line",
+            "+var added = 2;");
+        var policy = Rule("no-var", VarPattern, VarReplacement + "      addedLinesOnly: false\n");
+
+        var findings = Run(policy, diff, ["src/app.ts"], repo).OrderBy(f => f.Line).ToList();
+
+        Assert.Equal(new[] { 1, 3 }, findings.Select(f => f.Line!.Value).ToArray());
+        Assert.Null(findings[0].Fix);
+        Assert.Equal("let added = 2;", findings[1].Fix!.ReplacementText);
+        Assert.Equal(3, findings[1].Fix!.StartLine);
+    }
+
+    [Fact]
+    public void WholeFileRule_LineThatDiffersFromTheDiffText_HasNoFix()
+    {
+        // The workspace holds the merge of the pull request, so a line can read differently from the pull request head that the diff describes.
+        var repo = MakeRepo(("src/app.ts", "var changed = 3;\n"));
+        var policy = Rule("no-var", VarPattern, VarReplacement + "      addedLinesOnly: false\n");
+
+        var finding = Assert.Single(Run(policy, VarDiff("var added = 2;"), ["src/app.ts"], repo));
+
+        Assert.Equal(1, finding.Line);
+        Assert.Null(finding.Fix);
+    }
+
+    [Fact]
+    public void WholeFileRule_WithoutADiff_HasNoFix()
+    {
+        var repo = MakeRepo(("src/app.ts", "var a = 1;\n"));
+        var policy = Rule("no-var", VarPattern, VarReplacement + "      addedLinesOnly: false\n");
+
+        var finding = Assert.Single(Run(policy, null, ["src/app.ts"], repo));
+
+        Assert.Null(finding.Fix);
+    }
+
+    [Fact]
+    public void FixLinesAreNumberedInTheNewFile_AcrossHunks()
+    {
+        var diff = Diff(
+            "diff --git a/src/app.ts b/src/app.ts",
+            "--- a/src/app.ts",
+            "+++ b/src/app.ts",
+            "@@ -1,3 +1,4 @@",
+            " one",
+            "+var first = 1;",
+            " two",
+            " three",
+            "@@ -10,2 +11,3 @@ function tail() {",
+            " ten",
+            "-removed",
+            "+var second = 2;",
+            "+plain");
+
+        var findings = Run(Rule("no-var", VarPattern, VarReplacement), diff, ["src/app.ts"]).OrderBy(f => f.Line).ToList();
+
+        Assert.Equal(new[] { 2, 12 }, findings.Select(f => f.Fix!.StartLine).ToArray());
+        Assert.Equal(new[] { "let first = 1;", "let second = 2;" }, findings.Select(f => f.Fix!.ReplacementText).ToArray());
+    }
 }

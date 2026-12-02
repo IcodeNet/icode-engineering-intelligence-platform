@@ -138,4 +138,65 @@ public class GoldenSetTests : IDisposable
         Assert.NotEqual(original.Fingerprint, shifted.Fingerprint);
         Assert.Equal(original.FingerprintV2, shifted.FingerprintV2);
     }
+
+
+    [Fact]
+    public void ReplacementCase_CarriesTheExpectedPatchInFindingsJsonAndSarif()
+    {
+        // case-27: two rules with a replacement (a rewrite that keeps the indentation, and a removal) and one rule without.
+        var loaded = GoldenTestRunner.LoadCase("case-27-custom-rule-replacement") ?? throw new InvalidOperationException("case-27 is missing");
+        var findings = GoldenCaseEngine.Run(loaded.Input, _tempFiles).Findings;
+        var outDir = Path.Combine(Path.GetTempPath(), $"eip-golden-out-{Guid.NewGuid():N}");
+        _tempFiles.Add(outDir);
+        ReviewHost.Core.ArtifactWriter.Write(outDir, findings);
+
+        using var findingsDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "findings.json")));
+        using var sarifDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "results.sarif")));
+        var jsonFindings = findingsDoc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var sarifResults = sarifDoc.RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray().ToList();
+        Assert.Equal(loaded.Expected.Length, jsonFindings.Count);
+        Assert.Equal(loaded.Expected.Length, sarifResults.Count);
+
+        var patched = 0;
+        foreach (var expected in loaded.Expected)
+        {
+            var json = jsonFindings.Single(f => f.GetProperty("Id").GetString() == expected.Id);
+            var sarif = sarifResults.Single(r => r.GetProperty("ruleId").GetString() == expected.Id);
+            if (expected.Fix == null)
+            {
+                Assert.False(json.TryGetProperty("fix", out _), expected.Id);
+                Assert.False(sarif.TryGetProperty("fixes", out _), expected.Id);
+                continue;
+            }
+
+            patched++;
+            var fix = json.GetProperty("fix");
+            Assert.Equal(expected.Fix.StartLine, fix.GetProperty("startLine").GetInt32());
+            Assert.Equal(expected.Fix.EndLine, fix.GetProperty("endLine").GetInt32());
+            Assert.Equal(expected.Fix.ReplacementText, fix.GetProperty("replacementText").GetString());
+
+            var replacement = sarif.GetProperty("fixes")[0].GetProperty("artifactChanges")[0].GetProperty("replacements")[0];
+            var region = replacement.GetProperty("deletedRegion");
+            Assert.Equal(expected.Fix.StartLine, region.GetProperty("startLine").GetInt32());
+            Assert.Equal(expected.Fix.EndLine + 1, region.GetProperty("endLine").GetInt32());
+            var inserted = expected.Fix.ReplacementText.Length == 0 ? "" : expected.Fix.ReplacementText + "\n";
+            Assert.Equal(inserted, replacement.GetProperty("insertedContent").GetProperty("text").GetString());
+        }
+        Assert.Equal(2, patched);
+    }
+
+    [Fact]
+    public void EveryExpectedPatch_IsCheckedAgainstTheActualFinding()
+    {
+        var finding = new Finding { Id = "Custom-x", Severity = Severity.Minor, Rule = "Custom-x", Message = "m", File = "a.ts", Category = "CustomRule", Line = 4,
+            Fix = new FindingFix { StartLine = 4, EndLine = 4, ReplacementText = "let a = 1;" } };
+
+        ExpectedFinding Expect(ExpectedFix? fix) => new() { Id = "Custom-x", File = "a.ts", Line = 4, Fix = fix };
+
+        Assert.True(Expect(null).Matches(finding));
+        Assert.True(Expect(new ExpectedFix { StartLine = 4, EndLine = 4, ReplacementText = "let a = 1;" }).Matches(finding));
+        Assert.False(Expect(new ExpectedFix { StartLine = 4, EndLine = 4, ReplacementText = "let b = 1;" }).Matches(finding));
+        Assert.False(Expect(new ExpectedFix { StartLine = 5, EndLine = 5, ReplacementText = "let a = 1;" }).Matches(finding));
+        Assert.False(Expect(new ExpectedFix { StartLine = 4, EndLine = 4, ReplacementText = "let a = 1;" }).Matches(finding with { Fix = null }));
+    }
 }

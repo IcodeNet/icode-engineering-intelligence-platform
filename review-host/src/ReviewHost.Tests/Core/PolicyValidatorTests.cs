@@ -66,6 +66,12 @@ public class PolicyValidatorTests : IDisposable
               forbiddenCrossings: [ { fromLayer: ui, toLayer: data } ]
             businessContext: { enabled: true, workItemBaseUrl: "https://example.test/wi" }
             incidentFeedback: { enabled: false, incidentDataPath: "" }
+            review:
+              suggestions: { enabled: true }
+            customRules:
+              enabled: true
+              rules:
+                - { id: no-var, pattern: '^var', replacement: 'let' }
             """;
         Assert.Empty(Validate(yaml));
     }
@@ -304,5 +310,22 @@ public class PolicyValidatorTests : IDisposable
         var gate = PolicyLoader.LoadGate(path);
         Assert.Equal(Severity.Major, gate.FailThreshold);
         Assert.False(gate.AdvisoryOnly);
+    }
+
+
+    [Fact]
+    public void ReviewSuggestions_UnknownKeyAndWrongShape_AreReported()
+    {
+        Assert.Equal("review.suggestions.enabld: unknown key; ignored", Assert.Single(Validate("review:\n  suggestions:\n    enabld: true\n")));
+        Assert.Equal("review.suggestions: expected a map, found a single value; using the default", Assert.Single(Validate("review:\n  suggestions: true\n")));
+        Assert.Equal("review.suggestion: unknown key; ignored", Assert.Single(Validate("review:\n  suggestion:\n    enabled: true\n")));
+    }
+
+    [Fact]
+    public void CustomRuleReplacement_MustBeAScalar()
+    {
+        var warnings = Validate("customRules:\n  rules:\n    - id: a\n      pattern: x\n      replacement: [a, b]\n");
+
+        Assert.Equal("customRules.rules[0].replacement: expected a string, found a list; using the default", Assert.Single(warnings));
     }
 }

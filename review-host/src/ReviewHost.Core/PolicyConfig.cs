@@ -178,6 +178,12 @@ public sealed record PersistenceConfig
     public string ContainerName { get; init; } = "eip-findings";
 }
 
+/// <summary>Review comments: <c>review.suggestions.enabled</c> lets the workflow post the fixes of findings as suggestions on the pull request. Off by default.</summary>
+public sealed record ReviewSuggestionsConfig
+{
+    public bool Enabled { get; init; }
+}
+
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 

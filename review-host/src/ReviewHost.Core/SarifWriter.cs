@@ -120,10 +120,13 @@ public static class SarifWriter
         if (!string.IsNullOrEmpty(f.SourcePlugin))
             properties["sourcePlugin"] = f.SourcePlugin;
 
+        if (f.Fix is { } fix && !string.IsNullOrEmpty(f.File))
+            result["fixes"] = new[] { BuildFix(f.File, fix) };
+
         if (!string.IsNullOrEmpty(f.Suggestion))
         {
-            // Append suggestion to message text (SARIF "fixes" requires "artifactChanges"
-            // with machine-applicable replacements; our suggestions are human-readable advice).
+            // Append suggestion to message text. The suggestion is human-readable advice; a machine-applicable
+            // replacement is a finding Fix, written above as SARIF "fixes" with "artifactChanges".
             result["message"] = new { text = $"{f.Message}\n\nSuggestion: {f.Suggestion}" };
             properties["eip/suggestion"] = f.Suggestion;
         }
@@ -132,6 +135,31 @@ public static class SarifWriter
             result["properties"] = properties;
 
         return result;
+    }
+
+    /// <summary>
+    /// A SARIF fix: one artifact change with one replacement. The deleted region covers the replaced lines with their line breaks
+    /// (from column 1 of the first line to column 1 of the line after the last), so the inserted content is the replacement text
+    /// followed by a line break, or nothing when the lines are removed.
+    /// </summary>
+    private static object BuildFix(string file, FindingFix fix)
+    {
+        var inserted = fix.ReplacementText.Length == 0 ? "" : fix.ReplacementText.Replace("\r\n", "\n") + "\n";
+        var replacement = new Dictionary<string, object>
+        {
+            ["deletedRegion"] = new { startLine = fix.StartLine, startColumn = 1, endLine = fix.EndLine + 1, endColumn = 1 },
+            ["insertedContent"] = new { text = inserted }
+        };
+        var change = new Dictionary<string, object>
+        {
+            ["artifactLocation"] = new { uri = file.Replace('\\', '/') },
+            ["replacements"] = new[] { replacement }
+        };
+        return new Dictionary<string, object>
+        {
+            ["description"] = new { text = string.IsNullOrWhiteSpace(fix.Description) ? "Apply the suggested replacement." : fix.Description },
+            ["artifactChanges"] = new[] { change }
+        };
     }
 
     private static object BuildPhysicalLocation(Finding f)

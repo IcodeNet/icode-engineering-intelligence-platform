@@ -38,6 +38,7 @@
 | `case-24-import-mode-string-literal-is-clean` | ArchitectureBoundary | String literals, a template literal and a regular expression that mention `src/server/db` are not imports. |
 | `case-25-import-mode-substring-fallback` | ArchitectureBoundary | A Ruby file has no import reader, so imports mode falls back to substring matching and reports the file without a line. |
 | `case-26-import-mode-added-lines-only` | ArchitectureBoundary | A forbidden import that is not on an added line is not reported. |
+| `case-27-custom-rule-replacement` | CustomRules | Two rules with a `replacement` give their findings an expected patch: `Custom-no-var` rewrites line 4 and keeps its indentation through capture groups, `Custom-no-debugger` removes line 7 with an empty replacement. `Custom-no-todo` has no replacement and no patch. `GoldenSetTests` also checks the patch in `findings.json` and `results.sarif`. |
 
 ## Case format
 
@@ -58,7 +59,7 @@ Each case is a folder under `Cases/` with two files.
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
 | `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
 
-**`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`. Matching is one-to-one by `Id`; `File` and `Line` are checked when not null.
+**`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`, each with an optional `"Fix": { "StartLine": n, "EndLine": n, "ReplacementText": "..." }` for the expected patch. Matching is one-to-one by `Id`; `File`, `Line` and `Fix` are checked when not null (a `Fix` must equal the finding's patch).
 
 ## Running
 

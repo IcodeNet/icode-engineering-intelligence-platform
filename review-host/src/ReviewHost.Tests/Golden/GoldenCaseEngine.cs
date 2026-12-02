@@ -62,6 +62,9 @@ public static class GoldenCaseEngine
                 findings.Add(f.SourcePlugin == null ? f with { SourcePlugin = name } : f);
         }
 
+        // As in the host, a fix never repeats a line that the secret scan flagged.
+        findings = FixGuard.RemoveFixesOnSecretLines(findings).ToList();
+
         // Suppressions apply as in the host: inline eip-ignore markers (when enabled) and policy suppressions.
         // Suppressed findings leave the active list and are counted.
         var applied = SuppressionEngine.Apply(

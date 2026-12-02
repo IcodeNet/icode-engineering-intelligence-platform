@@ -1,0 +1,17 @@
+{
+  "description": "acme-orders-web: three house rules match added lines of a modified file. Two carry a replacement, so their findings carry a patch: Custom-no-var rewrites line 4 to use let and keeps its indentation (capture groups), and Custom-no-debugger removes line 7 (an empty replacement). Custom-no-todo has no replacement, so its finding has no patch. The Major gate fails.",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/orders/total.ts"
+  ],
+  "files": {
+    "src/orders/total.ts": "import { db } from '../db';\n\nexport function total(items: Item[]) {\n  var sum = 0;\n  for (const item of items) {\n    sum += item.price; // TODO: tax\n    debugger;\n  }\n  return sum;\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/orders/total.ts b/src/orders/total.ts\nindex 1111111..2222222 100644\n--- a/src/orders/total.ts\n+++ b/src/orders/total.ts\n@@ -1,5 +1,10 @@\n import { db } from '../db';\n \n export function total(items: Item[]) {\n-  return 0;\n+  var sum = 0;\n+  for (const item of items) {\n+    sum += item.price; // TODO: tax\n+    debugger;\n+  }\n+  return sum;\n }\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-var\n      pattern: '^(\\s*)var\\s+(\\w+)'\n      severity: Minor\n      message: 'Use let or const instead of var.'\n      replacement: '${1}let $2'\n    - id: no-debugger\n      pattern: '^\\s*debugger;\\s*$'\n      severity: Major\n      message: 'Remove debugger statements.'\n      replacement: ''\n    - id: no-todo\n      pattern: 'TODO'\n      severity: Info\n      message: 'Resolve the TODO before merging.'\n",
+  "expectGatePass": false,
+  "expectSuppressed": 0
+}

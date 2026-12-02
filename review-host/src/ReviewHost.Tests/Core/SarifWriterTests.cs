@@ -206,4 +206,80 @@ public class SarifWriterTests : IDisposable
         Assert.Equal("fix", props.GetProperty("eip/suggestion").GetString());
         Assert.False(results[1].TryGetProperty("properties", out _));
     }
+
+
+    private static Finding WithFix(FindingFix? fix, string file = "src/orders/total.ts") => new()
+    {
+        Id = "Custom-no-var", Severity = Severity.Minor, Rule = "Custom-no-var", Message = "Use let.", File = file, Category = "CustomRule",
+        Line = fix?.StartLine, Fix = fix, SourcePlugin = "CustomRules"
+    };
+
+    private JsonElement FirstResult(JsonDocument doc) => doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
+
+    [Fact]
+    public void Write_FindingWithFix_WritesAnArtifactChangeThatReplacesTheLines()
+    {
+        var fix = new FindingFix { StartLine = 4, EndLine = 4, ReplacementText = "  let sum = 0;", Description = "Declare with let." };
+        SarifWriter.Write(OutputPath, new[] { WithFix(fix) }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var fixes = FirstResult(doc).GetProperty("fixes");
+        Assert.Equal(1, fixes.GetArrayLength());
+        Assert.Equal("Declare with let.", fixes[0].GetProperty("description").GetProperty("text").GetString());
+        var change = Assert.Single(fixes[0].GetProperty("artifactChanges").EnumerateArray());
+        Assert.Equal("src/orders/total.ts", change.GetProperty("artifactLocation").GetProperty("uri").GetString());
+        var replacement = Assert.Single(change.GetProperty("replacements").EnumerateArray());
+        // The deleted region is the whole line with its line break: column 1 of line 4 up to column 1 of line 5.
+        var region = replacement.GetProperty("deletedRegion");
+        Assert.Equal(4, region.GetProperty("startLine").GetInt32());
+        Assert.Equal(1, region.GetProperty("startColumn").GetInt32());
+        Assert.Equal(5, region.GetProperty("endLine").GetInt32());
+        Assert.Equal(1, region.GetProperty("endColumn").GetInt32());
+        Assert.Equal("  let sum = 0;\n", replacement.GetProperty("insertedContent").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void Write_FixWithEmptyText_InsertsNothing()
+    {
+        SarifWriter.Write(OutputPath, new[] { WithFix(new FindingFix { StartLine = 7, EndLine = 7, ReplacementText = "" }) }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var fixes = FirstResult(doc).GetProperty("fixes");
+        var replacement = fixes[0].GetProperty("artifactChanges")[0].GetProperty("replacements")[0];
+        Assert.Equal("", replacement.GetProperty("insertedContent").GetProperty("text").GetString());
+        Assert.Equal(8, replacement.GetProperty("deletedRegion").GetProperty("endLine").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(fixes[0].GetProperty("description").GetProperty("text").GetString()));
+    }
+
+    [Fact]
+    public void Write_MultiLineFix_CoversTheRangeAndKeepsTheLinesInTheInsertedContent()
+    {
+        var fix = new FindingFix { StartLine = 3, EndLine = 5, ReplacementText = "a\r\nb" };
+        SarifWriter.Write(OutputPath, new[] { WithFix(fix, "src\\orders\\total.ts") }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var change = FirstResult(doc).GetProperty("fixes")[0].GetProperty("artifactChanges")[0];
+        Assert.Equal("src/orders/total.ts", change.GetProperty("artifactLocation").GetProperty("uri").GetString());
+        var replacement = change.GetProperty("replacements")[0];
+        Assert.Equal(6, replacement.GetProperty("deletedRegion").GetProperty("endLine").GetInt32());
+        Assert.Equal("a\nb\n", replacement.GetProperty("insertedContent").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void Write_FindingWithoutFix_HasNoFixesProperty()
+    {
+        SarifWriter.Write(OutputPath, new[] { WithFix(null) }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        Assert.False(FirstResult(doc).TryGetProperty("fixes", out _));
+    }
+
+    [Fact]
+    public void Write_FixWithoutAFile_IsNotWritten()
+    {
+        SarifWriter.Write(OutputPath, new[] { WithFix(new FindingFix { StartLine = 1, EndLine = 1, ReplacementText = "x" }, "") }, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        Assert.False(FirstResult(doc).TryGetProperty("fixes", out _));
+    }
 }

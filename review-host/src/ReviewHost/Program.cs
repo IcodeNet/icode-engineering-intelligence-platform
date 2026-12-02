@@ -202,6 +202,8 @@ var (rawFindings, pluginOutcomes) = PluginRunner.RunWithOutcomes(plugins, contex
 var aiAuditConfig = PolicyLoader.LoadAIConfig(effectivePolicyPath);
 var aiFindingsReturned = rawFindings.Count(AiAuditBuilder.IsAiFinding);
 var findings = AiAuditBuilder.DropBelowMinConfidence(rawFindings, aiAuditConfig.MinConfidence, out var aiFindingsBelowMin).ToList() as IReadOnlyList<Finding>;
+// A fix repeats the text of its source line, so no finding gets a fix on a line that the secret scan flagged.
+findings = FixGuard.RemoveFixesOnSecretLines(findings!);
 var aiPluginFailed = pluginOutcomes.Any(o => o.Name == AIPluginNames.AICodeReview && o.Status != "success");
 var aiAudit = AiAuditBuilder.Build(aiAuditConfig, context.AiAudit.Call, aiFindingsReturned, aiFindingsBelowMin, aiPluginFailed);
 
@@ -274,6 +276,8 @@ var metadata = new ArtifactMetadata
     Branch = Environment.GetEnvironmentVariable("GITHUB_HEAD_REF"),
     ExecutionDurationMs = executionTimer.ElapsedMilliseconds,
     PluginOutcomes = pluginOutcomes,
+    // review.suggestions.enabled of the effective policy; the workflow step that posts suggestions reads it from findings.json.
+    SuggestionsEnabled = PolicyLoader.LoadReviewSuggestions(effectivePolicyPath).Enabled,
     // Audit stamp: effective-policy hash, policy source and EIP build (the workflow sets EIP_POLICY_SOURCE, EIP_COMMIT and EIP_REF).
     Stamp = RunStampBuilder.Build(
         effectivePolicyPath,

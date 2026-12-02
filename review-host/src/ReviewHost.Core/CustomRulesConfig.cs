@@ -17,6 +17,12 @@ public static class CustomRuleLimits
     public const int MaxGlobLength = 200;
     /// <summary>Longest message or suggestion; longer text is cut.</summary>
     public const int MaxTextLength = 500;
+    /// <summary>Longest accepted <c>replacement</c>, in characters, line breaks included.</summary>
+    public const int MaxReplacementLength = 500;
+    /// <summary>Most lines a <c>replacement</c> may have, and most lines a fix may have after the replacement is applied. A fix over the limit is not reported.</summary>
+    public const int MaxFixLines = 10;
+    /// <summary>Longest fix text, in characters. A fix over the limit is not reported.</summary>
+    public const int MaxFixLength = 4000;
     /// <summary>Time one regular expression may spend on one line. A rule that exceeds it is skipped for the rest of the run.</summary>
     public static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(250);
     /// <summary>Findings reported per rule and file.</summary>
@@ -57,6 +63,11 @@ public sealed record CustomRule
     public Severity Severity { get; init; } = Severity.Minor;
     public string? Message { get; init; }
     public string? Suggestion { get; init; }
+    /// <summary>
+    /// Optional regular expression replacement (<c>$1</c>, <c>${name}</c>, <c>$&amp;</c> and <c>$$</c>) applied to the matched line, which gives the fix.
+    /// An empty text removes the line. Null: the rule reports no fix.
+    /// </summary>
+    public string? Replacement { get; init; }
     /// <summary>True (default): scan the added lines of the diff. False: scan every line of the changed file.</summary>
     public bool AddedLinesOnly { get; init; } = true;
 
