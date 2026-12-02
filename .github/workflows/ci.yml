@@ -187,6 +187,9 @@ jobs:
       - name: Test the NuGet lock files and locked restores (a lock file per project, every restoring dotnet command in locked mode)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_nuget_lock_files.py' -v
 
+      - name: Test the performance harness (deterministic synthetic repository, budget check) and eip-perf.yml structure (triggers, permissions, pins, environment-only inputs, budget assertion)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_perf_*.py' -v
+
       - name: Test check-doc-links.py (relative links and anchors)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_check_doc_links.py' -v
 
