@@ -219,6 +219,7 @@ jobs:
         env:
           EIP_ENGINE: ${{ inputs.engine }}
           EIP_REF: ${{ inputs.eip-ref }}
+          EIP_VERSION: ${{ inputs.eip-version }}
           ADVISORY_ONLY: ${{ inputs.advisory-only }}
         run: |
           set -euo pipefail
@@ -231,16 +232,20 @@ jobs:
               ;;
             bootstrap)
               if [[ "${ADVISORY_ONLY}" != "true" ]]; then
-                echo "::error title=engine bootstrap refused::engine 'bootstrap' is deprecated and runs only with advisory-only true, because it cannot gate a merge. Use engine 'reviewhost' with eip-ref for a gating run."
+                echo "::error title=engine bootstrap refused::engine 'bootstrap' is deprecated and runs only with advisory-only true. A gating run needs engine 'reviewhost' with eip-ref."
                 exit 1
               fi
               if [[ -n "${EIP_REF}" ]]; then
-                echo "::error title=engine bootstrap::engine 'bootstrap' runs with an empty eip-ref. Set engine to 'reviewhost' to run the Review Host from eip-ref."
+                echo "::error title=engine bootstrap::engine 'bootstrap' needs an empty eip-ref. Set engine to 'reviewhost' to run the Review Host from eip-ref."
+                exit 1
+              fi
+              if [[ -n "${EIP_VERSION}" ]]; then
+                echo "::error title=engine bootstrap::engine 'bootstrap' does not use eip-version, which selects the prebuilt Review Host. Leave eip-version empty, or set engine to 'reviewhost' with eip-ref."
                 exit 1
               fi
               ;;
             *)
-              echo "::error::engine must be 'reviewhost' or 'bootstrap', got '${EIP_ENGINE}'"
+              echo "::error::engine must be 'reviewhost' or 'bootstrap'"
               exit 1
               ;;
           esac
@@ -1219,6 +1224,43 @@ jobs:
       contents: read
 
     steps:
+      # engine and eip-ref select the engine, and the combination is checked before any checkout. Values reach the script through env only.
+      - name: Validate engine
+        shell: bash
+        env:
+          EIP_ENGINE: ${{ inputs.engine }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_VERSION: ${{ inputs.eip-version }}
+          ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        run: |
+          set -euo pipefail
+          case "${EIP_ENGINE}" in
+            reviewhost)
+              if [[ -z "${EIP_REF}" ]]; then
+                echo "::error title=eip-ref is empty::engine 'reviewhost' needs eip-ref, the commit SHA of an EIP release (and eip-version, its tag, for the prebuilt binary). See https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/quickstart.md . To keep the deprecated bootstrap engine for now, set engine to 'bootstrap' with advisory-only true and leave eip-ref empty."
+                exit 1
+              fi
+              ;;
+            bootstrap)
+              if [[ "${ADVISORY_ONLY}" != "true" ]]; then
+                echo "::error title=engine bootstrap refused::engine 'bootstrap' is deprecated and runs only with advisory-only true. A gating run needs engine 'reviewhost' with eip-ref."
+                exit 1
+              fi
+              if [[ -n "${EIP_REF}" ]]; then
+                echo "::error title=engine bootstrap::engine 'bootstrap' needs an empty eip-ref. Set engine to 'reviewhost' to run the Review Host from eip-ref."
+                exit 1
+              fi
+              if [[ -n "${EIP_VERSION}" ]]; then
+                echo "::error title=engine bootstrap::engine 'bootstrap' does not use eip-version, which selects the prebuilt Review Host. Leave eip-version empty, or set engine to 'reviewhost' with eip-ref."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::engine must be 'reviewhost' or 'bootstrap'"
+              exit 1
+              ;;
+          esac
+
       - name: Validate baseline-retention-days
         shell: bash
         env:

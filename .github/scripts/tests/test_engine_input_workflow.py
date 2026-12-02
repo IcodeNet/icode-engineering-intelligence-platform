@@ -24,15 +24,15 @@ def steps():
     return WORKFLOW["jobs"]["review"]["steps"]
 
 
-def validate_step():
-    found = [s for s in steps() if s.get("name") == STEP_NAME]
+def validate_step(job="review"):
+    found = [s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == STEP_NAME]
     assert len(found) == 1, found
     return found[0]
 
 
-def run_validation(engine, eip_ref, advisory):
-    env = {"PATH": os.environ["PATH"], "EIP_ENGINE": engine, "EIP_REF": eip_ref, "ADVISORY_ONLY": advisory}
-    return subprocess.run(["bash", "-c", validate_step()["run"]], env=env, capture_output=True, text=True)
+def run_validation(engine, eip_ref, advisory, version="", job="review"):
+    env = {"PATH": os.environ["PATH"], "EIP_ENGINE": engine, "EIP_REF": eip_ref, "EIP_VERSION": version, "ADVISORY_ONLY": advisory}
+    return subprocess.run(["bash", "-c", validate_step(job)["run"]], env=env, capture_output=True, text=True)
 
 
 class EngineInputTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class EngineInputTests(unittest.TestCase):
         self.assertNotIn("${{", step["run"])
         self.assertEqual(
             step["env"],
-            {"EIP_ENGINE": "${{ inputs.engine }}", "EIP_REF": "${{ inputs.eip-ref }}", "ADVISORY_ONLY": "${{ inputs.advisory-only }}"},
+            {"EIP_ENGINE": "${{ inputs.engine }}", "EIP_REF": "${{ inputs.eip-ref }}", "EIP_VERSION": "${{ inputs.eip-version }}", "ADVISORY_ONLY": "${{ inputs.advisory-only }}"},
         )
 
     def test_reviewhost_with_a_ref_passes_in_both_modes(self):
@@ -87,6 +87,43 @@ class EngineInputTests(unittest.TestCase):
             result = run_validation(value, "a" * 40, "true")
             self.assertEqual(result.returncode, 1, repr(value))
             self.assertIn("engine must be 'reviewhost' or 'bootstrap'", result.stdout)
+            self.assertNotIn(value.strip() or "\0", result.stdout.replace("'reviewhost' or 'bootstrap'", ""))
+
+    def test_bootstrap_with_eip_version_is_refused(self):
+        result = run_validation("bootstrap", "", "true", version="v1.3.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not use eip-version", result.stdout)
+
+    def test_bootstrap_messages_say_needs_and_the_true_reason(self):
+        self.assertIn("A gating run needs engine 'reviewhost'", run_validation("bootstrap", "", "false").stdout)
+        self.assertIn("needs an empty eip-ref", run_validation("bootstrap", "a" * 40, "true").stdout)
+
+    def test_publish_baseline_job_validates_the_engine_first_with_the_same_script(self):
+        job = WORKFLOW["jobs"]["publish-baseline"]["steps"]
+        self.assertEqual(job[0]["name"], STEP_NAME)
+        self.assertEqual(job[0], validate_step("review"))
+        for engine, ref, advisory, version in (("reviewhost", "", "true", ""), ("bootstrap", "", "false", ""), ("nope", "a", "true", "")):
+            self.assertEqual(run_validation(engine, ref, advisory, version, job="publish-baseline").returncode, 1)
+
+    def test_documented_matrix_matches_the_script_row_by_row(self):
+        doc = (ROOT / "docs/cross-repo-consumption.md").read_text().splitlines()
+        start = next(n for n, l in enumerate(doc) if l.startswith("| `engine` | `eip-ref` | `advisory-only` | Result |"))
+        rows = []
+        for line in doc[start + 2:]:
+            if not line.startswith("|"):
+                break
+            rows.append([c.strip() for c in line.strip("|").split("|")])
+        self.assertEqual(len(rows), 6)
+        for engine, ref, advisory, result in rows:
+            engine = engine.strip("`")
+            version = "v1.3.0" if "eip-version" in ref else ""
+            refs = [""] if ref.startswith("empty") else ["a" * 40]
+            advisories = ["true", "false"] if "or" in advisory or advisory == "any" else [advisory.strip("`")]
+            for r in refs:
+                for a in advisories:
+                    code = run_validation(engine, r, a, version).returncode
+                    expected = 1 if result.startswith(("The run fails", "The run fails:")) else 0
+                    self.assertEqual(code, expected, (engine, ref, advisory, a))
 
     def test_bootstrap_steps_run_only_with_engine_bootstrap(self):
         for name in (

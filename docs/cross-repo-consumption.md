@@ -173,15 +173,16 @@ The `engine` input selects the review engine:
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `engine` | `reviewhost` | `reviewhost` runs the Review Host and needs `eip-ref`; an empty `eip-ref` fails the run in the first step with a message that points at the [quickstart](quickstart.md). `bootstrap` runs the deprecated bootstrap engine, a smaller Python check from the EIP default branch, with a `::warning::` about the deprecation. It needs an empty `eip-ref` and `advisory-only: true`. Any other value fails the run. |
+| `engine` | `reviewhost` | `reviewhost` runs the Review Host and needs `eip-ref`; an empty `eip-ref` fails the run in the first step with a message that points at the [quickstart](quickstart.md). `bootstrap` runs the deprecated bootstrap engine, a smaller Python check from the EIP default branch, with a `::warning::` about the deprecation. It needs an empty `eip-ref` and `eip-version`, and `advisory-only: true`. Both jobs, the review and the baseline publisher, run the same check first. Any other value fails the run. |
 
 | `engine` | `eip-ref` | `advisory-only` | Result |
 |----------|-----------|-----------------|--------|
 | `reviewhost` | set | `true` or `false` | The Review Host runs. |
 | `reviewhost` | empty | `true` or `false` | The run fails before any checkout. |
 | `bootstrap` | empty | `true` | The bootstrap engine runs with the deprecation warning. |
-| `bootstrap` | empty | `false` | The run fails: the bootstrap engine cannot gate a merge. |
+| `bootstrap` | empty | `false` | The run fails: the bootstrap engine is advisory only. |
 | `bootstrap` | set | any | The run fails: set `engine` to `reviewhost` to use `eip-ref`. |
+| `bootstrap` | empty, with `eip-version` set | any | The run fails: `eip-version` selects the prebuilt Review Host. |
 
 The bootstrap engine lacks AI review, the baseline, scanner ingest, the organisation policy, SARIF and the risk dimensions. Plan for it to be removed one release after the deprecation. A caller that passes no `eip-ref` and relies on the bootstrap engine sets `engine: bootstrap` (advisory only) until it sets `eip-ref` to the commit SHA of a release.
 
