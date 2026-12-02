@@ -18,12 +18,12 @@ Delivery metrics show how pull requests flow through a repository: how long they
 
 Lead time, time to first review, size and findings per pull request show a median and a 90th percentile. Both use the nearest-rank method on the samples of the window: the 90th percentile of 5 samples is the largest, of 10 samples the 9th. Every measure also appears per week. A pull request belongs to the week (Monday to Sunday, UTC) in which it closed; a run belongs to the week of its timestamp.
 
-A run is tied to a pull request by the head repository id and head branch that the pull request records, or by the pull request number that `fetch` records beside the run. Runs that match no pull request stay in the gate pass rate and are counted. A branch name that is reused counts as the newest pull request of that branch.
+A run is tied to a pull request by the head repository id and head branch that the pull request records, or by the pull request number that `fetch` records beside the run. Runs that match no pull request stay in the gate pass rate and are counted. The gate pass rate is per run (every review run in the window, including several for one pull request), while findings and suppression are per pull request (its last review run). A branch name that is reused counts as the newest pull request of that branch.
 
 ### What is left out
 
 - Pull requests opened by a bot (the author's user type is `Bot`), and their review runs.
-- Pull requests that carry the label `eip-trend-report` or `eip-delivery-metrics`, which the EIP report workflows use for their own output.
+- Pull requests that carry the label `eip-trend-report`. EIP's workflows apply no label to a pull request; the label is for a repository that opens its report output as a pull request and wants it left out.
 - Pull requests closed outside the window.
 
 Each exclusion is counted under data quality.
@@ -32,7 +32,7 @@ Each exclusion is counted under data quality.
 
 - **Draft time is included.** Lead time starts when the pull request is opened, also as a draft. The list endpoint does not say when a draft became ready for review, so a pull request that waited as a draft shows a long lead time and a long time to first review.
 - **Opened to merged is not commit to production.** Lead time is the pull request's, not the DORA measure.
-- **Size and reviews are read for the newest 200 pull requests** of the window (two requests each). Older pull requests in the window count towards lead time and merge rate only, and the report says how many have a size and how many had their reviews read.
+- **Size and reviews are read for the newest 200 pull requests** of the window (one request for the size and up to three pages of reviews, so up to four requests each). Older pull requests in the window count towards lead time and merge rate only, and the report says how many have a size and how many had their reviews read.
 - **The list stops at 1,000 closed pull requests.** The report says when it does.
 - **Run summaries are kept for the retention of the review workflow** (14 days by default). A window longer than the retention reports pull request measures for the whole window and run measures for the runs that remain. Set `artifact-retention-days` to cover the window.
 - **Only reviews count.** A comment on the pull request that is not a review is not a first review. A review by the author is not either.
@@ -149,7 +149,7 @@ jobs:
 | `incidents-path` | empty | Path of `incidents.json`. With `deployments-path` it adds the change failure rate |
 | `deployment-environment` | `production` | The environment of the deployment events to count |
 
-The workflow writes the Markdown report to the job summary and uploads `<prefix>-delivery-metrics` with `delivery-metrics.md`, `delivery-metrics.html` and `delivery.json` for 30 days. The event files are read from the default branch of the calling repository with a sparse checkout of just those two paths; a path must be relative, without `..`, and a symbolic link is refused. Every input reaches the scripts through environment variables.
+The workflow writes the Markdown report to the job summary and uploads `<prefix>-delivery-metrics` with `delivery-metrics.md`, `delivery-metrics.html` and `delivery.json` for 30 days. The event files are read from the default branch of the calling repository, whichever ref triggered the caller, with a sparse checkout of just those two paths. A first step checks both paths before anything is checked out: a path must be relative, of letters, digits, `.`, `_`, `-` and `/`, without `..`, an empty part or a glob such as `*`, or the run fails early. A symbolic link is refused. Every input reaches the scripts through environment variables.
 
 ### Permissions
 

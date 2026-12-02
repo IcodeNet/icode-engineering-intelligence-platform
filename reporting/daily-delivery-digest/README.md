@@ -2,6 +2,8 @@
 
 A ready-to-copy GitHub Actions workflow, part of the EIP Reporting module: `daily-delivery-digest.yml`.
 
+> **Data handling.** The digest sends pull request and work-item text to Azure OpenAI only. This call is made by the workflow's own script, outside the Review Host's provider layer and its governance, so `allowedProviders`, `allowedModels`, `allowedHosts` and the other AI policy settings do not apply to it. The text that leaves GitHub and Azure DevOps is listed under [Data sent to Azure OpenAI](#data-sent-to-azure-openai).
+
 Each day it:
 
 1. lists the PRs merged into the base branch in the last 24 hours;

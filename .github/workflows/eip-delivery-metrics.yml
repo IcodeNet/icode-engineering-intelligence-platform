@@ -93,6 +93,29 @@ jobs:
       EIP_INCIDENTS: ${{ inputs.incidents-path }}
       EIP_ENVIRONMENT: ${{ inputs.deployment-environment || 'production' }}
     steps:
+      # Fails before any checkout when an events path is not a plain relative path (the same rules as the build:
+      # characters A-Z a-z 0-9 . _ - /, at most 200, no leading or trailing slash, no empty, '.' or '..' part).
+      - name: Validate event paths
+        run: |
+          set -euo pipefail
+          check() {
+            local value="$1" name="$2" part
+            [[ -n "${value}" ]] || return 0
+            if [[ ! "${value}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || [[ "${value}" == /* || "${value}" == */ ]]; then
+              echo "::error title=EIP delivery metrics::${name} must be a relative path of letters, digits, '.', '_', '-' and '/' (no globs)."
+              exit 1
+            fi
+            IFS=/ read -r -a parts <<< "${value}"
+            for part in "${parts[@]}"; do
+              if [[ -z "${part}" || "${part}" == "." || "${part}" == ".." ]]; then
+                echo "::error title=EIP delivery metrics::${name} must not contain an empty, '.' or '..' part."
+                exit 1
+              fi
+            done
+          }
+          check "${EIP_DEPLOYMENTS}" deployments-path
+          check "${EIP_INCIDENTS}" incidents-path
+
       - name: Checkout EIP scripts
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -102,11 +125,13 @@ jobs:
           token: ${{ secrets.eip-repo-token || github.token }}
           persist-credentials: false
 
-      # Only the named event files are checked out, from the default branch of the calling repository.
+      # Only the named event files are checked out, from the default branch of the calling repository (trusted
+      # configuration, whatever ref triggered the caller).
       - name: Checkout event files
         if: ${{ inputs.deployments-path != '' || inputs.incidents-path != '' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           path: .eip-events
           sparse-checkout: |
             ${{ inputs.deployments-path }}
