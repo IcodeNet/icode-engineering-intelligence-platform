@@ -200,6 +200,27 @@ jobs:
             echo "${f} parses"
           done
 
+      # The job summary cannot be read back, so the Setup status block is asserted through the setup-status artefact
+      # that the same script writes (setup-status.md is the block that the summary receives).
+      - name: Check the Setup status block
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q "Setup status" artefacts/setup-status.md || { echo "::error::setup-status.md has no Setup status block"; exit 1; }
+          grep -q "<details>" artefacts/setup-status.md || { echo "::error::the Setup status block is not collapsed"; exit 1; }
+          python3 - <<'PY'
+          import json
+          doc = json.load(open("artefacts/setup-status.json"))
+          rows = {r["id"]: r for r in doc["rows"]}
+          assert set(rows) == {"code-scanning", "policy-file", "policy-source", "baseline", "ai-review", "org-policy", "eip-version"}, sorted(rows)
+          assert rows["policy-source"]["status"] == "ok", rows["policy-source"]
+          assert rows["policy-file"]["status"] == "ok", rows["policy-file"]
+          assert rows["eip-version"]["status"] == "ok", rows["eip-version"]
+          assert rows["ai-review"]["status"] == "not-used", rows["ai-review"]
+          assert rows["org-policy"]["status"] == "ok", rows["org-policy"]
+          print("Setup status rows:", {k: v["status"] for k, v in rows.items()})
+          PY
+
       # The fixture policy is read from the base commit, so a pull request that adds report.annotations.minSeverity
       # to it is judged by the older copy. The expected value follows the base file: Major when it sets
       # minSeverity: Major, otherwise the default Minor.

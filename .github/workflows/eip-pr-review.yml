@@ -84,7 +84,7 @@ on:
         default: 30
         type: number
       artifact-retention-days:
-        description: "Days GitHub keeps the artefacts of a review run (findings, report, routing, run summary, SARIF), an integer from 1 to 90; any other value fails the run early. The default of 14 keeps storage use low. The trend report reads a 28-day window by default, so a repository that runs it needs 28 or more (30 is recommended); with less, the report covers only the runs that remain. Longer retention uses more artefact storage. The published baseline has its own input, baseline-retention-days. Applies to pull request and merge queue runs."
+        description: "Days GitHub keeps the artefacts of a review run (findings, report, routing, run summary, SARIF and setup status), an integer from 1 to 90; any other value fails the run early. The default of 14 keeps storage use low. The trend report reads a 28-day window by default, so a repository that runs it needs 28 or more (30 is recommended); with less, the report covers only the runs that remain. Longer retention uses more artefact storage. The published baseline has its own input, baseline-retention-days. Applies to pull request and merge queue runs."
         required: false
         default: 14
         type: number
@@ -527,6 +527,7 @@ jobs:
       # --- Prebuilt binary (eip-version) ---
       # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
       - name: Download and verify prebuilt Review Host
+        id: fetchhost
         if: ${{ inputs.eip-ref != '' && inputs.eip-version != '' }}
         shell: bash
         env:
@@ -670,6 +671,7 @@ jobs:
         run: bash "${EIP_SCRIPT}" finish
 
       - name: Run Review Host
+        id: runhost
         if: ${{ inputs.eip-ref != '' }}
         timeout-minutes: 10  # cap host run
         env:
@@ -713,6 +715,13 @@ jobs:
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
         run: |
           mkdir -p "$EIP_OUTPUT"
+          # Provider names whose key is set, for the Setup status block. Only presence is recorded, never a value.
+          ai_keys=""
+          [[ -n "${AZURE_AI_KEY:-}" && -n "${AZURE_AI_ENDPOINT:-}" ]] && ai_keys+="azure-openai,"
+          [[ -n "${OPENAI_API_KEY:-}" ]] && ai_keys+="openai,"
+          [[ -n "${EIP_AI_API_KEY:-}" ]] && ai_keys+="openai-compatible,"
+          [[ -n "${ANTHROPIC_API_KEY:-}" ]] && ai_keys+="anthropic,"
+          echo "ai-keys=${ai_keys%,}" >> "${GITHUB_OUTPUT}"
           # truncate PR body to avoid env size limits (first 8K chars)
           if [[ -n "${EIP_PR_BODY:-}" && ${#EIP_PR_BODY} -gt 8192 ]]; then
             export EIP_PR_BODY="${EIP_PR_BODY:0:8192}"
@@ -829,6 +838,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload SARIF to Code Scanning
+        id: sarifupload
         if: ${{ github.event.pull_request.number != null && inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
@@ -977,6 +987,90 @@ jobs:
             echo "### EIP merge queue run"
             echo "Reviewed the merge group range \`${EIP_BASE_SHA:0:12}..${EIP_HEAD_SHA:0:12}\` with the policy from the base commit. The pull request comment, risk label, reviewer requests, suggestions and Code Scanning upload apply to pull request runs only."
           } >> "${GITHUB_STEP_SUMMARY}"
+
+      # --- Setup status (collapsed block of what is on, off or needs attention) ---
+      # Runs on the Review Host path (eip-ref set). build-setup-status.py reads only env values and step outcomes (key presence as
+      # provider names, never a value) and writes setup-status.md and setup-status.json to a directory under runner.temp, outside the
+      # pull request checkout. The block goes into the job summary on every such run. The sticky comment carries it only when a row
+      # needs attention and no EIP comment exists yet on this pull request (add-setup-status-to-comment.py decides).
+      - name: Build Setup status
+        id: setupstatus
+        if: ${{ inputs.eip-ref != '' && always() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          EIP_SS_EVENT_NAME: ${{ github.event_name }}
+          EIP_SS_SARIF_OUTCOME: ${{ steps.sarifupload.outcome }}
+          EIP_SS_REPO_PRIVATE: ${{ github.event.repository.private }}
+          # Empty on a merge group, where there is no pull request.
+          EIP_SS_REPO_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          EIP_SS_EIP_REF: ${{ inputs.eip-ref }}
+          EIP_SS_EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_SS_EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
+          EIP_SS_FETCH_OUTCOME: ${{ steps.fetchhost.outcome }}
+          # The configured path; steps.policy.outputs.path is a temporary copy when policy-source is base.
+          EIP_SS_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_SS_POLICY_SOURCE: ${{ steps.policy.outputs.source-used }}
+          EIP_SS_ADVISORY_ONLY: ${{ inputs.advisory-only }}
+          EIP_SS_WORKSPACE: ${{ github.workspace }}
+          EIP_SS_USE_BASELINE: ${{ inputs.use-baseline }}
+          EIP_SS_PUBLISH_BASELINE: ${{ inputs.publish-baseline }}
+          EIP_SS_BASELINE_FOUND: ${{ steps.baseline.outputs.path != '' }}
+          EIP_SS_ORG_POLICY_REPO: ${{ inputs.org-policy-repo }}
+          EIP_SS_ORG_POLICY_SOURCE: ${{ steps.orgpolicy.outputs.source }}
+          EIP_SS_RUN_SUMMARY_PATH: ${{ github.workspace }}/.eip-out/run-summary.json
+          # Names of the providers whose key is set (see the Run Review Host step); never a value.
+          EIP_SS_AI_KEYS: ${{ steps.runhost.outputs.ai-keys }}
+          EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md
+          EIP_SS_JSON_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.json
+        run: |
+          script=.eip-repo/.github/scripts/build-setup-status.py
+          if [[ ! -f "${script}" ]]; then
+            echo "::notice title=EIP setup status::${script} is not in this EIP checkout; skipping the Setup status block."
+            exit 0
+          fi
+          mkdir -p "${RUNNER_TEMP}/eip-setup-status"
+          python3 "${script}"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f "${EIP_SS_MD_PATH}" ]]; then
+            { echo; cat "${EIP_SS_MD_PATH}"; } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload Setup status artifact
+        if: ${{ inputs.eip-ref != '' && always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-setup-status
+          path: ${{ runner.temp }}/eip-setup-status/
+          retention-days: ${{ inputs.artifact-retention-days }}
+          if-no-files-found: ignore
+
+      - name: List pull request comments for Setup status
+        id: setupcomments
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && steps.setupstatus.outputs.needs-attention != '' && steps.setupstatus.outputs.needs-attention != '0' && always() }}
+        continue-on-error: true
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const fs = require("fs");
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: context.payload.pull_request.number, per_page: 100
+            });
+            const slim = comments.map((c) => ({ userType: c.user ? c.user.type : "", body: c.body || "" }));
+            const out = process.env.RUNNER_TEMP + "/eip-setup-status/comments.json";
+            fs.writeFileSync(out, JSON.stringify(slim));
+            core.setOutput("path", out);
+
+      - name: Add Setup status to the first EIP comment on the pull request
+        if: ${{ github.event.pull_request.number != null && steps.setupcomments.outputs.path != '' && always() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          EIP_SS_COMMENTS_PATH: ${{ steps.setupcomments.outputs.path }}
+          EIP_SS_COMMENT_PATH: pr-comment.md
+          EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md
+          EIP_SS_NEEDS_ATTENTION: ${{ steps.setupstatus.outputs.needs-attention }}
+        run: python3 .eip-repo/.github/scripts/add-setup-status-to-comment.py
+      # --- end Setup status ---
 
       # Fork-safe: skip posting comment when PR is from a fork (no write access to fork PRs).
       # Single sticky comment: update the oldest EIP comment and delete any others so only one remains.
