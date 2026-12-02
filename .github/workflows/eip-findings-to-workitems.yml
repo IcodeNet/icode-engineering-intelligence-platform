@@ -1,0 +1,285 @@
+name: EIP Findings to Work Items (Reusable)
+
+# Opt-in follow-on job: turns the new findings of an EIP review run into GitHub issues or Azure Boards work items with
+# tools/integrations/findings-to-issues.sh or findings-to-boards.sh. It is never in the merge path:
+#   - the caller runs it as a job after the review job (`needs:`), in the same workflow run, and EIP's review job does not
+#     depend on it, so its failure cannot change the EIP gate or the EIP check;
+#   - it downloads the <artifact-prefix>-findings artefact of the same run (no token, no other run is read);
+#   - it skips fork pull requests (their token is read-only) and merge queue runs, and a missing artefact is a warning;
+#   - the job continues on error: do not add it to a ruleset or mark it as a required check.
+# One job per target, so the issues job holds no secret and the boards job holds no issues permission. The Azure DevOps
+# token reaches only the step that runs findings-to-boards.sh. Every input reaches a script through `env:`.
+# See docs/integrations.md and docs/cross-repo-consumption.md#14-findings-to-issues-and-work-items.
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "Full 40-character commit SHA of the EIP repo that supplies the scripts (tools/integrations and .github/scripts). Use the same value as the eip-ref of the review workflow."
+        required: true
+        type: string
+      target:
+        description: "Where the findings go: issues (GitHub issues of the calling repository) or boards (Azure Boards work items)."
+        required: true
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix of the review workflow call in the same run (default eip). The findings are read from the <artifact-prefix>-findings artefact."
+        required: false
+        default: eip
+        type: string
+      min-severity:
+        description: "Lowest severity that becomes an issue or a work item: Info, Minor, Major or Blocker (default Major)."
+        required: false
+        default: Major
+        type: string
+      max-issues:
+        description: "Most issues created in one run (target issues only; default 20). The rest is reported in a warning."
+        required: false
+        default: 20
+        type: number
+      label:
+        description: "Label that marks the issues of this tool and that the de-duplication search reads (target issues only; default eip)."
+        required: false
+        default: eip
+        type: string
+      trusted-author:
+        description: "Only issues created by this login count for the de-duplication search (target issues only; default github-actions[bot], the author of issues opened with the workflow token). An empty value counts any author."
+        required: false
+        default: github-actions[bot]
+        type: string
+      dry-run:
+        description: "If true, print what would be created and create nothing (default false)."
+        required: false
+        default: false
+        type: boolean
+      azure-devops-org-url:
+        description: "Azure DevOps organisation URL, for example https://dev.azure.com/acme-co (target boards only; required for boards unless dry-run is true). It must be the real host of your organisation: the token is sent there."
+        required: false
+        default: ""
+        type: string
+      azure-devops-project:
+        description: "Azure DevOps project name (target boards only; required for boards unless dry-run is true)."
+        required: false
+        default: ""
+        type: string
+      work-item-type:
+        description: "Azure Boards work item type (target boards only; default Bug)."
+        required: false
+        default: Bug
+        type: string
+    secrets:
+      azure-devops-pat:
+        description: "Azure DevOps personal access token with the scope Work Items: Read & write (target boards only; required for boards unless dry-run is true). Use a token other than the read-only one of the review. It reaches only the step that runs findings-to-boards.sh."
+        required: false
+
+# Each job sets its own permissions. contents: read is for the checkout of the EIP scripts. The same-run artefact
+# download needs no scope: download-artifact reads artefacts of the current run through the runner's own credential.
+# A caller must grant issues: write on the calling job, also for target boards, because the issues job declares it.
+permissions:
+  contents: read
+
+jobs:
+  issues:
+    name: EIP findings to issues
+    # Not for a fork pull request (a read-only token) or a merge queue run; the head repository of a deleted fork is null, which skips.
+    if: ${{ inputs.target == 'issues' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    # One run at a time per repository, so two pushes cannot both pass the de-duplication search and open the same issue.
+    concurrency:
+      group: eip-findings-to-issues-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Validate the inputs
+        shell: bash
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        run: |
+          if [[ ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::eip-ref must be a full 40-character commit SHA."
+            exit 1
+          fi
+          if [[ ! "${EIP_ARTIFACT_PREFIX}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "::error::artifact-prefix must be 1 to 64 letters, digits, '.', '_' or '-'."
+            exit 1
+          fi
+
+      # Only the artefact of this run. A missing artefact (the review job did not reach its upload, or the prefix differs) is a warning, not a failure.
+      - name: Download the findings artefact
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact-prefix }}-findings
+          path: ${{ runner.temp }}/eip-findings
+
+      - name: Warn that there are no findings to read
+        if: ${{ steps.download.outcome != 'success' }}
+        shell: bash
+        env:
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        run: echo "::warning::No ${EIP_ARTIFACT_PREFIX}-findings artefact in this run; no issue was created. Run this job after the review job and use the review's artifact-prefix."
+
+      # The EIP repository at a pinned ref, only for the scripts. This is not the pull request: nothing of the pull request is checked out.
+      - name: Checkout the EIP scripts
+        if: ${{ steps.download.outcome == 'success' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: |
+            tools/integrations
+            .github/scripts
+          persist-credentials: false
+
+      - name: Open issues for new findings
+        if: ${{ steps.download.outcome == 'success' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EIP_FINDINGS_PATH: ${{ runner.temp }}/eip-findings/findings.json
+          EIP_MIN_SEVERITY: ${{ inputs.min-severity }}
+          EIP_MAX_ISSUES: ${{ inputs.max-issues }}
+          EIP_LABEL: ${{ inputs.label }}
+          EIP_TRUSTED_AUTHOR: ${{ inputs.trusted-author }}
+          EIP_DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          args=(--repo "${EIP_REPOSITORY}" --findings "${EIP_FINDINGS_PATH}" --min-severity "${EIP_MIN_SEVERITY}" \
+                --max-issues "${EIP_MAX_ISSUES}" --label "${EIP_LABEL}")
+          if [[ -n "${EIP_TRUSTED_AUTHOR}" ]]; then args+=(--trusted-author "${EIP_TRUSTED_AUTHOR}"); fi
+          if [[ -n "${EIP_PR_NUMBER}" ]]; then args+=(--pr-url "${EIP_SERVER_URL}/${EIP_REPOSITORY}/pull/${EIP_PR_NUMBER}"); fi
+          if [[ "${EIP_DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
+          bash .eip-repo/tools/integrations/findings-to-issues.sh "${args[@]}"
+
+      # The job continues on error, so a failure would otherwise show as a green run. The review gate is not affected.
+      - name: Warn that the job failed
+        if: ${{ failure() }}
+        shell: bash
+        run: echo "::warning::EIP findings to issues failed; see the log of this job. The review and its gate are not affected."
+
+  boards:
+    name: EIP findings to Azure Boards
+    if: ${{ inputs.target == 'boards' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    # One run at a time per repository, so two pushes cannot both pass the de-duplication query and open the same work item.
+    concurrency:
+      group: eip-findings-to-boards-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+
+    steps:
+      - name: Validate the inputs
+        shell: bash
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_ORG_URL: ${{ inputs.azure-devops-org-url }}
+          EIP_PROJECT: ${{ inputs.azure-devops-project }}
+          EIP_WORK_ITEM_TYPE: ${{ inputs.work-item-type }}
+          EIP_DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [[ ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::eip-ref must be a full 40-character commit SHA."
+            exit 1
+          fi
+          if [[ ! "${EIP_ARTIFACT_PREFIX}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "::error::artifact-prefix must be 1 to 64 letters, digits, '.', '_' or '-'."
+            exit 1
+          fi
+          if [[ ! "${EIP_WORK_ITEM_TYPE}" =~ ^[A-Za-z][A-Za-z0-9\ ._-]{0,63}$ ]]; then
+            echo "::error::work-item-type must be 1 to 64 letters, digits, spaces, '.', '_' or '-', starting with a letter."
+            exit 1
+          fi
+          if [[ "${EIP_DRY_RUN}" != "true" || -n "${EIP_ORG_URL}" ]]; then
+            if [[ ! "${EIP_ORG_URL}" =~ ^https://[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::azure-devops-org-url must be an https URL such as https://dev.azure.com/<organisation>."
+              exit 1
+            fi
+          fi
+          if [[ "${EIP_DRY_RUN}" != "true" || -n "${EIP_PROJECT}" ]]; then
+            if [[ ! "${EIP_PROJECT}" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,63}$ ]]; then
+              echo "::error::azure-devops-project must be 1 to 64 letters, digits, spaces, '.', '_' or '-', starting with a letter or digit."
+              exit 1
+            fi
+          fi
+
+      # Only the artefact of this run. A missing artefact (the review job did not reach its upload, or the prefix differs) is a warning, not a failure.
+      - name: Download the findings artefact
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact-prefix }}-findings
+          path: ${{ runner.temp }}/eip-findings
+
+      - name: Warn that there are no findings to read
+        if: ${{ steps.download.outcome != 'success' }}
+        shell: bash
+        env:
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        run: echo "::warning::No ${EIP_ARTIFACT_PREFIX}-findings artefact in this run; no work item was created. Run this job after the review job and use the review's artifact-prefix."
+
+      # The EIP repository at a pinned ref, only for the scripts. This is not the pull request: nothing of the pull request is checked out.
+      - name: Checkout the EIP scripts
+        if: ${{ steps.download.outcome == 'success' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: |
+            tools/integrations
+            .github/scripts
+          persist-credentials: false
+
+      # No credential in this step: a dry run calls no az command.
+      - name: Add the Azure DevOps extension
+        if: ${{ steps.download.outcome == 'success' && !inputs.dry-run }}
+        shell: bash
+        run: az extension add --name azure-devops --only-show-errors
+
+      # The only step with the Azure DevOps token.
+      - name: Open work items for new findings
+        if: ${{ steps.download.outcome == 'success' }}
+        shell: bash
+        env:
+          AZURE_DEVOPS_EXT_PAT: ${{ secrets.azure-devops-pat }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EIP_FINDINGS_PATH: ${{ runner.temp }}/eip-findings/findings.json
+          EIP_MIN_SEVERITY: ${{ inputs.min-severity }}
+          EIP_ORG_URL: ${{ inputs.azure-devops-org-url }}
+          EIP_PROJECT: ${{ inputs.azure-devops-project }}
+          EIP_WORK_ITEM_TYPE: ${{ inputs.work-item-type }}
+          EIP_DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [[ "${EIP_DRY_RUN}" != "true" && -z "${AZURE_DEVOPS_EXT_PAT}" ]]; then
+            echo "::error::The azure-devops-pat secret is not set; no work item was created."
+            exit 1
+          fi
+          args=(--findings "${EIP_FINDINGS_PATH}" --min-severity "${EIP_MIN_SEVERITY}" --type "${EIP_WORK_ITEM_TYPE}")
+          if [[ -n "${EIP_ORG_URL}" ]]; then args+=(--org-url "${EIP_ORG_URL}"); fi
+          if [[ -n "${EIP_PROJECT}" ]]; then args+=(--project "${EIP_PROJECT}"); fi
+          if [[ -n "${EIP_PR_NUMBER}" ]]; then args+=(--pr-url "${EIP_SERVER_URL}/${EIP_REPOSITORY}/pull/${EIP_PR_NUMBER}"); fi
+          if [[ "${EIP_DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
+          bash .eip-repo/tools/integrations/findings-to-boards.sh "${args[@]}"
+
+      # The job continues on error, so a failure would otherwise show as a green run. The review gate is not affected.
+      - name: Warn that the job failed
+        if: ${{ failure() }}
+        shell: bash
+        run: echo "::warning::EIP findings to Azure Boards failed; see the log of this job. The review and its gate are not affected."
