@@ -78,6 +78,9 @@ size="$(wc -c < "${work}/baseline.json" | tr -d ' ')"
 [[ "${size}" -gt 0 && "${size}" -le "${max_bytes}" ]] || skip "baseline.json in artefact ${id} is empty or larger than 5 MB."
 jq -e '.kind == "eip-baseline" and (.fingerprints | type == "array")' "${work}/baseline.json" > /dev/null 2>&1 \
   || skip "baseline.json in artefact ${id} is not an EIP baseline."
+# Only major version 1 is read; a baseline of another major version is not used (the run has no baseline).
+jq -e '(.schemaVersion | type == "string") and (.schemaVersion | test("^1\\.[0-9]+"))' "${work}/baseline.json" > /dev/null 2>&1 \
+  || skip "baseline.json in artefact ${id} has a schema version other than major 1."
 
 mkdir -p "${dest}"
 cp "${work}/baseline.json" "${dest}/baseline.json"

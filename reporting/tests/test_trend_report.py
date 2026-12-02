@@ -441,6 +441,28 @@ class AggregateRobustnessTests(unittest.TestCase):
             report = self.aggregate_one(tmp)
         self.assertEqual(report["runs"]["skipped"], [{"reason": "summary-fields-missing", "runs": 1}])
 
+    def test_readers_check_the_major_version_only(self):
+        for stamp, supported in (("1.0", True), ("1.99", True), ("2.0", False), ("2.1", False), ("0.9", False)):
+            with self.subTest(version=stamp):
+                with tempfile.TemporaryDirectory() as tmp:
+                    write_run(tmp, "a", summary(SchemaVersion=stamp),
+                              findings={"schemaVersion": stamp, "findings": [finding("R1", "x1")]})
+                    report = self.aggregate_one(tmp)
+                analysed = report["runs"]["analysed"]
+                skipped = [item["reason"] for item in report["runs"]["skipped"]]
+                self.assertEqual(analysed, 1 if supported else 0)
+                self.assertEqual("summary-schema-unsupported" in skipped, not supported)
+
+    def test_findings_version_is_read_by_major_only(self):
+        for stamp, degraded in (("1.99", False), ("2.0", True)):
+            with self.subTest(version=stamp):
+                with tempfile.TemporaryDirectory() as tmp:
+                    write_run(tmp, "a", summary(), findings={"schemaVersion": stamp, "findings": [finding("R1", "x1")]})
+                    report = self.aggregate_one(tmp)
+                self.assertEqual(report["runs"]["analysed"], 1)
+                reasons = [item["reason"] for item in report["runs"]["summaryOnly"]]
+                self.assertEqual("findings-schema-unsupported" in reasons, degraded, report["runs"])
+
     def test_numeric_run_folders_sort_by_number(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name, stamp in (("999", "2026-11-18T09:00:00Z"), ("1000", "2026-11-18T09:00:00Z")):
