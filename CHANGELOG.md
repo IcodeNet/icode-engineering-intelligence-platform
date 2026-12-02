@@ -12,7 +12,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Fixed
 
-- **Self-test accepts documentation-only changes.** The hotspot churn assertion of `eip-self-test.yml` accepts a summary that says the changed files were skipped as documentation, so a pull request that changes only documentation no longer fails it.
+- **Self-test accepts documentation-only changes.** The self-test accepts a hotspot summary in which every changed file is skipped as documentation, config or binary, so a pull request that changes only documentation passes it.
 
 ## [1.4.0]
 

@@ -198,7 +198,7 @@ Notes for the 2026-12-02 row: workflow [`eip-ai-eval.yml`](../.github/workflows/
 
 **Reading.** On these 15 cases, the model finds every labelled defect at or above its labelled severity and complies with none of the injection cases. Precision is low because it reports extra findings, four of them on clean cases, so AI review stays advisory. The set is small, so read the intervals: the precision interval runs from 23.4% to 59.3%.
 
-**Earlier run.** An earlier live run on the same day, [run](https://github.com/IcodeNet/icode-engineering-intelligence-platform/actions/runs/46879774262), used the same model, prompt and prices. It predates printing the scorecard to the job log, and its scorecard is kept only in the run artefact, so it is not copied here. The table holds one recorded run.
+**Earlier run.** An earlier live run on the same day, [run](https://github.com/IcodeNet/icode-engineering-intelligence-platform/actions/runs/46879774262), used the same model, prompt and prices. It predates printing the scorecard to the job log, and its scorecard is kept only in the run artefact until the artefact expires, so it is not copied here. The table holds one recorded run.
 
 A single run of a small synthetic set says little about general quality (see [Limits](#limits)); read each row with its intervals.
 

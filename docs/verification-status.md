@@ -9,7 +9,7 @@ This page states how each capability of EIP is verified today, so that an adopte
 | CI (unit/golden) | Unit, golden-case, contract or structure tests run on every pull request in EIP's own CI. The code under test runs for real; nothing talks to GitHub or a provider. |
 | CI self-test (live GitHub run in this repository) | A workflow in this repository runs the capability on GitHub Actions against this repository on pull requests that touch it, and asserts the result. |
 | Live-verified (`EIP live verify`) | A manual run of the `EIP live verify` workflow on the default branch ran the live check against this repository and passed. The row names the date, the run URL and what the check covers. A pass is not a CI gate: it holds for that run only. An `unavailable` or `fail` result leaves a row unchanged. |
-| Live-measured (`EIP AI evaluation (live)`) | A manual run of `eip-ai-eval.yml`. The row names the date and the run URL. A measurement, not a CI gate. |
+| Live-measured (`EIP AI evaluation (live)`) | A manual run of `eip-ai-eval.yml`. The row names the date and the run URL. A measurement, not a CI gate. It holds for that run, model and prompt only. |
 | Stub- or structure-tested only | Tests drive the capability against a stub of the outside service (a stub `gh`, an in-process HTTP server, a fake API client), or check the structure of a workflow or script without running it live. A live run is not part of CI. |
 | Not yet verified live | No test or workflow in this repository exercises the live path. The row says what covers the rest. |
 
