@@ -736,6 +736,7 @@ public static class PolicyLoader
             PromptVersion = promptVersion,
             SystemPrompt = systemPrompt,
             SystemPromptOverrides = systemPromptOverrides,
+            PathNotes = ReadPathNotes(section, out _),
             MinConfidence = minConfidence,
             CostPerMillionInputTokens = GetRate(section, "costPerMillionInputTokens"),
             CostPerMillionOutputTokens = GetRate(section, "costPerMillionOutputTokens"),
@@ -782,6 +783,35 @@ public static class PolicyLoader
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// The entries of <c>ai.pathNotes</c>: maps with a <c>path</c> glob and a <c>note</c>, both required and not blank. An entry that is not a map, or lacks either,
+    /// is left out and counted in <paramref name="invalid"/>. The limits on how many notes and how much text reach the prompt are applied per run by <see cref="AiPathNotes"/>.
+    /// </summary>
+    private static IReadOnlyList<AiPathNote> ReadPathNotes(Dictionary<object, object> section, out int invalid)
+    {
+        invalid = 0;
+        var notes = new List<AiPathNote>();
+        var list = GetList(section, "pathNotes");
+        if (list == null)
+            return notes;
+        foreach (var item in list)
+        {
+            // Only text counts: a list or a map under path or note is not a note.
+            var map = item as Dictionary<object, object>;
+            var path = map != null && map.TryGetValue("path", out var p) && p is string pathText ? pathText.Trim() : null;
+            var note = map != null && map.TryGetValue("note", out var n) && n is string noteText ? noteText.Trim() : null;
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(note))
+            {
+                invalid++;
+                continue;
+            }
+
+            notes.Add(new AiPathNote(path, note));
+        }
+
+        return notes;
     }
 
     /// <summary>
@@ -913,6 +943,10 @@ public static class PolicyLoader
             warnings.Add($"ai.fallback: {invalidFallback.ToString(System.Globalization.CultureInfo.InvariantCulture)} entr{(invalidFallback == 1 ? "y needs" : "ies need")} a provider and a model; {(invalidFallback == 1 ? "it is" : "they are")} ignored");
         if (ignoredFallback > 0)
             warnings.Add($"ai.fallback: only the first {AIConfig.MaxFallbackEntries.ToString(System.Globalization.CultureInfo.InvariantCulture)} entries are used; {ignoredFallback.ToString(System.Globalization.CultureInfo.InvariantCulture)} ignored");
+
+        ReadPathNotes(section, out var invalidNotes);
+        if (invalidNotes > 0)
+            warnings.Add($"ai.pathNotes: {invalidNotes.ToString(System.Globalization.CultureInfo.InvariantCulture)} entr{(invalidNotes == 1 ? "y needs" : "ies need")} a path and a note; {(invalidNotes == 1 ? "it is" : "they are")} ignored");
 
         var input = GetRate(section, "costPerMillionInputTokens");
         var output = GetRate(section, "costPerMillionOutputTokens");

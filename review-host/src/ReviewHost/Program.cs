@@ -180,6 +180,9 @@ var findings = AiAuditBuilder.DropBelowMinConfidence(rawFindings, aiAuditConfig.
 findings = FixGuard.RemoveFixesOnSecretLines(findings!);
 var aiPluginFailed = pluginOutcomes.Any(o => o.Name == AIPluginNames.AICodeReview && o.Status != "success");
 var aiAudit = AiAuditBuilder.Build(aiAuditConfig, context.AiAudit.Call, aiFindingsReturned, aiFindingsBelowMin, aiPluginFailed);
+// ai.pathNotes beyond the limits: one Info EIP-Config note per run. The selection is the one the AI plugin made for the same changed files.
+if (aiAuditConfig.Enabled && AiPathNotes.Select(aiAuditConfig.PathNotes, context.ChangedFiles).DroppedNote() is { } pathNotesNote)
+    configWarnings.Add(pathNotesNote);
 
 // When work item context was truncated, add advisory findings so the user is warned.
 if (context.LinkedWorkItemSummary is { TruncationWarnings: var warnings } && warnings.Count > 0)

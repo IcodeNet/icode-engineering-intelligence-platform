@@ -392,7 +392,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | `Status` | `disabled` (policy off), `skipped` (policy on, no call made), `completed` or `failed` (see the reasons above) |
 | `Reason` | A code from the tables above; null when the run completed |
 | `Provider`, `Model` | The provider label and the model or deployment name that served the call; never an endpoint |
-| `PromptVersion`, `PromptSha256` | The version of the built-in prompt templates, and the SHA-256 of the system prompt and the user-message templates (not of pull request content). A repository `systemPrompt` or `systemPromptOverrides` entry changes the hash |
+| `PromptVersion`, `PromptSha256` | The version of the built-in prompt templates, and the SHA-256 of the system prompt and the user-message templates (not of pull request content). A repository `systemPrompt` or `systemPromptOverrides` entry changes the hash. A run whose prompt carries `ai.pathNotes` records `review-v1-notes`, and its hash also covers those notes (see [AI reviewer notes per path](wiki/Policy-cookbook.md#ai-reviewer-notes-per-path)) |
 | `InputTokens`, `OutputTokens`, `CachedInputTokens` | From the response usage; null when no response arrived or the provider reports none. `CachedInputTokens` is the part of `InputTokens` read from a provider cache |
 | `EstimatedCost`, `Currency` | Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage |
 | `Truncated` | True when the diff or the pull request context was cut to fit a limit |

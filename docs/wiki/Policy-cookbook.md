@@ -690,6 +690,38 @@ How the rules read the pull request:
 
 `businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
 
+## AI reviewer notes per path
+
+Give the advisory AI review guidance for parts of the repository. `ai.pathNotes` sits in the `ai` section, so set it in the same section as `ai.enabled` (a repository `ai` section replaces the whole base section):
+
+```yaml
+ai:
+  enabled: true
+  provider: azure-openai
+  model: gpt-4o
+  pathNotes:
+    - path: "src/api/**"
+      note: "Check input validation and authorisation on every endpoint."
+    - path: "**/*.sql"
+      note: "Flag queries built from strings; acme-orders-web uses parameterised queries only."
+```
+
+| Key | Meaning |
+|-----|---------|
+| `pathNotes[].path` | A path glob with the syntax of `customRules`: `**` matches any number of segments, `*` and `?` stay inside one segment, compared without regard to case. Required. |
+| `pathNotes[].note` | The guidance for the files the glob matches, at most 500 characters. Required. |
+
+How the notes reach the model:
+
+- **Only matching notes.** A note goes into the prompt only when its glob matches at least one changed file (after `paths.exclude`). It is listed with the changed files it matches, at most 10 of them, then a count of the rest. A pull request that touches no matching file sends the prompt without notes.
+- **Limits.** The first 20 entries are read, a note longer than 500 characters is not used, and matching notes are taken in policy order while their text stays within 2,000 characters; a note that does not fit is left out and a shorter later one can still be taken. Notes left out by a limit add one Info `EIP-Config` note per run, which names the limits and never a note. An entry without a `path` or a `note` adds an Info `EIP-Config` note and is ignored.
+- **A separate block.** The notes come first in the user message, in a block between `<reviewer-guidance>` and `</reviewer-guidance>` that says it comes from the repository policy, not from the pull request. The pull request text and the diff follow it. A delimiter written in a note or in a file name is replaced, so nothing can close the block early.
+- **Redaction.** The globs, the notes and the listed file names pass through the same secret patterns and PII redaction as the diff. Still keep secrets out of the policy. The redaction counts of `Ai.Redactions` have no source for notes; the run log gives the count.
+- **Trust.** The notes are policy text. With `policy-source: base`, the default, they are read from the base commit, so a pull request cannot add, change or remove the notes it is reviewed with. With `policy-source: head` (or `head-fallback`), the policy of the pull request decides the whole `ai` section, the notes and `ai.systemPrompt` included, exactly as for the other AI keys (see [AI providers](../ai-providers.md#where-to-set-these-keys)). AI findings stay advisory either way.
+- **Prompt version.** A run with notes records `Ai.PromptVersion` `review-v1-notes`, and `Ai.PromptSha256` also covers the notes (their globs and text, not the file names). A run without a matching note records `review-v1` and the hash of that prompt. See [AI evaluation](../ai-evaluation.md#prompt-versions).
+
+`ai.systemPromptOverrides` replaces the whole system prompt for a path prefix; `ai.pathNotes` keeps the built-in prompt and adds guidance for the files that match. See [Adoption stage 4](Adoption-4-AI-assisted.md#policy-to-switch-on) for the other `ai` keys.
+
 ## Ingest scanner results
 
 Read SARIF from scanners you already run. The directory comes from `EIP_INGEST_DIR` and must be outside the checkout. See [Ingest scanner results](Ingest-scanner-results.md) for every key and recipes.

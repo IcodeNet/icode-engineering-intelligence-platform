@@ -147,6 +147,17 @@ Without `EIP_AI_EVAL_LIVE=1` the live test is skipped.
 
 The live run goes through the same plugin, matcher and scorer as the replay. It also records the request of every call and fails when a canary value is in one.
 
+## Prompt versions
+
+`AICodeReviewPlugin.PromptVersion` (`review-v1`) names the built-in system prompt and user-message templates, and `Ai.PromptSha256` hashes them. A recording with a `promptSha256` is valid only for that hash.
+
+A repository can add reviewer notes per path (`ai.pathNotes`, see [AI reviewer notes per path](wiki/Policy-cookbook.md#ai-reviewer-notes-per-path)). They change the prompt of a run only when a glob matches a changed file:
+
+- **No matching note.** The prompt is the `review-v1` prompt byte for byte, with the same hash. A test pins the user message and the hash (`AiPathNotesTests`), so the recordings and the [live results](#live-results) stay valid.
+- **A matching note.** The user message starts with a reviewer-guidance block. The run records `AICodeReviewPlugin.PathNotesPromptVersion` (`review-v1-notes`), and the hash also covers the guidance templates and the notes. Such a run is not comparable with a `review-v1` scorecard.
+
+The evaluation cases carry no notes, so the scorecard measures `review-v1`. A change to the built-in system prompt or the `review-v1` templates changes `PromptVersion` and needs new recordings; a change to the reviewer-guidance templates changes `PathNotesPromptVersion` only.
+
 ## Read the scorecard
 
 `scorecard.md` has one table per provider and model, and one row per case. `scorecard.json` holds the same numbers for tools.
