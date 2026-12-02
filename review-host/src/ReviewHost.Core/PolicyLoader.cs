@@ -253,6 +253,8 @@ public static class PolicyLoader
             Check(reviewEffort, "report.reviewEffort.", "enabled", true);
         if (GetSection(root, "report") is { } walkthroughReport && AsMap(walkthroughReport, "walkthrough") is { } walkthrough)
             Check(walkthrough, "report.walkthrough.", "enabled", true);
+        if (GetSection(root, "report") is { } relatedReport && AsMap(relatedReport, "relatedPullRequests") is { } related)
+            Check(related, "report.relatedPullRequests.", "enabled", true);
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
@@ -1507,6 +1509,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "walkthrough") is not { } walkthrough)
             return new ReportWalkthroughConfig();
         return new ReportWalkthroughConfig { Enabled = GetBool(walkthrough, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.relatedPullRequests.enabled</c>: whether <c>report.md</c> lists related merged pull requests. On when the file, section or key is
+    /// missing; off only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportRelatedPullRequestsConfig LoadReportRelatedPullRequests(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportRelatedPullRequestsConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "relatedPullRequests") is not { } related)
+            return new ReportRelatedPullRequestsConfig();
+        return new ReportRelatedPullRequestsConfig { Enabled = GetBool(related, "enabled", true) };
     }
 
     /// <summary>

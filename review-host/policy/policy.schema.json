@@ -430,6 +430,17 @@
             }
           },
           "additionalProperties": false
+        },
+        "relatedPullRequests": {
+          "description": "Related pull requests: a collapsed list in report.md of at most 5 pull requests merged into the base branch in the last 90 days that touched the same files or modules as the change, ranked by shared files, then shared modules, then the most recent. Each line links the pull request of this repository and gives its escaped title (cut to 100 characters), the merge date and the shared files. It is read from the local git history of the base commit (squash commits with a trailing (#n), merge commits named Merge pull request #n), not by AI and not from an API, keeps no data after the run and never adds a finding or affects the gate. A shallow checkout records an analysis limit and lists nothing.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "List related pull requests. Default true; false leaves the section out of report.md.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

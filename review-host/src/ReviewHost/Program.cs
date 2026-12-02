@@ -297,9 +297,14 @@ if (PolicyLoader.LoadReportSequenceDiagram(effectivePolicyPath).Enabled)
         context.Limits.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Skip, "No call view is drawn: the changed source could not be read for it.");
     }
 }
+// report.relatedPullRequests.enabled (default on): merged pull requests of the last 90 days that touched the same files or modules, read from the local
+// git history of the base commit only (no API call, no token, no fetch). Display-only; a shallow checkout or an unreadable history records one limit.
+var relatedPullRequests = PolicyLoader.LoadReportRelatedPullRequests(effectivePolicyPath).Enabled
+    ? new ReviewHost.Skills.Dimensions.RelatedPullRequestsFinder().Find(repoRoot, baseSha, context.ChangedFiles, metadata.PullRequestNumber, metadata.Repository, DateTimeOffset.UtcNow, context.Limits)
+    : null;
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

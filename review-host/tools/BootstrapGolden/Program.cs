@@ -109,6 +109,21 @@ internal static class Program
                     }
                 }
 
+                // A case with expected_related_prs.md also pins the related pull requests section of report.md; a case without one does not.
+                var relatedPath = Path.Combine(caseDir, "expected_related_prs.md");
+                var relatedOk = true;
+                if (File.Exists(relatedPath))
+                {
+                    if (!check)
+                        File.WriteAllText(relatedPath, NormaliseSnapshot(output.RelatedPullRequests));
+                    else if (NormaliseSnapshot(File.ReadAllText(relatedPath)) != NormaliseSnapshot(output.RelatedPullRequests))
+                    {
+                        relatedOk = false;
+                        Console.WriteLine("  [{0}] RELATED PULL REQUESTS MISMATCH. Actual:", name);
+                        Console.WriteLine(output.RelatedPullRequests);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -120,7 +135,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk || !callViewOk)
+                if (!walkthroughOk || !callViewOk || !relatedOk)
                 {
                     mismatches++;
                 }

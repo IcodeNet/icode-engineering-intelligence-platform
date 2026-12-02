@@ -1,0 +1,67 @@
+[
+  {
+    "title": "Plain title",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/1",
+    "line": "- [#1](https://github.com/acme-co/acme-orders-web/pull/1) Plain title \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "see https://example.invalid/a and HTTPS://example.invalid/b",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/2",
+    "line": "- [#2](https://github.com/acme-co/acme-orders-web/pull/2) see https\\://example.invalid/a and HTTPS\\://example.invalid/b \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "ftp://example.invalid/file and Http://example.invalid",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/3",
+    "line": "- [#3](https://github.com/acme-co/acme-orders-web/pull/3) ftp\\://example.invalid/file and Http\\://example.invalid \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "go to (www.example.invalid) or [WWW.example.invalid]",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/4",
+    "line": "- [#4](https://github.com/acme-co/acme-orders-web/pull/4) go to \\(www\\.example.invalid\\) or \\[WWW\\.example.invalid\\] \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "a@b.com wrote it",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/5",
+    "line": "- [#5](https://github.com/acme-co/acme-orders-web/pull/5) a\u2060\u0026#64;b.com wrote it \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "mailto:a@b.com and MAILTO:c@d.example",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/6",
+    "line": "- [#6](https://github.com/acme-co/acme-orders-web/pull/6) mailto\\:a\u2060\u0026#64;b.com and MAILTO\\:c\u2060\u0026#64;d.example \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "xmpp:a@b.example",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/7",
+    "line": "- [#7](https://github.com/acme-co/acme-orders-web/pull/7) xmpp\\:a\u2060\u0026#64;b.example \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "[click](https://example.invalid/steal) ![x](https://example.invalid/i.png) \u003Chttps://example.invalid/auto\u003E",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/8",
+    "line": "- [#8](https://github.com/acme-co/acme-orders-web/pull/8) \\[click\\]\\(https\\://example.invalid/steal\\) \\!\\[x\\]\\(https\\://example.invalid/i.png\\) \u0026lt;https\\://example.invalid\u2026 \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "\u003Ca href=\u0022https://example.invalid\u0022\u003Ex\u003C/a\u003E \u003C/details\u003E \u003C!-- hide",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/9",
+    "line": "- [#9](https://github.com/acme-co/acme-orders-web/pull/9) \u0026lt;a href=\u0022https\\://example.invalid\u0022\u0026gt;x\u0026lt;/a\u0026gt; \u0026lt;/details\u0026gt; \u0026lt;\\!-- hide \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "fixes #12, GH-5 and acme-co/acme-orders-web#7, mentions @acme-co/admins",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/10",
+    "line": "- [#10](https://github.com/acme-co/acme-orders-web/pull/10) fixes \\#\u206012, GH\\-5 and acme-co/acme-orders-web\\#\u20607, mentions \u2060\u0026#64;acme-co/admins \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa https://evil.invalid/steal/more",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/11",
+    "line": "- [#11](https://github.com/acme-co/acme-orders-web/pull/11) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa https\\://evil.\u2026 \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa www.evil.invalid/more",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/12",
+    "line": "- [#12](https://github.com/acme-co/acme-orders-web/pull/12) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa www\\.evil.i\u2026 \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  },
+  {
+    "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a@evil.invalid",
+    "url": "https://github.com/acme-co/acme-orders-web/pull/13",
+    "line": "- [#13](https://github.com/acme-co/acme-orders-web/pull/13) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a\u2060\u0026#64;evil.i\u2026 \u00B7 merged 2030-05-01 \u00B7 touched 1 of these files"
+  }
+]
