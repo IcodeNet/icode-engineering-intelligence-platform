@@ -38,7 +38,7 @@ The reusable workflow is [`.github/workflows/eip-pr-review.yml`](../.github/work
 
 | Feature | Destination | Code |
 |---------|-------------|------|
-| AI review | Your Azure OpenAI or Azure AI Foundry endpoint | `AICodeReviewPlugin.cs` |
+| AI review | The model endpoint you choose: Azure OpenAI or Azure AI Foundry, OpenAI, Anthropic, an OpenAI-compatible server, or Ollama | `AICodeReviewPlugin.cs` |
 | Finding persistence | Your Azure Blob Storage account | `BlobPersistenceService.cs` |
 | Work-item context | Azure DevOps REST API for your organisation | `AzureDevOpsApiWorkItemProvider.cs` |
 

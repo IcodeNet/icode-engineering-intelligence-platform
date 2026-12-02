@@ -120,3 +120,9 @@ jobs:
 
       - name: Test eip-ai-eval.yml structure (manual trigger only, read-only permissions, pinned actions, secrets only as step environment)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_ai_eval_workflow.py' -v
+
+      - name: Test check-doc-links.py (relative links and anchors)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_check_doc_links.py' -v
+
+      - name: Check relative Markdown links and anchors in docs/ and README.md
+        run: python3 .github/scripts/check-doc-links.py docs README.md

@@ -59,7 +59,7 @@ Each run uploads `findings.json` and `report.md`, and can also upload `results.s
 
 ## Why EIP for enterprises
 
-* **Your code stays in your tenant.** The review runs on your runners. Outbound calls happen only for features you switch on: your Azure OpenAI endpoint, your Azure Blob Storage account and Azure DevOps.
+* **Your code stays in your tenant.** The review runs on your runners. Outbound calls happen only for features you switch on: the model endpoint you choose for AI review, your Azure Blob Storage account and Azure DevOps.
 * **Rules decide; AI advises.** Deterministic checks decide the gate. AI findings never gate a merge, whatever the policy says.
 * **Policy is code you review.** One YAML file in your repository, changed by pull request, with policy suppressions that carry a reason and an expiry date, and inline markers that are visible in review.
 * **Results appear where you already work.** A sticky comment, a risk label, Code Scanning annotations and a native check.
@@ -320,7 +320,7 @@ The roadmap runs in four phases. Each phase builds on the one before it.
 
 ### Phase 4: AI and analytics (current)
 
-* AI code review plugin (Azure AI Foundry / Azure OpenAI), advisory only
+* AI code review plugin (Azure OpenAI, OpenAI, Anthropic, OpenAI-compatible servers, Ollama), advisory only
 * Secret redaction before AI calls; cost and token budgets
 * Finding persistence (Azure Blob Storage) and run summaries with trend aggregates
 * Full work-item context from Azure DevOps

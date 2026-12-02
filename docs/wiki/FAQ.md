@@ -4,11 +4,27 @@
 
 ## Does our code leave our tenant?
 
-The Review Host runs on your runner and reads the diff and working tree there. It calls out only for features you turn on: your Azure OpenAI endpoint (AI review, with a redacted diff), your Azure Blob Storage account (persistence) and the Azure DevOps API for your organisation (work-item context). It contains no telemetry code. The build downloads NuGet packages. See [Why EIP](../why-eip.md#1-it-runs-in-your-ci).
+The Review Host runs on your runner and reads the diff and working tree there. It calls out only for features you turn on: the model endpoint you choose (AI review, with a redacted diff; see [Choose your model provider](Choose-your-model-provider.md)), your Azure Blob Storage account (persistence) and the Azure DevOps API for your organisation (work-item context). It contains no telemetry code. The build downloads NuGet packages. See [Why EIP](../why-eip.md#1-it-runs-in-your-ci).
 
-## Can AI block a merge?
+## Does AI ever block a merge?
 
-No. Findings from the AI plugins (`AICodeReview`, `ReasoningStub`) are excluded from the gate whatever the policy says. A policy line `plugins.AICodeReview.advisoryOnly: false` is ignored and reported as an `EIP-Config` finding.
+No. Findings from the AI plugins (`AICodeReview`, `ReasoningStub`) are excluded from the gate whatever the policy says, and so are `EIP-Config` findings. A policy line `plugins.AICodeReview.advisoryOnly: false` is ignored and reported as an `EIP-Config` finding. A failed, skipped or refused AI call returns no findings and does not fail the run, whichever provider serves it.
+
+## Which model provider should I use?
+
+EIP builds five: `azure-openai`, `openai`, `openai-compatible`, `anthropic` and `ollama`. No live scorecard is published, so EIP does not rank them on review quality. Choose on where the redacted diff goes, what it costs, whether it can stay local and what your organisation allows. See [Choose your model provider](Choose-your-model-provider.md).
+
+## Can I run AI review without sending code to a third party?
+
+Yes, in two ways. `ollama` with a server on a self-hosted runner keeps the diff on that machine. An `openai-compatible` server inside your own network keeps it on that network. In both cases you run the model, and you choose the retention and logging. With a hosted provider, the redacted diff goes to that provider. Or turn AI off: set `ai.enabled: false`, and the deterministic checks run as before. See [Keep it local or offline](Choose-your-model-provider.md#keep-it-local-or-offline).
+
+## What does the AI see?
+
+The unified diff, the pull request title and body, and linked work-item text when it is on, each after redaction (`secretScan.patterns`, email addresses and IPv4 addresses become `[REDACTED:<id>]`) and truncation, plus the system prompt. Redaction cannot find a secret that no pattern matches, and it does not remove source code, names or comments. See [What is sent to the model](Adoption-4-AI-assisted.md#what-is-sent-to-the-model).
+
+## How do I cap AI cost?
+
+Set `ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens` from your price list, then `ai.maxCostPerRun` as a hard stop for a run, and `ai.costBudgetPerRun` to cut a large diff before it is sent. Set a limit with the provider as well, because EIP does not count the retries that the client library makes inside one call. See [Control cost](Choose-your-model-provider.md#control-cost).
 
 ## How do I tell AI findings apart from deterministic ones?
 
@@ -35,7 +51,7 @@ The review runs and uploads artefacts. The sticky comment, the risk label, the S
 
 ## Can a pull request weaken its own policy?
 
-Yes, unless you protect the policy. The workflow reads the policy from the pull request merge ref. Put `.github/eip/` and the caller workflow under `CODEOWNERS` and require code owner review. See [Adoption 2](Adoption-2-Enforce.md#caution-a-pull-request-reads-its-own-policy).
+Only if you let it. With `policy-source: base` (the default) the policy is read from the base commit, so editing the policy file does not change that pull request's own review. A pull request can still change the caller workflow, and with it `policy-source`, unless you protect the workflow. Put `.github/eip/` and the caller workflow under `CODEOWNERS` and require code owner review. See [Adoption 2](Adoption-2-Enforce.md#caution-a-pull-request-can-change-the-caller-workflow).
 
 ## Can a pull request silence its own findings?
 
@@ -58,7 +74,7 @@ Yes. Point `uses:` and the checkout at the mirror, and pass `eip-repo-token` whe
 
 ## What does it cost?
 
-GitHub Actions minutes for the review job (it has a 15-minute timeout), plus Azure usage in your subscription if you turn on AI review, persistence or work-item context. There is no seat licence; EIP is MIT licensed.
+GitHub Actions minutes for the review job (it has a 15-minute timeout), plus the charges of your model provider if you turn on AI review, and Azure usage in your subscription if you turn on persistence or work-item context. There is no seat licence; EIP is MIT licensed.
 
 ## Which languages does it support?
 

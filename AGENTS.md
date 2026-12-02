@@ -17,7 +17,7 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | `action.yml` | Composite action that runs the prebuilt Review Host as a step; its scripts are in `.github/scripts/` |
 | `.github/scripts/` | Helpers for the PR comment, baseline, ingest, outcome payload and the composite action |
 | `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
-| `docs/` | Onboarding, integrations, Azure AI setup, AI evaluation, roadmap, workflow template |
+| `docs/` | Onboarding, integrations, AI providers, Azure AI setup, AI evaluation, roadmap, workflow template, and the wiki pages under `docs/wiki/` |
 
 ## Build and test
 
@@ -32,6 +32,7 @@ dotnet test review-host/ReviewHost.slnx -c Release --no-build --logger "console;
 ```bash
 python3 -m pip install pyyaml   # only if `import yaml` fails
 python3 -m unittest discover -s reporting/tests -v
+python3 .github/scripts/check-doc-links.py docs README.md   # relative Markdown links and anchors resolve
 ```
 
 Warnings are errors in the .NET build. Run the golden drift check whenever plugin output or golden cases change.
