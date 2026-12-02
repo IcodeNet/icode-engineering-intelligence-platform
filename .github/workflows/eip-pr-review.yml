@@ -129,7 +129,7 @@ on:
         default: false
         type: boolean
       fetch-depth:
-        description: "Commits of history the checkout of the pull request merge ref fetches: 0 (default) is the full history, a positive number a shallow checkout. The review needs only the base and head commits of the pull request, which the workflow fetches one commit deep when the checkout does not hold them. Hotspot churn reads the history that is there, so a shallow checkout gives lower churn counts, which its summary states; no other check reads history. 1 is the fastest checkout on a large repository. Use 0 to keep the full 90-day churn window."
+        description: "Commits of history the checkout of the pull request merge ref fetches: 0 (default) is the full history, a positive number a shallow checkout. The review needs only the base and head commits of the pull request, which the workflow fetches one commit deep when the checkout does not hold them. Hotspot churn reads the history that is there, so a shallow checkout gives lower churn counts, which its summary states; the related pull requests list of report.md reads it too and is left out of a shallow checkout, with an analysis limit; no other check reads history. 1 is the fastest checkout on a large repository. Use 0 to keep the full 90-day churn window."
         required: false
         default: 0
         type: number

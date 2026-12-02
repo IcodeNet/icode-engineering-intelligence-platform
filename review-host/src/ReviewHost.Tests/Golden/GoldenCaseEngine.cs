@@ -21,6 +21,9 @@ public static class GoldenCaseEngine
         "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview", "PrHygiene",
     ];
 
+    /// <summary>The time a case's related pull requests are listed at; <see cref="GoldenHistoryCommit.DaysAgo"/> counts back from it, so output does not depend on the day.</summary>
+    public static readonly DateTimeOffset ReferenceNow = new(2030, 6, 30, 12, 0, 0, TimeSpan.Zero);
+
     /// <summary>
     /// Runs the case. Temp files and directories created are added to <paramref name="tempPaths"/> for clean-up.
     /// </summary>
@@ -81,7 +84,8 @@ public static class GoldenCaseEngine
         var advisoryOnly = PolicyLoader.LoadAdvisoryOnlyPluginNames(policyPath);
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
-        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath), CallView(ctx, policyPath));
+        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath), CallView(ctx, policyPath),
+            RelatedPullRequests(input, ctx, policyPath, tempPaths));
     }
 
     /// <summary>
@@ -113,6 +117,103 @@ public static class GoldenCaseEngine
         foreach (var limit in limits.Snapshot())
             lines.Add($"- **{MarkdownText.Escape(limit.Area)}** ({MarkdownText.Escape(limit.Kind)}): {MarkdownText.Escape(limit.Detail)}");
         return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
+    }
+
+    /// <summary>
+    /// The related pull requests section as <c>report.md</c> carries it (report.relatedPullRequests.enabled), followed by its analysis limit lines, if any.
+    /// The history of the case is built into a new git repository and read at <see cref="ReferenceNow"/> with its tip as the base commit. A case without
+    /// a history reads none and gives an empty result. Compared with <c>expected_related_prs.md</c> when a case has that file.
+    /// </summary>
+    public static string RelatedPullRequests(GoldenCaseInput input, ReviewContext ctx, string policyPath, List<string> tempPaths)
+    {
+        if (!PolicyLoader.LoadReportRelatedPullRequests(policyPath).Enabled || input.GitHistory.Length == 0)
+            return "";
+        var repo = Path.Combine(Path.GetTempPath(), $"eip-golden-history-{Guid.NewGuid():N}");
+        tempPaths.Add(repo);
+        var tip = BuildHistory(repo, input.GitHistory);
+        var limits = new AnalysisLimits();
+        var related = new ReviewHost.Skills.Dimensions.RelatedPullRequestsFinder()
+            .Find(repo, tip, ctx.ChangedFiles, input.PullRequestNumber, input.Repository, ReferenceNow, limits);
+        var lines = new List<string>();
+        RelatedPullRequestsMarkdown.AppendSection(lines, related);
+        foreach (var limit in limits.Snapshot())
+            lines.Add($"- **{MarkdownText.Escape(limit.Area)}** ({MarkdownText.Escape(limit.Kind)}): {MarkdownText.Escape(limit.Detail)}");
+        return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
+    }
+
+    /// <summary>
+    /// Builds a git repository in <paramref name="directory"/> with one root commit and then <paramref name="commits"/>, oldest first, on the branch
+    /// <c>main</c>, each dated <see cref="GoldenHistoryCommit.DaysAgo"/> days before <see cref="ReferenceNow"/>. A merge commit changes its files on a side
+    /// branch and merges it with <c>--no-ff</c>. Returns the commit id of the tip.
+    /// </summary>
+    public static string BuildHistory(string directory, IReadOnlyList<GoldenHistoryCommit> commits)
+    {
+        Directory.CreateDirectory(directory);
+        Git(directory, null, "init", "-q", "-b", "main");
+        var rootDate = ReferenceNow.AddDays(-400);
+        Git(directory, rootDate, "commit", "-q", "--allow-empty", "-m", "Initial commit");
+        var serial = 0;
+        foreach (var commit in commits)
+        {
+            var date = ReferenceNow.AddDays(-commit.DaysAgo);
+            if (commit.Merge)
+                Git(directory, date, "checkout", "-q", "-b", $"side-{serial}");
+            foreach (var file in commit.Files)
+            {
+                var full = Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, $"change {serial}\n");
+            }
+            Git(directory, date, "add", "-A");
+            var message = new List<string> { "commit", "-q", "--allow-empty", "-m", commit.Merge ? $"Side change {serial}" : commit.Subject };
+            if (!commit.Merge && !string.IsNullOrEmpty(commit.Body))
+                message.AddRange(["-m", commit.Body]);
+            Git(directory, date, [.. message]);
+            if (commit.Merge)
+            {
+                Git(directory, date, "checkout", "-q", "main");
+                var merge = new List<string> { "merge", "-q", "--no-ff", $"side-{serial}", "-m", commit.Subject };
+                if (!string.IsNullOrEmpty(commit.Body))
+                    merge.AddRange(["-m", commit.Body]);
+                Git(directory, date, [.. merge]);
+            }
+            serial++;
+        }
+        return Git(directory, null, "rev-parse", "HEAD").Trim();
+    }
+
+    private static string Git(string directory, DateTimeOffset? date, params string[] arguments)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = directory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var setting in new[] { "user.name=eip-golden", "user.email=eip-golden", "commit.gpgsign=false", "core.autocrlf=false", "init.defaultBranch=main" })
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(setting);
+        }
+        foreach (var argument in arguments)
+            psi.ArgumentList.Add(argument);
+        psi.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+        psi.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        if (date is { } when)
+        {
+            var stamp = when.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) + " +0000";
+            psi.Environment["GIT_AUTHOR_DATE"] = stamp;
+            psi.Environment["GIT_COMMITTER_DATE"] = stamp;
+        }
+        using var process = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("git could not be started");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {stderr.Result}");
+        return stdout.Result;
     }
 
     /// <summary>Deletes temp files and directories created by <see cref="Run"/>.</summary>
@@ -169,4 +270,4 @@ public static class GoldenCaseEngine
 /// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
 /// <remarks><see cref="Walkthrough"/> is the walkthrough section of <c>report.md</c> (see <see cref="GoldenCaseEngine.Walkthrough"/>); <see cref="CallView"/> is the
 /// call view section and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "");
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "");

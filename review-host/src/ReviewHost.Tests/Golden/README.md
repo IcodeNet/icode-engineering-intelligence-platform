@@ -59,6 +59,8 @@
 | `case-45-walkthrough-groups-files-by-area` | PrHygiene | The walkthrough of `report.md` (`expected_walkthrough.md`) has a row per module ordered by changed lines, a CI definition shown as config, a module whose only file is deleted, and one combined row for documentation and config; no PR hygiene rule is on, so there is no finding. |
 | `case-46-walkthrough-over-the-row-cap` | PrHygiene | Twelve modules change: the walkthrough shows the ten with the most changed lines and counts the other two. |
 | `case-47-walkthrough-off-by-policy` | PrHygiene | `report.walkthrough.enabled: false` leaves the walkthrough out (an empty `expected_walkthrough.md`). |
+| `case-48-related-prs-ranked-by-shared-files` | PrHygiene, related pull requests | A synthetic base-branch history (`gitHistory`): the related pull requests (`expected_related_prs.md`) are ranked by shared files, then shared modules, then the most recent, and capped at five. A commit older than 90 days, a commit without a number, the pull request under review, a documentation-only pull request and one in another module are left out; a merge commit takes its title from its body, and hostile titles are cut and escaped, with their URLs, `www.` prefixes, e-mail addresses and issue references broken so they do not link. |
+| `case-49-related-prs-off-by-policy` | PrHygiene, related pull requests | The history of case 48 with `report.relatedPullRequests.enabled: false`: no section (an empty `expected_related_prs.md`). |
 
 ## Case format
 
@@ -78,10 +80,14 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 | `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
 | `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
+| `pullRequestNumber`, `repository` | no | The number of the pull request under review, which the related pull requests leave out, and the `owner/name` slug their links point to. |
+| `gitHistory` | no | Base-branch commits, oldest first: `daysAgo` (before the fixed reference time of the engine), `subject`, optional `body`, `files` and `merge` (the files change on a side branch merged with `--no-ff`). The engine builds them into a new git repository and lists the related pull requests with its tip as the base commit. |
 
 **`expected_call_view.md`** (optional): the call view section of `report.md` that the case must produce, followed by its `Report.CallView` analysis limit lines, as the report lists them. An empty file means no call view and no limit. A case without the file does not check the call view. The bootstrap tool rewrites the file only when it exists.
 
 **`expected_walkthrough.md`** (optional): the walkthrough section of `report.md`, markers included, that the case must produce; an empty file means no section. A case without the file does not check the walkthrough.
+
+**`expected_related_prs.md`** (optional): the related pull requests section of `report.md` that the case must produce from its `gitHistory`, followed by its `Report.RelatedPullRequests` analysis limit lines; an empty file means neither. A case without the file does not check it.
 
 **`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`, each with an optional `"Fix": { "StartLine": n, "EndLine": n, "ReplacementText": "..." }` for the expected patch. Matching is one-to-one by `Id`; `File`, `Line` and `Fix` are checked when not null (a `Fix` must equal the finding's patch).
 
