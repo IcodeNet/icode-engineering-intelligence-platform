@@ -154,8 +154,11 @@ paths:
 - **Glob dialect:** the one custom rules use. `**` spans directories, `*` and `?` stay inside one path segment, the whole repository-relative path must match and case is ignored. `**/dist/**` matches `dist/app.js` and `web/dist/app.js`; `dist/**` matches only the top-level folder.
 - **Your list replaces the base list.** To keep the defaults and add a path, copy the list and add your glob. `exclude: []` excludes nothing. A key you leave out, or a `paths` section without `exclude`, uses the base list. At most 100 globs of 200 characters each count; the rest are ignored with an Info `EIP-Config` note.
 - **The secret scan still reads excluded files.** A secret in a generated file leaks all the same, so `SecretScan` and [ingested scanner results](Ingest-scanner-results.md) see the whole change. To skip a path in the secret scan, list it under `secretScan.excludePaths` (see [Secret scan](#secret-scan)).
-- **Organisation policy:** lock `paths.exclude` (or the whole `paths` section) with `locked` so that a repository cannot widen the list and hide files from review. See [Organisation policy](Organisation-policy.md).
-- **Run log:** the final line of the Review Host says how many changed files `paths.exclude` removed.
+- **Folder names match without regard to case.** `**/vendor/**` also removes `src/Vendor/` and `**/generated/**` removes `src/Generated/`, so first-party code in a folder with such a name gets no check except the secret scan. Narrow the list for a repository that has one.
+- **Go repositories that commit and review `vendor/`** lose the coverage of that folder unless the list overrides the default. Copy the list without `**/vendor/**`.
+- **Exclusion comes before the other checks.** A file that `paths.exclude` removes takes no part in architecture rules either, so a forbidden import in an excluded path is not reported. Treat the list as a security-relevant setting.
+- **Organisation policy:** the `security` lock preset locks `paths.exclude`. Without the preset, lock `paths.exclude` (or the whole `paths` section) with `locked`. A repository list of `**` otherwise hides every finding except the secret scan and ingested scanner results, including organisation custom rules and architecture rules. See [Organisation policy](Organisation-policy.md).
+- **Run log and run summary:** the final line of the Review Host reports the changed files, how many were analysed and how many `paths.exclude` removed. `run-summary.json` has `ChangedFileCount` (every changed file the host reads) and `AnalysedFileCount` (that count less the excluded files).
 
 ```yaml
 paths:
@@ -169,7 +172,7 @@ paths:
 
 ## Test expectations
 
-When a changed file is under a `watchPathPrefixes` entry, at least one changed file must lie under a `testPathPrefixes` entry and match a `testFileNameRegexes` entry (a regular expression matched against the file name, not the path). With no `testFileNameRegexes`, built-in patterns recognise the test files of common languages: `OrderTests.cs`, `OrderTest.java`, `OrderServiceIT.java`, `OrderSpec.scala`, `test_order.py`, `order_test.py`, `order_test.go`, `order.test.ts`, `order.spec.js` and `order_spec.rb` (also `.fs`, `.vb`, `.kt`, `.tsx`, `.mjs` and `test_order.rb`). A file under a test prefix that matches no pattern, such as a fixture or a README, is not a test. Set `testFileNameRegexes` to use your own patterns instead of the built-in ones. Otherwise EIP raises one `Minor` finding.
+When a changed file is under a `watchPathPrefixes` entry, at least one changed file must lie under a `testPathPrefixes` entry and match a `testFileNameRegexes` entry (a regular expression matched against the file name, not the path). With no `testFileNameRegexes`, built-in patterns recognise the test files of common languages: `OrderTests.cs`, `OrderTest.java`, `TestOrder.java`, `OrderTestCase.java`, `OrderServiceIT.java`, `OrderSpec.scala`, `test_order.py`, `order_test.py`, `order_test.go`, `order.test.ts`, `order.spec.js`, `order.cy.ts` and `order_spec.rb` (also `.fs`, `.vb`, `.kt`, `.tsx`, `.mjs` and `test_order.rb`), and a JavaScript or TypeScript file under a `__tests__` folder. An interface such as `ITest.cs` is not a test. A file under a test prefix that matches no pattern, such as a fixture or a README, is not a test. Set `testFileNameRegexes` to use your own patterns instead of the built-in ones. Otherwise EIP raises one `Minor` finding.
 
 ```yaml
 testExpectation:
@@ -509,16 +512,16 @@ prRisk:
     riskUnknowns: 0.10
 ```
 
-A complexity finding exists only for a function whose own value is over its limit. These keys set the limit per function; the PR-wide keys (`warnIfConditionalLogicOver`, `warnIfBranchingLogicOver`, `warnIfCyclomaticComplexityOver`) only score each dimension from the PR total.
+A complexity finding exists only for a function that is over a limit of its own. These keys set the limit per function; the PR-wide keys (`warnIfConditionalLogicOver`, `warnIfBranchingLogicOver`, `warnIfCyclomaticComplexityOver`) only score each dimension from the PR total.
 
-| Key | Default | A finding when one function has more than this |
-|-----|---------|-----------------------------------------------|
-| `warnIfFunctionCyclomaticOver` | 15 | cyclomatic complexity (`PrRisk-CyclomaticComplexity`) |
-| `warnIfFunctionCognitiveOver` | 15 | cognitive complexity (`PrRisk-CognitiveComplexity`) |
-| `warnIfFunctionConditionalOver` | 15 | decision points and logical operators (`PrRisk-ConditionalLogic`) |
-| `warnIfFunctionBranchingOver` | 15 | `return`, `throw`, `break` and `continue` statements (`PrRisk-BranchingLogic`) |
+| Key | Default | A function is over its limit when it has more than this |
+|-----|---------|---------------------------------------------------------|
+| `warnIfFunctionCyclomaticOver` | 15 | cyclomatic complexity |
+| `warnIfFunctionCognitiveOver` | 15 | cognitive complexity |
+| `warnIfFunctionConditionalOver` | 15 | decision points and logical operators |
+| `warnIfFunctionBranchingOver` | 15 | `return`, `throw`, `break` and `continue` statements |
 
-A function nested six levels deep or more raises `PrRisk-NestingDepth`; that limit is fixed. Each finding names one function and states its value and the limit, for example ``Function `Route` has cyclomatic complexity 21; the limit per function is 15.`` The PR total appears only in the dimension summary of the report. A dimension reports at most five functions, the highest values first, and its summary says how many more are over the limit. A function that is within its limit raises no finding, however large the PR total is. Where no changed file is in a language the AST reader covers (C#, TypeScript, JavaScript, Python and Java), a per-file count from the diff is compared with the PR-wide thresholds instead.
+A function nested six levels deep or more is over the nesting limit; that limit is fixed. A function that is over one or more limits raises one `PrRisk-FunctionComplexity` finding at its first line. The finding names the function and lists every metric that is over its limit with the value and the limit, for example ``Function `Route` is over its per-function limits: cyclomatic complexity 21 (limit 15); cognitive complexity 20 (limit 15).`` A run reports at most five functions, the one furthest over its limits first (the sum of the excess over each limit). The dimension summaries in the report list the functions of each dimension and say how many more are over the limit. The PR total appears only in the dimension summary and scores the dimension. A function that is within its limits raises no finding, however large the PR total is. A dimension that `prRisk.dimensions.analyzers` switches off adds no metric to the finding. Where no changed file is in a language the AST reader covers (C#, TypeScript, JavaScript, Python and Java), a per-file count from the diff is compared with the PR-wide thresholds instead, and the findings are `PrRisk-CyclomaticComplexity`, `PrRisk-CognitiveComplexity`, `PrRisk-ConditionalLogic`, `PrRisk-BranchingLogic` and `PrRisk-NestingDepth`.
 
 ```yaml
 prRisk:

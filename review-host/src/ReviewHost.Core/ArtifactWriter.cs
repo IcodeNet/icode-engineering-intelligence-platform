@@ -253,7 +253,10 @@ public sealed record ArtifactMetadata
 
     // Enhanced metadata additions
     public IReadOnlyList<string>? ChangedFiles { get; init; }
+    /// <summary>All changed files of the pull request that the host reads (binary and oversized files left out), <c>paths.exclude</c> not applied.</summary>
     public int? ChangedFileCount { get; init; }
+    /// <summary>The changed files the checks analyse: <see cref="ChangedFileCount"/> less the files that <c>paths.exclude</c> removes. Null: every changed file is analysed.</summary>
+    public int? AnalysedFileCount { get; init; }
     public int? DiffLineCount { get; init; }
     public string? BaseSha { get; init; }
     public string? HeadSha { get; init; }

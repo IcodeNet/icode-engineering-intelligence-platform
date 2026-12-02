@@ -51,19 +51,11 @@ public sealed class TestExpectationSkill : IReviewSkill
                 if (!PathPrefix.Matches(n, prefix))
                     continue;
                 var fileName = System.IO.Path.GetFileName(n);
-                foreach (var regex in config.EffectiveTestFileNameRegexes)
+                if (MatchesAny(fileName, config.EffectiveTestFileNameRegexes) || MatchesAny(n, config.EffectiveTestFilePathRegexes))
                 {
-                    try
-                    {
-                        if (Regex.IsMatch(fileName, regex))
-                        {
-                            hasTestChange = true;
-                            break;
-                        }
-                    }
-                    catch (RegexMatchTimeoutException) { }
+                    hasTestChange = true;
+                    break;
                 }
-                if (hasTestChange) break;
             }
             if (hasTestChange) break;
         }
@@ -85,5 +77,20 @@ public sealed class TestExpectationSkill : IReviewSkill
                 Confidence = 0.9
             }
         };
+    }
+
+    private static bool MatchesAny(string text, IReadOnlyList<string> patterns)
+    {
+        foreach (var regex in patterns)
+        {
+            try
+            {
+                if (Regex.IsMatch(text, regex))
+                    return true;
+            }
+            catch (RegexMatchTimeoutException) { }
+        }
+
+        return false;
     }
 }
