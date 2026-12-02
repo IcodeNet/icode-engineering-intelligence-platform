@@ -86,6 +86,26 @@ public sealed record TestExpectationConfig
     ];
 
     public bool Enabled { get; init; }
+
+    /// <summary>
+    /// The <c>stacks</c> of the policy, as written (see <see cref="TestExpectationStacks"/>). With a stack, a changed source file of the stack (no test file of the stack) is a watched change,
+    /// a changed test file of the stack is a test change, and empty <c>watchPathPrefixes</c> or <c>testPathPrefixes</c> mean the whole repository; a prefix that is set narrows the match.
+    /// </summary>
+    public IReadOnlyList<string> Stacks { get; init; } = Array.Empty<string>();
+
+    /// <summary>The stacks that <see cref="Stacks"/> names. A name that no stack has is ignored; <see cref="UnknownStacks"/> lists it.</summary>
+    public IReadOnlyList<TestExpectationStack> ResolvedStacks => TestExpectationStacks.Resolve(Stacks, out _);
+
+    /// <summary>The names in <see cref="Stacks"/> that no stack has.</summary>
+    public IReadOnlyList<string> UnknownStacks
+    {
+        get
+        {
+            TestExpectationStacks.Resolve(Stacks, out var unknown);
+            return unknown;
+        }
+    }
+
     public IReadOnlyList<string> WatchPathPrefixes { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> TestPathPrefixes { get; init; } = Array.Empty<string>();
     /// <summary>The <c>testFileNameRegexes</c> of the policy. Empty means <see cref="DefaultTestFileNameRegexes"/>; read <see cref="EffectiveTestFileNameRegexes"/>.</summary>

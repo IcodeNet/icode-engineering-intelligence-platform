@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-api: the same C# change ships with a test under a Tests project, so the dotnet stack is satisfied.",
+  "skills": [
+    "TestExpectation"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/Acme.Orders/OrderService.cs",
+    "src/Acme.Orders.Tests/OrderServiceTests.cs"
+  ],
+  "unifiedDiff": "diff --git a/src/Acme.Orders/OrderService.cs b/src/Acme.Orders/OrderService.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/Acme.Orders/OrderService.cs\n@@ -0,0 +1,1 @@\n+// synthetic\ndiff --git a/src/Acme.Orders.Tests/OrderServiceTests.cs b/src/Acme.Orders.Tests/OrderServiceTests.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/Acme.Orders.Tests/OrderServiceTests.cs\n@@ -0,0 +1,1 @@\n+// synthetic\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ntestExpectation:\n  enabled: true\n  stacks: [dotnet, python]\n",
+  "expectGatePass": true
+}

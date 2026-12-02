@@ -54,7 +54,7 @@ public static class PolicySchema
         Obj("customRules",
             B("enabled"),
             Items("rules", S("id"), S("pattern"), L("include"), L("exclude"), S("severity"), S("message"), S("suggestion"), S("replacement"), B("addedLinesOnly"))),
-        Obj("testExpectation", B("enabled"), L("watchPathPrefixes"), L("testPathPrefixes"), L("testFileNameRegexes")),
+        Obj("testExpectation", B("enabled"), L("stacks"), L("watchPathPrefixes"), L("testPathPrefixes"), L("testFileNameRegexes")),
         Obj("prRisk",
             B("enabled"),
             I("warnIfChangedFilesOver"),

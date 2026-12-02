@@ -450,7 +450,8 @@ public static class PolicyLoader
         var watch = GetStringList(section, "watchPathPrefixes");
         var test = GetStringList(section, "testPathPrefixes");
         var regexes = GetStringList(section, "testFileNameRegexes");
-        return new TestExpectationConfig { Enabled = enabled, WatchPathPrefixes = watch, TestPathPrefixes = test, TestFileNameRegexes = regexes };
+        var stacks = GetStringList(section, "stacks");
+        return new TestExpectationConfig { Enabled = enabled, Stacks = stacks, WatchPathPrefixes = watch, TestPathPrefixes = test, TestFileNameRegexes = regexes };
     }
 
     /// <summary>Load prRisk section.</summary>

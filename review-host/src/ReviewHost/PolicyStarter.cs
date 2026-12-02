@@ -89,6 +89,26 @@ inlineSuppressions:
 
 """;
 
+    private const string TestExpectationHeading = """
+# Test expectation. On for the stacks named below: a changed source file of a stack without a changed test file of a stack is a Minor finding.
+# Stacks: dotnet, node, python, java, go. Add watchPathPrefixes or testPathPrefixes to narrow the check to folders.
+# @DOCS@docs/wiki/Policy-cookbook.md#test-expectations
+
+""";
+
+    private const string TestExpectationOff = """
+# Test expectation. Off by default. When on, a change under a watched path without a change under a test path is a finding.
+# Name the stacks of the repository (dotnet, node, python, java, go) and the check needs no path prefixes:
+# a changed source file of a stack without a changed test file of a stack is the finding. Or run
+# `ReviewHost --init-policy --stack dotnet,python` to write this section.
+# @DOCS@docs/wiki/Policy-cookbook.md#test-expectations
+# testExpectation:
+#   enabled: true
+#   stacks: [dotnet]
+""";
+
+    private const string TestExpectationPlaceholder = "@TESTEXPECTATION@";
+
     private const string Body = """
 # Paths that no check analyses. Not set here, so the default list applies: node_modules, dist, vendor and
 # generated folders, lock files, snapshots and minified scripts. A list written here replaces the default
@@ -118,12 +138,7 @@ inlineSuppressions:
 #   forbiddenDependencies:
 #     - { fromPrefix: "src/web", toPrefix: "src/data" }
 
-# Test expectation. Off by default. When on, a change under a watched path without a change under a test path is a finding.
-# @DOCS@docs/wiki/Policy-cookbook.md#test-expectations
-# testExpectation:
-#   enabled: true
-#   watchPathPrefixes: [src/]
-#   testPathPrefixes: [tests/]
+@TESTEXPECTATION@
 
 # AI review. Off. It is advisory and never gates a merge. To turn it on, set enabled: true, choose a provider
 # and a model, and give the workflow the provider key as a secret: keys come from environment variables and
@@ -136,10 +151,22 @@ ai:
 """;
 
     /// <summary>The starter policy text for <paramref name="profile"/>, with <c>\n</c> line endings and a final newline.</summary>
-    public static string Render(PolicyProfile profile)
+    public static string Render(PolicyProfile profile) => Render(profile, null);
+
+    /// <summary>
+    /// The starter policy text for <paramref name="profile"/>. With <paramref name="stacks"/> (names from <see cref="TestExpectationStacks"/>) the test expectation section is written
+    /// with <c>enabled: true</c> and <c>stacks</c>; without, it is written as a comment.
+    /// </summary>
+    public static string Render(PolicyProfile profile, IReadOnlyList<string>? stacks)
     {
         var advisory = profile == PolicyProfile.Advisory;
         var text = string.Join("\n", advisory ? new[] { Header, AdvisoryGate, AdvisoryInline, Body } : new[] { Header, EnforceGate, Body });
+        var selected = TestExpectationStacks.Resolve(stacks ?? Array.Empty<string>(), out _);
+        var testExpectation = TestExpectationOff;
+        if (selected.Count > 0)
+            testExpectation = TestExpectationHeading + "testExpectation:\n  enabled: true\n  stacks: [" + string.Join(", ", selected.Select(stack => stack.Name)) + "]";
+        text = text.Replace(TestExpectationPlaceholder, testExpectation.TrimEnd('\n'), StringComparison.Ordinal);
+
         return text
             .Replace("@PROFILE@", advisory ? "advisory" : "enforce", StringComparison.Ordinal)
             .Replace("@DOCS@", DocsBase, StringComparison.Ordinal)
@@ -152,7 +179,7 @@ ai:
     /// the path is outside the current directory (including <c>..</c> segments and absolute paths elsewhere), is or lies under a symbolic link, is a directory, or names an existing file while
     /// <paramref name="force"/> is false. Missing directories are created. It never follows a link and never throws for a path or an I/O problem.
     /// </summary>
-    public static PolicyInitResult Write(string currentDirectory, PolicyProfile profile, string? output, bool force)
+    public static PolicyInitResult Write(string currentDirectory, PolicyProfile profile, string? output, bool force, IReadOnlyList<string>? stacks = null)
     {
         var shown = string.IsNullOrWhiteSpace(output) ? DefaultOutput : output.Trim();
         try
@@ -185,7 +212,7 @@ ai:
 
             using (var stream = new FileStream(full, force ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
-                writer.Write(Render(profile));
+                writer.Write(Render(profile, stacks));
 
             return new PolicyInitResult(true, shown, $"Wrote the {(profile == PolicyProfile.Advisory ? "advisory" : "enforce")} starter policy to {shown}");
         }

@@ -185,6 +185,30 @@ testExpectation:
     - "Tests?\\.cs$"
 ```
 
+### Stacks
+
+Name the stacks of the repository and the check needs no path prefixes. `testExpectation.stacks` takes one or more of `dotnet`, `node` (also written `js` or `ts`), `python`, `java` and `go`:
+
+```yaml
+testExpectation:
+  enabled: true
+  stacks: [dotnet, python]
+```
+
+A changed source file of a listed stack, with no changed test file of a listed stack, raises the `Minor` finding. A source file is a file of the stack that is not a test file; a test file alone never asks for another test. Each stack has a source regex and a test regex, both matched against the whole repository-relative path (case-sensitive, `/` separators):
+
+| Stack | Source file | Test file |
+|-------|-------------|-----------|
+| `dotnet` | `\.(cs\|fs\|vb)$` | A file under a `tests/`, `test/` or `*Tests/` folder, or a name ending `Test`, `Tests`, `Spec` or `Specs` (`src/Orders.Tests/OrderTests.cs`; an interface `ITests.cs` is not a test) |
+| `node` | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | `order.test.ts`, `order.spec.js`, `order.cy.ts`, or a file under `__tests__/` |
+| `python` | `\.py$` | A file under `tests/` or `test/`, `test_order.py`, `order_test.py`, `order_tests.py` |
+| `java` | `.java`, `.kt`, `.kts`, `.scala` | A file under `src/test/`, `OrderTest.java`, `OrderTestCase.java`, `OrderSpec.scala`, `OrderIT.java`, `TestOrder.java` |
+| `go` | `\.go$` | `order_test.go` |
+
+With a stack, an empty `watchPathPrefixes` or `testPathPrefixes` means the whole repository, and an entry narrows the check to that folder (`watchPathPrefixes: [src]` ignores a changed `tools/build.py`). A `testFileNameRegexes` entry adds a file name pattern to the stack's test regex instead of replacing it. A name that is not a stack is ignored and reported as an Info `EIP-Config` note. Without a stack, the behaviour above applies unchanged: both prefix lists need an entry, and the built-in file name patterns of every language decide what a test file is.
+
+`ReviewHost --init-policy --stack dotnet,python` writes the section above into the starter policy (the option can be repeated: `--stack dotnet --stack python`). `ReviewHost --explain-policy` prints a `Test expectation` block that says whether the check is on, which stacks it reads and, when it is off, a hint with the stack names.
+
 ## Secret scan
 
 The scan matches each regex against added lines of the diff. The default severity is `Blocker`, and a pattern can set its own `severity` and a `description`. The base policy ships 13 named patterns, listed on the [Secret scan](Secret-scan.md) page. A `secretScan` section replaces the base section, so keep the built-in patterns by copying all 13 of them from [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml) and add your own. Omit the section to use the built-in patterns as they are. The same list drives redaction before any AI call.

@@ -27,6 +27,9 @@ public sealed record PolicyCommandArguments
     /// <summary><c>--output</c> of <c>--init-policy</c>; null selects <see cref="PolicyStarter.DefaultOutput"/>.</summary>
     public string? Output { get; init; }
 
+    /// <summary><c>--stack</c> of <c>--init-policy</c>: the names of the stacks (see <see cref="TestExpectationStacks"/>), each once, in the order of the stack list. Empty when the option is not given.</summary>
+    public IReadOnlyList<string> Stacks { get; init; } = Array.Empty<string>();
+
     /// <summary><c>--force</c> of <c>--init-policy</c>: overwrite an existing file.</summary>
     public bool Force { get; init; }
 
@@ -49,11 +52,13 @@ public static class PolicyCommandLine
     /// <summary>The usage text of both commands, printed after an argument error.</summary>
     public const string Usage = """
 Usage:
-  ReviewHost --init-policy [--profile advisory|enforce] [--output <path>] [--force]
+  ReviewHost --init-policy [--profile advisory|enforce] [--stack <name>[,<name>...]] [--output <path>] [--force]
   ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
 
 --init-policy     writes a commented starter policy (default profile advisory, default output .github/eip/policy.yml).
                   The output must be a file inside the current directory. An existing file is kept unless --force is given.
+                  --stack turns the test expectation on for the stacks dotnet, node, python, java and go. Give it more than once or
+                  separate the names with commas for a repository with several stacks.
 --explain-policy  prints the effective policy, the layer that set each key (base, org, repo or default), the locked keys,
                   the configuration notes and the AI review settings. It makes no network call and prints no secret.
 
@@ -74,6 +79,7 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
         var profile = PolicyProfile.Advisory;
         string? output = null, policy = null, orgPolicy = null;
         var force = false;
+        var stackNames = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         for (var i = 0; i < args.Count; i++)
@@ -87,7 +93,7 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
                 arg = arg[..equals];
             }
 
-            if (!seen.Add(arg))
+            if (arg != "--stack" && !seen.Add(arg))
                 return Invalid($"{Show(arg)} is given more than once");
 
             switch (arg)
@@ -104,7 +110,7 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
                         return Invalid("--force takes no value");
                     force = true;
                     break;
-                case "--profile" or "--output" or "--policy" or "--org-policy":
+                case "--profile" or "--output" or "--policy" or "--org-policy" or "--stack":
                     var value = inlineValue;
                     if (value == null)
                     {
@@ -124,6 +130,10 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
                             else
                                 return Invalid($"unknown profile '{PolicyLoader.SanitiseForMessage(value)}'; use advisory or enforce");
                             break;
+                        case "--stack":
+                            stackNames.AddRange(value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+                            seen.Add(arg);
+                            break;
                         case "--output":
                             output = value;
                             break;
@@ -142,10 +152,16 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
 
         if (kind == PolicyCommandKind.Init && (policy != null || orgPolicy != null))
             return Invalid("--policy and --org-policy belong to --explain-policy");
-        if (kind == PolicyCommandKind.Explain && (output != null || force || seen.Contains("--profile")))
-            return Invalid("--profile, --output and --force belong to --init-policy");
+        if (kind == PolicyCommandKind.Explain && (output != null || force || seen.Contains("--profile") || seen.Contains("--stack")))
+            return Invalid("--profile, --stack, --output and --force belong to --init-policy");
 
-        return new PolicyCommandArguments { Kind = kind, Profile = profile, Output = output, Force = force, PolicyPath = policy, OrgPolicyPath = orgPolicy };
+        var stacks = TestExpectationStacks.Resolve(stackNames, out var unknownStacks);
+        if (unknownStacks.Count > 0)
+            return Invalid($"unknown stack '{PolicyLoader.SanitiseForMessage(unknownStacks[0])}'; use {TestExpectationStacks.NameList}");
+        if (seen.Contains("--stack") && stacks.Count == 0)
+            return Invalid($"--stack needs at least one of {TestExpectationStacks.NameList}");
+
+        return new PolicyCommandArguments { Kind = kind, Profile = profile, Output = output, Stacks = stacks.Select(stack => stack.Name).ToList(), Force = force, PolicyPath = policy, OrgPolicyPath = orgPolicy };
     }
 
     private static PolicyCommandArguments Invalid(string error) => new() { Kind = PolicyCommandKind.None, Error = error };

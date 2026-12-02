@@ -38,6 +38,7 @@ What makes the output auditable and safe to rely on.
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
 - Policy validation (unknown sections and keys and wrong types become `EIP-Config` findings) and a JSON Schema for editor completion
 - Policy commands: `ReviewHost --init-policy` writes a commented starter policy (advisory or enforce profile) and `ReviewHost --explain-policy` prints the effective policy with the layer that set each key. See [Quickstart](quickstart.md#3-add-a-minimal-policy-one-minute)
+- Test expectation stacks: `testExpectation.stacks` (`dotnet`, `node`, `python`, `java`, `go`) and `ReviewHost --init-policy --stack` turn the check on with the right source and test regexes for each stack, with no path prefixes
 - Run stamp: the effective-policy SHA-256, policy source and EIP version and commit in `findings.json` and `run-summary.json`
 - Workflow outputs `gate-passed`, `risk-tier` and `active-findings`, with one documented way to enforce
 
