@@ -302,7 +302,7 @@ def main():
 
     body = REVIEW_MARKER.format(sha=sha) + f"\n\nEIP suggests {len(fresh)} fix{'' if len(fresh) == 1 else 'es'} for added lines. Review each one before you commit it."
     if over_cap:
-        body += f"\n\n{over_cap} more fix{'' if over_cap == 1 else 'es'} not shown (at most {cap} per review); see `findings.json` or `results.sarif`."
+        body += f"\n\n{over_cap} more fix{'' if over_cap == 1 else 'es'} not shown (at most {cap} per review); see `findings.json`."
     review = {"commit_id": sha, "event": "COMMENT", "body": body, "comments": [review_comment(sha, fix) for fix in fresh]}
     code, _, err = gh(["api", "--method", "POST", f"repos/{repo}/pulls/{number}/reviews", "--input", "-"], json.dumps(review))
     if code == 0:

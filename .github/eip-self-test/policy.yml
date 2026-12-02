@@ -39,3 +39,9 @@ ingest:
     path: selftest-scan/*.sarif
     advisory: true
     scope: all
+
+# A value other than the default, so the self-test can show that the policy value reaches results.sarif.
+# The review reads this file from the base commit, so it takes effect once the key is on the base branch.
+report:
+  annotations:
+    minSeverity: Major

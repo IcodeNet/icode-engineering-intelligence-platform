@@ -381,7 +381,8 @@ report:
 - **What does not change.** `findings.json`, `report.md`, the comment, the gate and `run-summary.json` carry every finding. Only `results.sarif`, and so the Code Scanning alerts, shrinks.
 - **Keep the Info annotations.** Set `minSeverity: Info` to annotate every finding that names a file. Findings without a file stay out of `results.sarif`.
 - **Annotate less.** `Major` leaves Minor findings in the comment and the report; `Blocker` annotates Blocker findings only.
-- **How you can tell.** When findings are held back, `report.md` and the comment say `N lower-severity findings are in this report only`. `results.sarif` records the minimum and the count in the run property `eip/annotationBudget` (`minSeverity`, `heldBack`).
+- **How you can tell.** When findings are held back, `report.md` and the comment say `N findings are in this report only`. `results.sarif` records the minimum and the count in the run property `eip/annotationBudget` (`minSeverity`, `heldBack`).
+- **Required Code Scanning results.** A repository ruleset that requires Code Scanning results sees only the annotated alerts, so a repository that raises `minSeverity` also narrows what that rule sees; the EIP gate is unaffected. An organisation can lock `report.annotations.minSeverity` to keep one value everywhere.
 - **Names and mistakes.** The value is a severity name in any case. Anything else (a number, another word) is reported as an Info `EIP-Config` finding and the default `Minor` applies.
 - **Section and lock.** `report` replaces the whole base section like any other section. The setting changes only what Code Scanning shows, so the `security` lock preset of an [organisation policy](Organisation-policy.md) does not lock it; an organisation that wants one value everywhere lists `report.annotations.minSeverity` under `locked`.
 
