@@ -52,7 +52,7 @@ All of these default to off or empty. The inputs marked "needs `eip-ref`" need t
 
 ## Policy keys
 
-A policy that sets none of these keeps the 1.1.0 defaults. `ai.maxTokens`, `ai.costBudgetPerRun` and `ai.promptVersion` are existing keys.
+A policy that sets none of these keeps the 1.1.0 defaults for these keys. The AI `Major` cap, the `SecretScan` fingerprint line and the SARIF changes under "What to check" apply whatever the policy says. `ai.maxTokens`, `ai.costBudgetPerRun` and `ai.promptVersion` are existing keys.
 
 | Section | Keys |
 |---------|------|
@@ -72,8 +72,8 @@ Put the `ai` governance keys in a policy that is read from the base commit (`pol
 - **Governance keys fail closed.** An `ai.allowedProviders`, `allowedModels` or `allowedHosts` that is not a list, or a `maxCostPerRun` that is not a number of at least 0, skips AI review with `Ai.Reason: governance-invalid` and an Info `EIP-Config` finding. An empty list `[]` restricts nothing: use `ai.enabled: false` to allow no provider. With a non-empty `allowedHosts`, the list names the host of every provider in use, including `api.openai.com` and `api.anthropic.com`.
 - **Policy YAML limits.** A policy layer that holds more than 50,000 nodes or nests more than 64 levels once aliases are expanded, or that has an alias inside its own anchor, is refused. A gating run fails and an advisory run uses the layers that remain, with an Info `EIP-Config` finding.
 - **`tsconfig.json` and `imports` rules.** With `architecture.matchMode: imports`, path aliases come from the `tsconfig.json` in the pull request checkout, so a pull request can re-map an alias. The specifier as written is always matched too. Review changes to `tsconfig.json`, or keep `substring` mode for a strict boundary. See [Architecture boundaries](wiki/Policy-cookbook.md#architecture-boundaries).
-- **SARIF `columnKind`.** `results.sarif` sets `run.columnKind` to `utf16CodeUnits`, so every column counts UTF-16 code units. A consumer that assumes another column unit reads the columns as UTF-16 code units.
-- **Schemas.** Version 1.2 writes `findings.json` schema 1.4 and `run-summary.json` schema 1.3. A consumer that matches an exact schema version accepts these values; a consumer that accepts schema major 1 needs no change. Each finding has `fingerprintV2` and `status`, and a finding has a `fix` object only when it has a fix. `run-summary.json` has the additive `Ai`, `Baseline` and `Organisation` blocks, which are null or minimal when the feature is off.
+- **SARIF `columnKind`.** SARIF runs declare `columnKind` `utf16CodeUnits`; a consumer that counts columns in code points differs only on characters outside the Basic Multilingual Plane.
+- **Schemas.** Version 1.2 writes `findings.json` schema 1.4 and `run-summary.json` schema 1.3. A consumer that matches an exact schema version (`findings.json` 1.3, `run-summary.json` 1.1) rejects these files: update it to accept `findings.json` 1.4 and `run-summary.json` 1.3, or to match on the major version. A consumer that accepts schema major 1 needs no change. Each finding has `fingerprintV2` and `status`, and a finding has a `fix` object only when it has a fix. `run-summary.json` has the additive `Ai`, `Baseline` and `Organisation` blocks, which are null or minimal when the feature is off.
 - **`SecretScan` fingerprints.** The line-based fingerprint of a `SecretScan` finding in a modified file uses the line in the file at the pull request head, so a stored line-based key for such a finding does not match. A de-duplication key built on `fingerprintV2` does not depend on the line. See [Integrations](integrations.md).
 - **New-findings-only gating.** Under `gate.newFindingsOnly`, `SecretScan` findings gate by `gate.failThreshold`, and the `<name>.ingest-incomplete` finding of a gating ingest source always gates.
 
