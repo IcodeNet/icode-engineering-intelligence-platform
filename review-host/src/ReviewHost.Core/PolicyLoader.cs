@@ -465,6 +465,7 @@ public static class PolicyLoader
         var functionBranchingOver = GetInt(section, "warnIfFunctionBranchingOver") ?? 15;
         var dataApiDependencyFilesOver = GetInt(section, "warnIfDataApiDependencyFilesOver") ?? 3;
         var riskScoreOver = GetInt(section, "warnIfRiskScoreOver") ?? 70;
+        var timeBudgetSeconds = GetInt(section, "timeBudgetSeconds") ?? 60;
         var componentPathIndicators = GetStringList(section, "componentPathIndicators");
         var testPathIndicators = GetStringList(section, "testPathIndicators");
         var apiPathIndicators = GetStringList(section, "apiPathIndicators");
@@ -516,6 +517,7 @@ public static class PolicyLoader
             WarnIfFunctionBranchingOver = functionBranchingOver,
             WarnIfDataApiDependencyFilesOver = dataApiDependencyFilesOver,
             WarnIfRiskScoreOver = riskScoreOver,
+            TimeBudgetSeconds = timeBudgetSeconds,
             ComponentPathIndicators = componentPathIndicators.Count > 0 ? componentPathIndicators : new[] { "component", "components", ".tsx", ".jsx" },
             TestPathIndicators = testPathIndicators.Count > 0 ? testPathIndicators : new[] { "test", "tests", "spec", "__tests__" },
             ApiPathIndicators = apiPathIndicators.Count > 0 ? apiPathIndicators : new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" },

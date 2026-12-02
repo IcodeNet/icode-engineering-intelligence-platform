@@ -45,7 +45,14 @@ fi
 
 # Notice when the pull request edits the policy file itself.
 if [[ -n "${base_sha}" && -n "${head_sha}" ]]; then
-  git fetch --no-tags origin "${base_sha}" "${head_sha}" >/dev/null 2>&1 || true
+  # A shallow checkout fetches only a commit it does not hold, one commit deep, so it never pulls a history.
+  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    for sha in "${base_sha}" "${head_sha}"; do
+      git cat-file -e "${sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${sha}" >/dev/null 2>&1 || true
+    done
+  else
+    git fetch --no-tags origin "${base_sha}" "${head_sha}" >/dev/null 2>&1 || true
+  fi
   if git diff --name-only "${base_sha}" "${head_sha}" 2>/dev/null | grep -Fxq -- "${policy_path}"; then
     if [[ "${source_kind}" == "base" ]]; then
       echo "::notice title=EIP policy changed::This pull request changes ${policy_path}. Policy changes take effect after merge; this run uses the policy from the base branch."
@@ -69,7 +76,11 @@ if [[ ! "${base_sha}" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
-git fetch --no-tags origin "${base_sha}" >/dev/null 2>&1 || true
+if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+  git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${base_sha}" >/dev/null 2>&1 || true
+else
+  git fetch --no-tags origin "${base_sha}" >/dev/null 2>&1 || true
+fi
 mode="$(git ls-tree "${base_sha}" -- "${policy_path}" 2>/dev/null | awk '{print $1}')"
 if [[ -z "${mode}" ]]; then
   if [[ "${advisory}" != "true" ]]; then

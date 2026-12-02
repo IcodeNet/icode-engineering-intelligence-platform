@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ReviewHost.Contracts;
 using static ReviewHost.Skills.Dimensions.DiffAnalysisHelpers;
 
@@ -7,17 +6,49 @@ namespace ReviewHost.Skills.Dimensions;
 /// <summary>
 /// Identifies hotspot files by checking recent git commit frequency.
 /// Files changed frequently in recent history are defect-prone (CodeScene hotspot concept).
+/// One <c>git log --name-only</c> pass reads the history of the whole window, bounded by a commit cap and a timeout;
+/// the churn of every changed file comes from that one pass.
 /// </summary>
-public sealed class HotspotChurnAnalyzer : IDimensionAnalyzer
+public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 {
     public string Name => "HotspotChurn";
 
     private const int DefaultThreshold = 10;
     private const int RecentDays = 90;
+    // `--format=%x01` prints this character alone on the line that starts each commit.
+    private const char CommitMarker = '\u0001';
 
-    public DimensionResult Analyze(ReviewContext context)
+    /// <summary>The most commits one run reads. A history with more commits in the window gives churn counts that are lower bounds, and the summary says so.</summary>
+    public const int DefaultMaxCommits = 20000;
+
+    /// <summary>The longest one git call may run.</summary>
+    public static readonly TimeSpan DefaultGitTimeout = TimeSpan.FromSeconds(20);
+
+    private readonly IGitRunner _git;
+    private readonly int _maxCommits;
+    private readonly TimeSpan _gitTimeout;
+
+    public HotspotChurnAnalyzer() : this(new ProcessGitRunner())
     {
-        var (maxChurn, hotspotFile) = ComputeMaxChurn(context);
+    }
+
+    public HotspotChurnAnalyzer(IGitRunner git, int maxCommits = DefaultMaxCommits, TimeSpan? gitTimeout = null)
+    {
+        _git = git;
+        _maxCommits = maxCommits > 0 ? maxCommits : DefaultMaxCommits;
+        _gitTimeout = gitTimeout ?? DefaultGitTimeout;
+    }
+
+    public DimensionResult Analyze(ReviewContext context) => Analyze(context, AnalysisBudget.Unlimited());
+
+    public DimensionResult Analyze(ReviewContext context, AnalysisBudget budget)
+    {
+        var churn = ComputeMaxChurn(context, budget);
+        if (churn.SkipReason != null)
+            return SkippedDimension.Result(Name, "Hotspot churn", churn.SkipReason);
+
+        var maxChurn = churn.MaxChurn;
+        var hotspotFile = churn.HotspotFile;
         var rawScore = NormalizeToUnit(maxChurn, DefaultThreshold);
         var level = DeriveLevel(rawScore);
         var findings = new List<Finding>();
@@ -45,68 +76,109 @@ public sealed class HotspotChurnAnalyzer : IDimensionAnalyzer
             RawScore = rawScore,
             Weight = 1.0,
             Level = level,
-            Summary = string.IsNullOrEmpty(hotspotFile)
+            Summary = (string.IsNullOrEmpty(hotspotFile)
                 ? $"Max file churn: {maxChurn} commits in {RecentDays} days."
-                : $"Max file churn: {hotspotFile} ({maxChurn} commits in {RecentDays} days).",
+                : $"Max file churn: {hotspotFile} ({maxChurn} commits in {RecentDays} days).") + churn.Note,
             Findings = findings
         };
     }
 
-    private static (int maxChurn, string? hotspotFile) ComputeMaxChurn(ReviewContext context)
+    private sealed record ChurnResult(int MaxChurn, string? HotspotFile, string? SkipReason = null, string Note = "");
+
+    private ChurnResult ComputeMaxChurn(ReviewContext context, AnalysisBudget budget)
     {
         if (context.ChangedFiles.Count == 0)
-            return (0, null);
+            return new ChurnResult(0, null);
 
         var gitDir = Path.Combine(context.RepoRoot, ".git");
         if (!Directory.Exists(gitDir))
-            return (0, null);
+            return new ChurnResult(0, null);
+
+        if (budget.IsExhausted)
+            return new ChurnResult(0, null, "time budget");
+
+        var since = DateTime.UtcNow.AddDays(-RecentDays).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var arguments = new[]
+        {
+            "-c", "core.quotepath=false",
+            "log",
+            $"--since={since}",
+            $"--max-count={_maxCommits}",
+            "--no-merges",
+            "--no-renames",
+            "--name-only",
+            "--format=%x01"
+        };
+
+        var result = _git.Run(context.RepoRoot, arguments, budget.RemainingUpTo(_gitTimeout));
+        if (result.TimedOut)
+            return new ChurnResult(0, null, "timeout");
+        if (result.ExitCode != 0)
+            return new ChurnResult(0, null, Note: " Git history could not be read.");
+
+        var wanted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in context.ChangedFiles)
+            wanted.Add(NormalizePath(file));
+
+        var (counts, commits) = CountCommitsPerFile(result, wanted);
 
         var maxCommits = 0;
         string? hotspotFile = null;
-        var since = DateTime.UtcNow.AddDays(-RecentDays).ToString("yyyy-MM-dd");
-
-        foreach (var file in context.ChangedFiles.Take(20))
+        foreach (var file in context.ChangedFiles)
         {
-            var count = GetCommitCount(context.RepoRoot, file, since);
-            if (count > maxCommits)
+            if (counts.TryGetValue(NormalizePath(file), out var count) && count > maxCommits)
             {
                 maxCommits = count;
                 hotspotFile = file;
             }
         }
 
-        return (maxCommits, hotspotFile);
+        var note = "";
+        if (result.Truncated || commits >= _maxCommits)
+            note += $" The log was capped at {_maxCommits} commits, so churn counts are lower bounds.";
+        if (File.Exists(Path.Combine(gitDir, "shallow")))
+            note += " The checkout is shallow, so churn counts cover only the history that was fetched.";
+        return new ChurnResult(maxCommits, hotspotFile, Note: note);
     }
 
-    private static int GetCommitCount(string repoRoot, string filePath, string since)
+    /// <summary>
+    /// Parses the output of the one log pass: a line holding only <see cref="CommitMarker"/> starts a commit and every other
+    /// non-empty line is a path that the commit touched. Returns, for each wanted path, the number of commits that touched it,
+    /// and the number of commits read.
+    /// </summary>
+    private static (Dictionary<string, int> Counts, int Commits) CountCommitsPerFile(GitRunResult result, HashSet<string> wanted)
     {
-        try
+        var text = result.StandardOutput;
+        if (result.Truncated)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "git",
-                WorkingDirectory = repoRoot,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("rev-list");
-            psi.ArgumentList.Add("--count");
-            psi.ArgumentList.Add($"--since={since}");
-            psi.ArgumentList.Add("HEAD");
-            psi.ArgumentList.Add("--");
-            psi.ArgumentList.Add(filePath);
+            // The last line may be cut short.
+            var lastNewline = text.LastIndexOf('\n');
+            text = lastNewline >= 0 ? text[..(lastNewline + 1)] : "";
+        }
 
-            using var process = Process.Start(psi);
-            if (process == null) return 0;
-            var output = process.StandardOutput.ReadToEnd().Trim();
-            process.WaitForExit(TimeSpan.FromSeconds(5));
-            return process.ExitCode == 0 && int.TryParse(output, out var count) ? count : 0;
-        }
-        catch
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var commits = 0;
+        var position = 0;
+        while (position < text.Length)
         {
-            return 0;
+            var end = text.IndexOf('\n', position);
+            if (end < 0)
+                end = text.Length;
+            var line = text.AsSpan(position, end - position).TrimEnd('\r');
+            position = end + 1;
+            if (line.IsEmpty)
+                continue;
+            if (line.Length == 1 && line[0] == CommitMarker)
+            {
+                commits++;
+                continue;
+            }
+
+            var path = line.ToString();
+            if (wanted.Contains(path))
+                counts[path] = counts.GetValueOrDefault(path) + 1;
         }
+
+        return (counts, commits);
     }
 }

@@ -42,26 +42,11 @@ public sealed class PrRiskSkill : IReviewSkill
 
         AstMetricsCache.Initialize(context);
 
-        var dimensionResults = new List<DimensionResult>();
+        var budget = AnalysisBudget.FromSeconds(config.TimeBudgetSeconds);
+        IReadOnlyList<DimensionResult> dimensionResults;
         try
         {
-            foreach (var analyzer in Analyzers)
-            {
-                if (config.DimensionAnalyzersEnabled.Count > 0 && config.DimensionAnalyzersEnabled.TryGetValue(analyzer.Name, out var dimOn) && !dimOn)
-                    continue;
-                try
-                {
-                    dimensionResults.Add(analyzer.Analyze(context));
-                }
-                catch
-                {
-                    dimensionResults.Add(new DimensionResult
-                    {
-                        Dimension = analyzer.Name,
-                        Summary = "Analyzer failed."
-                    });
-                }
-            }
+            dimensionResults = RunAnalyzers(Analyzers, context, config, budget);
         }
         finally
         {
@@ -73,6 +58,36 @@ public sealed class PrRiskSkill : IReviewSkill
         LastAggregatedResult = aggregated;
 
         return aggregated.Findings.ToList();
+    }
+
+    /// <summary>
+    /// Runs the enabled analyzers in order. An analyzer that spends real time (<see cref="IBudgetedDimensionAnalyzer"/>) gets
+    /// the run budget and reports itself skipped when the budget is already used up; the other analyzers always run.
+    /// </summary>
+    internal static IReadOnlyList<DimensionResult> RunAnalyzers(
+        IEnumerable<IDimensionAnalyzer> analyzers, ReviewContext context, PrRiskConfig config, AnalysisBudget budget)
+    {
+        var results = new List<DimensionResult>();
+        foreach (var analyzer in analyzers)
+        {
+            if (config.DimensionAnalyzersEnabled.Count > 0 && config.DimensionAnalyzersEnabled.TryGetValue(analyzer.Name, out var dimOn) && !dimOn)
+                continue;
+            try
+            {
+                results.Add(analyzer is IBudgetedDimensionAnalyzer budgeted
+                    ? budgeted.Analyze(context, budget)
+                    : analyzer.Analyze(context));
+            }
+            catch
+            {
+                results.Add(new DimensionResult
+                {
+                    Dimension = analyzer.Name,
+                    Summary = "Analyzer failed."
+                });
+            }
+        }
+        return results;
     }
 
     /// <summary>

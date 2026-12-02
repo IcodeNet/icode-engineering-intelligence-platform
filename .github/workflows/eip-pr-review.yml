@@ -108,6 +108,11 @@ on:
         required: false
         default: false
         type: boolean
+      fetch-depth:
+        description: "Commits of history the checkout of the pull request merge ref fetches: 0 (default) is the full history, a positive number a shallow checkout. The review needs only the base and head commits of the pull request, which the workflow fetches one commit deep when the checkout does not hold them. Hotspot churn reads the history that is there, so a shallow checkout gives lower churn counts, which its summary states; no other check reads history. 1 is the fastest checkout on a large repository. Use 0 to keep the full 90-day churn window."
+        required: false
+        default: 0
+        type: number
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -184,7 +189,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.fetch-depth }}
           persist-credentials: false
 
       - name: Collect changed files
@@ -195,12 +200,20 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${BASE_SHA}" && -n "${HEAD_SHA}" ]]; then
-            # Ensure both PR endpoints are available before diffing.
-            git fetch --no-tags origin "${BASE_SHA}" "${HEAD_SHA}" || true
+            # Ensure both PR endpoints are available before diffing. A shallow checkout (fetch-depth above 0)
+            # fetches only a commit it does not hold, one commit deep, so it never pulls the history of either side.
+            if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+              for sha in "${BASE_SHA}" "${HEAD_SHA}"; do
+                git cat-file -e "${sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${sha}" || true
+              done
+            else
+              git fetch --no-tags origin "${BASE_SHA}" "${HEAD_SHA}" || true
+            fi
             # Use two-ref diff (no merge base required); same as "changed in PR".
             git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" > .eip_changed_files.txt
           else
-            # Fallback for non-standard payloads.
+            # Fallback for non-standard payloads. It reads the first parent of the merge commit.
+            git rev-parse --verify --quiet "HEAD^1" > /dev/null || { echo "::error::The event has no base and head commit and the checkout holds no parent of HEAD; use a fetch-depth of 0 or 2 or more."; exit 1; }
             git diff --name-only HEAD^1 HEAD > .eip_changed_files.txt
           fi
           echo "Changed files:"
@@ -256,7 +269,12 @@ jobs:
             exit 1
           fi
 
-          git fetch --no-tags origin "${BASE_SHA}" || true
+          # A shallow checkout fetches the base commit one commit deep, and only when it does not hold it.
+          if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+            git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${BASE_SHA}" || true
+          else
+            git fetch --no-tags origin "${BASE_SHA}" || true
+          fi
           mode="$(git ls-tree "${BASE_SHA}" -- "${POLICY_PATH}" | awk '{print $1}')"
           if [[ -z "${mode}" ]]; then
             if [[ "${ADVISORY_ONLY}" != "true" ]]; then
@@ -298,7 +316,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "${BASE_SHA}" || true
+          # A shallow checkout fetches the base commit one commit deep, and only when it does not hold it.
+          if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+            git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${BASE_SHA}" || true
+          else
+            git fetch --no-tags origin "${BASE_SHA}" || true
+          fi
           root="$(realpath -- "${GITHUB_WORKSPACE:-$PWD}")"
           cd -- "${root}"
           for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do

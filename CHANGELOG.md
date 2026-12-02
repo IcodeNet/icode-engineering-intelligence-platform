@@ -8,14 +8,22 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Added
 
+- **Checkout depth.** The reusable workflow takes a `fetch-depth` input (default `0`, the full history). A shallow checkout fetches the base and head commits one commit deep when it lacks them; hotspot churn then counts the history that was fetched and says so. The self-test runs a one-commit checkout. See [Checkout depth and cost limits](docs/cross-repo-consumption.md#checkout-depth-and-cost-limits).
+- **PR risk time budget.** `prRisk.timeBudgetSeconds` (default `60`, `0` for no budget) bounds one PR risk run. Blast radius and hotspot churn that have not started when the budget is used up are skipped with the note `skipped (time budget)`; a skipped dimension has no weight, no finding and no effect on the gate.
 - **Path exclusion.** `paths.exclude` lists globs of files that no check analyses: generated, vendored and lock files and build output. The built-in list covers `node_modules`, `dist`, `vendor` and `generated` folders, `*.lock`, `package-lock.json`, `pnpm-lock.yaml`, `*.snap` and `*.min.js`; a repository list replaces it and `[]` excludes nothing. The secret scan and ingested scanner results still see excluded files, and `secretScan.excludePaths` skips paths in the secret scan. An organisation policy can lock the key. See [Exclude paths](docs/wiki/Policy-cookbook.md#exclude-paths).
 - **Per-function complexity limits.** `prRisk.warnIfFunctionCyclomaticOver`, `warnIfFunctionCognitiveOver`, `warnIfFunctionConditionalOver` and `warnIfFunctionBranchingOver` (15 each) set the limit for one function. See [Risk thresholds](docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths).
 
 ### Changed
 
+- Hotspot churn reads the history of every changed file with one `git log` pass limited to 20,000 commits and 20 seconds, instead of one `git rev-list` process for each of the first 20 files. It considers every changed file, and a pass that reaches the commit cap, or a shallow checkout, says that the churn counts are lower bounds. A pass that runs past its timeout is stopped and the dimension reports `skipped (timeout)` without gating.
+- Blast radius finds the changed module names on an import line with one automaton lookup instead of an alternation of every changed file name. The match timeout of its keyword pattern is two seconds, the scan reads at most 20,000 source files and stops after 10 seconds, and a capped scan says that the count is a lower bound. Which files count as importers does not change.
 - Complexity findings (`PrRisk-CyclomaticComplexity`, `PrRisk-CognitiveComplexity`, `PrRisk-ConditionalLogic`, `PrRisk-BranchingLogic` and `PrRisk-NestingDepth`, from AST metrics) exist only for a function that is over its own limit, at most five per dimension, highest value first. The message states the function's value and the limit (``Function `Route` has cyclomatic complexity 21; the limit per function is 15.``) and carries no PR total. The PR total stays in the dimension summary and scores the dimension. A pull request whose functions are all within their limits has no complexity finding, whatever its total.
 - With no `testFileNameRegexes`, the test expectation check recognises the test files of C#, Java, Kotlin, Scala, Python, Go, JavaScript, TypeScript and Ruby by file name; a fixture or a README under a test path is not a test. The check stays off until `testExpectation.enabled` is set.
 - The files that `paths.exclude` removes take no part in PR risk (file counts, totals, hotspot, blast radius), custom rules, architecture rules, test expectation, cross-repo boundaries or AI review.
+
+### Fixed
+
+- The five-second limit of the hotspot git call takes effect: the output is read on another thread while the caller waits with the timeout, and git is stopped with its child processes when the time is up. A git call that never finishes cannot hold the PR risk run.
 
 ## [1.2.0]
 

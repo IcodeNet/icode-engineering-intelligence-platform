@@ -127,4 +127,101 @@ public class BlastRadiusAnalyzerTests : IDisposable
             File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
+
+    private static string SummaryOf(string root, string content)
+    {
+        WriteFile(root, "src/acme-orders-web.ts", "export const x = 1;\n");
+        WriteFile(root, "src/checkout.ts", content);
+        return Summary(root);
+    }
+
+    [Theory]
+    [InlineData("import { x } from './acme-orders-web';\n", 1)]
+    [InlineData("import { x } from './ACME-Orders-WEB';\n", 1)]
+    [InlineData("const a = require ( './acme-orders-web' );\n", 1)]
+    [InlineData("using Acme.Acme-Orders-Web;\n", 1)]
+    [InlineData("export * from \"./acme-orders-web\";\n", 1)]
+    [InlineData("// see acme-orders-web, then import x\n", 0)]
+    [InlineData("import { y } from './other';\nconst n = 'acme-orders-web';\n", 0)]
+    [InlineData("const n = 'acme-orders-web';\n", 0)]
+    [InlineData("important acme-orders-web\n", 0)]
+    [InlineData("first line\nimport { x } from './acme-orders-web';\n", 1)]
+    public void MatchesAnImportKeywordFollowedByAChangedModuleOnTheSameLine(string content, int expected)
+    {
+        var root = CreateWorkspace();
+
+        Assert.Equal($"~{expected} downstream importer(s) of changed modules.", SummaryOf(root, content));
+    }
+
+    [Fact]
+    public void ManyChangedFilesDoNotChangeWhichFilesImportThem()
+    {
+        var root = CreateWorkspace();
+        var changed = Enumerable.Range(0, 500).Select(i => $"src/mod{i}.ts").ToArray();
+        WriteFile(root, "src/consumer.ts", "import { x } from './mod321';\n");
+        WriteFile(root, "src/other.ts", "import { x } from './lodash';\n");
+
+        var summary = new BlastRadiusAnalyzer().Analyze(new ReviewContext { RepoRoot = root, ChangedFiles = changed }).Summary;
+
+        Assert.Equal("~1 downstream importer(s) of changed modules.", summary);
+    }
+
+    [Fact]
+    public void StopsAtTheFileLimitAndSaysTheCountIsALowerBound()
+    {
+        var root = CreateWorkspace();
+        for (var i = 0; i < 10; i++)
+            WriteImporter(root, $"src/importer{i}.ts");
+
+        var summary = new BlastRadiusAnalyzer(maxFiles: 4).Analyze(new ReviewContext
+        {
+            RepoRoot = root,
+            ChangedFiles = new[] { "src/acme-orders-web.ts" }
+        }).Summary;
+
+        Assert.Equal(
+            "~4 downstream importer(s) of changed modules. The scan stopped at its limit of 4 source files, so the count is a lower bound.",
+            summary);
+    }
+
+    [Fact]
+    public void StopsAtTheTimeBudgetAndSaysTheCountIsALowerBound()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+
+        var summary = new BlastRadiusAnalyzer(timeBudget: TimeSpan.Zero).Analyze(new ReviewContext
+        {
+            RepoRoot = root,
+            ChangedFiles = new[] { "src/acme-orders-web.ts" }
+        }).Summary;
+
+        Assert.Equal(
+            "~0 downstream importer(s) of changed modules. The scan stopped at its time budget after 0 source file(s), so the count is a lower bound.",
+            summary);
+    }
+
+    [Fact]
+    public void ARunBudgetThatIsUsedUpSkipsTheDimension()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+
+        var result = new BlastRadiusAnalyzer().Analyze(
+            new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } },
+            new AnalysisBudget(TimeSpan.Zero));
+
+        Assert.Equal("Blast radius skipped (time budget).", result.Summary);
+        Assert.Equal(0.0, result.Weight);
+        Assert.Empty(result.Findings);
+    }
+
+    [Fact]
+    public void NoNoteAppearsWhenTheScanIsNotCapped()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+
+        Assert.DoesNotContain("lower bound", Summary(root));
+    }
 }
