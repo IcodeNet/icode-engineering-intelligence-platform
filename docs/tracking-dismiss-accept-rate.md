@@ -1,6 +1,6 @@
 # Tracking dismiss and accept rates
 
-**Deprecated.** The [trend report](wiki/Trend-report.md#per-finding-outcomes) derives per-finding outcomes (fixed, suppressed, present at merge or close, with a fix rate per rule) from the run artefacts, with no close-time job. Use it for new set-ups. The per-pull-request outcome workflow below (`eip-record-pr-outcome.yml`) is kept for callers that already use it and is scheduled for removal. It has not been verified in a live run ([Verification status](verification-status.md)).
+**Deprecated.** The [trend report](wiki/Trend-report.md#per-finding-outcomes) derives per-finding outcomes (fixed, suppressed, present at merge or close, with a fix rate per rule) from the run artefacts, with no close-time job. Use it for new set-ups. The per-pull-request outcome workflow below (`eip-record-pr-outcome.yml`) is kept for callers that already use it. It has not been verified in a live run ([Verification status](verification-status.md)).
 
 The path records one **outcome** per closed pull request: whether it was merged and how many findings the last EIP run had.
 

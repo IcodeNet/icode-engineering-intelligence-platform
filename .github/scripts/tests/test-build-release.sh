@@ -57,7 +57,7 @@ done
 [[ "$(ls "${root}/out1" | sort | tr '\n' ' ')" == "${asset} ${asset}.sha256 " ]] && pass "the output directory holds the two assets only" || fail "the output directory holds the two assets only"
 
 # 3. the archive passes the consumer's extraction logic
-if EIP_VERSION=v1.2.0-rc.1 EIP_LOCAL_ASSET_DIR="${root}/out1" EIP_DEST_DIR="${root}/dest1" EIP_VERIFY_ATTESTATION=false bash "${fetch}" > "${root}/fetch.log" 2>&1 \
+if RUNNER_ARCH=X64 EIP_VERSION=v1.2.0-rc.1 EIP_LOCAL_ASSET_DIR="${root}/out1" EIP_DEST_DIR="${root}/dest1" EIP_VERIFY_ATTESTATION=false bash "${fetch}" > "${root}/fetch.log" 2>&1 \
   && [[ "$("${root}/dest1/ReviewHost")" == "fake-review-host" ]]; then
   pass "fetch-review-host.sh extracts the archive"
 else
@@ -107,6 +107,48 @@ if STUB_MODE=nobinary run_build 1.2.0 "${root}/bad7"; then
 else
   grep -q "did not produce an executable" "${root}/build.log" && pass "a missing binary fails" || fail "a missing binary fails (message)"
 fi
+
+# 9. EIP_RID selects the runtime identifier and the archive name; the default is linux-x64; anything else fails before dotnet runs
+rm -f "${root}/args.txt"
+if EIP_RID=linux-arm64 run_build 1.2.0-rc.1 "${root}/out-arm64"; then
+  pass "an arm64 build succeeds"
+else
+  fail "an arm64 build succeeds"; cat "${root}/build.log"
+fi
+arm_asset="eip-review-host-linux-arm64.tar.gz"
+args="$(cat "${root}/args.txt" 2>/dev/null || true)"
+[[ "${args}" == *"-r linux-arm64 "* && "${args}" != *"linux-x64"* ]] && pass "the arm64 publish uses -r linux-arm64 (and not linux-x64)" || { fail "the arm64 publish uses -r linux-arm64"; echo "  args: ${args}"; }
+for want in "--self-contained" "-p:RestoreLockedMode=true" "-p:EnableSingleFileAnalyzer=false" "-p:PublishSingleFile=true"; do
+  [[ "${args}" == *"${want}"* ]] && pass "arm64 publish argument: ${want}" || fail "arm64 publish argument missing: ${want}"
+done
+[[ "$(ls "${root}/out-arm64" | sort | tr '\n' ' ')" == "${arm_asset} ${arm_asset}.sha256 " ]] && pass "the arm64 output directory holds the arm64 archive and its checksum only" || fail "the arm64 output directory holds the arm64 archive and its checksum only"
+[[ "$(tar -tzf "${root}/out-arm64/${arm_asset}")" == "ReviewHost" ]] && pass "the arm64 archive has one entry, ReviewHost" || fail "the arm64 archive has one entry, ReviewHost"
+(cd "${root}/out-arm64" && sha256sum -c "${arm_asset}.sha256" >/dev/null 2>&1) && pass "the arm64 checksum file verifies" || fail "the arm64 checksum file verifies"
+if RUNNER_ARCH=ARM64 EIP_VERSION=v1.2.0-rc.1 EIP_LOCAL_ASSET_DIR="${root}/out-arm64" EIP_DEST_DIR="${root}/dest-arm64" EIP_VERIFY_ATTESTATION=false bash "${fetch}" > "${root}/fetch.log" 2>&1 \
+  && [[ "$("${root}/dest-arm64/ReviewHost")" == "fake-review-host" ]]; then
+  pass "fetch-review-host.sh extracts the arm64 archive on an ARM64 runner"
+else
+  fail "fetch-review-host.sh extracts the arm64 archive on an ARM64 runner"; cat "${root}/fetch.log"
+fi
+if RUNNER_ARCH=X64 EIP_VERSION=v1.2.0-rc.1 EIP_LOCAL_ASSET_DIR="${root}/out-arm64" EIP_DEST_DIR="${root}/dest-wrongarch" EIP_VERIFY_ATTESTATION=false bash "${fetch}" > "${root}/fetch.log" 2>&1; then
+  fail "an X64 runner does not take the arm64 archive"
+else
+  pass "an X64 runner does not take the arm64 archive"
+fi
+EIP_RID=linux-x64 run_build 1.2.0 "${root}/out-x64-explicit" && [[ -f "${root}/out-x64-explicit/${asset}" ]] && pass "EIP_RID=linux-x64 names the linux-x64 archive" || fail "EIP_RID=linux-x64 names the linux-x64 archive"
+for bad in linux-arm win-x64 "linux-x64;linux-arm64" "" "../x"; do
+  rm -f "${root}/args.txt"
+  if [[ -z "${bad}" ]]; then
+    # An empty value falls back to the default, like an unset one.
+    EIP_RID="" run_build 1.2.0 "${root}/out-empty-rid" && [[ -f "${root}/out-empty-rid/${asset}" ]] && pass "an empty EIP_RID is the default (linux-x64)" || fail "an empty EIP_RID is the default (linux-x64)"
+  elif EIP_RID="${bad}" run_build 1.2.0 "${root}/bad-rid"; then
+    fail "EIP_RID '${bad}' is refused (expected failure)"
+  elif [[ -e "${root}/args.txt" ]] || ! grep -q "EIP_RID must be linux-x64 or linux-arm64" "${root}/build.log"; then
+    fail "EIP_RID '${bad}' is refused before dotnet runs"
+  else
+    pass "EIP_RID '${bad}' is refused"
+  fi
+done
 
 if [[ "${failures}" -ne 0 ]]; then
   echo "${failures} check(s) failed"

@@ -44,7 +44,7 @@ Check that the release carries the prebuilt Review Host:
 gh release view "$TAG" --repo $EIP --json assets --jq '.assets[].name'
 ```
 
-When the list includes `eip-review-host-linux-x64.tar.gz`, set `eip-version` to the tag (below): the run downloads and verifies the binary and needs no build. Otherwise leave `eip-version` out and the run builds the Review Host from `eip-ref`.
+When the list includes the asset of your runner's architecture (`eip-review-host-linux-x64.tar.gz` for an x64 runner such as `ubuntu-latest`, `eip-review-host-linux-arm64.tar.gz` for an arm64 runner), set `eip-version` to the tag (below): the run downloads and verifies the binary and needs no build. Otherwise leave `eip-version` out and the run builds the Review Host from `eip-ref`.
 
 ## 2. Add the caller workflow (two minutes)
 

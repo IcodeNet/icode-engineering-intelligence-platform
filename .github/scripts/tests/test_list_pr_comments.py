@@ -5,6 +5,7 @@ Skipped when node is not installed.
 """
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -75,6 +76,13 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn('RUNNER_TEMP + "/eip-setup-status"', step)
         self.assertNotIn("listComments", step)
         self.assertTrue(SCRIPT.is_file())
+
+    def test_the_step_runs_only_when_setup_status_needs_attention(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        step = text.split("- name: List pull request comments for Setup status", 1)[1].split("- name:", 1)[0]
+        condition = re.search(r"^\s+if:\s*(.+)$", step, re.MULTILINE)
+        self.assertIsNotNone(condition, "the listing step has an if:")
+        self.assertIn("steps.setupstatus.outputs.needs-attention", condition.group(1))
 
 
 if __name__ == "__main__":

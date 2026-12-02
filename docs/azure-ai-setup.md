@@ -96,6 +96,10 @@ Then run the Review Host as described in [review-host/README.md](../review-host/
 
 Pass the credentials under `secrets:` in the caller workflow, as `azure-ai-endpoint`, `azure-ai-key` and optionally `azure-ai-deployment`. The reusable workflow maps them to the three variables above for the Review Host step only. See [Workflow secrets](ai-providers.md#workflow-secrets).
 
+### Endpoint and timeout
+
+The endpoint rules are in [AI providers](ai-providers.md#azure-openai).
+
 ### Policy
 
 The policy keys, the endpoint rules and the cost and governance settings are in [AI providers](ai-providers.md#azure-openai). The smallest policy is:
