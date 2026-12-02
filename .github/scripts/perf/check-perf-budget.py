@@ -6,15 +6,20 @@ with the budget (a run in which a time limit stopped work or a plugin did not su
 is that of a run that did less than it should), writes a Markdown table of the timings, the files analysed, the PR risk dimension summaries, the
 slowest plugins and the Limits array, and exits 1 when either time is over the budget.
 
-  check-perf-budget.py --summary run-summary.json --wall-ms 41230 --budget-seconds 120 [--expect-changed 600]
-                       [--markdown FILE] [--exit-code 0]
+  check-perf-budget.py --summary run-summary.json --wall-ms 41230 --budget-seconds 30 [--expect-changed 600]
+                       [--markdown FILE]
 
 Exit codes: 0 within budget, 1 over budget or a run that analysed nothing, 2 unusable input.
 Standard library only. The Markdown goes to --markdown, and is also printed.
 """
 import argparse
 import json
+import re
 import sys
+
+# The blast radius scan stops at this many importers, so a count at or above it is a scan that did not finish.
+MAX_IMPORTERS = 100
+IMPORTER_COUNT = re.compile(r"~(\d+) downstream importer")
 
 
 def load(path):
@@ -36,6 +41,15 @@ def seconds(ms):
 
 def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def blast_radius_importers(summary):
+    """The importer count in the BlastRadius dimension summary ("~60 downstream importer(s) of changed modules."), or None."""
+    for dim in ((summary.get("PrRiskMetrics") or {}).get("DimensionScores")) or []:
+        if dim.get("Name") == "BlastRadius":
+            match = IMPORTER_COUNT.search(str(dim.get("Summary") or ""))
+            return int(match.group(1)) if match else None
+    return None
 
 
 def build_report(summary, wall_ms, budget_s, expect_changed):
@@ -65,6 +79,13 @@ def build_report(summary, wall_ms, budget_s, expect_changed):
     broken = sorted(str(p.get("Name")) for p in (summary.get("PluginOutcomes") or []) if p.get("Status") != "success")
     if broken:
         problems.append("These plugins did not succeed: " + ", ".join(broken) + ".")
+
+    # The scan has to have run to completion: some importers found, and fewer than the cap that stops it early.
+    importers = blast_radius_importers(summary)
+    if importers is None:
+        problems.append("The BlastRadius summary has no importer count, so the scan cannot be shown to have completed.")
+    elif not 0 < importers < MAX_IMPORTERS:
+        problems.append(f"The blast radius scan found {importers} importers; it must find more than 0 and fewer than {MAX_IMPORTERS} to have completed without a cap.")
 
     lines = ["## EIP performance run", ""]
     lines.append("**Result:** " + ("within budget" if not problems else "over budget or invalid") + f" (budget {budget_s:g} s)")
