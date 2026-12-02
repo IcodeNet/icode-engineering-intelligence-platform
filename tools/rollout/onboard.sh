@@ -118,6 +118,9 @@ resolve_pin() {
   eip_sha="${commit}"
 }
 resolve_pin
+if [[ -n "${eip_tag}" ]] && ! grep -qE '^      # eip-version: v[0-9]+\.[0-9]+\.[0-9]+$' "${template}"; then
+  die "the workflow template has no line '      # eip-version: vX.Y.Z' to fill in with ${eip_tag}"
+fi
 if [[ -n "${eip_tag}" ]]; then
   echo "EIP pin: ${eip_tag} -> ${eip_sha}"
 else

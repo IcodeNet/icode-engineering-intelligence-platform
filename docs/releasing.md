@@ -144,3 +144,30 @@ These steps need repository settings or a tag push, which only the owner can do.
 3. **Release.** Push `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
 
 A failed run before the publish step leaves at most a draft release. Run the workflow again for the same tag (`gh workflow run release.yml --ref <tag> -f tag=<tag>`); it reuses the draft and replaces its assets. When the `attest` job succeeded and the `upload` job failed, the attestations of that run stay in place for an archive that is not published; the new run attests its own archive.
+
+## Verify a published release
+
+Run this sequence after the release candidate and again after the release, with `T` set to the tag and `SHA` to the release commit. It checks both architectures; `EIP live verify` checks `linux-x64` only, so the `linux-arm64` archive, provenance and SBOM are verified by these commands alone.
+
+```bash
+R=IcodeNet/icode-engineering-intelligence-platform; T=v<x.y.z>-rc.1; SHA=<release commit sha>
+gh release view $T --repo $R --json assets,isDraft,isPrerelease \
+  --jq '{isDraft,isPrerelease,count:(.assets|length),names:[.assets[].name]|sort}'   # count 8, isDraft false; isPrerelease true for a candidate
+mkdir $T && cd $T && gh release download $T --repo $R && sha256sum -c *.sha256      # four OK lines
+for rid in linux-x64 linux-arm64; do
+  gh attestation verify eip-review-host-$rid.tar.gz --repo $R \
+    --signer-workflow $R/.github/workflows/release.yml \
+    --source-ref refs/tags/$T --source-digest $SHA --deny-self-hosted-runners
+  gh attestation verify eip-review-host-$rid.tar.gz --repo $R \
+    --predicate-type https://cyclonedx.org/bom \
+    --signer-workflow $R/.github/workflows/release.yml --source-ref refs/tags/$T
+  diff <(gh attestation verify eip-review-host-$rid.tar.gz --repo $R \
+      --predicate-type https://cyclonedx.org/bom \
+      --signer-workflow $R/.github/workflows/release.yml --source-ref refs/tags/$T \
+      --format json | jq -S '.[0].verificationResult.statement.predicate') \
+    <(jq -S . eip-review-host-$rid.cdx.json) && echo "$rid: the attested SBOM is the attached file"
+done
+gh workflow run eip-live-verify.yml --repo $R -f checks=release -f tag=$T
+```
+
+For the release, set `T=v<x.y.z>` on the same `SHA`; `isPrerelease` is then false. The provenance flags are the ones `fetch-review-host.sh` uses.

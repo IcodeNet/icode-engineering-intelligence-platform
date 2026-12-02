@@ -165,6 +165,14 @@ rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-version v1.2.0 --eip
 run --repos "${root}/one.txt" --eip-version v1.2.0 --eip-ref "${sha40}"
 if [[ ${rc} -eq 1 ]] && grep -qF 'is not the commit of v1.2.0' "${root}/out.log" && ! grep -q 'repos/acme-co' "${STUB_LOG}"; then pass "a SHA that is not the tag's commit stops the run"; else fail "a SHA that is not the tag's commit stops the run"; cat "${root}/out.log"; fi
 
+# a template without the commented eip-version line stops the run before any repository call
+mkdir -p "${root}/tpl/tools/rollout" "${root}/tpl/docs"
+cp "${script}" "${root}/tpl/tools/rollout/onboard.sh"
+sed -e 's|^      # eip-version: v[0-9.]*$|      # eip-version: v1.2.0-rc.1|' "${here}/../../../docs/workflow-template.yml" > "${root}/tpl/docs/workflow-template.yml"
+rm -rf "${STUB_FILES}"; : > "${STUB_LOG}"
+GH="${stub}" bash "${root}/tpl/tools/rollout/onboard.sh" --repos "${root}/one.txt" --eip-version v1.2.0 > "${root}/out.log" 2>&1; rc=$?
+if [[ ${rc} -eq 2 ]] && grep -qF "no line '      # eip-version: vX.Y.Z'" "${root}/out.log" && ! grep -qE 'repos/acme-co|-X' "${STUB_LOG}" && [[ ! -e "${STUB_FILES}" ]]; then pass "a template without the eip-version line stops the run"; else fail "a template without the eip-version line stops the run"; cat "${root}/out.log"; fi
+
 # failures stop before any repository call and write nothing
 fails_before_repos() { # fails_before_repos <label> <expected message> <rc> <args...>
   local label="$1" msg="$2" want="$3"; shift 3
