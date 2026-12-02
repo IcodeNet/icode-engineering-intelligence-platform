@@ -144,6 +144,10 @@ jobs:
     name: EIP baseline command reply
     needs: check
     if: ${{ needs.check.outputs.outcome == 'rejected' }}
+    # One explain or rejection reply at a time per pull request; a reply in progress is never cancelled.
+    concurrency:
+      group: eip-explain-${{ github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -175,6 +179,10 @@ jobs:
     name: EIP explain reply
     needs: check
     if: ${{ needs.check.outputs.outcome == 'explain' }}
+    # One explain or rejection reply at a time per pull request; a reply in progress is never cancelled.
+    concurrency:
+      group: eip-explain-${{ github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

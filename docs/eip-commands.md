@@ -63,6 +63,7 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 ### Explain: who and when
 
 - Anyone whose `permission` on the repository, read from the REST collaborators permission endpoint, is `read`, `write` or `admin` (triage reports `read`, maintain reports `write`). A commenter for whom the endpoint reports `none` or no answer gets no reply.
+- On a public repository the endpoint reports `read` for any GitHub user who is not a collaborator, so anyone on GitHub can run `/eip explain` on a pull request from a branch of the repository. The reply holds only what the public repository already shows: the finding from its findings artefact and texts from these docs.
 - Bots and apps get no reply.
 - The pull request must be open and come from a branch of this repository. On a fork pull request the findings artefact comes from a run whose files the fork controls, so it is refused with a reply that says so, as for a dismissal.
 - An id that is not in the findings of the head commit, text after the id, a closed pull request or a missing artefact gets a short reply that says why.
@@ -73,11 +74,11 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 
 - **No pull request code.** Nothing of the pull request is checked out or run; the only checkout is the EIP scripts at the pinned `eip-ref`.
 - **Inputs.** The comment reaches the script through an environment variable and must match `/eip explain <32 hex>` exactly.
-- **Allow-lists and the sanitiser.** From the finding, the reading job passes on only a catalogue key (an exact catalogue entry, a family name or `fallback`), a severity from the four levels, a status of `new` or `existing`, a path of letters, digits, `.`, `_`, `-` and `/`, a line number, two flags and the message through the sanitiser (no `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$`, `::` or links). The reply job checks every value again before it renders the template, and a value that fails a check is left out.
+- **Allow-lists and the sanitiser.** From the finding, the reading job passes on only a catalogue key (an exact catalogue entry, a family name or `fallback`), a severity from the four levels, a status of `new` or `existing`, a path of letters, digits, `.`, `_`, `-` and `/`, a line number, two flags and the message through the sanitiser (no `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$`, `::`, links or `GH-` issue references). The reply job checks every value again before it renders the template, and a value that fails a check is left out.
 - **Links.** Every link in the reply is the EIP repository's address followed by a `docs/` path from the catalogue, which the script and a test check.
 - **Least privilege.** The reading job has `actions: read` and `pull-requests: read`; the explain reply job has `pull-requests: write` only and never `contents: write`.
 - **Pinned actions.** Every action is pinned to a full commit SHA.
-- **One reply per comment.** The caller's concurrency group is keyed on the comment id, and each accepted command gets exactly one reply.
+- **One reply per comment.** The caller's concurrency group is keyed on the comment id, and each accepted command gets exactly one reply. The explain and rejection reply jobs also share a group per pull request (`eip-explain-<number>`) with `cancel-in-progress: false`, so replies on one pull request post one at a time.
 
 ## Verification
 

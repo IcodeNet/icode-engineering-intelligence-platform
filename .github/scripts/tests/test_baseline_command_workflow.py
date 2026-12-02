@@ -77,7 +77,14 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
             expected[name] = f"${{{{ needs.check.outputs.{output} }}}}"
             self.assertEqual(JOBS["check"]["outputs"][output], f"${{{{ steps.check.outputs.{output} }}}}")
         self.assertEqual(step["env"], expected)
-        self.assertNotIn("github.event", str(JOBS["explain"]))
+        self.assertNotIn("github.event", str(JOBS["explain"]["steps"]))
+
+    def test_reply_jobs_queue_per_pull_request_without_cancelling(self):
+        expected = {"group": "eip-explain-${{ github.event.issue.number }}", "cancel-in-progress": False}
+        self.assertEqual(JOBS["explain"]["concurrency"], expected)
+        self.assertEqual(JOBS["reply-rejected"]["concurrency"], expected)
+        for name in ("check", "record"):
+            self.assertNotIn("concurrency", JOBS[name])
 
     def test_rejected_reply_knows_the_verb(self):
         step = next(s for s in JOBS["reply-rejected"]["steps"] if "run" in s)

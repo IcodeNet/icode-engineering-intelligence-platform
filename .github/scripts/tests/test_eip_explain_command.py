@@ -33,7 +33,7 @@ CATALOGUE = cmd.load_catalogue()
 HOSTILE_MESSAGE = (
     "@octo-team <img src=x onerror=alert(1)> `code` [click](https://evil.example/x) ![i](https://evil.example/i.png) "
     "| col | # Heading **bold** $(id) ::set-output name=x::y ::error::boom www.evil.example javascript:alert(1) "
-    "&#64;team &lt;b&gt; ‮gnp.exe ​"
+    "&#64;team &lt;b&gt; \u202egnp.exe \u200b _www.evil.example __www.evil.example a_www.evil.example GH-12 __bold__"
 )
 
 
@@ -71,7 +71,9 @@ def assert_inert(test, body):
     for url in re.findall(r"\]\(([^)]*)\)", body):
         test.assertTrue(url.startswith(cmd.DOC_BASE + "docs/"), url)
     test.assertNotRegex(body, r"https?://(?!github\.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/)")
-    test.assertNotIn("www.", body)
+    test.assertNotIn("www.", body.lower())
+    test.assertNotRegex(body, r"(?i)\bGH-[0-9]")
+    test.assertNotIn("__", body)
     test.assertNotIn("‮", body)
     test.assertNotIn("​", body)
 
@@ -167,6 +169,19 @@ class ExplainFieldsTests(unittest.TestCase):
             self.assertEqual(self.fields(Line=line)["line"], "", line)
         self.assertEqual(self.fields(File="https://evil.example/x")["file"], "")
         self.assertEqual(self.fields(File="")["file"], "")
+
+    def test_one_parser_serves_the_id_check_and_the_lookup(self):
+        data = json.dumps({"findings": [finding(), finding(Message="second copy"), {"Rule": "SecretScan", "fingerprintV2": OTHER_FP},
+                                        {"Rule": "x", "fingerprintV2": "NOT-HEX"}, "junk"]}).encode()
+        parsed = cmd.parse_findings(data)
+        self.assertEqual(sorted(parsed), sorted([FP, OTHER_FP]))
+        self.assertEqual(cmd.finding_ids(parsed), cmd.finding_ids(data))
+        self.assertEqual(cmd.finding_ids(parsed), {FP: "PrRisk", OTHER_FP: "SecretScan"})
+        self.assertEqual(cmd.find_finding(parsed, FP)["Message"], finding()["Message"])
+        self.assertIs(cmd.find_finding(data, "1" * 32), None)
+        for bad in (b"{", b'{"findings": {}}', b"[]"):
+            with self.assertRaises(cmd.Rejected):
+                cmd.parse_findings(bad)
 
     def test_missing_finding_is_an_unknown_id(self):
         with self.assertRaises(cmd.Rejected) as ctx:

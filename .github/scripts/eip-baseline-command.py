@@ -152,26 +152,28 @@ def parse_command(body):
 
 
 _REASON_KEEP = re.compile(r"[^\w .,;:()'/+=%?!-]", re.UNICODE)
-_WWW = re.compile(r"(?i)\b(www)\.")
+_WWW = re.compile(r"(?i)(www)\.")
+_GH_REF = re.compile(r"(?i)\b(gh)-(?=[0-9])")
 
 
 def sanitise_reason(raw):
     """Reduce a reason to plain text that cannot inject Markdown, HTML, mentions, workflow commands or outputs.
 
-    Unicode is normalised (NFKC); every character outside letters, digits, `_`, space and `.,;:()'/+=%&?!-` becomes a space
-    (so `@`, `&`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go); a run of colons
-    becomes a space, `//` becomes `/ /` and a word-initial `www.` becomes `www .`, so no workflow command or link forms;
-    white space is collapsed;
+    Unicode is normalised (NFKC); every character outside letters, digits, space and `.,;:()'/+=%?!-` becomes a space (so
+    `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go, and no emphasis
+    forms); a run of colons becomes a space, `//` becomes `/ /`, every `www.` becomes `www .` and `GH-` before a digit
+    becomes `GH -`, so no workflow command, link or issue reference forms; white space is collapsed;
     the text is cut to REASON_MAX characters. Returns "" when nothing readable is left.
     """
     if not isinstance(raw, str):
         return ""
     text = unicodedata.normalize("NFKC", raw)
     text = "".join(" " if unicodedata.category(ch).startswith("C") else ch for ch in text)
-    text = _REASON_KEEP.sub(" ", text)
+    text = _REASON_KEEP.sub(" ", text).replace("_", " ")  # `_` is a word character, so it goes on its own
     text = re.sub(r":{2,}", " ", text)  # no `::` sequence, so the text can never form a workflow command
     text = re.sub(r"/{2,}", "/ /", text)  # no `//`, so `scheme://host` cannot become a link
-    text = _WWW.sub(r"\1 .", text)  # no `www.` at the start of a word, so a bare host cannot become a link
+    text = _WWW.sub(r"\1 .", text)  # no `www.` anywhere, so a bare host cannot become a link
+    text = _GH_REF.sub(r"\1 -", text)  # no `GH-` before a digit, so no issue reference forms
     text = re.sub(r"\s+", " ", text).strip()
     text = text[:REASON_MAX].rstrip()
     return text if re.search(r"[^\W_]", text) else ""
@@ -197,8 +199,9 @@ def permission_allows(answer, allowed=ALLOWED_PERMISSIONS):
 # The findings artefact
 # ---------------------------------------------------------------------------------------------------------------------
 
-def finding_ids(findings_bytes):
-    """Map each v2 fingerprint in findings.json to its rule (or None when the rule is not a plain rule name)."""
+def parse_findings(findings_bytes):
+    """Map each v2 fingerprint in findings.json to the first finding object that carries it. The one parser of the
+    artefact: `finding_ids` and `find_finding` read its result."""
     try:
         doc = json.loads(findings_bytes.decode("utf-8"), parse_constant=_pub._reject_constant)
     except (ValueError, RecursionError, UnicodeDecodeError):
@@ -206,14 +209,24 @@ def finding_ids(findings_bytes):
     findings = doc.get("findings") if isinstance(doc, dict) else None
     if not isinstance(findings, list):
         raise Rejected("bad-artefact")
-    ids = {}
+    by_fingerprint = {}
     for f in findings:
         if not isinstance(f, dict):
             continue
         fp = f.get("fingerprintV2", f.get("FingerprintV2"))
         if isinstance(fp, str) and FINGERPRINT.fullmatch(fp):
-            rule = f.get("Rule", f.get("rule"))
-            ids.setdefault(fp, rule if isinstance(rule, str) and RULE.fullmatch(rule) else None)
+            by_fingerprint.setdefault(fp, f)
+    return by_fingerprint
+
+
+def finding_ids(findings):
+    """Map each v2 fingerprint to its rule (or None when the rule is not a plain rule name). Takes the bytes of
+    findings.json or the result of `parse_findings`."""
+    parsed = findings if isinstance(findings, dict) else parse_findings(findings)
+    ids = {}
+    for fp, f in parsed.items():
+        rule = f.get("Rule", f.get("rule"))
+        ids[fp] = rule if isinstance(rule, str) and RULE.fullmatch(rule) else None
     return ids
 
 
@@ -228,6 +241,11 @@ def fetch_findings(gh, repo, artefact_name, head_sha, work_dir):
     found = []
     for run in runs if isinstance(runs, list) else []:
         if not isinstance(run, dict) or type(run.get("id")) is not int or run.get("head_sha") != head_sha:
+            continue
+        # Only runs of this repository's own branches: a fork's run on the same commit is a run the fork controls.
+        head_repository = run.get("head_repository")
+        head_name = head_repository.get("full_name") if isinstance(head_repository, dict) else None
+        if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
             continue
         listing = gh.api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={query}&per_page=100") or {}
         found += [
@@ -365,17 +383,11 @@ def load_catalogue(path=CATALOGUE_PATH):
     return doc
 
 
-def find_finding(findings_bytes, fingerprint):
-    """The first finding object whose v2 fingerprint is `fingerprint`, or None."""
-    try:
-        doc = json.loads(findings_bytes.decode("utf-8"), parse_constant=_pub._reject_constant)
-    except (ValueError, RecursionError, UnicodeDecodeError):
-        raise Rejected("bad-artefact")
-    findings = doc.get("findings") if isinstance(doc, dict) else None
-    for f in findings if isinstance(findings, list) else []:
-        if isinstance(f, dict) and f.get("fingerprintV2", f.get("FingerprintV2")) == fingerprint:
-            return f
-    return None
+def find_finding(findings, fingerprint):
+    """The first finding object whose v2 fingerprint is `fingerprint`, or None. Takes the bytes of findings.json or the
+    result of `parse_findings`."""
+    parsed = findings if isinstance(findings, dict) else parse_findings(findings)
+    return parsed.get(fingerprint)
 
 
 def _field(finding, *names):
@@ -623,12 +635,12 @@ def run_check(gh, environ, work_dir):
         head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
         if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
             raise Rejected("fork-pr")
-        findings_bytes = fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir)
-        ids = finding_ids(findings_bytes)
+        parsed = parse_findings(fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir))
+        ids = finding_ids(parsed)
         if fingerprint not in ids:
             raise Rejected("unknown-id")
         if verb == "explain":
-            fields = explain_fields(find_finding(findings_bytes, fingerprint), load_catalogue())
+            fields = explain_fields(find_finding(parsed, fingerprint), load_catalogue())
     except Rejected as rejected:
         print(f"::notice title=EIP baseline command rejected::{REJECTIONS[rejected.code]}")
         return {"outcome": "rejected", "code": rejected.code, **base}
