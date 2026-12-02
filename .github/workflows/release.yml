@@ -5,8 +5,8 @@
 # (re-checks the digests of every archive, every SBOM and the release notes, then publishes). The build, sbom and attest jobs run once per
 # architecture (a matrix over linux-x64 and linux-arm64); the arm64 build runs on a GitHub-hosted arm64 runner (ubuntu-24.04-arm), so its
 # smoke test runs the binary natively. Each architecture has its own archive, SBOM, digests and attestations. Releases are immutable once published,
-# so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
-# pushes the version tag; the workflow does the rest. A tag with a suffix (v1.5.0-rc.1) is published as a
+# so this workflow attaches the assets to a draft release and publishes it afterwards. The workflow
+# runs when a version tag is created (the cut release workflow creates it after the owner's approval) and does the rest. A tag with a suffix (v1.5.0-rc.1) is published as a
 # pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
 # the run stamp). The release notes are the tag's section of CHANGELOG.md when there is one, else generated notes.
 # The build is .github/scripts/build-release.sh, the SBOM is .github/scripts/generate-sbom.sh and its check is validate-sbom.sh; the
