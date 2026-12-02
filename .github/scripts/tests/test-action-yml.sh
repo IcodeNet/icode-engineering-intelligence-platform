@@ -3,12 +3,13 @@
 # interpolates an expression (values reach scripts through env), every run step names a shell, and the inputs and
 # outputs the documentation lists exist. It also checks that every actions/checkout step of action.yml and of the
 # reusable and reporting workflows sets persist-credentials: false (a later step that needs a credential passes it to
-# that one command), and that allow-head-policy-gating is declared and documented.
+# that one command; every workflow under .github/workflows is checked), that the tag fetch masks and scopes its
+# credential, and that allow-head-policy-gating is declared and documented.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 python3 -I - "${here}/../../../action.yml" "${here}/../../.." <<'PY'
-import os, re, sys, yaml
+import glob, os, re, sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
 root = sys.argv[2]
 errors = []
@@ -46,10 +47,8 @@ if doc["inputs"]["allow-head-policy-gating"].get("default") != "false":
 # Every checkout leaves no credential on disk.
 def checkout_files():
     yield os.path.join(root, "action.yml")
-    wf = os.path.join(root, ".github", "workflows")
-    for name in ("eip-pr-review.yml", "eip-trend-report.yml", "eip-trend-issue.yml", "eip-ai-eval.yml",
-                 "eip-self-test.yml", "eip-record-pr-outcome.yml", "release.yml", "eip-release-dry-run.yml", "ci.yml"):
-        yield os.path.join(wf, name)
+    for path in sorted(glob.glob(os.path.join(root, ".github", "workflows", "*.yml"))):
+        yield path
 
 def all_steps(node):
     if isinstance(node, dict):
@@ -70,6 +69,25 @@ for path in checkout_files():
                 errors.append(f"{os.path.basename(path)}: checkout '{step.get('name', '?')}' does not set persist-credentials: false")
 if checkouts == 0:
     errors.append("no checkout step found; the persist-credentials check is not running")
+
+# The eip-version tag fetch masks the credential first, passes it through the environment of the one git command, scopes
+# it to the server URL of the run, and no plain tag fetch remains.
+wf_text = open(os.path.join(root, ".github", "workflows", "eip-pr-review.yml")).read()
+fetches = re.findall(r'git fetch[^\n]*"refs/tags/[^\n]*', wf_text)
+if len(fetches) < 2:
+    errors.append("expected the eip-version tag fetch in both bootstrap and review-host jobs")
+for m in re.finditer(r'git fetch[^\n]*refs/tags/', wf_text):
+    prefix = wf_text[max(0, m.start() - 600):m.start()]
+    mask = prefix.rfind("::add-mask::${auth}")
+    cfg = prefix.rfind("GIT_CONFIG_COUNT=1")
+    if mask < 0 or cfg < 0 or mask > cfg or "GIT_CONFIG_VALUE_0=" not in prefix[cfg:]:
+        errors.append("a tag fetch runs without a preceding ::add-mask:: and GIT_CONFIG credential")
+    if "GIT_CONFIG_KEY_0=\"http.${EIP_SERVER_URL}/.extraheader\"" not in prefix[cfg:]:
+        errors.append("the tag fetch credential is not scoped to ${EIP_SERVER_URL}")
+if "https://github.com/.extraheader" in wf_text:
+    errors.append("the extraheader key hard-codes https://github.com/")
+if wf_text.count("EIP_SERVER_URL: ${{ github.server_url }}") != len(fetches):
+    errors.append("each tag fetch step must set EIP_SERVER_URL from github.server_url")
 
 # The reusable workflow declares the opt-in and the documentation lists it.
 review = yaml.safe_load(open(os.path.join(root, ".github", "workflows", "eip-pr-review.yml")))

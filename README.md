@@ -357,6 +357,10 @@ EIP grows into an engineering quality operating system that:
 
 ---
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for the supported versions, the scope and how to report a vulnerability privately.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).

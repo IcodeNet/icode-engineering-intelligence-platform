@@ -364,6 +364,7 @@ jobs:
           EIP_REF: ${{ inputs.eip-ref }}
           EIP_VERSION: ${{ inputs.eip-version }}
           EIP_REPO_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          EIP_SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
           if [[ -z "${EIP_REF}" ]]; then
@@ -378,7 +379,7 @@ jobs:
           # The checkout keeps no credential, so the token reaches this one command through the environment.
           auth="$(printf 'x-access-token:%s' "${EIP_REPO_TOKEN}" | base64 | tr -d '\n')"
           echo "::add-mask::${auth}"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${EIP_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
             git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
           tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
           head_sha="$(git rev-parse HEAD)"
@@ -417,13 +418,9 @@ jobs:
           token: ${{ secrets.eip-repo-token || github.token }}
           persist-credentials: false
 
-      - name: Warn that the bootstrap path is not pinned
+      - name: Warn that the bootstrap engine is deprecated and not pinned
         if: ${{ inputs.eip-ref == '' }}
-        run: echo "::warning title=EIP not pinned::eip-ref is empty, so the bootstrap scripts come from the EIP default branch. Set eip-ref to a release tag or full commit SHA to pin them."
-
-      - name: Warn that the bootstrap engine is deprecated
-        if: ${{ inputs.eip-ref == '' }}
-        run: echo "::warning title=EIP bootstrap engine deprecated::eip-ref is empty, so the deprecated bootstrap engine runs. It lacks the new features (no AI review, baseline, ingest, organisation policy, SARIF or risk dimensions) and is planned for removal. Set eip-ref to a release tag or full commit SHA to run the Review Host."
+        run: echo "::warning title=EIP bootstrap engine deprecated and not pinned::eip-ref is empty, so the deprecated bootstrap engine runs with scripts from the EIP default branch. It lacks the new features (no AI review, baseline, ingest, organisation policy, SARIF or risk dimensions) and is planned for removal. Set eip-ref to a release tag or full commit SHA to pin the scripts and run the Review Host."
 
       # --- Prebuilt binary (eip-version) ---
       # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
@@ -982,6 +979,7 @@ jobs:
         env:
           EIP_VERSION: ${{ inputs.eip-version }}
           EIP_REPO_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          EIP_SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
           if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
@@ -992,7 +990,7 @@ jobs:
           # The checkout keeps no credential, so the token reaches this one command through the environment.
           auth="$(printf 'x-access-token:%s' "${EIP_REPO_TOKEN}" | base64 | tr -d '\n')"
           echo "::add-mask::${auth}"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${EIP_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
             git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
           tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
           head_sha="$(git rev-parse HEAD)"
