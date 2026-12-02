@@ -118,6 +118,11 @@ on:
         required: false
         default: 0
         type: number
+      runs-on:
+        description: "Runner for the review and the baseline jobs: a single label (default ubuntu-latest) or a JSON array of labels as a string, for example [\"self-hosted\",\"linux\",\"x64\"], to run on self-hosted runners (for example next to an Ollama server). With eip-version set the runner must be Linux x64, because the prebuilt Review Host is a linux-x64 binary; a build from source (eip-version empty) needs a runner on which actions/setup-dotnet can install .NET 10. A self-hosted runner for a public repository runs code of pull requests from forks: use ephemeral runners that are dedicated to the repository, and see Self-hosted runners in docs/cross-repo-consumption.md."
+        required: false
+        default: ubuntu-latest
+        type: string
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -184,7 +189,7 @@ jobs:
     name: EIP deterministic review
     # Pull request runs, and merge queue runs (merge_group events), where the range comes from the merge group.
     if: ${{ github.event.pull_request.number != null || github.event.merge_group.head_sha != null }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     timeout-minutes: 15  # cap job duration
     outputs:
       policy-source-used: ${{ steps.policy.outputs.source-used }}
@@ -202,6 +207,22 @@ jobs:
             echo "::error::artifact-retention-days must be an integer from 1 to 90, got '${EIP_RETENTION_DAYS}'"
             exit 1
           fi
+
+      # The prebuilt Review Host is a linux-x64 binary, so a runner that selects one by eip-version must be Linux x64.
+      # A build from source needs .NET 10, which actions/setup-dotnet installs on a runner that can reach its download host.
+      - name: Check the runner
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_RUNNER_OS: ${{ runner.os }}
+          EIP_RUNNER_ARCH: ${{ runner.arch }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${EIP_VERSION}" && ( "${EIP_RUNNER_OS}" != "Linux" || "${EIP_RUNNER_ARCH}" != "X64" ) ]]; then
+            echo "::error::eip-version selects the prebuilt Review Host, a linux-x64 binary, but this runner is ${EIP_RUNNER_OS} ${EIP_RUNNER_ARCH}. Use a Linux x64 runner in runs-on, or leave eip-version empty to build the Review Host from eip-ref (needs .NET 10)."
+            exit 1
+          fi
+          echo "EIP runner: ${EIP_RUNNER_OS} ${EIP_RUNNER_ARCH}"
 
       # --- Checkout & diff ---
       - name: Validate fetch-depth
@@ -1023,7 +1044,7 @@ jobs:
       && inputs.publish-baseline == true
       && !startsWith(github.event_name, 'pull_request')
       && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1038,6 +1059,22 @@ jobs:
             echo "::error::baseline-retention-days must be an integer from 1 to 90, got '${EIP_RETENTION_DAYS}'"
             exit 1
           fi
+
+      # The prebuilt Review Host is a linux-x64 binary, so a runner that selects one by eip-version must be Linux x64.
+      # A build from source needs .NET 10, which actions/setup-dotnet installs on a runner that can reach its download host.
+      - name: Check the runner
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_RUNNER_OS: ${{ runner.os }}
+          EIP_RUNNER_ARCH: ${{ runner.arch }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${EIP_VERSION}" && ( "${EIP_RUNNER_OS}" != "Linux" || "${EIP_RUNNER_ARCH}" != "X64" ) ]]; then
+            echo "::error::eip-version selects the prebuilt Review Host, a linux-x64 binary, but this runner is ${EIP_RUNNER_OS} ${EIP_RUNNER_ARCH}. Use a Linux x64 runner in runs-on, or leave eip-version empty to build the Review Host from eip-ref (needs .NET 10)."
+            exit 1
+          fi
+          echo "EIP runner: ${EIP_RUNNER_OS} ${EIP_RUNNER_ARCH}"
 
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
