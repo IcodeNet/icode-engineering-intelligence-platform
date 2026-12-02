@@ -304,7 +304,7 @@ The workflow then posts the fixes as `suggestion` blocks in one review, at most 
 - the token cannot write pull requests (a Dependabot run, or a caller that grants `pull-requests: read` only);
 - the same fix was already posted for the head commit, so a re-run does not repeat it; a new commit gets its own comments, and GitHub marks the old ones outdated.
 
-A finding that is suppressed gets no comment. The comment text is escaped, and a replacement that contains backticks is placed inside a longer fence, so it cannot close the block early. If GitHub refuses the review because a line is outside the diff, the script posts the comments one by one and skips the ones GitHub refuses.
+The `suggestions` input belongs to the reusable workflow; the composite action does not post suggestions, though it still writes `fix` and `fixes` to the artefacts. A finding that is suppressed gets no comment. The comment text is escaped, and a replacement that contains backticks is placed inside a longer fence, so it cannot close the block early. If GitHub refuses the review because a line is outside the diff, the script posts the comments one by one and skips the ones GitHub refuses.
 
 ## Suppressions with expiry
 
