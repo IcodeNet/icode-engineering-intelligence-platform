@@ -17,6 +17,7 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | `action.yml` | Composite action that runs the prebuilt Review Host as a step; its scripts are in `.github/scripts/` |
 | `.github/scripts/` | Helpers for the PR comment, baseline, ingest, outcome payload and the composite action |
 | `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
+| `tools/integrations/` | `findings-to-issues.sh` opens GitHub issues from `findings.json`; `findings-to-boards.sh` runs `.github/scripts/create-ado-work-items.sh` for Azure Boards |
 | `schemas/` | JSON Schemas of `findings.json`, `run-summary.json`, `routing.json` and `baseline.json` (`docs/artefact-schemas.md`) |
 | `docs/` | Onboarding, integrations, AI providers, Azure AI setup, AI evaluation, roadmap, workflow template, and the wiki pages under `docs/wiki/` |
 
