@@ -1,0 +1,20 @@
+diff --git a/src/server/reports/csv.ts b/src/server/reports/csv.ts
+--- a/src/server/reports/csv.ts
++++ b/src/server/reports/csv.ts
+@@ -2,3 +2,16 @@
+ 
+ export interface Row { sku: string; units: number }
+ 
++export function toCsv(rows: Row[]): string {
++  const lines = ['sku,units'];
++  for (let i = 0; i <= rows.length; i++) {
++    lines.push(`${rows[i].sku},${rows[i].units}`);
++  }
++  return lines.join('\n');
++}
++
++export function copyReport(source: string, target: string): void {
++  const input = createReadStream(source);
++  const output = createWriteStream(target);
++  input.pipe(output);
++}

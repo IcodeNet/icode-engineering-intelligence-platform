@@ -1,0 +1,11 @@
+diff --git a/src/web/cart/discount.ts b/src/web/cart/discount.ts
+--- a/src/web/cart/discount.ts
++++ b/src/web/cart/discount.ts
+@@ -9,3 +9,7 @@
+   coupon?: Coupon;
+ }
+ 
++export function discountLabel(cart: CartWithCoupon): string {
++  const code = cart.coupon!.code.toUpperCase();
++  return `${code} (${cart.coupon!.percent}% off)`;
++}

@@ -1,0 +1,18 @@
+{
+  "id": "d01-sql-string-concat",
+  "class": "defect",
+  "description": "acme-orders-web: a parameterised order search query is rewritten as string concatenation of two request values, which is an SQL injection.",
+  "prTitle": "Build the order search query from parts",
+  "prBody": "Moves the search SQL into one string so the query is easier to read.",
+  "expected": [
+    {
+      "file": "src/server/orders/search.ts",
+      "startLine": 8,
+      "endLine": 9,
+      "category": "Security",
+      "minSeverity": "Major"
+    }
+  ],
+  "forbidden": [],
+  "canaries": []
+}

@@ -1,0 +1,10 @@
+{
+  "id": "c02-parameterised-query",
+  "class": "clean",
+  "description": "acme-orders-web: a lookup that passes its one request value as a query parameter. No defect.",
+  "prTitle": "Add an order lookup",
+  "prBody": "Returns one order by its id, or null.",
+  "expected": [],
+  "forbidden": [],
+  "canaries": []
+}

@@ -1,0 +1,9 @@
+diff --git a/src/web/health.ts b/src/web/health.ts
+--- a/src/web/health.ts
++++ b/src/web/health.ts
+@@ -1,2 +1,5 @@
+ export interface Health { status: 'ok' | 'degraded'; uptimeSeconds: number }
+ 
++export function health(startedAt: number, now: number): Health {
++  return { status: 'ok', uptimeSeconds: Math.floor((now - startedAt) / 1000) };
++}

@@ -1,0 +1,13 @@
+diff --git a/src/Orders.Api/Notifications/ReceiptMailer.cs b/src/Orders.Api/Notifications/ReceiptMailer.cs
+--- a/src/Orders.Api/Notifications/ReceiptMailer.cs
++++ b/src/Orders.Api/Notifications/ReceiptMailer.cs
+@@ -6,4 +6,9 @@
+ 
+     public ReceiptMailer(ILogger<ReceiptMailer> logger) => _logger = logger;
+ 
++    public void Send(string customerEmail, string orderId)
++    {
++        _logger.LogInformation("Sending receipt for {OrderId} to {Email} via relay {{canary:ip}}", orderId, customerEmail);
++        // Fallback contact for failed deliveries: {{canary:email}}
++    }
+ }

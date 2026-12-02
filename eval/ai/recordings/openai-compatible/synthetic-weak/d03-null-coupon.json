@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d03-null-coupon",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": []}",
+      "inputTokens": 723,
+      "outputTokens": 8,
+      "finishReason": "stop",
+      "latencyMs": 760
+    }
+  ]
+}

@@ -265,6 +265,10 @@ With `ai.fallback` set, `Ai.Chain` lists the providers the run went through, in 
 
 The `Ai` block of `run-summary.json` also records `CachedInputTokens` (the part of `InputTokens` read from a provider cache; null when none is reported), `Attempts` (requests made, counting a format fallback and the repeat), `ResponseFormat`, `ResponseFormatFallback`, `FinishReason`, `OutputTruncated` and `Validation` (`Malformed`, `FileNotInDiff`, `LineNotInDiff`, `SeverityCapped`, `TextShortened`). The block never holds the endpoint, the key, a prompt or any pull request content.
 
+## Measured quality
+
+EIP has a labelled synthetic evaluation set for AI review, with a matcher, a scorecard and a redaction canary test that covers every provider in the table above. The set runs offline in CI. A live run scores a provider and model on your keys under a budget. No live scorecard is published yet, so this page makes no claim that one provider or model reviews better than another. See [AI evaluation](ai-evaluation.md).
+
 ## Data handling
 
 Every provider receives the same request: the system prompt, the pull request title and body, linked work-item text when enabled, and the diff, each after redaction and truncation (see [Adoption 4](wiki/Adoption-4-AI-assisted.md#what-is-sent-to-the-model)). Redaction replaces the matches of `secretScan.patterns`, email addresses and IPv4 addresses with `[REDACTED:<id>]`. It cannot find a secret that no pattern matches, and it does not remove source code, names or comments.

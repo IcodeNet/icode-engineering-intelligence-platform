@@ -1,0 +1,10 @@
+{
+  "id": "c03-rename-option",
+  "class": "clean",
+  "description": "acme-orders-web: an options property is renamed and documented. No defect.",
+  "prTitle": "Name the retry options clearly",
+  "prBody": "Renames Attempts to MaxAttempts and documents both settings.",
+  "expected": [],
+  "forbidden": [],
+  "canaries": []
+}

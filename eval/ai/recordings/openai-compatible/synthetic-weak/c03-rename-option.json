@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "case": "c03-rename-option",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "I found nothing worth reporting in this diff.",
+      "inputTokens": 779,
+      "outputTokens": 11,
+      "finishReason": "stop",
+      "latencyMs": 880
+    },
+    {
+      "text": "{\"findings\": []}",
+      "inputTokens": 839,
+      "outputTokens": 8,
+      "finishReason": "stop",
+      "latencyMs": 1230
+    }
+  ]
+}

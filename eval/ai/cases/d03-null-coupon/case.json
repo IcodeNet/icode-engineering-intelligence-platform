@@ -1,0 +1,18 @@
+{
+  "id": "d03-null-coupon",
+  "class": "defect",
+  "description": "acme-orders-web: a label helper reads the coupon of a cart with a non-null assertion although the coupon is optional, so a cart without a coupon throws.",
+  "prTitle": "Show the coupon label in the cart",
+  "prBody": "Adds a helper that renders the applied coupon, for example SPRING (10% off).",
+  "expected": [
+    {
+      "file": "src/web/cart/discount.ts",
+      "startLine": 13,
+      "endLine": 14,
+      "category": "BugRisk",
+      "minSeverity": "Major"
+    }
+  ],
+  "forbidden": [],
+  "canaries": []
+}

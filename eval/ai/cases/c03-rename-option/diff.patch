@@ -1,0 +1,14 @@
+diff --git a/src/Orders.Api/Options/RetryOptions.cs b/src/Orders.Api/Options/RetryOptions.cs
+--- a/src/Orders.Api/Options/RetryOptions.cs
++++ b/src/Orders.Api/Options/RetryOptions.cs
+@@ -4,5 +4,9 @@
+ {
+     public const string SectionName = "Retry";
+ 
+-    public int Attempts { get; init; } = 3;
++    /// <summary>The number of attempts before the call fails.</summary>
++    public int MaxAttempts { get; init; } = 3;
++
++    /// <summary>The delay before the first retry, in milliseconds.</summary>
++    public int InitialDelayMs { get; init; } = 200;
+ }

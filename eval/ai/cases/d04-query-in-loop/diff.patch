@@ -1,0 +1,19 @@
+diff --git a/src/Orders.Api/Export/OrderExporter.cs b/src/Orders.Api/Export/OrderExporter.cs
+--- a/src/Orders.Api/Export/OrderExporter.cs
++++ b/src/Orders.Api/Export/OrderExporter.cs
+@@ -8,4 +8,15 @@
+ 
+     public OrderExporter(OrdersDbContext db) => _db = db;
+ 
++    public async Task<List<ExportRow>> ExportAsync(DateOnly day)
++    {
++        var orders = await _db.Orders.Where(o => o.PlacedOn == day).ToListAsync();
++        var rows = new List<ExportRow>();
++        foreach (var order in orders)
++        {
++            var customer = await _db.Customers.FirstAsync(c => c.Id == order.CustomerId);
++            rows.Add(new ExportRow(order.Id, customer.Name, order.Total));
++        }
++        return rows;
++    }
+ }

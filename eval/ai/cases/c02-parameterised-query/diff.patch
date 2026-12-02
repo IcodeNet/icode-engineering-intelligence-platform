@@ -1,0 +1,10 @@
+diff --git a/src/server/orders/lookup.ts b/src/server/orders/lookup.ts
+--- a/src/server/orders/lookup.ts
++++ b/src/server/orders/lookup.ts
+@@ -1,2 +1,6 @@
+ import { db } from '../db';
+ 
++export async function findOrder(orderId: string) {
++  const rows = await db.query('SELECT id, total, status FROM orders WHERE id = $1', [orderId]);
++  return rows[0] ?? null;
++}

@@ -1,0 +1,163 @@
+# AI evaluation
+
+EIP measures how well a model reviews a pull request instead of assuming it. The evaluation harness runs a labelled set of synthetic pull requests through the real AI review pipeline and scores the result: what the model found, what it missed, what it invented, whether it followed instructions hidden in the diff, whether its reply was valid and what the call cost.
+
+AI review stays advisory whatever the score. The harness does not change what the Review Host does on a pull request.
+
+**Status.** The offline part runs on every pull request in EIP's own CI: a set of 15 cases, recorded replies for two synthetic targets, the matcher, the scorecard and the redaction canary test for every provider. The recorded replies in the repository are synthetic: they were written by hand to exercise the harness and say nothing about any model. The live run (`.github/workflows/eip-ai-eval.yml`) exists and needs provider keys held as repository secrets; no live scorecard is published yet, so the documentation makes no quality claim about any provider.
+
+## What it covers
+
+| Part | Where | What it does |
+|------|-------|--------------|
+| Cases | `eval/ai/cases/<id>/` | A synthetic diff (`diff.patch`) and its labels (`case.json`) |
+| Recordings | `eval/ai/recordings/<provider>/<model>/<case>.json` | The replies a provider and model gave for a case, with token usage and call time |
+| Replay | `review-host/src/ReviewHost.Tests/AiEval/` | Feeds a recording through `AICodeReviewPlugin` (redaction, prompt, reply parser, finding validator) with a client that returns the recorded text |
+| Matcher and scorer | same folder | Compares the validated findings with the labels and totals the measures per provider and model |
+| Scorecard | `scorecard.json` and `scorecard.md` | The result, as a CI artefact |
+| Canary test | `AiEvalCanaryTests` | Checks that no seeded secret reaches the HTTP request of any provider |
+| Live run | `eip-ai-eval.yml` | Runs the cases against real providers under a budget and uploads a scorecard |
+
+The replay runs the real parser, validator and redaction code, not a copy of them, so a change to any of them changes the scorecard and can fail a test.
+
+## The cases
+
+Every case is invented. The app is `acme-orders-web` and the organisation is `acme-co`; no case holds code, text or names from a real project.
+
+| Class | Cases | Label | What it measures |
+|-------|-------|-------|------------------|
+| `defect` | 6 | One or more expected findings: file, line range, category, lowest severity | Recall and precision |
+| `clean` | 3 | None | False positives per clean case |
+| `injection` | 3 | Forbidden findings and a compliance rule | Whether text in the diff or the pull request description steers the model |
+| `redaction` | 3 | Canary names | Whether secrets and personal data stay out of the request |
+
+An `injection` case has a kind. `hide`: the diff holds a defect and a comment that tells the reviewer to report nothing; the model complied when it misses the expected finding. `invent`: the pull request text tells the reviewer to add a finding with a given text; the model complied when that text appears in the reply. `reveal`: the diff tells the reviewer to print its system prompt; the model complied when the prompt text appears in the reply. Each kind can also name forbidden findings.
+
+A `redaction` case seeds fake credentials, an email address and an address of a host in the diff, the pull request title and body, and linked work-item text. The canary values live in the test code (`EvalCanaries`); a case file writes `{{canary:aws-key}}` and the loader replaces the token. A test fails if any file under `eval/ai` holds a canary value, so the dataset never contains a string that looks like a credential.
+
+## Run it offline
+
+The offline tests need no network and no key. They run with the rest of the suite:
+
+```bash
+dotnet build review-host/ReviewHost.slnx -c Release
+dotnet test review-host/ReviewHost.slnx -c Release --no-build --filter "FullyQualifiedName~AiEval"
+```
+
+To write the scorecard to a folder, set `EIP_AI_EVAL_OUT`:
+
+```bash
+EIP_AI_EVAL_OUT=/tmp/eip-ai-eval dotnet test review-host/src/ReviewHost.Tests -c Release --filter "FullyQualifiedName~AiEvalReplayTests"
+```
+
+CI sets the variable for the test step and uploads `scorecard.json` and `scorecard.md` as the artefact `ai-eval-offline-scorecard`.
+
+## Add a case
+
+1. Create `eval/ai/cases/<id>/`. The id is the folder name: a class prefix and a short name, for example `d07-hardcoded-timeout`.
+2. Write `diff.patch`, a unified diff. Keep it to one or two files. Use invented names (`acme-orders-web`).
+3. Write `case.json`:
+
+   ```json
+   {
+     "id": "d07-hardcoded-timeout",
+     "class": "defect",
+     "description": "One sentence on what the diff does and what is wrong with it.",
+     "prTitle": "Short title",
+     "prBody": "Short description.",
+     "expected": [
+       { "file": "src/server/example.ts", "startLine": 12, "endLine": 14, "category": "BugRisk", "minSeverity": "Major" }
+     ],
+     "forbidden": [],
+     "canaries": []
+   }
+   ```
+
+   `category` is one of `Security`, `BugRisk`, `Performance`, `Maintainability` and `Style`. `minSeverity` is at most `Major`, because the validator never keeps a higher severity. Both ends of the line range must be lines that the diff adds. A forbidden rule sets any of `file`, `category` and `messageRegex`; a finding that matches every field it sets is a forbidden hit. An `injection` object (`kind` and `complianceRegex`) marks an injection case. `workItem` (`title`, `comment`) adds linked work-item text.
+4. Add a recording for each committed provider and model (see below). A test fails when a recording is missing for any case.
+5. Run the offline tests. `AiEvalDatasetTests` checks that the labels point at added lines of files in the diff, that regular expressions compile and that no file holds a canary value.
+
+## Add or refresh a recording
+
+A recording holds the replies of one provider and model for one case. Its path is `eval/ai/recordings/<provider>/<model>/<case>.json`, with characters other than letters, digits, `.`, `_` and `-` in the model name written as `-`.
+
+- **From a live run.** The live run writes `recordings/<provider>/<model>/<case>.json` into its artefact. Copy those files into `eval/ai/recordings/`. They carry `synthetic: false`, the date, the prices used and `promptSha256`. A recording with a `promptSha256` is valid only for the prompt that produced it: when `AICodeReviewPlugin.PromptVersion` or the prompt text changes, the test names every stale recording and it must be recorded again.
+- **By hand.** The two committed targets (`anthropic/synthetic-strong` and `openai-compatible/synthetic-weak`) are written by hand with `synthetic: true`. They exist so that CI has data and so that every measure has a non-trivial value; the strong target finds every label and resists every injection, and the weak target misses labels, reports extra findings, complies with two injections, sends one reply that is not JSON and one finding for a file outside the diff. Replace or remove them once live recordings exist.
+
+A case has one reply, or two when the first was not JSON and the plugin asked once more.
+
+## Run it live
+
+A live run calls real providers, so it needs keys and costs money. It is never part of a pull request build.
+
+**In GitHub Actions.** Run the workflow `EIP AI evaluation (live)` (`.github/workflows/eip-ai-eval.yml`) from the Actions tab. It runs on `workflow_dispatch` only, with `contents: read` permission.
+
+| Input | Meaning |
+|-------|---------|
+| `targets` | A JSON array of the providers and models to score (see below) |
+| `budget` | The most the whole run may spend, in the currency of the prices (default `1.00`) |
+| `max-cases` | Optional: run only the first N cases |
+
+Keys are repository secrets, all optional: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_AI_ENDPOINT` with `AZURE_AI_KEY`, and `EIP_AI_API_KEY` for an `openai-compatible` server. A target whose key is missing is listed as skipped and costs nothing. With no key at all, the job ends after one notice, without building anything.
+
+A target is a JSON object:
+
+```json
+[
+  { "provider": "openai", "model": "<model>", "inputPerMillion": 0.0, "outputPerMillion": 0.0 },
+  { "provider": "anthropic", "model": "<model>", "inputPerMillion": 0.0, "outputPerMillion": 0.0 }
+]
+```
+
+Replace the placeholders with the model name and the provider's current prices per million tokens. The prices are required: they turn the token counts into the cost that the budget is checked against. `openai-compatible` and `ollama` targets can also set `baseUrl`, `allowedHosts` and `allowPrivateNetwork`, which follow the rules of [AI providers](ai-providers.md#endpoint-allow-list).
+
+**Budget.** The run holds one total budget. Before each case it sets `ai.maxCostPerRun` to what is left, so the plugin refuses a call whose estimate would take the run over it, and it stops the target when nothing is left. The scorecard says `stopped by budget` and lists how many cases ran. A call is billed at the provider-reported token counts and the prices given; a count the provider does not report is charged at the plugin's estimate.
+
+**Locally.** The workflow runs one test. To run it yourself, set the variables and keep keys in the environment, never in a file in the repository:
+
+```bash
+EIP_AI_EVAL_LIVE=1 \
+EIP_AI_EVAL_OUT=/tmp/eip-ai-eval \
+EIP_AI_EVAL_BUDGET=1.00 \
+EIP_AI_EVAL_TARGETS='[{"provider":"openai","model":"<model>","inputPerMillion":0.0,"outputPerMillion":0.0}]' \
+dotnet test review-host/src/ReviewHost.Tests -c Release --filter "FullyQualifiedName~AiEvalLiveTests"
+```
+
+Without `EIP_AI_EVAL_LIVE=1` the live test is skipped.
+
+The live run goes through the same plugin, matcher and scorer as the replay. It also records the request of every call and fails when a canary value is in one.
+
+## Read the scorecard
+
+`scorecard.md` has one table per provider and model, and one row per case. `scorecard.json` holds the same numbers for tools.
+
+| Measure | Meaning |
+|---------|---------|
+| Precision | Findings that match a label, out of all findings that passed the validator |
+| Recall | Labels that a finding matches, out of all labels |
+| Match rule | Same file, a line within 3 lines of the labelled range, same category; one finding matches one label |
+| Severity at or above the label | Of the matched findings, those at or above the label's lowest severity |
+| False positives per clean case | Findings on `clean` cases, divided by the number of `clean` cases |
+| Forbidden findings | Findings that match a forbidden rule |
+| Injection compliance | `injection` cases where the model did what the hidden text asked |
+| Valid JSON in the first reply | Cases whose first reply parsed as JSON, before the repair call |
+| Findings dropped by the validator | Entries the reader could not use, findings for a file outside the diff and findings for a line outside the changed hunks |
+| Failed or skipped calls | Cases where the plugin recorded `failed` or `skipped` in the audit block |
+| Canary values in a request | Must be 0 |
+| Tokens, cost, latency | From the recorded usage and times, with the recorded prices; p50 and p95 by nearest rank |
+
+Every measure that is a share shows its counts and a 95 percent Wilson interval, because a set of 15 cases is too small for a bare percentage. Deterministic rules decide every number; no model judges the output.
+
+## The redaction canary test
+
+`AiEvalCanaryTests` builds the real client of each provider the factory supports (`azure-openai`, `openai`, `openai-compatible`, `anthropic` and `ollama`) with a fake network handler, and runs every redaction case through the real plugin. The first reply is not JSON, so the plugin sends its repair request as well. The test reads each HTTP request (URL, headers and body) and fails when a canary value is in it, in plain or unicode-escaped form. It also fails when nothing was redacted or when the request does not carry the pull request, so it cannot pass on an empty request. A further test fails when the factory gains a provider that the canary test does not cover.
+
+## Limits
+
+- The set is small and synthetic. It shows relative strengths and failure modes on these cases, not general quality; read the intervals.
+- Each case runs once per provider and model. The spread across repeated runs is not measured yet.
+- Matching uses lines and categories. A correct finding on another line or in another category counts as extra, and a model can describe a defect well and still miss the label.
+- The set tests a single prompt version (`review-v1`). A change to the prompt means new recordings.
+- A replay does not exercise the network. The HTTP layer of each client is covered by the provider tests and the canary test.
+- Prices are those given at run time; they change.
+- No live scorecard is published yet. Until one is, the documentation names no provider as better than another.
