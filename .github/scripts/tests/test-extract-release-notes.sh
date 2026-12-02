@@ -112,6 +112,63 @@ else
   pass "a missing changelog falls back"
 fi
 
+# The real changelog format: an [Unreleased] section that says which version it becomes
+cat > "${root}/real.md" <<'MD'
+# Changelog
+
+Intro paragraph with a [link](docs/upgrade-to-1.2.md).
+
+## [Unreleased]
+
+This section becomes 1.2.0.
+
+### Added
+
+- **Feature.** Text with `code`.
+
+### Security
+
+- A fix.
+
+## [1.1.0] - 2026-01-01
+
+- Old.
+
+[1.1.0]: https://example.invalid/releases/tag/v1.1.0
+MD
+bash "${script}" "${root}/real.md" 1.2.0 "${root}/notes.md" > "${root}/run.log" 2>&1
+expected=$'### Added\n\n- **Feature.** Text with `code`.\n\n### Security\n\n- A fix.'
+[[ "$(cat "${root}/notes.md" 2>/dev/null)" == "${expected}" ]] && pass "[Unreleased] that becomes the version is the notes, without the sentence" || { fail "[Unreleased] that becomes the version is the notes"; cat "${root}/notes.md"; }
+for other in 1.2.1 1.3.0 1.2.0-rc.1 v1.2.0-rc.1; do
+  rm -f "${root}/notes.md"
+  if bash "${script}" "${root}/real.md" "${other}" "${root}/notes.md" > /dev/null 2>&1 || [[ -e "${root}/notes.md" ]]; then
+    fail "[Unreleased] is not used for ${other}"
+  else
+    pass "[Unreleased] is not used for ${other}"
+  fi
+done
+# a dated section wins over [Unreleased]
+printf '## [Unreleased]\n\nThis section becomes 1.1.0.\n\n- Unreleased text.\n\n## [1.1.0]\n\n- Dated text.\n' > "${root}/both.md"
+bash "${script}" "${root}/both.md" 1.1.0 "${root}/notes.md" > /dev/null 2>&1
+[[ "$(cat "${root}/notes.md")" == "- Dated text." ]] && pass "a dated section wins over [Unreleased]" || fail "a dated section wins over [Unreleased]"
+# "becomes 1.2.01" or "becomes 1.2.0.1" is not 1.2.0
+printf '## [Unreleased]\n\nThis section becomes 1.2.0.1.\n\n- Text.\n' > "${root}/near.md"
+bash "${script}" "${root}/near.md" 1.2.0 "${root}/notes2.md" > /dev/null 2>&1
+[[ ! -e "${root}/notes2.md" ]] && pass "a longer version in the sentence does not match" || fail "a longer version in the sentence does not match"
+
+# The changelog of this repository: when [Unreleased] names its version, that version's notes exist.
+repo_changelog="${here}/../../../CHANGELOG.md"
+if [[ -f "${repo_changelog}" ]]; then
+  named="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## / {f=0} f' "${repo_changelog}" | grep -Eio 'becomes v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed -E 's/^becomes v?//I')"
+  if [[ -n "${named}" ]]; then
+    rm -f "${root}/notes.md"
+    bash "${script}" "${repo_changelog}" "${named}" "${root}/notes.md" > "${root}/run.log" 2>&1 && [[ -s "${root}/notes.md" ]] && ! grep -qi "becomes ${named}" "${root}/notes.md" \
+      && pass "the repository changelog gives notes for ${named}" || { fail "the repository changelog gives notes for ${named}"; cat "${root}/run.log"; }
+  else
+    pass "the repository changelog has dated sections only (nothing to check)"
+  fi
+fi
+
 # CRLF line endings
 printf '## [2.0.0] - 2026-02-01\r\n\r\n- Windows line endings.\r\n\r\n## [1.9.0]\r\n\r\n- Older.\r\n' > "${root}/crlf.md"
 bash "${script}" "${root}/crlf.md" 2.0.0 "${root}/notes.md" > "${root}/run.log" 2>&1

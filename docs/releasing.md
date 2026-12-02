@@ -31,7 +31,13 @@ The tag names the version, and the binary reports it.
 
 ## Changelog
 
-`CHANGELOG.md` lists changes by release. The release workflow takes the section whose heading starts with the version (`## [1.2.0]`, `## [1.2.0] - <date>`, `## 1.2.0` or `## v1.2.0`) up to the next level-two heading. A pre-release tag looks for its own section (`## [1.2.0-rc.1]`); without one, and without a changelog, the release gets generated notes.
+`CHANGELOG.md` lists changes by release. For the tag `vX.Y.Z` the release workflow picks the notes in this order:
+
+1. The section whose heading starts with the version (`## [X.Y.Z]`, `## [X.Y.Z] - <date>`, `## X.Y.Z` or `## vX.Y.Z`), up to the next level-two heading.
+2. The `## [Unreleased]` section, only when it says it becomes that version (a sentence such as `This section becomes X.Y.Z.`, which is left out of the notes).
+3. Generated notes, when the changelog is missing or neither section applies.
+
+A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. Before tagging the release, the `[Unreleased]` heading is replaced by the dated `## [X.Y.Z]` heading.
 
 ## Owner steps
 
