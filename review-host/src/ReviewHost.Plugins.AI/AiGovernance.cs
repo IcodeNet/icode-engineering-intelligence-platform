@@ -112,7 +112,7 @@ internal static class AiGovernance
 
     /// <summary>
     /// The refusal of the host that the call would reach, or null. It applies the host rules of the provider: <c>openai</c> and <c>anthropic</c> without a base URL reach their own host, which a non-empty
-    /// <c>ai.allowedHosts</c> must list; <c>openai-compatible</c> and <c>anthropic</c> with a base URL need the host of that URL in the list; <c>azure-openai</c> checks the host of a base URL, or without one the host of
+    /// <c>ai.allowedHosts</c> must list; <c>openai-compatible</c> and <c>anthropic</c> with a base URL need the host of that URL in the list; <c>ollama</c> needs no list for a loopback host and the exact host in the list for any other; <c>azure-openai</c> checks the host of a base URL, or without one the host of
     /// <paramref name="azureEndpoint"/> (the value of <c>AZURE_AI_ENDPOINT</c>), against a non-empty list. A base URL that the endpoint guard refuses for another reason, an unsupported provider and a missing base URL are not host refusals: the factory reports them.
     /// </summary>
     internal static AiRefusal? CheckHost(string? provider, string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string> allowedHosts, string? azureEndpoint = null)
@@ -131,6 +131,8 @@ internal static class AiGovernance
                 return hasBaseUrl
                     ? CheckEndpointHost(baseUrl!, allowPrivateNetwork, allowedHosts, requireList: true)
                     : CheckDefaultHost(AiClientFactory.AnthropicDefaultBaseUrl.Host, allowedHosts);
+            case AiClientFactory.Ollama:
+                return hasBaseUrl ? CheckOllamaHost(baseUrl!, allowPrivateNetwork, allowedHosts) : CheckDefaultHost(AiClientFactory.OllamaDefaultBaseUrl.Host, allowedHosts);
             default:
                 return null;
         }
@@ -151,6 +153,20 @@ internal static class AiGovernance
         if (allowedHosts.Count > 0 && !AiEndpointGuard.IsAllowedHost(host, allowedHosts))
             return new AiRefusal(AiAuditReasons.HostNotAllowed, "ai.allowedHosts: the default host of this provider is not listed; AI review skipped.");
         return null;
+    }
+
+    /// <summary>The refusal of the host of an <c>ollama</c> base URL by <paramref name="allowedHosts"/>, or null. A loopback host needs no list; any other host must be in it. A URL that the guard refuses for another reason is not a host refusal.</summary>
+    private static AiRefusal? CheckOllamaHost(string baseUrl, bool allowPrivateNetwork, IReadOnlyList<string> allowedHosts)
+    {
+        if (!AiEndpointGuard.TryValidateOllamaAddress(baseUrl, allowPrivateNetwork, out var uri, out _) || uri == null)
+            return null;
+
+        if (allowedHosts.Count == 0)
+            return AiEndpointGuard.IsLoopbackHost(uri.DnsSafeHost) ? null : new AiRefusal(AiAuditReasons.HostNotAllowed, "ai.allowedHosts: the list must name the host of ai.baseUrl; AI review skipped.");
+
+        return AiEndpointGuard.IsAllowedHost(uri.DnsSafeHost, allowedHosts)
+            ? null
+            : new AiRefusal(AiAuditReasons.HostNotAllowed, "ai.allowedHosts: the host of ai.baseUrl is not listed; AI review skipped.");
     }
 
     private static AiRefusal? CheckEndpointHost(string baseUrl, bool allowPrivateNetwork, IReadOnlyList<string> allowedHosts, bool requireList)

@@ -164,9 +164,9 @@ public class AiAnthropicTests
     // ----- Factory: one test per provider value -----
 
     [Fact]
-    public void SupportedProviders_ListsTheFourProviders()
+    public void SupportedProviders_ListsEveryProviderInOrder()
     {
-        Assert.Equal(new[] { "azure-openai", "openai", "openai-compatible", "anthropic" }, AiClientFactory.SupportedProviders.ToArray());
+        Assert.Equal(new[] { "azure-openai", "openai", "openai-compatible", "anthropic", "ollama" }, AiClientFactory.SupportedProviders.ToArray());
         Assert.True(AiClientFactory.IsSupportedProvider("ANTHROPIC"));
         Assert.True(AiClientFactory.IsSupportedProvider(" anthropic "));
         Assert.False(AiClientFactory.IsSupportedProvider("bedrock"));

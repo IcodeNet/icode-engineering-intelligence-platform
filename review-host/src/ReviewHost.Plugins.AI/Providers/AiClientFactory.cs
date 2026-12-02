@@ -12,6 +12,7 @@ namespace ReviewHost.Plugins;
 /// a Microsoft.Extensions.AI <see cref="IChatClient"/>. A provider that is not listed is a configuration note and no AI call.
 /// <c>openai</c> and <c>openai-compatible</c> use the same OpenAI client as <c>azure-openai</c> with another endpoint and key.
 /// <c>anthropic</c> uses the official Anthropic client, which implements the same Microsoft.Extensions.AI interface.
+/// <c>ollama</c> uses the same OpenAI client against the OpenAI-compatible endpoint of an Ollama server (<c>&lt;ai.baseUrl&gt;/v1/</c>), with no key.
 /// </summary>
 public static class AiClientFactory
 {
@@ -27,6 +28,9 @@ public static class AiClientFactory
     /// <summary>The label of the Anthropic Messages API provider (<c>https://api.anthropic.com</c>, key from <c>ANTHROPIC_API_KEY</c>). A hosted Claude, such as Claude on Azure AI Foundry, is reached with <c>ai.baseUrl</c> and <c>ai.allowedHosts</c>.</summary>
     public const string Anthropic = "anthropic";
 
+    /// <summary>The label of the Ollama provider: an Ollama server reached through its OpenAI-compatible endpoint (<c>http://localhost:11434/v1/</c> without <c>ai.baseUrl</c>). It sends no key.</summary>
+    public const string Ollama = "ollama";
+
     internal const string AnthropicKeyVariable = "ANTHROPIC_API_KEY";
     internal const string OpenAiKeyVariable = "OPENAI_API_KEY";
     internal const string CompatibleKeyVariable = "EIP_AI_API_KEY";
@@ -38,12 +42,15 @@ public static class AiClientFactory
 
     internal static readonly Uri AnthropicDefaultBaseUrl = new("https://api.anthropic.com/");
 
+    /// <summary>The Ollama server of the same machine. Plain http, so it is accepted only with <c>ai.allowPrivateNetwork: true</c> (see <see cref="AiEndpointGuard.TryValidateOllama"/>).</summary>
+    internal static readonly Uri OllamaDefaultBaseUrl = new("http://localhost:11434/");
+
     internal const string AzureEndpointVariable = "AZURE_AI_ENDPOINT";
     private const string AzureKeyVariable = "AZURE_AI_KEY";
     private const string AzureDeploymentVariable = "AZURE_AI_DEPLOYMENT";
 
     /// <summary>The provider labels the factory can build.</summary>
-    public static IReadOnlyList<string> SupportedProviders { get; } = [AzureOpenAi, OpenAi, OpenAiCompatible, Anthropic];
+    public static IReadOnlyList<string> SupportedProviders { get; } = [AzureOpenAi, OpenAi, OpenAiCompatible, Anthropic, Ollama];
 
     /// <summary>The provider label in canonical form: trimmed and lower-case; an empty value is the default, <c>azure-openai</c>.</summary>
     public static string NormaliseProvider(string? provider) =>
@@ -90,6 +97,8 @@ public static class AiClientFactory
                 return new MeaiAiChatClient(provider, BuildOpenAiCompatible(provider, config, handler), config.Timeout);
             case Anthropic:
                 return new MeaiAiChatClient(Anthropic, BuildAnthropic(config, handler), config.Timeout, hasJsonObjectMode: false);
+            case Ollama:
+                return new MeaiAiChatClient(Ollama, BuildOllama(config, handler), config.Timeout);
             default:
                 throw new AiConfigurationException(UnsupportedProviderMessage());
         }
@@ -212,6 +221,17 @@ public static class AiClientFactory
             return warnings;
         }
 
+        if (provider == Ollama)
+        {
+            if (ModelProblem(config.Model) is { } ollamaModelProblem)
+                warnings.Add($"ai.model: {ollamaModelProblem}; AI review skipped.");
+
+            if (!AiEndpointGuard.TryValidateOllama(OllamaEndpointText(config.BaseUrl), config.AllowPrivateNetwork, config.AllowedHosts, out _, out var ollamaReason))
+                warnings.Add($"ai.baseUrl: not allowed ({ollamaReason}); AI review skipped.");
+
+            return warnings;
+        }
+
         // openai and openai-compatible.
         if (provider == OpenAi && !string.IsNullOrWhiteSpace(config.BaseUrl))
         {
@@ -298,6 +318,45 @@ public static class AiClientFactory
 
         var builder = new UriBuilder(guarded) { Query = string.Empty, Fragment = string.Empty };
         builder.Path = builder.Path.TrimEnd('/') + "/";
+        return builder.Uri;
+    }
+
+    /// <summary>The <c>ai.baseUrl</c> of an <c>ollama</c> entry, or the address of the Ollama server of this machine when the policy sets none.</summary>
+    private static string OllamaEndpointText(string? baseUrl) =>
+        string.IsNullOrWhiteSpace(baseUrl) ? OllamaDefaultBaseUrl.ToString() : baseUrl;
+
+    /// <summary>
+    /// The client for <c>ollama</c>: the OpenAI SDK against <see cref="ResolveOllamaBaseUrl"/>. The server needs no key, so no key variable is read (not even <c>EIP_AI_API_KEY</c>) and
+    /// <see cref="OllamaHeaderFilter"/> removes the <c>Authorization</c> header that the SDK adds for its placeholder credential: no bearer value of any kind leaves the process.
+    /// </summary>
+    private static IChatClient BuildOllama(AiProviderConfig config, HttpMessageHandler? handler)
+    {
+        if (ModelProblem(config.Model) is { } modelProblem)
+            throw new AiConfigurationException($"ai.model: {modelProblem}");
+
+        var options = BuildClientOptions(
+            ResolveOllamaBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts),
+            config.Timeout,
+            new OllamaHeaderFilter(handler ?? CreateHandler()));
+        var client = new OpenAIClient(new ApiKeyCredential(NoKeyPlaceholder), options);
+        return client.GetChatClient(config.Model).AsIChatClient();
+    }
+
+    /// <summary>
+    /// The base URL of the OpenAI-compatible endpoint of an Ollama server: <c>ai.baseUrl</c> (the address of the server, with or without a trailing <c>/v1</c>), or <see cref="OllamaDefaultBaseUrl"/> without one,
+    /// followed by <c>/v1/</c>. It must pass <see cref="AiEndpointGuard.TryValidateOllama"/>: https, or http for a loopback host with <c>ai.allowPrivateNetwork: true</c>; a host that is not a loopback host must also be in
+    /// <c>ai.allowedHosts</c>. A query and a fragment are dropped.
+    /// </summary>
+    internal static Uri ResolveOllamaBaseUrl(string? baseUrl, bool allowPrivateNetwork, IReadOnlyList<string>? allowedHosts)
+    {
+        if (!AiEndpointGuard.TryValidateOllama(OllamaEndpointText(baseUrl), allowPrivateNetwork, allowedHosts, out var guarded, out var reason) || guarded == null)
+            throw new AiConfigurationException($"ai.baseUrl is not allowed ({reason})");
+
+        var builder = new UriBuilder(guarded) { Query = string.Empty, Fragment = string.Empty };
+        var path = builder.Path.TrimEnd('/');
+        if (!path.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+            path += "/v1";
+        builder.Path = path + "/";
         return builder.Uri;
     }
 

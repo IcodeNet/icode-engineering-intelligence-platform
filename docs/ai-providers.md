@@ -1,6 +1,6 @@
 # AI providers
 
-EIP sends the redacted diff of a pull request to one model endpoint (or, with a fallback chain, to the next one when the first fails) and reads advisory findings from the reply. The endpoint is chosen with `ai.provider`. This page covers the four providers the Review Host builds, the endpoint allow-list, how the reply is constrained and checked, and what leaves your network.
+EIP sends the redacted diff of a pull request to one model endpoint (or, with a fallback chain, to the next one when the first fails) and reads advisory findings from the reply. The endpoint is chosen with `ai.provider`. This page covers the five providers the Review Host builds, the endpoint allow-list, how the reply is constrained and checked, and what leaves your network.
 
 AI review is advisory. AI findings never gate a merge, whichever provider serves them.
 
@@ -12,8 +12,9 @@ AI review is advisory. AI findings never gate a merge, whichever provider serves
 | `openai` | `https://api.openai.com/v1/` | `OPENAI_API_KEY` (required) | Not used: a value is refused (use `openai-compatible` for another host) |
 | `openai-compatible` | Your server, at `ai.baseUrl` | `EIP_AI_API_KEY` (optional) | Required; needs its host in `ai.allowedHosts` |
 | `anthropic` | `https://api.anthropic.com` (the Messages API) | `ANTHROPIC_API_KEY` (required) | Optional, for a hosted Claude; with it, its host must be in `ai.allowedHosts` |
+| `ollama` | `<baseUrl>/v1/` of an Ollama server; `http://localhost:11434/v1/` without `ai.baseUrl` | None: no key is read or sent | Optional, the address of the server; plain `http` only for a loopback host with `ai.allowPrivateNetwork: true` (see [Ollama](#ollama-local-models)) |
 
-The first three use the OpenAI chat completions API through the same client. `anthropic` uses the official Anthropic client (see [Anthropic](#anthropic)). `AZURE_AI_DEPLOYMENT` overrides `ai.model` for `azure-openai`; the other providers take the model from `ai.model`.
+The first three and `ollama` use the OpenAI chat completions API through the same client. `anthropic` uses the official Anthropic client (see [Anthropic](#anthropic)). `AZURE_AI_DEPLOYMENT` overrides `ai.model` for `azure-openai`; the other providers take the model from `ai.model`.
 
 `openai-compatible` covers any server that serves `POST <baseUrl>/chat/completions` in the OpenAI format: a self-hosted inference server such as vLLM, a local model server that exposes an OpenAI endpoint, or a gateway that routes to other providers (see [Gateways](#gateways)). When `EIP_AI_API_KEY` is not set, the client sends the placeholder bearer value `unused`, which a server that needs no key ignores.
 
@@ -37,8 +38,8 @@ ai:
 
 | Key | Meaning |
 |-----|---------|
-| `provider` | `azure-openai`, `openai`, `openai-compatible` or `anthropic`. Any other value skips AI review with an Info `EIP-Config` finding. |
-| `model` | The model or deployment name sent in the request. Required for `anthropic`: the value that applies when the policy sets none is not a Claude model, so AI review is skipped with an Info `EIP-Config` finding. |
+| `provider` | `azure-openai`, `openai`, `openai-compatible`, `anthropic` or `ollama`. Any other value skips AI review with an Info `EIP-Config` finding. |
+| `model` | The model or deployment name sent in the request. Required for `anthropic` and `ollama`: the value that applies when the policy sets none is not a model of either, so AI review is skipped with an Info `EIP-Config` finding. |
 | `baseUrl` | The endpoint. It must pass the endpoint guard and the allow-list (below). A path is kept as written and a trailing slash is added; a query and a fragment are dropped. |
 | `allowedHosts` | Exact host names (no scheme, port or path) that `baseUrl` may name. Compared without regard to case. A wildcard, a scheme or a port in an entry matches nothing. |
 | `allowPrivateNetwork` | `true` lets `baseUrl` name a loopback or private-network address. Link-local addresses stay refused. |
@@ -78,6 +79,47 @@ ai:
 **Workflow secrets.** The key reaches the Review Host through the `anthropic-api-key` secret of the reusable workflow, or through `ANTHROPIC_API_KEY` in your own job (the paragraph on the reusable workflow above lists every mapped secret). Without it the provider is skipped.
 
 **Data handling.** The request carries the same redacted content as for every provider. Retention, logging, training terms and region are those of the service you call: the Anthropic API for a direct call, the hosting service for a hosted Claude. Confirm them with the data owner before you enable the provider.
+
+## Ollama (local models)
+
+`provider: ollama` sends the redacted diff to an [Ollama](https://ollama.com) server through its OpenAI-compatible endpoint (`<baseUrl>/v1/chat/completions`). It uses the same OpenAI client and the same reply handling as `openai-compatible`; no extra package is needed. The model runs where you run Ollama, so with a server on the runner the diff never leaves that machine.
+
+```yaml
+ai:
+  enabled: true
+  provider: ollama
+  model: example-model:7b          # a model you pulled with `ollama pull`; required
+  allowPrivateNetwork: true        # needed for the default http://localhost:11434
+  # baseUrl: http://localhost:11434   # optional; the address of the server, without /v1
+  timeoutSeconds: 300
+  responseFormat: json-object      # json-object (default) | json-schema | none
+```
+
+**No key.** The provider reads no key variable. The OpenAI client needs a credential object, so the Review Host gives it a placeholder and removes the `Authorization` header before the request leaves the process. No bearer value of any kind is sent, and the key of another provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `EIP_AI_API_KEY`, the `AZURE_AI_*` variables) can never reach an Ollama server, also when Ollama is a fallback entry. A server that sits behind a gateway that wants a key is an `openai-compatible` server, not `ollama`.
+
+**Where plain `http` is allowed.** Ollama listens on plain `http` and has no TLS of its own. The Review Host accepts an `http` URL for this provider only when both hold:
+
+- `ai.allowPrivateNetwork` is `true`, and
+- the host is a loopback host: `localhost`, an address in `127.0.0.0/8`, or `::1`.
+
+Every other `http` URL is refused (an `http` URL for a private address, a link-local address or a public name included). A host that is not a loopback host must use `https` and pass the rules of the [endpoint allow-list](#endpoint-allow-list): its exact name must be in `ai.allowedHosts` (an empty list refuses it), and a private address also needs `ai.allowPrivateNetwork: true`. Link-local addresses, including `169.254.169.254`, are refused with every setting. A loopback host needs no entry in `ai.allowedHosts`, but a non-empty list is applied to it, and without `ai.baseUrl` the default host `localhost` is the one it checks. The guard reads the URL as written and does not resolve names, so `localhost` is taken at its word; use an address (`127.0.0.1`) when the runner's name resolution is not under your control.
+
+`ai.baseUrl` is the address of the server: `/v1/` is appended unless the path already ends in `/v1`. A query and a fragment are dropped, and redirects are never followed.
+
+**Governance and fallback.** `ollama` is a provider like the others. `allowedProviders` must list it, `allowedModels` must match the model name (names such as `example-model:7b` match exactly or by a prefix such as `example-model*`), and a fallback entry `{ provider: ollama, model: ... }` passes the same lists and the same address rules (`allowPrivateNetwork` is the policy's, so it must be `true` for the default server). A hosted provider with a local model as its fallback is a common shape: the chain moves to the local model on a timeout, HTTP 429, an HTTP 5xx status or a network failure of the hosted one, and the diff goes to the local server only then. List `localhost` in `allowedHosts` when the list is not empty.
+
+**Reply format.** The default is `json-object`, which Ollama serves through `response_format`. `json-schema` is sent as a structured-output request; whether a model honours a schema depends on the model and the Ollama version. A server that answers HTTP 400 and names the response format gets one repeat in `json-object` mode, as for every provider. A model that returns text around the JSON is read as for any other provider, and a reply that is not JSON gets one repair call. `none` sends no format.
+
+**Context length.** Ollama sizes the context window of a model itself, and a pull request diff can be larger than the default window. When the prompt does not fit, the server may drop part of it or the call may fail, and the findings can degrade without an error from the Review Host. Raise the window on the server (the `OLLAMA_CONTEXT_LENGTH` environment variable of the Ollama service, or `num_ctx` in a model file) to a size that holds the largest diff you review, and keep in mind that a larger window needs more memory. The Review Host sends the diff cut to `ai.costBudgetPerRun` (priced at `ai.costPerMillionInputTokens`, or at a planning rate when none is set), so lower that budget to cut a large diff before it is sent; an input rate of 0 disables the cut. Cost for a local model is zero: leave the cost rates out unless you want a figure in the run summary.
+
+**Where to run it.** The model server and the Review Host must be on the same machine (or on a network that you control and reach over `https`):
+
+1. On the machine of a [self-hosted runner](https://docs.github.com/actions/hosting-your-own-runners), install Ollama and start it so that it listens on the loopback address (the default).
+2. Pull the model you want with `ollama pull <model>`. Choose one that fits the memory of the machine: the weights and the context window both have to fit, and a model that does not fit is slow or fails.
+3. In your own job, with `runs-on: [self-hosted, <your-label>]`, check out the repository, build the Review Host and run it as described in [review-host/README.md](../review-host/README.md) with `EIP_POLICY_PATH` pointing at a policy with the keys above. The reusable workflow `eip-pr-review.yml` runs on `ubuntu-latest` and has no runner input, so it cannot reach an Ollama server on your runner.
+4. Keep the policy on the base commit (`policy-source: base`), and use a runner that is dedicated to trusted repositories: a self-hosted runner that checks out code from untrusted pull requests is a risk on its own.
+
+A GitHub-hosted runner can run Ollama too, but it has no GPU and limited memory, so only small models fit and inference runs on the CPU. This page gives no speed or review-quality figures for local models, and recommends no model: measure the models you consider on your own diffs and hardware before you rely on the findings. Findings stay advisory and are validated like those of every other provider.
 
 ## Governance
 
@@ -154,7 +196,7 @@ Redirects are never followed. A `3xx` answer is an HTTP error status like any ot
 Limits of the check:
 
 - The guard reads the URL as written and does not resolve names. A public name that resolves to a private address is not caught; keep the allow-list to names you control.
-- The guard requires `https`. A local server that speaks plain `http` needs a TLS-terminating reverse proxy in front of it.
+- The guard requires `https`. The one exception is `provider: ollama`, which accepts plain `http` for a loopback host together with `ai.allowPrivateNetwork: true` (see [Ollama](#ollama-local-models)). Any other server that speaks plain `http` needs a TLS-terminating reverse proxy in front of it.
 
 To set it up:
 
