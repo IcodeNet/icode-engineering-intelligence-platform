@@ -14,27 +14,27 @@ on:
         default: base
         type: string
       test-watch-paths:
-        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads testExpectation from the policy file. Comma-separated source path prefixes that should trigger a test expectation check"
+        description: "Deprecated: read only by the deprecated bootstrap engine (engine bootstrap); the Review Host ignores it and reads testExpectation from the policy file. Comma-separated source path prefixes that should trigger a test expectation check"
         required: false
         default: ""
         type: string
       test-file-regex:
-        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads testExpectation from the policy file. Regex to identify test file paths when watched source paths change"
+        description: "Deprecated: read only by the deprecated bootstrap engine (engine bootstrap); the Review Host ignores it and reads testExpectation from the policy file. Regex to identify test file paths when watched source paths change"
         required: false
         default: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
         type: string
       architecture-scan-prefixes:
-        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads architecture from the policy file. Comma-separated code path prefixes to scan for forbidden architecture text patterns"
+        description: "Deprecated: read only by the deprecated bootstrap engine (engine bootstrap); the Review Host ignores it and reads architecture from the policy file. Comma-separated code path prefixes to scan for forbidden architecture text patterns"
         required: false
         default: ""
         type: string
       architecture-forbidden-text:
-        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads architecture from the policy file. Regex text pattern to flag inside files under architecture-scan-prefixes"
+        description: "Deprecated: read only by the deprecated bootstrap engine (engine bootstrap); the Review Host ignores it and reads architecture from the policy file. Regex text pattern to flag inside files under architecture-scan-prefixes"
         required: false
         default: ""
         type: string
       secret-regex-overrides:
-        description: "Deprecated: read only by the deprecated bootstrap engine (empty eip-ref); the Review Host ignores it and reads secretScan from the policy file. Optional JSON array of objects [{\"pattern\":\"...\",\"label\":\"...\"}] to replace built-in secret patterns"
+        description: "Deprecated: read only by the deprecated bootstrap engine (engine bootstrap); the Review Host ignores it and reads secretScan from the policy file. Optional JSON array of objects [{\"pattern\":\"...\",\"label\":\"...\"}] to replace built-in secret patterns"
         required: false
         default: ""
         type: string
@@ -54,9 +54,14 @@ on:
         default: eip
         type: string
       eip-ref:
-        description: EIP repo ref that selects the Review Host engine (a commit SHA, tag or branch). The commit SHA of a release tag is the recommended pin. If set, the Review Host runs; if empty, the deprecated bootstrap engine runs.
+        description: "EIP repo ref that supplies the Review Host (a commit SHA, tag or branch). The commit SHA of a release tag is the recommended pin. Required with engine reviewhost (the default), where an empty value fails the run. Must be empty with engine bootstrap."
         required: false
         default: ""
+        type: string
+      engine:
+        description: "Review engine. reviewhost (default): the Review Host, which needs eip-ref. bootstrap: the deprecated Python engine, planned for removal one release later; it prints a deprecation warning, needs an empty eip-ref and runs only with advisory-only true (a gating run is refused). Any other value fails the run."
+        required: false
+        default: reviewhost
         type: string
       eip-version:
         description: "Release tag of a published EIP release, for example v1.3.0 (a pre-release tag such as v1.3.0-rc.1 is accepted). When set (with eip-ref), the workflow downloads the prebuilt Review Host binary from that release, verifies its checksum and build provenance, and runs it instead of building from source. eip-ref must resolve to the commit of the same tag. Empty (default) builds the Review Host from eip-ref."
@@ -128,7 +133,7 @@ on:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
         value: ${{ jobs.review.outputs.policy-source-used }}
       gate-passed:
-        description: "true when the Review Host gate passed, false when it failed. Empty when no run-summary.json was written (for example the bootstrap path). With advisory-only true a false value does not fail the job."
+        description: "true when the Review Host gate passed, false when it failed. Empty when no run-summary.json was written (for example the bootstrap engine). With advisory-only true a false value does not fail the job."
         value: ${{ jobs.review.outputs.gate-passed }}
       risk-tier:
         description: "PR risk tier from run-summary.json: Low, Medium or High. Empty when no run-summary.json was written."
@@ -207,6 +212,38 @@ jobs:
       - name: Record the job start time
         shell: bash
         run: echo "EIP_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_ENV}"
+
+      # engine and eip-ref select the engine, and the combination is checked before any checkout. Values reach the script through env only.
+      - name: Validate engine
+        shell: bash
+        env:
+          EIP_ENGINE: ${{ inputs.engine }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        run: |
+          set -euo pipefail
+          case "${EIP_ENGINE}" in
+            reviewhost)
+              if [[ -z "${EIP_REF}" ]]; then
+                echo "::error title=eip-ref is empty::engine 'reviewhost' needs eip-ref, the commit SHA of an EIP release (and eip-version, its tag, for the prebuilt binary). See https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/quickstart.md . To keep the deprecated bootstrap engine for now, set engine to 'bootstrap' with advisory-only true and leave eip-ref empty."
+                exit 1
+              fi
+              ;;
+            bootstrap)
+              if [[ "${ADVISORY_ONLY}" != "true" ]]; then
+                echo "::error title=engine bootstrap refused::engine 'bootstrap' is deprecated and runs only with advisory-only true, because it cannot gate a merge. Use engine 'reviewhost' with eip-ref for a gating run."
+                exit 1
+              fi
+              if [[ -n "${EIP_REF}" ]]; then
+                echo "::error title=engine bootstrap::engine 'bootstrap' runs with an empty eip-ref. Set engine to 'reviewhost' to run the Review Host from eip-ref."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::engine must be 'reviewhost' or 'bootstrap', got '${EIP_ENGINE}'"
+              exit 1
+              ;;
+          esac
 
       - name: Validate artifact-retention-days
         shell: bash
@@ -515,10 +552,10 @@ jobs:
           mv .eip-repo "${EIP_DIR}"
           ln -s "${EIP_DIR}" .eip-repo
 
-      # --- Bootstrap path: get EIP scripts when not using Review Host ---
-      # eip-ref is empty on this path, so the checkout takes the EIP default branch. Set eip-ref to pin it.
+      # --- Bootstrap path: get EIP scripts when engine is bootstrap ---
+      # eip-ref is empty on this path (the engine check enforces it), so the checkout takes the EIP default branch.
       - name: Checkout EIP (scripts for bootstrap path)
-        if: ${{ inputs.eip-ref == '' }}
+        if: ${{ inputs.engine == 'bootstrap' }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
@@ -528,8 +565,8 @@ jobs:
           persist-credentials: false
 
       - name: Warn that the bootstrap engine is deprecated and not pinned
-        if: ${{ inputs.eip-ref == '' }}
-        run: echo "::warning title=EIP bootstrap engine deprecated and not pinned::eip-ref is empty, so the deprecated bootstrap engine runs with scripts from the EIP default branch. It lacks the new features (no AI review, baseline, ingest, organisation policy, SARIF or risk dimensions) and is planned for removal. Set eip-ref to a release tag or full commit SHA to pin the scripts and run the Review Host."
+        if: ${{ inputs.engine == 'bootstrap' }}
+        run: echo "::warning title=EIP bootstrap engine deprecated and not pinned::engine is bootstrap, so the deprecated bootstrap engine runs with scripts from the EIP default branch. It lacks the new features (no AI review, baseline, ingest, organisation policy, SARIF or risk dimensions) and is planned for removal. Set engine to reviewhost and eip-ref to a release tag or full commit SHA to pin the scripts and run the Review Host."
 
       # --- Prebuilt binary (eip-version) ---
       # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
@@ -776,9 +813,9 @@ jobs:
             echo "::warning::No readable run-summary.json; gate-passed, risk-tier and active-findings are empty."
           fi
 
-      # --- Bootstrap path (when eip-ref empty) ---
+      # --- Bootstrap path (when engine is bootstrap) ---
       - name: Run bootstrap deterministic checks
-        if: ${{ inputs.eip-ref == '' }}
+        if: ${{ inputs.engine == 'bootstrap' }}
         id: bootstrap-review
         shell: bash
         env:

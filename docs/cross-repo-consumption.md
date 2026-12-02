@@ -169,7 +169,21 @@ jobs:
 
 ### Deprecated bootstrap engine and its inputs
 
-An empty `eip-ref` runs the bootstrap engine, a smaller Python check from the EIP default branch. The engine is deprecated: it lacks AI review, the baseline, scanner ingest, the organisation policy, SARIF and the risk dimensions, and the workflow prints a `::warning::` saying so. Set `eip-ref` to run the Review Host. Plan for the engine to be removed in a later release.
+The `engine` input selects the review engine:
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `engine` | `reviewhost` | `reviewhost` runs the Review Host and needs `eip-ref`; an empty `eip-ref` fails the run in the first step with a message that points at the [quickstart](quickstart.md). `bootstrap` runs the deprecated bootstrap engine, a smaller Python check from the EIP default branch, with a `::warning::` about the deprecation. It needs an empty `eip-ref` and `advisory-only: true`. Any other value fails the run. |
+
+| `engine` | `eip-ref` | `advisory-only` | Result |
+|----------|-----------|-----------------|--------|
+| `reviewhost` | set | `true` or `false` | The Review Host runs. |
+| `reviewhost` | empty | `true` or `false` | The run fails before any checkout. |
+| `bootstrap` | empty | `true` | The bootstrap engine runs with the deprecation warning. |
+| `bootstrap` | empty | `false` | The run fails: the bootstrap engine cannot gate a merge. |
+| `bootstrap` | set | any | The run fails: set `engine` to `reviewhost` to use `eip-ref`. |
+
+The bootstrap engine lacks AI review, the baseline, scanner ingest, the organisation policy, SARIF and the risk dimensions. Plan for it to be removed one release after the deprecation. A caller that passes no `eip-ref` and relies on the bootstrap engine sets `engine: bootstrap` (advisory only) until it sets `eip-ref` to the commit SHA of a release.
 
 Five inputs are read only by the bootstrap engine and are deprecated: `test-watch-paths`, `test-file-regex`, `architecture-scan-prefixes`, `architecture-forbidden-text` and `secret-regex-overrides`. The Review Host ignores them; set `testExpectation`, `architecture` and `secretScan` in the policy file instead. The inputs stay accepted so existing callers keep working, and no example sets them.
 
@@ -177,7 +191,7 @@ Five inputs are read only by the bootstrap engine and are deprecated: `test-watc
 
 ## 5) Cross-organisation token
 
-When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the deprecated bootstrap engine also checks it out for scripts; with `eip-ref` empty that checkout takes the EIP default branch, and `eip-ref` is what selects the Review Host rather than the bootstrap engine, so set `eip-ref` for any pinned run). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
+When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the deprecated bootstrap engine, `engine: bootstrap`, also checks it out for scripts; with its empty `eip-ref` that checkout takes the EIP default branch, so set `eip-ref` and leave `engine` at its default for any pinned run). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
 
 1. Create a fine-grained personal access token, or a GitHub App installation token, restricted to the EIP repo with **Contents: Read-only**.
 2. In the caller repository, add it as the secret `EIP_REPO_READ_TOKEN`.

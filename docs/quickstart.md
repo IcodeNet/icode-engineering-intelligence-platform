@@ -78,7 +78,7 @@ jobs:
 
 Replace `<commit-sha>` with `$SHA` and `<tag>` with `$TAG` from step 1.
 
-- Set `eip-ref` to a full commit SHA. An empty `eip-ref` selects the deprecated bootstrap engine, which lacks most of the review (see [Troubleshooting](wiki/Troubleshooting.md#eip-ref-and-version-pinning)).
+- Set `eip-ref` to a full commit SHA. An empty `eip-ref` fails the run; the deprecated bootstrap engine runs only with `engine: bootstrap` and `advisory-only: true`, and lacks most of the review (see [Troubleshooting](wiki/Troubleshooting.md#eip-ref-and-version-pinning)).
 - Grant all four permissions: a called workflow gets at most what its caller grants. The reasons are in [Prerequisites](cross-repo-consumption.md#2-prerequisites).
 - A public EIP repository needs no secret. A private one, or one in another organisation, needs `eip-repo-token` ([Cross-organisation token](cross-repo-consumption.md#5-cross-organisation-token)).
 
