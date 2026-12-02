@@ -4,7 +4,7 @@
 # from the archive executes.
 #
 # Environment:
-#   EIP_VERSION            release tag, for example v1.1.1 (required)
+#   EIP_VERSION            release tag, for example v1.2.0 or the pre-release v1.2.0-rc.1 (required)
 #   EIP_REPOSITORY         <owner>/<repo> that publishes the release (required unless EIP_LOCAL_ASSET_DIR)
 #   EIP_DEST_DIR           directory that receives the ReviewHost executable (required)
 #   GH_TOKEN               token for gh (required unless EIP_LOCAL_ASSET_DIR)
@@ -22,7 +22,7 @@ dest="${EIP_DEST_DIR:?EIP_DEST_DIR is required}"
 verify_attestation="${EIP_VERIFY_ATTESTATION:-true}"
 
 if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-  echo "::error::eip-version must look like v1.2.3, got '${version}'"
+  echo "::error::eip-version must look like v1.2.3 or v1.2.3-rc.1, got '${version}'"
   exit 1
 fi
 

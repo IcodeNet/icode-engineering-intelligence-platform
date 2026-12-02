@@ -169,6 +169,16 @@ if [[ -f "${repo_changelog}" ]]; then
   fi
 fi
 
+# The repository changelog: the newest versioned section (the one the release commit carries) gives notes without a date or a "becomes" sentence.
+if [[ -f "${repo_changelog}" ]]; then
+  newest="$(grep -Eo -m1 '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' "${repo_changelog}" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')"
+  if [[ -n "${newest}" ]]; then
+    rm -f "${root}/notes.md"
+    bash "${script}" "${repo_changelog}" "${newest}" "${root}/notes.md" > "${root}/run.log" 2>&1 && [[ -s "${root}/notes.md" ]] \
+      && pass "the repository changelog has notes for ${newest}" || { fail "the repository changelog has notes for ${newest}"; cat "${root}/run.log"; }
+  fi
+fi
+
 # relative links become absolute with a base URL; absolute URLs, anchors and root-relative links stay
 printf '## [3.0.0]\n\nSee [guide](docs/guide.md#top), [dot](./docs/x.md), [site](https://example.invalid/a), [anchor](#here), [root](/abs/path), [two](docs/a.md) and [three](docs/b.md "title").\n' > "${root}/links.md"
 bash "${script}" "${root}/links.md" 3.0.0 "${root}/notes.md" "https://example.invalid/o/r/blob/v3.0.0/" > /dev/null 2>&1
@@ -177,7 +187,7 @@ expected='See [guide](https://example.invalid/o/r/blob/v3.0.0/docs/guide.md#top)
 bash "${script}" "${root}/links.md" 3.0.0 "${root}/notes.md" > /dev/null 2>&1
 grep -q '](docs/guide.md#top)' "${root}/notes.md" && pass "without a base URL the links are unchanged" || fail "without a base URL the links are unchanged"
 if [[ -f "${here}/../../../CHANGELOG.md" ]]; then
-  named="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## / {f=0} f' "${here}/../../../CHANGELOG.md" | grep -Eio 'becomes v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed -E 's/^becomes v?//I')"
+  named="$(grep -Eo -m1 '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' "${here}/../../../CHANGELOG.md" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')"
   if [[ -n "${named}" ]]; then
     bash "${script}" "${here}/../../../CHANGELOG.md" "${named}" "${root}/notes.md" "https://example.invalid/o/r/blob/v${named}" > /dev/null 2>&1
     ! grep -Eq '\]\((\./)?docs/' "${root}/notes.md" && grep -q 'blob/v' "${root}/notes.md" && pass "the repository changelog has no relative docs links left" || fail "the repository changelog has no relative docs links left"

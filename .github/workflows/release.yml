@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag to build and release (for example v1.1.1). Run the workflow from the same tag (--ref <tag>). The release must not be published yet.
+        description: Version tag to build and release (for example v1.2.0). Run the workflow from the same tag (--ref <tag>). The release must not be published yet.
         required: true
         type: string
 

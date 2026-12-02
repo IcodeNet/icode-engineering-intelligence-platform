@@ -335,7 +335,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `eip-version` | empty | Release tag such as `v1.2.0` (exactly `v<major>.<minor>.<patch>`). Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. The reusable workflow also accepts a pre-release tag such as `v1.2.0-rc.1`; the action accepts only the stable form. |
+| `eip-version` | empty | Release tag such as `v1.2.0`, or a pre-release tag such as `v1.2.0-rc.1`. Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. The reusable workflow and the action accept the same forms. |
 | `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. Any 40-character SHA is accepted, including a commit that only exists in the fork network of the EIP repository, so use only a SHA you have reviewed and trust. |
 | `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |

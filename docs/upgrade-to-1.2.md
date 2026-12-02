@@ -6,7 +6,7 @@ A caller workflow and a repository policy that work with 1.1.0 need no edit for 
 
 ## Pin the release
 
-Pin the workflow, the scripts and the prebuilt Review Host to the same release. After `v1.2.0` is published, find the commit of the tag:
+Pin the workflow, the scripts and the prebuilt Review Host to the same release. Find the commit of the tag `v1.2.0`:
 
 ```bash
 gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.2.0 --jq '.object | "\(.type) \(.sha) \(.url)"'
