@@ -1,5 +1,5 @@
 {
-  "description": "acme-orders-web: a change to src/orders/checkout.ts and src/orders/pricing.ts with a synthetic base-branch history. Related pull requests are ranked by shared files, then shared modules, then the most recent; at most five show. A commit older than 90 days, a commit without a pull request number, the pull request under review, a documentation-only pull request and one in another module are left out. A merge commit's title comes from its body; a hostile title is cut and escaped.",
+  "description": "acme-orders-web: a change to src/orders/checkout.ts and src/orders/pricing.ts with a synthetic base-branch history. Related pull requests are ranked by shared files, then shared modules, then the most recent; at most five show. A commit older than 90 days, a commit without a pull request number, the pull request under review, a documentation-only pull request and one in another module are left out. A merge commit's title comes from its body; a hostile title is cut and escaped, and its URLs, www. prefix and issue reference are broken with a word joiner so they do not link.",
   "skills": [
     "PrHygiene"
   ],
@@ -63,7 +63,7 @@
     },
     {
       "daysAgo": 60,
-      "subject": "Fix rounding in checkout (#11)",
+      "subject": "Fix rounding in checkout, see WWW.example.invalid, http://example.invalid and #3 (#11)",
       "files": [
         "src/orders/checkout.ts"
       ]

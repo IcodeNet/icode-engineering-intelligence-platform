@@ -20,6 +20,9 @@ public sealed class RelatedPullRequestsFinder
     /// <summary>The longest one git call may run.</summary>
     public static readonly TimeSpan DefaultGitTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>The id of git's empty tree, the base of a run that reviews the whole tree.</summary>
+    public const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
     private const char CommitMarker = '\u0001';
     private const char FieldSeparator = '\u0002';
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
@@ -58,7 +61,8 @@ public sealed class RelatedPullRequestsFinder
         DateTimeOffset now,
         AnalysisLimits limits)
     {
-        if (string.IsNullOrWhiteSpace(baseCommit))
+        // No pull request (no base commit), or a run that reviews the whole tree against the empty tree (the baseline job): nothing to relate.
+        if (string.IsNullOrWhiteSpace(baseCommit) || string.Equals(baseCommit.Trim(), EmptyTree, StringComparison.OrdinalIgnoreCase))
             return null;
         var files = changedFiles
             .Select(DiffAnalysisHelpers.NormalizePath)
@@ -91,14 +95,16 @@ public sealed class RelatedPullRequestsFinder
         var arguments = new[]
         {
             "-c", "core.quotepath=false",
+            "-c", "log.showSignature=false",
             "log",
+            "--no-show-signature",
             "--first-parent",
             "--diff-merges=first-parent",
             "--no-renames",
             "--name-only",
             "-z",
             "--since=" + since.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            "--max-count=" + _maxCommits.ToString(CultureInfo.InvariantCulture),
+            "--max-count=" + (_maxCommits + 1).ToString(CultureInfo.InvariantCulture),
             "--format=%x01%ct%x02%s%x02%b",
             commit,
             "--"
@@ -115,10 +121,13 @@ public sealed class RelatedPullRequestsFinder
             return null;
         }
 
+        // One commit more than the cap is asked for, so the cap is recorded only when the history really has more.
         var (commits, read) = Parse(result);
-        if (result.Truncated || read >= _maxCommits)
+        if (read > _maxCommits)
+            commits = commits.Take(_maxCommits).ToList();
+        if (result.Truncated || read > _maxCommits)
             limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Cap,
-                string.Create(CultureInfo.InvariantCulture, $"The git history was read up to {_maxCommits} commits, so older related pull requests may be missing."), read);
+                string.Create(CultureInfo.InvariantCulture, $"The git history was read up to {_maxCommits} commits, so older related pull requests may be missing."), Math.Min(read, _maxCommits));
 
         var cutoff = now.AddDays(-RelatedPullRequestsMarkdown.WindowDays);
         var seen = new HashSet<int>();

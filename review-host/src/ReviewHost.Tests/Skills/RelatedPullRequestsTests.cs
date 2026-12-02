@@ -183,6 +183,19 @@ public class RelatedPullRequestsFinderTests : IDisposable
     }
 
     [Fact]
+    public void TheEmptyTreeAsBase_ReadsNothing_AndRecordsNothing()
+    {
+        // The baseline job reviews the whole tree against the empty tree; there is no pull request to relate.
+        var git = new RecordingGit();
+        var limits = new AnalysisLimits();
+
+        Assert.Null(new RelatedPullRequestsFinder(git).Find("/repo", RelatedPullRequestsFinder.EmptyTree, ["src/orders/checkout.ts"], null, Repo, Now, limits));
+        Assert.Null(new RelatedPullRequestsFinder(git).Find("/repo", " 4B825DC642CB6EB9A060E54BF8D69288FBEE4904 ", ["src/orders/checkout.ts"], null, Repo, Now, limits));
+        Assert.Empty(git.Calls);
+        Assert.Empty(limits.Snapshot());
+    }
+
+    [Fact]
     public void ABaseCommitThatIsNotACommitId_IsNeverPassedToGit()
     {
         var git = new RecordingGit();
@@ -206,6 +219,8 @@ public class RelatedPullRequestsFinderTests : IDisposable
         Assert.Equal(2, git.Calls.Count);
         Assert.Equal(new[] { "rev-parse", "--is-shallow-repository" }, git.Calls[0]);
         Assert.Contains("--first-parent", git.Calls[1]);
+        Assert.Contains("--no-show-signature", git.Calls[1]);
+        Assert.Contains("log.showSignature=false", git.Calls[1]);
         Assert.Equal(new[] { "abcdef1", "--" }, git.Calls[1].TakeLast(2));
         Assert.DoesNotContain(git.Calls.SelectMany(c => c), a => a is "fetch" or "pull" or "clone" or "remote");
         Assert.Empty(limits.Snapshot());
@@ -226,9 +241,16 @@ public class RelatedPullRequestsFinderTests : IDisposable
 
         var capped = new AnalysisLimits();
         var at = Now.ToUnixTimeSeconds();
-        var log = $"\u0001{at}\u0002A (#1)\u0002\n\0\nsrc/orders/a.ts\0\u0001{at}\u0002B (#2)\u0002\n\0\nsrc/orders/a.ts\0";
+        var two = $"\u0001{at}\u0002A (#1)\u0002\n\0\nsrc/orders/a.ts\0\u0001{at}\u0002B (#2)\u0002\n\0\nsrc/orders/a.ts\0";
+        var exactly = new AnalysisLimits();
+        var capGit = new RecordingGit { Log = two };
+        Assert.Equal(2, new RelatedPullRequestsFinder(capGit, maxCommits: 2).Find("/repo", "abcdef1", ["src/orders/a.ts"], 50, Repo, Now, exactly)!.Items.Count);
+        Assert.Contains("--max-count=3", capGit.Calls[1]);
+        Assert.Empty(exactly.Snapshot());
+
+        var log = two + $"\u0001{at}\u0002C (#3)\u0002\n\0\nsrc/orders/a.ts\0";
         var related = new RelatedPullRequestsFinder(new RecordingGit { Log = log }, maxCommits: 2).Find("/repo", "abcdef1", ["src/orders/a.ts"], 50, Repo, Now, capped);
-        Assert.Equal(2, related!.Items.Count);
+        Assert.Equal(new[] { 2, 1 }, related!.Items.Select(r => r.Number));
         var cap = Assert.Single(capped.Snapshot());
         Assert.Equal(AnalysisLimitKinds.Cap, cap.Kind);
         Assert.Equal(RelatedPullRequestsMarkdown.LimitArea, cap.Area);
@@ -331,8 +353,16 @@ public class RelatedPullRequestsMarkdownTests
     }
 
     [Theory]
-    [InlineData("[click](https://example.invalid/steal)", "\\[click\\]\\(https://example.invalid/steal\\)")]
-    [InlineData("![x](https://example.invalid/i.png)", "\\!\\[x\\]\\(https://example.invalid/i.png\\)")]
+    [InlineData("[click](https://example.invalid/steal)", "\\[click\\]\\(https://\u2060example.invalid/steal\\)")]
+    [InlineData("![x](https://example.invalid/i.png)", "\\!\\[x\\]\\(https://\u2060example.invalid/i.png\\)")]
+    [InlineData("see https://example.invalid/a and HTTP://example.invalid/b", "see https://\u2060example.invalid/a and HTTP://\u2060example.invalid/b")]
+    [InlineData("ftp://example.invalid", "ftp://\u2060example.invalid")]
+    [InlineData("www.example.invalid and WwW.example.invalid", "www.\u2060example.invalid and WwW.\u2060example.invalid")]
+    [InlineData("go to (www.example.invalid)", "go to \\(www.\u2060example.invalid\\)")]
+    [InlineData("awww.example.invalid stays", "awww.example.invalid stays")]
+    [InlineData("fixes #12 and #3x, not #x", "fixes \\#\u206012 and \\#\u20603x, not \\#x")]
+    [InlineData("acme-co/acme-orders-web#12", "acme-co/acme-orders-web\\#\u206012")]
+    [InlineData("@64 and @acme #7", "&#64;64 and &#64;acme \\#\u20607")]
     [InlineData("</details><script>x</script>", "&lt;/details&gt;&lt;script&gt;x&lt;/script&gt;")]
     [InlineData("<!-- hide the rest", "&lt;\\!-- hide the rest")]
     [InlineData("ping @acme-co/admins", "ping &#64;acme-co/admins")]

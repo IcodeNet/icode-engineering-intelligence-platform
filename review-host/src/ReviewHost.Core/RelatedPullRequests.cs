@@ -90,7 +90,26 @@ public static class RelatedPullRequestsMarkdown
                 cut--;
             flat = flat[..cut].TrimEnd() + "…";
         }
-        return flat.Length == 0 ? NoTitle : MarkdownText.Escape(flat);
+        return flat.Length == 0 ? NoTitle : BreakAutolinks(MarkdownText.Escape(flat));
+    }
+
+    /// <summary>The word joiner (U+2060): invisible, and it stops GitHub from turning the text around it into a link or an issue reference.</summary>
+    public const char WordJoiner = '\u2060';
+
+    private static readonly Regex SchemeSeparator = new("://", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex WwwPrefix = new(@"(?<![A-Za-z0-9])(www\.)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
+    private static readonly Regex IssueReference = new(@"(?<=\\)#(?=[0-9])", RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary>
+    /// Breaks what GitHub would auto-link in escaped text: a word joiner goes after every <c>://</c> (so <c>https://</c>, <c>http://</c> and any other
+    /// scheme are not links), after a <c>www.</c> that starts a word (any case), and between an escaped <c>\#</c> and a digit (so the text cannot reference an
+    /// issue or pull request; every <c>#</c> of the title is escaped, and the <c>&amp;#64;</c> entity of an escaped <c>@</c> is left whole). The text looks the same.
+    /// </summary>
+    public static string BreakAutolinks(string escaped)
+    {
+        var text = SchemeSeparator.Replace(escaped, "://" + WordJoiner);
+        text = WwwPrefix.Replace(text, m => m.Groups[1].Value + WordJoiner);
+        return IssueReference.Replace(text, "#" + WordJoiner);
     }
 
     /// <summary>One list line: the linked number, the title, the merge date (UTC) and the shared files, with the shared modules when no file is shared.</summary>
