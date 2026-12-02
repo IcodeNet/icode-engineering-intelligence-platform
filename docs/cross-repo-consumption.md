@@ -139,6 +139,27 @@ on:
 - **Policy in a queue.** The `base_sha` of a merge group is its parent commit. For a group queued behind another group it is that group's head, so a policy edit from an earlier queued pull request applies to the groups behind it.
 - **Coverage.** Covered by structure tests; no live merge queue run is part of CI.
 
+### Self-hosted runners
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `runs-on` | `ubuntu-latest` | Runner of the review job and the baseline job: one label, or a JSON array of labels as a string, for example `'["self-hosted","linux","x64"]'`. |
+
+```yaml
+jobs:
+  eip:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<ref>
+    with:
+      eip-ref: <ref>
+      runs-on: '["self-hosted","linux","x64"]'
+```
+
+- **How the value is read.** A value that starts with `[` is parsed as a JSON array of labels; any other value is one label. A string that starts with `[` and is not valid JSON fails the job when it starts, and so does `'[]'`, because an empty array is not a runner.
+- **Runner requirements.** Linux runners only: the first steps of each job log the runner and fail the job on any other operating system. With `eip-version` the prebuilt Review Host is a linux-x64 binary, so the runner must also be x64. Without `eip-version` the Review Host is built from `eip-ref`, so `actions/setup-dotnet` must be able to install .NET 10 on the runner, which needs access to its download host. The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, and `eip-version` also needs the GitHub CLI (`gh`).
+- **Why use it.** A self-hosted runner can reach a model server on the same machine, for example Ollama (see [Ollama](ai-providers.md#ollama-local-models)), so the redacted diff stays on that machine.
+- **Security.** GitHub advises against self-hosted runners for public repositories, because a pull request from a fork can run code on the runner. The review job checks the pull request out as data and runs only the Review Host that it builds or downloads from `eip-ref` outside the workspace, but the runner itself still takes the job. On a self-hosted runner the job holds the `GITHUB_TOKEN` and, when set, the AI keys (pull request runs only), `baseline-token`, the storage connection string and `azure-devops-pat`, so a compromised runner exposes them. A persistent runner keeps files, caches and processes between jobs, so one run can influence the next. Use ephemeral runners (a fresh machine or container for each job) that are dedicated to the repository, in a runner group that only trusted repositories can use, with no credentials on the machine beyond the job. Prefer self-hosted runners for private repositories.
+- **Coverage.** Covered by structure tests of the input and the expression; no run on a self-hosted runner is part of CI ([Verification status](verification-status.md)).
+
 ---
 
 ## 4) How the reusable workflow stays safe across repositories
