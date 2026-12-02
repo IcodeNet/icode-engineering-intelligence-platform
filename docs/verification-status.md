@@ -52,6 +52,34 @@ A row in the stub- or structure-tested level is not a claim that the live path f
 | Fork pull request comment (`eip-publish-fork-comment.yml`, `publish-fork-comment.py`) | Not yet verified live. `test_publish_fork_comment.py` runs the script against a fake GitHub client (zip extraction, pull request resolution, sanitising, gate line, artefact selection, comment upsert) and `test_fork_comment_workflow.py` checks the workflow structure (permissions, trigger condition, pinned actions, no checkout of the fork, inputs through the environment, the caller template of the wiki page). The `workflow_run` trigger, the commit-to-pull-request lookup for a fork commit and the artefact download have not run against a real fork pull request; an owner sandbox with a fork is needed. | In a test repository, add the caller from [Fork pull requests](wiki/Fork-pull-requests.md), open a pull request from a fork and read the log of the `EIP publish fork comment` job and the comment. Then re-run the review run and check whether the publisher posts again or refuses because the artefact listing holds the artefacts of both attempts. |
 | GitHub Enterprise Server | Not yet verified live. No run against a GitHub Enterprise Server instance is part of CI, and the workflows refer to the EIP repository on github.com. | Run the caller workflow on a test instance and read the first failing step. |
 
+## Running the live checks
+
+The `EIP live verify` workflow (`.github/workflows/eip-live-verify.yml`) runs the checks that need no write access, secret, sandbox repository or fork, against this repository. It starts by hand and only in `IcodeNet/icode-engineering-intelligence-platform`:
+
+```bash
+gh workflow run eip-live-verify.yml -f checks=all
+gh workflow run eip-live-verify.yml -f checks=release -f tag=v<x.y.z>-rc.1
+```
+
+Inputs: `checks` (`all`, `release`, `reports`, `code-scanning` or `pr-artefacts`), `tag` (empty takes the newest release, a pre-release included), `artifact-prefix` (default `eip-self-test`) and `days` (default 28). Each group is a job with its own read-only permissions:
+
+| Group | Permissions | What it checks |
+|-------|-------------|----------------|
+| `release` | `contents`, `attestations` read | `fetch-review-host.sh` against the release (download, checksum, build provenance bound to the tag and its commit, extraction); the SBOM asset, its checksum and its attestation, with the attested predicate compared to the asset and the subject digest to the archive; `--version` of the extracted binary |
+| `reports` | `contents`, `actions`, `pull-requests` read | the trend report and delivery metrics scripts against this repository's run artefacts and pull requests, in a temporary directory; `trend-report.json`, `outcomes.json` and `delivery.json` parse with a 1.x schema version |
+| `code-scanning` | `contents`, `security-events` read | Code Scanning holds an analysis by the tool `EIP`, on the default branch or, when the upload happens on pull requests only, on a pull request ref |
+| `pr-artefacts` | `contents`, `actions`, `pull-requests` read | the `setup-status` artefact of the latest successful self-test pull request run has the seven rows; the sticky comment of that pull request has the caller workflow banner exactly when the pull request changes `.github/workflows/` or `.github/eip/` |
+
+The summary job writes a table (capability, result, run URL) to the job summary and uploads `live-verify.json` as the `eip-live-verify` artefact. A result is one of:
+
+- `pass`: the live check ran and asserted what it says.
+- `fail`: the live check ran and an assertion did not hold, or a job did not write its result.
+- `unavailable`: the repository has nothing to check yet (no release with assets, no run that kept its artefacts, Code Scanning off). The row stays "not verified".
+- `skipped`: the group was not selected.
+- `needs-owner-sandbox`: the capability needs write access, a secret, a fork or a sandbox repository, so the workflow lists it and never runs it. These are the composite action in release mode, baseline publish and use, fix suggestions, outcome recording, the private organisation policy and the rollout kit, the fork comment, the merge queue, shallow checkout on private repositories, self-hosted runners, the AI providers and review quality, Azure DevOps, the issues and work items workflow and GitHub Enterprise Server.
+
+To record a result, open `live-verify.json` (or the table), and for each `pass` row change the matching row of the table above to say that the check ran live, with the date and the run URL (`ledgerRow` names the row). Leave the row as it is for `fail`, `unavailable` and `needs-owner-sandbox`. The structure of the workflow and the helper script are covered by `test_live_verify_workflow.py` and `test_live_verify.py`; the workflow itself has run live only once it is on the default branch, because `workflow_dispatch` runs the version on the default branch.
+
 ## What the levels do not cover
 
 - A live check of the release path needs a release with assets. The composite action's release mode and the attestation check run only against such a release.

@@ -1,0 +1,227 @@
+# Live verification of EIP against this repository, started by hand.
+#
+# Runs the checks that are safe without owner setup: no write scope, no secret, no sandbox repository, no fork.
+# Each check is a job with the permissions it needs. The summary job writes a table (capability, result, run URL) to the job
+# summary and uploads live-verify.json, so the owner can copy the results into docs/verification-status.md.
+#
+#   release        a release tag (input, default the newest release): download, sha256, build provenance
+#                  (fetch-review-host.sh), the SBOM attestation compared with the SBOM asset, and --version
+#   reports        the trend report and delivery metrics scripts against this repository, outputs parsed with their schema versions
+#   code-scanning  an analysis uploaded by EIP is present in Code Scanning
+#   pr-artefacts   the setup status artefact and the caller workflow banner of the latest self-test pull request run
+#
+# A check whose precondition does not exist yet (no release with assets, no run that kept its artefacts) is reported as
+# "unavailable", never as a pass. Capabilities that need write access, secrets, a sandbox or a fork are listed as
+# "needs-owner-sandbox". See docs/verification-status.md.
+name: EIP live verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: "Which checks to run: all, or one group."
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - release
+          - reports
+          - code-scanning
+          - pr-artefacts
+      tag:
+        description: "Release tag for the release check, for example v1.2.0-rc.1. Empty takes the newest release."
+        required: false
+        default: ""
+        type: string
+      artifact-prefix:
+        description: "Artefact prefix of the review runs the reports read (letters, digits, '.', '_' and '-')."
+        required: false
+        default: eip-self-test
+        type: string
+      days:
+        description: "Days of runs and pull requests the reports read (1 to 90)."
+        required: false
+        default: "28"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: eip-live-verify
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release assets, provenance and SBOM
+    if: ${{ github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && (inputs.checks == 'all' || inputs.checks == 'release') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Validate the tag input
+        env:
+          EIP_LV_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${EIP_LV_TAG}" && ! "${EIP_LV_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error title=EIP live verify::tag must look like v1.2.3 or v1.2.3-rc.1"
+            exit 1
+          fi
+
+      - name: Checkout the scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            reporting
+          persist-credentials: false
+
+      - name: Verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_LV_TAG: ${{ inputs.tag }}
+        run: python3 -I .github/scripts/live-verify.py release
+
+      - name: Upload the results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-live-verify-result-release
+          path: ${{ runner.temp }}/eip-live-verify/results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  reports:
+    name: Trend report and delivery metrics
+    if: ${{ github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && (inputs.checks == 'all' || inputs.checks == 'reports') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Checkout the scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            reporting
+          persist-credentials: false
+
+      - name: Run the reports in dry mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_LV_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_LV_DAYS: ${{ inputs.days }}
+        run: python3 -I .github/scripts/live-verify.py reports
+
+      - name: Upload the results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-live-verify-result-reports
+          path: ${{ runner.temp }}/eip-live-verify/results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  code-scanning:
+    name: Code Scanning analysis by EIP
+    if: ${{ github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && (inputs.checks == 'all' || inputs.checks == 'code-scanning') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - name: Checkout the scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+          persist-credentials: false
+
+      - name: Read the Code Scanning analyses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/live-verify.py code-scanning
+
+      - name: Upload the results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-live-verify-result-code-scanning
+          path: ${{ runner.temp }}/eip-live-verify/results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  pr-artefacts:
+    name: Setup status and caller banner
+    if: ${{ github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && (inputs.checks == 'all' || inputs.checks == 'pr-artefacts') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Checkout the scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+          persist-credentials: false
+
+      - name: Read the latest self-test pull request run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/live-verify.py pr-artefacts
+
+      - name: Upload the results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-live-verify-result-pr-artefacts
+          path: ${{ runner.temp }}/eip-live-verify/results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  summary:
+    name: Summary
+    if: ${{ always() && github.repository == 'IcodeNet/icode-engineering-intelligence-platform' }}
+    needs: [release, reports, code-scanning, pr-artefacts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+          persist-credentials: false
+
+      - name: Download the results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: eip-live-verify-result-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/eip-live-verify/results
+
+      - name: Write the summary table and the JSON file
+        env:
+          EIP_LV_CHECKS: ${{ inputs.checks }}
+        run: python3 -I .github/scripts/live-verify.py summary
+
+      - name: Upload the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-live-verify
+          path: ${{ runner.temp }}/eip-live-verify/out/
+          retention-days: 30
+          if-no-files-found: error
