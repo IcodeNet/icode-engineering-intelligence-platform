@@ -36,6 +36,7 @@ What makes the output auditable and safe to rely on.
 - Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
 - Policy validation (unknown sections and keys and wrong types become `EIP-Config` findings) and a JSON Schema for editor completion
+- Policy commands: `ReviewHost --init-policy` writes a commented starter policy (advisory or enforce profile) and `ReviewHost --explain-policy` prints the effective policy with the layer that set each key. See [Quickstart](quickstart.md#3-add-a-minimal-policy-one-minute)
 - Run stamp: the effective-policy SHA-256, policy source and EIP version and commit in `findings.json` and `run-summary.json`
 - Workflow outputs `gate-passed`, `risk-tier` and `active-findings`, with one documented way to enforce
 
