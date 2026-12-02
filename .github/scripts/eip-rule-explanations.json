@@ -1,0 +1,333 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "eip-rule-explanations",
+  "description": "Curated, deterministic explanations for `/eip explain`. One entry per built-in rule or finding id: a title, what the rule checks, how to fix it, a repository-relative docs path and the rule a policy suppression names (null when a suppression does not apply). Families cover rules whose names come from a policy, a scanner or the AI reviewer; the fallback covers anything else.",
+  "rules": {
+    "PrRisk": {
+      "title": "PR risk",
+      "checks": "Scores how risky the change set is from deterministic signals: size, complexity, API and data touch points, test impact and unknowns. Each signal has its own finding id; this entry covers a PR risk finding with no more specific id.",
+      "fix": "Split the pull request, simplify the changed code or add tests, depending on the signal the message names.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-RiskScore": {
+      "title": "Aggregate risk score",
+      "checks": "Combines the PR risk dimensions into one weighted score from 0 to 100 and reports it when it is above `prRisk.warnIfRiskScoreOver`. The weights are in `prRisk.weights`; a dimension that did not run counts as unknown and never lowers the score.",
+      "fix": "Lower the dimensions that drive the score, usually by splitting the pull request or adding tests for the changed code.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-FunctionComplexity": {
+      "title": "Function over its per-function limits",
+      "checks": "Reads the changed functions in C#, TypeScript, JavaScript, Python and Java and reports a function whose cyclomatic, cognitive, conditional or branching count is over its own limit (default 15 each), or that is nested six levels deep or more. The message lists each metric with its value and limit.",
+      "fix": "Extract smaller functions, return early and flatten nested branches until each metric is within its limit.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-CyclomaticComplexity": {
+      "title": "Cyclomatic complexity",
+      "checks": "Counts independent paths through the added code of a file, from the diff, and reports a file over `prRisk.warnIfCyclomaticComplexityOver`. It runs when no changed file is in a language the AST reader covers.",
+      "fix": "Split the logic into smaller functions with fewer decision points.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-CognitiveComplexity": {
+      "title": "Cognitive complexity",
+      "checks": "Estimates how hard the added code of a file is to follow, weighting nested branches more than flat ones, and reports a file over its limit. It runs when no changed file is in a language the AST reader covers.",
+      "fix": "Reduce nesting, return early and name intermediate conditions.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-ConditionalLogic": {
+      "title": "Conditional logic",
+      "checks": "Counts decision points and logical operators in the added code of a file and reports a file over `prRisk.warnIfConditionalLogicOver`. It runs when no changed file is in a language the AST reader covers.",
+      "fix": "Replace long condition chains with lookups, guard clauses or smaller functions.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-BranchingLogic": {
+      "title": "Branching logic",
+      "checks": "Counts `return`, `throw`, `break` and `continue` statements in the added code of a file and reports a file over `prRisk.warnIfBranchingLogicOver`. It runs when no changed file is in a language the AST reader covers.",
+      "fix": "Give the code fewer exit points, or split it so each function has one clear path.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-NestingDepth": {
+      "title": "Nesting depth",
+      "checks": "Measures the deepest nesting of control structures in the added code and reports code nested six levels deep or more. The limit is fixed.",
+      "fix": "Flatten the code with guard clauses or extract the inner blocks into functions.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-ComponentComplexity": {
+      "title": "Component complexity",
+      "checks": "Scores the changed files that match `prRisk.componentPathIndicators`, such as UI components, and reports when the signal is over `prRisk.warnIfComponentComplexityOver`.",
+      "fix": "Change fewer components in one pull request, or split shared changes into their own pull request.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-DataApiDependency": {
+      "title": "Data and API dependency",
+      "checks": "Counts the changed files whose paths match `prRisk.apiPathIndicators`, such as API clients, controllers and contracts, and reports when the count is over `prRisk.warnIfDataApiDependencyFilesOver`.",
+      "fix": "Keep contract changes in a pull request of their own and check their consumers.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-TestImpactGap": {
+      "title": "Test impact gap",
+      "checks": "Compares the changed source files with the changed test files, as `prRisk.testPathIndicators` names them, and reports when source changes come with no test changes.",
+      "fix": "Add or update tests for the changed code in the same pull request.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-RiskUnknowns": {
+      "title": "Risk unknowns",
+      "checks": "Reports signals the other dimensions cannot weigh: deletes under `prRisk.warnIfDeletesUnderPaths`, files under `prRisk.criticalPathPrefixes`, and source files changed with no test change. The message lists each signal.",
+      "fix": "Add tests for the changed source, confirm deletions are intended, and ask a reviewer who knows the critical path to review it.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-ChangedFilesOver": {
+      "title": "Too many changed files",
+      "checks": "Counts the changed files the host reads and reports when the count is over `prRisk.warnIfChangedFilesOver`. Files that `paths.exclude` removes do not count.",
+      "fix": "Split the pull request into smaller ones that each change one thing.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-DiffLinesOver": {
+      "title": "Diff too large",
+      "checks": "Counts the lines of the analysed diff and reports when the count is over `prRisk.warnIfDiffLinesOver`.",
+      "fix": "Split the pull request, or move generated and vendored files under `paths.exclude`.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-DeletesUnderPath": {
+      "title": "Deletes under a watched path",
+      "checks": "Reports a pull request that deletes files under a path listed in `prRisk.warnIfDeletesUnderPaths`.",
+      "fix": "Confirm the deletion is intended and that nothing still depends on the deleted files.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-OwnershipDispersion": {
+      "title": "Ownership dispersion",
+      "checks": "Counts how many ownership areas the changed files span, from CODEOWNERS when it exists and from top-level directories otherwise, and reports a change that crosses more than its threshold.",
+      "fix": "Split the pull request by owner area, so each owner reviews a focused change.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-BlastRadius": {
+      "title": "Blast radius",
+      "checks": "Counts the source files that import a changed file, matched by module path with a confidence per language, and reports when 20 or more high or medium confidence importers depend on the change.",
+      "fix": "Keep the changed module's public surface stable, or update and test its importers in the same pull request.",
+      "doc": "docs/wiki/Policy-cookbook.md#hotspot-churn-and-blast-radius",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-HotspotChurn": {
+      "title": "Hotspot churn",
+      "checks": "Reads the recent git history of the changed code files and reports a change to a file that changes often, a common source of defects. Documentation, binary and most config files do not count.",
+      "fix": "Review the hotspot with extra care, and consider refactoring it so it changes less often.",
+      "doc": "docs/wiki/Policy-cookbook.md#hotspot-churn-and-blast-radius",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-DimensionSkipped": {
+      "title": "Dimension skipped",
+      "checks": "Reports a PR risk dimension that did not run, for example because of the time budget, a git timeout or a shallow checkout. The skipped dimension counts as unknown in the risk score.",
+      "fix": "Check the analysis limits in the report; a full history (`fetch-depth: 0`) lets the history dimensions run.",
+      "doc": "docs/wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited",
+      "suppress": "PrRisk"
+    },
+    "PrRisk-InterfaceChangeRisk": {
+      "title": "Interface change risk",
+      "checks": "Counts changes to public API surfaces, exported interfaces and type contracts in the diff, which can break consumers outside the pull request, and reports when the count is over its threshold.",
+      "fix": "Keep the old signature until its callers move, or version the contract, and say so in the pull request.",
+      "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
+      "suppress": "PrRisk"
+    },
+    "PrHygiene-Title": {
+      "title": "Pull request title",
+      "checks": "Checks the trimmed pull request title against `prHygiene.title`: a minimum length and, when set, a pattern.",
+      "fix": "Edit the title so it is long enough and matches the pattern your policy sets.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Title"
+    },
+    "PrHygiene-TitleTooShort": {
+      "title": "Title too short",
+      "checks": "Reports a trimmed pull request title shorter than `prHygiene.title.minLength`. The message is fixed and never repeats the title.",
+      "fix": "Write a longer title that says what the pull request changes.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Title"
+    },
+    "PrHygiene-TitlePattern": {
+      "title": "Title does not match the pattern",
+      "checks": "Reports a trimmed pull request title that does not match `prHygiene.title.pattern`, a regular expression your policy sets.",
+      "fix": "Edit the title to the form the pattern expects, for example a conventional prefix.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Title"
+    },
+    "PrHygiene-Description": {
+      "title": "Pull request description",
+      "checks": "Checks the pull request description against `prHygiene.description`: not empty, a minimum length and the required lines. HTML comments are removed first.",
+      "fix": "Fill in the description, including every line your policy requires.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Description"
+    },
+    "PrHygiene-DescriptionEmpty": {
+      "title": "Description empty",
+      "checks": "Reports a pull request description that is empty once HTML comments, such as template guidance, are removed.",
+      "fix": "Describe what the pull request changes and how it was tested.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Description"
+    },
+    "PrHygiene-DescriptionTooShort": {
+      "title": "Description too short",
+      "checks": "Reports a description that is not empty but shorter than `prHygiene.description.minLength` once HTML comments are removed.",
+      "fix": "Add enough detail for a reviewer to understand the change.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Description"
+    },
+    "PrHygiene-DescriptionMissingLine": {
+      "title": "Description misses a required line",
+      "checks": "Reports each entry of `prHygiene.description.requiredLines`, a heading or a checkbox, that no line of the description matches. The message names the entry.",
+      "fix": "Add the missing heading or tick the missing checkbox in the description.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Description"
+    },
+    "PrHygiene-WorkItem": {
+      "title": "Linked work item",
+      "checks": "Checks that the pull request title or description references an issue or work item, in a built-in form or one of `prHygiene.linkedWorkItem.patterns`.",
+      "fix": "Reference the issue or work item in the title or the description.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-WorkItem"
+    },
+    "PrHygiene-NoWorkItem": {
+      "title": "No linked work item",
+      "checks": "Reports a pull request whose title and description reference no issue or work item, in a built-in form such as `#123` or `AB#123`, or one of `prHygiene.linkedWorkItem.patterns`.",
+      "fix": "Add a reference such as `Closes #123` to the description.",
+      "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-WorkItem"
+    },
+    "SecretScan": {
+      "title": "Secret scan",
+      "checks": "Matches the added lines of the diff against secret patterns, such as API keys, tokens, private keys and connection strings. The finding names the pattern and the line, never the value.",
+      "fix": "Remove the value, rotate the credential if it was real, and read it from an environment variable or a secret store.",
+      "doc": "docs/wiki/Secret-scan.md",
+      "suppress": "SecretScan"
+    },
+    "ArchitectureBoundary": {
+      "title": "Architecture boundary",
+      "checks": "Reports a changed file under one path prefix that references or imports a path prefix that `architecture` rules forbid, so the layers stay apart.",
+      "fix": "Remove the dependency, go through the allowed layer, or move the code to the layer it belongs to.",
+      "doc": "docs/wiki/Policy-cookbook.md#architecture-boundaries",
+      "suppress": "ArchitectureBoundary"
+    },
+    "CrossRepo-BoundaryViolation": {
+      "title": "Cross-repository boundary",
+      "checks": "Reports a changed file that references a path the `crossRepo` policy forbids for its prefix, a sign of drift between repositories.",
+      "fix": "Respect the dependency boundary, or update the `crossRepo` policy if the dependency is intended.",
+      "doc": "docs/cross-repo-consumption.md",
+      "suppress": "CrossRepo-BoundaryViolation"
+    },
+    "TestExpectation": {
+      "title": "Test expectation",
+      "checks": "Reports a pull request that changes files under the watched paths of `testExpectation` without a matching change to a test file under the configured test paths.",
+      "fix": "Add or update a test that matches the test file pattern of your policy.",
+      "doc": "docs/wiki/Policy-cookbook.md#test-expectations",
+      "suppress": "TestExpectation"
+    },
+    "TestExpectation-MissingTest": {
+      "title": "Missing test change",
+      "checks": "Reports a pull request that changes files under the watched paths of `testExpectation` without a matching change to a test file under the configured test paths. The finding has no file.",
+      "fix": "Add or update a test that matches the test file pattern of your policy.",
+      "doc": "docs/wiki/Policy-cookbook.md#test-expectations",
+      "suppress": "TestExpectation"
+    },
+    "WorkItemLinkage": {
+      "title": "Work item reference",
+      "checks": "With `businessContext.workItemRequireRef` on, reports a pull request whose title and description hold no numbered work item reference such as `#123` or `AB#456`.",
+      "fix": "Reference the issue or work item in the title or the description.",
+      "doc": "docs/wiki/Policy-cookbook.md#work-item-references",
+      "suppress": "WorkItemLinkage"
+    },
+    "WorkItemLinkage-NoRef": {
+      "title": "No work item reference",
+      "checks": "With `businessContext.workItemRequireRef` on, reports a pull request whose title and description hold no numbered work item reference such as `#123` or `AB#456`.",
+      "fix": "Reference the issue or work item in the title or the description.",
+      "doc": "docs/wiki/Policy-cookbook.md#work-item-references",
+      "suppress": "WorkItemLinkage"
+    },
+    "WorkItemContext": {
+      "title": "Work item context",
+      "checks": "Notes that the work item context read for the review was limited, for example cut to its size cap. It is an information note.",
+      "fix": "No change to the code is needed; shorten the linked work item or read the full context if the review needs it.",
+      "doc": "docs/wiki/Policy-cookbook.md#work-item-references",
+      "suppress": null
+    },
+    "WorkItemContext-Truncated": {
+      "title": "Work item context cut",
+      "checks": "Notes that the work item context read for the review was cut to its size cap. It is an information note.",
+      "fix": "No change to the code is needed; shorten the linked work item if the review needs all of it.",
+      "doc": "docs/wiki/Policy-cookbook.md#work-item-references",
+      "suppress": null
+    },
+    "EIP-Config": {
+      "title": "Configuration note",
+      "checks": "Reports a problem in the policy or the run settings, such as an unknown key, a value of the wrong type or ignored inline markers. The default is used and the check still runs; the note never gates.",
+      "fix": "Correct the policy key the message names; the validation section of the policy cookbook lists the checks.",
+      "doc": "docs/wiki/Policy-cookbook.md#validation-and-editor-completion",
+      "suppress": null
+    },
+    "EIP-Policy-Lock": {
+      "title": "Organisation policy lock",
+      "checks": "Reports a repository policy key that the organisation policy locks. The organisation value is used instead.",
+      "fix": "Remove the key from the repository policy, or ask the owner of the organisation policy to unlock it.",
+      "doc": "docs/wiki/Organisation-policy.md#locks",
+      "suppress": null
+    },
+    "PluginFailure": {
+      "title": "Plugin failure",
+      "checks": "Reports a check that failed or timed out during the run, so its findings are missing from the report.",
+      "fix": "Read the run log for the failing plugin and re-run the review; see the troubleshooting page.",
+      "doc": "docs/wiki/Troubleshooting.md",
+      "suppress": null
+    },
+    "AI-General": {
+      "title": "AI review note",
+      "checks": "A note from the optional AI reviewer. AI findings are advisory: they never gate a merge, and a deterministic check decides.",
+      "fix": "Read the note and decide whether it applies; it needs no change to pass the gate.",
+      "doc": "docs/ai-providers.md",
+      "suppress": "AI-General"
+    }
+  },
+  "families": [
+    {
+      "name": "custom",
+      "rulePrefix": "Custom-",
+      "label": "a custom rule from the repository policy",
+      "checks": "A custom rule that the repository policy defines: a pattern over the added lines, with its own message and severity.",
+      "fix": "Follow the rule's message, or change the rule in the policy if it does not fit.",
+      "doc": "docs/wiki/Policy-cookbook.md#custom-rules"
+    },
+    {
+      "name": "ingest",
+      "idPrefix": "SarifIngest-",
+      "label": "a rule of an ingested scanner",
+      "checks": "A result of an external scanner that the review ingests from SARIF. The scanner's own documentation describes the rule.",
+      "fix": "Fix the issue as the scanner describes it, or change the ingest settings of the source.",
+      "doc": "docs/wiki/Ingest-scanner-results.md"
+    },
+    {
+      "name": "ai",
+      "idPrefix": "AICodeReview-",
+      "label": "an AI review rule",
+      "checks": "A note from the optional AI reviewer. AI findings are advisory: they never gate a merge, and a deterministic check decides.",
+      "fix": "Read the note and decide whether it applies; it needs no change to pass the gate.",
+      "doc": "docs/ai-providers.md"
+    }
+  ],
+  "fallback": {
+    "label": "a rule outside the built-in list",
+    "checks": "EIP has no curated explanation for this rule yet. The finding message below says what it found.",
+    "fix": "Read the finding in the report and the policy cookbook for the rule's section.",
+    "doc": "docs/wiki/Policy-cookbook.md"
+  }
+}

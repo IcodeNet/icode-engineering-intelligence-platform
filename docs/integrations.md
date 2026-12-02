@@ -162,7 +162,7 @@ EIP ships reusable workflows that hook into each run:
 - **`eip-trend-report.yml`**: scheduled trend report (below).
 - **`eip-findings-to-workitems.yml`**: opt-in issues or Azure Boards work items from the findings of the same run (above).
 - **`eip-delivery-metrics.yml`**: scheduled delivery metrics from pull requests and run summaries (see [Delivery metrics](wiki/Delivery-metrics.md)).
-- **`eip-baseline-command.yml`**: opt-in `/eip dismiss` and `/eip accept` comments that record a decision on a finding in the baseline decisions file by pull request (see [Baseline decisions](baseline-decisions.md)).
+- **`eip-baseline-command.yml`**: opt-in `/eip dismiss` and `/eip accept` comments that record a decision on a finding in the baseline decisions file by pull request (see [Baseline decisions](baseline-decisions.md)), and `/eip explain` comments that get a deterministic explanation of a finding (see [EIP commands](eip-commands.md)).
 
 A caller adds its own job after the EIP job with `needs:`. For issues and Azure Boards, call the [reusable workflow](#findings-to-issues-and-work-items-the-reusable-workflow); for anything else, download the artefacts of the run with `actions/download-artifact` and act on them.
 

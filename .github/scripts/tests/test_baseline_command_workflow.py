@@ -44,10 +44,11 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(WORKFLOW["permissions"], {})
 
     def test_job_permissions_are_least_privilege(self):
-        self.assertEqual(list(JOBS), ["check", "record", "reply-rejected"])
+        self.assertEqual(list(JOBS), ["check", "record", "reply-rejected", "explain"])
         self.assertEqual(JOBS["check"]["permissions"], {"actions": "read", "pull-requests": "read"})
         self.assertEqual(JOBS["record"]["permissions"], {"contents": "write", "pull-requests": "write"})
         self.assertEqual(JOBS["reply-rejected"]["permissions"], {"pull-requests": "write"})
+        self.assertEqual(JOBS["explain"]["permissions"], {"pull-requests": "write"})
         writers = [name for name, job in JOBS.items() if job["permissions"].get("contents") == "write"]
         self.assertEqual(writers, ["record"])
 
@@ -63,6 +64,24 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(JOBS["record"]["if"], "${{ needs.check.outputs.outcome == 'accepted' }}")
         self.assertEqual(JOBS["reply-rejected"]["needs"], "check")
         self.assertEqual(JOBS["reply-rejected"]["if"], "${{ needs.check.outputs.outcome == 'rejected' }}")
+        self.assertEqual(JOBS["explain"]["needs"], "check")
+        self.assertEqual(JOBS["explain"]["if"], "${{ needs.check.outputs.outcome == 'explain' }}")
+
+    def test_explain_reply_gets_only_check_outputs_through_env(self):
+        step = next(s for s in JOBS["explain"]["steps"] if "run" in s)
+        expected = {"GH_TOKEN": "${{ github.token }}", "EIP_REPOSITORY": "${{ github.repository }}"}
+        for name, output in (("EIP_PR_NUMBER", "pr"), ("EIP_FINGERPRINT", "fingerprint"), ("EIP_HEAD_SHA", "head-sha"),
+                             ("EIP_EXPLAIN_KEY", "explain-key"), ("EIP_SEVERITY", "severity"), ("EIP_FILE", "file"),
+                             ("EIP_LINE", "line"), ("EIP_STATUS", "status"), ("EIP_SUPPRESSED", "suppressed"),
+                             ("EIP_ADVISORY", "advisory"), ("EIP_MESSAGE", "message")):
+            expected[name] = f"${{{{ needs.check.outputs.{output} }}}}"
+            self.assertEqual(JOBS["check"]["outputs"][output], f"${{{{ steps.check.outputs.{output} }}}}")
+        self.assertEqual(step["env"], expected)
+        self.assertNotIn("github.event", str(JOBS["explain"]))
+
+    def test_rejected_reply_knows_the_verb(self):
+        step = next(s for s in JOBS["reply-rejected"]["steps"] if "run" in s)
+        self.assertEqual(step["env"]["EIP_VERB"], "${{ needs.check.outputs.verb }}")
 
     def test_every_action_is_pinned_with_a_version_comment(self):
         uses = [s["uses"] for s in all_steps() if "uses" in s]
@@ -93,10 +112,10 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
 
     def test_run_steps_have_no_expressions_and_untrusted_values_reach_scripts_through_env(self):
         runs = [s for s in all_steps() if "run" in s]
-        self.assertEqual(len(runs), 3)
+        self.assertEqual(len(runs), 4)
         for step in runs:
             self.assertNotIn("${{", step["run"])
-            self.assertRegex(step["run"], r"^python3 -I \.eip-repo/\.github/scripts/eip-baseline-command\.py (check|open-pr|reply)$")
+            self.assertRegex(step["run"], r"^python3 -I \.eip-repo/\.github/scripts/eip-baseline-command\.py (check|open-pr|reply|explain)$")
             self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
         check = next(s for s in JOBS["check"]["steps"] if "run" in s)
         self.assertEqual(check["env"]["EIP_COMMENT_BODY"], "${{ github.event.comment.body }}")
