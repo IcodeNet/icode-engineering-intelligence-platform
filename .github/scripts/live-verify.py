@@ -119,11 +119,11 @@ def plain(text, limit=300):
 
 def clean(text, limit=300):
     """One line of text that is safe in a Markdown table cell. Only the Markdown rendering applies it."""
-    text = plain(text, 10000)
+    text = plain(text, limit)
     for char, entity in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "&#124;"), ("`", "&#96;"), ("[", "&#91;"),
                          ("]", "&#93;"), ("@", "&#64;"), ("\\", "&#92;")):
         text = text.replace(char, entity)
-    return text[:limit]
+    return text
 
 
 def github_url(value):
@@ -153,8 +153,13 @@ def write_record(env, check_id, result, detail, evidence_url=""):
     return record
 
 
+def workflow_command_data(text):
+    """GitHub's workflow-command encoding of a message: percent, carriage return and line feed."""
+    return str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def notice(level, text):
-    print("::{} title=EIP live verify::{}".format(level, plain(text, 200)))
+    print("::{} title=EIP live verify::{}".format(level, workflow_command_data(plain(text, 200))))
 
 
 # ---------------------------------------------------------------- gh

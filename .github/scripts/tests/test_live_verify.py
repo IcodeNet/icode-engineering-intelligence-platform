@@ -76,6 +76,18 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(lv.plain("from github-actions[bot] <a> & b\n\u202e|"), "from github-actions[bot] <a> & b |")
         self.assertEqual(lv.plain("x" * 500, 10), "x" * 10)
 
+    def test_clean_truncates_before_expanding_entities(self):
+        self.assertEqual(lv.clean("[[[", 2), "&#91;&#91;")
+        self.assertEqual(lv.clean("a&b", 2), "a&amp;")
+        self.assertNotRegex(lv.clean("|" * 50, 7), r"&[#a-z0-9]*$")
+
+    def test_notice_encodes_percent_and_line_breaks(self):
+        self.assertEqual(lv.workflow_command_data("50% a\r\nb"), "50%25 a%0D%0Ab")
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            lv.notice("error", "100% done\nnext")
+        self.assertEqual(out.getvalue().strip(), "::error title=EIP live verify::100%25 done next")
+
     def test_github_url_accepts_only_github(self):
         self.assertTrue(lv.github_url("https://github.com/acme-co/r/actions/runs/1"))
         self.assertEqual(lv.github_url("https://evil.example/x"), "")
