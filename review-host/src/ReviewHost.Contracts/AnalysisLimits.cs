@@ -38,12 +38,12 @@ public sealed record AnalysisLimit(string Area, string Kind, string Detail, int?
 /// Collects the places where the analysis of one run was limited, so that <c>report.md</c> and <c>run-summary.json</c> can say that a result
 /// is incomplete. One instance belongs to one run: it is created with the <see cref="ReviewContext"/> and shared by every plugin of the run,
 /// which record into it while they run in parallel. It is not a static, so two runs in one process (parallel tests) never see each other's entries.
-/// Safe to share between threads. An identical entry is recorded once. At most <see cref="MaxEntries"/> entries are kept; the number of those
-/// that did not fit is added to the snapshot as one last entry.
+/// Safe to share between threads. An identical entry is recorded once. A snapshot lists at most <see cref="MaxEntries"/> entries, the last one
+/// included: when more distinct entries were recorded, the snapshot keeps the first ones in the fixed order and ends with one entry that counts the rest.
 /// </summary>
 public sealed class AnalysisLimits
 {
-    /// <summary>The most entries one run keeps.</summary>
+    /// <summary>The most entries a snapshot lists, the overflow entry included.</summary>
     public const int MaxEntries = 50;
 
     /// <summary>The longest <see cref="AnalysisLimit.Area"/>, in characters.</summary>
@@ -53,16 +53,15 @@ public sealed class AnalysisLimits
     public const int MaxDetailLength = 400;
 
     private readonly object _gate = new();
-    private readonly List<AnalysisLimit> _entries = new();
-    private int _overflow;
+    private readonly HashSet<AnalysisLimit> _entries = new();
 
-    /// <summary>The number of entries recorded, the ones that did not fit included.</summary>
+    /// <summary>The number of distinct entries recorded, the ones a snapshot does not list included.</summary>
     public int Count
     {
         get
         {
             lock (_gate)
-                return _entries.Count + _overflow;
+                return _entries.Count;
         }
     }
 
@@ -83,30 +82,20 @@ public sealed class AnalysisLimits
             count is < 0 ? null : count);
         lock (_gate)
         {
-            if (_entries.Contains(entry))
-                return;
-            if (_entries.Count >= MaxEntries)
-            {
-                _overflow++;
-                return;
-            }
             _entries.Add(entry);
         }
     }
 
     /// <summary>
     /// The entries in a fixed order (area, kind, detail, count), so that the output does not depend on which plugin finished first,
-    /// and, when some did not fit, one last entry in the area <c>Limits</c> that says how many.
+    /// and, when more than <see cref="MaxEntries"/> distinct entries were recorded, the first ones of that order followed by one last entry in the
+    /// area <c>Limits</c> that says how many were left out, so that the list holds <see cref="MaxEntries"/> entries and the same ones survive on every run.
     /// </summary>
     public IReadOnlyList<AnalysisLimit> Snapshot()
     {
         List<AnalysisLimit> copy;
-        int overflow;
         lock (_gate)
-        {
             copy = new List<AnalysisLimit>(_entries);
-            overflow = _overflow;
-        }
 
         var ordered = copy
             .OrderBy(e => e.Area, StringComparer.Ordinal)
@@ -114,8 +103,13 @@ public sealed class AnalysisLimits
             .ThenBy(e => e.Detail, StringComparer.Ordinal)
             .ThenBy(e => e.Count ?? -1)
             .ToList();
-        if (overflow > 0)
-            ordered.Add(new AnalysisLimit("Limits", AnalysisLimitKinds.Cap, $"{overflow} further limit(s) are not listed (at most {MaxEntries} are listed).", overflow));
+        if (ordered.Count > MaxEntries)
+        {
+            var kept = MaxEntries - 1;
+            var dropped = ordered.Count - kept;
+            ordered.RemoveRange(kept, dropped);
+            ordered.Add(new AnalysisLimit("Limits", AnalysisLimitKinds.Cap, $"{dropped} further limit(s) are not listed (at most {MaxEntries} entries are listed, this one included).", dropped));
+        }
         return ordered;
     }
 
@@ -129,6 +123,10 @@ public sealed class AnalysisLimits
         return AnalysisLimitKinds.Cap;
     }
 
+    /// <summary>Zero-width and bidirectional formatting characters, which can reorder or hide text in a report.</summary>
+    private static bool IsInvisibleFormat(char c) =>
+        c is >= '\u200B' and <= '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or '\uFEFF';
+
     private static string Clean(string? text, int maxLength, string fallback)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -138,6 +136,8 @@ public sealed class AnalysisLimits
         var previousWasBreak = false;
         foreach (var c in text)
         {
+            if (IsInvisibleFormat(c))
+                continue;
             if (char.IsControl(c))
             {
                 if (!previousWasBreak)

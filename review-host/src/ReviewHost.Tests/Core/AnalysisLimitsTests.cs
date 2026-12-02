@@ -163,7 +163,7 @@ public class AnalysisLimitsTests : IDisposable
     }
 
     [Fact]
-    public void MoreThanTheMaximum_KeepsTheFirstEntries_AndEndsWithOneEntryThatCountsTheRest()
+    public void MoreThanTheMaximum_ListsExactlyTheMaximum_TheLastBeingOneEntryThatCountsTheRest()
     {
         var limits = new AnalysisLimits();
 
@@ -172,25 +172,71 @@ public class AnalysisLimitsTests : IDisposable
 
         Assert.Equal(AnalysisLimits.MaxEntries + 7, limits.Count);
         var snapshot = limits.Snapshot();
-        Assert.Equal(AnalysisLimits.MaxEntries + 1, snapshot.Count);
+        Assert.Equal(AnalysisLimits.MaxEntries, snapshot.Count);
         var last = snapshot[^1];
         Assert.Equal("Limits", last.Area);
         Assert.Equal(AnalysisLimitKinds.Cap, last.Kind);
-        Assert.Equal(7, last.Count);
-        Assert.Contains("7 further limit(s) are not listed", last.Detail);
-        Assert.DoesNotContain(snapshot, e => e.Detail == $"Detail {AnalysisLimits.MaxEntries:000}");
+        Assert.Equal(8, last.Count);
+        Assert.Contains("8 further limit(s) are not listed", last.Detail);
+        // The survivors are the first ones in the fixed order.
+        for (var i = 0; i < AnalysisLimits.MaxEntries - 1; i++)
+            Assert.Equal($"Detail {i:000}", snapshot[i].Detail);
     }
 
     [Fact]
-    public void ARepeatedEntryAfterTheMaximum_IsNotCountedAsMissing()
+    public void WhichEntriesSurviveTheMaximum_DoesNotDependOnTheRecordingOrder()
+    {
+        var details = Enumerable.Range(0, AnalysisLimits.MaxEntries + 20).Select(i => $"Detail {i:000}").ToArray();
+        var forward = new AnalysisLimits();
+        foreach (var d in details)
+            forward.Record("Area", AnalysisLimitKinds.Skip, d);
+        var backward = new AnalysisLimits();
+        foreach (var d in details.Reverse())
+            backward.Record("Area", AnalysisLimitKinds.Skip, d);
+
+        Assert.Equal(forward.Snapshot().ToArray(), backward.Snapshot().ToArray());
+    }
+
+    [Fact]
+    public void ARepeatedEntryBeyondTheMaximum_IsNotCountedAgain()
+    {
+        var limits = new AnalysisLimits();
+        for (var i = 0; i < AnalysisLimits.MaxEntries + 3; i++)
+            limits.Record("Area", AnalysisLimitKinds.Skip, $"Detail {i:000}");
+
+        for (var repeat = 0; repeat < 5; repeat++)
+            limits.Record("Area", AnalysisLimitKinds.Skip, $"Detail {AnalysisLimits.MaxEntries + 2:000}");
+
+        Assert.Equal(AnalysisLimits.MaxEntries + 3, limits.Count);
+        var snapshot = limits.Snapshot();
+        Assert.Equal(AnalysisLimits.MaxEntries, snapshot.Count);
+        Assert.Equal(4, snapshot[^1].Count);
+    }
+
+    [Fact]
+    public void ExactlyTheMaximum_HasNoOverflowEntry()
     {
         var limits = new AnalysisLimits();
         for (var i = 0; i < AnalysisLimits.MaxEntries; i++)
             limits.Record("Area", AnalysisLimitKinds.Skip, $"Detail {i:000}");
 
-        limits.Record("Area", AnalysisLimitKinds.Skip, "Detail 000");
+        var snapshot = limits.Snapshot();
 
-        Assert.Equal(AnalysisLimits.MaxEntries, limits.Snapshot().Count);
+        Assert.Equal(AnalysisLimits.MaxEntries, snapshot.Count);
+        Assert.DoesNotContain(snapshot, e => e.Area == "Limits");
+    }
+
+    [Fact]
+    public void Record_RemovesBidirectionalAndZeroWidthCharacters()
+    {
+        var limits = new AnalysisLimits();
+        var hidden = "\u200B\u200C\u200D\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\uFEFF";
+
+        limits.Record("Ar" + hidden + "ea", AnalysisLimitKinds.Skip, "safe" + hidden + "text \u202Egnp.exe");
+
+        var entry = Assert.Single(limits.Snapshot());
+        Assert.Equal("Area", entry.Area);
+        Assert.Equal("safetext gnp.exe", entry.Detail);
     }
 
     [Fact]
