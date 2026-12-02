@@ -87,11 +87,53 @@ The EIP repository is private, or in an organisation that the run's token cannot
 
 ## AI review or persistence does nothing
 
+- For AI review, read [AI review reason codes](#ai-review-reason-codes) first.
 - Secrets are not available to fork pull requests. Dependabot pull requests read Dependabot secrets, not Actions secrets.
-- The log says `AICodeReview: skipped (no AZURE_AI_ENDPOINT / AZURE_AI_KEY)`: pass `azure-ai-endpoint` and `azure-ai-key` under `secrets:`.
+- The log says `AICodeReview: skipped (no AZURE_AI_ENDPOINT / AZURE_AI_KEY)`: pass `azure-ai-endpoint` and `azure-ai-key` under `secrets:`. The secret for each provider is in [Workflow secrets](../ai-providers.md#workflow-secrets).
 - The log says `disabled in policy`: set `ai.enabled: true` in a complete `ai` section.
-- HTTP 404 `DeploymentNotFound`: set the `azure-ai-deployment` secret or `ai.deployment` to your deployment name.
+- HTTP 404 `DeploymentNotFound` (`http-404`): set the `azure-ai-deployment` secret or `ai.deployment` to your deployment name.
 - A configuration warning `Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set`: pass `azure-storage-connection-string`. The upload needs both `persistence.enabled: true` and the connection string; with persistence off the host logs that the connection string is ignored.
+
+## AI review reason codes
+
+Read `Ai.Status` and `Ai.Reason` in `run-summary.json` (the `eip-run-summary` artefact), the `AICodeReview:` lines of the run log and the Info `EIP-Config` findings in the report. AI review never gates a merge, so none of these fails a run. The reference is [AI providers](../ai-providers.md#failures-and-the-audit-block).
+
+### The run was skipped and made no call
+
+A skipped call sends no request, so no key or diff leaves the runner. Each refusal adds one Info `EIP-Config` finding that names the policy key and never its value.
+
+| `Ai.Reason` | Cause | What to do |
+|-------------|-------|------------|
+| `provider-not-allowed` | `ai.allowedProviders` is a non-empty list and does not name the provider (the note reads `ai.allowedProviders: the provider is not listed; AI review skipped.`) | Add the provider to the list, or change `ai.provider`. Fallback entries pass the same list |
+| `model-not-allowed` | `ai.allowedModels` does not match the model. An entry is an exact name or a name ending in one `*`; for `azure-openai` the model is the deployment name, so `AZURE_AI_DEPLOYMENT` counts | Add the name or a prefix such as `gpt-4o*`, or change the model |
+| `host-not-allowed` | `ai.allowedHosts` is not empty and does not list the host that the call would reach, or `openai-compatible` has an empty list. The default hosts `api.openai.com` and `api.anthropic.com`, and the host of `AZURE_AI_ENDPOINT`, are checked too | Put the exact host name in the list (no scheme, port, path or wildcard) |
+| `governance-invalid` | A governance key cannot be read: `allowedProviders`, `allowedModels` or `allowedHosts` is not a list, or is a list of only blank entries or with a nested entry; or `maxCostPerRun` is not a number or is negative | Fix the key named in the note. `[]` restricts nothing; use `ai.enabled: false` to allow nothing |
+| `cost-rates-missing` | `ai.maxCostPerRun` is set without both `ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`, so a call cannot be priced | Set both rates |
+| `cost-cap` | The estimate of the next call would take the run over `ai.maxCostPerRun`. With no call made yet the status is `skipped`; after an earlier call it is `failed` | Raise the cap, lower `ai.maxTokens`, or set `ai.costBudgetPerRun` so that a large diff is cut |
+| `diff-redaction-timed-out` | A secret pattern ran past its two-second match timeout, or the run used up its ten-second redaction budget, so the whole diff was replaced by `[REDACTED:timeout]` and no part of it was sent | Simplify the slow pattern in `secretScan.patterns`; see `Ai.Redactions.Timeouts` |
+
+Other skips have an Info note and a console line but no code from this table: an unknown `ai.provider`, an `ai.model` that `anthropic` or `ollama` needs and the policy does not set, an `ai.baseUrl` that the endpoint guard refuses (`ai.baseUrl: not allowed (<reason>)`), and a missing key such as `no ANTHROPIC_API_KEY`. Read the note and fix the named key. See [Endpoint allow-list](../ai-providers.md#endpoint-allow-list).
+
+### The call was made and failed
+
+A failed call returns no findings. `Ai.Status` is `failed`.
+
+| `Ai.Reason` | Cause | What to do |
+|-------------|-------|------------|
+| `http-<status>`, for example `http-401`, `http-404`, `http-429`, `http-503` | The provider answered an HTTP error status. The client retried a `429`, a `5xx` or a network error up to twice first | `401` or `403`: check the key. `404`: check the model or deployment name and the base URL path (for Azure, the deployment name). `429`: you are rate limited; a fallback can take over. `5xx`: the provider failed. `400`: the request was refused, for example for its length; shorten the diff with `ai.costBudgetPerRun` |
+| `http-30x` | The server answered a redirect. Redirects are never followed, so that the key and diff cannot go to another host | Put the final host in `ai.baseUrl` and in `ai.allowedHosts` |
+| `timeout` | The AI step did not finish within `ai.timeoutSeconds` | Raise `ai.timeoutSeconds`, and raise it again when you add a fallback: the deadline covers the whole chain |
+| `output-truncated` | The reply stopped at the output token limit and was not complete JSON. No repeat call is made | Raise `ai.maxTokens` |
+| `reply-not-json` | The reply and the one repeat were not JSON | Try `responseFormat: json-object` (or `none` if the server rejects `response_format`), or a different model |
+| `provider-error` | Another error, such as a network failure | Check the runner's access to the endpoint. The log prints only the exception type |
+
+With `ai.fallback`, `Ai.Chain` shows each provider and its outcome. `not-configured` means that the entry's key variable is not set, and `deadline` means that no time was left for it.
+
+### Nothing in the report
+
+- `Ai.Status: disabled`: `ai.enabled` is false in the effective policy, or a repository `ai` section replaced the base section without `enabled: true`.
+- The log says `AICodeReview: skipped (no diff available).`: the run had no diff to send.
+- Secrets are not available to fork pull requests, and Dependabot pull requests read Dependabot secrets, not Actions secrets.
 
 ## Reviewer requests fail
 

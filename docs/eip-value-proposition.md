@@ -37,7 +37,7 @@ Suppressed findings stay in `findings.json` with the reason and the source. See 
 
 ## AI and persistence
 
-**AI review.** With `ai.enabled: true` and an Azure OpenAI or Azure AI Foundry endpoint and key, the redacted diff goes to your deployment and structured findings come back, advisory only. Without credentials the plugin makes no call.
+**AI review.** With `ai.enabled: true` and the provider you choose (Azure OpenAI, OpenAI, Anthropic, an OpenAI-compatible server or Ollama), the redacted diff goes to that endpoint and structured findings come back, advisory only. Without credentials the plugin makes no call. See [Choose your model provider](wiki/Choose-your-model-provider.md).
 
 **Persistence.** With `persistence.enabled: true` and an Azure Storage connection string, each run's artefacts are kept under `{repo}/{year-month}/{run-id}/`.
 

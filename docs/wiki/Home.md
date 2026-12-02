@@ -22,13 +22,15 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Adoption 1: Observe](Adoption-1-Observe.md) | Run EIP advisory-only on one repository, tune the rules and decide what to trust |
 | [Adoption 2: Enforce](Adoption-2-Enforce.md) | Turn on the gate in two steps and require the check |
 | [Adoption 3: Organisation](Adoption-3-Organisation.md) | Roll EIP out across many repositories with pinned versions and cross-boundary rules |
-| [Adoption 4: AI-assisted](Adoption-4-AI-assisted.md) | Add advisory AI review in your own Azure subscription |
+| [Adoption 4: AI-assisted](Adoption-4-AI-assisted.md) | Add advisory AI review with the model provider you choose |
+| [Choose your model provider](Choose-your-model-provider.md) | Decide between Azure OpenAI, OpenAI, Anthropic, an OpenAI-compatible server and Ollama by data destination, cost, local use and governance |
+| [Gateway safety](Gateway-safety.md) | Run a gateway or a self-hosted inference server safely: pin by digest, isolate the network, keep the keys apart |
 | [Organisation policy](Organisation-policy.md) | Govern many repositories from one policy file, lock keys and roll the workflow out with a script |
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
 | [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
-| [FAQ](FAQ.md) | Data flow, permissions, forks, cost, pinning |
-| [Troubleshooting](Troubleshooting.md) | Fix missing comments, skipped SARIF uploads, ignored policy and read-only tokens |
+| [FAQ](FAQ.md) | Data flow, AI providers, permissions, forks, cost, pinning |
+| [Troubleshooting](Troubleshooting.md) | Fix missing comments, skipped SARIF uploads, ignored policy, read-only tokens and AI review reason codes |
 
 ## Stages at a glance
 

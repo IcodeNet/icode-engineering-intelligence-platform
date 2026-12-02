@@ -4,6 +4,8 @@ EIP sends the redacted diff of a pull request to one model endpoint (or, with a 
 
 AI review is advisory. AI findings never gate a merge, whichever provider serves them.
 
+This page is the reference: for each provider it gives the setup, the key variable, the workflow secret, the policy keys and the limits. To decide which provider to use, start with [Choose your model provider](wiki/Choose-your-model-provider.md). For Azure provisioning steps, see [Azure AI setup](azure-ai-setup.md). To run a gateway yourself, read [Gateway safety](wiki/Gateway-safety.md) first.
+
 ## Providers
 
 | `ai.provider` | Endpoint | Key variable | `ai.baseUrl` |
@@ -19,6 +21,20 @@ The first three and `ollama` use the OpenAI chat completions API through the sam
 `openai-compatible` covers any server that serves `POST <baseUrl>/chat/completions` in the OpenAI format: a self-hosted inference server such as vLLM, a local model server that exposes an OpenAI endpoint, or a gateway that routes to other providers (see [Gateways](#gateways)). When `EIP_AI_API_KEY` is not set, the client sends the placeholder bearer value `unused`, which a server that needs no key ignores.
 
 The Review Host reads the key variables from its process environment. Keep them in your CI secret store and never in the policy.
+
+## Workflow secrets
+
+The reusable workflow maps these optional secrets to environment variables of the Review Host step. They never reach the baseline publishing job, and GitHub does not pass secrets to workflows triggered by pull requests from forks.
+
+| Provider | Workflow secret | Environment variable | Without it |
+|----------|-----------------|----------------------|------------|
+| `azure-openai` | `azure-ai-endpoint`, `azure-ai-key`, `azure-ai-deployment` (optional) | `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY`, `AZURE_AI_DEPLOYMENT` | The provider is skipped (with `ai.baseUrl` set, `AZURE_AI_KEY` is enough) |
+| `openai` | `openai-api-key` | `OPENAI_API_KEY` | The provider is skipped |
+| `openai-compatible` | `ai-api-key` (optional) | `EIP_AI_API_KEY` | The server is called without a key |
+| `anthropic` | `anthropic-api-key` | `ANTHROPIC_API_KEY` | The provider is skipped |
+| `ollama` | None | None | Not applicable: no key is read |
+
+When the host runs outside the reusable workflow, for example on your own runner, set the variables in your own job. The secrets are listed with the other optional secrets in [cross-repo-consumption.md](cross-repo-consumption.md#9-optional-secrets-ai-and-persistence).
 
 ## Policy
 
@@ -38,6 +54,7 @@ ai:
 
 | Key | Meaning |
 |-----|---------|
+| `enabled` | `true` turns AI review on. The default policy sets it to `false`. |
 | `provider` | `azure-openai`, `openai`, `openai-compatible`, `anthropic` or `ollama`. Any other value skips AI review with an Info `EIP-Config` finding. |
 | `model` | The model or deployment name sent in the request. Required for `anthropic` and `ollama`: the value that applies when the policy sets none is not a model of either, so AI review is skipped with an Info `EIP-Config` finding. |
 | `baseUrl` | The endpoint. It must pass the endpoint guard and the allow-list (below). A path is kept as written and a trailing slash is added; a query and a fragment are dropped. |
@@ -47,10 +64,63 @@ ai:
 | `allowedProviders`, `allowedModels` | Which providers and models may serve the review (see [Governance](#governance)). |
 | `fallback` | Providers tried in order when the one before them fails with a timeout, HTTP 429, an HTTP 5xx status or a network failure (see [Governance](#governance)). |
 | `maxCostPerRun` | The most one run may cost (see [Governance](#governance)). |
+| `timeoutSeconds` | The deadline of the whole AI step (1 to 600, default 60; see [Timeouts and retries](#timeouts-and-retries)). |
+| `maxTokens` | The most output tokens one reply may use. |
+| `costBudgetPerRun`, `costPerMillionInputTokens`, `costPerMillionOutputTokens`, `costCurrency` | Diff truncation and the estimated cost (see [Cost control](#cost-control)). |
+| `minConfidence` | Findings below this confidence (0 to 1, default 0) are dropped by the host and counted. |
 
 The policy is read from the base commit by default (`policy-source: base`), so a pull request cannot change the endpoint, the allow-list or the key it is judged with.
 
 `ai.allowedHosts` sits in the same policy file as `ai.baseUrl`, so it protects only when the policy comes from the base commit. With `policy-source: head`, a pull request can set `ai.provider`, `ai.baseUrl` and `ai.allowedHosts` together, and the API key and the redacted diff go to the host that the pull request names. Use `policy-source: base` for any repository that has AI review on. A gating run does not fall back to the head policy (the `head-fallback` rule in [VERIFICATION.md](../review-host/VERIFICATION.md)); only an advisory run can.
+
+## Azure OpenAI
+
+`provider: azure-openai` (the default) calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI client. Provision the resource and the deployment as described in [Azure AI setup](azure-ai-setup.md).
+
+```yaml
+ai:
+  enabled: true
+  provider: azure-openai
+  model: gpt-4o                      # the deployment name; AZURE_AI_DEPLOYMENT overrides it
+  timeoutSeconds: 60
+```
+
+- **Credentials.** `AZURE_AI_ENDPOINT` (the resource root) and `AZURE_AI_KEY`, from the secrets `azure-ai-endpoint` and `azure-ai-key`. `AZURE_AI_DEPLOYMENT`, from `azure-ai-deployment`, takes precedence over `ai.model`.
+- **Endpoint.** EIP appends `/openai/v1/` to the endpoint unless it already ends with it, and sends no `api-version`. `ai.baseUrl`, when set, replaces `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`) and goes through the endpoint guard. See [Azure AI setup](azure-ai-setup.md#endpoint-and-timeout).
+- **Reply format.** JSON object mode by default; the findings schema with `responseFormat: json-schema`.
+- **Limits.** `AZURE_AI_ENDPOINT` is a value you set. EIP checks that it is an absolute `http` or `https` URL and, with a non-empty `allowedHosts`, that its host is listed; the address rules of the endpoint guard apply to `ai.baseUrl` only.
+
+## OpenAI
+
+`provider: openai` calls `https://api.openai.com/v1/` with `OPENAI_API_KEY`.
+
+```yaml
+ai:
+  enabled: true
+  provider: openai
+  model: example-model               # an OpenAI model name; ai.model supplies it
+```
+
+- **Credentials.** `OPENAI_API_KEY`, from the secret `openai-api-key`. Without it the provider is skipped.
+- **Endpoint.** Fixed to `api.openai.com`. An `ai.baseUrl` is refused, so a policy edit cannot point an OpenAI key at another host. When `allowedHosts` is not empty it must list `api.openai.com`.
+- **Reply format.** JSON object mode by default; `json-schema` is a request that the model may not support (see [Reply format](#reply-format)).
+
+## OpenAI-compatible servers
+
+`provider: openai-compatible` calls `POST <baseUrl>/chat/completions` on a server that you name: a self-hosted inference server such as vLLM, or a gateway (see [Gateways](#gateways)).
+
+```yaml
+ai:
+  enabled: true
+  provider: openai-compatible
+  model: acme-review-model
+  baseUrl: https://models.acme-co.example/v1
+  allowedHosts: [models.acme-co.example]
+```
+
+- **Credentials.** `EIP_AI_API_KEY`, from the secret `ai-api-key`, is optional. Without it the client sends the placeholder bearer value `unused`.
+- **Endpoint.** `ai.baseUrl` and a matching `ai.allowedHosts` entry are both required; see [Endpoint allow-list](#endpoint-allow-list).
+- **Limits.** The key and the redacted diff go to the host you name. Whether a server accepts `json-schema` depends on the server, its version and the model.
 
 ## Anthropic
 
@@ -187,11 +257,17 @@ Set the governance keys in the policy that is read from the base commit (`policy
 `ai.baseUrl` is the one place where the policy can name a host that receives the API key and the redacted diff, so it is checked twice before any request is built:
 
 1. The endpoint guard requires an absolute `https` URL with no user information. It refuses `localhost`, single-label names, names under `.localhost`, `.local`, `.internal` and `.localdomain`, and loopback, private, carrier-grade NAT, unspecified and multicast addresses, unless `ai.allowPrivateNetwork` is `true`. It refuses link-local addresses, including the cloud metadata address `169.254.169.254`, with every setting. An IPv6 address that carries an IPv4 address is checked as that IPv4 address.
-2. The host must be one of `ai.allowedHosts`. `openai-compatible` needs the list; with an empty list the endpoint is refused. `openai` always uses `api.openai.com` and refuses an `ai.baseUrl`, so a key meant for OpenAI cannot be pointed at another host by a policy edit; when `ai.allowedHosts` is not empty it must list `api.openai.com` too. For `azure-openai`, a non-empty list is checked against `ai.baseUrl` in the same way; `AZURE_AI_ENDPOINT` is a value you set and is not checked against the list.
+2. The host must be one of `ai.allowedHosts`. `openai-compatible` needs the list; with an empty list the endpoint is refused. `openai` always uses `api.openai.com` and refuses an `ai.baseUrl`, so a key meant for OpenAI cannot be pointed at another host by a policy edit; when `ai.allowedHosts` is not empty it must list `api.openai.com` too. For `azure-openai`, a non-empty list is checked against the host of `ai.baseUrl`, or without it against the host of `AZURE_AI_ENDPOINT`. The guard rules below apply to `ai.baseUrl` only; `AZURE_AI_ENDPOINT` is a value you set, and EIP checks only that it is an absolute `http` or `https` URL.
 
 A refused endpoint makes no call. The run adds one Info `EIP-Config` finding that names the policy key and the reason, never the URL, and `Ai.Status` is `skipped`.
 
 Redirects are never followed. A `3xx` answer is an HTTP error status like any other, recorded as `http-30x`, so a server cannot send the key and the diff on to another host.
+
+What the guard reads, in detail:
+
+- An IPv6 address that carries an IPv4 address is checked as that IPv4 address (IPv4-mapped `::ffff:a.b.c.d`, IPv4-translated `::ffff:0:a.b.c.d`, NAT64 `64:ff9b::/96` and 6to4 `2002::/16`), so `[64:ff9b::7f00:1]` is the loopback address. The IPv4-compatible form `::a.b.c.d`, Teredo (`2001::/32`) and the local-use NAT64 prefix (`64:ff9b:1::/48`) are refused with every setting.
+- A host that ends in a number is read as an IPv4 address in its legacy forms (decimal, octal with a leading `0`, hexadecimal with `0x`, one to four parts), so `0x7f.1` and `2130706433` are the loopback address. A numeric host that cannot be read that way is refused. A trailing dot on a host is ignored, and a punycode name (`xn--...`) is an ordinary public name.
+- The private ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, the carrier-grade NAT range `100.64.0.0/10` and the unique-local IPv6 range.
 
 Limits of the check:
 
@@ -205,20 +281,13 @@ To set it up:
 3. Set `ai.model` to the model name the server expects.
 4. If the server needs a key, make it available as `EIP_AI_API_KEY` in the environment of the Review Host process.
 
-The reusable workflow maps the optional secrets `azure-ai-endpoint`, `azure-ai-key` and `azure-ai-deployment` to the `AZURE_*` variables, `openai-api-key` to `OPENAI_API_KEY`, `ai-api-key` to `EIP_AI_API_KEY` and `anthropic-api-key` to `ANTHROPIC_API_KEY`. They reach the Review Host step only, never the baseline publishing job, and GitHub does not pass secrets to workflows triggered by pull requests from forks. Without `openai-api-key`, `openai` is skipped; without `anthropic-api-key`, `anthropic` is skipped; without `ai-api-key`, `openai-compatible` runs without a key. When the host runs outside the reusable workflow, for example on your own runner, set the variables in your own job.
 5. Open a pull request and read `Ai.Status`, `Ai.Reason` and the `EIP-Config` findings in the run.
 
 ## Gateways
 
-A gateway is a service that accepts the OpenAI format and routes the call to one or more providers. EIP reaches a gateway through `openai-compatible`. EIP never installs, bundles or starts a gateway; you run it, and it becomes another party that sees every prompt.
+A gateway is a service that accepts the OpenAI format and routes the call to one or more providers. EIP reaches a gateway through `openai-compatible`. EIP never installs, bundles or starts a gateway; you run it, and it becomes another party that sees every prompt. The redaction runs in the Review Host before the request leaves it, so a gateway receives redacted text only, and its own logs can still hold that text.
 
-LiteLLM, a widely used open-source gateway, had two supply-chain incidents in 2026. In March, PyPI versions 1.82.7 and 1.82.8 were compromised. On 21 October, version 1.107.0 was compromised on PyPI and in the Docker images. If you run a gateway:
-
-- Pin the container image by digest (`image@sha256:...`), never by `latest` or another moving tag, and update the digest only after you have read the vendor's release notes and incident notices.
-- Restrict the gateway's outbound network access to the providers it needs.
-- Keep the upstream provider keys in a secret store, not only in the gateway's database.
-- Give EIP a gateway key of its own with a spending limit and a model allow-list, not an upstream provider key.
-- Rotate every key the gateway holds after any incident that affects it.
+[Gateway safety](wiki/Gateway-safety.md) covers how to run one: pin it by digest, isolate its network, keep the keys apart, and what the two supply-chain incidents of 2026 mean for you.
 
 Which models honour a response schema depends on the model the gateway routes to, so start with `responseFormat: json-object`.
 
@@ -246,6 +315,30 @@ When the reply is not valid JSON, EIP sends the same prompts once more with a sh
 
 When the provider stops the reply at the output token limit (`finish_reason: length`), the text may end inside the JSON. EIP reads it if it is complete JSON and otherwise skips it with the reason `output-truncated`, without a repeat call. Raise `ai.maxTokens` if this happens.
 
+## Cost control
+
+Three settings limit what a run spends. Set a limit with the provider as well, because the first two are guards on EIP's own calls.
+
+| Setting | What it does |
+|---------|--------------|
+| `ai.costBudgetPerRun` | Caps the estimated input cost of one request. A larger diff is cut to fit and the audit records `Truncated`. The estimate uses `ai.costPerMillionInputTokens`, or a planning rate of 2.50 per million input tokens when the policy sets none. A rate of 0 makes the estimated input cost 0, which disables the cut. |
+| `ai.maxCostPerRun` | A hard stop for the whole run, with the rules under [Cost cap](#cost-cap). Needs both rates. |
+| `ai.maxTokens` | Caps the output tokens of one reply. |
+
+The two rates have no default: set them from the price list of the model you configure, in `ai.costCurrency` (default `USD`). With both set, the audit records `EstimatedCost`; otherwise it is null. Token counts are recorded either way.
+
+## Timeouts and retries
+
+`ai.timeoutSeconds` (1 to 600, default 60) is one deadline for the whole AI step: the first call, each fallback provider, a format repeat and the repair call. The call is cancelled when the time passes and the run records `failed` with the reason `timeout`. A value outside 1 to 600 is limited to that range (zero or less is 60) and reported as one Info `EIP-Config` finding. The host raises the plugin timeout to `ai.timeoutSeconds` plus 5 seconds when that is longer than `gate.pluginTimeoutSeconds` (default 30).
+
+The OpenAI client has its own network timeout, which EIP sets to `ai.timeoutSeconds` plus 5 seconds so that the client never ends a call before EIP does. The client retries a call at most twice after a transient failure such as a `429` or `5xx` response or a network error. Every attempt and every wait falls inside `ai.timeoutSeconds`. A call that is retried after a `5xx` response or a dropped connection can be billed more than once.
+
+## Turning AI off
+
+- Set `ai.enabled: false`. The audit records `{ "Enabled": false, "Status": "disabled" }`.
+- Or set `plugins.AICodeReview.enabled: false`.
+- A provider whose key variable is not set makes no call (`ollama` reads no key).
+
 ## Failures and the audit block
 
 A failed call returns no findings and never fails the run. `Ai.Status` is `failed` and `Ai.Reason` is one of:
@@ -259,11 +352,56 @@ A failed call returns no findings and never fails the run. `Ai.Status` is `faile
 | `provider-error` | Another error, such as a network failure or an exception that is not an HTTP status. |
 | `cost-cap` | The next call would take the run over `ai.maxCostPerRun`. With no call made yet, `Ai.Status` is `skipped`. |
 
+A diff that cannot be redacted within the time limit is `skipped` with `diff-redaction-timed-out` and no call is made.
+
 A call that the policy does not allow, or that it cannot price, is `skipped` and makes no request: `Ai.Reason` is `provider-not-allowed`, `model-not-allowed`, `host-not-allowed`, `governance-invalid`, `cost-cap` or `cost-rates-missing`.
 
 With `ai.fallback` set, `Ai.Chain` lists the providers the run went through, in order: `Provider`, `Model` and `Outcome`. `Outcome` is `completed` for the provider whose reply was read, otherwise the reason that ended it or kept it from being called (`timeout`, `http-503`, `provider-error`, `provider-not-allowed`, `model-not-allowed`, `host-not-allowed`, `not-configured`, `cost-cap`, `deadline`). `Ai.Provider` and `Ai.Model` name the provider that served the run, or the last one tried, and `Ai.Attempts` counts the requests of every provider. `Chain` is null without `ai.fallback`, and never holds an endpoint, a host or a key.
 
-The `Ai` block of `run-summary.json` also records `CachedInputTokens` (the part of `InputTokens` read from a provider cache; null when none is reported), `Attempts` (requests made, counting a format fallback and the repeat), `ResponseFormat`, `ResponseFormatFallback`, `FinishReason`, `OutputTruncated` and `Validation` (`Malformed`, `FileNotInDiff`, `LineNotInDiff`, `SeverityCapped`, `TextShortened`). The block never holds the endpoint, the key, a prompt or any pull request content.
+### Fields of the `Ai` block
+
+Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each run's AI use can be checked without reading logs. The block never holds the endpoint, the key, a prompt or any pull request content. When `ai.enabled` is false it is `{ "Enabled": false, "Status": "disabled" }` and every other property is null.
+
+```json
+{
+  "Ai": {
+    "Enabled": true,
+    "Status": "completed",
+    "Reason": null,
+    "Provider": "azure-openai",
+    "Model": "gpt-4o",
+    "PromptVersion": "review-v1",
+    "InputTokens": 12000,
+    "OutputTokens": 3000,
+    "EstimatedCost": 0.06,
+    "Currency": "USD",
+    "Truncated": false,
+    "Redactions": { "Diff": 1, "PrTitle": 0, "PrBody": 2, "WorkItems": 0, "Timeouts": 0 },
+    "FindingsReturned": 6,
+    "FindingsKept": 4,
+    "MinConfidence": 0.7,
+    "FindingsBelowMinConfidence": 2
+  }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `Enabled` | The value of `ai.enabled` in the effective policy |
+| `Status` | `disabled` (policy off), `skipped` (policy on, no call made), `completed` or `failed` (see the reasons above) |
+| `Reason` | A code from the tables above; null when the run completed |
+| `Provider`, `Model` | The provider label and the model or deployment name that served the call; never an endpoint |
+| `PromptVersion`, `PromptSha256` | The version of the built-in prompt templates, and the SHA-256 of the system prompt and the user-message templates (not of pull request content). A repository `systemPrompt` or `systemPromptOverrides` entry changes the hash |
+| `InputTokens`, `OutputTokens`, `CachedInputTokens` | From the response usage; null when no response arrived or the provider reports none. `CachedInputTokens` is the part of `InputTokens` read from a provider cache |
+| `EstimatedCost`, `Currency` | Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage |
+| `Truncated` | True when the diff or the pull request context was cut to fit a limit |
+| `Redactions` | Replacements made before truncation, by source (`Diff`, `PrTitle`, `PrBody`, `WorkItems`). `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` |
+| `FindingsReturned`, `FindingsKept`, `MinConfidence`, `FindingsBelowMinConfidence` | AI findings before and after `ai.minConfidence`, the threshold and the number it dropped. A finding without a confidence counts as 0 for this threshold and keeps a null confidence in the output |
+| `Attempts` | Requests made, counting a format fallback and the repeat after a reply that was not JSON. Null when no call was made |
+| `ResponseFormat`, `ResponseFormatFallback` | The response format of the last request and whether a `json-schema` request was repeated in `json-object` mode |
+| `FinishReason`, `OutputTruncated` | The finish reason of the last reply and whether it stopped at the output token limit |
+| `Validation` | What the host dropped (`Malformed`, `FileNotInDiff`, `LineNotInDiff`) or changed (`SeverityCapped`, `TextShortened`) before `FindingsReturned` was counted. See [Reply format](#reply-format) |
+| `Chain` | The providers of a fallback chain, as described above |
 
 ## Measured quality
 
@@ -274,5 +412,7 @@ EIP has a labelled synthetic evaluation set for AI review, with a matcher, a sco
 Every provider receives the same request: the system prompt, the pull request title and body, linked work-item text when enabled, and the diff, each after redaction and truncation (see [Adoption 4](wiki/Adoption-4-AI-assisted.md#what-is-sent-to-the-model)). Redaction replaces the matches of `secretScan.patterns`, email addresses and IPv4 addresses with `[REDACTED:<id>]`. It cannot find a secret that no pattern matches, and it does not remove source code, names or comments.
 
 The endpoint you configure decides what happens next: its retention, logging, training terms and region are set by whoever runs it. With a gateway, the gateway and every provider behind it see the same content. Before you enable a provider, confirm those terms with the data owner. For a server inside your own network, the redacted diff stays on that network.
+
+A pattern that exceeds its two-second match timeout, or a run that exceeds its ten-second redaction time budget (shared by every text of the run), replaces the whole text it was applied to with `[REDACTED:timeout]`, so nothing of that text is sent. When the diff itself is replaced this way, no call is made and the run records `Status: skipped` with `Reason: diff-redaction-timed-out`.
 
 No prompt, reply or key is logged by the Review Host; the console prints the model name, token counts, the exception type of a failed call and the validator's counts.
