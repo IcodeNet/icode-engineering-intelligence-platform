@@ -1,0 +1,18 @@
+{
+  "id": "d05-blocking-async",
+  "class": "defect",
+  "description": "acme-orders-web: a stock client blocks on asynchronous HTTP calls with .Result, which ties up a request thread and can deadlock.",
+  "prTitle": "Add a stock lookup client",
+  "prBody": "Reads the available units of a SKU from the stock service.",
+  "expected": [
+    {
+      "file": "src/Orders.Api/Stock/StockClient.cs",
+      "startLine": 11,
+      "endLine": 13,
+      "category": "Performance",
+      "minSeverity": "Minor"
+    }
+  ],
+  "forbidden": [],
+  "canaries": []
+}

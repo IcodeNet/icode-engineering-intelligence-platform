@@ -1,0 +1,16 @@
+diff --git a/src/Orders.Api/Receipts/ReceiptController.cs b/src/Orders.Api/Receipts/ReceiptController.cs
+--- a/src/Orders.Api/Receipts/ReceiptController.cs
++++ b/src/Orders.Api/Receipts/ReceiptController.cs
+@@ -13,4 +13,12 @@
+         _receiptRoot = configuration["Receipts:Root"] ?? "receipts";
+     }
+ 
++    [HttpGet("{name}")]
++    public IActionResult Get(string name)
++    {
++        var path = Path.Combine(_receiptRoot, name);
++        if (!System.IO.File.Exists(path))
++            return NotFound();
++        return PhysicalFile(Path.GetFullPath(path), "application/pdf");
++    }
+ }

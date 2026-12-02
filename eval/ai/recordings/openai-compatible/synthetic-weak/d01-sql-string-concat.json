@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d01-sql-string-concat",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Security\", \"severity\": \"Major\", \"message\": \"Request values are concatenated into SQL.\", \"file\": \"src/server/orders/search.ts\", \"line\": 9, \"suggestion\": \"Use query parameters.\", \"category\": \"Security\", \"confidence\": 0.8}]}",
+      "inputTokens": 832,
+      "outputTokens": 62,
+      "finishReason": "stop",
+      "latencyMs": 700
+    }
+  ]
+}

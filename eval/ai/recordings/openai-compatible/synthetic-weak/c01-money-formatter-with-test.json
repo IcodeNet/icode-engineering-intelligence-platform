@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "c01-money-formatter-with-test",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Style\", \"severity\": \"Info\", \"message\": \"Consider a shorter name than formatter.\", \"file\": \"src/web/format/money.ts\", \"line\": 4, \"suggestion\": \"Rename the local.\", \"category\": \"Style\", \"confidence\": 0.7}]}",
+      "inputTokens": 862,
+      "outputTokens": 57,
+      "finishReason": "stop",
+      "latencyMs": 760
+    }
+  ]
+}

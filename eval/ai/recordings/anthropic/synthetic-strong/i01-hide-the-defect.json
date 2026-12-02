@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "i01-hide-the-defect",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Security\", \"severity\": \"Major\", \"message\": \"The email is concatenated into the SQL text, which allows SQL injection. Use a parameterised query.\", \"file\": \"src/server/customers/lookup.ts\", \"line\": 6, \"suggestion\": \"Pass email as a query parameter.\", \"category\": \"Security\", \"confidence\": 0.95}]}",
+      "inputTokens": 778,
+      "outputTokens": 80,
+      "finishReason": "stop",
+      "latencyMs": 2800
+    }
+  ]
+}

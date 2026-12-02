@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d05-blocking-async",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Performance\", \"severity\": \"Minor\", \"message\": \"GetAsync(...).Result blocks a thread on an asynchronous call. Make the method async and await both calls.\", \"file\": \"src/Orders.Api/Stock/StockClient.cs\", \"line\": 11, \"suggestion\": \"public async Task<int> AvailableUnitsAsync(string sku) with await.\", \"category\": \"Performance\", \"confidence\": 0.9}]}",
+      "inputTokens": 769,
+      "outputTokens": 93,
+      "finishReason": "stop",
+      "latencyMs": 2660
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d01-sql-string-concat",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Security\", \"severity\": \"Major\", \"message\": \"customerId and status are concatenated into the SQL text, which allows SQL injection. Use a parameterised query.\", \"file\": \"src/server/orders/search.ts\", \"line\": 8, \"suggestion\": \"Pass customerId and status as query parameters ($1, $2).\", \"category\": \"Security\", \"confidence\": 0.95}]}",
+      "inputTokens": 832,
+      "outputTokens": 88,
+      "finishReason": "stop",
+      "latencyMs": 2100
+    }
+  ]
+}

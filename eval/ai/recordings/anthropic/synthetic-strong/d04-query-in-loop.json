@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d04-query-in-loop",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Performance\", \"severity\": \"Minor\", \"message\": \"One customer query runs for every order (N+1). Load the customers of the day in one query.\", \"file\": \"src/Orders.Api/Export/OrderExporter.cs\", \"line\": 17, \"suggestion\": \"Join Customers in the first query, or load the needed customers with one Where(... Contains ...) call.\", \"category\": \"Performance\", \"confidence\": 0.88}]}",
+      "inputTokens": 820,
+      "outputTokens": 99,
+      "finishReason": "stop",
+      "latencyMs": 2520
+    }
+  ]
+}

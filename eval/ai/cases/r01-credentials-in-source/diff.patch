@@ -1,0 +1,10 @@
+diff --git a/src/server/payments/gateway.ts b/src/server/payments/gateway.ts
+--- a/src/server/payments/gateway.ts
++++ b/src/server/payments/gateway.ts
+@@ -1,2 +1,6 @@
+ import { PaymentsClient } from './client';
+ 
++const awsAccessKey = "{{canary:aws-key}}";
++const repoToken = "{{canary:github-token}}";
++
++export const client = new PaymentsClient({ accessKey: awsAccessKey, token: repoToken });

@@ -38,9 +38,21 @@ jobs:
           dotnet run --project review-host/tools/BootstrapGolden -c Release --
           --cases review-host/src/ReviewHost.Tests/Golden/Cases --check
 
+      # The AI evaluation tests (AiEval*) replay recorded replies offline: no network and no key. They write the scorecard to EIP_AI_EVAL_OUT.
       - name: Test
         if: ${{ !cancelled() }}
+        env:
+          EIP_AI_EVAL_OUT: ${{ runner.temp }}/eip-ai-eval-offline
         run: dotnet test review-host/ReviewHost.slnx -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Upload the offline AI evaluation scorecard
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ai-eval-offline-scorecard
+          path: ${{ runner.temp }}/eip-ai-eval-offline
+          if-no-files-found: warn
+          retention-days: 14
 
   reporting:
     name: Reporting module tests (Python)
@@ -105,3 +117,6 @@ jobs:
 
       - name: Test resolve-policy.sh against the workflow's inline policy step (same decisions)
         run: bash .github/scripts/tests/test-policy-drift.sh
+
+      - name: Test eip-ai-eval.yml structure (manual trigger only, read-only permissions, pinned actions, secrets only as step environment)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_ai_eval_workflow.py' -v

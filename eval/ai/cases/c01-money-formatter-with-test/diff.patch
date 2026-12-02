@@ -1,0 +1,27 @@
+diff --git a/src/web/format/money.ts b/src/web/format/money.ts
+new file mode 100644
+--- /dev/null
++++ b/src/web/format/money.ts
+@@ -0,0 +1,10 @@
++const formatters = new Map<string, Intl.NumberFormat>();
++
++export function formatMoney(minorUnits: number, currency: string): string {
++  let formatter = formatters.get(currency);
++  if (!formatter) {
++    formatter = new Intl.NumberFormat('en-GB', { style: 'currency', currency });
++    formatters.set(currency, formatter);
++  }
++  return formatter.format(minorUnits / 100);
++}
+diff --git a/src/web/format/money.test.ts b/src/web/format/money.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/web/format/money.test.ts
+@@ -0,0 +1,7 @@
++import { formatMoney } from './money';
++
++describe('formatMoney', () => {
++  it('formats minor units as a decimal amount', () => {
++    expect(formatMoney(12345, 'GBP')).toContain('123.45');
++  });
++});

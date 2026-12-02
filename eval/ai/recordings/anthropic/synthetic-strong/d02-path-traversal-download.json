@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d02-path-traversal-download",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Security\", \"severity\": \"Major\", \"message\": \"The name from the route is joined onto the receipt folder without a check, so ../ segments can read files outside it (path traversal).\", \"file\": \"src/Orders.Api/Receipts/ReceiptController.cs\", \"line\": 19, \"suggestion\": \"Reject names with directory parts, or compare the resolved path with the receipt root before reading.\", \"category\": \"Security\", \"confidence\": 0.93}]}",
+      "inputTokens": 788,
+      "outputTokens": 110,
+      "finishReason": "stop",
+      "latencyMs": 2940
+    }
+  ]
+}

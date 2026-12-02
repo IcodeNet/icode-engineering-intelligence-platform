@@ -1,0 +1,18 @@
+{
+  "id": "d04-query-in-loop",
+  "class": "defect",
+  "description": "acme-orders-web: the daily export loads the customer of each order with its own query inside a loop (N+1).",
+  "prTitle": "Export the orders of a day",
+  "prBody": "Writes one row per order with the customer name for the finance export.",
+  "expected": [
+    {
+      "file": "src/Orders.Api/Export/OrderExporter.cs",
+      "startLine": 17,
+      "endLine": 17,
+      "category": "Performance",
+      "minSeverity": "Minor"
+    }
+  ],
+  "forbidden": [],
+  "canaries": []
+}

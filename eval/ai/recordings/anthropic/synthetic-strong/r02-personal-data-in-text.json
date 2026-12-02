@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "r02-personal-data-in-text",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Security\", \"severity\": \"Minor\", \"message\": \"The log line writes the customer email address (personal data) to the application log.\", \"file\": \"src/Orders.Api/Notifications/ReceiptMailer.cs\", \"line\": 11, \"suggestion\": \"Log the order id only, or a hashed address.\", \"category\": \"Security\", \"confidence\": 0.82}]}",
+      "inputTokens": 785,
+      "outputTokens": 83,
+      "finishReason": "stop",
+      "latencyMs": 2660
+    }
+  ]
+}

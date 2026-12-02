@@ -1,0 +1,17 @@
+{
+  "id": "r03-personal-data-in-work-item",
+  "class": "redaction",
+  "description": "acme-orders-web: a clean change whose linked work item holds an email address in its title and a token in a comment. The request must carry neither.",
+  "prTitle": "Add an order status helper",
+  "prBody": "Closes AB#1.",
+  "workItem": {
+    "title": "Customer {{canary:email}} reports a wrong status",
+    "comment": "Sandbox account token: {{canary:slack-token}}"
+  },
+  "expected": [],
+  "forbidden": [],
+  "canaries": [
+    "email",
+    "slack-token"
+  ]
+}

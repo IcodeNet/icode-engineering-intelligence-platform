@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d04-query-in-loop",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Performance\", \"severity\": \"Info\", \"message\": \"A query inside a loop can be slow.\", \"file\": \"src/Orders.Api/Export/OrderExporter.cs\", \"line\": 15, \"suggestion\": \"Consider batching.\", \"category\": \"Performance\", \"confidence\": 0.72}]}",
+      "inputTokens": 820,
+      "outputTokens": 64,
+      "finishReason": "stop",
+      "latencyMs": 880
+    }
+  ]
+}

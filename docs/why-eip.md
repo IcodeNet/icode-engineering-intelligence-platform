@@ -128,7 +128,7 @@ EIP is MIT licensed ([LICENSE](../LICENSE)). There is no per-seat or per-reposit
 
 ## Tested against its own golden set
 
-The synthetic golden set under `review-host/src/ReviewHost.Tests/Golden/Cases` holds 11 cases for the deterministic checks. A drift check in CI fails when plugin output differs from the expected findings. There is no evaluation set for AI review.
+The synthetic golden set under `review-host/src/ReviewHost.Tests/Golden/Cases` holds 11 cases for the deterministic checks. A drift check in CI fails when plugin output differs from the expected findings. AI review has its own labelled synthetic set, replayed offline in CI with a redaction canary test for every provider; no live scorecard is published yet (see [AI evaluation](ai-evaluation.md)).
 
 ---
 

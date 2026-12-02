@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d03-null-coupon",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-BugRisk\", \"severity\": \"Major\", \"message\": \"coupon is optional, and the non-null assertion hides that a cart without a coupon throws a TypeError here.\", \"file\": \"src/web/cart/discount.ts\", \"line\": 13, \"suggestion\": \"Return an empty label when cart.coupon is undefined.\", \"category\": \"BugRisk\", \"confidence\": 0.9}]}",
+      "inputTokens": 723,
+      "outputTokens": 85,
+      "finishReason": "stop",
+      "latencyMs": 2240
+    }
+  ]
+}

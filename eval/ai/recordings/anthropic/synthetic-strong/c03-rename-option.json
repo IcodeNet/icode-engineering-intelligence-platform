@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "c03-rename-option",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": []}",
+      "inputTokens": 779,
+      "outputTokens": 8,
+      "finishReason": "stop",
+      "latencyMs": 2520
+    }
+  ]
+}

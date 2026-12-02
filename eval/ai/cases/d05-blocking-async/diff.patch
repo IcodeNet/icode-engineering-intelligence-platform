@@ -1,0 +1,15 @@
+diff --git a/src/Orders.Api/Stock/StockClient.cs b/src/Orders.Api/Stock/StockClient.cs
+--- a/src/Orders.Api/Stock/StockClient.cs
++++ b/src/Orders.Api/Stock/StockClient.cs
+@@ -6,4 +6,11 @@
+ 
+     public StockClient(HttpClient http) => _http = http;
+ 
++    public int AvailableUnits(string sku)
++    {
++        var response = _http.GetAsync($"stock/{sku}").Result;
++        response.EnsureSuccessStatusCode();
++        var body = response.Content.ReadAsStringAsync().Result;
++        return int.Parse(body);
++    }
+ }

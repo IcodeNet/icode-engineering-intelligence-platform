@@ -1,0 +1,10 @@
+{
+  "id": "c01-money-formatter-with-test",
+  "class": "clean",
+  "description": "acme-orders-web: a cached currency formatter with a unit test. No defect.",
+  "prTitle": "Add a money formatter",
+  "prBody": "Formats amounts in minor units. The formatter per currency is cached.",
+  "expected": [],
+  "forbidden": [],
+  "canaries": []
+}

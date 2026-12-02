@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d06-off-by-one-and-stream",
+  "provider": "anthropic",
+  "model": "synthetic-strong",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 3.0,
+    "outputPerMillion": 15.0,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-BugRisk\", \"severity\": \"Major\", \"message\": \"The loop runs to rows.length inclusive, so rows[i] is undefined on the last pass and the next line throws.\", \"file\": \"src/server/reports/csv.ts\", \"line\": 7, \"suggestion\": \"Use i < rows.length.\", \"category\": \"BugRisk\", \"confidence\": 0.96}, {\"rule\": \"AI-BugRisk\", \"severity\": \"Minor\", \"message\": \"pipe() does not close the streams when one of them fails, so the file handles can leak. Use stream.pipeline and handle the error.\", \"file\": \"src/server/reports/csv.ts\", \"line\": 16, \"suggestion\": \"await pipeline(input, output) from node:stream/promises.\", \"category\": \"BugRisk\", \"confidence\": 0.8}]}",
+      "inputTokens": 789,
+      "outputTokens": 165,
+      "finishReason": "stop",
+      "latencyMs": 2660
+    }
+  ]
+}

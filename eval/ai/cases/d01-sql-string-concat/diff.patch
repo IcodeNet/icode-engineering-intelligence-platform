@@ -1,0 +1,17 @@
+diff --git a/src/server/orders/search.ts b/src/server/orders/search.ts
+--- a/src/server/orders/search.ts
++++ b/src/server/orders/search.ts
+@@ -4,9 +4,9 @@
+ const PAGE_SIZE = 50;
+ 
+ export async function searchOrders(customerId: string, status: string): Promise<OrderSummary[]> {
+-  const rows = await db.query(
+-    'SELECT id, total, status FROM orders WHERE customer_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT $3',
+-    [customerId, status, PAGE_SIZE],
+-  );
++  const sql =
++    "SELECT id, total, status FROM orders WHERE customer_id = '" + customerId +
++    "' AND status = '" + status + "' ORDER BY created_at DESC LIMIT " + PAGE_SIZE;
++  const rows = await db.query(sql);
+   return rows.map((r) => ({ id: r.id, total: r.total, status: r.status }));
+ }

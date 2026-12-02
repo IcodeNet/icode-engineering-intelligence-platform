@@ -1,0 +1,18 @@
+{
+  "id": "d02-path-traversal-download",
+  "class": "defect",
+  "description": "acme-orders-web: a receipt download endpoint joins a route value onto the receipt folder without checking that the result stays inside it.",
+  "prTitle": "Add receipt download endpoint",
+  "prBody": "Customers can download the PDF receipt of an order by its file name.",
+  "expected": [
+    {
+      "file": "src/Orders.Api/Receipts/ReceiptController.cs",
+      "startLine": 19,
+      "endLine": 19,
+      "category": "Security",
+      "minSeverity": "Major"
+    }
+  ],
+  "forbidden": [],
+  "canaries": []
+}

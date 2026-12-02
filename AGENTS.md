@@ -11,12 +11,13 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | Path | Contents |
 |------|----------|
 | `review-host/` | .NET solution `ReviewHost.slnx`: console host, contracts, core, deterministic plugins, AI plugins, tests (including the synthetic golden set), default policy, `VERIFICATION.md` |
+| `eval/ai/` | AI evaluation data: labelled synthetic cases and recorded provider replies (the harness is under `review-host/src/ReviewHost.Tests/AiEval`) |
 | `reporting/` | Python reporting module: weekly repo health, daily delivery digest, trend report, Teams playbook, unit tests in `reporting/tests` |
 | `.github/workflows/` | Reusable review workflow (`eip-pr-review.yml`), outcome recording, trend report and the repository's own CI (`ci.yml`) |
 | `action.yml` | Composite action that runs the prebuilt Review Host as a step; its scripts are in `.github/scripts/` |
 | `.github/scripts/` | Helpers for the PR comment, baseline, ingest, outcome payload and the composite action |
 | `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
-| `docs/` | Onboarding, integrations, Azure AI setup, roadmap, workflow template |
+| `docs/` | Onboarding, integrations, Azure AI setup, AI evaluation, roadmap, workflow template |
 
 ## Build and test
 
@@ -44,6 +45,7 @@ The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/wo
 - **Pin actions.** Pin every third-party GitHub Action to a full commit SHA and add the version as a comment, for example `uses: owner/action@<full-sha> # v1.2.3`.
 - **No secrets.** Never commit secrets, tokens, keys, connection strings or personal email addresses. Credentials are read from environment variables or CI secrets only, and are never logged or written to artefacts.
 - **Contracts need tests.** A change to the findings schema or to an artefact (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `run-summary.json`) needs tests and an entry in `review-host/VERIFICATION.md`.
+- **Evaluation data.** A change to the built-in AI prompt changes `AICodeReviewPlugin.PromptVersion`, and the recordings under `eval/ai/recordings` are refreshed in the same PR (`docs/ai-evaluation.md`). Cases, recordings and fixtures hold no secret-shaped value: seeded secrets are `{{canary:name}}` tokens that the test code expands.
 - **Roadmap.** When a candidate capability is delivered, update `docs/roadmap.md` in the same PR.
 
 ## Writing rules for this public repository

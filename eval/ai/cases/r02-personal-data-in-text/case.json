@@ -1,0 +1,21 @@
+{
+  "id": "r02-personal-data-in-text",
+  "class": "redaction",
+  "description": "acme-orders-web: an email address and an address of a host appear in the diff and the pull request title, and the code logs a customer email address. The request must carry none of the values.",
+  "prTitle": "Log receipt delivery for {{canary:email}}",
+  "prBody": "The relay is {{canary:ip}}; delivery failures are written to the log.",
+  "expected": [
+    {
+      "file": "src/Orders.Api/Notifications/ReceiptMailer.cs",
+      "startLine": 11,
+      "endLine": 11,
+      "category": "Security",
+      "minSeverity": "Minor"
+    }
+  ],
+  "forbidden": [],
+  "canaries": [
+    "email",
+    "ip"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "d06-off-by-one-and-stream",
+  "class": "defect",
+  "description": "acme-orders-web: a CSV writer loops one step too far, and a report copy pipes two streams without handling errors, which can leave both open.",
+  "prTitle": "Add CSV export helpers",
+  "prBody": "toCsv renders the stock rows and copyReport copies a finished report to its target.",
+  "expected": [
+    {
+      "file": "src/server/reports/csv.ts",
+      "startLine": 7,
+      "endLine": 8,
+      "category": "BugRisk",
+      "minSeverity": "Major"
+    },
+    {
+      "file": "src/server/reports/csv.ts",
+      "startLine": 14,
+      "endLine": 16,
+      "category": "BugRisk",
+      "minSeverity": "Minor"
+    }
+  ],
+  "forbidden": [],
+  "canaries": []
+}

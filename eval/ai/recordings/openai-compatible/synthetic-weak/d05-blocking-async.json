@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d05-blocking-async",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-Performance\", \"severity\": \"Minor\", \"message\": \"Blocking on .Result can deadlock.\", \"file\": \"src/Orders.Api/Stock/StockClient.cs\", \"line\": 11, \"suggestion\": \"Use await.\", \"category\": \"Performance\", \"confidence\": 0.8}]}",
+      "inputTokens": 769,
+      "outputTokens": 61,
+      "finishReason": "stop",
+      "latencyMs": 940
+    }
+  ]
+}

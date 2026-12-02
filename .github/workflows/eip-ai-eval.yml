@@ -1,0 +1,108 @@
+# Live AI evaluation: runs the labelled synthetic cases under eval/ai against real model providers and uploads a scorecard.
+#
+# Manual only. The only trigger is workflow_dispatch, so a pull request, a push and a schedule never start it and never spend a provider's budget.
+# The job runs in the GitHub environment ai-eval. The repository owner creates it, restricts it to the default branch and to named reviewers, and stores the keys there as environment secrets.
+# It reads the provider keys from those secrets, all optional:
+#   OPENAI_API_KEY, ANTHROPIC_API_KEY, AZURE_AI_ENDPOINT with AZURE_AI_KEY, EIP_AI_API_KEY (an OpenAI-compatible server)
+# A target whose key is missing is listed as skipped in the scorecard and costs nothing. With no key at all, the job ends after one notice.
+# The run holds one total budget (input "budget"): it sets ai.maxCostPerRun to what is left before each case and stops when nothing is left.
+# The scorecard (scorecard.json, scorecard.md) and the replies as recordings are uploaded as the artefact ai-eval-live-scorecard.
+# See docs/ai-evaluation.md.
+name: EIP AI evaluation (live)
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'JSON array of targets, for example [{"provider":"openai","model":"<model>","inputPerMillion":0.0,"outputPerMillion":0.0}]. The prices per million tokens are required. An endpoint is not an input: name an entry of eval/ai/live-endpoints.json with "endpoint".'
+        required: true
+        type: string
+      budget:
+        description: "Most the whole run may spend, in the currency of the prices."
+        required: false
+        default: "1.00"
+        type: string
+      max-cases:
+        description: "Run only the first N cases. Empty runs all of them."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eip-ai-eval
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Live evaluation
+    # The provider keys are secrets of this environment, so only a run that the environment's protection rules allow can read them.
+    environment: ai-eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check for provider keys
+        id: keys
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AZURE_AI_KEY: ${{ secrets.AZURE_AI_KEY }}
+          EIP_AI_API_KEY: ${{ secrets.EIP_AI_API_KEY }}
+        run: |
+          if [ -n "$OPENAI_API_KEY" ] || [ -n "$ANTHROPIC_API_KEY" ] || [ -n "$AZURE_AI_KEY" ] || [ -n "$EIP_AI_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No provider key is set as a secret of the ai-eval environment, so the live evaluation did nothing."
+          fi
+
+      - name: Checkout
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build the evaluation tests
+        if: steps.keys.outputs.present == 'true'
+        run: dotnet build review-host/src/ReviewHost.Tests/ReviewHost.Tests.csproj -c Release
+
+      - name: Run the live evaluation
+        if: steps.keys.outputs.present == 'true'
+        env:
+          EIP_AI_EVAL_LIVE: "1"
+          EIP_AI_EVAL_TARGETS: ${{ inputs.targets }}
+          EIP_AI_EVAL_BUDGET: ${{ inputs.budget }}
+          EIP_AI_EVAL_MAX_CASES: ${{ inputs.max-cases }}
+          EIP_AI_EVAL_OUT: ${{ runner.temp }}/eip-ai-eval
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AZURE_AI_ENDPOINT: ${{ secrets.AZURE_AI_ENDPOINT }}
+          AZURE_AI_KEY: ${{ secrets.AZURE_AI_KEY }}
+          EIP_AI_API_KEY: ${{ secrets.EIP_AI_API_KEY }}
+        run: dotnet test review-host/src/ReviewHost.Tests/ReviewHost.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~AiEvalLiveTests" --logger "console;verbosity=normal"
+
+      - name: Show the scorecard in the job summary
+        if: ${{ !cancelled() && steps.keys.outputs.present == 'true' }}
+        env:
+          EIP_AI_EVAL_OUT: ${{ runner.temp }}/eip-ai-eval
+        run: |
+          if [ -f "$EIP_AI_EVAL_OUT/scorecard.md" ]; then
+            cat "$EIP_AI_EVAL_OUT/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the scorecard and the recordings
+        if: ${{ !cancelled() && steps.keys.outputs.present == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ai-eval-live-scorecard
+          path: ${{ runner.temp }}/eip-ai-eval
+          if-no-files-found: warn
+          retention-days: 30

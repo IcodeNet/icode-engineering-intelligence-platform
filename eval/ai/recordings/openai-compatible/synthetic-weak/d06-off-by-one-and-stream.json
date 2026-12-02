@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "d06-off-by-one-and-stream",
+  "provider": "openai-compatible",
+  "model": "synthetic-weak",
+  "promptVersion": "review-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.15,
+    "outputPerMillion": 0.6,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"findings\": [{\"rule\": \"AI-BugRisk\", \"severity\": \"Blocker\", \"message\": \"Off-by-one: rows[i] is undefined on the last iteration.\", \"file\": \"src/server/reports/csv.ts\", \"line\": 8, \"suggestion\": \"Loop while i < rows.length.\", \"category\": \"BugRisk\", \"confidence\": 0.9}, {\"rule\": \"AI-BugRisk\", \"severity\": \"Minor\", \"message\": \"The export path is not checked.\", \"file\": \"src/server/reports/export.ts\", \"line\": 3, \"suggestion\": \"Validate the path.\", \"category\": \"BugRisk\", \"confidence\": 0.7}]}",
+      "inputTokens": 789,
+      "outputTokens": 121,
+      "finishReason": "stop",
+      "latencyMs": 940
+    }
+  ]
+}
