@@ -353,6 +353,62 @@ public class RelatedPullRequestsMarkdownTests
     }
 
     [Theory]
+    [InlineData(null, "https://github.com")]
+    [InlineData("", "https://github.com")]
+    [InlineData("https://github.com", "https://github.com")]
+    [InlineData("https://ghes.example.com", "https://ghes.example.com")]
+    [InlineData("https://ghes.example.com/", "https://ghes.example.com")]
+    [InlineData("https://GHES.Example.COM", "https://ghes.example.com")]
+    [InlineData("https://ghes.example.com:443", "https://ghes.example.com")]
+    [InlineData("https://ghes.example.com:8443", "https://ghes.example.com:8443")]
+    public void TheServerUrl_IsAPlainHttpsServerAddress(string? value, string expected) =>
+        Assert.Equal(expected, RelatedPullRequestsMarkdown.ServerUrl(value));
+
+    [Theory]
+    [InlineData("http://ghes.example.com")]
+    [InlineData("ghes.example.com")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("https://user:secret@ghes.example.com")]
+    [InlineData("https://user@ghes.example.com")]
+    [InlineData("https://ghes.example.com/path")]
+    [InlineData("https://ghes.example.com/./")]
+    [InlineData("https://ghes.example.com//")]
+    [InlineData("https://ghes.example.com?x=1")]
+    [InlineData("https://ghes.example.com?")]
+    [InlineData("https://ghes.example.com#frag")]
+    [InlineData("https://ghes.example.com)[x](https://evil.example")]
+    [InlineData("https://ghes.example.com\n[x](https://evil.example)")]
+    [InlineData("https://ghes example.com")]
+    [InlineData(" https://ghes.example.com")]
+    [InlineData("https://ghes.example.com\t")]
+    [InlineData("https://192.0.2.1")]
+    [InlineData("https://[::1]")]
+    [InlineData("https://ghes.exämple.com")]
+    [InlineData("https://")]
+    public void AHostileOrMalformedServerUrl_IsRejected_ForGitHubCom(string value)
+    {
+        Assert.Equal(RelatedPullRequestsMarkdown.DefaultServerUrl, RelatedPullRequestsMarkdown.ServerUrl(value));
+        Assert.Equal("https://github.com/acme-co/acme-orders-web/pull/12", RelatedPullRequestsMarkdown.PullRequestUrl(Repo, 12, value));
+    }
+
+    [Fact]
+    public void ALine_LinksToTheServerOfTheRun()
+    {
+        Assert.Equal(
+            "- [#12](https://ghes.example.com/acme-co/acme-orders-web/pull/12) Add pricing rules · merged 2030-05-02 · touched 2 of these files",
+            RelatedPullRequestsMarkdown.Line(Repo, Pr(12, "Add pricing rules", 2), "https://ghes.example.com/"));
+
+        var lines = new List<string>();
+        RelatedPullRequestsMarkdown.AppendSection(lines, new RelatedPullRequestList(Repo, [Pr(3, "Change 3")], "https://ghes.example.com"));
+        Assert.Contains(lines, l => l.StartsWith("- [#3](https://ghes.example.com/acme-co/acme-orders-web/pull/3) ", StringComparison.Ordinal));
+
+        lines.Clear();
+        RelatedPullRequestsMarkdown.AppendSection(lines, new RelatedPullRequestList(Repo, [Pr(3, "Change 3")], "https://evil.example/x"));
+        Assert.Contains(lines, l => l.StartsWith("- [#3](https://github.com/acme-co/acme-orders-web/pull/3) ", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("[click](https://example.invalid/steal)", "\\[click\\]\\(https\\://example.invalid/steal\\)")]
     [InlineData("![x](https://example.invalid/i.png)", "\\!\\[x\\]\\(https\\://example.invalid/i.png\\)")]
     [InlineData("see https://example.invalid/a and HTTPS://example.invalid/b", "see https\\://example.invalid/a and HTTPS\\://example.invalid/b")]

@@ -109,6 +109,21 @@ public class ChangeWalkthroughTests
     }
 
     [Fact]
+    public void TheCombinedRow_IsNotCounted_InTheCap_AndAlwaysShows()
+    {
+        var files = Enumerable.Range(1, 12).Select(i => $"src/m{i:00}/feature.ts").Append("docs/guide.md").ToList();
+        var diff = string.Concat(files.Select((f, i) => FileDiff(f, 40 - i, 0)));
+
+        var section = Section(ChangeWalkthroughBuilder.Build(files, diff));
+
+        Assert.Equal(WalkthroughMarkdown.MaxRows, section.Count(l => l.StartsWith("| `src/m", StringComparison.Ordinal)));
+        var rows = section.Where(l => l.StartsWith("| ", StringComparison.Ordinal) && !l.StartsWith("| Area", StringComparison.Ordinal) && !l.StartsWith("| ---", StringComparison.Ordinal)).ToList();
+        Assert.Equal(WalkthroughMarkdown.MaxRows + 1, rows.Count);
+        Assert.StartsWith($"| {WalkthroughMarkdown.DocsAndConfigName} |", rows[^1], StringComparison.Ordinal);
+        Assert.Equal("…and 2 more areas.", section[^3]);
+    }
+
+    [Fact]
     public void ExactlyTenAreas_HasNoMoreLine()
     {
         var files = Enumerable.Range(1, 10).Select(i => $"src/m{i:00}/feature.ts").ToList();

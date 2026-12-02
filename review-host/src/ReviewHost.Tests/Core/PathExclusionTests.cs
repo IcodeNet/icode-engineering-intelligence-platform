@@ -233,6 +233,31 @@ public class PathExclusionTests : IDisposable
         Assert.Null(PathExclusion.Apply(context, PathExclusion.DefaultExclude).UnifiedDiff);
     }
 
+    [Fact]
+    public void RemoveExcluded_DropsSkippedFilesThatPathsExcludeRemoves_SoTheWalkthroughDoesNotNameThem()
+    {
+        var skipped = new[]
+        {
+            new ReviewSkippedFile("dist/bundle.wasm", ReviewSkipReason.Binary),
+            new ReviewSkippedFile("vendor/big/data.json", ReviewSkipReason.OverSizeLimit),
+            new ReviewSkippedFile("docs/diagram.png", ReviewSkipReason.Binary)
+        };
+
+        var kept = PathExclusion.RemoveExcluded(skipped, PathExclusion.DefaultExclude);
+
+        Assert.Equal(new[] { "docs/diagram.png" }, kept.Select(f => f.Path).ToArray());
+        Assert.Same(skipped, PathExclusion.RemoveExcluded(skipped, Array.Empty<string>()));
+        Assert.Same(skipped, PathExclusion.RemoveExcluded(skipped, new[] { "src/**" }));
+
+        var diff = Diff("--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,1 +1,2 @@", " x", "+y");
+        var lines = new List<string>();
+        WalkthroughMarkdown.AppendSection(lines, ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(new[] { "src/a.ts" }, diff, kept));
+        var section = string.Join("\n", lines);
+        Assert.Contains("`docs/diagram.png` (binary)", section);
+        Assert.DoesNotContain("bundle.wasm", section);
+        Assert.DoesNotContain("data.json", section);
+    }
+
     // --- Locking through the organisation policy ---
 
     [Fact]

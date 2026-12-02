@@ -6,6 +6,14 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Fixed
+
+- **Related pull request links on GitHub Enterprise Server.** The links of the "Related pull requests" list point at the server named by `GITHUB_SERVER_URL`. The value is used only when it is a plain `https` server address (a host name and an optional port, with no path, query, fragment or user information); any other value, and no value, gives `https://github.com`.
+- **Excluded files in the walkthrough.** A binary file or a file over the size limit that `paths.exclude` removes is not named in the "Docs and config" row of the walkthrough.
+- **UTF-8 git output.** The changed file list and the diff are read from git as UTF-8, whatever the console code page of the runner is.
+- **Upgrade note on non-ASCII file names.** [Upgrade to 1.5](docs/upgrade-to-1.5.md) says that with `advisory-only: false` the findings in files with non-ASCII names can fail the check.
+- **Walkthrough row cap.** The cap of 10 rows counts module rows only, so the "Docs and config" row always shows.
+
 ## [1.5.0]
 
 For what an adopter must or may change, see [Upgrade to 1.5](docs/upgrade-to-1.5.md).

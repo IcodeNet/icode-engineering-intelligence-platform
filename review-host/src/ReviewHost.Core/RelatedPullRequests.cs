@@ -10,8 +10,11 @@ namespace ReviewHost.Core;
 /// </summary>
 public sealed record RelatedPullRequest(int Number, string Title, DateTimeOffset MergedAt, int SharedFiles, int SharedModules);
 
-/// <summary>The related pull requests of a run, in list order, and the repository (<c>owner/name</c>) their links point to, or null for no links.</summary>
-public sealed record RelatedPullRequestList(string? Repository, IReadOnlyList<RelatedPullRequest> Items);
+/// <summary>
+/// The related pull requests of a run, in list order, the repository (<c>owner/name</c>) their links point to, or null for no links, and the GitHub server
+/// of those links (validated again with <see cref="RelatedPullRequestsMarkdown.ServerUrl"/> when a link is built).
+/// </summary>
+public sealed record RelatedPullRequestList(string? Repository, IReadOnlyList<RelatedPullRequest> Items, string ServerUrl = RelatedPullRequestsMarkdown.DefaultServerUrl);
 
 /// <summary>
 /// Writes the collapsed "Related pull requests" section of <c>report.md</c>: at most <see cref="MaxItems"/> merged pull requests, each a link built from
@@ -50,12 +53,51 @@ public static class RelatedPullRequestsMarkdown
         return name != "." && name != "..";
     }
 
-    /// <summary>The pull request URL of this repository, or null when the slug is not valid or the number is not positive.</summary>
-    public static string? PullRequestUrl(string? repository, int number)
+    /// <summary>The server of the links when <c>GITHUB_SERVER_URL</c> is missing or not valid.</summary>
+    public const string DefaultServerUrl = "https://github.com";
+
+    // A DNS host name: labels of letters, digits and inner hyphens, separated by single dots.
+    private static readonly Regex HostName = new(
+        @"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary>
+    /// The GitHub server of the links, from <c>GITHUB_SERVER_URL</c>: an absolute <c>https</c> URL with a host name, an optional port and no user
+    /// information, path (a lone trailing slash is allowed), query or fragment, rebuilt from its parts as <c>https://host[:port]</c> in lower case.
+    /// Any other value (white space included), and no value, gives <see cref="DefaultServerUrl"/>.
+    /// </summary>
+    public static string ServerUrl(string? value)
+    {
+        var text = value;
+        if (string.IsNullOrEmpty(text) || text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
+            return DefaultServerUrl;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || uri.HostNameType != UriHostNameType.Dns
+            || !HostName.IsMatch(uri.Host)
+            || uri.UserInfo.Length > 0
+            || uri.AbsolutePath != "/"
+            || uri.Query.Length > 0
+            || uri.Fragment.Length > 0)
+            return DefaultServerUrl;
+        // The raw text must be exactly the parts, so nothing that Uri drops or normalises (such as "/./" or an empty "?" or "#") gets through.
+        var withPort = string.Create(CultureInfo.InvariantCulture, $"https://{uri.Host}:{uri.Port}");
+        var canonical = uri.IsDefaultPort ? "https://" + uri.Host : withPort;
+        var bare = text.EndsWith('/') ? text[..^1] : text;
+        var matches = string.Equals(bare, withPort, StringComparison.OrdinalIgnoreCase)
+            || (uri.IsDefaultPort && string.Equals(bare, canonical, StringComparison.OrdinalIgnoreCase));
+        return matches ? canonical.ToLowerInvariant() : DefaultServerUrl;
+    }
+
+    /// <summary>
+    /// The pull request URL of this repository on <paramref name="serverUrl"/> (validated with <see cref="ServerUrl"/>), or null when the slug is not
+    /// valid or the number is not positive.
+    /// </summary>
+    public static string? PullRequestUrl(string? repository, int number, string? serverUrl = DefaultServerUrl)
     {
         if (number <= 0 || !IsValidRepository(repository))
             return null;
-        return string.Create(CultureInfo.InvariantCulture, $"https://github.com/{repository}/pull/{number}");
+        return string.Create(CultureInfo.InvariantCulture, $"{ServerUrl(serverUrl)}/{repository}/pull/{number}");
     }
 
     /// <summary>
@@ -124,10 +166,10 @@ public static class RelatedPullRequestsMarkdown
     }
 
     /// <summary>One list line: the linked number, the title, the merge date (UTC) and the shared files, with the shared modules when no file is shared.</summary>
-    public static string Line(string? repository, RelatedPullRequest pr)
+    public static string Line(string? repository, RelatedPullRequest pr, string? serverUrl = DefaultServerUrl)
     {
         var number = pr.Number.ToString(CultureInfo.InvariantCulture);
-        var url = PullRequestUrl(repository, pr.Number);
+        var url = PullRequestUrl(repository, pr.Number, serverUrl);
         var reference = url == null ? $"#{number}" : $"[#{number}]({url})";
         var date = pr.MergedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var touched = string.Create(CultureInfo.InvariantCulture, $"touched {pr.SharedFiles} of these files");
@@ -149,7 +191,7 @@ public static class RelatedPullRequestsMarkdown
             $"Pull requests merged into the base branch in the last {WindowDays} days that touched the same files or modules as this change, most shared files first, then most shared modules, then the most recent. Read from the git history, not by AI."));
         lines.Add("");
         foreach (var pr in items)
-            lines.Add(Line(related.Repository, pr));
+            lines.Add(Line(related.Repository, pr, related.ServerUrl));
         lines.Add("");
         lines.Add("</details>");
         lines.Add("");
