@@ -15,6 +15,7 @@ internal static class PrRiskRuleDocs
         ["PrRisk-ConditionalLogic"] = "#conditional-logic",
         ["PrRisk-BranchingLogic"] = "#branching-logic",
         ["PrRisk-NestingDepth"] = "#nesting-depth",
+        ["PrRisk-FunctionComplexity"] = "#function-complexity",
         ["PrRisk-ComponentComplexity"] = "#component-complexity",
         ["PrRisk-DataApiDependency"] = "#data-api-dependency",
         ["PrRisk-TestImpactGap"] = "#test-impact",

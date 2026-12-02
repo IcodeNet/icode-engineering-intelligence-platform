@@ -84,6 +84,7 @@ Download the `eip-run-summary` artefact from each run (`gh run download <run-id>
 | How many findings per pull request? | `ActiveFindings`, `CountsBySeverity` |
 | Which rules produce them? | `CountsByRule`, `Trend.TopRecurringRules` |
 | Which files attract them? | `Trend.TopFilesByFindings` |
+| How many files were reviewed? | `ChangedFileCount` (every changed file) and `AnalysedFileCount` (that count less the files `paths.exclude` removed) |
 | How much is suppressed? | `SuppressedFindings` |
 
 Each `PluginOutcomes` entry has `Name`, `Status` (`success`, `failure` or `timeout`), `FindingCount` and `DurationMs`. In `findings.json`, read `findings[].SuppressionReason` for every suppressed finding.

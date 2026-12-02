@@ -21,18 +21,16 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
         {
             var astMax = AstMetricsCache.MaxNestingDepth;
             var astRaw = NormalizeToUnit(astMax, DefaultHighThreshold);
-            // A finding exists only for a function nested to the threshold or deeper; the PR maximum scores the dimension and appears in the summary.
-            const int functionLimit = DefaultHighThreshold - 1;
+            // The PR maximum scores the dimension and appears in the summary. A function nested to the threshold or deeper gets one finding for all its metrics,
+            // which PrRiskSkill builds, so this dimension has none. The function limit is one below the threshold.
+            const int functionLimit = AstFindingBuilder.NestingFunctionLimit;
             var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.MaxNestingDepth, functionLimit);
             return new DimensionResult
             {
                 Dimension = Name, RawScore = astRaw, Weight = 1.0,
                 Level = DeriveLevel(astRaw),
                 Summary = AstFindingBuilder.BuildSummary(
-                    $"Max nesting depth: {astMax} (AST, scored against {DefaultHighThreshold}).", offenders, f => f.MaxNestingDepth, functionLimit),
-                Findings = AstFindingBuilder.BuildFindings(
-                    "PrRisk-NestingDepth", offenders, f => f.MaxNestingDepth, functionLimit, "nesting depth {0}",
-                    "Extract deeply nested logic into helper functions.")
+                    $"Max nesting depth: {astMax} (AST, scored against {DefaultHighThreshold}).", offenders, f => f.MaxNestingDepth, functionLimit)
             };
         }
 

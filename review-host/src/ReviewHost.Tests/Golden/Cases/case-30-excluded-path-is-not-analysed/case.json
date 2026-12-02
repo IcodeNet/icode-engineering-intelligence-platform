@@ -1,5 +1,5 @@
 {
-  "description": "acme-orders-web: the same over-limit function appears in a hand-written file and in a generated client. The policy sets no paths section, so the default paths.exclude list applies and removes src/generated/ordersClient.ts before any check runs: only the hand-written file is analysed and gets findings (cyclomatic and cognitive; the other dimensions are switched off). The Minor gate fails.",
+  "description": "acme-orders-web: the same over-limit function appears in a hand-written file and in a generated client. The policy sets no paths section, so the default paths.exclude list applies and removes src/generated/ordersClient.ts before any check runs: only the hand-written file is analysed and gets one function finding that lists cyclomatic and cognitive complexity (the other dimensions are switched off). The Minor gate fails.",
   "skills": [
     "PrRisk"
   ],

@@ -85,6 +85,7 @@ public static class RunSummaryWriter
             CountsBySeverity = countsBySeverity,
             CountsByRule = countsByRule,
             ChangedFileCount = metadata?.ChangedFileCount ?? 0,
+            AnalysedFileCount = metadata?.AnalysedFileCount ?? metadata?.ChangedFileCount ?? 0,
             DiffLineCount = metadata?.DiffLineCount ?? 0,
             ExecutionDurationMs = metadata?.ExecutionDurationMs ?? 0,
             PluginOutcomes = pluginSummaries,
@@ -115,7 +116,10 @@ public sealed record RunSummary
     public int SuppressedFindings { get; init; }
     public Dictionary<string, int> CountsBySeverity { get; init; } = new();
     public Dictionary<string, int> CountsByRule { get; init; } = new();
+    /// <summary>All changed files of the pull request that the host reads (binary and oversized files left out). <c>paths.exclude</c> does not reduce it.</summary>
     public int ChangedFileCount { get; init; }
+    /// <summary>The changed files the checks analysed: <see cref="ChangedFileCount"/> less the files that <c>paths.exclude</c> removed (additive). Equal to <see cref="ChangedFileCount"/> when nothing is excluded.</summary>
+    public int AnalysedFileCount { get; init; }
     public int DiffLineCount { get; init; }
     public long ExecutionDurationMs { get; init; }
     public List<PluginOutcomeSummary> PluginOutcomes { get; init; } = [];

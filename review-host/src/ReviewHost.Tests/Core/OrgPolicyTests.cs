@@ -587,7 +587,8 @@ public class OrgPolicyTests : IDisposable
     private static readonly string[] SecurityKeys =
     {
         "secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly",
-        "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun"
+        "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun",
+        "paths.exclude"
     };
 
     [Fact]
@@ -666,12 +667,16 @@ public class OrgPolicyTests : IDisposable
               allowedHosts: [example.test]
               maxCostPerRun: 100
               model: gpt-repo
+            paths:
+              exclude: ["**"]
             """,
             out var violations);
 
         Assert.Equal(
-            new[] { "secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly", "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun" },
+            new[] { "secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly", "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun", "paths.exclude" },
             violations.ToArray());
+        // A repository list of "**" would hide every finding of the other checks; the preset keeps the default list.
+        Assert.Equal(PathExclusion.DefaultExclude.ToArray(), PolicyLoader.LoadPaths(effective).Exclude.ToArray());
         var gate = PolicyLoader.LoadGate(effective);
         Assert.False(gate.AdvisoryOnly);
         Assert.Equal(Severity.Major, gate.FailThreshold);

@@ -15,7 +15,7 @@
 #
 # The fixture is a throw-away git repository: a base commit with a README and a head commit that adds src/Orders.cs, one method
 # whose cyclomatic complexity is above the fixture policy's threshold. The host must report an AST finding for it: a
-# PrRisk-CyclomaticComplexity finding with a line whose message names the function. The regex fallback of the host
+# PrRisk-FunctionComplexity finding with a line whose message names the function. The regex fallback of the host
 # words its finding differently, so a binary whose AST libraries do not load fails this check.
 set -euo pipefail
 

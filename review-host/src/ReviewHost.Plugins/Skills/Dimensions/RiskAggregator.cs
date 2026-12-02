@@ -8,7 +8,11 @@ namespace ReviewHost.Skills.Dimensions;
 /// </summary>
 public static class RiskAggregator
 {
-    public static AggregatedRiskResult Aggregate(IReadOnlyList<DimensionResult> dimensionResults, int riskScoreThreshold = 70)
+    /// <param name="dimensionResults">The result of each dimension analyzer that ran.</param>
+    /// <param name="riskScoreThreshold">The risk score above which a <c>PrRisk-RiskScore</c> finding is added.</param>
+    /// <param name="additionalFindings">Findings that belong to no single dimension (one finding for a function that is over several limits). They are added after the dimension findings and do not affect the score or the tier.</param>
+    public static AggregatedRiskResult Aggregate(
+        IReadOnlyList<DimensionResult> dimensionResults, int riskScoreThreshold = 70, IReadOnlyList<Finding>? additionalFindings = null)
     {
         if (dimensionResults.Count == 0)
             return new AggregatedRiskResult();
@@ -23,6 +27,9 @@ public static class RiskAggregator
             totalWeight += d.Weight;
             allFindings.AddRange(d.Findings);
         }
+
+        if (additionalFindings != null)
+            allFindings.AddRange(additionalFindings);
 
         var normalizedScore = totalWeight > 0
             ? Math.Clamp(weightedSum / totalWeight, 0.0, 1.0)

@@ -211,6 +211,8 @@ Both parts need `eip-ref` (the Review Host path). The artefact is named `<artifa
 3. Set `gate.newFindingsOnly: true` in the policy (see the [policy cookbook](wiki/Policy-cookbook.md)).
 4. Let one push to the default branch publish a baseline before relying on it. Until one exists a pull request run logs a notice and every finding is `new`.
 
+**After an upgrade.** A finding's fingerprint is made from its rule, file, normalised message and occurrence. When an EIP version changes the message or the anchor of a rule's findings, the baseline entries of that rule stop matching once and its findings read as `new`. Publish the baseline again from the default branch after such an upgrade (a push or a `workflow_dispatch` on the default branch), and read the changelog of the version for the rules it affects.
+
 **Permission.** Listing and downloading artefacts needs read access to Actions (`actions: read`). The reusable workflow does not request that scope, because a called workflow that requests a scope its caller has not granted fails at startup for every caller. For a private repository, pass a token with Actions read access as the `baseline-token` secret (a fine-grained token or a GitHub App token; contents, pull requests and the other scopes are not needed). Without it the workflow uses the run's own token, which has no Actions scope here, so the lookup works only where artefacts are readable without one. A failed lookup is a notice and the run continues without a baseline.
 
 **What is trusted.**

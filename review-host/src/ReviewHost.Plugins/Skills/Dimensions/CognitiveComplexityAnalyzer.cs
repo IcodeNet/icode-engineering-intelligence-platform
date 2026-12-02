@@ -30,7 +30,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalCognitiveComplexity;
             var rawScore = NormalizeToUnit(total, thresholdForLevel);
-            // A finding exists only for a function whose own complexity is over the per-function limit; the PR total scores the dimension and appears in the summary.
+            // The PR total scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
             var limit = config.WarnIfFunctionCognitiveOver;
             var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.CognitiveComplexity, limit);
             return new DimensionResult
@@ -38,9 +38,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
                 Dimension = Name, RawScore = rawScore, Weight = 1.5,
                 Level = DeriveLevel(rawScore),
                 Summary = AstFindingBuilder.BuildSummary(
-                    $"Cognitive complexity: PR total {total} (AST, scored against {thresholdForLevel}).", offenders, f => f.CognitiveComplexity, limit),
-                Findings = AstFindingBuilder.BuildFindings(
-                    "PrRisk-CognitiveComplexity", offenders, f => f.CognitiveComplexity, limit, "cognitive complexity {0}")
+                    $"Cognitive complexity: PR total {total} (AST, scored against {thresholdForLevel}).", offenders, f => f.CognitiveComplexity, limit)
             };
         }
 

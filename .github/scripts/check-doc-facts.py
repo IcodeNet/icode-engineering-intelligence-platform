@@ -153,12 +153,18 @@ def const_strings(root, rel, class_pattern):
     if start is None:
         fail(rel, None, f"the class matching {class_pattern!r}")
     found = {}
+    declared = 0
     for i in range(start, len(lines)):
+        if re.search(r"\bconst\s+string\s+\w+", lines[i]) and not lines[i].lstrip().startswith("//"):
+            declared += 1
         match = re.search(r'\bconst\s+string\s+(\w+)\s*=\s*"([^"]*)"\s*;', lines[i])
         if match:
             found[match.group(1)] = (match.group(2), i + 1)
         elif i > start and re.match(r"^}", lines[i]):
             break
+    if len(found) < declared:
+        # A constant split over several lines, or built from an expression, would otherwise be skipped without a word.
+        fail(rel, start + 1, f"every `const string` of the class ({declared} declared, {len(found)} read)")
     return found
 
 
