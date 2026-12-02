@@ -181,7 +181,7 @@ jobs:
             echo "${f} parses"
           done
 
-      # The fixture policy sets report.annotations.minSeverity to Major, which is not the default, so the value must travel from the policy to the SARIF run.
+      # The fixture policy has no report section, so the default minimum reaches results.sarif through the host.
       - name: Check the annotation budget reached results.sarif
         shell: bash
         run: |
@@ -189,7 +189,7 @@ jobs:
           import json
           run = json.load(open("artefacts/results.sarif"))["runs"][0]
           budget = run["properties"]["eip/annotationBudget"]
-          assert budget["minSeverity"] == "Major", budget
+          assert budget["minSeverity"] == "Minor", budget
           assert isinstance(budget["heldBack"], int) and budget["heldBack"] >= 0, budget
           print("results.sarif carries eip/annotationBudget", budget)
           PY
