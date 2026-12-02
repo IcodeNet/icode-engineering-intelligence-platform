@@ -97,7 +97,7 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 
 The `Ai` block never holds the endpoint, the key, a prompt or any pull request content. With `ai.enabled: false` it is `{ "Enabled": false, "Status": "disabled" }`. The field list is in [AI providers](../ai-providers.md#fields-of-the-ai-block). Azure cost reports remain the record of what you are billed.
 
-The repository holds a labelled synthetic evaluation set for AI review that runs offline in CI and can run live against your providers with your keys (see [AI evaluation](../ai-evaluation.md)). No live scorecard is published yet, so judge usefulness by your own measure and re-check it whenever you change a system prompt or see `Ai.PromptSha256` change.
+The repository holds a labelled synthetic evaluation set for AI review that runs offline in CI and can run live against your providers with your keys (see [AI evaluation](../ai-evaluation.md)). One recorded run holds a live scorecard, for one model on synthetic cases ([Live results](../ai-evaluation.md#live-results)), so judge usefulness by your own measure and re-check it whenever you change a system prompt or see `Ai.PromptSha256` change.
 
 ## Exit criteria
 

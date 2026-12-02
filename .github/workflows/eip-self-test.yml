@@ -139,7 +139,14 @@ jobs:
           hotspot = dimensions.get("HotspotChurn")
           assert hotspot is not None, sorted(dimensions)
           print("HotspotChurn:", hotspot["Summary"])
-          assert "shallow" in hotspot["Summary"], hotspot["Summary"]
+          s = hotspot["Summary"]
+          # Only when every changed file is skipped as documentation, config or
+          # binary does the analyser read no history, so the summary need not say
+          # "shallow". A pull request that also changes code must still say it.
+          import re
+          m = re.search(r" (\d+) changed file\(s\) skipped as documentation, config or binary\.", s)
+          docs_only = m is not None and int(m.group(1)) == summary["AnalysedFileCount"]
+          assert "shallow" in s or docs_only, (s, summary["AnalysedFileCount"])
           print("a one-commit checkout ran the review and hotspot churn reported the shallow history")
           PY
 
