@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Downloads the prebuilt Review Host for a release tag, verifies it and extracts the executable.
+# Downloads the prebuilt Review Host for a release tag, verifies it and extracts the executable. The asset is chosen by the
+# architecture of the runner (RUNNER_ARCH, set by GitHub Actions): X64 selects eip-review-host-linux-x64.tar.gz and ARM64 selects
+# eip-review-host-linux-arm64.tar.gz. Any other value is an error.
 # Fails closed: any checksum, archive-shape or attestation problem stops the run before anything
 # from the archive executes.
 #
@@ -13,10 +15,17 @@
 #   EIP_VERIFY_ATTESTATION true (default) verifies build provenance with `gh attestation verify`
 #                          (source ref, source commit, hosted runner); false skips it (tests only).
 #                          A missing `gh attestation` command is an error.
+#   RUNNER_ARCH            X64 or ARM64 (required; GitHub Actions sets it on every runner)
 #   EIP_LOCAL_ASSET_DIR    test hook: read the two assets from this directory instead of the release
 set -euo pipefail
 
-asset="eip-review-host-linux-x64.tar.gz"
+case "${RUNNER_ARCH:-}" in
+  X64) rid="linux-x64" ;;
+  ARM64) rid="linux-arm64" ;;
+  "") echo "::error::RUNNER_ARCH is not set. The prebuilt Review Host is chosen by the runner architecture: X64 selects linux-x64 and ARM64 selects linux-arm64."; exit 1 ;;
+  *) echo "::error::the prebuilt Review Host exists for X64 and ARM64 Linux runners, but RUNNER_ARCH is '${RUNNER_ARCH}'. Use an X64 or ARM64 Linux runner, or build the Review Host from source with eip-ref (leave eip-version empty)."; exit 1 ;;
+esac
+asset="eip-review-host-${rid}.tar.gz"
 version="${EIP_VERSION:?EIP_VERSION is required}"
 dest="${EIP_DEST_DIR:?EIP_DEST_DIR is required}"
 verify_attestation="${EIP_VERIFY_ATTESTATION:-true}"
@@ -26,17 +35,23 @@ if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
   exit 1
 fi
 
+# A release can carry the linux-x64 asset only; the message for a missing arm64 asset names the source build as the way out.
+missing_hint=""
+if [[ "${rid}" == "linux-arm64" ]]; then
+  missing_hint=" A release without ${asset} has no arm64 binary: build from source instead (leave eip-version empty and set eip-ref), or use an X64 runner."
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 if [[ -n "${EIP_LOCAL_ASSET_DIR:-}" ]]; then
   cp -- "${EIP_LOCAL_ASSET_DIR}/${asset}" "${EIP_LOCAL_ASSET_DIR}/${asset}.sha256" "${work}/" \
-    || { echo "::error::assets not found in ${EIP_LOCAL_ASSET_DIR}"; exit 1; }
+    || { echo "::error::${asset} and its checksum were not found in ${EIP_LOCAL_ASSET_DIR}.${missing_hint}"; exit 1; }
 else
   repo="${EIP_REPOSITORY:?EIP_REPOSITORY is required}"
   gh release download "${version}" --repo "${repo}" \
     --pattern "${asset}" --pattern "${asset}.sha256" --dir "${work}" \
-    || { echo "::error::could not download ${asset} and its checksum from release ${version} of ${repo}. Check that the release exists and has binaries attached."; exit 1; }
+    || { echo "::error::could not download ${asset} and its checksum from release ${version} of ${repo}. Check that the release exists and has binaries attached.${missing_hint}"; exit 1; }
 fi
 
 # Checksum: the .sha256 file holds "<64 hex>  <name>"; compare the hash to the archive's own.

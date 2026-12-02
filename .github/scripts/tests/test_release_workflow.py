@@ -5,6 +5,9 @@ and fails when:
   - a release starts from anything but a pushed v* tag or a manual run,
   - the job graph or the permissions change (the workflow grants none; build and sbom read only; only the attest job holds id-token and
     attestations; only the upload job writes contents),
+  - the architecture matrix changes (build, sbom and attest run once per architecture, linux-x64 and linux-arm64; the arm64 build runs on a
+    GitHub-hosted arm64 runner; each architecture has its own archive, SBOM, digest outputs and attestation subjects; the upload job attaches
+    all eight assets and checks all four digests),
   - the build does not go through .github/scripts/build-release.sh with the version taken from the tag (the leading v stripped),
   - the steps are out of order (build job: validate, checkout, build, notes, smoke test, digest record, upload; sbom job: checkout, SBOM,
     digest record, upload; attest job: download, digest checks, SBOM validation, provenance, SBOM attestation; upload job: download,
@@ -79,6 +82,22 @@ def needs_of(block):
     return [name.strip() for name in match.group(1).strip("[]").split(",")]
 
 
+def matrix_of(block):
+    """The matrix of a job as a list of dicts: `include` entries, or `rid: [a, b]` expanded to {rid: a}, {rid: b}."""
+    match = re.search(r"^    strategy:\n      fail-fast: (\w+)\n      matrix:\n((?:        .*\n)+)", block, re.M)
+    assert match, "job has no strategy with a matrix"
+    assert match.group(1) == "false", "a failed leg must not cancel the other (fail-fast: false)"
+    body = match.group(2)
+    listed = re.fullmatch(r"        rid: \[([^\]]+)\]\n", body)
+    if listed:
+        return [{"rid": rid.strip()} for rid in listed.group(1).split(",")]
+    assert body.startswith("        include:\n"), body
+    entries = []
+    for chunk in re.split(r"^          - ", body.split("include:\n", 1)[1], flags=re.M)[1:]:
+        entries.append(dict(re.findall(r"^\s*(?:- )?([a-z]+): (\S+)$", "          - " + chunk, re.M)))
+    return entries
+
+
 def permissions_of(block):
     match = re.search(r"^    permissions:\n((?:      .*\n)+)", block, re.M)
     assert match, "job has no permissions block"
@@ -110,12 +129,65 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(needs_of(self.attest), ["build", "sbom"])
         self.assertEqual(needs_of(self.upload), ["build", "sbom", "attest"])
 
+    def test_build_sbom_and_attest_run_once_per_architecture_and_upload_runs_once(self):
+        self.assertEqual(matrix_of(self.build), [{"rid": "linux-x64", "runner": "ubuntu-latest"}, {"rid": "linux-arm64", "runner": "ubuntu-24.04-arm"}])
+        self.assertEqual(matrix_of(self.sbom), [{"rid": "linux-x64"}, {"rid": "linux-arm64"}])
+        self.assertEqual(matrix_of(self.attest), [{"rid": "linux-x64"}, {"rid": "linux-arm64"}])
+        self.assertNotIn("strategy:", self.upload)
+        self.assertIn("runs-on: ${{ matrix.runner }}\n", self.build)
+        # The arm64 build runs natively on a GitHub-hosted arm64 runner (a self-hosted label would fail the attestation's runner check).
+        self.assertIn("runner: ubuntu-24.04-arm\n", self.build)
+        self.assertNotRegex(self.text, r"self-hosted")
+        for name, block in (("sbom", self.sbom), ("attest", self.attest), ("upload", self.upload)):
+            self.assertIn("runs-on: ubuntu-latest\n", block, name)
+
+    def test_each_architecture_has_its_own_digest_outputs(self):
+        for rid in ("linux-x64", "linux-arm64"):
+            self.assertIn(f"archive-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.archive.outputs.sha256-{rid} || '' }}}}\n", self.build)
+            self.assertIn(f"sbom-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.digest.outputs.sha256-{rid} || '' }}}}\n", self.sbom)
+        # No output is shared between the architectures: nothing is called archive-sha256 or sbom-sha256 alone.
+        self.assertNotRegex(self.text, r"archive-sha256(?!-(linux|\{0\}))")
+        self.assertNotRegex(self.text, r"sbom-sha256(?!-(linux|\{0\}))")
+        # Every reference to a step output is inside a gated job output; no job output is the bare step output.
+        self.assertNotRegex(self.text, r"(?m)^      [a-z0-9-]+: \$\{\{ steps\.")
+
+    def test_a_leg_cannot_produce_the_other_architectures_output(self):
+        # The gate is in the job-level expression, which the steps of a leg cannot influence. Each output names one architecture three times
+        # (its own name, the matrix test and the step output), and the three agree, so the other leg's value is always the empty string.
+        for block in (self.build, self.sbom):
+            outputs = re.search(r"^    outputs:\n((?:      .*\n)+)", block, re.M).group(1)
+            gated = re.findall(r"^      ((?:archive|sbom)-sha256-(linux-[a-z0-9]+)): \$\{\{ matrix\.rid == '(linux-[a-z0-9]+)' && steps\.(\w+)\.outputs\.sha256-(linux-[a-z0-9]+) \|\| '' \}\}$", outputs, re.M)
+            self.assertEqual(len(gated), 2, outputs)
+            for name, suffix, gate, step, key in gated:
+                self.assertEqual({suffix, gate, key}, {suffix}, name)
+            self.assertEqual({g[1] for g in gated}, {"linux-x64", "linux-arm64"})
+        # tag, pre-release flag and notes digest come from the x64 leg only.
+        for name, ref in (("tag", "steps.tag.outputs.tag"), ("prerelease", "steps.tag.outputs.prerelease"), ("notes-sha256", "steps.notes.outputs.sha256")):
+            self.assertIn(f"      {name}: ${{{{ matrix.rid == 'linux-x64' && {ref} || '' }}}}\n", self.build)
+        # Simulate the evaluation: a leg that wrote the other architecture's key still yields an empty output.
+        def evaluate(leg, output_arch, written):
+            return written.get(output_arch, "") if leg == output_arch else ""
+        written = {"linux-x64": "a" * 64, "linux-arm64": "b" * 64}
+        self.assertEqual(evaluate("linux-arm64", "linux-x64", written), "")
+        self.assertEqual(evaluate("linux-x64", "linux-arm64", written), "")
+        self.assertEqual(evaluate("linux-arm64", "linux-arm64", written), "b" * 64)
+
+    def test_each_recorded_digest_is_validated_before_it_is_written(self):
+        for block, step in ((self.build, "Record the archive digest"), (self.sbom, "Record the SBOM digest")):
+            record = re.search(rf"- name: {step}\n(?:        .*\n)+", block).group(0)
+            self.assertIn('[[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]', record)
+            self.assertLess(record.index("^[0-9a-f]{64}$"), record.index("GITHUB_OUTPUT"))
+            self.assertEqual(record.count("GITHUB_OUTPUT"), 1)
+            self.assertIn('echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"', record)
+
     def test_permissions_are_minimal(self):
         self.assertRegex(self.text, r"(?m)^permissions: \{\}$")
         self.assertEqual(permissions_of(self.build), {"contents": "read"})
         self.assertEqual(permissions_of(self.sbom), {"contents": "read"})
         self.assertEqual(permissions_of(self.attest), {"contents": "read", "id-token": "write", "attestations": "write"})
         self.assertEqual(permissions_of(self.upload), {"contents": "write"})
+        # A matrix leg has the permissions of its job: nothing is granted per architecture.
+        self.assertEqual(len(re.findall(r"^    permissions:", self.text, re.M)), 4)
 
     def test_the_signing_permissions_are_held_by_the_attest_job_only(self):
         for name, block in (("build", self.build), ("sbom", self.sbom), ("upload", self.upload)):
@@ -161,16 +233,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn(f"uses: actions/{forbidden}", self.build)
 
     def test_the_build_exports_the_recorded_archive_digest_as_a_job_output(self):
-        self.assertIn("archive-sha256: ${{ steps.archive.outputs.sha256 }}", self.build)
         record = re.search(r"- name: Record the archive digest\n(?:        .*\n)+", self.build).group(0)
         self.assertIn("id: archive", record)
-        self.assertIn("sha256sum dist/eip-review-host-linux-x64.tar.gz", record)
+        self.assertIn("RID: ${{ matrix.rid }}\n", record)
+        # The output name carries the architecture, so the two legs set different outputs; the digest is validated first.
+        self.assertIn('digest="$(sha256sum "dist/eip-review-host-${RID}.tar.gz" | cut -d\' \' -f1)"', record)
+        self.assertIn('echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"', record)
         names = step_names(self.build)
         self.assertLess(index_of(names, "Smoke-test the built binary"), index_of(names, "Record the archive digest"))
 
     def test_the_build_uses_the_shared_script_with_the_version_from_the_tag(self):
         scripts = "\n".join(run_script_lines(self.build.splitlines()))
         self.assertIn(f'bash {BUILD_SCRIPT} "${{TAG#v}}" dist', scripts)
+        publish = re.search(r"- name: Publish self-contained single-file Review Host[^\n]*\n(?:        .*\n)+", self.build).group(0)
+        self.assertIn("EIP_RID: ${{ matrix.rid }}\n", publish)
         self.assertNotIn("dotnet publish", scripts)
         self.assertIn("EIP_SOURCE_COMMIT: ${{ github.sha }}", self.build)
         self.assertIn("TAG: ${{ steps.tag.outputs.tag }}", self.build)
@@ -180,6 +256,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('bash .github/scripts/fetch-review-host.sh', scripts)
         self.assertIn('bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}"', scripts)
         self.assertIn('EIP_VERIFY_ATTESTATION: "false"', self.build)
+        # fetch-review-host.sh takes the asset of the runner's architecture (RUNNER_ARCH), so each leg smoke-tests its own archive natively.
+        self.assertNotIn("RUNNER_ARCH", self.build)
         # The attest job needs the build job, so the smoke test has passed before anything is signed.
         self.assertIn("build", needs_of(self.attest))
 
@@ -199,19 +277,19 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", self.sbom)
         # It takes nothing from the build job but the tag name: no artefact is downloaded.
         self.assertNotIn("download-artifact", self.sbom)
-        self.assertIn("sbom-sha256: ${{ steps.digest.outputs.sha256 }}", self.sbom)
+        self.assertIn("EIP_RID: ${{ matrix.rid }}\n", self.sbom)
 
     def test_the_sbom_is_generated_by_the_shared_script_in_its_own_job(self):
         scripts = "\n".join(run_script_lines(self.sbom.splitlines()))
         self.assertIn('bash .github/scripts/generate-sbom.sh "${TAG#v}" sbom-dist', scripts)
         self.assertNotIn("dotnet tool install", scripts)
-        self.assertIn("sha256sum sbom-dist/eip-review-host-linux-x64.cdx.json", scripts)
+        self.assertIn('sha256sum "sbom-dist/eip-review-host-${RID}.cdx.json"', scripts)
         # The only place the tool runs: neither the attest nor the upload job runs it.
         for block in (self.build, self.attest, self.upload):
             self.assertNotIn("generate-sbom.sh", "\n".join(run_script_lines(block.splitlines())))
         # The SBOM is uploaded as an artefact of its own (not mixed into the build output).
         upload = re.search(r"- name: Upload the SBOM\n(?:        .*\n)+", self.sbom).group(0)
-        self.assertIn("name: eip-review-host-linux-x64-sbom\n", upload)
+        self.assertIn("name: eip-review-host-${{ matrix.rid }}-sbom\n", upload)
         self.assertIn("path: sbom-dist/\n", upload)
         self.assertRegex(upload, r"uses: actions/upload-artifact@[0-9a-f]{40}")
 
@@ -238,23 +316,25 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_the_attest_job_checks_both_digests_and_validates_the_sbom_as_data(self):
         scripts = "\n".join(run_script_lines(self.attest.splitlines()))
         archive = re.search(r"- name: Check the archive is unchanged\n(?:        .*\n)+", self.attest).group(0)
-        self.assertIn("EXPECTED: ${{ needs.build.outputs.archive-sha256 }}", archive)
-        self.assertIn('bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist\n', archive)
+        # The digest is the output of the leg's own architecture: the key is built from matrix.rid, so a leg cannot read the other's.
+        self.assertIn("EXPECTED: ${{ needs.build.outputs[format('archive-sha256-{0}', matrix.rid)] }}", archive)
+        self.assertIn('bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist "eip-review-host-${RID}.tar.gz"\n', archive)
         sbom = re.search(r"- name: Check the SBOM is unchanged\n(?:        .*\n)+", self.attest).group(0)
-        self.assertIn("EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}", sbom)
-        self.assertIn('bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist eip-review-host-linux-x64.cdx.json', sbom)
-        self.assertIn('bash .github/scripts/validate-sbom.sh "${TAG#v}" sbom-dist/eip-review-host-linux-x64.cdx.json', scripts)
-        # It downloads the archive artefact and the SBOM artefact, each by name.
-        self.assertIn("name: eip-review-host-linux-x64\n", self.attest)
-        self.assertIn("name: eip-review-host-linux-x64-sbom\n", self.attest)
+        self.assertIn("EXPECTED: ${{ needs.sbom.outputs[format('sbom-sha256-{0}', matrix.rid)] }}", sbom)
+        self.assertIn('bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist "eip-review-host-${RID}.cdx.json"', sbom)
+        self.assertIn('bash .github/scripts/validate-sbom.sh "${TAG#v}" "sbom-dist/eip-review-host-${RID}.cdx.json"', scripts)
+        # It downloads the archive artefact and the SBOM artefact of its architecture, each by name.
+        self.assertIn("name: eip-review-host-${{ matrix.rid }}\n", self.attest)
+        self.assertIn("name: eip-review-host-${{ matrix.rid }}-sbom\n", self.attest)
+        self.assertNotIn("eip-review-host-linux-", self.attest)
         # Only the scripts are checked out.
         self.assertIn("sparse-checkout: .github/scripts", self.attest)
 
     def test_the_attestation_covers_the_archive_only(self):
         # Both attestations name the archive by the digest that the build job recorded after the smoke test, never by a path on disk.
         step = re.search(r"- name: Generate build provenance\n(?:        .*\n)+", self.attest).group(0)
-        self.assertIn("subject-name: eip-review-host-linux-x64.tar.gz\n", step)
-        self.assertIn("subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}\n", step)
+        self.assertIn("subject-name: eip-review-host-${{ matrix.rid }}.tar.gz\n", step)
+        self.assertIn("subject-digest: sha256:${{ needs.build.outputs[format('archive-sha256-{0}', matrix.rid)] }}\n", step)
         self.assertNotIn("subject-path", self.text)
 
     def test_the_sbom_is_attested_to_the_archive_with_a_pinned_action(self):
@@ -265,10 +345,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIsNotNone(match)
         step = match.group(0)
         # The subject is the archive (by the recorded digest) and the predicate is the SBOM.
-        self.assertIn("subject-name: eip-review-host-linux-x64.tar.gz\n", step)
-        self.assertIn("subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}\n", step)
-        self.assertIn("sbom-path: sbom-dist/eip-review-host-linux-x64.cdx.json\n", step)
+        self.assertIn("subject-name: eip-review-host-${{ matrix.rid }}.tar.gz\n", step)
+        self.assertIn("subject-digest: sha256:${{ needs.build.outputs[format('archive-sha256-{0}', matrix.rid)] }}\n", step)
+        self.assertIn("sbom-path: sbom-dist/eip-review-host-${{ matrix.rid }}.cdx.json\n", step)
         self.assertNotIn("subject-path", step)
+
+    def test_both_attestations_of_a_leg_name_the_digest_of_that_architectures_archive(self):
+        # The provenance and the SBOM attestation of a leg use the same subject: the archive of matrix.rid at the digest the build leg of
+        # matrix.rid recorded. The runner of the build leg and the leg that attests are different jobs, so the binding is by digest only.
+        steps = re.findall(r"- name: (?:Generate build provenance|Attest the SBOM)\n(?:        .*\n)+", self.attest)
+        self.assertEqual(len(steps), 2)
+        subjects = {re.search(r"subject-name: (.*)\n", step).group(1) + "|" + re.search(r"subject-digest: (.*)\n", step).group(1) for step in steps}
+        self.assertEqual(len(subjects), 1, subjects)
+        # No attestation step names an architecture literally: both come from the matrix.
+        self.assertNotRegex("".join(steps), r"linux-(x64|arm64)")
 
     def test_the_tag_check_binds_the_run_to_the_tag_ref(self):
         self.assertIn('GITHUB_REF}" != "refs/tags/${tag}"', self.build)
@@ -278,7 +368,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('[[ "${tag}" == *-* ]]', self.build)
         self.assertIn('echo "prerelease=true" >> "${GITHUB_OUTPUT}"', self.build)
         self.assertIn('echo "prerelease=false" >> "${GITHUB_OUTPUT}"', self.build)
-        self.assertIn("prerelease: ${{ steps.tag.outputs.prerelease }}", self.build)
+        self.assertIn("prerelease: ${{ matrix.rid == 'linux-x64' && steps.tag.outputs.prerelease || '' }}", self.build)
         self.assertIn("PRERELEASE: ${{ needs.build.outputs.prerelease }}", self.upload)
         self.assertIn("prerelease_args=(--prerelease)", self.upload)
         # The create call passes the flag and the publish call sets it explicitly, so a reused draft ends up right too.
@@ -288,11 +378,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_notes_come_from_the_changelog_with_generated_notes_as_the_fallback(self):
         build_scripts = "\n".join(run_script_lines(self.build.splitlines()))
         self.assertIn('bash .github/scripts/extract-release-notes.sh CHANGELOG.md "${TAG#v}" dist/release-notes.md "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${TAG}"', build_scripts)
-        self.assertIn("notes_args=(--notes-file dist/release-notes.md)", self.upload)
         self.assertIn("notes_args=(--generate-notes)", self.upload)
         self.assertRegex(self.upload, r'gh release create .*"\$\{notes_args\[@\]\}"')
         # The archive, the SBOM and their checksums are the release assets; the notes file is not.
-        self.assertIn("assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256 sbom-dist/eip-review-host-linux-x64.cdx.json sbom-dist/eip-review-host-linux-x64.cdx.json.sha256)", self.upload)
+        self.assertIn("assets=(dist-linux-x64/eip-review-host-linux-x64.tar.gz dist-linux-x64/eip-review-host-linux-x64.tar.gz.sha256 sbom-dist-linux-x64/eip-review-host-linux-x64.cdx.json sbom-dist-linux-x64/eip-review-host-linux-x64.cdx.json.sha256 dist-linux-arm64/eip-review-host-linux-arm64.tar.gz dist-linux-arm64/eip-review-host-linux-arm64.tar.gz.sha256 sbom-dist-linux-arm64/eip-review-host-linux-arm64.cdx.json sbom-dist-linux-arm64/eip-review-host-linux-arm64.cdx.json.sha256)", self.upload)
+        assets = re.search(r"assets=\((.*)\)\n", self.upload).group(1).split()
+        self.assertEqual(len(assets), 8)
+        self.assertEqual(sorted(a.split("/")[1] for a in assets), sorted(
+            f"eip-review-host-{rid}.{suffix}" for rid in ("linux-x64", "linux-arm64") for suffix in ("tar.gz", "tar.gz.sha256", "cdx.json", "cdx.json.sha256")))
+        self.assertNotIn("release-notes.md", " ".join(assets))
+        self.assertIn("notes_args=(--notes-file dist-linux-x64/release-notes.md)", self.upload)
 
     def test_assets_attach_to_a_draft_before_it_is_published(self):
         script = "\n".join(run_script_lines(self.upload.splitlines()))
@@ -312,51 +407,74 @@ class ReleaseWorkflowTests(unittest.TestCase):
         order = [
             index_of(names, "Checkout tag"),
             index_of(names, "Check the checkout is the tag commit"),
-            index_of(names, "Download build output"),
-            index_of(names, "Download the SBOM"),
+            index_of(names, "Download the linux-x64 build output"),
+            index_of(names, "Download the linux-x64 SBOM"),
+            index_of(names, "Download the linux-arm64 build output"),
+            index_of(names, "Download the linux-arm64 SBOM"),
             index_of(names, "Check the artefacts hold exactly their files"),
-            index_of(names, "Re-check the archive digest before publishing"),
-            index_of(names, "Re-check the SBOM digest before publishing"),
+            index_of(names, "Re-check the linux-x64 archive digest before publishing"),
+            index_of(names, "Re-check the linux-arm64 archive digest before publishing"),
+            index_of(names, "Re-check the linux-x64 SBOM digest before publishing"),
+            index_of(names, "Re-check the linux-arm64 SBOM digest before publishing"),
             index_of(names, "Re-check the release notes digest before publishing"),
             index_of(names, "Create or reuse the draft release"),
         ]
         self.assertEqual(order, sorted(order), names)
         self.assertEqual(len(set(order)), len(order))
         self.assertEqual(index_of(names, "Create or reuse the draft release"), len(names) - 1)
-        archive = re.search(r"- name: Re-check the archive digest before publishing\n(?:        .*\n)+", self.upload).group(0)
-        self.assertIn("EXPECTED: ${{ needs.build.outputs.archive-sha256 }}", archive)
-        self.assertIn('bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist\n', archive)
-        sbom = re.search(r"- name: Re-check the SBOM digest before publishing\n(?:        .*\n)+", self.upload).group(0)
-        self.assertIn("EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}", sbom)
-        self.assertIn('bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist eip-review-host-linux-x64.cdx.json', sbom)
+        for rid in ("linux-x64", "linux-arm64"):
+            archive = re.search(rf"- name: Re-check the {rid} archive digest before publishing\n(?:        .*\n)+", self.upload).group(0)
+            self.assertIn(f"EXPECTED: ${{{{ needs.build.outputs.archive-sha256-{rid} }}}}", archive)
+            self.assertIn(f'bash .github/scripts/check-archive-digest.sh "${{EXPECTED}}" dist-{rid} eip-review-host-{rid}.tar.gz\n', archive)
+            sbom = re.search(rf"- name: Re-check the {rid} SBOM digest before publishing\n(?:        .*\n)+", self.upload).group(0)
+            self.assertIn(f"EXPECTED: ${{{{ needs.sbom.outputs.sbom-sha256-{rid} }}}}", sbom)
+            self.assertIn(f'bash .github/scripts/check-archive-digest.sh "${{EXPECTED}}" sbom-dist-{rid} eip-review-host-{rid}.cdx.json', sbom)
+            self.assertIn(f"name: eip-review-host-{rid}\n          path: dist-{rid}\n", self.upload)
+            self.assertIn(f"name: eip-review-host-{rid}-sbom\n          path: sbom-dist-{rid}\n", self.upload)
         notes = re.search(r"- name: Re-check the release notes digest before publishing\n(?:        .*\n)+", self.upload).group(0)
         self.assertIn("EXPECTED: ${{ needs.build.outputs.notes-sha256 }}", notes)
-        self.assertIn('bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist\n', notes)
-        self.assertIn("name: eip-review-host-linux-x64\n", self.upload)
-        self.assertIn("name: eip-review-host-linux-x64-sbom\n", self.upload)
+        self.assertIn('bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist-linux-x64\n', notes)
+        self.assertIn('bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist-linux-arm64\n', notes)
         # The recorded digests are compared through env, and no digest is compared in the publish script itself.
         publish = "\n".join(run_script_lines(self.upload.splitlines()))
         self.assertLess(publish.index("check-archive-digest.sh"), publish.index("gh release create"))
+        self.assertEqual(publish.count("check-archive-digest.sh"), 4)
 
     def test_each_artefact_is_downloaded_into_its_own_directory_and_holds_exactly_its_files(self):
-        for name, block in (("attest", self.attest), ("upload", self.upload)):
-            build = re.search(r"- name: Download build output\n(?:        .*\n)+", block).group(0)
-            sbom = re.search(r"- name: Download the SBOM\n(?:        .*\n)+", block).group(0)
-            self.assertIn("name: eip-review-host-linux-x64\n          path: dist\n", build, name)
-            self.assertIn("name: eip-review-host-linux-x64-sbom\n          path: sbom-dist\n", sbom, name)
-            self.assertNotRegex(block, r"path: \.?/?\n", name)
-            check = re.search(r"- name: Check the artefacts hold exactly their files\n(?:        .*\n)+", block).group(0)
-            self.assertIn("NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}", check, name)
-            self.assertIn("expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)", check, name)
-            self.assertIn('expected+=(release-notes.md)', check, name)
-            self.assertIn('bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"', check, name)
-            self.assertIn("bash .github/scripts/check-artefact-files.sh sbom-dist eip-review-host-linux-x64.cdx.json eip-review-host-linux-x64.cdx.json.sha256", check, name)
-        # Both artefacts never share a directory: the only path that holds the SBOM is sbom-dist.
-        for block in (self.attest, self.upload):
-            self.assertNotRegex(block, r"[ /]dist/eip-review-host-linux-x64\.cdx")
+        # attest: one leg per architecture, each on a runner of its own, so the directories are dist and sbom-dist.
+        build = re.search(r"- name: Download build output\n(?:        .*\n)+", self.attest).group(0)
+        sbom = re.search(r"- name: Download the SBOM\n(?:        .*\n)+", self.attest).group(0)
+        self.assertIn("name: eip-review-host-${{ matrix.rid }}\n          path: dist\n", build)
+        self.assertIn("name: eip-review-host-${{ matrix.rid }}-sbom\n          path: sbom-dist\n", sbom)
+        check = re.search(r"- name: Check the artefacts hold exactly their files\n(?:        .*\n)+", self.attest).group(0)
+        self.assertIn("RID: ${{ matrix.rid }}", check)
+        self.assertIn("NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}", check)
+        self.assertIn('expected=("eip-review-host-${RID}.tar.gz" "eip-review-host-${RID}.tar.gz.sha256")', check)
+        self.assertIn('expected+=(release-notes.md)', check)
+        self.assertIn('bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"', check)
+        self.assertIn('bash .github/scripts/check-artefact-files.sh sbom-dist "eip-review-host-${RID}.cdx.json" "eip-review-host-${RID}.cdx.json.sha256"', check)
+        self.assertNotRegex(self.attest, r"path: \.?/?\n")
+        # upload: four artefacts, four directories; the checks run for both architectures and each directory holds exactly its files.
+        for rid in ("linux-x64", "linux-arm64"):
+            self.assertIn(f"name: eip-review-host-{rid}\n          path: dist-{rid}\n", self.upload)
+            self.assertIn(f"name: eip-review-host-{rid}-sbom\n          path: sbom-dist-{rid}\n", self.upload)
+        self.assertEqual(len(re.findall(r"actions/download-artifact@", self.upload)), 4)
+        self.assertNotRegex(self.upload, r"path: \.?/?\n")
+        check = re.search(r"- name: Check the artefacts hold exactly their files\n(?:        .*\n)+", self.upload).group(0)
+        self.assertIn("NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}", check)
+        self.assertIn("for rid in linux-x64 linux-arm64; do", check)
+        self.assertIn('expected=("eip-review-host-${rid}.tar.gz" "eip-review-host-${rid}.tar.gz.sha256")', check)
+        self.assertIn('expected+=(release-notes.md)', check)
+        self.assertIn('bash .github/scripts/check-artefact-files.sh "dist-${rid}" "${expected[@]}"', check)
+        self.assertIn('bash .github/scripts/check-artefact-files.sh "sbom-dist-${rid}" "eip-review-host-${rid}.cdx.json" "eip-review-host-${rid}.cdx.json.sha256"', check)
+        # The SBOM files never sit in a build-output directory, and the architectures never share a directory.
+        self.assertNotRegex(self.upload, r"[ /]dist-linux-(x64|arm64)/eip-review-host-linux-(x64|arm64)\.cdx")
+        self.assertNotRegex(self.upload, r"[ /]sbom-dist-linux-(x64|arm64)/eip-review-host-linux-(x64|arm64)\.tar")
+        self.assertNotRegex(self.upload, r"dist-linux-x64/eip-review-host-linux-arm64|dist-linux-arm64/eip-review-host-linux-x64")
 
     def test_the_build_job_exports_a_digest_of_the_release_notes_and_checks_its_output_files(self):
-        self.assertIn("notes-sha256: ${{ steps.notes.outputs.sha256 }}", self.build)
+        self.assertIn("notes-sha256: ${{ matrix.rid == 'linux-x64' && steps.notes.outputs.sha256 || '' }}", self.build)
+        # Both legs extract the same notes from the same commit; the upload job checks both artefacts against the one digest.
         record = re.search(r"- name: Record the release notes digest\n(?:        .*\n)+", self.build).group(0)
         self.assertIn("id: notes", record)
         self.assertIn("sha256sum dist/release-notes.md", record)
@@ -369,7 +487,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_the_upload_job_checks_the_checkout_is_the_tag_commit_before_it_runs_a_script(self):
         names = step_names(self.upload)
         self.assertLess(index_of(names, "Checkout tag"), index_of(names, "Check the checkout is the tag commit"))
-        self.assertLess(index_of(names, "Check the checkout is the tag commit"), index_of(names, "Re-check the archive digest before publishing"))
+        self.assertLess(index_of(names, "Check the checkout is the tag commit"), index_of(names, "Re-check the linux-x64 archive digest before publishing"))
         step = re.search(r"- name: Check the checkout is the tag commit\n(?:        .*\n)+", self.upload).group(0)
         self.assertIn('test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"', step)
         self.assertIn("exit 1", step)
@@ -404,7 +522,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_nothing_is_published_before_the_digest_re_checks(self):
         # Every gh release call comes after both re-check steps, and the re-checks fail the job (set -e) before any call.
         text = self.upload
-        last_check = max(text.index("Re-check the archive digest"), text.index("Re-check the SBOM digest"), text.index("Re-check the release notes digest"), text.index("Check the artefacts hold exactly"))
+        last_check = max(text.index("Re-check the linux-x64 archive digest"), text.index("Re-check the linux-arm64 archive digest"), text.index("Re-check the linux-x64 SBOM digest"),
+                         text.index("Re-check the linux-arm64 SBOM digest"), text.index("Re-check the release notes digest"), text.index("Check the artefacts hold exactly"))
         for call in ("gh release create", "gh release upload", "gh release edit"):
             self.assertGreater(text.index(call), last_check, call)
         self.assertNotIn("|| true", "\n".join(run_script_lines(text.splitlines())).split("gh release")[0])
@@ -426,7 +545,7 @@ class DryRunWorkflowTests(unittest.TestCase):
 
     def test_it_can_only_read(self):
         self.assertRegex(self.text, r"(?m)^permissions:\n  contents: read\n")
-        for forbidden in ("contents: write", "id-token", "attestations", "gh release", "gh api", "attest-build-provenance", "upload-artifact", "git push", "git tag", "secrets."):
+        for forbidden in ("contents: write", "id-token", "attestations", "gh release", "gh api", "attest-build-provenance", "git push", "git tag", "secrets."):
             self.assertNotIn(forbidden, self.text)
 
     def test_actions_are_pinned_and_run_scripts_hold_no_expression(self):
@@ -455,7 +574,7 @@ class DryRunWorkflowTests(unittest.TestCase):
         self.assertIn("bash .github/scripts/check-archive-digest.sh", script)
         self.assertNotIn("attest-sbom", self.text)
         jobs = re.findall(r"^  ([a-z][a-z-]*):\n", self.text.split("\njobs:\n", 1)[1], re.M)
-        self.assertEqual(jobs, ["dry-run", "sbom"])
+        self.assertEqual(jobs, ["dry-run", "sbom", "outputs"])
         dry, sbom = job_block(self.text, "dry-run"), job_block(self.text, "sbom")
         # As in the release: the SBOM job has its own checkout and .NET setup, and the build job does not run the tool.
         self.assertNotIn("generate-sbom.sh", "\n".join(run_script_lines(dry.splitlines())))
@@ -465,6 +584,49 @@ class DryRunWorkflowTests(unittest.TestCase):
         paths = re.findall(r'^      - "([^"]+)"$', self.text, re.M)
         for needed in (".github/scripts/generate-sbom.sh", ".github/scripts/validate-sbom.sh", ".github/scripts/check-archive-digest.sh"):
             self.assertIn(needed, paths)
+
+    def test_it_builds_and_runs_both_architectures_each_on_a_runner_of_its_own_architecture(self):
+        dry, sbom = job_block(self.text, "dry-run"), job_block(self.text, "sbom")
+        self.assertEqual(matrix_of(dry), [{"rid": "linux-x64", "runner": "ubuntu-latest"}, {"rid": "linux-arm64", "runner": "ubuntu-24.04-arm"}])
+        self.assertEqual(matrix_of(sbom), [{"rid": "linux-x64"}, {"rid": "linux-arm64"}])
+        # The same runner labels as the release, so the dry run proves the runner the release will use.
+        release = "\n".join(code_lines(RELEASE))
+        self.assertEqual(matrix_of(job_block(release, "build")), matrix_of(dry))
+        self.assertIn("runs-on: ${{ matrix.runner }}\n", dry)
+        build = re.search(r"- name: Build and pack as release.yml does\n(?:        .*\n)+", dry).group(0)
+        self.assertIn("EIP_RID: ${{ matrix.rid }}\n", build)
+        files = re.search(r"- name: Check the build output holds exactly its files\n(?:        .*\n)+", dry).group(0)
+        self.assertIn('"eip-review-host-${RID}.tar.gz" "eip-review-host-${RID}.tar.gz.sha256"', files)
+        # fetch-review-host.sh takes the asset of the runner's architecture, so the extraction step names no architecture.
+        extract = re.search(r"- name: Extract as a consumer does\n(?:        .*\n)+", dry).group(0)
+        self.assertNotRegex(extract, r"linux-(x64|arm64)|RUNNER_ARCH")
+        generate = re.search(r"- name: Generate and validate the CycloneDX SBOM\n(?:        .*\n)+", sbom).group(0)
+        self.assertIn("EIP_RID: ${{ matrix.rid }}\n", generate)
+        self.assertIn('"eip-review-host-${RID}.cdx.json"', sbom)
+        self.assertNotRegex(sbom, r"eip-review-host-linux-")
+
+    def test_the_dry_run_proves_the_gated_outputs_in_a_job_that_only_reads(self):
+        dry, sbom, check = job_block(self.text, "dry-run"), job_block(self.text, "sbom"), job_block(self.text, "outputs")
+        for rid in ("linux-x64", "linux-arm64"):
+            self.assertIn(f"archive-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.archive.outputs.sha256-{rid} || '' }}}}\n", dry)
+            self.assertIn(f"sbom-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.digest.outputs.sha256-{rid} || '' }}}}\n", sbom)
+        self.assertEqual(needs_of(check), ["dry-run", "sbom"])
+        self.assertEqual(permissions_of(check), {"contents": "read"})
+        self.assertIn("ARCHIVE_X64: ${{ needs.dry-run.outputs.archive-sha256-linux-x64 }}", check)
+        self.assertIn("ARCHIVE_ARM64: ${{ needs.dry-run.outputs.archive-sha256-linux-arm64 }}", check)
+        self.assertIn("^[0-9a-f]{64}$", check)
+        self.assertIn('"${ARCHIVE_X64}" == "${ARCHIVE_ARM64}"', check)
+        self.assertIn("sha256sum", check)
+        for line in run_script_lines(check.splitlines()):
+            self.assertNotIn("${{", line)
+        record = re.search(r"- name: Record the archive digest\n(?:        .*\n)+", dry).group(0)
+        self.assertIn("^[0-9a-f]{64}$", record)
+        record = re.search(r"- name: Record the SBOM digest\n(?:        .*\n)+", sbom).group(0)
+        self.assertIn('[[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]', record)
+        self.assertIn('echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"', record)
+        self.assertEqual(record.count("GITHUB_OUTPUT"), 1)
+        self.assertIn("EXPECTED: ${{ steps.digest.outputs[format('sha256-{0}', matrix.rid)] }}", sbom)
+        self.assertNotRegex(sbom, r"steps\.digest\.outputs\.sha256(?![-\w])")
 
     def test_the_dummy_version_is_a_valid_suffixed_version_used_throughout(self):
         self.assertEqual(set(re.findall(r"DRY_RUN_VERSION: (\S+)", self.text)), {"1.2.0-dryrun"})

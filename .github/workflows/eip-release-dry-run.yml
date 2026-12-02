@@ -1,8 +1,9 @@
-# Release dry run: builds the same self-contained single-file linux-x64 Review Host as release.yml (through the same script,
-# .github/scripts/build-release.sh), packs it the same way, extracts it with fetch-review-host.sh and runs it on a small
-# fixture repository. It checks that the binary starts, reports the build version (--version, the run banner, SARIF
+# Release dry run: builds the same self-contained single-file Review Host as release.yml for linux-x64 and for linux-arm64 (through
+# the same script, .github/scripts/build-release.sh, each on a runner of its own architecture: ubuntu-latest and the GitHub-hosted
+# arm64 runner ubuntu-24.04-arm), packs it the same way, extracts it with fetch-review-host.sh (which takes the asset of the runner's
+# architecture, RUNNER_ARCH) and runs it on a small fixture repository. It checks that the binary starts, reports the build version (--version, the run banner, SARIF
 # tool.driver.version, the run stamp) and loads the tree-sitter libraries (an AST finding exists). A second job, `sbom`, is the
-# release's sbom job: a fresh checkout, the restore for linux-x64 and the pinned CycloneDX tool through .github/scripts/generate-sbom.sh,
+# release's sbom job: a fresh checkout, the restore for each architecture and the pinned CycloneDX tool through .github/scripts/generate-sbom.sh,
 # then the data check of the attest job (.github/scripts/validate-sbom.sh) and the digest check of both jobs
 # (.github/scripts/check-archive-digest.sh) on the files it made. It uploads nothing, signs nothing and creates no
 # release or tag. A pull request that touches the release build, the Review Host source or the scripts it uses runs it;
@@ -36,9 +37,22 @@ concurrency:
 
 jobs:
   dry-run:
-    name: Build, pack and run the release binary (linux-x64)
-    runs-on: ubuntu-latest
+    name: Build, pack and run the release binary (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-latest
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    # The gated per-architecture outputs of release.yml: a leg can only produce the digest of its own architecture. The `outputs` job
+    # below checks them against the files.
+    outputs:
+      archive-sha256-linux-x64: ${{ matrix.rid == 'linux-x64' && steps.archive.outputs.sha256-linux-x64 || '' }}
+      archive-sha256-linux-arm64: ${{ matrix.rid == 'linux-arm64' && steps.archive.outputs.sha256-linux-arm64 || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -55,6 +69,7 @@ jobs:
         shell: bash
         env:
           DRY_RUN_VERSION: 1.2.0-dryrun
+          EIP_RID: ${{ matrix.rid }}
           EIP_SOURCE_COMMIT: ${{ github.sha }}
           EIP_PUBLISH_DIR: ${{ runner.temp }}/dry-run-publish
         run: bash .github/scripts/build-release.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-dist"
@@ -62,9 +77,35 @@ jobs:
       # The release's build output holds exactly the archive and its checksum (the release adds release-notes.md when the tag has notes).
       - name: Check the build output holds exactly its files
         shell: bash
-        run: bash .github/scripts/check-artefact-files.sh "${RUNNER_TEMP}/dry-run-dist" eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256
+        env:
+          RID: ${{ matrix.rid }}
+        run: bash .github/scripts/check-artefact-files.sh "${RUNNER_TEMP}/dry-run-dist" "eip-review-host-${RID}.tar.gz" "eip-review-host-${RID}.tar.gz.sha256"
 
-      # The consumer's extraction logic: checksum, one regular file entry named ReviewHost. Attestation does not apply to a dry run.
+      - name: Record the archive digest
+        id: archive
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum "${RUNNER_TEMP}/dry-run-dist/eip-review-host-${RID}.tar.gz" | cut -d' ' -f1)"
+          if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the archive digest is not 64 lower-case hexadecimal characters"
+            exit 1
+          fi
+          echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"
+
+      # The files of the build output, for the `outputs` job (a day of retention; nothing is published).
+      - name: Upload the build output for the output check
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dry-run-eip-review-host-${{ matrix.rid }}
+          path: ${{ runner.temp }}/dry-run-dist/
+          retention-days: 1
+          if-no-files-found: error
+
+      # The consumer's extraction logic: the asset of the runner's architecture, checksum, one regular file entry named ReviewHost.
+      # Attestation does not apply to a dry run.
       - name: Extract as a consumer does
         shell: bash
         env:
@@ -88,9 +129,16 @@ jobs:
   # The release's sbom job without the artefact hand-off: the same fresh checkout, restore and tool, then the checks that the attest
   # and upload jobs run on the SBOM (the data check and the digest check). Nothing is signed.
   sbom:
-    name: Generate and validate the CycloneDX SBOM
+    name: Generate and validate the CycloneDX SBOM (${{ matrix.rid }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-arm64]
+    outputs:
+      sbom-sha256-linux-x64: ${{ matrix.rid == 'linux-x64' && steps.digest.outputs.sha256-linux-x64 || '' }}
+      sbom-sha256-linux-arm64: ${{ matrix.rid == 'linux-arm64' && steps.digest.outputs.sha256-linux-arm64 || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -108,22 +156,91 @@ jobs:
         shell: bash
         env:
           DRY_RUN_VERSION: 1.2.0-dryrun
+          EIP_RID: ${{ matrix.rid }}
         run: bash .github/scripts/generate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-sbom"
 
       - name: Record the SBOM digest
         id: digest
         shell: bash
+        env:
+          RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          echo "sha256=$(sha256sum "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-linux-x64.cdx.json" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          digest="$(sha256sum "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-${RID}.cdx.json" | cut -d' ' -f1)"
+          if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the SBOM digest is not 64 lower-case hexadecimal characters"
+            exit 1
+          fi
+          echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"
 
       # What the attest job checks before signing and the upload job before publishing, run on the files the step above wrote.
       - name: Validate the SBOM as data and check its digest
         shell: bash
         env:
           DRY_RUN_VERSION: 1.2.0-dryrun
-          EXPECTED: ${{ steps.digest.outputs.sha256 }}
+          RID: ${{ matrix.rid }}
+          EXPECTED: ${{ steps.digest.outputs[format('sha256-{0}', matrix.rid)] }}
         run: |
           set -euo pipefail
-          bash .github/scripts/validate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-linux-x64.cdx.json"
-          bash .github/scripts/check-archive-digest.sh "${EXPECTED}" "${RUNNER_TEMP}/dry-run-sbom" eip-review-host-linux-x64.cdx.json
+          bash .github/scripts/validate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-${RID}.cdx.json"
+          bash .github/scripts/check-archive-digest.sh "${EXPECTED}" "${RUNNER_TEMP}/dry-run-sbom" "eip-review-host-${RID}.cdx.json"
+
+      - name: Upload the SBOM for the output check
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dry-run-sbom-${{ matrix.rid }}
+          path: ${{ runner.temp }}/dry-run-sbom/
+          retention-days: 1
+          if-no-files-found: error
+
+  # The matrix output hand-off of release.yml, run on the dry run's own outputs: each architecture's digest output is 64 hexadecimal
+  # characters, the two architectures are present and differ, and each equals the SHA-256 of the matching downloaded file. It reads only.
+  outputs:
+    name: Check the gated per-architecture outputs
+    needs: [dry-run, sbom]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Download the build outputs and the SBOMs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dry-run-*
+          path: ${{ runner.temp }}/outputs-check
+
+      - name: Assert each output is the digest of its file
+        shell: bash
+        env:
+          ARCHIVE_X64: ${{ needs.dry-run.outputs.archive-sha256-linux-x64 }}
+          ARCHIVE_ARM64: ${{ needs.dry-run.outputs.archive-sha256-linux-arm64 }}
+          SBOM_X64: ${{ needs.sbom.outputs.sbom-sha256-linux-x64 }}
+          SBOM_ARM64: ${{ needs.sbom.outputs.sbom-sha256-linux-arm64 }}
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/outputs-check"
+          check() { # check <label> <recorded> <file>
+            if [[ ! "$2" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::$1 output is not 64 lower-case hexadecimal characters: '$2'"
+              exit 1
+            fi
+            actual="$(sha256sum "$3" | cut -d' ' -f1)"
+            if [[ "${actual}" != "$2" ]]; then
+              echo "::error::$1 output $2 differs from the sha256 of $3 ($actual)"
+              exit 1
+            fi
+            echo "$1: output $2 equals the sha256 of $(basename "$3")"
+          }
+          check "archive linux-x64" "${ARCHIVE_X64}" "${root}/dry-run-eip-review-host-linux-x64/eip-review-host-linux-x64.tar.gz"
+          check "archive linux-arm64" "${ARCHIVE_ARM64}" "${root}/dry-run-eip-review-host-linux-arm64/eip-review-host-linux-arm64.tar.gz"
+          check "sbom linux-x64" "${SBOM_X64}" "${root}/dry-run-sbom-linux-x64/eip-review-host-linux-x64.cdx.json"
+          check "sbom linux-arm64" "${SBOM_ARM64}" "${root}/dry-run-sbom-linux-arm64/eip-review-host-linux-arm64.cdx.json"
+          if [[ "${ARCHIVE_X64}" == "${ARCHIVE_ARM64}" ]]; then
+            echo "::error::the x64 and arm64 archive digests are equal"
+            exit 1
+          fi
+          if [[ "${SBOM_X64}" == "${SBOM_ARM64}" ]]; then
+            echo "::error::the x64 and arm64 SBOM digests are equal"
+            exit 1
+          fi
+          echo "the x64 and arm64 outputs are present, 64 hex characters and different, and each equals its file's digest"

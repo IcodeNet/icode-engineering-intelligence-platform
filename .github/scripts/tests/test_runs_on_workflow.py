@@ -1,7 +1,7 @@
 """Structure test for the `runs-on` input of the reusable workflow.
 
 Both jobs read their runner from the input, which is a label or a JSON array of labels given as a string. A step that
-runs before any checkout fails the run when the prebuilt linux-x64 Review Host is selected on another platform.
+runs before any checkout fails the run when the prebuilt Review Host (linux-x64 or linux-arm64) is selected on another platform.
 """
 import json
 import re
@@ -62,7 +62,7 @@ class RunsOnWorkflowTests(unittest.TestCase):
             first_checkout = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout"))
             self.assertLess(names.index(CHECK), first_checkout, job)
 
-    def test_runner_check_requires_linux_x64_with_eip_version(self):
+    def test_runner_check_requires_linux_x64_or_arm64_with_eip_version(self):
         for job in JOBS:
             step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s["name"] == CHECK)
             self.assertEqual(step["env"]["EIP_VERSION"], "${{ inputs.eip-version }}")
@@ -72,10 +72,11 @@ class RunsOnWorkflowTests(unittest.TestCase):
             run = step["run"]
             os_check = run.index('"${EIP_RUNNER_OS}" != "Linux"')
             arch_check = run.index('"${EIP_RUNNER_ARCH}" != "X64"')
+            self.assertIn('"${EIP_RUNNER_ARCH}" != "ARM64"', run)
             self.assertLess(os_check, arch_check)
             # Linux is required in every mode: the OS test is not conditioned on eip-version.
             self.assertNotIn("EIP_VERSION", run[os_check - 20:os_check + 40])
-            self.assertIn('-n "${EIP_VERSION}" && "${EIP_RUNNER_ARCH}" != "X64"', run)
+            self.assertIn('-n "${EIP_VERSION}" && "${EIP_RUNNER_ARCH}" != "X64" && "${EIP_RUNNER_ARCH}" != "ARM64"', run)
             self.assertIn("::error::", run)
             self.assertIn("exit 1", run)
 
@@ -85,8 +86,8 @@ class RunsOnWorkflowTests(unittest.TestCase):
     def test_runner_check_behaviour(self):
         import subprocess
         step = next(s for s in WORKFLOW["jobs"]["review"]["steps"] if s["name"] == CHECK)
-        cases = [("v1.2.0", "Linux", "X64", 0), ("v1.2.0", "Linux", "ARM64", 1), ("", "Linux", "ARM64", 0),
-                 ("", "macOS", "ARM64", 1), ("", "Windows", "X64", 1), ("v1.2.0", "macOS", "ARM64", 1)]
+        cases = [("v1.2.0", "Linux", "X64", 0), ("v1.2.0", "Linux", "ARM64", 0), ("v1.2.0", "Linux", "X86", 1), ("v1.2.0", "Linux", "ARM", 1),
+                 ("", "Linux", "ARM64", 0), ("", "Linux", "X86", 0), ("", "macOS", "ARM64", 1), ("", "Windows", "X64", 1), ("v1.2.0", "macOS", "ARM64", 1)]
         for version, os_name, arch, code in cases:
             env = {"EIP_VERSION": version, "EIP_RUNNER_OS": os_name, "EIP_RUNNER_ARCH": arch, "PATH": "/usr/bin:/bin"}
             result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)

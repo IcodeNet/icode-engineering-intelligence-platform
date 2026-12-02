@@ -74,12 +74,16 @@ jobs:
 
 ### Pin a release and run the prebuilt binary
 
-Each EIP release carries a self-contained single-file Review Host for linux-x64:
+Each EIP release carries a self-contained single-file Review Host for linux-x64 and for linux-arm64:
 
 | Release asset | Contents |
 |---------------|----------|
-| `eip-review-host-linux-x64.tar.gz` | One entry, the `ReviewHost` executable. |
+| `eip-review-host-linux-x64.tar.gz` | One entry, the `ReviewHost` executable for x64. |
 | `eip-review-host-linux-x64.tar.gz.sha256` | SHA-256 of the archive. |
+| `eip-review-host-linux-arm64.tar.gz` | One entry, the `ReviewHost` executable for arm64. |
+| `eip-review-host-linux-arm64.tar.gz.sha256` | SHA-256 of the archive. |
+
+The download takes the asset of the runner's architecture (`RUNNER_ARCH`: `X64` takes `linux-x64`, `ARM64` takes `linux-arm64`), so the caller sets nothing for it. A release that carries no `linux-arm64` asset fails on an arm64 runner with a message that suggests a build from source: leave `eip-version` empty and set `eip-ref`.
 
 The release workflow (`release.yml`) runs when the EIP owner pushes a version tag (for example `v1.2.0`). It builds the assets from that tag, records a build provenance attestation, creates the release as a draft with the assets attached, and then publishes it. Releases in this repository are immutable once published, so assets are attached before publishing and a published release's assets and tag cannot change. The workflow fails unless it runs from the version tag, and it fails if the release for that tag is already published: a new binary needs a new version tag. A manual run for a tag whose release is not yet published is `gh workflow run release.yml --ref <tag> -f tag=<tag>`. A tag with a suffix (`v1.2.0-rc.1`) is published as a pre-release. The owner steps and the checks that run before a tag are in [releasing.md](releasing.md).
 To use the binary, set `eip-version` to the release tag and pin `eip-ref` and `uses:` to the full 40-character commit SHA of that tag (add the tag as a comment):
@@ -170,7 +174,7 @@ jobs:
 ```
 
 - **How the value is read.** A value that starts with `[` is parsed as a JSON array of labels; any other value is one label. A string that starts with `[` and is not valid JSON fails the job when it starts, and so does `'[]'`, because an empty array is not a runner.
-- **Runner requirements.** Linux runners only: the first steps of each job log the runner and fail the job on any other operating system. With `eip-version` the prebuilt Review Host is a linux-x64 binary, so the runner must also be x64. Without `eip-version` the Review Host is built from `eip-ref`, so `actions/setup-dotnet` must be able to install .NET 10 on the runner, which needs access to its download host. The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, and `eip-version` also needs the GitHub CLI (`gh`).
+- **Runner requirements.** Linux runners only: the first steps of each job log the runner and fail the job on any other operating system. With `eip-version` the prebuilt Review Host is a linux-x64 or a linux-arm64 binary, chosen by the runner's architecture, so the runner must also be x64 or arm64 (a self-hosted arm64 runner uses the prebuilt binary, for example `runs-on: '["self-hosted","linux","arm64"]'`; the GitHub-hosted arm64 label is `ubuntu-24.04-arm`). Without `eip-version` the Review Host is built from `eip-ref`, so `actions/setup-dotnet` must be able to install .NET 10 on the runner, which needs access to its download host. The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, and `eip-version` also needs the GitHub CLI (`gh`).
 - **Why use it.** A self-hosted runner can reach a model server on the same machine, for example Ollama (see [Ollama](ai-providers.md#ollama-local-models)), so the redacted diff stays on that machine.
 - **Security.** GitHub advises against self-hosted runners for public repositories, because a pull request from a fork can run code on the runner. The review job checks the pull request out as data and runs only the Review Host that it builds or downloads from `eip-ref` outside the workspace, but the runner itself still takes the job. On a self-hosted runner the job holds the `GITHUB_TOKEN` and, when set, the AI keys (pull request runs only), `baseline-token`, the storage connection string and `azure-devops-pat`, so a compromised runner exposes them. A persistent runner keeps files, caches and processes between jobs, so one run can influence the next. Use ephemeral runners (a fresh machine or container for each job) that are dedicated to the repository, in a runner group that only trusted repositories can use, with no credentials on the machine beyond the job. Prefer self-hosted runners for private repositories.
 - **Coverage.** Covered by structure tests of the input and the expression; no run on a self-hosted runner is part of CI ([Verification status](verification-status.md)).
@@ -423,7 +427,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `eip-version` | empty | Release tag such as `v1.2.0`, or a pre-release tag such as `v1.2.0-rc.1`. Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. The reusable workflow and the action accept the same forms. |
+| `eip-version` | empty | Release tag such as `v1.2.0`, or a pre-release tag such as `v1.2.0-rc.1`. Downloads the prebuilt Review Host of that release for the runner's architecture (linux-x64 or linux-arm64). Set this or `eip-ref`. The reusable workflow and the action accept the same forms. |
 | `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. Any 40-character SHA is accepted, including a commit that only exists in the fork network of the EIP repository, so use only a SHA you have reviewed and trust. |
 | `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |
