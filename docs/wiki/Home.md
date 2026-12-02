@@ -29,6 +29,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
 | [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
+| [Upgrade to 1.2](../upgrade-to-1.2.md) | See the new optional inputs, secrets and policy keys, the behaviour to check and how to pin the release. The [changelog](../../CHANGELOG.md) lists every release |
 | [FAQ](FAQ.md) | Data flow, AI providers, permissions, forks, cost, pinning |
 | [Troubleshooting](Troubleshooting.md) | Fix missing comments, skipped SARIF uploads, ignored policy, read-only tokens and AI review reason codes |
 

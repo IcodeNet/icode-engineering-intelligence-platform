@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to the iCode Engineering Intelligence Platform (EIP) are listed here, newest version first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versions are [semantic](https://semver.org/spec/v2.0.0.html).
+
+Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.2](docs/upgrade-to-1.2.md).
+
+## [Unreleased]
+
+This section becomes 1.2.0.
+
+### Added
+
+- **AI providers.** `ai.provider` selects `azure-openai` (on the stable OpenAI SDK), `openai`, `openai-compatible`, `anthropic` (official Anthropic SDK) or `ollama` (a local model, no key). `ai.model`, `ai.timeoutSeconds`, `ai.baseUrl`, `ai.allowedHosts`, `ai.allowPrivateNetwork` and `ai.responseFormat` configure the client. The reusable workflow maps the secrets `openai-api-key`, `ai-api-key` and `anthropic-api-key`. See [AI providers](docs/ai-providers.md) and [Choose your model provider](docs/wiki/Choose-your-model-provider.md).
+- **AI governance.** `ai.allowedProviders`, `ai.allowedModels` and `ai.allowedHosts` allow-lists, an `ai.fallback` chain that runs only on a timeout, HTTP 429, HTTP 5xx or a network failure, and `ai.maxCostPerRun` as a hard cost stop. A refusal makes no call and is recorded in the `Ai` block of `run-summary.json`, including `Ai.Chain` for each provider tried. See [Governance](docs/ai-providers.md#governance).
+- **AI audit and validation.** The `Ai` block of `run-summary.json` records provider, model, prompt hash, tokens (including cached input tokens), estimated cost, attempts, response format, finish reason and the validator's drop counts. `ai.minConfidence` drops low-confidence findings. A host-side validator checks every AI finding against the diff.
+- **AI evaluation harness.** Fifteen labelled synthetic pull requests, offline record and replay through the real parser, validator and redaction, a scorer and scorecard, a redaction canary test for every provider and a manual live workflow under a budget. See [AI evaluation](docs/ai-evaluation.md).
+- **SARIF ingest.** The `ingest:` policy section reads SARIF 2.1.0 files from scanners and reports their results as findings under one policy and gate. The reusable workflow takes an `ingest-artifacts` input. See [Ingest scanner results](docs/wiki/Ingest-scanner-results.md).
+- **Baseline and new-findings-only gating.** Fingerprint v2 (no line number), a per-finding `status` of `new` or `existing`, `baseline.json`, the `gate.newFindingsOnly` policy key, and the `publish-baseline`, `use-baseline` and `baseline-retention-days` workflow inputs. See [Baseline for new findings only](docs/cross-repo-consumption.md#10-baseline-for-new-findings-only).
+- **Trend report and per-finding outcomes.** A reusable trend report workflow aggregates recent runs into Markdown, a static HTML dashboard and JSON, and records fixed, suppressed and present-at-merge or close outcomes per finding in `outcomes.json`. See [Trend report](docs/wiki/Trend-report.md).
+- **Import-aware architecture rules.** `architecture.matchMode: imports` reads the imports of C#, TypeScript, JavaScript, Python and Java files, resolves relative imports and `tsconfig.json` path aliases, and checks added lines. See [Architecture boundaries](docs/wiki/Policy-cookbook.md#architecture-boundaries).
+- **Organisation policy.** An organisation layer between the EIP base policy and the repository policy, with `locked` keys, `lockPresets` and `lockViolation`, set by the `org-policy-repo`, `org-policy-ref` and `org-policy-path` workflow inputs, and an `Organisation` block in `run-summary.json`. The rollout kit (`tools/rollout/onboard.sh` and ruleset recipes) opens the onboarding pull request across a list of repositories and requires the EIP check. See [Organisation policy](docs/wiki/Organisation-policy.md).
+- **Fix suggestions.** A custom rule with a `replacement` gives its finding a fix (`fix` in `findings.json`, `fixes` in `results.sarif`). The `suggestions` workflow input with `review.suggestions.enabled` posts the fixes as suggestion comments. See [Fixes and suggestions](docs/wiki/Policy-cookbook.md#fixes-and-suggestions).
+- **Composite action.** `uses: IcodeNet/icode-engineering-intelligence-platform@<ref>` runs the verified prebuilt Review Host as one step and exposes the gate result and artefact paths as outputs. See [Use as a step](docs/cross-repo-consumption.md#13-use-as-a-step).
+- **File-level suppressions.** `eip-ignore-file` markers suppress a rule for a whole file.
+- **Documentation.** A provider chooser, a gateway safety page and a relative-link check for the Markdown files (`.github/scripts/check-doc-links.py`).
+
+### Changed
+
+- `findings.json` has `schemaVersion` 1.4: each finding also has `fingerprintV2` and `status`, and a finding has a `fix` object only when it has a fix. `run-summary.json` has `schemaVersion` 1.3 with the additive `Ai`, `Baseline` and `Organisation` blocks.
+- AI findings are capped at `Major` and never gate a merge. A governance key that cannot be read skips AI review instead of being ignored.
+- `results.sarif` sets `run.columnKind` to `utf16CodeUnits`, so every column counts UTF-16 code units.
+- `SecretScan` reports the true line of a finding in the file and scans a diff that the parser could not follow as a whole. The fingerprint of a `SecretScan` finding in a modified file follows the line in the file.
+- `gate.newFindingsOnly` never exempts `SecretScan` findings.
+- The release workflow attaches the assets to a draft release and then publishes it.
+
+### Security
+
+- Policy YAML is bounded: a layer over 50,000 nodes or 64 levels once aliases are expanded, or one with an alias inside its own anchor, is refused.
+- The AI client never follows redirects, guards the endpoint against private and link-local hosts unless `ai.allowPrivateNetwork` is set, and restricts the endpoint host with `ai.allowedHosts`.
+- Redaction covers the diff, the pull request title and body and work-item text before any AI call, and a redaction timeout skips the call.
+- Baseline, ingest and organisation policy files are read only from a path outside the checkout, as regular files without symbolic links and under a size cap.
+- Organisation policy is pinned to a full commit SHA and copied out of the checkout before the Review Host reads it.
+
+### Fixed
+
+- A suggestion or SARIF fix on the last line of a file without a final newline stays inside the file.
+- An invalid or over-budget policy layer is refused with an Info `EIP-Config` finding instead of ending the run with an exception.
+- A baseline that cannot be read adds one Info `EIP-Config` finding and the run continues with every finding marked `new`.
+
+## [1.1.0]
+
+### Added
+
+- A prebuilt, checksummed Review Host with build provenance for each release, selected with the `eip-version` workflow input.
+- Policy validation with a JSON Schema, a run stamp (effective policy hash, policy source, EIP version and commit) in `findings.json` and `run-summary.json`, and the workflow outputs `gate-passed`, `risk-tier` and `active-findings`.
+- Custom rules in policy (`customRules`).
+- `sourcePlugin` and `advisoryOnly` on each finding (`findings.json` schema 1.3).
+- The `inlineSuppressions.enabled` policy switch.
+
+### Changed
+
+- The repository policy is read from the pull request base commit by default (`policy-source: base`).
+- AI findings never gate a merge, whatever the policy says. Configuration findings never gate.
+- The work-item reference and full-context options default to off.
+
+### Security
+
+- Untrusted text is escaped in `report.md` and the pull request comment.
+- Files that a pull request controls are read through one shared safe reader, with a per-line budget for backtracking rules.
+- A repository policy that is refused fails a gating run.
+
+### Fixed
+
+- `persistence.enabled` is honoured when a connection string is set.
+- Unrecognised boolean values warn and keep the default.
+
+## [1.0.0]
+
+First release. See the [release page](https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases/tag/v1.0.0).
