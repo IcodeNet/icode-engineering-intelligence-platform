@@ -446,12 +446,15 @@ jobs:
           dotnet-version: "10.0.x"
 
       # Runs from runner.temp with real (non-symlink) paths so that no probing reaches the PR workspace.
+      # A build from source reports 0.0.0-dev with the EIP commit as build metadata (0.0.0-dev+<12 characters>).
       - name: Build Review Host
         if: ${{ inputs.eip-ref != '' && inputs.eip-version == '' }}
         working-directory: ${{ runner.temp }}/eip-repo/review-host
+        env:
+          EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
         run: |
           dotnet build ReviewHost.slnx -c Release
-          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}" -p:IncludeSourceRevisionInInformationalVersion=false
 
       # Opt-in (use-baseline). Looks up the newest unexpired baseline artefact from the default branch and extracts
       # baseline.json to runner.temp, outside the checkout (the host refuses a baseline inside it). Any failure
@@ -1031,9 +1034,11 @@ jobs:
       - name: Build Review Host
         if: ${{ inputs.eip-version == '' }}
         working-directory: ${{ runner.temp }}/eip-repo/review-host
+        env:
+          EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
         run: |
           dotnet build ReviewHost.slnx -c Release
-          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
+          dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}" -p:IncludeSourceRevisionInInformationalVersion=false
 
       # The empty tree as the base makes every file in the tree a reviewed file. The gate result is not used here:
       # the host writes baseline.json before it exits, so a failing gate does not stop the upload.

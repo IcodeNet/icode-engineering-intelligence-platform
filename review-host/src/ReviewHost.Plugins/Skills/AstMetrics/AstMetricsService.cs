@@ -67,6 +67,7 @@ public sealed class AstMetricsService : IDisposable
     {
         try
         {
+            NativeLibraryLocator.EnsureBaseDirectory();
             var language = GetOrCreateLanguage(languageId);
             using var parser = new Parser(language);
             using var tree = parser.Parse(content);

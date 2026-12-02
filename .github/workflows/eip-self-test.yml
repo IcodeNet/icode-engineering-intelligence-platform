@@ -149,6 +149,8 @@ jobs:
               assert re.fullmatch(r"[0-9a-f]{64}", repo_sha or ""), f"{name}: policy repoSha256 {repo_sha!r}"
               assert source == "base", f"{name}: policy source {source!r}"
               assert version, f"{name}: eip version is empty"
+              # A build from source reports the development version with the EIP commit as build metadata.
+              assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
           assert summary["SchemaVersion"] == "1.3", summary["SchemaVersion"]
@@ -299,11 +301,14 @@ jobs:
           import json, os
           findings = json.load(open(os.environ["FINDINGS_PATH"]))
           summary = json.load(open(os.environ["SUMMARY_PATH"]))
-          json.load(open(os.environ["SARIF_PATH"]))
+          sarif = json.load(open(os.environ["SARIF_PATH"]))
           assert os.environ["POLICY_SOURCE_USED"] == "base", os.environ["POLICY_SOURCE_USED"]
           assert os.environ["EIP_COMMIT"] == os.environ["EXPECTED_COMMIT"], os.environ["EIP_COMMIT"]
           assert findings["policy"]["source"] == "base" and summary["Policy"]["Source"] == "base"
           assert findings["eip"]["commit"] == os.environ["EXPECTED_COMMIT"], findings["eip"]
+          # A build from source reports the development version; the SARIF driver version has no build metadata.
+          assert findings["eip"]["version"] == "0.0.0-dev+" + os.environ["EXPECTED_COMMIT"][:12], findings["eip"]
+          assert sarif["runs"][0]["tool"]["driver"]["version"] == "0.0.0-dev", sarif["runs"][0]["tool"]["driver"]
           # The fixture policy is advisory, so the gate passes.
           assert os.environ["GATE_PASSED"] == "true" and summary["GatePassed"] is True
           assert os.environ["RISK_TIER"] == summary["PrRiskMetrics"]["RiskTier"]

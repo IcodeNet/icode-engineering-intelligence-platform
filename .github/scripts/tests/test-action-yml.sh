@@ -48,7 +48,7 @@ def checkout_files():
     yield os.path.join(root, "action.yml")
     wf = os.path.join(root, ".github", "workflows")
     for name in ("eip-pr-review.yml", "eip-trend-report.yml", "eip-trend-issue.yml", "eip-ai-eval.yml",
-                 "eip-self-test.yml", "eip-record-pr-outcome.yml"):
+                 "eip-self-test.yml", "eip-record-pr-outcome.yml", "release.yml", "eip-release-dry-run.yml", "ci.yml"):
         yield os.path.join(wf, name)
 
 def all_steps(node):

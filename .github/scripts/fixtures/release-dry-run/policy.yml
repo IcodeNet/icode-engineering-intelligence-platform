@@ -1,0 +1,33 @@
+# Fixture policy for the release dry run (.github/workflows/eip-release-dry-run.yml). A low cyclomatic threshold makes the
+# synthetic function in Orders.cs.txt produce a finding that exists only when the AST path ran. AI, persistence and
+# work-item fetches are off, so the run needs no credentials.
+schemaVersion: "1.0"
+
+gate:
+  failThreshold: Blocker
+  advisoryOnly: true
+  pluginTimeoutSeconds: 30
+
+secretScan:
+  enabled: true
+  severity: Blocker
+
+prRisk:
+  enabled: true
+  warnIfChangedFilesOver: 50
+  warnIfCyclomaticComplexityOver: 3
+
+ai:
+  enabled: false
+
+persistence:
+  enabled: false
+
+businessContext:
+  enabled: true
+  workItemLinkCheckEnabled: false
+  workItemRequireRef: false
+  fetchFullContext: false
+
+incidentFeedback:
+  enabled: false

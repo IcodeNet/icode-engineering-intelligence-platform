@@ -81,7 +81,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 ### 5. Every run leaves evidence
 
-**What it means.** Each run writes up to six artefacts (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `baseline.json` and `run-summary.json`). The workflow uploads them with `if: always()`, so a failed run still leaves its findings.
+**What it means.** Each run writes up to six artefacts (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `baseline.json` and `run-summary.json`). The workflow uploads the first five with `if: always()`, so a failed run still leaves its findings; `baseline.json` is uploaded only by the opt-in `publish-baseline` job.
 
 | Artefact | Content |
 |----------|---------|
@@ -89,6 +89,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 | `report.md` | The human-readable report |
 | `results.sarif` | Code Scanning input |
 | `routing.json` | Suggested reviewers from `CODEOWNERS` |
+| `baseline.json` | Fingerprints of the active findings; uploaded as `<prefix>-baseline` by the opt-in `publish-baseline` job on the default branch |
 | `run-summary.json` | Gate result, counts by severity and rule, duration, plugin outcomes and trend block |
 
 Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`inline` or `policy`). The workflow keeps artefacts for 14 days; Azure Blob persistence keeps them longer.

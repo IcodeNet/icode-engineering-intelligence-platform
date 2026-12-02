@@ -1,8 +1,11 @@
 # Publishes a release with the prebuilt Review Host: a self-contained single-file linux-x64 binary,
 # its SHA-256 checksum and a build provenance attestation. Releases are immutable once published,
 # so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
-# pushes the version tag; the workflow does the rest. Consumers select the binary with
-# `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md).
+# pushes the version tag; the workflow does the rest. A tag with a suffix (v1.2.0-rc.1) is published as a
+# pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
+# the run stamp). The release notes are the tag's section of CHANGELOG.md when there is one, else generated notes.
+# The build is .github/scripts/build-release.sh, which the release dry run (eip-release-dry-run.yml) also runs.
+# Consumers select the binary with `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md).
 name: EIP release
 
 on:
@@ -33,6 +36,7 @@ jobs:
       attestations: write  # store the provenance attestation
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       - name: Validate release tag
         id: tag
@@ -52,6 +56,12 @@ jobs:
           if [[ "${GITHUB_REF}" != "refs/tags/${tag}" ]]; then
             echo "::error::this workflow must run from refs/tags/${tag}, but ran from ${GITHUB_REF}. For a manual run, select the tag as the ref."
             exit 1
+          fi
+          # A tag with a suffix after the version (v1.2.0-rc.1) is a pre-release.
+          if [[ "${tag}" == *-* ]]; then
+            echo "prerelease=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "prerelease=false" >> "${GITHUB_OUTPUT}"
           fi
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
 
@@ -74,23 +84,43 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Publish self-contained single-file Review Host
-        run: >
-          dotnet publish review-host/src/ReviewHost/ReviewHost.csproj -c Release
-          -r linux-x64 --self-contained
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -o "${RUNNER_TEMP}/publish"
-
-      - name: Package and checksum
+      # The tag names the version (v1.2.0 builds 1.2.0) and the tag commit is the build metadata, so
+      # `ReviewHost --version`, SARIF tool.driver.version and the run stamp carry the release version.
+      - name: Publish self-contained single-file Review Host, package and checksum
         shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          EIP_SOURCE_COMMIT: ${{ github.sha }}
+          EIP_PUBLISH_DIR: ${{ runner.temp }}/publish
+        run: bash .github/scripts/build-release.sh "${TAG#v}" dist
+
+      # The tag's section of CHANGELOG.md becomes the release notes. Without one the upload job generates notes.
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          # Only the executable goes in the archive; the consumer extracts exactly one entry.
-          tar -czf dist/eip-review-host-linux-x64.tar.gz -C "${RUNNER_TEMP}/publish" ReviewHost
-          (cd dist && sha256sum eip-review-host-linux-x64.tar.gz > eip-review-host-linux-x64.tar.gz.sha256)
-          ls -l dist
-          cat dist/eip-review-host-linux-x64.tar.gz.sha256
+          if bash .github/scripts/extract-release-notes.sh CHANGELOG.md "${TAG#v}" dist/release-notes.md "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${TAG}"; then
+            :
+          else
+            echo "::notice::no CHANGELOG.md section for ${TAG}; the release gets generated notes"
+          fi
+
+      # A broken binary is neither attested nor published: the archive is extracted as a consumer extracts it and run on a fixture.
+      - name: Smoke-test the built binary
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          EIP_SOURCE_COMMIT: ${{ github.sha }}
+          EIP_VERSION: ${{ steps.tag.outputs.tag }}
+          EIP_LOCAL_ASSET_DIR: dist
+          EIP_DEST_DIR: ${{ runner.temp }}/smoke-host
+          EIP_VERIFY_ATTESTATION: "false"
+        run: |
+          set -euo pipefail
+          bash .github/scripts/fetch-review-host.sh
+          bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}" "${EIP_SOURCE_COMMIT}"
 
       - name: Generate build provenance
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
@@ -125,9 +155,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           set -euo pipefail
           assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256)
+          # Notes: the CHANGELOG.md section when the build job found one, else generated notes.
+          if [[ -s dist/release-notes.md ]]; then
+            notes_args=(--notes-file dist/release-notes.md)
+          else
+            notes_args=(--generate-notes)
+          fi
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            prerelease_args=(--prerelease)
+          else
+            prerelease_args=()
+          fi
           if state="$(gh release view "${TAG}" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
             if [[ "${state}" != "true" ]]; then
               echo "::error::release ${TAG} is already published. Published releases are immutable, so assets cannot be added. Push a new version tag instead."
@@ -135,8 +177,11 @@ jobs:
             fi
             # A draft from an earlier attempt: replace its assets before publishing.
             gh release upload "${TAG}" "${assets[@]}" --clobber
+            if [[ -s dist/release-notes.md ]]; then
+              gh release edit "${TAG}" --notes-file dist/release-notes.md
+            fi
           else
-            gh release create "${TAG}" "${assets[@]}" --draft --verify-tag --title "${TAG}" --generate-notes
+            gh release create "${TAG}" "${assets[@]}" --draft --verify-tag --title "${TAG}" "${notes_args[@]}" "${prerelease_args[@]}"
           fi
-          gh release edit "${TAG}" --draft=false
+          gh release edit "${TAG}" --draft=false --prerelease="${PRERELEASE}"
           gh release view "${TAG}" --json tagName,isDraft,assets --jq '{tag: .tagName, draft: .isDraft, assets: [.assets[].name]}'

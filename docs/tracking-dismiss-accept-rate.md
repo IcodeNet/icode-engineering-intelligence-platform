@@ -63,7 +63,7 @@ jobs:
         uses: actions/checkout@<full-sha>  # v4.x
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
-          ref: <tag-commit-sha>  # the latest release tag, v1.2.0 here
+          ref: <tag-commit-sha>  # the latest release tag, for example v1.2.0
           path: .eip-repo
           token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional: only when the caller's token cannot read EIP
           persist-credentials: false
