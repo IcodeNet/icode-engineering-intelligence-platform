@@ -26,7 +26,8 @@ public static class RunSummaryWriter
         BaselineSummary? baseline = null,
         OrgPolicySummary? organisation = null,
         IReadOnlyList<AnalysisLimit>? limits = null,
-        RunCost? cost = null)
+        RunCost? cost = null,
+        ReviewEffort? reviewEffort = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -74,7 +75,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.6",
+            SchemaVersion = "1.7",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -102,7 +103,8 @@ public static class RunSummaryWriter
             Organisation = organisation,
             Limits = limits ?? [],
             // Without a measured cost (tests and callers outside the host) the plugin execution time stands in; it is not the host wall clock.
-            Cost = cost ?? new RunCost { HostDurationMs = Math.Max(0, metadata?.ExecutionDurationMs ?? 0) }
+            Cost = cost ?? new RunCost { HostDurationMs = Math.Max(0, metadata?.ExecutionDurationMs ?? 0) },
+            ReviewEffort = reviewEffort
         };
     }
 }
@@ -147,7 +149,42 @@ public sealed record RunSummary
     public IReadOnlyList<AnalysisLimit> Limits { get; init; } = [];
     /// <summary>What the run cost in time and bytes (schema 1.6): the host's wall clock, the job start and elapsed time when the workflow supplies them, and the size of the artefacts the host wrote. Always present.</summary>
     public RunCost? Cost { get; init; }
+    /// <summary>The estimated review effort of the change (schema 1.7): a score from 1 to 5, the minutes a reviewer needs and the signals that raised the score. Null when <c>report.reviewEffort.enabled</c> is false or the run had no diff.</summary>
+    public ReviewEffort? ReviewEffort { get; init; }
 }
+
+/// <summary>
+/// The review effort estimate of <c>run-summary.json</c> (schema 1.7). It is deterministic: the same diff, file list and hotspot signal give the same values.
+/// The weights and bands are in <c>ReviewEffortWeights</c>; <c>docs/artefact-schemas.md</c> documents the formula.
+/// </summary>
+public sealed record ReviewEffort
+{
+    /// <summary>1 (a glance) to 5 (a long, cross-module review), from <see cref="Points"/>.</summary>
+    public int Score { get; init; }
+    /// <summary>Estimated review time in minutes, a multiple of 5 from 5 to 240.</summary>
+    public int Minutes { get; init; }
+    /// <summary>The sum of the points of every signal; the score band is read from it.</summary>
+    public int Points { get; init; }
+    /// <summary>Lines added in the counted files.</summary>
+    public int LinesAdded { get; init; }
+    /// <summary>Lines removed in the counted files.</summary>
+    public int LinesRemoved { get; init; }
+    /// <summary>Changed files that count: the analysed files less documentation, binary, config-only, lock and generated files.</summary>
+    public int Files { get; init; }
+    /// <summary>Analysed files that do not count towards the effort.</summary>
+    public int SkippedFiles { get; init; }
+    /// <summary>Distinct modules (the first two directory levels of a path) of the counted files.</summary>
+    public int Modules { get; init; }
+    /// <summary>True when a counted file is a test file.</summary>
+    public bool TestsChanged { get; init; }
+    /// <summary>True when the PR risk hotspot churn dimension reached its threshold and a counted file changed; false when PR risk did not run.</summary>
+    public bool Hotspot { get; init; }
+    /// <summary>The signals that added points, most points first.</summary>
+    public IReadOnlyList<ReviewEffortDriver> Drivers { get; init; } = [];
+}
+
+/// <summary>One signal that raised the review effort: its name (<c>Lines</c>, <c>Files</c>, <c>Modules</c>, <c>Hotspot</c> or <c>NoTests</c>), its points and one sentence.</summary>
+public sealed record ReviewEffortDriver(string Signal, int Points, string Detail);
 
 /// <summary>Run cost fields of <c>run-summary.json</c> (schema 1.6). The per-plugin durations are in <c>PluginOutcomes[].DurationMs</c>.</summary>
 public sealed record RunCost

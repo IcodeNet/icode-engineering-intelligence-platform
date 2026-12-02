@@ -283,7 +283,12 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.6", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.7", summary["SchemaVersion"]
+          # The fixture policy leaves report.reviewEffort on and the pull request has a diff, so the estimate is written.
+          effort = summary["ReviewEffort"]
+          assert type(effort["Score"]) is int and 1 <= effort["Score"] <= 5, effort
+          assert type(effort["Minutes"]) is int and 5 <= effort["Minutes"] <= 240 and effort["Minutes"] % 5 == 0, effort
+          assert isinstance(effort["Drivers"], list) and all({"Signal", "Points", "Detail"} <= set(d) for d in effort["Drivers"]), effort
           cost = summary["Cost"]
           assert isinstance(cost["HostDurationMs"], int) and cost["HostDurationMs"] >= 0, cost
           assert isinstance(cost["ArtefactBytes"], int) and cost["ArtefactBytes"] > 0, cost

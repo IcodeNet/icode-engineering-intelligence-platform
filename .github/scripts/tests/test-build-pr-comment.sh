@@ -166,6 +166,34 @@ print(json.dumps({"findings": [
   fi
 }
 
+# Review effort (run-summary.json 1.7): after Risk as "Effort: N/5 (~M min)"; left out when the block is missing (the
+# snapshot above), null, or holds anything but whole numbers in range, so no text from the file reaches the header.
+effort_case() {
+  local name="$1" effort="$2" expected="$3"
+  local dir="${root}/effort-${name}"
+  mkdir -p "${dir}"
+  printf '# Report\n' > "${dir}/report.md"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  printf '{"GatePassed":true,"PrRiskMetrics":{"RiskTier":"Low","TriggeredSignals":[]},"ReviewEffort":%s}\n' "${effort}" > "${dir}/run-summary.json"
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  local line
+  line="$(grep -F -- '**Risk:**' "${dir}/pr-comment.md")"
+  if [[ "${line}" == "${expected}" ]]; then
+    echo "ok   - effort-${name}"
+  else
+    echo "FAIL - effort-${name}: ${line}"
+    failures=$((failures + 1))
+  fi
+}
+
+low='**Risk:** ![eip-risk-low](https://img.shields.io/badge/eip--risk-low-2ea043?style=flat-square) Low'
+effort_case shown '{"Score":2,"Minutes":15,"Drivers":[]}' "${low} · **Effort:** 2/5 (~15 min) · **Findings:** none · **Gate:** passed"
+effort_case null 'null' "${low} · **Findings:** none · **Gate:** passed"
+effort_case text-score '{"Score":"2/5 <b>[x](https://example.test)</b>","Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
+effort_case out-of-range '{"Score":9,"Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
+effort_case boolean-minutes '{"Score":3,"Minutes":true}' "${low} · **Findings:** none · **Gate:** passed"
+effort_case float-score '{"Score":2.5,"Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
+
 snapshot_case
 cap_case
 empty_case
