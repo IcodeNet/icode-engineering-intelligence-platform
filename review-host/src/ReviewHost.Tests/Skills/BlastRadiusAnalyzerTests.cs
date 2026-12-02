@@ -185,6 +185,69 @@ public class BlastRadiusAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void TheFileLimit_IsRecordedAsALimit()
+    {
+        var root = CreateWorkspace();
+        for (var i = 0; i < 10; i++)
+            WriteImporter(root, $"src/importer{i}.ts");
+        var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };
+
+        new BlastRadiusAnalyzer(maxFiles: 4).Analyze(context);
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("PrRisk.BlastRadius", limit.Area);
+        Assert.Equal("cap", limit.Kind);
+        Assert.Equal(4, limit.Count);
+        Assert.Contains("limit of 4 source files", limit.Detail);
+        Assert.Contains("lower bound", limit.Detail);
+    }
+
+    [Fact]
+    public void TheTimeBudget_IsRecordedAsATimeout()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+        var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };
+
+        new BlastRadiusAnalyzer(timeBudget: TimeSpan.Zero).Analyze(context);
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("PrRisk.BlastRadius", limit.Area);
+        Assert.Equal("timeout", limit.Kind);
+        Assert.Equal(0, limit.Count);
+        Assert.Contains("time budget after 0 source file(s)", limit.Detail);
+    }
+
+    [Fact]
+    public void ASourceFileOverTheSizeLimit_IsRecordedAsASkippedFile()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+        WriteFile(root, "src/generated-bundle.ts", new string('x', 600 * 1024));
+        var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };
+
+        var summary = new BlastRadiusAnalyzer().Analyze(context).Summary;
+
+        Assert.Equal("~1 downstream importer(s) of changed modules.", summary);
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("skip", limit.Kind);
+        Assert.Equal(1, limit.Count);
+        Assert.Contains("larger than 512 KB", limit.Detail);
+    }
+
+    [Fact]
+    public void AScanThatIsNotLimited_RecordsNothing()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+        var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };
+
+        new BlastRadiusAnalyzer().Analyze(context);
+
+        Assert.True(context.Limits.IsEmpty);
+    }
+
+    [Fact]
     public void StopsAtTheTimeBudgetAndSaysTheCountIsALowerBound()
     {
         var root = CreateWorkspace();

@@ -10,6 +10,9 @@ namespace ReviewHost.Skills.AstMetrics;
 /// </summary>
 public sealed class AstMetricsService : IDisposable
 {
+    /// <summary>The longest file, in characters, that is parsed for function metrics.</summary>
+    public const int MaxFileCharacters = 500_000;
+
     private readonly Dictionary<string, Language> _languages = new(StringComparer.Ordinal);
     private bool _disposed;
 
@@ -21,9 +24,11 @@ public sealed class AstMetricsService : IDisposable
         string repoRoot,
         IReadOnlyList<string> changedFiles,
         string? unifiedDiff,
-        SafeReadSkips? skips = null)
+        SafeReadSkips? skips = null,
+        AnalysisLimits? limits = null)
     {
         var results = new List<FunctionMetrics>();
+        var tooLong = 0;
         var changedRanges = DiffHunkParser.Parse(unifiedDiff);
 
         foreach (var relativePath in changedFiles)
@@ -39,8 +44,13 @@ public sealed class AstMetricsService : IDisposable
                 continue;
             var content = read.Text;
 
-            if (string.IsNullOrWhiteSpace(content) || content.Length > 500_000)
+            if (string.IsNullOrWhiteSpace(content))
                 continue;
+            if (content.Length > MaxFileCharacters)
+            {
+                tooLong++;
+                continue;
+            }
 
             var fileFunctions = ParseFile(normalizedRelative, content, langId);
             if (fileFunctions.Count == 0)
@@ -56,6 +66,9 @@ public sealed class AstMetricsService : IDisposable
                 results.AddRange(fileFunctions);
             }
         }
+
+        if (tooLong > 0)
+            limits?.Record("PrRisk.AstMetrics", AnalysisLimitKinds.Skip, $"{tooLong} changed file(s) of more than {MaxFileCharacters} characters were not parsed, so their per-function complexity is not measured.", tooLong);
 
         return results;
     }

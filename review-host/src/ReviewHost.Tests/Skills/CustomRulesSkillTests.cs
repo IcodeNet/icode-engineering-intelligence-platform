@@ -299,6 +299,74 @@ public class CustomRulesSkillTests : IDisposable
         Assert.Contains("only the first 20000 are scanned", f.Message);
     }
 
+    private (IReadOnlyList<Finding> Findings, IReadOnlyList<AnalysisLimit> Limits) RunForLimits(string policyYaml, string? diff, string[] changed, string? repoRoot = null)
+    {
+        var context = new ReviewContext
+        {
+            RepoRoot = repoRoot ?? MakeRepo(),
+            PolicyPath = WritePolicy(policyYaml),
+            UnifiedDiff = diff,
+            ChangedFiles = changed
+        };
+        var findings = new CustomRulesSkill().Evaluate(context);
+        return (findings, context.Limits.Snapshot());
+    }
+
+    [Fact]
+    public void TheMatchCapPerFile_IsRecordedAsALimit()
+    {
+        var lines = Enumerable.Range(0, 25).Select(_ => "+console.log(1);").ToArray();
+        var diff = Diff(["+++ b/src/a.ts", "@@ -0,0 +1,25 @@", .. lines]);
+
+        var (_, limits) = RunForLimits(ConsoleRule, diff, ["src/a.ts"]);
+
+        var limit = Assert.Single(limits);
+        Assert.Equal("CustomRules", limit.Area);
+        Assert.Equal("cap", limit.Kind);
+        Assert.Contains("'no-console-log'", limit.Detail);
+        Assert.Contains("more than 20 matches in one file", limit.Detail);
+    }
+
+    [Fact]
+    public void TheLineCapPerFile_IsRecordedAsALimit()
+    {
+        var content = string.Concat(Enumerable.Repeat("x\n", CustomRuleLimits.MaxLinesPerFile)) + "console.log(1);\n";
+        var repo = MakeRepo(("src/big.ts", content));
+        var policy = Rule("no-console-log", "console\\.log\\(", "      addedLinesOnly: false\n");
+
+        var (_, limits) = RunForLimits(policy, null, ["src/big.ts"], repo);
+
+        var limit = Assert.Single(limits);
+        Assert.Equal("cap", limit.Kind);
+        Assert.Contains("only the first 20000 are scanned", limit.Detail);
+    }
+
+    [Fact]
+    public void LinesLongerThanTheMatchedLength_AreRecordedOnce_WhateverTheNumberOfRules()
+    {
+        var longLine = "var x = '" + new string('a', CustomRuleLimits.MaxLineLength + 100) + "';";
+        var repo = MakeRepo(("src/app.ts", longLine + "\nshort\n" + longLine + "\n"));
+        var policy = "customRules:\n  rules:\n    - id: first\n      pattern: 'zzz'\n      addedLinesOnly: false\n    - id: second\n      pattern: 'yyy'\n      addedLinesOnly: false\n";
+
+        var (_, limits) = RunForLimits(policy, null, ["src/app.ts"], repo);
+
+        var limit = Assert.Single(limits);
+        Assert.Equal("truncated", limit.Kind);
+        Assert.Equal(2, limit.Count);
+        Assert.Contains("2 line(s) are longer than 2000 characters", limit.Detail);
+    }
+
+    [Fact]
+    public void RulesThatStayWithinTheirCaps_RecordNothing()
+    {
+        var diff = Diff("+++ b/src/a.ts", "@@ -0,0 +1,1 @@", "+console.log(1);");
+
+        var (findings, limits) = RunForLimits(ConsoleRule, diff, ["src/a.ts"]);
+
+        Assert.Single(findings);
+        Assert.Empty(limits);
+    }
+
     [Fact]
     public void ChangedFileOutsideTheRepository_IsNotRead()
     {

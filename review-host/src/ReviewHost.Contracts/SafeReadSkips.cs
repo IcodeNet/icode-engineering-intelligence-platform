@@ -65,6 +65,25 @@ public sealed class SafeReadSkips
         }
     }
 
+    /// <summary>
+    /// Adds what was skipped to <paramref name="limits"/>: one <see cref="AnalysisLimitKinds.Skip"/> entry in the area <c>SafeFileReader</c> for the symbolic links
+    /// and one for the files over <see cref="SafeReadLimits.MaxFileBytes"/>, each with its count. Nothing is added when nothing was skipped.
+    /// Call it once the checks have read their files; an identical entry is recorded once, so a second call adds nothing new.
+    /// </summary>
+    public void AddTo(AnalysisLimits limits)
+    {
+        int links, tooLarge;
+        lock (_gate)
+        {
+            links = _links;
+            tooLarge = _tooLarge;
+        }
+        if (links > 0)
+            limits.Record("SafeFileReader", AnalysisLimitKinds.Skip, $"{links} changed file(s) are a symbolic link or under one and were not read; checks that read file content do not see them.", links);
+        if (tooLarge > 0)
+            limits.Record("SafeFileReader", AnalysisLimitKinds.Skip, $"{tooLarge} changed file(s) are larger than {SafeReadLimits.MaxFileBytes / (1024 * 1024)} MB and were not read; checks that read file content do not see them.", tooLarge);
+    }
+
     /// <summary>One sentence for the run, or null when nothing was skipped. <paramref name="prefix"/> names the note, for example <c>Safe file reads</c>.</summary>
     public string? ToNote(string prefix)
     {

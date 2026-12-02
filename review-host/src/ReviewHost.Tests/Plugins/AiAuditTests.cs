@@ -245,6 +245,45 @@ public class AiAuditTests
     }
 
     [Fact]
+    public void Review_ADiffCutToTheBudget_IsRecordedAsALimit()
+    {
+        var stub = new StubChatClient();
+        var context = Context(diff: "+++ b/src/a.cs\n" + string.Concat(Enumerable.Repeat("+var value = 1;\n", 4000)));
+
+        Review(context, stub, new AIConfig { Enabled = true, CostBudgetPerRun = 0.0001m });
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("AI", limit.Area);
+        Assert.Equal("truncated", limit.Kind);
+        Assert.Contains("ai.costBudgetPerRun", limit.Detail);
+        Assert.True(limit.Count > 0);
+    }
+
+    [Fact]
+    public void Review_APrBodyCutToItsLengthLimit_IsRecordedAsALimit()
+    {
+        var stub = new StubChatClient();
+        var context = Context(body: new string('x', 5000));
+
+        Review(context, stub);
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("AI", limit.Area);
+        Assert.Equal("truncated", limit.Kind);
+        Assert.Contains("title, description or work-item text", limit.Detail);
+    }
+
+    [Fact]
+    public void Review_WithNothingCut_RecordsNoLimit()
+    {
+        var context = Context(body: "A short description.");
+
+        Review(context, new StubChatClient());
+
+        Assert.True(context.Limits.IsEmpty);
+    }
+
+    [Fact]
     public void Review_ADiffShorterThanTheTruncationFloor_DoesNotThrow()
     {
         var stub = new StubChatClient();

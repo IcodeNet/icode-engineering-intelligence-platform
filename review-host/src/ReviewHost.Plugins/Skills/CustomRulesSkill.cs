@@ -61,7 +61,10 @@ public sealed class CustomRulesSkill : IReviewSkill
             var budget = _budget ?? (fromHead ? CustomRuleBudget.Head : CustomRuleBudget.Default);
             if (fromHead)
                 warnings.Add($"customRules: the policy comes from the pull request head (policy source '{source}'); rules run with a stricter budget of {budget.RuleTime.TotalSeconds:0.#} s per rule and {budget.TotalTime.TotalSeconds:0.#} s in total");
-            Scan(context, config.Rules, budget, findings, warnings, context.ReadSkips);
+            var longLines = new HashSet<string>(StringComparer.Ordinal);
+            Scan(context, config.Rules, budget, findings, warnings, context.ReadSkips, longLines);
+            if (longLines.Count > 0)
+                context.Limits.Record("CustomRules", AnalysisLimitKinds.Truncated, $"{longLines.Count} line(s) are longer than {CustomRuleLimits.MaxLineLength} characters; the rules matched only the first {CustomRuleLimits.MaxLineLength} characters of each.", longLines.Count);
         }
 
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
@@ -69,7 +72,7 @@ public sealed class CustomRulesSkill : IReviewSkill
         return result;
     }
 
-    private void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, CustomRuleBudget budget, List<Finding> findings, List<string> warnings, SafeReadSkips skips)
+    private void Scan(ReviewContext context, IReadOnlyList<CustomRule> rules, CustomRuleBudget budget, List<Finding> findings, List<string> warnings, SafeReadSkips skips, HashSet<string> longLines)
     {
         var hasDiff = !string.IsNullOrEmpty(context.UnifiedDiff);
         var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff);
@@ -88,6 +91,7 @@ public sealed class CustomRulesSkill : IReviewSkill
             if (_clock() - scanStart <= budget.TotalTime)
                 return false;
             warnings.Add($"customRules: the rules used more than {budget.TotalTime.TotalSeconds:0.#} s in total; the remaining rules are skipped");
+            context.Limits.Record("CustomRules", AnalysisLimitKinds.Timeout, $"The custom rules used more than {budget.TotalTime.TotalSeconds:0.#} s in total; the remaining rules were skipped.");
             return true;
         }
 
@@ -101,6 +105,7 @@ public sealed class CustomRulesSkill : IReviewSkill
                 return false;
             stopped.Add(rule);
             warnings.Add($"customRules rule '{rule.Id}': the rule used more than {budget.RuleTime.TotalSeconds:0.#} s; it is skipped for the rest of the run");
+            context.Limits.Record("CustomRules", AnalysisLimitKinds.Timeout, $"The custom rule '{rule.Id}' used more than {budget.RuleTime.TotalSeconds:0.#} s and was skipped for the rest of the run.");
             return true;
         }
 
@@ -147,6 +152,7 @@ public sealed class CustomRulesSkill : IReviewSkill
                         {
                             linesCapNoted = true;
                             warnings.Add($"customRules: a file has more than {CustomRuleLimits.MaxLinesPerFile} lines to scan; only the first {CustomRuleLimits.MaxLinesPerFile} are scanned");
+                            context.Limits.Record("CustomRules", AnalysisLimitKinds.Cap, $"A file has more than {CustomRuleLimits.MaxLinesPerFile} lines to scan; only the first {CustomRuleLimits.MaxLinesPerFile} are scanned.");
                         }
                         break;
                     }
@@ -159,6 +165,8 @@ public sealed class CustomRulesSkill : IReviewSkill
                             return;
                     }
 
+                    if (line.Text.Length > CustomRuleLimits.MaxLineLength)
+                        longLines.Add($"{file}:{line.Number}");
                     var text = line.Text.Length > CustomRuleLimits.MaxLineLength ? line.Text[..CustomRuleLimits.MaxLineLength] : line.Text;
                     bool hit;
                     try
@@ -169,6 +177,7 @@ public sealed class CustomRulesSkill : IReviewSkill
                     {
                         stopped.Add(rule);
                         warnings.Add($"customRules rule '{rule.Id}': the pattern took longer than {(int)CustomRuleLimits.MatchTimeout.TotalMilliseconds} ms on one line; the rule is skipped for the rest of the run");
+                        context.Limits.Record("CustomRules", AnalysisLimitKinds.Timeout, $"The pattern of the custom rule '{rule.Id}' took longer than {(int)CustomRuleLimits.MatchTimeout.TotalMilliseconds} ms on one line; the rule was skipped for the rest of the run.");
                         break;
                     }
                     if (!hit)
@@ -196,12 +205,16 @@ public sealed class CustomRulesSkill : IReviewSkill
                     if (findings.Count >= CustomRuleLimits.MaxFindings)
                     {
                         warnings.Add($"customRules: reached {CustomRuleLimits.MaxFindings} findings; the rest are not reported");
+                        context.Limits.Record("CustomRules", AnalysisLimitKinds.Cap, $"The custom rules reached {CustomRuleLimits.MaxFindings} findings; the rest are not reported.");
                         return;
                     }
                     if (++matches >= CustomRuleLimits.MaxMatchesPerRulePerFile)
                     {
                         if (capNoted.Add(rule))
+                        {
                             warnings.Add($"customRules rule '{rule.Id}': more than {CustomRuleLimits.MaxMatchesPerRulePerFile} matches in one file; only the first {CustomRuleLimits.MaxMatchesPerRulePerFile} per file are reported");
+                            context.Limits.Record("CustomRules", AnalysisLimitKinds.Cap, $"The custom rule '{rule.Id}' has more than {CustomRuleLimits.MaxMatchesPerRulePerFile} matches in one file; only the first {CustomRuleLimits.MaxMatchesPerRulePerFile} per file are reported.");
+                        }
                         break;
                     }
                 }

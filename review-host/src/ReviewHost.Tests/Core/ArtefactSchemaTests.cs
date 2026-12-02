@@ -77,6 +77,12 @@ public class ArtefactSchemaTests : IDisposable
         Chain = new[] { new AiChainEntry("azure-openai", "review-model", "completed") }
     };
 
+    private static AnalysisLimit[] RichLimits() =>
+    [
+        new AnalysisLimit("PrRisk.BlastRadius", AnalysisLimitKinds.Cap, "The importer scan stopped at its limit of 20000 source files; the blast radius count is a lower bound.", 20000),
+        new AnalysisLimit("PrRisk.HotspotChurn", AnalysisLimitKinds.Truncated, "The checkout is shallow; churn counts cover only the history that was fetched.")
+    ];
+
     private void WriteRich()
     {
         var dir = Sample("rich");
@@ -86,7 +92,8 @@ public class ArtefactSchemaTests : IDisposable
         {
             SuggestedReviewers = new[] { new SuggestedReviewer { Login = "alice" }, new SuggestedReviewer { Team = "acme-co/platform" } }
         };
-        ArtifactWriter.Write(dir, findings, metadata, routing);
+        var limits = RichLimits();
+        ArtifactWriter.Write(dir, findings, metadata, routing, limits: limits);
         BaselineStore.Write(dir, findings, metadata);
         var baseline = new BaselineSummary { Provided = true, NewFindings = 1, ExistingFindings = 1, ResolvedCount = 1, ResolvedFingerprints = new[] { "v2-9" } };
         var organisation = new OrgPolicySummary
@@ -94,7 +101,7 @@ public class ArtefactSchemaTests : IDisposable
             Applied = true, Source = "acme-co/eip-policy@abc123:policy.yml", Sha256 = "dd44", LockViolation = "warn",
             LockPresets = new[] { "security" }, Locked = new[] { "gate" }, LockViolations = new[] { "gate.advisoryOnly" }
         };
-        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation));
+        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits));
     }
 
     private void WriteMinimal()
@@ -201,6 +208,40 @@ public class ArtefactSchemaTests : IDisposable
         using var instance = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
         Assert.Equal("disabled", instance.RootElement.GetProperty("Ai").GetProperty("Status").GetString());
         Assert.Equal(JsonValueKind.Null, instance.RootElement.GetProperty("Baseline").ValueKind);
+    }
+
+    [Fact]
+    public void RunSummary_LimitsArray_IsWrittenOnEveryRun_AndMatchesTheEntryShape()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        Assert.Equal(2, rich.RootElement.GetProperty("Limits").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, rich.RootElement.GetProperty("Limits")[1].GetProperty("Count").ValueKind);
+        Assert.Equal(JsonValueKind.Array, minimal.RootElement.GetProperty("Limits").ValueKind);
+        Assert.Equal(0, minimal.RootElement.GetProperty("Limits").GetArrayLength());
+    }
+
+    [Fact]
+    public void Validator_RejectsALimitWithoutADetail_OrWithACountThatIsNotAnInteger()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        var withoutDetail = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        withoutDetail["Limits"]!.AsArray()[0]!.AsObject().Remove("Detail");
+        using (var doc = JsonDocument.Parse(withoutDetail.ToJsonString()))
+        {
+            var errors = schema.Validate(doc.RootElement, false);
+            Assert.Contains(errors, e => e.Contains("Limits[0]", StringComparison.Ordinal) && e.Contains("required property 'Detail' is missing", StringComparison.Ordinal));
+        }
+
+        var wrongCount = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        wrongCount["Limits"]!.AsArray()[0]!.AsObject()["Count"] = "many";
+        using (var doc = JsonDocument.Parse(wrongCount.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Limits[0].Count", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -202,20 +202,26 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             return [];
         }
 
+        var diffCut = false;
         var budgetInputTokens = EstimateTokens(redactedDiff) + EstimateTokens(systemPrompt);
         var estimatedInputCost = EstimateInputCost(budgetInputTokens, aiConfig);
         if (estimatedInputCost > aiConfig.CostBudgetPerRun)
         {
             var maxChars = (int)(redactedDiff.Length * ((double)aiConfig.CostBudgetPerRun / (double)estimatedInputCost));
             var keep = Math.Min(redactedDiff.Length, Math.Max(maxChars, 500));
+            var fullLength = redactedDiff.Length;
             redactedDiff = redactedDiff[..keep];
             tally.Truncated = true;
+            diffCut = true;
+            context.Limits.Record("AI", AnalysisLimitKinds.Truncated, $"The diff sent to the AI review was cut to {keep} of {fullLength} characters to stay within ai.costBudgetPerRun, so the AI review did not see the rest.", fullLength - keep);
             Console.WriteLine($"AICodeReview: diff truncated to {keep} chars to stay within cost budget ({aiConfig.CostBudgetPerRun}).");
         }
 
         Console.WriteLine($"AICodeReview: using deployment '{deployment}'.");
 
         var prIntent = BuildPrIntentSection(context, secretPatterns, tally, budget);
+        if (tally.Truncated && !diffCut)
+            context.Limits.Record("AI", AnalysisLimitKinds.Truncated, "The pull request title, description or work-item text sent to the AI review was cut to its length limit.");
         var userMessage = string.IsNullOrWhiteSpace(prIntent)
             ? UserPlainHead + redactedDiff + UserTail
             : UserContextHead + prIntent + UserContextMid + redactedDiff + UserTail;
@@ -336,6 +342,8 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         }
 
         Console.WriteLine($"AICodeReview: tokens used — input: {usage.InputTokens?.ToString() ?? "unknown"}, output: {usage.OutputTokens?.ToString() ?? "unknown"}");
+        if (response.HitOutputLimit)
+            context.Limits.Record("AI", AnalysisLimitKinds.Truncated, $"The AI reply stopped at the output limit of {aiConfig.MaxTokens} tokens (ai.maxTokens), so findings may be missing.");
 
         var completed = new AiCallRecord
         {

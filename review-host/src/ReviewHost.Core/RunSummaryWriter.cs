@@ -22,7 +22,8 @@ public static class RunSummaryWriter
         bool gatePassed,
         AiAudit? ai = null,
         BaselineSummary? baseline = null,
-        OrgPolicySummary? organisation = null)
+        OrgPolicySummary? organisation = null,
+        IReadOnlyList<AnalysisLimit>? limits = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -70,7 +71,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.4",
+            SchemaVersion = "1.5",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -95,7 +96,8 @@ public static class RunSummaryWriter
             Eip = metadata?.Stamp?.Eip,
             Ai = ai ?? AiAuditBuilder.Disabled,
             Baseline = baseline,
-            Organisation = organisation
+            Organisation = organisation,
+            Limits = limits ?? []
         };
     }
 }
@@ -136,6 +138,8 @@ public sealed record RunSummary
     public BaselineSummary? Baseline { get; init; }
     /// <summary>The organisation policy layer: its source, hash, locked keys and the locked keys the repository policy set; additive, null when no organisation policy is configured.</summary>
     public OrgPolicySummary? Organisation { get; init; }
+    /// <summary>Where the analysis of the run was limited (schema 1.5): a cap reached, a part skipped, a time limit hit, an input cut or files excluded. Always present; an empty array when nothing was limited.</summary>
+    public IReadOnlyList<AnalysisLimit> Limits { get; init; } = [];
 }
 
 /// <summary>Per-run trend aggregates for reporting and dashboards.</summary>

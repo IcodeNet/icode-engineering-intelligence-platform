@@ -47,7 +47,7 @@ internal static class AstFindingBuilder
     /// <c>Function `Name` is over its per-function limits: cyclomatic complexity 21 (limit 15); cognitive complexity 20 (limit 15).</c>
     /// The per-dimension scores and the tier are not affected: they come from the PR totals.
     /// </summary>
-    public static List<Finding> BuildFunctionFindings(IReadOnlyList<FunctionMetrics> metrics, PrRiskConfig config, Func<string, bool> isEnabled)
+    public static List<Finding> BuildFunctionFindings(IReadOnlyList<FunctionMetrics> metrics, PrRiskConfig config, Func<string, bool> isEnabled, AnalysisLimits? limits = null)
     {
         var dimensions = new[]
         {
@@ -75,6 +75,9 @@ internal static class AstFindingBuilder
             if (parts.Count > 0)
                 ranked.Add((f, excess, parts));
         }
+
+        if (ranked.Count > MaxFunctionFindings)
+            limits?.Record("PrRisk.FunctionComplexity", AnalysisLimitKinds.Cap, $"{ranked.Count} functions are over their per-function limits; findings are raised for the {MaxFunctionFindings} that are most over, and {ranked.Count - MaxFunctionFindings} more are not listed.", ranked.Count - MaxFunctionFindings);
 
         return ranked
             .OrderByDescending(r => r.Excess)

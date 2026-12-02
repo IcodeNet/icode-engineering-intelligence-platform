@@ -785,6 +785,31 @@ public class AiOpenAiCompatibleTests
     }
 
     [Fact]
+    public void Review_AReplyThatStoppedAtTheOutputLimit_IsRecordedAsALimit()
+    {
+        var server = new FakeServer().Then(Ok(ValidReply, "length"));
+        var context = Context();
+
+        Review(context, Client(server));
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("AI", limit.Area);
+        Assert.Equal("truncated", limit.Kind);
+        Assert.Contains("ai.maxTokens", limit.Detail);
+    }
+
+    [Fact]
+    public void Review_AReplyThatEndedNormally_RecordsNoLimit()
+    {
+        var server = new FakeServer().Then(Ok(ValidReply));
+        var context = Context();
+
+        Review(context, Client(server));
+
+        Assert.True(context.Limits.IsEmpty);
+    }
+
+    [Fact]
     public void Review_ReplyThatIsNotJson_IsRepairedOnce_AndTheSecondReplyIsRead()
     {
         var server = new FakeServer().Then(Ok("Sorry, I could not produce that.")).Then(Ok(ValidReply));

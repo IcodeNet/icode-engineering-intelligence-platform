@@ -39,6 +39,8 @@ public sealed record ReviewContext
     public string? FullUnifiedDiff => UnifiedDiffBeforeExclusion ?? UnifiedDiff;
     /// <summary>Changed files that plugins skipped because they were not safe to read. Shared by every plugin of a run; the host reports one combined note.</summary>
     public SafeReadSkips ReadSkips { get; init; } = new();
+    /// <summary>Where the checks record that their analysis was limited (a cap reached, a part skipped, a time limit hit, an input cut). Shared by every plugin of a run; the host writes them to <c>report.md</c> and <c>run-summary.json</c>.</summary>
+    public AnalysisLimits Limits { get; init; } = new();
     /// <summary>Where the AI plugin records what its call used (tokens, redaction counts, prompt hash). Shared by every plugin of a run.</summary>
     public AiAuditSink AiAudit { get; init; } = new();
 }

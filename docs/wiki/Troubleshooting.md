@@ -51,6 +51,28 @@ An Info `EIP-Config` note says `Safe file reads: N changed file(s) were not read
 - Custom rules in whole-file mode, the inline `eip-ignore` scan, the architecture boundary check and AST metrics skip the same files.
 - To have a file read, replace the symbolic link with a regular file or keep the file under 2 MB.
 
+## Why does my report say analysis was limited?
+
+The report, the pull request comment and the job summary have an "Analysis limits" section when a check could not look at everything. The same entries are in the `Limits` array of `run-summary.json` (see [Analysis limits](../artefact-schemas.md#analysis-limits)). The section is absent when nothing was limited. A limit is not an error and never fails the gate by itself: it says that a result is a lower bound, a sample or missing, so read a clean result in that area with care.
+
+Each entry names an area and a kind. What to do about each one:
+
+| Area | Kind | What happened and what to change |
+|------|------|----------------------------------|
+| `Paths` | `excluded` | `paths.exclude` removed files from the checks (by default lock files, `node_modules`, `dist`, `vendor`, `generated`, snapshots and minified scripts). Intended; change the `paths.exclude` list if a file should be analysed. The secret scan and ingested scanner results still read excluded files. |
+| `Diff` | `skip` | Changed files larger than `EIP_MAX_FILE_BYTES` (1 MiB by default) are not read by any check. Keep generated or large files out of the pull request, or raise the variable. |
+| `SafeFileReader` | `skip` | Changed files that are a symbolic link or larger than 2 MB were not read (see "Some changed files are not read"). |
+| `PrRisk.BlastRadius` | `cap`, `timeout`, `skip` | The importer scan stopped at 20,000 source files or 10 seconds, skipped a source file over 512 KB or a directory it could not read, or its pattern timed out on a file. The count of downstream importers is a lower bound. |
+| `PrRisk.HotspotChurn` | `cap`, `truncated`, `skip` | The git log reached 20,000 commits, the checkout is shallow (set `fetch-depth` to `0`), or the history could not be read. Churn counts are lower bounds. |
+| `PrRisk.<Dimension>` | `skip`, `timeout` | A dimension did not run because the run budget (`prRisk.timeBudgetSeconds`, 25 seconds by default) was used up, or its git call timed out. The risk score counts it as unknown, not as zero. Raise the budget or review a smaller change. |
+| `PrRisk.AstMetrics` | `skip` | A changed source file of more than 500,000 characters was not parsed, so its functions are not measured. |
+| `PrRisk.FunctionComplexity` | `cap` | More than 5 functions are over their per-function limits; findings are raised for the 5 that are most over. |
+| `SarifIngest` | `cap`, `truncated`, `skip` | A scanner file, a source or the run reached a limit: more than 50 scanner files, 20,000 results in a file or in scope, `maxFindings`, a scanner file over 10 MB, or results with a location outside the repository. A gating source also reports `<name>.ingest-incomplete`. See [Ingest scanner results](Ingest-scanner-results.md). |
+| `CustomRules` | `cap`, `timeout`, `truncated` | A custom rule hit a cap (matches per file, lines per file, findings in total), a time budget, or a line over 2,000 characters that was matched only up to that length. |
+| `AI` | `truncated` | The diff was cut to `ai.costBudgetPerRun`, the pull request text was cut to its length limit, or the reply stopped at `ai.maxTokens`. The AI review is advisory and did not see the rest. |
+
+Entries from the same area are not repeated: an identical entry is listed once. At most 50 entries are kept.
+
 ## The gate does not fail the job
 
 The job fails only when both switches allow it and an active finding reaches the threshold:

@@ -24,6 +24,18 @@ public class SarifIngestSkillTests : IDisposable
         return new SarifIngestSkill(dir ?? (() => _ws.Ingest)).Evaluate(context);
     }
 
+    private IReadOnlyList<AnalysisLimit> RunForLimits(string policyYaml, string[] changed)
+    {
+        var context = new ReviewContext
+        {
+            RepoRoot = _ws.Repo,
+            PolicyPath = _ws.WritePolicy(policyYaml),
+            ChangedFiles = changed
+        };
+        new SarifIngestSkill(() => _ws.Ingest).Evaluate(context);
+        return context.Limits.Snapshot();
+    }
+
     private static List<Finding> Ingested(IReadOnlyList<Finding> findings) =>
         findings.Where(f => f.Rule != GateLogic.ConfigurationRule).ToList();
 
@@ -277,6 +289,46 @@ public class SarifIngestSkillTests : IDisposable
 
         Assert.Equal(new[] { "scan.B", "scan.D" }, Ingested(findings).Select(f => f.Rule).ToArray());
         Assert.Contains("maxFindings", Assert.Single(Notes(findings)));
+    }
+
+    [Fact]
+    public void MaxFindings_IsRecordedAsALimit_WithTheNumberOfResultsLeftOut()
+    {
+        var results = string.Join(",", new[]
+        {
+            Result("A", "note", "a.cs", 1), Result("B", "error", "b.cs", 1), Result("C", "warning", "c.cs", 1), Result("D", "error", "d.cs", 1)
+        });
+        _ws.WriteIngest("a.sarif", Sarif(results));
+
+        var limits = RunForLimits("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n    maxFindings: 2\n", []);
+
+        var limit = Assert.Single(limits);
+        Assert.Equal("SarifIngest", limit.Area);
+        Assert.Equal("cap", limit.Kind);
+        Assert.Equal(2, limit.Count);
+        Assert.Contains("Source 'scan'", limit.Detail);
+        Assert.Contains("only the most severe 2 are reported (maxFindings)", limit.Detail);
+    }
+
+    [Fact]
+    public void AResultsFileUnderTheCaps_RecordsNoLimit()
+    {
+        _ws.CopyFixture("dependency-scan.sarif");
+
+        Assert.Empty(RunForLimits(DepsPolicy, ["src/web/package-lock.json"]));
+    }
+
+    [Fact]
+    public void ResultsWithALocationOutsideTheRepository_AreRecordedAsSkippedResults()
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("A", "error", "../outside.cs", 1) + "," + Result("B", "error", "src/b.cs", 1)));
+
+        var limits = RunForLimits("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []);
+
+        var limit = Assert.Single(limits);
+        Assert.Equal("skip", limit.Kind);
+        Assert.Equal(1, limit.Count);
+        Assert.Contains("1 result(s) were skipped", limit.Detail);
     }
 
     [Fact]
@@ -536,6 +588,20 @@ public class SarifIngestSkillTests : IDisposable
 
         Assert.Contains(findings, f => f.Rule == "scan.E" && f.Severity == Severity.Blocker);
         AssertIncomplete(findings, advisory);
+    }
+
+    [Fact]
+    public void TooManyResultsInAFile_IsRecordedAsATruncatedInput()
+    {
+        var results = string.Join(",", Enumerable.Range(0, IngestLimits.MaxResultsPerFile + 5)
+            .Select(i => Result("R" + i, "note", "f" + i + ".cs", 1)));
+        _ws.WriteIngest("a.sarif", Sarif(results));
+
+        var limits = RunForLimits(Policy("a.sarif", true), []);
+
+        var truncated = Assert.Single(limits, l => l.Kind == "truncated");
+        Assert.Equal("SarifIngest", truncated.Area);
+        Assert.Contains("'a.sarif' holds more than 20000 results", truncated.Detail);
     }
 
     [Fact]

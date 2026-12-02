@@ -55,6 +55,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
 
         var scan = new ScanState();
         var importerCount = EstimateImporterCount(context, scan, budget.RemainingUpTo(_timeBudget));
+        RecordLimits(context, scan);
         var rawScore = NormalizeToUnit(importerCount, DefaultThreshold);
         var level = DeriveLevel(rawScore);
         var findings = new List<Finding>();
@@ -102,6 +103,22 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
         return note;
     }
 
+    /// <summary>Records what stopped or narrowed the scan on <see cref="ReviewContext.Limits"/>, so the report and the run summary say that the count is a lower bound.</summary>
+    private void RecordLimits(ReviewContext context, ScanState scan)
+    {
+        const string area = "PrRisk.BlastRadius";
+        if (scan.Cap == ScanCap.Time)
+            context.Limits.Record(area, AnalysisLimitKinds.Timeout, $"The importer scan stopped at its time budget after {scan.FilesScanned} source file(s); the blast radius count is a lower bound.", scan.FilesScanned);
+        else if (scan.Cap == ScanCap.Files)
+            context.Limits.Record(area, AnalysisLimitKinds.Cap, $"The importer scan stopped at its limit of {_maxFiles} source files; the blast radius count is a lower bound.", _maxFiles);
+        if (scan.PatternTimeouts > 0)
+            context.Limits.Record(area, AnalysisLimitKinds.Timeout, $"{scan.PatternTimeouts} source file(s) were skipped because matching their text took too long; the blast radius count is a lower bound.", scan.PatternTimeouts);
+        if (scan.OversizeFiles > 0)
+            context.Limits.Record(area, AnalysisLimitKinds.Skip, $"{scan.OversizeFiles} source file(s) larger than {MaxFileBytes / 1024} KB were not scanned for imports; the blast radius count is a lower bound.", scan.OversizeFiles);
+        if (scan.SkippedDirectories > 0)
+            context.Limits.Record(area, AnalysisLimitKinds.Skip, $"{scan.SkippedDirectories} director{(scan.SkippedDirectories == 1 ? "y" : "ies")} could not be read and {(scan.SkippedDirectories == 1 ? "was" : "were")} not scanned; the blast radius count is a lower bound.", scan.SkippedDirectories);
+    }
+
     private enum ScanCap
     {
         None,
@@ -114,6 +131,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
         public int SkippedDirectories { get; set; }
         public int FilesScanned { get; set; }
         public int PatternTimeouts { get; set; }
+        public int OversizeFiles { get; set; }
         public ScanCap Cap { get; set; }
     }
 
@@ -163,7 +181,10 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
                     continue;
 
                 if (fileInfo.Length > MaxFileBytes)
+                {
+                    scan.OversizeFiles++;
                     continue;
+                }
 
                 if (scan.FilesScanned >= _maxFiles)
                 {

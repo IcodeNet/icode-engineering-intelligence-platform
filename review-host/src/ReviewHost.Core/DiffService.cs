@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
 
@@ -33,8 +34,11 @@ public static class DiffService
             .ToList();
     }
 
-    /// <summary>Filter paths to those under size limit and not binary (by extension).</summary>
-    public static IReadOnlyList<string> FilterForReview(string repoRoot, IReadOnlyList<string> paths)
+    /// <summary>
+    /// Filter paths to those under size limit and not binary (by extension). A file over the size limit is recorded in <paramref name="limits"/>
+    /// (when given) as one skipped entry with the number of such files; a binary file or a deleted file is left out without a record.
+    /// </summary>
+    public static IReadOnlyList<string> FilterForReview(string repoRoot, IReadOnlyList<string> paths, AnalysisLimits? limits = null)
     {
         var maxBytes = DefaultMaxFileBytes;
         var env = Environment.GetEnvironmentVariable("EIP_MAX_FILE_BYTES");
@@ -42,6 +46,7 @@ public static class DiffService
             maxBytes = parsed;
 
         var result = new List<string>();
+        var tooLarge = 0;
         foreach (var path in paths)
         {
             var ext = Path.GetExtension(path);
@@ -54,7 +59,10 @@ public static class DiffService
                     continue;
                 var fi = new FileInfo(fullPath);
                 if (fi.Length > maxBytes)
+                {
+                    tooLarge++;
                     continue;
+                }
             }
             catch
             {
@@ -62,6 +70,8 @@ public static class DiffService
             }
             result.Add(path);
         }
+        if (tooLarge > 0)
+            limits?.Record("Diff", AnalysisLimitKinds.Skip, $"{tooLarge} changed file(s) are larger than {maxBytes} bytes (EIP_MAX_FILE_BYTES) and were not read by any check.", tooLarge);
         return result;
     }
 

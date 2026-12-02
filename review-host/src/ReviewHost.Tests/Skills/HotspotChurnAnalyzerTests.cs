@@ -193,6 +193,61 @@ public class HotspotChurnAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void TheCommitCap_IsRecordedAsALimit()
+    {
+        var root = CreateRepo();
+        var context = Context(root, "src/a.cs");
+        var log = Commit("src/a.cs") + Commit("src/a.cs") + Commit("src/a.cs");
+
+        new HotspotChurnAnalyzer(new FakeGitRunner(Log(log)), maxCommits: 3).Analyze(context);
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("PrRisk.HotspotChurn", limit.Area);
+        Assert.Equal("cap", limit.Kind);
+        Assert.Equal(3, limit.Count);
+        Assert.Contains("capped at 3 commits", limit.Detail);
+    }
+
+    [Fact]
+    public void AShallowCheckout_IsRecordedAsATruncatedHistory()
+    {
+        var root = CreateRepo();
+        File.WriteAllText(Path.Combine(root, ".git", "shallow"), "0123456789abcdef0123456789abcdef01234567\n");
+        var context = Context(root, "src/a.cs");
+
+        new HotspotChurnAnalyzer(new FakeGitRunner(Log(Commit("src/a.cs")))).Analyze(context);
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("PrRisk.HotspotChurn", limit.Area);
+        Assert.Equal("truncated", limit.Kind);
+        Assert.Contains("shallow", limit.Detail);
+    }
+
+    [Fact]
+    public void AGitLogThatCannotBeRead_IsRecordedAsASkip()
+    {
+        var root = CreateRepo();
+        var context = Context(root, "src/a.cs");
+
+        new HotspotChurnAnalyzer(new FakeGitRunner(new GitRunResult(128, ""))).Analyze(context);
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("skip", limit.Kind);
+        Assert.Contains("could not be read", limit.Detail);
+    }
+
+    [Fact]
+    public void AHistoryThatIsNeitherCappedNorShallow_RecordsNothing()
+    {
+        var root = CreateRepo();
+        var context = Context(root, "src/a.cs");
+
+        new HotspotChurnAnalyzer(new FakeGitRunner(Log(Commit("src/a.cs")))).Analyze(context);
+
+        Assert.True(context.Limits.IsEmpty);
+    }
+
+    [Fact]
     public void NoGitDirectoryMeansNoGitCall()
     {
         var root = CreateRepo(withGitDir: false);
