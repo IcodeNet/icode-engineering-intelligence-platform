@@ -200,6 +200,98 @@ public class UnifiedDiffLinesTests
     }
 
     [Fact]
+    public void NoNewlineMarkerAfterTheLastAddedLine_RecordsTheLastLineOfTheNewFile()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,3 @@",
+            " one",
+            " two",
+            "+three",
+            "\\ No newline at end of file");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(3, added.NoFinalNewline["src/a.ts"]);
+        Assert.Equal(new[] { (3, "three") }, added.ByFile["src/a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+        Assert.Empty(added.UnparsedFiles);
+    }
+
+    [Fact]
+    public void NoNewlineMarkerOnTheOldSideOnly_IsNotRecordedForTheNewFile()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,2 @@",
+            " one",
+            "-two",
+            "\\ No newline at end of file",
+            "+two changed");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Empty(added.NoFinalNewline);
+        Assert.Equal(new[] { (2, "two changed") }, added.ByFile["src/a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+    }
+
+    [Fact]
+    public void NoNewlineMarkerOnBothSides_RecordsTheNewFileLastLine()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,3 @@",
+            " one",
+            "-two",
+            "\\ No newline at end of file",
+            "+two changed",
+            "+three",
+            "\\ No newline at end of file");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(3, added.NoFinalNewline["src/a.ts"]);
+    }
+
+    [Fact]
+    public void NoNewlineMarkerAfterAContextLine_RecordsThatLine_AndOtherFilesAreNotAffected()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,3 @@",
+            "+zero",
+            " one",
+            " two",
+            "\\ No newline at end of file",
+            "diff --git a/src/b.ts b/src/b.ts",
+            "--- a/src/b.ts",
+            "+++ b/src/b.ts",
+            "@@ -1,1 +1,2 @@",
+            " one",
+            "+two");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(3, added.NoFinalNewline["src/a.ts"]);
+        Assert.DoesNotContain("src/b.ts", added.NoFinalNewline.Keys);
+    }
+
+    [Fact]
+    public void FileThatEndsWithANewline_HasNoNoFinalNewlineEntry()
+    {
+        var diff = Diff("--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,2 @@", " one", "+two");
+
+        Assert.Empty(UnifiedDiffLines.ParseAddedLines(diff).NoFinalNewline);
+    }
+
+    [Fact]
     public void Hunks_AreCaseInsensitiveByFile()
     {
         var diff = Diff("--- a/Src/A.ts", "+++ b/Src/A.ts", "@@ -1,1 +1,2 @@", " c", "+n");

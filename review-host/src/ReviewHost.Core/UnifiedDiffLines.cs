@@ -26,12 +26,18 @@ public sealed class AddedLines
     /// must not miss one reads the whole file.
     /// </summary>
     public HashSet<string> UnparsedFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Per file, the number of the last line of the new file when the diff marks that line with <c>\ No newline at end of file</c>,
+    /// so the file at the pull request head ends without a final line break. Files whose new side ends with a line break have no entry.
+    /// </summary>
+    public Dictionary<string, int> NoFinalNewline { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
 /// Reads the added lines of a unified diff with their line numbers in the new file, the file at the pull request head.
 /// Hunk headers give the new-file start and the line counts, so a content line that begins with <c>++</c> or <c>--</c> is not
-/// mistaken for a file header, context lines advance the number, and a <c>\ No newline at end of file</c> marker is skipped.
+/// mistaken for a file header, context lines advance the number, and a <c>\ No newline at end of file</c> marker on the new side is recorded in <see cref="AddedLines.NoFinalNewline"/>.
 /// A trailing <c>\r</c> is dropped from each added line. Input the parser cannot follow is reported in <see cref="AddedLines.UnparsedFiles"/>. Deleted files (<c>+++ /dev/null</c>) have no added lines.
 /// </summary>
 public static class UnifiedDiffLines
@@ -51,6 +57,8 @@ public static class UnifiedDiffLines
         var oldRemaining = 0;
         var newRemaining = 0;
         var newLine = 0;
+        // Whether the last hunk line read belongs to the new side (an added or a context line), which a "\ No newline" marker then describes.
+        var lastOnNewSide = false;
 
         foreach (var raw in diff.Split('\n'))
         {
@@ -64,6 +72,14 @@ public static class UnifiedDiffLines
                 newRemaining = 0;
             }
 
+            // The marker follows the last line of a side, usually after the hunk counts are spent, so it is read before the hunk lines.
+            if (raw.StartsWith('\\'))
+            {
+                if (file != null && lastOnNewSide && newLine > 0)
+                    result.NoFinalNewline[file] = newLine - 1;
+                continue;
+            }
+
             if (oldRemaining > 0 || newRemaining > 0)
             {
                 if (raw.StartsWith('+'))
@@ -72,16 +88,19 @@ public static class UnifiedDiffLines
                         Add(result, file, newLine, raw[1..].TrimEnd('\r'));
                     newLine++;
                     newRemaining--;
+                    lastOnNewSide = true;
                 }
                 else if (raw.StartsWith('-'))
                 {
                     oldRemaining--;
+                    lastOnNewSide = false;
                 }
-                else if (!raw.StartsWith('\\'))
+                else
                 {
                     newLine++;
                     newRemaining--;
                     oldRemaining--;
+                    lastOnNewSide = true;
                 }
                 continue;
             }
@@ -91,6 +110,7 @@ public static class UnifiedDiffLines
                 || raw.StartsWith("diff --combined ", StringComparison.Ordinal))
             {
                 file = null;
+                lastOnNewSide = false;
             }
             else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
             {
@@ -110,6 +130,7 @@ public static class UnifiedDiffLines
                 oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
                 newLine = int.Parse(m.Groups[2].Value);
                 newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
+                lastOnNewSide = false;
                 if (file != null && newRemaining > 0)
                     AddHunk(result, file, newLine, newLine + newRemaining - 1);
             }

@@ -189,7 +189,7 @@ public sealed class CustomRulesSkill : IReviewSkill
                         }
                         // The fix must replace a line of the pull request head that the diff adds, and the text it was built from must be that line.
                         if (addedNumbers.TryGetValue(line.Number, out var addedText) && string.Equals(addedText, line.Text, StringComparison.Ordinal))
-                            fix = BuildFix(rule, line.Text, line.Number);
+                            fix = BuildFix(rule, line.Text, line.Number, added.NoFinalNewline.TryGetValue(file, out var lastLine) && lastLine == line.Number);
                     }
 
                     findings.Add(CreateFinding(rule, file, line.Number, fix));
@@ -224,7 +224,7 @@ public sealed class CustomRulesSkill : IReviewSkill
     /// Applies the rule's replacement to the matched line. Returns null when the replacement changes nothing, the pattern times out, or the result is
     /// longer than <see cref="CustomRuleLimits.MaxFixLength"/> characters or has more than <see cref="CustomRuleLimits.MaxFixLines"/> lines.
     /// </summary>
-    private static FindingFix? BuildFix(CustomRule rule, string lineText, int number)
+    private static FindingFix? BuildFix(CustomRule rule, string lineText, int number, bool lastLineWithoutNewline)
     {
         if (rule.Replacement == null)
             return null;
@@ -246,7 +246,8 @@ public sealed class CustomRulesSkill : IReviewSkill
             StartLine = number,
             EndLine = number,
             ReplacementText = replaced,
-            Description = rule.Suggestion ?? $"Apply the replacement of rule '{rule.Id}'."
+            Description = rule.Suggestion ?? $"Apply the replacement of rule '{rule.Id}'.",
+            FinalLineLength = lastLineWithoutNewline ? lineText.Length : null
         };
     }
 

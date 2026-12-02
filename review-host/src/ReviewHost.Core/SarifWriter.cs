@@ -140,14 +140,28 @@ public static class SarifWriter
     /// <summary>
     /// A SARIF fix: one artifact change with one replacement. The deleted region covers the replaced lines with their line breaks
     /// (from column 1 of the first line to column 1 of the line after the last), so the inserted content is the replacement text
-    /// followed by a line break, or nothing when the lines are removed.
+    /// followed by a line break, or nothing when the lines are removed. When the last replaced line is the last line of a file without a
+    /// final line break (<see cref="FindingFix.FinalLineLength"/>), the region ends after the last character of that line and the inserted
+    /// content has no line break, so no point lies past the end of the file.
     /// </summary>
     private static object BuildFix(string file, FindingFix fix)
     {
-        var inserted = fix.ReplacementText.Length == 0 ? "" : fix.ReplacementText.Replace("\r\n", "\n") + "\n";
+        var text = fix.ReplacementText.Replace("\r\n", "\n");
+        object deletedRegion;
+        string inserted;
+        if (fix.FinalLineLength is { } finalLength and >= 0)
+        {
+            deletedRegion = new { startLine = fix.StartLine, startColumn = 1, endLine = fix.EndLine, endColumn = finalLength + 1 };
+            inserted = text;
+        }
+        else
+        {
+            deletedRegion = new { startLine = fix.StartLine, startColumn = 1, endLine = fix.EndLine + 1, endColumn = 1 };
+            inserted = text.Length == 0 ? "" : text + "\n";
+        }
         var replacement = new Dictionary<string, object>
         {
-            ["deletedRegion"] = new { startLine = fix.StartLine, startColumn = 1, endLine = fix.EndLine + 1, endColumn = 1 },
+            ["deletedRegion"] = deletedRegion,
             ["insertedContent"] = new { text = inserted }
         };
         var change = new Dictionary<string, object>
