@@ -71,9 +71,15 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         spec = workflow_on()["workflow_call"]["inputs"]["artifact-retention-days"]
         self.assertEqual(spec["default"], 14)
         self.assertEqual(spec["type"], "number")
-        first = REVIEW["steps"][0]
-        self.assertEqual(first["name"], "Validate artifact-retention-days")
+        first = next(s for s in REVIEW["steps"] if s["name"] == "Validate artifact-retention-days")
         self.assertIn("1 to 90", first["run"])
+
+    def test_the_first_step_records_the_job_start_for_the_run_cost(self):
+        first = REVIEW["steps"][0]
+        self.assertEqual(first["name"], "Record the job start time")
+        self.assertIn('EIP_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)', first["run"])
+        self.assertIn('>> "${GITHUB_ENV}"', first["run"])
+        self.assertNotIn("secrets.", yaml.safe_dump(first))
 
     def test_ai_keys_are_not_passed_on_merge_group(self):
         step = next(s for s in REVIEW["steps"] if s["name"] == "Run Review Host")

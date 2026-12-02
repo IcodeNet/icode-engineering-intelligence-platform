@@ -22,6 +22,8 @@ if (PolicyCommandLine.IsPolicyCommand(args))
     return PolicyCommands.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 
 var executionTimer = Stopwatch.StartNew();
+// The host's wall clock for the Cost block of run-summary.json: from here to the end of the artefact writing.
+var hostClock = Stopwatch.StartNew();
 
 var repoRoot = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
 var policyPath = Environment.GetEnvironmentVariable("EIP_POLICY_PATH") ?? "policy/policy.yml";
@@ -296,7 +298,13 @@ OrgPolicySummary? orgSummary = !orgPolicyConfigured
             Locked = orgPolicy.Locked,
             LockViolations = orgLockViolations
         };
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList);
+// The workflow's first step sets EIP_JOB_STARTED_AT; run-summary.json is not written yet, so ArtefactBytes counts the other artefacts.
+var runCost = RunCostBuilder.Build(
+    hostClock.ElapsedMilliseconds,
+    outputDir,
+    Environment.GetEnvironmentVariable(RunCostBuilder.JobStartedAtVariable),
+    DateTimeOffset.UtcNow);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present

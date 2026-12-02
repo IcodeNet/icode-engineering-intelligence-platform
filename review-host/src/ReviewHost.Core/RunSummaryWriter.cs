@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
@@ -23,7 +25,8 @@ public static class RunSummaryWriter
         AiAudit? ai = null,
         BaselineSummary? baseline = null,
         OrgPolicySummary? organisation = null,
-        IReadOnlyList<AnalysisLimit>? limits = null)
+        IReadOnlyList<AnalysisLimit>? limits = null,
+        RunCost? cost = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -71,7 +74,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.5",
+            SchemaVersion = "1.6",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -97,7 +100,8 @@ public static class RunSummaryWriter
             Ai = ai ?? AiAuditBuilder.Disabled,
             Baseline = baseline,
             Organisation = organisation,
-            Limits = limits ?? []
+            Limits = limits ?? [],
+            Cost = cost ?? new RunCost { HostDurationMs = Math.Max(0, metadata?.ExecutionDurationMs ?? 0) }
         };
     }
 }
@@ -140,6 +144,70 @@ public sealed record RunSummary
     public OrgPolicySummary? Organisation { get; init; }
     /// <summary>Where the analysis of the run was limited (schema 1.5): a cap reached, a part skipped, a time limit hit, an input cut or files excluded. Always present; an empty array when nothing was limited.</summary>
     public IReadOnlyList<AnalysisLimit> Limits { get; init; } = [];
+    /// <summary>What the run cost in time and bytes (schema 1.6): the host's wall clock, the job start and elapsed time when the workflow supplies them, and the size of the artefacts the host wrote. Always present.</summary>
+    public RunCost? Cost { get; init; }
+}
+
+/// <summary>Run cost fields of <c>run-summary.json</c> (schema 1.6). The per-plugin durations are in <c>PluginOutcomes[].DurationMs</c>.</summary>
+public sealed record RunCost
+{
+    /// <summary>The host's own wall clock in milliseconds, from the start of the run to the end of the artefact writing (before <c>run-summary.json</c> is written).</summary>
+    public long HostDurationMs { get; init; }
+    /// <summary>When the workflow job started, as an ISO 8601 UTC string (<c>yyyy-MM-ddTHH:mm:ssZ</c>), read from <c>EIP_JOB_STARTED_AT</c>; null when the variable is unset or not a valid UTC timestamp that is not in the future.</summary>
+    public string? JobStartedAt { get; init; }
+    /// <summary>Milliseconds from <see cref="JobStartedAt"/> to the end of the host's artefact writing; null when <see cref="JobStartedAt"/> is null.</summary>
+    public long? JobElapsedMsAtHostEnd { get; init; }
+    /// <summary>Total size in bytes of the files in the host's output directory when the host built the summary, <c>run-summary.json</c> itself excluded. The size that a workflow uploads can differ (compression, files copied or added by other steps).</summary>
+    public long ArtefactBytes { get; init; }
+}
+
+/// <summary>Builds <see cref="RunCost"/> from the host clock, the output directory and the job start time that the workflow supplies.</summary>
+public static class RunCostBuilder
+{
+    public const string JobStartedAtVariable = "EIP_JOB_STARTED_AT";
+    private const string SummaryFileName = "run-summary.json";
+    private static readonly Regex Utc = new(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
+
+    public static RunCost Build(long hostDurationMs, string? outputDir, string? jobStartedAt, DateTimeOffset now)
+    {
+        var started = ParseJobStart(jobStartedAt, now);
+        return new RunCost
+        {
+            HostDurationMs = Math.Max(0, hostDurationMs),
+            JobStartedAt = started?.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            JobElapsedMsAtHostEnd = started is { } s ? Math.Max(0, (long)(now - s).TotalMilliseconds) : null,
+            ArtefactBytes = SumBytes(outputDir)
+        };
+    }
+
+    /// <summary>Parses an ISO 8601 UTC timestamp ending in <c>Z</c>; null for anything else or a time more than a minute ahead of <paramref name="now"/>.</summary>
+    public static DateTimeOffset? ParseJobStart(string? value, DateTimeOffset now)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text) || !Utc.IsMatch(text))
+            return null;
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+            return null;
+        parsed = new DateTimeOffset(parsed.Ticks - parsed.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        return parsed > now + ClockSkew ? null : parsed;
+    }
+
+    private static long SumBytes(string? outputDir)
+    {
+        if (string.IsNullOrEmpty(outputDir) || !Directory.Exists(outputDir))
+            return 0;
+        long total = 0;
+        foreach (var file in Directory.EnumerateFiles(outputDir, "*", SearchOption.AllDirectories))
+        {
+            if (string.Equals(Path.GetRelativePath(outputDir, file), SummaryFileName, StringComparison.Ordinal))
+                continue;
+            try { total += new FileInfo(file).Length; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return total;
+    }
 }
 
 /// <summary>Per-run trend aggregates for reporting and dashboards.</summary>

@@ -202,6 +202,12 @@ jobs:
       caller-workflow-changed: ${{ steps.caller.outputs.caller-workflow-changed }}
 
     steps:
+      # The start of the job as far as the workflow can see it, for the Cost block of run-summary.json (EIP_JOB_STARTED_AT, read by
+      # the Review Host). The time before the first step (runner start-up, the wait for a runner) is not included.
+      - name: Record the job start time
+        shell: bash
+        run: echo "EIP_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_ENV}"
+
       - name: Validate artifact-retention-days
         shell: bash
         env:
