@@ -83,11 +83,11 @@ class PerfWorkflowTests(unittest.TestCase):
         build = STEPS["Build Review Host"]["run"]
         self.assertIn("dotnet publish src/ReviewHost/ReviewHost.csproj", build)
         self.assertIn("-p:RestoreLockedMode=true", build)
-        self.assertEqual(STEPS["Build Review Host"]["working-directory"], "eip/review-host")
+        self.assertEqual(STEPS["Build Review Host"]["working-directory"], "${{ runner.temp }}/eip/review-host")
 
     def test_the_host_runs_with_the_reusable_workflows_environment(self):
         env = STEPS["Run Review Host"]["env"]
-        for name in ("GITHUB_WORKSPACE", "EIP_POLICY_PATH", "EIP_BASE_POLICY_PATH", "EIP_POLICY_SOURCE", "EIP_ADVISORY_ONLY", "EIP_REF", "EIP_COMMIT",
+        for name in ("EIP_POLICY_PATH", "EIP_BASE_POLICY_PATH", "EIP_POLICY_SOURCE", "EIP_ADVISORY_ONLY", "EIP_REF", "EIP_COMMIT",
                      "EIP_HOST_DLL", "EIP_OUTPUT", "EIP_BASE_SHA", "EIP_HEAD_SHA", "GITHUB_RUN_ID", "GITHUB_REPOSITORY",
                      "GITHUB_EVENT_PULL_REQUEST_NUMBER", "GITHUB_HEAD_REF", "EIP_PR_TITLE", "EIP_PR_BODY"):
             self.assertIn(name, env)
@@ -95,9 +95,14 @@ class PerfWorkflowTests(unittest.TestCase):
         self.assertTrue(JOB["steps"][0]["run"].count("EIP_JOB_STARTED_AT=") == 1, "the job start reaches the Cost block")
         for provider in ("AZURE_AI_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "EIP_AI_API_KEY", "EIP_AZURE_DEVOPS_PAT"):
             self.assertNotIn(provider, env)
-        # The workspace and the output sit outside the checkout of the repository under test.
-        self.assertIn("runner.temp", env["GITHUB_WORKSPACE"])
+        # The runner sets GITHUB_WORKSPACE and a step cannot override it: the workspace is the generated repository, and the EIP checkout,
+        # the policy and the output sit outside it.
+        self.assertNotIn("GITHUB_WORKSPACE", env)
         self.assertIn("runner.temp", env["EIP_OUTPUT"])
+        self.assertIn("runner.temp", env["EIP_POLICY_PATH"])
+        self.assertIn("runner.temp", env["EIP_HOST_DLL"])
+        self.assertIn('"${GITHUB_WORKSPACE}"', STEPS["Generate the synthetic repository"]["run"])
+        self.assertRegex(STEPS["Move the EIP checkout outside the workspace"]["run"], r'mv eip "\$\{EIP_DIR\}"')
 
     def test_the_host_run_is_timed_and_a_crash_fails_it(self):
         run = STEPS["Run Review Host"]["run"]
@@ -107,7 +112,8 @@ class PerfWorkflowTests(unittest.TestCase):
 
     def test_the_budget_is_asserted_on_wall_time_and_host_duration(self):
         step = STEPS["Assert the budget"]
-        self.assertIn("check-perf-budget.py", step["run"])
+        self.assertIn("check-perf-budget.py", step["env"]["EIP_SCRIPT"])
+        self.assertIn("EIP_SCRIPT", step["run"])
         self.assertIn("--budget-seconds", step["run"])
         self.assertIn("EIP_PERF_BUDGET_SECONDS", step["run"])
         self.assertIn("--wall-ms", step["run"])
