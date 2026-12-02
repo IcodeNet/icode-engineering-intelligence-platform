@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Offline test for build-pr-comment.sh: the PR risk score in the comment is escaped, so a crafted run-summary.json
-# cannot inject Markdown or HTML; the caller workflow banner follows the marker; the header line and the findings table
-# match their snapshot, the table stops at 20 rows, and a run with no active finding has no table.
+# Offline test for build-pr-comment.sh: only a whole-number PR risk score reaches the comment, so a crafted
+# run-summary.json cannot inject Markdown or HTML; the caller workflow banner follows the marker; the header line and the
+# findings table match their snapshot, the table stops at 20 rows, and a run with no active finding has no table; the
+# collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
+# older run summaries.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,8 +27,9 @@ run_case() { # run_case <name> <score-json> <expected-substring> <forbidden-subs
   fi
 }
 
-run_case integer-score '42' 'PR risk score: 42/100.' 'PR risk score: <'
-run_case injected-score '"<img src=x>[a](https://example.test)"' 'PR risk score: &lt;img src=x&gt;\[a\]\(https://example.test\)/100.' '<img'
+run_case integer-score '42' 'No risk dimension reached its threshold, and the risk score is 42/100.' 'risk score is <'
+run_case injected-score '"<img src=x>[a](https://example.test)"' 'EIP rates this pull request **Low** risk. No risk dimension reached its threshold.' 'example.test'
+run_case fractional-score '42.5' 'EIP rates this pull request **Low** risk. No risk dimension reached its threshold.' '42.5'
 
 # The caller workflow banner (written outside the workspace) follows the marker, before the title. A symbolic link or a
 # missing file adds nothing.
@@ -197,9 +200,265 @@ effort_case minutes-at-cap '{"Score":5,"Minutes":240}' "${low} · **Effort:** 5/
 effort_case boolean-minutes '{"Score":3,"Minutes":true}' "${low} · **Findings:** none · **Gate:** passed"
 effort_case float-score '{"Score":2.5,"Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
 
+# The collapsed "Why" section: a paragraph of the tier, the short head commit, one sentence per triggered dimension
+# (highest score first, at most two) and a "Review ... first" sentence, then the signals as bullets in the same order.
+why_dir() { # why_dir <name>: a fresh case directory with report.md
+  local dir="${root}/why-$1"
+  mkdir -p "${dir}"
+  printf '# Report\n' > "${dir}/report.md"
+  printf '%s' "${dir}"
+}
+why_check() { # why_check <name> <dir> <expected section>; EIP_HEAD_SHA may be set by the caller
+  local name="$1" dir="$2" expected="$3" actual
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  actual="$(sed -n '/^<summary>Why EIP identified/,/^<\/details>$/p' "${dir}/pr-comment.md")"
+  if [[ "${actual}" == "${expected}" ]] && [[ "$(grep -c '^<details>$' "${dir}/pr-comment.md")" == 2 ]] \
+     && grep -qxF -- '<summary>What is EIP?</summary>' "${dir}/pr-comment.md"; then
+    echo "ok   - why-${name}"
+  else
+    echo "FAIL - why-${name}"
+    diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${actual}")
+    failures=$((failures + 1))
+  fi
+}
+advisory='These signals are advisory by default and help reviewers prioritize where to inspect and test first.'
+
+why_medium() {
+  local dir
+  dir="$(why_dir medium)"
+  cat > "${dir}/run-summary.json" <<'JSON'
+{"HeadSha":"abc1234def5678901234567890abcdef12345678","PrRiskMetrics":{"RiskTier":"Medium","RiskScore":64,
+ "TriggeredSignals":["PrRisk-HotspotChurn","PrRisk-InterfaceChangeRisk"],
+ "DimensionScores":[{"Name":"FilesTouched","RawScore":0.4,"Level":"Medium","Summary":"14 file(s) changed, 420 diff lines."},
+  {"Name":"HotspotChurn","RawScore":1.0,"Level":"High","Summary":"Max file churn: src/orders/pricing.ts (12 commits in 90 days)."},
+  {"Name":"InterfaceChangeRisk","RawScore":0.8,"Level":"High","Summary":"6 public interface/API change(s) detected."}]},
+ "ReviewEffort":{"Score":3,"Minutes":45,"Files":14,"Modules":3,"LinesAdded":300,"LinesRemoved":120}}
+JSON
+  cat > "${dir}/findings.json" <<'JSON'
+{"findings":[
+ {"Id":"PrRisk-HotspotChurn","Rule":"PrRisk","severity":"Info","Message":"Hotspot detected: a changed file has 12 commits in the last 90 days (threshold 10). File **`src/orders/pricing.ts`**.","File":"src/orders/pricing.ts"},
+ {"Id":"PrRisk-InterfaceChangeRisk","Rule":"PrRisk","severity":"Minor","Message":"PR modifies 6 public interface/API surface(s); threshold is 5.","File":""}]}
+JSON
+  why_check medium "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>
+
+EIP rates this pull request **Medium** risk (score 64/100) at commit \`abc1234\`. \`src/orders/pricing.ts\` changed 12 times in the last 90 days, so it is a hotspot where defects cluster. It changes 6 public interfaces or API surfaces, so callers may break. Review \`src/orders/pricing.ts\` and the API changes first.
+
+- \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/orders/pricing.ts \\(12 commits in 90 days\\).
+- \`PrRisk-InterfaceChangeRisk\` (InterfaceChangeRisk, score 0.80): 6 public interface/API change\\(s\\) detected.
+
+${advisory}
+</details>
+MD
+)"
+}
+
+# High: five dimensions trigger, two sentences show (highest score first, ties by name), every signal is a bullet and a
+# dimension's summary shows on its first bullet only; the aggregate PrRisk-RiskScore signal is a bullet without a sentence.
+# The complexity sentence gives the PR-wide total and names the file that contributes the most.
+why_high() {
+  local dir
+  dir="$(why_dir high)"
+  cat > "${dir}/run-summary.json" <<'JSON'
+{"HeadSha":"0123456789abcdef0123456789abcdef01234567","PrRiskMetrics":{"RiskTier":"High","RiskScore":88,
+ "TriggeredSignals":["PrRisk-BlastRadius","PrRisk-ChangedFilesOver","PrRisk-CyclomaticComplexity","PrRisk-DeletesUnderPath","PrRisk-RiskScore","PrRisk-RiskUnknowns","PrRisk-TestImpactGap"],
+ "DimensionScores":[{"Name":"FilesTouched","RawScore":1.0,"Level":"High","Summary":"52 file(s) changed, 2900 diff lines."},
+  {"Name":"CyclomaticComplexity","RawScore":1.0,"Level":"High","Summary":"Cyclomatic complexity proxy: 55 (proxy)."},
+  {"Name":"RiskUnknowns","RawScore":0.9,"Level":"High","Summary":"2 risk unknown(s) detected."},
+  {"Name":"BlastRadius","RawScore":0.6,"Level":"Medium","Summary":"~31 downstream importer(s) of changed modules."},
+  {"Name":"TestImpact","RawScore":0.95,"Level":"High","Summary":"Source changes without test changes detected."}]},
+ "ReviewEffort":{"Score":5,"Minutes":240,"Files":40,"Modules":8,"LinesAdded":2000,"LinesRemoved":800}}
+JSON
+  cat > "${dir}/findings.json" <<'JSON'
+{"findings":[
+ {"Id":"PrRisk-DeletesUnderPath","Rule":"PrRisk","severity":"Major","Message":"PR deletes files under 'src/billing/'. Verify this is intentional.","File":""},
+ {"Id":"PrRisk-CyclomaticComplexity","Rule":"PrRisk","severity":"Minor","Message":"Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 25.","File":"src/billing/tax.ts","Line":4},
+ {"Id":"PrRisk-CyclomaticComplexity","Rule":"PrRisk","severity":"Minor","Message":"Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 30.","File":"src/billing/invoice.ts","Line":10},
+ {"Id":"PrRisk-RiskUnknowns","Rule":"PrRisk","severity":"Info","Message":"Risk unknowns: Critical path(s) touched: `src/billing/ledger.ts`.","File":"src/billing/ledger.ts"}]}
+JSON
+  why_check high "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>High</strong> risk</summary>
+
+EIP rates this pull request **High** risk (score 88/100) at commit \`0123456\`. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`src/billing/invoice.ts\` contributes the most (30). It changes 40 files across 8 modules (2800 lines) and deletes files under \`src/billing/\`. Review \`src/billing/invoice.ts\` and \`src/billing/\` first.
+
+- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 1.00): Cyclomatic complexity proxy: 55 \\(proxy\\).
+- \`PrRisk-ChangedFilesOver\` (FilesTouched, score 1.00): 52 file\\(s\\) changed, 2900 diff lines.
+- \`PrRisk-DeletesUnderPath\` (FilesTouched, score 1.00)
+- \`PrRisk-TestImpactGap\` (TestImpact, score 0.95): Source changes without test changes detected.
+- \`PrRisk-RiskUnknowns\` (RiskUnknowns, score 0.90): 2 risk unknown\\(s\\) detected.
+- \`PrRisk-BlastRadius\` (BlastRadius, score 0.60): \\~31 downstream importer\\(s\\) of changed modules.
+- \`PrRisk-RiskScore\`
+
+${advisory}
+</details>
+MD
+)"
+}
+
+# Low with one signal; the head commit comes from EIP_HEAD_SHA when the run summary has none.
+why_low() {
+  local dir
+  dir="$(why_dir low)"
+  cat > "${dir}/run-summary.json" <<'JSON'
+{"PrRiskMetrics":{"RiskTier":"Low","RiskScore":22,"TriggeredSignals":["PrRisk-TestImpactGap"],
+ "DimensionScores":[{"Name":"TestImpact","RawScore":1.0,"Level":"High","Summary":"Source changes without test changes detected."}]}}
+JSON
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  EIP_HEAD_SHA=fedcba9876543210fedcba9876543210fedcba98 why_check low "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Low</strong> risk</summary>
+
+EIP rates this pull request **Low** risk (score 22/100) at commit \`fedcba9\`. Source code changes without a matching test change. Review the untested source changes first.
+
+- \`PrRisk-TestImpactGap\` (TestImpact, score 1.00): Source changes without test changes detected.
+
+${advisory}
+</details>
+MD
+)"
+}
+
+why_no_signals() {
+  local dir
+  dir="$(why_dir no-signals)"
+  echo '{"HeadSha":"1111111aaaaaaa","PrRiskMetrics":{"RiskTier":"Low","RiskScore":12,"TriggeredSignals":[],"DimensionScores":[]}}' > "${dir}/run-summary.json"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  why_check no-signals "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Low</strong> risk</summary>
+
+EIP rates this pull request **Low** risk at commit \`1111111\`. No risk dimension reached its threshold, and the risk score is 12/100.
+
+
+${advisory}
+</details>
+MD
+)"
+}
+
+# Hostile values: a path with backticks, a newline, HTML, an "@" mention and a right-to-left override becomes one safe
+# code span; a 300-character path is cut to 200; a summary is escaped; a crafted head SHA, tier and score are dropped,
+# and a crafted tier falls back to the rating from the findings.
+why_hostile() {
+  local dir
+  dir="$(why_dir hostile)"
+  python3 -c '
+import json
+hostile = "src/`x`\n</details><img src=x>@acme-co/team\u202e.ts"
+print(json.dumps({"HeadSha": "abc1234`<b>", "PrRiskMetrics": {"RiskTier": "High<script>", "RiskScore": "99<b>",
+  "TriggeredSignals": ["PrRisk-HotspotChurn", "PrRisk-CyclomaticComplexity", "PrRisk-DeletesUnderPath", "PrRisk-`[x](https://example.test)`"],
+  "DimensionScores": [{"Name": "HotspotChurn", "RawScore": 1.0, "Summary": "Max file churn: " + hostile},
+                      {"Name": "CyclomaticComplexity", "RawScore": 0.9, "Summary": "[a](https://example.test) <!-- x -->"},
+                      {"Name": "FilesTouched", "RawScore": "high", "Summary": 7}]}}))' > "${dir}/run-summary.json"
+  python3 -c '
+import json
+hostile = "src/`x`\n</details><img src=x>@acme-co/team\u202e.ts"
+long_path = "src/" + "b" * 300 + ".ts"
+print(json.dumps({"findings": [
+  {"Id": "PrRisk-HotspotChurn", "Rule": "PrRisk", "Message": "Hotspot detected: a changed file has 12 commits in the last 90 days (threshold 10).", "File": hostile},
+  {"Id": "PrRisk-CyclomaticComplexity", "Rule": "PrRisk", "Message": "Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 30.", "File": long_path},
+  {"Id": "PrRisk-DeletesUnderPath", "Rule": "PrRisk", "Message": "PR deletes files under '"'"'```'"'"'. Verify this is intentional.", "File": ""}]}))' > "${dir}/findings.json"
+  local cut
+  cut="$(python3 -c 'print("src/" + "b" * 195 + "…")')"
+  why_check hostile "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>
+
+EIP rates this pull request **Medium** risk. No risk tier is available, so the rating comes from the findings and the size of the change.
+
+- Deletes under sensitive paths were detected.
+
+${advisory}
+</details>
+MD
+)"
+  # The same files with a valid tier: the paragraph and bullets carry the sanitised paths.
+  python3 - "${dir}/run-summary.json" <<'PYFIX'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["PrRiskMetrics"]["RiskTier"] = "High"
+json.dump(doc, open(sys.argv[1], "w"))
+PYFIX
+  why_check hostile-paths "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>High</strong> risk</summary>
+
+EIP rates this pull request **High** risk. \`src/x </details><img src=x>@acme-co/team.ts\` changed 12 times in the last 90 days, so it is a hotspot where defects cluster. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`${cut}\` contributes the most (30). Review \`src/x </details><img src=x>@acme-co/team.ts\` and \`${cut}\` first.
+
+- \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/\\\`x\\\` &lt;/details&gt;&lt;img src=x&gt;&#64;acme-co/team.ts
+- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): \\[a\\]\\(https://example.test\\) &lt;\\!-- x --&gt;
+- \`PrRisk-DeletesUnderPath\` (FilesTouched, score 0.00)
+- \`PrRisk-[x](https://example.test)\`
+
+${advisory}
+</details>
+MD
+)"
+}
+
+# Older run summaries: a tier and signals without DimensionScores, ReviewEffort or HeadSha (before 1.7) still give a
+# paragraph from the findings and the counts; no run summary at all falls back to the findings.
+why_older() {
+  local dir
+  dir="$(why_dir older)"
+  echo '{"ChangedFileCount":45,"DiffLineCount":900,"PrRiskMetrics":{"RiskTier":"Medium","TriggeredSignals":["PrRisk-ChangedFilesOver","PrRisk-HotspotChurn"]}}' > "${dir}/run-summary.json"
+  echo '{"findings":[{"Id":"PrRisk-HotspotChurn","Rule":"PrRisk","Message":"Hotspot detected.","File":"src/orders/cart.ts"}]}' > "${dir}/findings.json"
+  why_check older-summary "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>
+
+EIP rates this pull request **Medium** risk. It changes 45 files (900 lines). \`src/orders/cart.ts\` changed often in recent history, so it is a hotspot where defects cluster. Review the scope of the change and \`src/orders/cart.ts\` first.
+
+- \`PrRisk-ChangedFilesOver\`
+- \`PrRisk-HotspotChurn\`
+
+${advisory}
+</details>
+MD
+)"
+  dir="$(why_dir no-summary)"
+  echo '{"changedFileCount":50,"findings":[{"Id":"PrRisk-ChangedFilesOver","Rule":"PrRisk","Message":"m","File":""}]}' > "${dir}/findings.json"
+  why_check no-summary "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>
+
+EIP rates this pull request **Medium** risk. No risk tier is available, so the rating comes from the findings and the size of the change.
+
+- Medium-to-large scope (50 files touched).
+- Changed-file threshold was exceeded.
+
+${advisory}
+</details>
+MD
+)"
+}
+
+# A delete under a sensitive path without a size signal says only what is deleted.
+why_deletes_only() {
+  local dir
+  dir="$(why_dir deletes-only)"
+  cat > "${dir}/run-summary.json" <<'JSON'
+{"PrRiskMetrics":{"RiskTier":"Low","RiskScore":30,"TriggeredSignals":["PrRisk-DeletesUnderPath"],
+ "DimensionScores":[{"Name":"FilesTouched","RawScore":0.2,"Level":"Low","Summary":"3 file(s) changed, 40 diff lines."}]}}
+JSON
+  echo '{"findings":[{"Id":"PrRisk-DeletesUnderPath","Rule":"PrRisk","Message":"PR deletes files under '"'"'db/migrations/'"'"'. Verify this is intentional.","File":""}]}' > "${dir}/findings.json"
+  why_check deletes-only "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Low</strong> risk</summary>
+
+EIP rates this pull request **Low** risk (score 30/100). It deletes files under \`db/migrations/\`. Review \`db/migrations/\` first.
+
+- \`PrRisk-DeletesUnderPath\` (FilesTouched, score 0.20): 3 file\\(s\\) changed, 40 diff lines.
+
+${advisory}
+</details>
+MD
+)"
+}
+
 snapshot_case
 cap_case
 empty_case
 hostile_case
+why_medium
+why_high
+why_low
+why_no_signals
+why_hostile
+why_older
+why_deletes_only
 
 exit "${failures}"
