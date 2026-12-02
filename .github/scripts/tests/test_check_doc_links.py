@@ -58,6 +58,14 @@ class CheckDocLinksTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("images/q.png", problems[0])
 
+    def test_reference_definitions_are_checked(self):
+        self.write("a.md", "# A\n\n## Part\n")
+        self.write("b.md", "See [x][one], [y][two] and [z][three].\n\n[one]: a.md#part\n[two]: <nope.md>\n[three]: a.md#absent \"Title\"\n[four]: https://example.com/x\n[^1]: a footnote, not a link\n")
+        problems = self.check("b.md")
+        self.assertEqual(len(problems), 2)
+        self.assertIn("missing file nope.md", problems[0])
+        self.assertIn("'#absent'", problems[1])
+
 
 if __name__ == "__main__":
     unittest.main()

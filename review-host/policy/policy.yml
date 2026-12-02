@@ -65,7 +65,7 @@ prRisk:
     testImpact: 0.14
     riskUnknowns: 0.10
 
-# AI code review (Azure AI Foundry / Azure OpenAI). Credentials via env vars.
+# AI code review (providers: Azure OpenAI / Azure AI Foundry, OpenAI, OpenAI-compatible servers and gateways, Anthropic, Ollama). Credentials via env vars.
 ai:
   enabled: false
   provider: azure-openai    # azure-openai | openai | openai-compatible | anthropic | ollama (see docs/ai-providers.md); an unknown value skips AI review with an EIP-Config note

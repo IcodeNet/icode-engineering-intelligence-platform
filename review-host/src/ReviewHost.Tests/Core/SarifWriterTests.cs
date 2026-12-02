@@ -39,6 +39,15 @@ public class SarifWriterTests : IDisposable
     }
 
     [Fact]
+    public void Write_SetsTheColumnKindToUtf16CodeUnits()
+    {
+        SarifWriter.Write(OutputPath, Array.Empty<Finding>(), "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        Assert.Equal("utf16CodeUnits", doc.RootElement.GetProperty("runs")[0].GetProperty("columnKind").GetString());
+    }
+
+    [Fact]
     public void Write_WithFindings_ProducesCorrectResults()
     {
         var findings = new[]
