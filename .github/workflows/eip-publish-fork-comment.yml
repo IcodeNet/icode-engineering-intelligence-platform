@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       eip-ref:
-        description: "EIP repo ref (a commit SHA, tag or branch) that supplies the publisher script. Pin the full commit SHA of a release tag; the script accepts a 40-character SHA or a v* tag and refuses anything else. Use the same value as the eip-ref of the review workflow."
+        description: "EIP repo ref (a commit SHA, tag or branch) that supplies the publisher script. Pin the full commit SHA of a release tag; the script accepts a 40-character SHA or a release tag that starts with v and a digit, and refuses anything else. Use the same value as the eip-ref of the review workflow."
         required: true
         type: string
       artifact-prefix:
