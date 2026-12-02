@@ -33,6 +33,7 @@ dotnet test review-host/ReviewHost.slnx -c Release --no-build --logger "console;
 python3 -m pip install pyyaml   # only if `import yaml` fails
 python3 -m unittest discover -s reporting/tests -v
 python3 .github/scripts/check-doc-links.py docs README.md   # relative Markdown links and anchors resolve
+python3 .github/scripts/check-doc-facts.py   # docs agree with the code: schema versions, workflow and action inputs, reason codes, providers
 ```
 
 Warnings are errors in the .NET build. Run the golden drift check whenever plugin output or golden cases change.
