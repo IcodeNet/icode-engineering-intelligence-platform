@@ -102,6 +102,9 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(check["env"]["EIP_COMMENT_BODY"], "${{ github.event.comment.body }}")
         record = next(s for s in JOBS["record"]["steps"] if "run" in s)
         self.assertEqual(record["env"]["EIP_REASON"], "${{ needs.check.outputs.reason }}")
+        self.assertEqual(record["env"]["EIP_HEAD_SHA"], "${{ needs.check.outputs.head-sha }}")
+        self.assertEqual(record["env"]["EIP_RUN_ATTEMPT"], "${{ github.run_attempt }}")
+        self.assertEqual(JOBS["check"]["outputs"]["head-sha"], "${{ steps.check.outputs.head-sha }}")
 
     def test_comment_body_appears_only_in_env_and_the_job_condition(self):
         lines = [line.strip() for line in TEXT.splitlines() if "github.event.comment.body" in line]
@@ -115,6 +118,9 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
 class CallerTemplateTests(unittest.TestCase):
     def test_trigger_is_new_issue_comments(self):
         self.assertEqual(on(TEMPLATE), {"issue_comment": {"types": ["created"]}})
+
+    def test_concurrency_is_per_comment(self):
+        self.assertEqual(TEMPLATE["concurrency"], {"group": "eip-baseline-command-${{ github.event.comment.id }}"})
 
     def test_permissions_are_the_ceiling_of_the_called_jobs(self):
         self.assertEqual(TEMPLATE["permissions"], {"actions": "read", "contents": "write", "pull-requests": "write"})

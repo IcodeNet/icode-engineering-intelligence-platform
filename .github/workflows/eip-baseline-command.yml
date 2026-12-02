@@ -9,7 +9,8 @@ name: EIP Baseline Command (Reusable)
 #   - only a comment on a pull request, from a user (not a bot) whose REST collaborators permission is write, maintain or
 #     admin, is acted on; the comment must match a strict pattern, and the reason reaches the script through env only and
 #     is reduced to a safe character set;
-#   - the finding id must be a v2 fingerprint in the findings.json artefact of the pull request's head commit;
+#   - the pull request must come from a branch of this repository (a fork controls its own findings artefact), and the
+#     finding id must be a v2 fingerprint in the findings.json artefact of the pull request's head commit;
 #   - the job that reads has read permissions only; write permissions are on the job that opens the decisions pull
 #     request, and the default branch changes only when a person merges that pull request.
 
@@ -50,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read          # list and download the findings artefact of the pull request's head commit
+      actions: read          # list the runs of the pull request's head commit and download their findings artefact
       pull-requests: read    # read the pull request's state and head commit
     outputs:
       outcome: ${{ steps.check.outputs.outcome }}
@@ -61,6 +62,7 @@ jobs:
       login: ${{ steps.check.outputs.login }}
       rule: ${{ steps.check.outputs.rule }}
       reason: ${{ steps.check.outputs.reason }}
+      head-sha: ${{ steps.check.outputs.head-sha }}
 
     steps:
       # The EIP repository at a pinned ref, only for the script. This is not the pull request: nothing of it is checked out.
@@ -114,12 +116,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EIP_REPOSITORY: ${{ github.repository }}
           EIP_RUN_ID: ${{ github.run_id }}
+          EIP_RUN_ATTEMPT: ${{ github.run_attempt }}
           EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
           EIP_VERB: ${{ needs.check.outputs.verb }}
           EIP_FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
           EIP_COMMENTER: ${{ needs.check.outputs.login }}
           EIP_RULE: ${{ needs.check.outputs.rule }}
           EIP_REASON: ${{ needs.check.outputs.reason }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
           EIP_DECISIONS_PATH: ${{ inputs.decisions-path }}
         run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py open-pr
 

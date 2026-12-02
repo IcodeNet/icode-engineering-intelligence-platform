@@ -29,6 +29,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -38,7 +39,32 @@ from pathlib import Path
 _SIBLING = importlib.util.spec_from_file_location("publish_fork_comment", Path(__file__).resolve().parent / "publish-fork-comment.py")
 _pub = importlib.util.module_from_spec(_SIBLING)
 _SIBLING.loader.exec_module(_pub)
-Gh = _pub.Gh
+
+
+class Gh(_pub.Gh):
+    """The publisher's `gh api` wrapper, plus a GET that tells a missing resource (HTTP 404) apart from other failures."""
+
+    def get_optional(self, path):
+        """The JSON answer of a GET, or None when the status is 404. Any other failure raises RuntimeError."""
+        cmd = [self.gh, "api", "--include", "-H", "Accept: application/vnd.github+json", path]
+        result = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+        status, body = parse_included(result.stdout.decode("utf-8", "replace"))
+        if status == 404:
+            return None
+        if result.returncode != 0 or status is None or not 200 <= status < 300:
+            raise RuntimeError(f"gh api GET {path} failed with status {status}: {result.stderr.decode('utf-8', 'replace').strip()[:300]}")
+        return json.loads(body) if body.strip() else None
+
+
+def parse_included(text):
+    """(status, body) from `gh api --include` output: the status line, headers, a blank line, then the body."""
+    text = text.replace("\r\n", "\n")
+    match = re.match(r"HTTP/[0-9.]+ ([0-9]{3})", text)
+    if not match:
+        return None, ""
+    head, _, body = text.partition("\n\n")
+    return int(match.group(1)), body
+
 Refused = _pub.Refused
 read_expected_member = _pub.read_expected_member
 
@@ -47,12 +73,12 @@ SCHEMA_VERSION = "1.0"
 SUPPORTED_VERSION = re.compile(r"^1\.[0-9]+\Z")
 FINGERPRINT = re.compile(r"[0-9a-f]{32}")
 RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
-LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+# GitHub logins, plus `_` for Enterprise Managed User logins (for example `dev-user_acme`).
+LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})")
 # One line, nothing else: `/eip dismiss <id> <reason>` or `/eip accept <id>`. Single spaces or tabs between the parts.
 COMMAND = re.compile(r"/eip[ \t]+(dismiss|accept)[ \t]+([0-9a-f]{32})(?:[ \t]+(\S.*))?")
 DECISIONS = {"dismiss": "dismissed", "accept": "accepted"}
 ALLOWED_PERMISSIONS = {"admin", "write"}
-ALLOWED_ROLES = {"admin", "maintain", "write"}
 REASON_MAX = 200
 COMMENT_MAX = 1000
 ZIP_CAP = 10 * 1024 * 1024
@@ -63,6 +89,7 @@ DOC_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/b
 
 REJECTIONS = {
     "not-open": "the pull request is not open",
+    "fork-pr": "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository or after merge.",
     "no-artefact": "no findings artefact exists for the pull request's head commit (the review may not have run yet, or its artefacts expired)",
     "unknown-id": "the finding id is not in the findings of the pull request's head commit",
     "no-reason": "`/eip dismiss` needs a reason after the finding id",
@@ -106,15 +133,17 @@ def parse_command(body):
     return match.group(1), match.group(2), match.group(3)
 
 
-_REASON_KEEP = re.compile(r"[^\w .,;:()'/+=%&?!-]", re.UNICODE)
+_REASON_KEEP = re.compile(r"[^\w .,;:()'/+=%?!-]", re.UNICODE)
+_WWW = re.compile(r"(?i)\b(www)\.")
 
 
 def sanitise_reason(raw):
     """Reduce a reason to plain text that cannot inject Markdown, HTML, mentions, workflow commands or outputs.
 
     Unicode is normalised (NFKC); every character outside letters, digits, `_`, space and `.,;:()'/+=%&?!-` becomes a space
-    (so `@`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go); a run of colons becomes
-    a space; white space is collapsed;
+    (so `@`, `&`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go); a run of colons
+    becomes a space, `//` becomes `/ /` and a word-initial `www.` becomes `www .`, so no workflow command or link forms;
+    white space is collapsed;
     the text is cut to REASON_MAX characters. Returns "" when nothing readable is left.
     """
     if not isinstance(raw, str):
@@ -123,6 +152,8 @@ def sanitise_reason(raw):
     text = "".join(" " if unicodedata.category(ch).startswith("C") else ch for ch in text)
     text = _REASON_KEEP.sub(" ", text)
     text = re.sub(r":{2,}", " ", text)  # no `::` sequence, so the text can never form a workflow command
+    text = re.sub(r"/{2,}", "/ /", text)  # no `//`, so `scheme://host` cannot become a link
+    text = _WWW.sub(r"\1 .", text)  # no `www.` at the start of a word, so a bare host cannot become a link
     text = re.sub(r"\s+", " ", text).strip()
     text = text[:REASON_MAX].rstrip()
     return text if re.search(r"[^\W_]", text) else ""
@@ -133,12 +164,14 @@ def is_bot(login, user_type):
 
 
 def permission_allows(answer):
-    """True when the collaborators permission answer gives write, maintain or admin. Anything malformed is false."""
+    """True when the collaborators permission answer's `permission` is admin or write (maintain reports write).
+
+    Only `permission` is read: `role_name` can name a custom role, so it is not trusted. Anything malformed is false.
+    """
     if not isinstance(answer, dict):
         return False
-    role = answer.get("role_name")
     permission = answer.get("permission")
-    return (isinstance(role, str) and role in ALLOWED_ROLES) or (isinstance(permission, str) and permission in ALLOWED_PERMISSIONS)
+    return isinstance(permission, str) and permission in ALLOWED_PERMISSIONS
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -166,14 +199,23 @@ def finding_ids(findings_bytes):
 
 
 def fetch_findings(gh, repo, artefact_name, head_sha, work_dir):
-    """The bytes of findings.json from the newest unexpired `<prefix>-findings` artefact of a run on `head_sha`."""
+    """The bytes of findings.json from the newest unexpired `<prefix>-findings` artefact of a run on `head_sha`.
+
+    The runs of the head commit are listed first (`actions/runs?head_sha=`), then the artefacts of each run, so the
+    lookup does not depend on how many artefacts the repository holds.
+    """
     query = urllib.parse.quote(artefact_name, safe="")
-    listing = gh.api(f"repos/{repo}/actions/artifacts?name={query}&per_page=100") or {}
-    found = [
-        a for a in listing.get("artifacts", [])
-        if isinstance(a, dict) and a.get("name") == artefact_name and not a.get("expired")
-        and isinstance(a.get("workflow_run"), dict) and a["workflow_run"].get("head_sha") == head_sha
-    ]
+    runs = (gh.api(f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100") or {}).get("workflow_runs", [])
+    found = []
+    for run in runs if isinstance(runs, list) else []:
+        if not isinstance(run, dict) or type(run.get("id")) is not int or run.get("head_sha") != head_sha:
+            continue
+        listing = gh.api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={query}&per_page=100") or {}
+        found += [
+            a for a in listing.get("artifacts", [])
+            if isinstance(a, dict) and a.get("name") == artefact_name and not a.get("expired")
+            and isinstance(a.get("workflow_run"), dict) and a["workflow_run"].get("head_sha") == head_sha
+        ]
     if not found:
         raise Rejected("no-artefact")
     artefact = max(found, key=lambda a: (str(a.get("created_at") or ""), a.get("id") if type(a.get("id")) is int else 0))
@@ -230,6 +272,7 @@ def make_entry(values, now=None):
         "rule": values["rule"] or None,
         "decidedBy": values["login"],
         "sourcePullRequest": int(values["pr"]),
+        "sourceHeadSha": values["head_sha"],
         "recordedAt": (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     return entry
@@ -258,6 +301,7 @@ def validate_values(environ):
         "verb": _need(environ, "EIP_VERB", r"dismiss|accept"),
         "fingerprint": _need(environ, "EIP_FINGERPRINT", FINGERPRINT.pattern),
         "login": _need(environ, "EIP_COMMENTER", LOGIN.pattern),
+        "head_sha": _need(environ, "EIP_HEAD_SHA", r"[0-9a-f]{40}"),
         "rule": environ.get("EIP_RULE", ""),
         "reason": sanitise_reason(environ.get("EIP_REASON", "")),
         "path": environ.get("EIP_DECISIONS_PATH", ""),
@@ -319,6 +363,12 @@ def run_check(gh, environ, work_dir):
         head_sha = (pull.get("head") or {}).get("sha")
         if pull.get("state") != "open" or not (isinstance(head_sha, str) and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
             raise Rejected("not-open")
+        # The findings artefact of a fork pull request comes from a run whose files the fork controls, so its fingerprints
+        # and rule names prove nothing. Only a pull request from a branch of this repository is checked against it.
+        head_repo = (pull.get("head") or {}).get("repo")
+        head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+        if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
+            raise Rejected("fork-pr")
         ids = finding_ids(fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir))
         if fingerprint not in ids:
             raise Rejected("unknown-id")
@@ -332,12 +382,9 @@ def run_check(gh, environ, work_dir):
 def _contents(gh, repo, path, ref):
     """(text, sha) of a file on `ref`, or (None, None) when it does not exist."""
     quoted = urllib.parse.quote(path)
-    try:
-        answer = gh.api(f"repos/{repo}/contents/{quoted}?ref={urllib.parse.quote(ref, safe='')}")
-    except RuntimeError as err:
-        if "404" in str(err):
-            return None, None
-        raise
+    answer = gh.get_optional(f"repos/{repo}/contents/{quoted}?ref={urllib.parse.quote(ref, safe='')}")
+    if answer is None:
+        return None, None
     if not isinstance(answer, dict) or answer.get("type") != "file" or answer.get("encoding") != "base64":
         raise Rejected("bad-decisions-file")
     if type(answer.get("size")) is not int or answer["size"] > DECISIONS_CAP:
@@ -365,6 +412,7 @@ def pull_request_body(values, path):
     lines += [
         f"| Decided by | `{values['login']}` |",
         f"| Source pull request | #{values['pr']} |",
+        f"| Source head commit | `{values['head_sha']}` |",
         f"| File | `{path}` |",
         "",
         f"Opened by the EIP baseline command workflow from a comment on the source pull request. Review it like any other change; see [Baseline decisions]({DOC_URL}).",
@@ -377,6 +425,7 @@ def run_open_pr(gh, environ, now=None):
     values = validate_values(environ)
     repo, path = values["repo"], values["path"]
     run_id = _need(environ, "EIP_RUN_ID", r"[0-9]{1,20}")
+    run_attempt = _need(environ, "EIP_RUN_ATTEMPT", r"[1-9][0-9]{0,4}")
     meta = gh.api(f"repos/{repo}") or {}
     default = meta.get("default_branch")
     if not (isinstance(default, str) and re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", default)):
@@ -387,26 +436,35 @@ def run_open_pr(gh, environ, now=None):
         raise ConfigError("the default branch head could not be read")
     text, file_sha = _contents(gh, repo, path, default)
     new_text = apply_decision(text, make_entry(values, now))
-    branch = f"eip-baseline/{values['verb']}-{values['fingerprint'][:12]}-{run_id}"
+    branch = f"eip-baseline/{values['verb']}-{values['fingerprint'][:12]}-{run_id}-{run_attempt}"
     gh.api(f"repos/{repo}/git/refs", method="POST", payload={"ref": f"refs/heads/{branch}", "sha": base_sha})
-    put = {
-        "message": f"EIP baseline: {DECISIONS[values['verb']]} finding {values['fingerprint']}",
-        "content": base64.b64encode(new_text.encode("utf-8")).decode("ascii"),
-        "branch": branch,
-    }
-    if file_sha:
-        put["sha"] = file_sha
-    gh.api(f"repos/{repo}/contents/{urllib.parse.quote(path)}", method="PUT", payload=put)
-    pull = gh.api(f"repos/{repo}/pulls", method="POST", payload={
-        "title": f"EIP baseline: {DECISIONS[values['verb']]} finding {values['fingerprint'][:12]}",
-        "head": branch,
-        "base": default,
-        "body": pull_request_body(values, path),
-    }) or {}
-    url = pull.get("html_url")
-    number = pull.get("number")
-    if not (isinstance(url, str) and url.startswith("https://") and type(number) is int):
-        raise ConfigError("the decisions pull request was not created")
+    # The branch exists from here on. If writing the file or opening the pull request fails, the branch is deleted again
+    # so no half-made decision branch is left behind.
+    try:
+        put = {
+            "message": f"EIP baseline: {DECISIONS[values['verb']]} finding {values['fingerprint']}",
+            "content": base64.b64encode(new_text.encode("utf-8")).decode("ascii"),
+            "branch": branch,
+        }
+        if file_sha:
+            put["sha"] = file_sha
+        gh.api(f"repos/{repo}/contents/{urllib.parse.quote(path)}", method="PUT", payload=put)
+        pull = gh.api(f"repos/{repo}/pulls", method="POST", payload={
+            "title": f"EIP baseline: {DECISIONS[values['verb']]} finding {values['fingerprint'][:12]}",
+            "head": branch,
+            "base": default,
+            "body": pull_request_body(values, path),
+        }) or {}
+        url = pull.get("html_url")
+        number = pull.get("number")
+        if not (isinstance(url, str) and url.startswith("https://") and type(number) is int):
+            raise ConfigError("the decisions pull request was not created")
+    except Exception:
+        try:
+            gh.api(f"repos/{repo}/git/refs/heads/{urllib.parse.quote(branch)}", method="DELETE")
+        except RuntimeError as err:
+            print(f"::warning title=EIP baseline command::the branch {branch} could not be deleted: {str(err)[:200]}")
+        raise
     gh.api(f"repos/{repo}/issues/{values['pr']}/comments", method="POST", payload={
         "body": f"EIP recorded the decision **{DECISIONS[values['verb']]}** on finding `{values['fingerprint']}` in pull request #{number}. "
                 f"It takes effect once that pull request is reviewed and merged into `{default}`.",
@@ -423,7 +481,10 @@ def run_reply(gh, environ):
         raise ConfigError("EIP_CODE is not a known rejection")
     fingerprint = environ.get("EIP_FINGERPRINT", "")
     subject = f" on finding `{fingerprint}`" if FINGERPRINT.fullmatch(fingerprint) else ""
-    body = f"EIP did not record the decision{subject}: {REJECTIONS[code]}. See [Baseline decisions]({DOC_URL})."
+    if code == "fork-pr":
+        body = REJECTIONS[code]
+    else:
+        body = f"EIP did not record the decision{subject}: {REJECTIONS[code]}. See [Baseline decisions]({DOC_URL})."
     gh.api(f"repos/{repo}/issues/{pr}/comments", method="POST", payload={"body": body})
     return body
 

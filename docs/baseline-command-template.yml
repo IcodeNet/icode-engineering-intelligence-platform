@@ -13,8 +13,9 @@ permissions:
   contents: write
   pull-requests: write
 
+# One group per comment, so two commands on the same pull request do not cancel each other.
 concurrency:
-  group: eip-baseline-command-${{ github.event.issue.number }}
+  group: eip-baseline-command-${{ github.event.comment.id }}
 
 jobs:
   baseline-command:

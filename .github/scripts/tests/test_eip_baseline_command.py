@@ -53,6 +53,15 @@ class FakeGh:
                 return value
         return None
 
+    def get_optional(self, path):
+        self.calls.append(("GET", path, None))
+        for (m, prefix), value in self.answers.items():
+            if m == "GET" and path.startswith(prefix):
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        return None
+
     def download(self, path, dest):
         self.calls.append(("DOWNLOAD", path, None))
         Path(dest).write_bytes(self.artefact)
@@ -68,9 +77,13 @@ def check_env(body, login="dev-user", user_type="User"):
     }
 
 
-def check_gh(permission=None, state="open", artefacts=None, artefact=None):
+def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_repo=None, runs=None):
     if permission is None:
         permission = {"permission": "write", "role_name": "write"}
+    if head_repo is None:
+        head_repo = {"full_name": "Acme-Co/Acme-Orders-Web"}
+    if runs is None:
+        runs = [{"id": 5, "head_sha": HEAD}]
     if artefacts is None:
         artefacts = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": 500,
                       "created_at": "2030-01-01T00:00:00Z", "workflow_run": {"id": 5, "head_sha": HEAD}}]
@@ -78,8 +91,9 @@ def check_gh(permission=None, state="open", artefacts=None, artefact=None):
         artefact = findings_zip([{"Rule": "SecretScan", "fingerprintV2": FP}, {"Rule": "Arch", "fingerprintV2": OTHER_FP}])
     return FakeGh({
         ("GET", f"repos/{REPO}/collaborators/"): permission,
-        ("GET", f"repos/{REPO}/pulls/7"): {"state": state, "head": {"sha": HEAD}},
-        ("GET", f"repos/{REPO}/actions/artifacts"): {"artifacts": artefacts},
+        ("GET", f"repos/{REPO}/pulls/7"): {"state": state, "head": {"sha": HEAD, "repo": head_repo}},
+        ("GET", f"repos/{REPO}/actions/runs?head_sha={HEAD}"): {"workflow_runs": runs},
+        ("GET", f"repos/{REPO}/actions/runs/5/artifacts"): {"artifacts": artefacts},
     }, artefact)
 
 
@@ -113,10 +127,18 @@ class SanitiseReasonTests(unittest.TestCase):
         self.assertEqual(cmd.sanitise_reason("Synthetic key in a test fixture (not real)."), "Synthetic key in a test fixture (not real).")
 
     def test_active_characters_are_removed(self):
-        out = cmd.sanitise_reason("@octo-team <img src=x> `code` [link](https://example.test) | # * $(id) ::warning::x")
-        for bad in ("@", "<", ">", "`", "[", "]", "|", "#", "*", "$"):
+        out = cmd.sanitise_reason("@octo-team <img src=x> `code` [link](https://example.test) | # * $(id) ::warning::x &#64;a &amp;")
+        for bad in ("@", "&", "<", ">", "`", "[", "]", "|", "#", "*", "$"):
             self.assertNotIn(bad, out)
         self.assertNotIn("::warning::", out)
+
+    def test_links_are_broken(self):
+        out = cmd.sanitise_reason("see https://example.test/a//b and www.example.test or WWW.example.test, awww.ok")
+        self.assertNotIn("//", out)
+        self.assertNotIn("www.", out.lower().replace("awww.", ""))
+        self.assertIn("https:/ /example.test/a/ /b", out)
+        self.assertIn("www .example.test", out)
+        self.assertIn("awww.ok", out)
 
     def test_control_format_and_bidi_characters_are_removed(self):
         out = cmd.sanitise_reason("a\x00b‮c​d\x1b[31me")
@@ -135,9 +157,11 @@ class SanitiseReasonTests(unittest.TestCase):
 
 class GateTests(unittest.TestCase):
     def test_permission_answers(self):
-        allowed = [{"permission": "admin"}, {"permission": "write"}, {"permission": "write", "role_name": "maintain"},
-                   {"permission": "read", "role_name": "maintain"}]
-        refused = [{"permission": "read"}, {"permission": "none"}, {"permission": "read", "role_name": "triage"},
+        allowed = [{"permission": "admin"}, {"permission": "write"}, {"permission": "write", "role_name": "maintain"}]
+        # role_name is not trusted: a custom role can carry any name.
+        refused = [{"permission": "read", "role_name": "maintain"}, {"permission": "read", "role_name": "admin"},
+                   {"role_name": "write"}, {"permission": "maintain"},
+                   {"permission": "read"}, {"permission": "none"}, {"permission": "read", "role_name": "triage"},
                    {}, None, [], "write", {"permission": ["write"]}]
         for answer in allowed:
             self.assertTrue(cmd.permission_allows(answer), answer)
@@ -156,10 +180,46 @@ class CheckModeTests(unittest.TestCase):
         gh = check_gh()
         out = run_check(gh, check_env(f"/eip dismiss {FP} Synthetic fixture @someone"))
         self.assertEqual(out["outcome"], "accepted")
-        self.assertEqual((out["verb"], out["fingerprint"], out["rule"], out["login"], out["pr"]), ("dismiss", FP, "SecretScan", "dev-user", "7"))
+        self.assertEqual((out["verb"], out["fingerprint"], out["rule"], out["login"], out["pr"], out["head-sha"]), ("dismiss", FP, "SecretScan", "dev-user", "7", HEAD))
         self.assertEqual(out["reason"], "Synthetic fixture someone")
         self.assertEqual(gh.writes(), [])
         self.assertIn(("GET", f"repos/{REPO}/collaborators/dev-user/permission", None), gh.calls)
+
+    def test_managed_user_login_with_underscore_is_allowed(self):
+        gh = check_gh()
+        out = run_check(gh, check_env(f"/eip accept {FP}", login="dev-user_acme"))
+        self.assertEqual((out["outcome"], out["login"]), ("accepted", "dev-user_acme"))
+
+    def test_fork_pull_request_is_rejected_before_the_artefact_is_read(self):
+        for head_repo in ({"full_name": "dev-user/acme-orders-web"}, {"full_name": None}, {}, "x"):
+            gh = check_gh(head_repo=head_repo)
+            out = run_check(gh, check_env(f"/eip dismiss {FP} reason"))
+            self.assertEqual((out["outcome"], out["code"]), ("rejected", "fork-pr"), head_repo)
+            self.assertFalse([c for c in gh.calls if "actions/" in c[1] or c[0] == "DOWNLOAD"], head_repo)
+            self.assertEqual(gh.writes(), [])
+        # A deleted head repository (null) counts as a fork.
+        gh = FakeGh({
+            ("GET", f"repos/{REPO}/collaborators/"): {"permission": "admin"},
+            ("GET", f"repos/{REPO}/pulls/7"): {"state": "open", "head": {"sha": HEAD, "repo": None}},
+        })
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "fork-pr")
+
+    def test_fork_reply_is_the_fixed_message(self):
+        gh = FakeGh()
+        body = cmd.run_reply(gh, {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "fork-pr", "EIP_FINGERPRINT": FP})
+        self.assertEqual(body, "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository or after merge.")
+
+    def test_artefacts_are_looked_up_through_the_runs_of_the_head_commit(self):
+        gh = check_gh()
+        run_check(gh, check_env(f"/eip accept {FP}"))
+        paths = [c[1] for c in gh.calls]
+        self.assertIn(f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100", paths)
+        self.assertIn(f"repos/{REPO}/actions/runs/5/artifacts?name=eip-findings&per_page=100", paths)
+        self.assertFalse([p for p in paths if p.startswith(f"repos/{REPO}/actions/artifacts?")])
+
+    def test_run_of_another_commit_is_not_read(self):
+        gh = check_gh(runs=[{"id": 5, "head_sha": "c" * 40}])
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-artefact")
 
     def test_maintain_role_is_allowed(self):
         out = run_check(check_gh(permission={"permission": "write", "role_name": "maintain"}), check_env(f"/eip accept {FP}"))
@@ -234,7 +294,7 @@ class CheckModeTests(unittest.TestCase):
 
 class ApplyDecisionTests(unittest.TestCase):
     ENTRY = {"fingerprint": FP, "decision": "dismissed", "reason": "Synthetic fixture", "rule": "SecretScan",
-             "decidedBy": "dev-user", "sourcePullRequest": 7, "recordedAt": "2030-01-02T03:04:05Z"}
+             "decidedBy": "dev-user", "sourcePullRequest": 7, "sourceHeadSha": HEAD, "recordedAt": "2030-01-02T03:04:05Z"}
 
     def test_new_file(self):
         doc = json.loads(cmd.apply_decision(None, self.ENTRY))
@@ -267,7 +327,7 @@ class ApplyDecisionTests(unittest.TestCase):
 
 def record_env(**overrides):
     env = {
-        "EIP_REPOSITORY": REPO, "EIP_RUN_ID": "99", "EIP_PR_NUMBER": "7", "EIP_VERB": "dismiss", "EIP_FINGERPRINT": FP,
+        "EIP_REPOSITORY": REPO, "EIP_RUN_ID": "99", "EIP_RUN_ATTEMPT": "2", "EIP_HEAD_SHA": HEAD, "EIP_PR_NUMBER": "7", "EIP_VERB": "dismiss", "EIP_FINGERPRINT": FP,
         "EIP_COMMENTER": "dev-user", "EIP_RULE": "SecretScan", "EIP_REASON": "Synthetic fixture",
         "EIP_DECISIONS_PATH": ".github/eip/baseline-decisions.json",
     }
@@ -275,8 +335,8 @@ def record_env(**overrides):
     return env
 
 
-def record_gh(existing=None):
-    contents = RuntimeError("gh: Not Found (HTTP 404)")
+def record_gh(existing=None, extra=None):
+    contents = None  # get_optional answers None for a 404
     if existing is not None:
         raw = existing.encode("utf-8")
         contents = {"type": "file", "encoding": "base64", "size": len(raw), "sha": "f" * 40, "content": base64.b64encode(raw).decode()}
@@ -285,6 +345,7 @@ def record_gh(existing=None):
         ("GET", f"repos/{REPO}/git/ref/heads/main"): {"object": {"sha": BASE}},
         ("GET", f"repos/{REPO}"): {"default_branch": "main"},
         ("POST", f"repos/{REPO}/pulls"): {"number": 8, "html_url": f"https://github.com/{REPO}/pull/8"},
+        **(extra or {}),
     })
 
 
@@ -306,7 +367,7 @@ class OpenPullRequestTests(unittest.TestCase):
             ("POST", f"repos/{REPO}/issues/7/comments"),
         ])
         branch = writes[0][2]["ref"]
-        self.assertEqual(branch, f"refs/heads/eip-baseline/dismiss-{FP[:12]}-99")
+        self.assertEqual(branch, f"refs/heads/eip-baseline/dismiss-{FP[:12]}-99-2")
         self.assertEqual(writes[0][2]["sha"], BASE)
         put = writes[1][2]
         self.assertEqual(put["branch"], branch[len("refs/heads/"):])
@@ -314,7 +375,7 @@ class OpenPullRequestTests(unittest.TestCase):
         doc = json.loads(base64.b64decode(put["content"]))
         self.assertEqual(doc["decisions"], [{
             "fingerprint": FP, "decision": "dismissed", "reason": "Synthetic fixture", "rule": "SecretScan",
-            "decidedBy": "dev-user", "sourcePullRequest": 7, "recordedAt": "2030-01-02T03:04:05Z"}])
+            "decidedBy": "dev-user", "sourcePullRequest": 7, "sourceHeadSha": HEAD, "recordedAt": "2030-01-02T03:04:05Z"}])
         pull = writes[2][2]
         self.assertEqual((pull["base"], pull["head"]), ("main", put["branch"]))
         self.assertIn("`dev-user`", pull["body"])
@@ -339,11 +400,26 @@ class OpenPullRequestTests(unittest.TestCase):
                 self.assertTrue(payload["branch"].startswith("eip-baseline/"))
             self.assertNotIn("merge", path)
 
+    def test_branch_is_deleted_when_a_later_step_fails(self):
+        for failing in (("PUT", f"repos/{REPO}/contents/"), ("POST", f"repos/{REPO}/pulls")):
+            gh = record_gh(extra={failing: RuntimeError("gh api failed: HTTP 422")})
+            with self.assertRaises(RuntimeError), redirect_stdout(io.StringIO()):
+                cmd.run_open_pr(gh, record_env(), now=NOW)
+            self.assertEqual(gh.writes()[-1][:2], ("DELETE", f"repos/{REPO}/git/refs/heads/eip-baseline/dismiss-{FP[:12]}-99-2"), failing)
+            self.assertFalse([c for c in gh.writes() if c[1].endswith("/comments")], failing)
+
+    def test_missing_pull_request_answer_deletes_the_branch(self):
+        gh = record_gh(extra={("POST", f"repos/{REPO}/pulls"): {}})
+        with self.assertRaises(cmd.ConfigError), redirect_stdout(io.StringIO()):
+            cmd.run_open_pr(gh, record_env(), now=NOW)
+        self.assertEqual(gh.writes()[-1][0], "DELETE")
+
     def test_values_are_revalidated(self):
         bad = [
             {"EIP_FINGERPRINT": "x" * 32}, {"EIP_VERB": "delete"}, {"EIP_PR_NUMBER": "7; rm"},
             {"EIP_COMMENTER": "a b"}, {"EIP_REASON": "@@"}, {"EIP_DECISIONS_PATH": "../outside.json"},
             {"EIP_DECISIONS_PATH": "/etc/x.json"}, {"EIP_DECISIONS_PATH": ".github/eip/decisions.yml"},
+            {"EIP_HEAD_SHA": "abc"}, {"EIP_HEAD_SHA": ""},
         ]
         for override in bad:
             with self.assertRaises(cmd.ConfigError, msg=override):
@@ -359,6 +435,41 @@ class OpenPullRequestTests(unittest.TestCase):
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0][1], f"repos/{REPO}/issues/7/comments")
         self.assertIn("not a valid decisions file", writes[0][2]["body"])
+
+
+class IncludedResponseTests(unittest.TestCase):
+    def test_status_and_body(self):
+        self.assertEqual(cmd.parse_included('HTTP/2.0 404 Not Found\r\nContent-Type: application/json\r\n\r\n{"message":"Not Found"}'),
+                         (404, '{"message":"Not Found"}'))
+        self.assertEqual(cmd.parse_included("HTTP/2.0 200 OK\nX: y\n\n{}"), (200, "{}"))
+        self.assertEqual(cmd.parse_included("not a response"), (None, ""))
+        # A body that mentions 404 is not a 404.
+        self.assertEqual(cmd.parse_included('HTTP/2.0 200 OK\n\n{"name":"404.json"}')[0], 200)
+
+
+class GetOptionalTests(unittest.TestCase):
+    """Gh.get_optional against a stub `gh` that prints an included response and exits like gh does."""
+
+    def stub(self, output, code):
+        import stat
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [p.unlink() for p in d.iterdir()] and None or d.rmdir())
+        (d / "out").write_text(output)
+        path = d / "gh"
+        path.write_text(f"#!/bin/sh\ncat '{d / 'out'}'\nexit {code}\n")
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+        return cmd.Gh(str(path))
+
+    def test_404_is_none(self):
+        self.assertIsNone(self.stub('HTTP/2.0 404 Not Found\nA: b\n\n{"message":"Not Found"}', 1).get_optional("repos/x/y/contents/f"))
+
+    def test_200_is_the_answer(self):
+        self.assertEqual(self.stub('HTTP/2.0 200 OK\nA: b\n\n{"type":"file"}', 0).get_optional("repos/x/y/contents/f"), {"type": "file"})
+
+    def test_other_failures_raise(self):
+        for out, code in (('HTTP/2.0 403 Forbidden\n\n{"message":"404 in text"}', 1), ("", 1)):
+            with self.assertRaises(RuntimeError):
+                self.stub(out, code).get_optional("repos/x/y/contents/f")
 
 
 class ReplyTests(unittest.TestCase):

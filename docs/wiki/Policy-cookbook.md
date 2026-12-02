@@ -587,7 +587,7 @@ With the opt-in baseline command workflow, a maintainer comments `/eip dismiss <
 /eip accept fedcba9876543210fedcba9876543210
 ```
 
-- A comment holds one command on one line. Only a commenter with write, maintain or admin permission is acted on.
+- A comment holds one command on one line. Only a commenter with write, maintain or admin permission is acted on, and only on a pull request from a branch of the repository: a fork pull request is refused.
 - The decisions file is a reviewed record for tuning the policy. It does not suppress a finding: write a policy suppression with an expiry for that.
 
 The caller template, the trust boundary and the file format are in [Baseline decisions](../baseline-decisions.md).
