@@ -6,13 +6,22 @@ only through ``render_html.esc``. Numbers are formatted here. The HTML page has 
 resource and no inline style attribute, and uses the trend report's style block and Content-Security-Policy.
 """
 import html
+import re
 
 import render_html
 from aggregate import SKIP_REASONS
-from render_markdown import code, pct, table as md_table
+from render_markdown import clean, code, pct, table as md_table
 
 MAX_BODY_BYTES = 60000
 STATUS_TEXT = {"covered": "Covered", "proxy": "Proxy only", "not covered": "Not covered"}
+
+
+MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>|#&~@!()])")
+
+
+def heading(text):
+    """A one-line Markdown heading text: control characters become spaces and Markdown characters are escaped."""
+    return MARKDOWN_SPECIAL.sub(r"\\\1", clean(text, 120)) or "Delivery metrics"
 
 
 def num(value):
@@ -94,7 +103,7 @@ def render_markdown(report, title="Delivery metrics", repository=None):
         return pct(value) if percent else num(value)
 
     prs, ev = report["pullRequests"], report["deliveryEvents"]
-    lines = ["# " + title, ""]
+    lines = ["# " + heading(title), ""]
     if repository:
         lines += ["Repository: " + code(repository), ""]
     window = "the last {} days".format(report["windowDays"])

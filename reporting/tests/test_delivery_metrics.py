@@ -134,7 +134,7 @@ class BotAndRunTests(unittest.TestCase):
     def test_exclusion_reason(self):
         self.assertEqual(delivery.exclusion_reason({"authorType": "Bot"}), "bot")
         self.assertEqual(delivery.exclusion_reason({"authorType": "bot"}), "bot")
-        self.assertEqual(delivery.exclusion_reason({"authorType": "User", "labels": ["EIP-Delivery-Metrics"]}), "report-output")
+        self.assertEqual(delivery.exclusion_reason({"authorType": "User", "labels": ["EIP-Trend-Report"]}), "report-output")
         self.assertIsNone(delivery.exclusion_reason({"authorType": "User", "labels": ["bug"]}))
 
     def test_a_pull_request_with_no_runs_or_no_data_still_reports_an_empty_report(self):
@@ -366,6 +366,9 @@ class PullRequestFetchTests(unittest.TestCase):
         self.assertTrue(all(not r["reviewsChecked"] for r in doc["pullRequests"]))
         self.assertEqual(sum(1 for line in logs if "could not be read" in line), 1)
         self.assertEqual(len([c for c in gh.calls if "/pulls?" not in c]), delivery.MAX_DETAIL_FAILURES)
+        stopped = [line for line in logs if "Reading stopped" in line]
+        self.assertEqual(len(stopped), 1)
+        self.assertIn("remaining 3 pull requests", stopped[0])
 
     def test_list_failure_is_an_error_and_arguments_are_checked(self):
         with self.assertRaises(fetch_artifacts.FetchError):
@@ -404,6 +407,16 @@ class RenderTests(unittest.TestCase):
             self.assertIn(fragment, text)
             self.assertNotIn(fragment, outside)
         self.assertNotIn("\n# h", text)
+
+    def test_markdown_title_is_escaped_and_on_one_line(self):
+        report = build_report()
+        text = render_delivery.render_markdown(report, "Flow\n## Injected `x` [l](http://e) <b>@octocat</b>")
+        first = text.split("\n")[0]
+        self.assertTrue(first.startswith("# Flow "))
+        for raw in ("[l](", "<b>", "`x`", " @octocat"):
+            self.assertNotIn(raw, first)
+        self.assertNotIn("\n## Injected", text)
+        self.assertEqual(render_delivery.heading("\n"), "Delivery metrics")
 
     def test_html_escapes_untrusted_text_and_has_no_active_content(self):
         _, page = self.render()
@@ -523,6 +536,31 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("inputs.deployments-path", step["if"])
         self.assertIs(step["with"]["persist-credentials"], False)
         self.assertIn("sparse-checkout", step["with"])
+
+    def test_event_files_come_from_the_default_branch(self):
+        step = next(s for s in self.data["jobs"]["report"]["steps"] if s["name"] == "Checkout event files")
+        self.assertEqual(step["with"]["ref"], "${{ github.event.repository.default_branch }}")
+        self.assertNotIn("repository", step["with"])
+
+    def test_event_paths_are_validated_before_any_checkout(self):
+        steps = self.data["jobs"]["report"]["steps"]
+        names = [s["name"] for s in steps]
+        self.assertEqual(names[0], "Validate event paths")
+        self.assertLess(names.index("Validate event paths"), names.index("Checkout event files"))
+        script = steps[0]["run"]
+        self.assertNotIn("${{", script)
+
+        def run(deployments, incidents=""):
+            env = dict(os.environ, EIP_DEPLOYMENTS=deployments, EIP_INCIDENTS=incidents)
+            return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True).returncode
+
+        for good in ("", "events/deployments.json", "a.b/c_d-e/f.json"):
+            self.assertEqual(run(good), 0, good)
+        self.assertEqual(run("", "ops/incidents.json"), 0)
+        for bad in ("*", "events/*.json", "../x.json", "a/../b.json", "/etc/x", "a//b", "a/", "./x.json", "a/./b",
+                    "a b.json", "x.json\n*", "a" * 201, "$(id)", "x;y"):
+            self.assertEqual(run(bad), 1, repr(bad))
+            self.assertEqual(run("ok.json", bad), 1, repr(bad))
 
 
 if __name__ == "__main__":
