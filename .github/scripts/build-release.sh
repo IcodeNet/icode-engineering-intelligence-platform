@@ -54,7 +54,7 @@ echo "Building Review Host ${informational} (linux-x64, single file)"
   -o "${publish}"
 
 if [[ ! -f "${publish}/ReviewHost" || ! -x "${publish}/ReviewHost" ]]; then
-  echo "::error::dotnet publish did not produce an executable ${publish}/ReviewHost"
+  echo "::error::the publish did not produce an executable ${publish}/ReviewHost"
   exit 1
 fi
 

@@ -111,6 +111,66 @@ public class BaselineTests : IDisposable
         Assert.False(string.IsNullOrEmpty(error));
     }
 
+    [Theory]
+    [InlineData("\"1.0\"")]
+    [InlineData("\"1.9\"")]
+    [InlineData("\"1.10\"")]
+    public void Load_AcceptsMajorVersionOne(string version)
+    {
+        var path = Path.Combine(_dir, "versioned.json");
+        File.WriteAllText(path, "{\"schemaVersion\":" + version + ",\"fingerprints\":[\"x\"]}");
+        var loaded = BaselineStore.Load(path, out var error);
+        Assert.Null(error);
+        Assert.Equal(new[] { "x" }, loaded!.ToArray());
+    }
+
+    [Theory]
+    [InlineData("\"2.0\"")]
+    [InlineData("\"0.9\"")]
+    [InlineData("\"1\"")]
+    [InlineData("\"1.\"")]
+    [InlineData("\"1.0.1\"")]
+    [InlineData("\"1.0\\n\"")]
+    [InlineData("1.0")]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("[\"1.0\"]")]
+    public void Load_RefusesAnUnsupportedSchemaVersion_AndEveryFindingIsNew(string version)
+    {
+        var path = Path.Combine(_dir, "versioned.json");
+        File.WriteAllText(path, "{\"schemaVersion\":" + version + ",\"fingerprints\":[\"x\"]}");
+        Assert.Null(BaselineStore.Load(path, out var error));
+        Assert.Contains("schemaVersion", error);
+        AssertEveryFindingIsNew();
+    }
+
+    [Fact]
+    public void Load_RefusesAFileWithoutASchemaVersion_AndEveryFindingIsNew()
+    {
+        var path = Path.Combine(_dir, "unversioned.json");
+        File.WriteAllText(path, "{\"fingerprints\":[\"x\"]}");
+        Assert.Null(BaselineStore.Load(path, out var error));
+        Assert.Contains("schemaVersion", error);
+        AssertEveryFindingIsNew();
+
+        File.WriteAllText(path, "{\"findings\":[]}");
+        Assert.Null(BaselineStore.Load(path, out error));
+        Assert.Contains("schemaVersion", error);
+    }
+
+    // A refused baseline reaches Apply as null, which is the no-baseline behaviour: every finding is new and nothing is suppressed.
+    private static void AssertEveryFindingIsNew()
+    {
+        var findings = Prepare(Make("a", "a.ts", 3), Make("b", "b.ts", 9));
+        var (applied, summary) = BaselineStore.Apply(findings, null);
+        Assert.All(applied, f => Assert.Equal(FindingStatus.New, f.Status));
+        Assert.Equal(findings.Count, applied.Count);
+        Assert.False(summary.Provided);
+        Assert.Equal(2, summary.NewFindings);
+        Assert.Equal(0, summary.ExistingFindings);
+        Assert.Equal(0, summary.ResolvedCount);
+    }
+
     [Fact]
     public void Load_ReportsAMissingFile()
     {
@@ -176,7 +236,7 @@ public class BaselineTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var real = Path.Combine(_dir, "real.json");
-        File.WriteAllText(real, "{\"fingerprints\":[\"x\"]}");
+        File.WriteAllText(real, "{\"schemaVersion\":\"1.0\",\"fingerprints\":[\"x\"]}");
         var link = Path.Combine(_dir, "link.json");
         File.CreateSymbolicLink(link, real);
         Assert.Null(BaselineStore.Load(link, out var error));
@@ -195,12 +255,12 @@ public class BaselineTests : IDisposable
         var checkout = Path.Combine(_dir, "checkout");
         Directory.CreateDirectory(checkout);
         var inside = Path.Combine(checkout, "baseline.json");
-        File.WriteAllText(inside, "{\"fingerprints\":[\"x\"]}");
+        File.WriteAllText(inside, "{\"schemaVersion\":\"1.0\",\"fingerprints\":[\"x\"]}");
         Assert.Null(BaselineStore.Load(inside, out var error, checkout));
         Assert.Contains("inside the checkout", error);
 
         var outside = Path.Combine(_dir, "outside.json");
-        File.WriteAllText(outside, "{\"fingerprints\":[\"x\"]}");
+        File.WriteAllText(outside, "{\"schemaVersion\":\"1.0\",\"fingerprints\":[\"x\"]}");
         Assert.NotNull(BaselineStore.Load(outside, out _, checkout));
     }
 

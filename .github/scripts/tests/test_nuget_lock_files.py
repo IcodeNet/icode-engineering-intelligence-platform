@@ -18,14 +18,14 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 REVIEW_HOST = ROOT / "review-host"
 
-DOTNET = re.compile(r'(?:\bdotnet|"\$\{dotnet_cmd\}")\s+(restore|build|publish|test|run|pack)\b')
+DOTNET = re.compile(r'(?:\bdotnet(?:\.exe)?|"\$\{dotnet_cmd\}")\s+(restore|build|publish|test|run|pack|msbuild|format|clean|watch|vstest)\b')
 # A segment of a command ends at a blank line or at the start of the next workflow step.
 STEP_END = re.compile(r"\n\s*\n|\n {4,8}- ")
 
 
 def without_comments(text):
-    """Drops comment lines and echo lines (messages that name a dotnet command are not commands)."""
-    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(("#", "echo ")))
+    """Drops comment lines. An echo line is kept: it can hold a command (`echo x && dotnet build`)."""
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
 
 
 def restoring_commands(text):
@@ -47,7 +47,9 @@ def violations(text):
         if verb == "restore":
             if "--locked-mode" not in segment:
                 found.append(segment)
-        elif "--no-restore" in segment or ("--no-build" in segment and verb in ("test", "run")):
+        elif verb == "clean":
+            continue  # clean does not restore
+        elif "--no-restore" in segment or ("--no-build" in segment and verb in ("test", "run", "vstest")):
             continue
         elif "RestoreLockedMode=true" not in segment:
             found.append(segment)
@@ -57,7 +59,7 @@ def violations(text):
 def scanned_files():
     files = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
     files.append(ROOT / "action.yml")
-    files += sorted((ROOT / ".github" / "scripts").glob("*.sh"))
+    files += sorted(p for p in (ROOT / ".github" / "scripts").rglob("*.sh") if "tests" not in p.relative_to(ROOT / ".github" / "scripts").parts)
     files += sorted((ROOT / "tools").rglob("*.sh"))
     return files
 
@@ -117,6 +119,18 @@ class LockedModeTests(unittest.TestCase):
         sbom = (ROOT / ".github" / "scripts" / "generate-sbom.sh").read_text(encoding="utf-8")
         self.assertIn("-r linux-x64 --locked-mode", sbom)
 
+    def test_the_scanner_reads_scripts_in_subfolders(self):
+        files = scanned_files()
+        scripts = ROOT / ".github" / "scripts"
+        self.assertIn(scripts / "build-release.sh", files)
+        self.assertTrue(all("tests" not in f.relative_to(scripts).parts for f in files if scripts in f.parents))
+        nested = sorted(p for p in scripts.rglob("*.sh") if p.parent != scripts and "tests" not in p.relative_to(scripts).parts)
+        for path in nested:
+            self.assertIn(path, files)
+
+    def test_an_echo_line_is_scanned(self):
+        self.assertEqual(len(list(restoring_commands('echo "x" && dotnet build a.slnx'))), 1)
+
     def test_the_scanner_catches_unlocked_commands(self):
         bad = [
             "run: dotnet restore review-host/ReviewHost.slnx",
@@ -125,6 +139,13 @@ class LockedModeTests(unittest.TestCase):
             '"${dotnet_cmd}" restore "${project}" -r linux-x64',
             "run: |\n  dotnet restore a.slnx --locked-mode\n  dotnet build a.slnx -c Release",
             "run: >\n  dotnet run --project tools/X -c Release --\n  --check",
+            'echo "building" && dotnet build a.slnx -c Release',
+            "run: dotnet msbuild a.csproj -t:Restore",
+            "run: dotnet format a.slnx",
+            "run: dotnet watch run --project a.csproj",
+            "run: dotnet vstest a.dll",
+            "run: dotnet.exe build a.slnx -c Release",
+            "run: dotnet.exe restore a.slnx",
         ]
         for text in bad:
             self.assertTrue(violations(text), text)
@@ -136,6 +157,9 @@ class LockedModeTests(unittest.TestCase):
             "run: dotnet build a.slnx -c Release --no-restore",
             "run: dotnet test a.slnx -c Release --no-build",
             '"${dotnet_cmd}" publish a.csproj -r linux-x64 -p:RestoreLockedMode=true \\\n  -o out',
+            "run: dotnet clean a.slnx",
+            "run: dotnet msbuild a.csproj -p:RestoreLockedMode=true",
+            "run: dotnet.exe restore a.slnx --locked-mode",
             "# dotnet restore in a comment\nrun: dotnet tool install CycloneDX --version 1.0.0",
         ]
         for text in good:
