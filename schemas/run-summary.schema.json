@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.5. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.5",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.6. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.6",
   "type": "object",
   "properties": {
     "SchemaVersion": {
-      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.5\". Match on the major part only.",
+      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.6\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -145,6 +145,10 @@
       "items": {
         "$ref": "#/$defs/analysisLimit"
       }
+    },
+    "Cost": {
+      "$ref": "#/$defs/runCost",
+      "description": "What the run cost in time and bytes (since 1.6). Always written."
     }
   },
   "required": [
@@ -747,6 +751,40 @@
         "Area",
         "Kind",
         "Detail"
+      ],
+      "additionalProperties": true
+    },
+    "runCost": {
+      "description": "What the run cost in time and bytes (since 1.6).",
+      "type": "object",
+      "properties": {
+        "HostDurationMs": {
+          "description": "The host's own wall clock in milliseconds, from the start of the run to the end of the artefact writing (before run-summary.json is written). Not negative. The time of each plugin is PluginOutcomes[].DurationMs.",
+          "type": "integer"
+        },
+        "JobStartedAt": {
+          "description": "When the workflow job started, as an ISO 8601 UTC string (yyyy-MM-ddTHH:mm:ssZ), read from the EIP_JOB_STARTED_AT variable that the first step of the reusable workflow sets; null when the variable is unset, is not a valid UTC timestamp or is more than a minute in the future. The time before the first step (runner start-up and the wait for a runner) is not included.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "JobElapsedMsAtHostEnd": {
+          "description": "Milliseconds from JobStartedAt to the end of the host's artefact writing, not negative; null when JobStartedAt is null. The job duration is longer: it also covers the steps after the host.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ArtefactBytes": {
+          "description": "Total size in bytes of the files in the host's output directory when the host built the summary, run-summary.json itself not counted. Known before the upload; the size that a workflow uploads can differ, because artefacts are compressed and the workflow copies files and adds others.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "HostDurationMs",
+        "ArtefactBytes"
       ],
       "additionalProperties": true
     }
