@@ -7,21 +7,18 @@
 set -euo pipefail
 [[ -f report.md ]] || exit 0
 marker='<!-- REVIEW_HOST_REPORT -->'
-{
-  risk_tier="Low"
-  risk_reasons="No elevated deterministic risk signals were detected above configured thresholds."
-  python_bin=""
-  if command -v python3 >/dev/null 2>&1; then
-    python_bin="python3"
-  elif command -v python >/dev/null 2>&1; then
-    python_bin="python"
-  fi
-  if [[ -n "$python_bin" ]]; then
-    risk_payload="$("$python_bin" - <<'PY'
+# Python helpers shared by the two summary steps below: escaping of untrusted text, a tolerant JSON reader and a
+# one-line cut. Output errors are replaced, so a lone surrogate in an artefact cannot stop a step.
+read -r -d '' py_common <<'PY' || true
 import json
 import os
+import sys
+import unicodedata
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 def md_escape(text):
+    # Untrusted text as literal Markdown: no links, images, HTML, table breaks or "@" mentions.
     out = []
     for ch in str(text):
         if ch in "\r\n\t":
@@ -32,6 +29,8 @@ def md_escape(text):
             out.append("&lt;")
         elif ch == ">":
             out.append("&gt;")
+        elif ch == "@":
+            out.append("&#64;")
         elif ch in "\\`*_{}[]()#+!|~":
             out.append("\\" + ch)
         else:
@@ -43,10 +42,31 @@ def read_json(path):
         return {}
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
+def one_line(text, limit):
+    # Control characters become spaces, runs of white space fold to one, and the text is cut to limit characters.
+    text = "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in str(text or ""))
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+PY
+py_run() { # py_run: run the Python program on stdin after the shared helpers
+  { printf '%s\n' "$py_common"; cat; } | "$python_bin" -
+}
+{
+  risk_tier="Low"
+  risk_reasons="No elevated deterministic risk signals were detected above configured thresholds."
+  python_bin=""
+  if command -v python3 >/dev/null 2>&1; then
+    python_bin="python3"
+  elif command -v python >/dev/null 2>&1; then
+    python_bin="python"
+  fi
+  if [[ -n "$python_bin" ]]; then
+    risk_payload="$(py_run <<'PY'
 run_summary = read_json("run-summary.json")
 findings_doc = read_json("findings.json")
 pr_metrics = run_summary.get("PrRiskMetrics") or {}
@@ -152,43 +172,12 @@ PY
   risk_badge="![${risk_label}](${risk_badge_url})"
   summary_md=""
   if [[ -n "$python_bin" ]]; then
-    summary_md="$(EIP_RISK_BADGE="$risk_badge" EIP_RISK_TIER="$risk_tier" EIP_MAX_TABLE_ROWS=20 "$python_bin" - <<'PY'
-import json
-import os
+    summary_md="$(EIP_RISK_BADGE="$risk_badge" EIP_RISK_TIER="$risk_tier" EIP_MAX_TABLE_ROWS=20 py_run <<'PY'
 import re
 
 SEVERITIES = ["Blocker", "Major", "Minor", "Info"]
 MESSAGE_MAX = 120
-
-def md_escape(text):
-    # Same escaping as the risk reasons, plus "@" so a finding cannot mention a user or team.
-    out = []
-    for ch in str(text):
-        if ch in "\r\n\t":
-            out.append(" ")
-        elif ch == "&":
-            out.append("&amp;")
-        elif ch == "<":
-            out.append("&lt;")
-        elif ch == ">":
-            out.append("&gt;")
-        elif ch == "@":
-            out.append("&#64;")
-        elif ch in "\\`*_{}[]()#+!|~":
-            out.append("\\" + ch)
-        else:
-            out.append(ch)
-    return "".join(out)
-
-def read_json(path):
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+PATH_MAX = 200
 
 def field(obj, name):
     # findings.json writes some finding properties in PascalCase and the rest in lower camel case.
@@ -201,9 +190,6 @@ def field(obj, name):
         value = obj.get(name[:1].upper() + name[1:])
     return value
 
-def one_line(text):
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 1].rstrip() + "…"
 
 run_summary = read_json("run-summary.json")
 findings_doc = read_json("findings.json")
@@ -240,15 +226,18 @@ if active:
     except ValueError:
         max_rows = 20
     rank = {s: i for i, s in enumerate(SEVERITIES)}
-    ordered = sorted(active, key=lambda f: (rank[severity_of(f)], str(field(f, "File") or ""), field(f, "Line") if isinstance(field(f, "Line"), int) else 0))
+    ordered = sorted(active, key=lambda f: (rank[severity_of(f)], str(field(f, "File") or ""), field(f, "Line") if type(field(f, "Line")) is int else 0))
     print("")
     print("| Severity | Rule | File:line | Message |")
     print("|----------|------|-----------|---------|")
     for f in ordered[:max_rows]:
         path = str(field(f, "File") or "")
         line = field(f, "Line")
-        where = md_escape(path) + (f":{line}" if path and isinstance(line, int) and line > 0 else "") if path else "—"
-        print(f"| {severity_of(f)} | {md_escape(field(f, 'Rule') or '')} | {where} | {md_escape(one_line(field(f, 'Message')))} |")
+        where = md_escape(one_line(path, PATH_MAX)) if path else "—"
+        if path and type(line) is int and line > 0:
+            where += f":{line}"
+        rule = md_escape(one_line(field(f, "Rule"), MESSAGE_MAX))
+        print(f"| {severity_of(f)} | {rule} | {where} | {md_escape(one_line(field(f, 'Message'), MESSAGE_MAX))} |")
     if len(ordered) > max_rows:
         print("")
         print(f"…and {len(ordered) - max_rows} more in `findings.json`.")

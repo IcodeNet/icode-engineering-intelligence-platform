@@ -139,8 +139,36 @@ empty_case() {
   fi
 }
 
+# Awkward values: a lone surrogate in a message still gives the header and table, a JSON true as the line prints no
+# line number, a long path is cut to 200 characters before escaping, and control characters in a path or rule fold
+# to one space.
+hostile_case() {
+  local dir="${root}/hostile"
+  mkdir -p "${dir}"
+  printf '# Report\n' > "${dir}/report.md"
+  python3 -c '
+import json
+long_path = "src/" + "a" * 300 + ".ts"
+print(json.dumps({"findings": [
+    {"severity": "Major", "Rule": "R\u0001x", "Message": "bad \ud800 text", "File": "src/b\u0007c.ts", "Line": True},
+    {"severity": "Minor", "Rule": "Long", "Message": "m", "File": long_path, "Line": 2}]}))' > "${dir}/findings.json"
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  local cut
+  cut="$(python3 -c 'print("src/" + "a" * 195 + "\u2026")')"
+  if grep -qF -- '**Findings:** 1 Major, 1 Minor' "${dir}/pr-comment.md" \
+     && grep -qxF -- '| Major | R x | src/b c.ts | bad ? text |' "${dir}/pr-comment.md" \
+     && grep -qxF -- "| Minor | Long | ${cut}:2 | m |" "${dir}/pr-comment.md"; then
+    echo "ok   - hostile-values"
+  else
+    echo "FAIL - hostile-values"
+    grep -F -- '| M' "${dir}/pr-comment.md" | cut -c1-120
+    failures=$((failures + 1))
+  fi
+}
+
 snapshot_case
 cap_case
 empty_case
+hostile_case
 
 exit "${failures}"
