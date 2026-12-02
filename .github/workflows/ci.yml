@@ -133,6 +133,9 @@ jobs:
       - name: Test action.yml structure (pinned steps, no expressions inside run)
         run: bash .github/scripts/tests/test-action-yml.sh
 
+      - name: Test merge queue guards and artefact retention in the reusable workflow
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_merge_group_workflow.py' -v
+
       - name: Test resolve-policy.sh against the workflow's inline policy step (same decisions)
         run: bash .github/scripts/tests/test-policy-drift.sh
 

@@ -12,7 +12,8 @@
 #   ARTIFACT_PREFIX   letters, digits, '.', '_' and '-', 1 to 64 characters
 #   INGEST_DIR        optional absolute directory of scanner SARIF files; outside the checkout, under RUNNER_TEMP
 #   BASELINE_PATH     optional absolute path of a baseline.json; outside the checkout, under RUNNER_TEMP
-#   PR_NUMBER, BASE_SHA, HEAD_SHA   the pull request; the action runs on pull request events only
+#   PR_NUMBER, BASE_SHA, HEAD_SHA   the pull request, or the merge group's base and head commits on a merge_group event
+#   EVENT_NAME        the event name; with merge_group the pull request number is not required
 #   GITHUB_WORKSPACE  the checkout (required)
 #   RUNNER_TEMP       when set, INGEST_DIR and BASELINE_PATH must lie under it
 #   GITHUB_OUTPUT     receives mode, ingest-dir and baseline-path
@@ -41,9 +42,12 @@ else
 fi
 
 # Pull request context.
-[[ "${PR_NUMBER-}" =~ ^[0-9]+$ ]] || fail "the action runs on pull_request events only; no pull request number in this event"
-[[ "${BASE_SHA-}" =~ ^[0-9a-f]{40}$ ]] || fail "the pull request base SHA is missing or malformed"
-[[ "${HEAD_SHA-}" =~ ^[0-9a-f]{40}$ ]] || fail "the pull request head SHA is missing or malformed"
+# A merge_group event has no pull request: the range is the merge group's base and head commits.
+if [[ "${EVENT_NAME-}" != "merge_group" ]]; then
+  [[ "${PR_NUMBER-}" =~ ^[0-9]+$ ]] || fail "the action runs on pull_request and merge_group events only; no pull request number in this event"
+fi
+[[ "${BASE_SHA-}" =~ ^[0-9a-f]{40}$ ]] || fail "the base SHA of the pull request or merge group is missing or malformed"
+[[ "${HEAD_SHA-}" =~ ^[0-9a-f]{40}$ ]] || fail "the head SHA of the pull request or merge group is missing or malformed"
 
 # Policy.
 case "${policy_source}" in
