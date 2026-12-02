@@ -104,6 +104,8 @@ A lock freezes a value; it does not choose it. The value that applies is the org
 | `ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`, `ai.maxCostPerRun` | The governance of the AI review |
 | `paths.exclude` | Excluding files from every check except the secret scan and ingested scanner results. A repository list of `**` hides the findings of architecture rules, organisation custom rules, PR risk and AI review. |
 
+The preset does not lock `report.annotations.minSeverity`, because that key changes only which findings Code Scanning shows (see [Code Scanning annotations](Policy-cookbook.md#code-scanning-annotations)); the gate and every other artefact keep every finding. List the key under `locked` to fix it across repositories.
+
 The preset adds to `locked`; both can be used together. `Locked` in `run-summary.json` lists the keys of the preset too. Without the preset, list each of these keys under `locked`.
 
 ### Protect the caller workflow
