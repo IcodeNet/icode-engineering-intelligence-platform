@@ -15,7 +15,7 @@ A tag with a suffix after the version (`v1.2.0-rc.1`) is published as a pre-rele
 
 ## The SBOM
 
-`.github/scripts/generate-sbom.sh <version> <out-dir>` generates the SBOM with the [CycloneDX .NET tool](https://github.com/CycloneDX/cyclonedx-dotnet) (the NuGet package `CycloneDX`, command `dotnet-CycloneDX`), pinned to an exact version in the script and installed into a temporary directory. The tool reads the project, not the binary. The script restores the project with `dotnet restore -r linux-x64`, the restore that `build-release.sh` publishes from, and the tool reads that assets file (`--disable-package-restore`), so no second restore runs inside the tool. The SBOM is generated from the same commit and project as the binary, in a separate job: the project has no NuGet lock files, so the build and the SBOM job each resolve packages from nuget.org, and nothing compares the SBOM with the binary. It writes `eip-review-host-linux-x64.cdx.json` and its checksum. `.github/scripts/validate-sbom.sh <version> <sbom-file>` checks the document as data: it is at most 5 MB, parses as JSON without duplicate keys or `NaN` and `Infinity`, is a CycloneDX document with a `specVersion` from 1.4 to 1.7, names `ReviewHost` at the release version as `metadata.component`, and lists at least one named component. `generate-sbom.sh` runs it and leaves no file when it fails. It is a shape check: it does not vouch for the content of fields it does not read.
+`.github/scripts/generate-sbom.sh <version> <out-dir>` generates the SBOM with the [CycloneDX .NET tool](https://github.com/CycloneDX/cyclonedx-dotnet) (the NuGet package `CycloneDX`, command `dotnet-CycloneDX`), pinned to an exact version in the script and installed into a temporary directory. The tool reads the project, not the binary. The script restores the project with `dotnet restore -r linux-x64 --locked-mode`, the restore that `build-release.sh` publishes from, and the tool reads that assets file (`--disable-package-restore`), so no second restore runs inside the tool. The SBOM is generated from the same commit and project as the binary, in a separate job, and both restores read the same `packages.lock.json` files, so the SBOM and the binary resolve the same packages (see [NuGet lock files](#nuget-lock-files)). It writes `eip-review-host-linux-x64.cdx.json` and its checksum. `.github/scripts/validate-sbom.sh <version> <sbom-file>` checks the document as data: it is at most 5 MB, parses as JSON without duplicate keys or `NaN` and `Infinity`, is a CycloneDX document with a `specVersion` from 1.4 to 1.7, names `ReviewHost` at the release version as `metadata.component`, and lists at least one named component. `generate-sbom.sh` runs it and leaves no file when it fails. It is a shape check: it does not vouch for the content of fields it does not read.
 
 ### Jobs and permissions
 
@@ -30,7 +30,33 @@ A tag with a suffix after the version (`v1.2.0-rc.1`) is published as a pre-rele
 
 The CycloneDX tool is code fetched from nuget.org. It runs in the `sbom` job, which can read the repository and nothing else: it has no signing token, cannot store an attestation and cannot write the release. A tool that rewrote the archive does not reach it, because the archive is not in that job. What the tool writes is limited to what the job uploads, and the job's artefact must hold exactly the SBOM and its checksum: it is downloaded into `sbom-dist`, apart from the build output in `dist`, so it cannot add or replace the archive, its checksum or `release-notes.md`. The data check and the digest check in the `attest` job show that the SBOM is well formed and arrived unchanged; they do not show that the tool listed the right packages. A compromised tool decides what the signed SBOM says, and the attestation binds that document to the archive digest; the build provenance is independent of it. The digests travel as job outputs, apart from the artefacts, so an artefact that differs from what its job recorded fails the `attest` job (nothing is signed) or the `upload` job (nothing is published; a published release is immutable and its tag cannot be reused). Only the `attest` job holds `id-token` and `attestations`, and the `upload` job writes `contents` only. The dry run (`eip-release-dry-run.yml`) has the same build and SBOM jobs, checks the build output's files, runs the data check and the digest check on the SBOM and does not attest.
 
-Planned: NuGet lock files (`RestorePackagesWithLockFile` with `--locked-mode` in both restores), so that the build and the SBOM job resolve identical packages and a drift fails the release.
+### NuGet lock files
+
+Every project under `review-host/` has a `packages.lock.json` beside its project file (seven files: the six projects of `ReviewHost.slnx` and `tools/BootstrapGolden`). `review-host/Directory.Build.props` sets `RestorePackagesWithLockFile` and `RuntimeIdentifiers` (`linux-x64`), so each lock file holds two targets: the plain `net10.0` target of a build or a test run, and `net10.0/linux-x64`, which the release publish and the SBOM restore use. One lock file therefore covers every restore this repository runs.
+
+Every restore of the repository runs in locked mode: a restore fails when a lock file is missing or differs from what the project files ask for.
+
+| Where | How locked mode is set |
+|-------|------------------------|
+| `ci.yml` (build and test job) | `dotnet restore ... --locked-mode` for the solution and for `BootstrapGolden`; the build and the golden check then run with `--no-restore` |
+| `build-release.sh` (used by `release.yml` and the release dry run) | `-p:RestoreLockedMode=true` on `dotnet publish -r linux-x64`, with `-p:EnableSingleFileAnalyzer=false`: the single-file analyzer makes the SDK add the implicit `Microsoft.NET.ILLink.Tasks` package, which no lock file holds and which changes with the SDK version |
+| `generate-sbom.sh` (used by the `sbom` job of `release.yml` and the dry run) | `dotnet restore -r linux-x64 --locked-mode` |
+| `eip-pr-review.yml` and `action.yml` (build from source) | `-p:RestoreLockedMode=true` on `dotnet build` and `dotnet publish` |
+| `eip-ai-eval.yml` | `-p:RestoreLockedMode=true` on `dotnet build` |
+
+The build job and the `sbom` job still restore separately, on separate runners, but both read the same lock files from the same commit, and a restore that resolves a package other than the locked one fails the job. The SBOM and the binary therefore resolve from the same lock file. A structure test (`.github/scripts/tests/test_nuget_lock_files.py`) checks that every project has a lock file and that every `dotnet` command that restores in a workflow or script is in locked mode.
+
+Local development is not forced into locked mode: `dotnet restore` on a developer machine updates the lock files when a project file changes.
+
+#### Changing a package
+
+No automated dependency update tool runs in this repository, so a package version changes by hand:
+
+1. Edit the version in the project file.
+2. Run `dotnet restore review-host/ReviewHost.slnx` and `dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj` (not in locked mode). The restore rewrites the `packages.lock.json` files.
+3. Commit the project file and every changed `packages.lock.json` together.
+
+A pull request that changes a project file without the matching lock files fails the locked restore in CI. A new project needs the same restore, so that its `packages.lock.json` exists before the pull request.
 
 To check a downloaded release, verify the archive as before, then verify the SBOM attestation for the same archive and the checksum of the SBOM file:
 

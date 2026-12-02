@@ -73,7 +73,7 @@ if run_sbom 1.2.0-rc.1 "${root}/out1"; then
 else
   fail "a valid SBOM is accepted"; cat "${root}/sbom.log"
 fi
-[[ "$(cat "${root}/dotnet-args.txt" 2>/dev/null)" == "restore "*"review-host/src/ReviewHost/ReviewHost.csproj -r linux-x64" ]] && pass "the project is restored for linux-x64 (one dotnet call)" || { fail "the project is restored for linux-x64 (one dotnet call)"; cat "${root}/dotnet-args.txt" 2>/dev/null; }
+[[ "$(cat "${root}/dotnet-args.txt" 2>/dev/null)" == "restore "*"review-host/src/ReviewHost/ReviewHost.csproj -r linux-x64 --locked-mode" ]] && pass "the project is restored for linux-x64 in locked mode (one dotnet call)" || { fail "the project is restored for linux-x64 in locked mode (one dotnet call)"; cat "${root}/dotnet-args.txt" 2>/dev/null; }
 args="$(cat "${root}/args.txt" 2>/dev/null || true)"
 for want in "review-host/src/ReviewHost/ReviewHost.csproj" "--output-format json" "--filename ${sbom}" "--set-name ReviewHost" "--set-version 1.2.0-rc.1" "--disable-package-restore"; do
   [[ "${args}" == *"${want}"* ]] && pass "tool argument: ${want}" || { fail "tool argument missing: ${want}"; echo "  args: ${args}"; }

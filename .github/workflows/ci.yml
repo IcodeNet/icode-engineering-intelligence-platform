@@ -31,13 +31,19 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # Locked mode: the restore fails when a packages.lock.json is missing or does not match the project files.
+      - name: Restore in locked mode
+        run: |
+          dotnet restore review-host/ReviewHost.slnx --locked-mode
+          dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj --locked-mode
+
       - name: Build
-        run: dotnet build review-host/ReviewHost.slnx -c Release
+        run: dotnet build review-host/ReviewHost.slnx -c Release --no-restore
 
       - name: Golden drift check
         if: ${{ !cancelled() }}
         run: >
-          dotnet run --project review-host/tools/BootstrapGolden -c Release --
+          dotnet run --project review-host/tools/BootstrapGolden -c Release --no-restore --
           --cases review-host/src/ReviewHost.Tests/Golden/Cases --check
 
       # The AI evaluation tests (AiEval*) replay recorded replies offline: no network and no key. They write the scorecard to EIP_AI_EVAL_OUT.
@@ -177,6 +183,9 @@ jobs:
 
       - name: Test release.yml and eip-release-dry-run.yml structure (tag trigger, permissions, step order, pre-release, notes)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_release_workflow.py' -v
+
+      - name: Test the NuGet lock files and locked restores (a lock file per project, every restoring dotnet command in locked mode)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_nuget_lock_files.py' -v
 
       - name: Test check-doc-links.py (relative links and anchors)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_check_doc_links.py' -v

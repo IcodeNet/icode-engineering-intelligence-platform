@@ -9,4 +9,15 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
+  <!-- NuGet lock files: every project has a packages.lock.json beside its project file, and CI and the release scripts restore in
+       locked mode (the RestoreLockedMode property or the locked-mode option of dotnet restore), so a package that is not in the lock file fails the restore.
+       RuntimeIdentifiers adds the linux-x64 target to every lock file, so one lock file covers the plain restore (build, test) and the
+       linux-x64 restore of the release publish (build-release.sh) and the SBOM (generate-sbom.sh). To change a package version, edit the
+       project file and run `dotnet restore review-host/ReviewHost.slnx` and
+       `dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj`, then commit the changed packages.lock.json files. -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+
 </Project>

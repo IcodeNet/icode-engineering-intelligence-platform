@@ -72,7 +72,7 @@ jobs:
 
       - name: Build the evaluation tests
         if: steps.keys.outputs.present == 'true'
-        run: dotnet build review-host/src/ReviewHost.Tests/ReviewHost.Tests.csproj -c Release
+        run: dotnet build review-host/src/ReviewHost.Tests/ReviewHost.Tests.csproj -c Release -p:RestoreLockedMode=true
 
       - name: Run the live evaluation
         if: steps.keys.outputs.present == 'true'
