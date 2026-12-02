@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/baseline.schema.json",
+  "title": "EIP baseline.json",
+  "description": "baseline.json: the v2 fingerprints of the active findings of a run, published from the default branch and read as EIP_BASELINE_PATH. A previous findings.json is also accepted as a baseline; the host reads its fingerprintV2 values. Schema version note: this schema describes baseline.json at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.0",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Schema version of this file, baseline.json's own version. Currently \"1.0\". Match on the major part only.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "kind": {
+      "description": "Always eip-baseline. Readers use it to tell a baseline from other artefacts.",
+      "const": "eip-baseline"
+    },
+    "repository": {
+      "description": "owner/name of the repository; null when unknown.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "headSha": {
+      "description": "Commit the baseline was computed at.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "branch": {
+      "description": "Branch the baseline was computed on.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timestamp": {
+      "description": "UTC time of the run, ISO 8601.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "fingerprints": {
+      "description": "Sorted, distinct v2 fingerprints of the active findings (not suppressed, not AI, not EIP-Config).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "kind",
+    "fingerprints"
+  ],
+  "additionalProperties": true
+}

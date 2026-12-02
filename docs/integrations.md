@@ -22,6 +22,8 @@ The main routes are:
 | `results.sarif` | Code Scanning and any SARIF consumer. |
 | `report.md` | Human-readable summary (the sticky comment body). |
 
+The JSON artefacts have published JSON Schemas and a versioning policy: see [Artefact schemas](artefact-schemas.md). Match the major part of `schemaVersion` and ignore properties you do not know.
+
 In the reusable workflow, artefacts are uploaded with the `artifact-prefix` input (for example `eip-findings`, `eip-run-summary`). Download them in a later job or workflow with `actions/download-artifact` or `gh run download`.
 
 Use the finding **fingerprint** as the de-duplication key so the same finding does not open a second issue or work item on the next push. A `SecretScan` finding in a modified file is fingerprinted with its line in the file at the pull request head; a de-duplication key you stored for such a finding before that change, in an issue, a work item, persistence or blob data, does not match, so expect one new item per such finding once. Findings in new files and every other rule keep their fingerprints.
@@ -68,7 +70,7 @@ Other useful `gh` calls:
 
 Requires the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`) and a credential: `AZURE_DEVOPS_EXT_PAT` set from a secret (scope **Work Items: Read & write**), or `az login` with a federated identity.
 
-`.github/scripts/create-ado-work-items.sh` in this repository opens one work item per finding that is new (`status` is `new`), not suppressed and at or above `--min-severity` (default `Major`). Each work item carries the tags `eip` and `eip-fp-<Fingerprint>`; a finding whose tag is already on a work item is skipped, so a second run creates nothing. It is an optional step of your own workflow, after the EIP job: EIP's workflows do not run it and need no permission for it. `--dry-run` prints what it would create and calls no `az` command (it does not look for existing work items).
+`.github/scripts/create-ado-work-items.sh` in this repository opens one work item per finding that is new (`status` is `new`), not suppressed and at or above `--min-severity` (default `Major`). Each work item carries the tags `eip` and `eip-fp-<FingerprintV2>` (the fingerprint without a line number, so a finding that moves to another line keeps its tag; `Fingerprint` when a file has no `FingerprintV2`); a finding whose tag is already on a work item is skipped, so a second run creates nothing. A finding with a missing or unknown severity is counted and reported, and control characters in its text are replaced by a space. `az boards query` prints an empty string or `None` when nothing matches; the script treats both as no existing work item. It is an optional step of your own workflow, after the EIP job: EIP's workflows do not run it and need no permission for it. `--dry-run` prints what it would create and calls no `az` command (it does not look for existing work items).
 
 ```yaml
   work-items:
@@ -78,7 +80,7 @@ Requires the Azure CLI with the `azure-devops` extension (`az extension add --na
     permissions:
       contents: read
     steps:
-      - uses: actions/download-artifact@<full-sha> # vX.Y.Z
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-findings            # artefact-prefix of the EIP call
       - name: Open work items for new findings
@@ -92,7 +94,7 @@ Requires the Azure CLI with the `azure-devops` extension (`az extension add --na
             --pr-url "${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
 ```
 
-Pin `<eip-ref>` to the same full commit SHA as the workflow call, and use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it locally with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
+Pin `<eip-ref>` to the same full commit SHA as the workflow call (and compare the script's hash with the one in that commit), and use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it locally with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
 
 To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and set `businessContext.fetchFullContext: true` in your policy (it is off in the base policy). The Review Host reads an Azure DevOps credential from `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`, or from `az login`. The reusable workflow maps its optional `azure-devops-pat` secret (scope Work Items: Read) to `EIP_AZURE_DEVOPS_PAT` on pull request runs; the action takes the variable from the `env:` of your step. Without a credential the host adds one Info `EIP-Config` note, skips the full context and runs the other checks. See [Azure DevOps token](cross-repo-consumption.md#9-optional-secrets-ai-and-persistence). Your `businessContext` section replaces the base section as a whole, so also set `enabled: true`.
 

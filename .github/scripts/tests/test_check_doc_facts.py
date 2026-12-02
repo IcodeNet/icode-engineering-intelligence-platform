@@ -19,7 +19,7 @@ SPEC.loader.exec_module(facts)
 
 COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml",
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
-          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.AI_AUDIT, facts.AI_FACTORY]
+          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.BASELINE_STORE, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
 
 class Tree:
@@ -63,7 +63,7 @@ class FactsGuardTests(unittest.TestCase):
 
     def test_stale_run_summary_schema_is_reported(self):
         tree = Tree(self)
-        tree.edit("README.md", "(schema 1.3, with an `Ai`", "(schema 1.2, with an `Ai`")
+        tree.edit("README.md", "(schema 1.4, with an `Ai`", "(schema 1.2, with an `Ai`")
         self.assertTrue(any("run-summary.json is documented as schema 1.2" in p for p in tree.problems()))
 
     def test_since_and_or_later_mentions_pass_unless_newer_than_the_code(self):
@@ -165,6 +165,36 @@ class FactsGuardTests(unittest.TestCase):
         tree = Tree(self)
         tree.edit(facts.TROUBLESHOOTING_DOC, "| `Ai.Reason` |", "| Reason |", count=2)
         self.assertTrue(any(p.startswith(facts.TROUBLESHOOTING_DOC) and "cannot extract" in p for p in tree.problems()))
+
+    def test_schema_file_version_must_match_the_writer(self):
+        tree = Tree(self)
+        tree.edit("schemas/findings.schema.json", '"x-eip-schemaVersion": "1.4"', '"x-eip-schemaVersion": "1.3"')
+        problems = tree.problems()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(problems[0], r"^schemas/findings\.schema\.json: x-eip-schemaVersion is '1\.3'; .*ArtifactWriter\.cs:\d+ writes '1\.4'")
+
+    def test_routing_schema_follows_the_findings_constant(self):
+        tree = Tree(self)
+        tree.edit(facts.ARTIFACT_WRITER, 'SchemaVersion = "1.4"', 'SchemaVersion = "1.5"')
+        problems = [p for p in tree.problems() if p.startswith("schemas/")]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), ["schemas/findings.schema.json", "schemas/routing.schema.json"])
+
+    def test_run_summary_and_baseline_schema_versions_follow_their_own_constants(self):
+        tree = Tree(self)
+        tree.edit(facts.RUN_SUMMARY_WRITER, 'SchemaVersion = "1.4"', 'SchemaVersion = "1.5"')
+        tree.edit(facts.BASELINE_STORE, 'SchemaVersion = "1.0"', 'SchemaVersion = "1.1"')
+        files = sorted(p.split(":")[0] for p in tree.problems() if p.startswith("schemas/"))
+        self.assertEqual(files, ["schemas/baseline.schema.json", "schemas/run-summary.schema.json"])
+
+    def test_schema_id_must_name_its_path(self):
+        tree = Tree(self)
+        tree.edit("schemas/baseline.schema.json", "/master/schemas/baseline.schema.json", "/main/schemas/baseline.schema.json")
+        self.assertTrue(any(p.startswith("schemas/baseline.schema.json: $id is") for p in tree.problems()))
+
+    def test_a_missing_schema_file_is_a_problem(self):
+        tree = Tree(self)
+        (tree.root / "schemas" / "routing.schema.json").unlink()
+        self.assertIn("schemas/routing.schema.json: the published schema of routing.json is missing", tree.problems())
 
 
 if __name__ == "__main__":

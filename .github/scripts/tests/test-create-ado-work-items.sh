@@ -17,9 +17,11 @@ cat > "${root}/bin/az" <<'STUB'
 printf '%s\n' "$*" >> "${STUB_DIR}/az-calls.log"
 if [[ "$1 $2" == "boards query" ]]; then
   [[ "${EIP_STUB_FAIL:-}" == "query" ]] && exit 1
+  none() { [[ -n "${EIP_STUB_NONE:-}" ]] && echo None; }
   while read -r fp id; do
     [[ -n "${fp}" && "$*" == *"eip-fp-${fp}'"* ]] && { echo "${id}"; exit 0; }
   done < "${STUB_DIR}/existing"
+  none
   exit 0
 fi
 if [[ "$1 $2 $3" == "boards work-item create" ]]; then
@@ -68,7 +70,7 @@ grep -q 'EIP: NoStatus in PR' "${root}/az-calls.log"
 check "a finding without a file is titled with PR" $?
 grep -q '::warning::.*BadFp' "${root}/out.log" && ! grep -q "OR 1=1" "${root}/az-calls.log"
 check "a fingerprint with other characters is skipped with a warning and never reaches az" $?
-grep -q 'created 3, skipped 1 existing or duplicate, skipped 1 without a usable fingerprint, 0 failed' "${root}/out.log"
+grep -q 'created 3, skipped 1 existing or duplicate, skipped 1 without a usable fingerprint, 0 with an unknown severity, 0 failed' "${root}/out.log"
 check "the summary line counts created, duplicate and unusable fingerprints" $?
 
 # Idempotent: every tag exists, so a second run creates nothing.
@@ -118,6 +120,50 @@ reset
 EIP_STUB_FAIL=query run --findings "${root}/findings.json"
 [[ ${rc} -eq 1 && "$(calls 'boards work-item create')" == "0" ]]
 check "a failing az query creates nothing (no duplicate on doubt) and exits 1" $?
+
+
+# FingerprintV2 is the dedupe key: a second run whose finding moved to another line (a new Fingerprint, the same
+# FingerprintV2) creates nothing.
+reset
+cat > "${root}/run1.json" <<'JSON'
+{"findings":[{"severity":"Major","Rule":"Architecture","Message":"m","File":"src/A.cs","Line":10,"Fingerprint":"v1line10","FingerprintV2":"v2stable1","status":"new","IsSuppressed":false}]}
+JSON
+sed 's/"Line":10/"Line":14/; s/v1line10/v1line14/' "${root}/run1.json" > "${root}/run2.json"
+run --findings "${root}/run1.json"
+grep -q 'System.Tags=eip; eip-fp-v2stable1' "${root}/az-calls.log" && ! grep -q 'v1line' "${root}/az-calls.log" && [[ "$(calls 'boards work-item create')" == "1" ]]
+check "the tag and the query use FingerprintV2, not the line-dependent Fingerprint" $?
+printf 'v2stable1 201\n' > "${root}/existing"
+run --findings "${root}/run2.json"
+[[ ${rc} -eq 0 && "$(calls 'boards work-item create')" == "1" ]] && grep -q 'work item 201 carries eip-fp-v2stable1' "${root}/out.log"
+check "a second run that differs only in Line creates nothing" $?
+
+# A file without FingerprintV2 falls back to Fingerprint.
+reset
+sed 's/"FingerprintV2":"v2stable1",//' "${root}/run1.json" > "${root}/v1only.json"
+run --findings "${root}/v1only.json"
+grep -q 'eip-fp-v1line10' "${root}/az-calls.log"
+check "without FingerprintV2 the Fingerprint is the key" $?
+
+# Control characters in Rule and File never start a workflow command or break a title.
+reset
+printf '%s' '{"findings":[{"severity":"Major","Rule":"Evil\n::error::injected","Message":"line1\nline2","File":"a\r\n::add-mask::x.cs","Line":1,"Fingerprint":"ctrl0001","status":"new","IsSuppressed":false},{"severity":"Major","Rule":"Bad\n::error::injected2","Message":"m","File":"f","Fingerprint":"bad fp","status":"new","IsSuppressed":false}]}' > "${root}/ctrl.json"
+run --findings "${root}/ctrl.json"
+! grep -q '^::error::injected\|^::add-mask::\|^::error::injected2' "${root}/out.log" && [[ "$(wc -l < "${root}/az-calls.log")" == "2" ]] \
+  && grep -q -- '--title EIP: Evil ::error::injected in a  ::add-mask::x.cs' "${root}/az-calls.log" && grep -q '::warning::.*Bad ::error::injected2' "${root}/out.log"
+check "a newline in Rule or File is replaced by a space in the title and in log lines" $?
+
+# Missing or unknown severity is counted and reported.
+reset
+printf '%s' '{"findings":[{"Rule":"NoSev","Message":"m","File":"f","Fingerprint":"nosev001","status":"new","IsSuppressed":false},{"severity":"Critical","Rule":"Odd","Message":"m","File":"f","Fingerprint":"odd00001","status":"new","IsSuppressed":false}]}' > "${root}/sev.json"
+run --findings "${root}/sev.json"
+[[ ${rc} -eq 0 && ! -f "${root}/az-calls.log" ]] && grep -q '::warning::2 new finding(s) with a missing or unknown severity' "${root}/out.log" && grep -q '2 with an unknown severity' "${root}/out.log"
+check "findings with a missing or unknown severity are counted and reported" $?
+
+# az prints None for an empty query result in some versions: no existing item.
+reset
+EIP_STUB_NONE=1 run --findings "${root}/run1.json"
+[[ ${rc} -eq 0 && "$(calls 'boards work-item create')" == "1" ]]
+check "a query result of None means no existing work item" $?
 
 # Nothing to do and usage errors.
 reset

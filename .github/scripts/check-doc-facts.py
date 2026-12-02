@@ -23,6 +23,11 @@ patterns, then compared with what the Markdown pages state:
   6. Provider names and key variables (AiClientFactory.cs) against the
      provider tables of docs/ai-providers.md, and every `ai.provider: <name>`
      written in the docs.
+  7. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
+     of each file against the version its writer stamps (findings.json and
+     routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
+     `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`), and
+     each `$id` against the file's path in the repository.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
@@ -46,6 +51,14 @@ DOC_ROOTS = ["README.md", "AGENTS.md", "docs", "review-host", "reporting"]
 
 ARTIFACT_WRITER = "review-host/src/ReviewHost.Core/ArtifactWriter.cs"
 RUN_SUMMARY_WRITER = "review-host/src/ReviewHost.Core/RunSummaryWriter.cs"
+BASELINE_STORE = "review-host/src/ReviewHost.Core/Baseline.cs"
+SCHEMA_FILES = {
+    "findings.json": "schemas/findings.schema.json",
+    "run-summary.json": "schemas/run-summary.schema.json",
+    "routing.json": "schemas/routing.schema.json",
+    "baseline.json": "schemas/baseline.schema.json",
+}
+SCHEMA_ID_BASE = "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/"
 AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
 AI_FACTORY = "review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs"
 POLICY_SCHEMA = "review-host/policy/policy.schema.json"
@@ -93,6 +106,22 @@ def schema_versions(root):
         if len({v for _, v in hits}) != 1:
             fail(rel, hits[1][0], f"one schema version of {file} (found {sorted({v for _, v in hits})})")
         found[file] = (hits[0][1], f"{rel}:{hits[0][0]}")
+    return found
+
+
+def schema_file_versions(root):
+    """The version of every artefact that has a published schema file, as {file: (version, where)}.
+
+    routing.json is written with the constant of findings.json. baseline.json has its own constant.
+    """
+    found = dict(schema_versions(root))
+    found["routing.json"] = found["findings.json"]
+    lines = read_lines(root, BASELINE_STORE)
+    hits = [(n, m.group(1)) for n, line in enumerate(lines, 1)
+            for m in [re.search(r'public\s+const\s+string\s+SchemaVersion\s*=\s*"(\d+\.\d+)"', line)] if m]
+    if len(hits) != 1:
+        fail(BASELINE_STORE, None, "the one SchemaVersion constant of baseline.json")
+    found["baseline.json"] = (hits[0][1], f"{BASELINE_STORE}:{hits[0][0]}")
     return found
 
 
@@ -509,7 +538,28 @@ def check_providers(root, problems):
                     problems.append(f"{rel(root, path)}:{number}: `ai.provider: {match.group(1)}` is not a provider of {AI_FACTORY} ({', '.join(providers)})")
 
 
-CHECKS = (check_schema_versions, check_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+def check_schema_files(root, problems):
+    import json
+    truth = schema_file_versions(root)
+    for artefact, relpath in SCHEMA_FILES.items():
+        path = Path(root) / relpath
+        if not path.is_file():
+            problems.append(f"{relpath}: the published schema of {artefact} is missing")
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as error:
+            problems.append(f"{relpath}: not valid JSON ({error})")
+            continue
+        expected, source = truth[artefact]
+        stated = data.get("x-eip-schemaVersion")
+        if stated != expected:
+            problems.append(f"{relpath}: x-eip-schemaVersion is {stated!r}; {source} writes {expected!r} for {artefact}")
+        if data.get("$id") != SCHEMA_ID_BASE + relpath:
+            problems.append(f"{relpath}: $id is {data.get('$id')!r}; expected {SCHEMA_ID_BASE + relpath!r}")
+
+
+CHECKS = (check_schema_versions, check_schema_files, check_workflow, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):
