@@ -79,6 +79,21 @@ internal static class Program
                     .ToList();
                 var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
 
+                // A case with expected_walkthrough.md also pins the walkthrough section of report.md; a case without one does not.
+                var walkthroughPath = Path.Combine(caseDir, "expected_walkthrough.md");
+                var walkthroughOk = true;
+                if (File.Exists(walkthroughPath))
+                {
+                    if (!check)
+                        File.WriteAllText(walkthroughPath, NormaliseSnapshot(output.Walkthrough));
+                    else if (NormaliseSnapshot(File.ReadAllText(walkthroughPath)) != NormaliseSnapshot(output.Walkthrough))
+                    {
+                        walkthroughOk = false;
+                        Console.WriteLine("  [{0}] WALKTHROUGH MISMATCH. Actual:", name);
+                        Console.WriteLine(output.Walkthrough);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -90,7 +105,11 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (result)
+                if (!walkthroughOk)
+                {
+                    mismatches++;
+                }
+                else if (result)
                 {
                     Console.WriteLine("  [{0}] OK ({1} finding(s); gate passed={2})", name, actual.Count, output.GatePassed);
                 }
@@ -115,6 +134,12 @@ internal static class Program
         {
             GoldenCaseEngine.Cleanup(tempPaths);
         }
+    }
+
+    private static string NormaliseSnapshot(string text)
+    {
+        var flat = text.Replace("\r\n", "\n").TrimEnd();
+        return flat.Length == 0 ? "" : flat + "\n";
     }
 
     private static bool Compare(string name, ExpectedFinding[] expected, GoldenRunOutput output, bool? expectGatePass, int? expectSuppressed)

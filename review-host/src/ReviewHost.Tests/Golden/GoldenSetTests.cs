@@ -75,6 +75,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithAnExpectedWalkthrough_MatchesIt()
+    {
+        // A case with expected_walkthrough.md must produce exactly that walkthrough section of report.md (an empty file: no section).
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedWalkthrough(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).Walkthrough);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: walkthrough differs.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 3, $"Only {checkedCases} golden case(s) carry an expected walkthrough.");
+        Assert.False(failures.Count > 0, "Golden walkthrough mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EveryGoldenCase_NamesOnlyKnownSkills()
     {
         foreach (var name in GoldenTestRunner.DiscoverCaseNames())

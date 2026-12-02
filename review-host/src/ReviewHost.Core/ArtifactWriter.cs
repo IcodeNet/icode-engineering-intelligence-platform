@@ -18,7 +18,8 @@ public static class ArtifactWriter
         RoutingResult? routing = null,
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
         IReadOnlyList<AnalysisLimit>? limits = null,
-        Severity minAnnotationSeverity = AnnotationBudget.DefaultMinSeverity)
+        Severity minAnnotationSeverity = AnnotationBudget.DefaultMinSeverity,
+        ChangeWalkthrough? walkthrough = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -31,7 +32,7 @@ public static class ArtifactWriter
         var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits, annotations);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough);
         SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -129,7 +130,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -151,6 +152,9 @@ public static class ArtifactWriter
         if (metadata?.PullRequestNumber != null)
             lines.Add($"**PR:** #{metadata.PullRequestNumber}");
         lines.Add("");
+
+        // The walkthrough of the changed files by area (report.walkthrough.enabled), between markers so that the comment can show it after the findings table.
+        WalkthroughMarkdown.AppendSection(lines, walkthrough);
 
         if (metadata?.PrRiskMetrics != null)
         {

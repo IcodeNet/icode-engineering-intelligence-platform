@@ -51,6 +51,9 @@
 | `case-37-docs-and-config-changes-have-no-blast-radius` | PrRisk | `README.md`, `docs/guide.md` and `config/app.json` change while twenty-five files import `app.json`; documentation and config-only files are skipped, so there is no finding. |
 | `case-38-pr-hygiene-rules-fail` | PrHygiene | Every `prHygiene` rule is on: a title that does not follow the conventional style, a short description without the required heading and checkbox, and a work item reference only inside an HTML comment give five findings; the Minor gate fails. |
 | `case-39-pr-hygiene-rules-pass` | PrHygiene | The same rules pass a conventional title, a description with the required heading and a ticked checkbox, and an `ACME-77` reference that a policy pattern accepts. |
+| `case-45-walkthrough-groups-files-by-area` | PrHygiene | The walkthrough of `report.md` (`expected_walkthrough.md`) has a row per module ordered by changed lines, a CI definition shown as config, a module whose only file is deleted, and one combined row for documentation and config; no PR hygiene rule is on, so there is no finding. |
+| `case-46-walkthrough-over-the-row-cap` | PrHygiene | Twelve modules change: the walkthrough shows the ten with the most changed lines and counts the other two. |
+| `case-47-walkthrough-off-by-policy` | PrHygiene | `report.walkthrough.enabled: false` leaves the walkthrough out (an empty `expected_walkthrough.md`). |
 
 ## Case format
 
@@ -70,6 +73,8 @@ Each case is a folder under `Cases/` with two files.
 | `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
 | `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
+
+**`expected_walkthrough.md`** (optional): the walkthrough section of `report.md`, markers included, that the case must produce; an empty file means no section. A case without the file does not check the walkthrough.
 
 **`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`, each with an optional `"Fix": { "StartLine": n, "EndLine": n, "ReplacementText": "..." }` for the expected patch. Matching is one-to-one by `Id`; `File`, `Line` and `Fix` are checked when not null (a `Fix` must equal the finding's patch).
 

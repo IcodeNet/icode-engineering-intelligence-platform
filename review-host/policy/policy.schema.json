@@ -408,6 +408,17 @@
             }
           },
           "additionalProperties": false
+        },
+        "walkthrough": {
+          "description": "The walkthrough: a table in report.md, shown in the pull request comment after the findings table, with one row per changed module (the first two directory levels, as the review effort estimate counts them) and one combined row for documentation and config files. Each row gives the files, the added and removed lines, and the counts by kind, the added and deleted files and the largest file. It is built from the file list and the diff, not by AI, and never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Write the walkthrough. Default true; false leaves it out of report.md and the comment.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
