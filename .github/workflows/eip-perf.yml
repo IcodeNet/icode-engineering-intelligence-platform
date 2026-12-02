@@ -108,6 +108,25 @@ jobs:
           print(json.dumps({k: meta[k] for k in ("files", "changedFiles", "filesByKind", "importersOfChanged")}))
           PY
 
+      # The host reads the change with git, so the generated range must hold the changed files before the host is timed.
+      - name: Check the generated repository
+        env:
+          EIP_PERF_REPO: ${{ runner.temp }}/eip-perf/repo
+          EIP_BASE_SHA: ${{ steps.generate.outputs.base-sha }}
+          EIP_HEAD_SHA: ${{ steps.generate.outputs.head-sha }}
+          EIP_PERF_EXPECTED: ${{ steps.generate.outputs.changed }}
+        run: |
+          set -euo pipefail
+          git -C "${EIP_PERF_REPO}" log --oneline | wc -l
+          git -C "${EIP_PERF_REPO}" rev-parse --is-inside-work-tree
+          found=$(git -C "${EIP_PERF_REPO}" diff --name-only "${EIP_BASE_SHA}" "${EIP_HEAD_SHA}" | wc -l)
+          echo "the range holds ${found} changed file(s); the generator reported ${EIP_PERF_EXPECTED}"
+          if [[ "${found}" != "${EIP_PERF_EXPECTED}" ]]; then
+            echo "::error::the generated range does not hold the changed files"
+            exit 1
+          fi
+          git -C "${EIP_PERF_REPO}" diff --no-color "${EIP_BASE_SHA}" "${EIP_HEAD_SHA}" | wc -c
+
       # The environment of the reusable workflow's "Run Review Host" step, with the workspace, the output and the
       # policy outside the repository under test. No AI key, no baseline, no ingest and no organisation policy.
       - name: Run Review Host
