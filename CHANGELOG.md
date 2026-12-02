@@ -13,6 +13,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Changed
 
+- **PR comment header line and findings table.** The sticky PR comment opens with one line that gives the risk badge, the active findings by severity, the gate result and the EIP version and short commit, for example `Risk: Low · Findings: 2 Minor, 1 Info · Gate: passed · EIP 1.4.0 (aa5d082)`. A table of the active findings (severity, rule, file:line, message) follows the run link, with at most 20 rows and a line that points to `findings.json` for the rest. The short description of EIP sits inside the collapsed "What is EIP?" section. The marker, the run line and `report.md` are unchanged.
 - **Security policy names the release that ships a fix.** [SECURITY.md](SECURITY.md) says a fix ships in the next release after the latest minor release (a patch or a new minor release), and that a new minor release can include breaking changes, listed on its upgrade page.
 
 ### Fixed

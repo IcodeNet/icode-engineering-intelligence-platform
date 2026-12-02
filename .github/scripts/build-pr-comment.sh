@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build pr-comment.md from report.md (marker + risk rationale + "What is EIP?" + report + artifact link).
+# Build pr-comment.md from report.md: marker, title, one-line header (risk badge, active findings by severity, gate
+# result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the collapsed risk
+# rationale and "What is EIP?", then report.md.
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 set -euo pipefail
@@ -147,7 +149,117 @@ PY
   fi
   echo "# iCode Engineering Intelligence Platform (EIP) Report"
   echo ""
-  echo "**Risk label:** ![${risk_label}](${risk_badge_url})"
+  risk_badge="![${risk_label}](${risk_badge_url})"
+  summary_md=""
+  if [[ -n "$python_bin" ]]; then
+    summary_md="$(EIP_RISK_BADGE="$risk_badge" EIP_RISK_TIER="$risk_tier" EIP_MAX_TABLE_ROWS=20 "$python_bin" - <<'PY'
+import json
+import os
+import re
+
+SEVERITIES = ["Blocker", "Major", "Minor", "Info"]
+MESSAGE_MAX = 120
+
+def md_escape(text):
+    # Same escaping as the risk reasons, plus "@" so a finding cannot mention a user or team.
+    out = []
+    for ch in str(text):
+        if ch in "\r\n\t":
+            out.append(" ")
+        elif ch == "&":
+            out.append("&amp;")
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch == "@":
+            out.append("&#64;")
+        elif ch in "\\`*_{}[]()#+!|~":
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+def read_json(path):
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def field(obj, name):
+    # findings.json writes some finding properties in PascalCase and the rest in lower camel case.
+    if not isinstance(obj, dict):
+        return None
+    value = obj.get(name)
+    if value is None:
+        value = obj.get(name[:1].lower() + name[1:])
+    if value is None:
+        value = obj.get(name[:1].upper() + name[1:])
+    return value
+
+def one_line(text):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 1].rstrip() + "…"
+
+run_summary = read_json("run-summary.json")
+findings_doc = read_json("findings.json")
+raw = findings_doc.get("findings")
+active = [f for f in (raw if isinstance(raw, list) else []) if isinstance(f, dict) and not field(f, "IsSuppressed")]
+
+def severity_of(f):
+    value = str(field(f, "severity") or "")
+    return next((s for s in SEVERITIES if s.lower() == value.lower()), "Info")
+
+counts = {s: 0 for s in SEVERITIES}
+for f in active:
+    counts[severity_of(f)] += 1
+by_severity = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES if counts[s])
+
+parts = [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']}",
+         f"**Findings:** {by_severity or 'none'}"]
+gate = run_summary.get("GatePassed")
+if isinstance(gate, bool):
+    parts.append("**Gate:** " + ("passed" if gate else "failed"))
+stamp = run_summary.get("Eip") or findings_doc.get("eip") or {}
+version = str(field(stamp, "Version") or "").split("+", 1)[0]
+commit = str(field(stamp, "Commit") or "")
+if re.fullmatch(r"[0-9A-Za-z.-]{1,40}", version):
+    label = f"EIP {version}"
+    if re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        label += f" ({commit[:7]})"
+    parts.append(label)
+print(" · ".join(parts))
+
+if active:
+    try:
+        max_rows = max(1, int(os.environ.get("EIP_MAX_TABLE_ROWS", "20")))
+    except ValueError:
+        max_rows = 20
+    rank = {s: i for i, s in enumerate(SEVERITIES)}
+    ordered = sorted(active, key=lambda f: (rank[severity_of(f)], str(field(f, "File") or ""), field(f, "Line") if isinstance(field(f, "Line"), int) else 0))
+    print("")
+    print("| Severity | Rule | File:line | Message |")
+    print("|----------|------|-----------|---------|")
+    for f in ordered[:max_rows]:
+        path = str(field(f, "File") or "")
+        line = field(f, "Line")
+        where = md_escape(path) + (f":{line}" if path and isinstance(line, int) and line > 0 else "") if path else "—"
+        print(f"| {severity_of(f)} | {md_escape(field(f, 'Rule') or '')} | {where} | {md_escape(one_line(field(f, 'Message')))} |")
+    if len(ordered) > max_rows:
+        print("")
+        print(f"…and {len(ordered) - max_rows} more in `findings.json`.")
+PY
+)" || summary_md=""
+  fi
+  if [[ -n "$summary_md" ]]; then
+    printf '%s\n' "$summary_md" | sed -n '1p'
+  else
+    echo "**Risk:** ${risk_badge} ${risk_tier}"
+  fi
   echo ""
   # Explicit run link so the comment clearly reflects this run (avoids stale display).
   if [[ -n "${GITHUB_RUN_URL:-}" ]]; then
@@ -158,8 +270,12 @@ PY
     fi
     echo ""
   fi
-  echo "**Engineering Intelligence** = policy checks, heuristics (e.g. PR size), and expectations (e.g. test-with-source). Complementary to lint, tests, E2E, and security. Not a replacement."
-  echo ""
+  # Findings table (lines after the header line); empty when there is no active finding.
+  summary_table="$(printf '%s\n' "$summary_md" | sed -n '2,$p')"
+  if [[ -n "${summary_table//[[:space:]]/}" ]]; then
+    printf '%s\n' "$summary_table" | sed '/./,$!d'
+    echo ""
+  fi
   echo "<details>"
   echo "<summary>Why EIP identified this PR as <strong>${risk_tier}</strong> risk</summary>"
   echo ""
@@ -175,6 +291,8 @@ PY
   echo ""
   echo "<details>"
   echo "<summary>What is EIP?</summary>"
+  echo ""
+  echo "**Engineering Intelligence** = policy checks, heuristics (e.g. PR size), and expectations (e.g. test-with-source). Complementary to lint, tests, E2E, and security. Not a replacement."
   echo ""
   echo "EIP is an **inspection and policy** layer that runs alongside your existing CI. It does not run your app, linters, or tests. It adds:"
   echo ""
