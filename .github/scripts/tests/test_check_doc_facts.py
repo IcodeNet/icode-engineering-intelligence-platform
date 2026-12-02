@@ -17,7 +17,7 @@ SPEC = importlib.util.spec_from_file_location("check_doc_facts", HERE.parent / "
 facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 
-COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml",
+COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
           facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.BASELINE_STORE, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
@@ -72,6 +72,24 @@ class FactsGuardTests(unittest.TestCase):
         self.assertEqual(tree.problems(), [])
         tree.edit("README.md", "since schema 1.2", "since schema 1.9")
         self.assertTrue(any("newer than" in p for p in tree.problems()))
+
+    def test_workitems_workflow_input_missing_from_the_docs_is_reported(self):
+        tree = Tree(self)
+        tree.edit("docs/cross-repo-consumption.md", "| `work-item-type` | `Bug` |", "| `work-item-kind` | `Bug` |")
+        problems = tree.problems()
+        self.assertTrue(any("workflow input `work-item-type` is not in the input table of section 14" in p for p in problems), problems)
+        self.assertTrue(any("documents workflow input `work-item-kind`" in p for p in problems), problems)
+
+    def test_workitems_workflow_secret_missing_from_the_docs_is_reported(self):
+        tree = Tree(self)
+        tree.edit("docs/cross-repo-consumption.md", "| `azure-devops-pat` | Azure DevOps token with the scope **Work Items: Read & write**", "| `ado-pat` | Azure DevOps token with the scope **Work Items: Read & write**")
+        problems = tree.problems()
+        self.assertTrue(any("workflow secret `azure-devops-pat` is not in the secret table of section 14" in p for p in problems), problems)
+
+    def test_a_call_of_the_workitems_workflow_with_an_unknown_key_is_reported(self):
+        tree = Tree(self)
+        tree.edit("docs/integrations.md", "      target: issues\n", "      target: issues\n      bogus-input: x\n")
+        self.assertTrue(any("passes with `bogus-input`" in p for p in tree.problems()))
 
     def test_ignore_marker_silences_a_historical_line(self):
         tree = Tree(self)

@@ -154,6 +154,9 @@ jobs:
       - name: Test eip-publish-fork-comment.yml structure (permissions, trigger condition, pinned actions, no fork checkout, environment-only inputs)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_fork_comment_workflow.py' -v
 
+      - name: Test eip-findings-to-workitems.yml structure (workflow_call only, exact permissions, environment-only inputs, pinned actions, sparse checkout, the token only in the boards step, fork skip)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_findings_to_workitems_workflow.py' -v
+
       - name: Test eip-ai-eval.yml structure (manual trigger only, read-only permissions, pinned actions, secrets only as step environment)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_ai_eval_workflow.py' -v
 

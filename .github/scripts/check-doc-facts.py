@@ -14,6 +14,9 @@ patterns, then compared with what the Markdown pages state:
      secret is documented, no documented one is missing from the workflow, and
      the deprecated inputs are the ones the page calls deprecated. The `with:`
      and `secrets:` keys of every workflow call in the docs must exist.
+  2b. The inputs and secrets of eip-findings-to-workitems.yml against the tables
+     of section 14 of the same page, and the `with:` and `secrets:` keys of every
+     call of that workflow in the docs.
   3. Composite action inputs and outputs (action.yml) against the tables of the
      "Use as a step" section, and the `with:` keys of every action call in the docs.
   4. AI audit reason codes (`AiAuditReasons` in AiAudit.cs) against the
@@ -63,6 +66,7 @@ AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
 AI_FACTORY = "review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs"
 POLICY_SCHEMA = "review-host/policy/policy.schema.json"
 WORKFLOW = ".github/workflows/eip-pr-review.yml"
+WORKITEMS_WORKFLOW = ".github/workflows/eip-findings-to-workitems.yml"
 ACTION = "action.yml"
 CONSUMPTION_DOC = "docs/cross-repo-consumption.md"
 TROUBLESHOOTING_DOC = "docs/wiki/Troubleshooting.md"
@@ -153,15 +157,15 @@ def yaml_block_keys(lines, rel, start_pattern, key_indent):
     return keys
 
 
-def workflow_facts(root):
-    lines = read_lines(root, WORKFLOW)
+def workflow_facts(root, workflow=WORKFLOW):
+    lines = read_lines(root, workflow)
     call = next((i for i, line in enumerate(lines) if re.match(r"^  workflow_call:\s*$", line)), None)
     if call is None:
-        fail(WORKFLOW, None, "the workflow_call trigger")
+        fail(workflow, None, "the workflow_call trigger")
     sub = lines[call:]
 
     def block(name):
-        return yaml_block_keys(sub, WORKFLOW, r"^    %s:\s*$" % name, 6)
+        return yaml_block_keys(sub, workflow, r"^    %s:\s*$" % name, 6)
 
     result = {name: block(name) for name in ("inputs", "secrets")}
     for keys in result.values():
@@ -423,13 +427,47 @@ def check_workflow(root, problems):
                 problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section} `{key}`, which {WORKFLOW} does not define")
 
 
+def check_workitems_workflow(root, problems):
+    facts = workflow_facts(root, WORKITEMS_WORKFLOW)
+    inputs, secrets = facts["inputs"], facts["secrets"]
+    doc = doc_lines(root, CONSUMPTION_DOC)
+    start = next((n for n, line in enumerate(doc, 1) if re.match(r"^## 14\)", line)), None)
+    if start is None:
+        fail(CONSUMPTION_DOC, None, "the '## 14)' heading of the findings-to-work-items section")
+    end = next((n for n in range(start, len(doc)) if re.match(r"^## ", doc[n])), len(doc))
+    section = doc[start - 1:end]
+    documented = {"input": {}, "secret": {}}
+    for heading, header, rows in tables(section):
+        kind = header[0].lower() if header else ""
+        if kind in documented:
+            for number, cells in rows:
+                for name in ticks(cells[0]):
+                    documented[kind][name] = start + number - 1
+    for kind, source in (("input", inputs), ("secret", secrets)):
+        if not documented[kind]:
+            fail(CONSUMPTION_DOC, start, f"the {kind} table of the findings-to-work-items section")
+        for name, info in source.items():
+            if name not in documented[kind]:
+                problems.append(f"{WORKITEMS_WORKFLOW}:{info['line']}: workflow {kind} `{name}` is not in the {kind} table of section 14 of {CONSUMPTION_DOC}")
+        for name, number in documented[kind].items():
+            if name not in source:
+                problems.append(f"{CONSUMPTION_DOC}:{number}: documents workflow {kind} `{name}`, which {WORKITEMS_WORKFLOW} does not define")
+    for path in doc_files(root):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for section_name, key, number in called_keys(lines, r"eip-findings-to-workitems\.yml"):
+            known = inputs if section_name == "with" else secrets
+            if key not in known and IGNORE_MARKER not in lines[number - 1]:
+                problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {WORKITEMS_WORKFLOW} does not define")
+
+
 def check_action(root, problems):
     facts = action_facts(root)
     doc = doc_lines(root, CONSUMPTION_DOC)
     start = next((n for n, line in enumerate(doc, 1) if re.match(r"^###\s+Inputs\s*$", line)), None)
     if start is None:
         fail(CONSUMPTION_DOC, None, "the '### Inputs' heading of the action section")
-    section = doc[start - 1:]
+    end = next((n for n in range(start, len(doc)) if re.match(r"^## ", doc[n])), len(doc))
+    section = doc[start - 1:end]
     documented = {"inputs": {}, "outputs": {}}
     for heading, header, rows in tables(section):
         first = header[0].lower() if header else ""
@@ -559,7 +597,7 @@ def check_schema_files(root, problems):
             problems.append(f"{relpath}: $id is {data.get('$id')!r}; expected {SCHEMA_ID_BASE + relpath!r}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+CHECKS = (check_schema_versions, check_schema_files, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):

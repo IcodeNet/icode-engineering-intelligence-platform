@@ -112,7 +112,7 @@ if [[ "${dry_run}" != true && -n "${candidates}" ]]; then
     fi
     if ! ids="$(jq -r --arg a "${trusted_author}" '.[] | select(has("pull_request") | not)
       | select($a == "" or ((.user.login // "") | ascii_downcase) == ($a | ascii_downcase))
-      | (.body // "") | scan("<!-- eip-fingerprint: ([A-Za-z0-9_-]+) -->") | .[0]' <<< "${response}")"; then
+      | (.body // "") | scan("<!-- eip-fingerprint: ([A-Za-z0-9_-]{1,128}) -->") | .[0]' <<< "${response}")"; then
       echo "::error::the issue search of ${repo} holds an entry that is not an issue; no issue was created."
       exit 1
     fi
@@ -135,7 +135,7 @@ while IFS= read -r finding; do
   [[ -n "${finding}" ]] || continue
   fp="$(jq -r 'if (.FingerprintV2 // "") != "" then .FingerprintV2 else (.Fingerprint // "") end | tostring' <<< "${finding}")"
   # The fingerprint goes into the body marker unescaped, so only plain characters are accepted.
-  if [[ ! "${fp}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  if [[ ! "${fp}" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
     echo "::warning::EIP finding without a usable fingerprint skipped: $(jq -r '(.Rule // "?") | tostring | gsub("[\u0001-\u001f\u007f]"; " ")' <<< "${finding}")"
     skipped_invalid=$((skipped_invalid + 1))
     continue
