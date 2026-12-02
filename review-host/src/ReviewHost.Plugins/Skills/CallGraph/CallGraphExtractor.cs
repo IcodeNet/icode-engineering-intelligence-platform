@@ -18,19 +18,21 @@ internal sealed record ParsedFunction(
     IReadOnlyList<CallSite> Calls);
 
 /// <summary>
-/// A module an import names: a repository-relative path without extension. <see cref="Suffix"/> is true for a Python dotted module, whose root is not
-/// known, so a file matches when its path ends with the module path at a segment boundary.
+/// A module an import names, as the repository-relative paths (without extension) it can be. A relative import has one path. A Python absolute
+/// import is anchored, never matched by a free suffix: at the repository root, under <c>src/</c>, and under each directory of the importer's own path
+/// whose next segment is the module's top-level package (so <c>from orders.billing import x</c> in <c>services/orders/api.py</c> can be
+/// <c>services/orders/billing.py</c>). A file matches when it is one of the paths, or its <c>index</c> or <c>__init__</c> file.
 /// </summary>
-internal sealed record ModuleRef(string Path, bool Suffix)
+internal sealed record ModuleRef(IReadOnlyList<string> Paths)
 {
+    public ModuleRef(string path) : this(new[] { path }) { }
+
     /// <summary>True when <paramref name="fileWithoutExtension"/> is this module (or its <c>index</c> or <c>__init__</c> file).</summary>
     public bool Matches(string fileWithoutExtension)
     {
-        foreach (var candidate in new[] { Path, Path + "/index", Path + "/__init__" })
+        foreach (var path in Paths)
         {
-            if (fileWithoutExtension == candidate)
-                return true;
-            if (Suffix && fileWithoutExtension.EndsWith("/" + candidate, StringComparison.Ordinal))
+            if (fileWithoutExtension == path || fileWithoutExtension == path + "/index" || fileWithoutExtension == path + "/__init__")
                 return true;
         }
         return false;
@@ -54,6 +56,12 @@ internal sealed class ParsedFile
 
     /// <summary>An imported module alias (<c>import * as m from './m'</c>, <c>import a.m as m</c>) to the module.</summary>
     public Dictionary<string, ModuleRef> ModuleAliases { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>C#: the namespaces the file declares.</summary>
+    public HashSet<string> Namespaces { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>C#: the namespaces the file imports with a plain <c>using</c> directive.</summary>
+    public HashSet<string> Usings { get; } = new(StringComparer.Ordinal);
 
     public void Bind(string? name, string? type)
     {
@@ -237,6 +245,17 @@ internal static class CallGraphExtractor
             case "assignment":
                 parsed.Bind(Field(node, "left")?.Text, Field(node, "type")?.Text ?? PythonCallType(Field(node, "right")));
                 break;
+            // C#: declared namespaces and plain using directives, so a class name is visible only from its own namespace or a using of it.
+            case "namespace_declaration":
+            case "file_scoped_namespace_declaration":
+                if (Field(node, "name")?.Text is { Length: > 0 } ns)
+                    parsed.Namespaces.Add(ns);
+                break;
+            case "using_directive":
+                if (node.NamedChildren.Count == 1 && node.NamedChildren[0].Type is "qualified_name" or "identifier"
+                    && !(node.Text ?? "").Contains("static", StringComparison.Ordinal))
+                    parsed.Usings.Add(node.NamedChildren[0].Text);
+                break;
             case "import_statement" when Field(node, "source") is { } source:
                 ReadScriptImport(node, source, parsed);
                 break;
@@ -277,7 +296,7 @@ internal static class CallGraphExtractor
         var resolved = ResolveRelative(DirectoryOf(parsed.File), StripScriptExtension(specifier));
         if (resolved == null)
             return;
-        var module = new ModuleRef(resolved, false);
+        var module = new ModuleRef(resolved);
         foreach (var clause in node.NamedChildren.Where(c => c.Type == "import_clause"))
         {
             foreach (var part in clause.NamedChildren)
@@ -354,7 +373,7 @@ internal static class CallGraphExtractor
             dots++;
         var rest = dotted[dots..].Replace('.', '/');
         if (dots == 0)
-            return rest.Length == 0 ? null : new ModuleRef(rest, true);
+            return rest.Length == 0 ? null : AnchoredPythonModule(importer, rest);
         var directory = DirectoryOf(importer);
         for (var i = 1; i < dots; i++)
         {
@@ -363,7 +382,25 @@ internal static class CallGraphExtractor
             directory = DirectoryOf(directory);
         }
         var path = rest.Length == 0 ? directory : directory.Length == 0 ? rest : directory + "/" + rest;
-        return path.Length == 0 ? null : new ModuleRef(path, false);
+        return path.Length == 0 ? null : new ModuleRef(path);
+    }
+
+    /// <summary>The anchored paths of a Python absolute module <paramref name="module"/> (<c>a/b</c>) imported by <paramref name="importer"/>.</summary>
+    private static ModuleRef AnchoredPythonModule(string importer, string module)
+    {
+        var paths = new List<string> { module, "src/" + module };
+        var top = module.Split('/')[0];
+        var segments = DirectoryOf(importer).Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 1; i < segments.Length; i++)
+        {
+            if (segments[i] == top)
+            {
+                var anchored = string.Join('/', segments[..i]) + "/" + module;
+                if (!paths.Contains(anchored))
+                    paths.Add(anchored);
+            }
+        }
+        return new ModuleRef(paths);
     }
 
     private static string DirectoryOf(string path)

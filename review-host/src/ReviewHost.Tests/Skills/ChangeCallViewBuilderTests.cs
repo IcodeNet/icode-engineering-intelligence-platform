@@ -546,4 +546,106 @@ public class ChangeCallViewBuilderTests : IDisposable
         Assert.Contains("2000000 characters", limit.Detail);
         Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), $"The call view took {timer.Elapsed.TotalSeconds:F1} s.");
     }
+
+    [Fact]
+    public void Python_AStandardLibraryImport_IsNotDrawnToAChangedModuleWithTheSameName()
+    {
+        var root = Repo(
+            ("app/util/report.py", "import json\n\n\ndef render(data):\n    return json.dumps(data)\n"),
+            ("app/util/json.py", "def dumps(data):\n    return str(data)\n"));
+        var limits = new AnalysisLimits();
+
+        Assert.Null(_builder.Build(root, new[] { "app/util/json.py", "app/util/report.py" },
+            Diff("app/util/report.py", 5) + "\n" + Diff("app/util/json.py", 2), limits));
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
+    public void Python_AFromImportOfAStandardModule_IsNotDrawnToANestedModuleWithTheSamePath()
+    {
+        var root = Repo(
+            ("app/files.py", "from os.path import join\n\n\ndef locate(name):\n    return join('/data', name)\n"),
+            ("app/os/path.py", "def join(a, b):\n    return a + b\n"));
+        var limits = new AnalysisLimits();
+
+        Assert.Null(_builder.Build(root, new[] { "app/files.py", "app/os/path.py" },
+            Diff("app/files.py", 5) + "\n" + Diff("app/os/path.py", 2), limits));
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
+    public void Python_AnAbsoluteImportOfTheImportersOwnPackage_IsAnchoredUnderIt()
+    {
+        var root = Repo(
+            ("services/orders/api.py", "from orders.billing import charge\n\n\ndef submit(order):\n    charge(order)\n"),
+            ("services/orders/billing.py", "def charge(order):\n    return order\n"));
+
+        var diagram = _builder.Build(root, new[] { "services/orders/api.py", "services/orders/billing.py" }, Diff("services/orders/api.py", 5));
+
+        Assert.NotNull(diagram);
+        Assert.Equal("api.py -> billing.py: charge", Text(diagram));
+    }
+
+    [Fact]
+    public void CSharp_AClassNameReceiverInAnotherNamespace_IsNotDrawn()
+    {
+        var root = Repo(
+            ("src/Web/Uploads.cs", """
+                using System.IO;
+
+                namespace Acme.Web;
+
+                public class Uploads
+                {
+                    public string Target(string name)
+                    {
+                        return Path.Combine("/data", name);
+                    }
+                }
+                """),
+            ("src/Geometry/Path.cs", """
+                namespace Acme.Geometry;
+
+                public class Path
+                {
+                    public static Path Combine(string a, string b) => new Path();
+                }
+                """));
+        var limits = new AnalysisLimits();
+
+        Assert.Null(_builder.Build(root, new[] { "src/Geometry/Path.cs", "src/Web/Uploads.cs" }, Diff("src/Web/Uploads.cs", 9), limits));
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
+    public void CSharp_AClassNameReceiverInAUsedNamespace_IsDrawn()
+    {
+        var root = Repo(
+            ("src/Web/Uploads.cs", """
+                using Acme.Geometry;
+
+                namespace Acme.Web;
+
+                public class Uploads
+                {
+                    public void Target(string name)
+                    {
+                        Path.Combine("/data", name);
+                    }
+                }
+                """),
+            ("src/Geometry/Path.cs", """
+                namespace Acme.Geometry;
+
+                public class Path
+                {
+                    public static void Combine(string a, string b) { }
+                }
+                """));
+
+        var diagram = _builder.Build(root, new[] { "src/Geometry/Path.cs", "src/Web/Uploads.cs" }, Diff("src/Web/Uploads.cs", 9));
+
+        Assert.NotNull(diagram);
+        Assert.Equal("Uploads -> Path: Combine", Text(diagram));
+    }
 }

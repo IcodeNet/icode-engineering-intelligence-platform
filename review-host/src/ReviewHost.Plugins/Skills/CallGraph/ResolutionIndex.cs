@@ -8,7 +8,8 @@ namespace ReviewHost.Skills.CallGraph;
 /// <list type="bullet">
 /// <item>No receiver: the caller's own class, then the caller's own module (file), then a symbol the file imports from a module that one parsed file is.</item>
 /// <item><c>this</c> or <c>self</c>: the caller's own class or module.</item>
-/// <item>Another receiver: its type, when the receiver is <c>new T(...)</c>, a constructor call <c>T(...)</c>, the class name <c>T</c> itself, or a field,
+/// <item>Another receiver: its type, when the receiver is <c>new T(...)</c>, a constructor call <c>T(...)</c>, the class name <c>T</c> of a class the caller
+/// can see (declared in its own file, imported by name, or in C# in its own namespace or one it imports with <c>using</c>), or a field,
 /// property, parameter or local that the caller's file declares with the one type <c>T</c> (<c>this.</c> and <c>self.</c> are dropped first); the call
 /// resolves when exactly one parsed class named <c>T</c> declares the function. A receiver that is an imported module alias resolves to that module.</item>
 /// </list>
@@ -28,11 +29,13 @@ internal sealed class ResolutionIndex
     private readonly Dictionary<string, List<string>> _moduleFunctionFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Label, string File)> _labels = new(StringComparer.Ordinal);
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ParsedFile> _files = new(StringComparer.Ordinal);
 
     public ResolutionIndex(IReadOnlyList<ParsedFile> files)
     {
         foreach (var file in files)
         {
+            _files.TryAdd(file.File, file);
             foreach (var f in file.Functions)
             {
                 _declared.Add((f.OwnerKey, f.Name));
@@ -95,7 +98,13 @@ internal sealed class ResolutionIndex
             {
                 if (file.ModuleAliases.TryGetValue(receiver, out var aliased))
                     return ModuleFunction(aliased, name);
-                type = file.TypeOf(receiver) ?? (_classLabels.Contains(receiver) ? receiver : null);
+                type = file.TypeOf(receiver);
+                if (type == null && _classLabels.Contains(receiver))
+                {
+                    // A class name: only a class that the caller's file can see, never one of the same name elsewhere.
+                    return _byClassLabel.TryGetValue((receiver, name), out var named)
+                        && named.Where(owner => Visible(file, receiver, owner)).ToList() is { Count: 1 } visible ? visible[0] : null;
+                }
             }
             else if (file.ModuleAliases.TryGetValue(receiver, out var dotted))
                 return ModuleFunction(dotted, name);
@@ -108,6 +117,21 @@ internal sealed class ResolutionIndex
         if (type == null || !_byClassLabel.TryGetValue((type, name), out var owners) || owners.Count != 1)
             return null;
         return owners.First();
+    }
+
+    /// <summary>
+    /// True when the class <paramref name="owner"/> named <paramref name="className"/> is visible from <paramref name="file"/>: declared in it, imported by
+    /// name from the module that is the class's file, or (C#) declared in a namespace that the file declares or imports with <c>using</c>.
+    /// </summary>
+    private bool Visible(ParsedFile file, string className, string owner)
+    {
+        var ownerFile = _labels[owner].File;
+        if (ownerFile == file.File)
+            return true;
+        if (file.ImportedSymbols.TryGetValue(className, out var module) && module.Matches(WithoutExtension(ownerFile)))
+            return true;
+        return _files.TryGetValue(ownerFile, out var declaring)
+            && declaring.Namespaces.Any(ns => file.Namespaces.Contains(ns) || file.Usings.Contains(ns));
     }
 
     /// <summary>The one parsed module (file) that is <paramref name="module"/> and declares <paramref name="name"/> at module level, or null.</summary>
