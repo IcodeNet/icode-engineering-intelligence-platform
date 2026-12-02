@@ -117,11 +117,83 @@ After each release candidate tag, run the `EIP live verify` workflow with `-f ch
 
 A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit renames the `[Unreleased]` heading to `## [X.Y.Z]` (without a date), drops the "becomes" sentence and adds an empty `[Unreleased]` section above it. The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
 
+## Cut a release
+
+The `EIP cut release` workflow (`.github/workflows/cut-release.yml`) creates a version tag on a commit of `master` once the owner approves it. The tag push starts the release workflow. An agent or a person starts it from `master` with the tag and the full commit SHA:
+
+```bash
+gh workflow run cut-release.yml --repo IcodeNet/icode-engineering-intelligence-platform --ref master \
+  -f tag=v<x.y.z>-rc.1 -f sha=<commit sha>
+```
+
+The run is named `Cut <tag> on <sha>`. It has two jobs, and the workflow grants no permission at the top level. Neither job's `GITHUB_TOKEN` can write.
+
+| Job | Permissions | What it does |
+|-----|-------------|--------------|
+| `preflight` | `contents: read`, `checks: read` | Runs `.github/scripts/cut-release-checks.sh`, so a request that fails a check never reaches the owner. |
+| `tag` (environment `release`) | `contents: read`, `checks: read` | Waits for a required reviewer of the `release` environment to approve, then runs the same checks again. It checks that the environment holds the secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` and fails without them. It mints a token of the release GitHub App with `actions/create-github-app-token`, for this repository only and with Contents write only, and creates the tag with that token through the REST API (`POST git/refs`). The token is used in that one step and is revoked when the job ends. |
+
+The tag ruleset lets only the repository admin role and the release App create `v*` tags. The workflows' `GITHUB_TOKEN` is not on its bypass list, so no other workflow, on any branch, can create a release tag. A tag created with an App token fires the `push` event, so `release.yml` starts through its tag trigger and runs all its own checks. The secrets are environment secrets of `release`, never repository secrets, so only a job that runs in `release` after an approval can read them. A missing environment, or one that GitHub creates on first use without the secrets, cannot tag.
+
+`cut-release-checks.sh` fails with a message that names the failed check when:
+
+- the tag does not match the pattern `release.yml` accepts (`v1.2.3` or `v1.2.3-rc.1`), or the SHA is not 40 lower-case hexadecimal characters;
+- the workflow does not run from `refs/heads/master`;
+- the commit is not on `master` (the compare API reports it neither identical to nor behind the branch head);
+- the tag exists;
+- the version is not greater than the latest existing release tag, by semantic version precedence (a release candidate counts below its release: `v1.5.0-rc.2` < `v1.5.0` < `v1.5.1-rc.1`), so a patch for an older minor cannot be cut once a newer version is tagged;
+- for a release (a tag without a suffix): no release candidate tag `v<x.y.z>-rc.N` points at the same commit, or `CHANGELOG.md` at that commit has no non-empty `## [X.Y.Z]` section;
+- a check run on the commit has not completed with `success` or `skipped`, or one of the `EIP CI` jobs (`Build and test (.NET)`, `Reporting module tests (Python)` and `Script tests (shell)`, the default of `EIP_REQUIRED_CHECKS`) is not there with `success`. The runs of the cut release workflow itself, whose job names start with `Cut release`, are not counted.
+
+The release runs of the release candidate are check runs on the same commit. A failed or unfinished release run of `v<x.y.z>-rc.N` therefore blocks the cut of `v<x.y.z>` until it is re-run green (`gh workflow run release.yml --ref <rc tag> -f tag=<rc tag>`).
+
+The flow is the one in [Owner steps](#owner-steps): cut `v<x.y.z>-rc.1` on the release commit, verify the pre-release, then cut `v<x.y.z>` on the same commit.
+
+### Set up the release App and environment
+
+These steps are owner settings, run once, in this order.
+
+1. **Create the GitHub App.** Open github.com, **Settings → Developer settings → GitHub Apps → New GitHub App** (`https://github.com/settings/apps/new`). Give it a name such as `eip-release-tagger` and any homepage URL. Clear **Webhook → Active**. Under **Repository permissions**, set **Contents** to **Read and write** and leave every other permission at **No access**. Under **Where can this GitHub App be installed?**, choose **Only on this account**. Create the App, then note its **App ID** and **Client ID**. Under **Private keys**, choose **Generate a private key**, which downloads a `.pem` file. Then **Install App**, choose **Only select repositories** and pick this repository.
+2. **Create the `release` environment**, with the owner as required reviewer, deployment branches limited to `master`, and `prevent_self_review` off, so the owner can approve a run that the owner's own token started:
+
+   ```bash
+   gh api -X PUT repos/<owner>/<repo>/environments/release --input - <<'JSON'
+   {"reviewers":[{"type":"User","id":<owner user id>}],"prevent_self_review":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+   JSON
+   gh api -X POST repos/<owner>/<repo>/environments/release/deployment-branch-policies -f name=master -f type=branch
+   ```
+
+3. **Set the two environment secrets.** Read the key from its file, then delete the file:
+
+   ```bash
+   gh secret set RELEASE_APP_CLIENT_ID --env release --repo <owner>/<repo> --body '<client id>'
+   gh secret set RELEASE_APP_PRIVATE_KEY --env release --repo <owner>/<repo> < <path to the .pem file>
+   ```
+
+4. **Add the App to the bypass list of the tag ruleset**, keeping the repository admin role (`RepositoryRole` 5). `<app id>` is the App ID from step 1:
+
+   ```bash
+   gh api -X PUT repos/<owner>/<repo>/rulesets/<ruleset id> --input - <<'JSON'
+   {
+     "name": "Release tags",
+     "target": "tag",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+     "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}],
+     "bypass_actors": [
+       {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"},
+       {"actor_id": <app id>, "actor_type": "Integration", "bypass_mode": "always"}
+     ]
+   }
+   JSON
+   ```
+
 ## Owner steps
 
 These steps need repository settings or a tag push, which only the owner can do.
 
 1. **Tag ruleset.** Create a ruleset for the tag pattern `v*` that restricts creation, update and deletion, with the repository admin role on the bypass list. A pushed version tag then cannot be moved or deleted.
+   For [Cut a release](#cut-a-release), the release App is on the bypass list too; see [Set up the release App and environment](#set-up-the-release-app-and-environment).
 2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, and push a tag with a suffix on it:
 
    ```bash
