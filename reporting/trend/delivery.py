@@ -49,7 +49,9 @@ MAX_PRS_BYTES = 5 * 1024 * 1024
 MAX_EVENTS_BYTES = 5 * 1024 * 1024
 MAX_LABELS = 20
 SIZE_BUCKETS = (("XS", 10), ("S", 50), ("M", 250), ("L", 1000), ("XL", None))
-EXCLUDED_LABELS = ("eip-trend-report", "eip-delivery-metrics")
+# EIP's workflows apply no label to a pull request. The label is an opt-in for a repository that opens its report
+# output as a pull request and wants it left out of the flow measures.
+EXCLUDED_LABELS = ("eip-trend-report",)
 EVENT_PATH = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 
 EXCLUDE_REASONS = {
@@ -212,8 +214,10 @@ def fetch_pull_requests(repo, days, now=None, gh=fetch_artifacts.run_gh, log=Non
         log("::warning title=EIP delivery metrics::Size and review times are read for the newest {} of {} pull "
             "requests; the rest count towards lead time and merge rate only.".format(max_detail, len(candidates)))
     failures, warned = 0, False
-    for record in detailed:
+    for index, record in enumerate(detailed):
         if failures >= MAX_DETAIL_FAILURES:
+            log("::warning title=EIP delivery metrics::Reading stopped after {} failures in a row; the remaining {} pull "
+                "requests are reported without size or review time.".format(MAX_DETAIL_FAILURES, len(detailed) - index))
             break
         number = record["number"]
         try:
