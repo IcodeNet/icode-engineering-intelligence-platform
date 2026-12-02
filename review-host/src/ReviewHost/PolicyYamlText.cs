@@ -19,6 +19,9 @@ public static class PolicySecretMasker
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
 
+    // These shapes are separate from the secretScan patterns on purpose. The masker hides values of a policy that is being printed (--explain-policy) and of the notes about it,
+    // including a policy that is invalid or whose secretScan section is not loaded, so it cannot depend on that section. It also masks shapes the scan does not look for
+    // (connection strings, credentials in a URL, a bearer token, a long mixed run) and is deliberately broader than the patterns: a false mask costs a display value, a miss prints a credential.
     private static readonly Regex[] Shapes =
     [
         new(@"AKIA[0-9A-Z]{16}", RegexOptions.CultureInvariant, MatchTimeout),

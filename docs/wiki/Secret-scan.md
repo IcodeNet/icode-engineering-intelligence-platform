@@ -20,31 +20,78 @@ The `SecretScan` check matches regular expressions against the lines that a pull
 | `github-pat` | A GitHub classic personal access token: `ghp_` and at least 36 letters or digits | `Blocker` |
 | `github-token` | A GitHub OAuth (`gho_`), user-to-server (`ghu_`), server-to-server (`ghs_`) or refresh (`ghr_`) token: the prefix and 36 to 255 letters or digits | `Blocker` |
 | `github-fine-grained-pat` | A GitHub fine-grained personal access token: `github_pat_` and 60 to 255 letters, digits or underscores | `Blocker` |
-| `slack-token` | A Slack token: `xoxb-`, `xoxa-`, `xoxp-`, `xoxr-` or `xoxs-` and at least 10 letters, digits or hyphens | `Blocker` |
+| `slack-token` | A Slack token: `xoxb-`, `xoxa-`, `xoxp-`, `xoxr-`, `xoxs-` or `xoxe-`, or an app-level `xapp-`, a digit and a hyphen, then at least 10 letters, digits or hyphens. A rotating token such as `xoxe.xoxb-1-...` or `xoxe.xoxp-1-...` matches through its `xoxb-` or `xoxp-` part | `Blocker` |
 | `stripe-secret-key` | A Stripe live secret key (`sk_live_`) or restricted key (`rk_live_`) and 24 to 99 letters or digits | `Blocker` |
 | `google-api-key` | A Google API key: `AIza` and 35 letters, digits, hyphens or underscores | `Blocker` |
 | `private-key` | A PEM private key header: RSA, DSA, EC, OpenSSH, encrypted or PGP private key, or a plain PKCS#8 private key | `Blocker` |
-| `jwt` | A JSON Web Token: three base64url segments, the header and the payload each starting `eyJ` | `Minor` |
+| `jwt` | A JSON Web Token: three base64url segments, the header and the payload each starting `eyJ`. The header must not follow a letter, digit, `_` or `-`, so `xeyJ...` is not matched | `Minor` |
 | `npm-token` | An npm access token: `npm_` and 36 letters or digits | `Blocker` |
 | `azure-storage-account-key` | A storage account key in a connection string: `AccountKey=` and 86 base64 characters followed by `==` | `Blocker` |
-| `openai-api-key` | An OpenAI API key: `sk-` and 32 to 64 letters or digits, or `sk-proj-` and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word | `Blocker` |
+| `openai-api-key` | An OpenAI API key: `sk-` and 32 to 64 letters or digits, or `sk-proj-`, `sk-svcacct-` (service account) or `sk-admin-` (admin) and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word | `Blocker` |
 | `anthropic-api-key` | An Anthropic API key: `sk-ant-` and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word | `Blocker` |
 
 `jwt` is `Minor` because many tokens in a repository are short-lived or belong to a test. The other patterns are `Blocker`, the default of `secretScan.severity`. The definitions, with a description for each, are in [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml).
 
-Every quantifier in the built-in patterns has a fixed or bounded length, and none is nested, so a pattern cannot backtrack catastrophically. Each pattern is built once per run with a one-second match timeout; a pattern that times out is skipped for that line.
+Every quantifier in the built-in patterns has a fixed or bounded length, and none is nested, so a pattern cannot backtrack catastrophically. The `jwt` pattern starts only where `eyJ` does not follow a base64url character, so a line that repeats `eyJ` a million times is scanned in a few milliseconds, not in time that grows with the square of its length. Each pattern is built once per run with a one-second match timeout.
+
+### When a pattern times out
+
+A pattern that runs past its match timeout is skipped for that line, and a secret on that line is not reported by that pattern. The run records this once per pattern, not once per line, as an entry in the [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited): area `SecretScan`, kind `timeout`, a detail of the form `Pattern '<id>' ran past its match timeout on <n> line(s) and was skipped for them, so a secret on those lines is not reported.`, and the number of lines as the count. The entry appears in the "Analysis limits" section of `report.md` and in `Limits` of `run-summary.json`. It carries the pattern id and a count, never a line's text, and it is not a finding, so it does not gate. A custom pattern with nested or overlapping quantifiers, such as `(a+)+$`, is the usual cause: rewrite it with a bounded length.
 
 ## Limits
 
 - **No entropy detection.** A secret with no known prefix, such as a database password, a signing key in a variable or a random token from an in-house service, is not found. Add a pattern for a prefix that you control, or use a dedicated scanner.
-- **No validity checks.** A match is the shape of a credential. EIP does not call the provider, so it cannot tell a live key from a revoked or a made-up one, and a documentation example in the right shape is reported.
+- **No validity checks.** A match is the shape of a credential. EIP does not call the provider, so it cannot tell a live key from a revoked or a made-up one, and a documentation example in the right shape is reported (see [Documented examples](#documented-examples)).
 - **Shapes change.** A provider can change a prefix or a length. A token in a new format is not found until a pattern describes it.
+- **Not covered.** The pack has no pattern for a Slack incoming webhook URL, a Slack web client token (`xoxc-` or `xoxd-`) or a provider that is not in the table. Add a pattern for a shape you use, or use a dedicated scanner.
 - **Added lines only.** A secret that is already in the history is not found, and the scan does not read the history.
 - **A pattern is a regular expression on one line.** A secret split over several lines, except the private key header, is not found. An encoded or encrypted secret is not found.
 
+## Documented examples
+
+Providers publish example credentials in their documentation, and projects commit them in tests and samples. The scan cannot tell them from a live credential, so each one is reported as a finding:
+
+- The AWS documentation example access key id, which is `AKIA` followed by `IOSFODNN7EXAMPLE` (20 characters in all), is reported as `SecretScan-aws-access-key`, a `Blocker`.
+- The Azurite development storage account key, the key the Azure Storage emulator documents for `devstoreaccount1`, is reported as `SecretScan-azure-storage-account-key`, a `Blocker`, when it appears in a connection string as `AccountKey=` and the 88 characters of the key.
+
+These names are written in parts on purpose: this page holds no credential-shaped value, so that it passes the scan itself and secret push protection.
+
+To keep documentation and fixtures out of the findings, choose one of these:
+
+1. A policy suppression for the paths. It keeps the built-in patterns for every other path and the pattern list stays in the base policy:
+
+   ```yaml
+   suppressions:
+     - rule: SecretScan-aws-access-key
+       file: docs/**
+       reason: Documentation example key
+       expires: 2027-06-30
+     - rule: SecretScan-azure-storage-account-key
+       file: "**/fixtures/**"
+       reason: Azurite development key in test fixtures
+       expires: 2027-06-30
+   ```
+
+2. `secretScan.excludePaths`, which removes whole paths from the scan. `paths.exclude` does not do this, because the secret scan reads the files that `paths.exclude` removes. A `secretScan` section replaces the base section as a whole, so the section must list every pattern you want, copied from the base policy ([Change the patterns](#change-the-patterns)):
+
+   ```yaml
+   secretScan:
+     enabled: true
+     severity: Blocker
+     excludePaths:
+       - "docs/**"
+       - "**/fixtures/**"
+     patterns:
+       # every pattern from review-host/policy/policy.yml, then your own
+   ```
+
+3. A line marker, for one line, while `inlineSuppressions.enabled` is true: `// eip-ignore:SecretScan-aws-access-key` on or above the line. A pull request can add its own marker, so prefer a policy suppression for anything that must hold.
+
+A path that is excluded or suppressed is not scanned for a real secret either. Keep the paths narrow, and keep real credentials out of them.
+
 ## Change the patterns
 
-The `secretScan` section of a repository policy replaces the base section as a whole. A policy that omits the section uses the 13 built-in patterns. A policy that sets `secretScan` lists every pattern it wants, so copy the list from the base policy and add your own.
+The `secretScan` section of a repository policy replaces the base section as a whole. A policy that omits the section uses the 13 built-in patterns. A policy that sets `secretScan` lists every pattern it wants, so copy the list from the base policy and add your own. An invalid custom regular expression fails the `SecretScan` plugin on every run in which the section is enabled: the patterns are built before any file is read, so the run reports a `Major` `PluginFailure` finding and the secret scan does not run, even for a pull request with no scannable lines. Fix or remove the pattern.
 
 Each pattern has these keys:
 
