@@ -3,6 +3,9 @@
 # active finding count from run-summary.json (the same values as the reusable workflow's outputs) and the path of
 # each artefact the host wrote. A missing or unreadable run-summary.json is a warning and leaves the values empty.
 # jq's // operator treats false as missing, so values are converted with tostring instead.
+# Each value is checked before it is written, because a newline in a value would add outputs: risk-tier must be Low,
+# Medium or High, gate-passed true or false, and active-findings a non-negative integer. Any other value is a warning
+# and the output stays empty.
 #
 # Environment:
 #   EIP_OUTPUT     the Review Host output directory (required)
@@ -20,6 +23,19 @@ if [[ -s "${summary}" ]] && jq -e . "${summary}" > /dev/null 2>&1; then
   active="$(jq -r 'if .ActiveFindings == null then "" else (.ActiveFindings | tostring) end' "${summary}")"
 else
   echo "::warning::No readable run-summary.json; gate-passed, risk-tier and active-findings are empty."
+fi
+
+if [[ -n "${tier}" && ! "${tier}" =~ ^(Low|Medium|High)$ ]]; then
+  echo "::warning::run-summary.json has an unexpected risk tier; risk-tier is empty."
+  tier=""
+fi
+if [[ -n "${gate}" && ! "${gate}" =~ ^(true|false)$ ]]; then
+  echo "::warning::run-summary.json has an unexpected GatePassed value; gate-passed is empty."
+  gate=""
+fi
+if [[ -n "${active}" && ! "${active}" =~ ^[0-9]+$ ]]; then
+  echo "::warning::run-summary.json has an unexpected ActiveFindings value; active-findings is empty."
+  active=""
 fi
 
 path_of() { # path_of <file name> -> the path when the host wrote a non-empty regular file, else empty
