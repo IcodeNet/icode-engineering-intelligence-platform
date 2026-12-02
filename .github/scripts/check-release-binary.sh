@@ -10,6 +10,7 @@
 #
 # Environment:
 #   EIP_BASE_POLICY_PATH  base policy file (default: review-host/policy/policy.yml of this checkout)
+#   TREESITTER_DEBUG_LOADER=1 is set for the host run so a failed library load shows in the log.
 #   EIP_FIXTURE_DIR       fixture directory with policy.yml and Orders.cs.txt (default: fixtures/release-dry-run beside this script)
 #
 # The fixture is a throw-away git repository: a base commit with a README and a head commit that adds src/Orders.cs, one method
@@ -69,7 +70,7 @@ cp -- "${fixture}/policy.yml" "${work}/policy.yml"
 set +e
 env GITHUB_WORKSPACE="${repo}" EIP_POLICY_PATH="${work}/policy.yml" EIP_POLICY_SOURCE=base \
   EIP_BASE_POLICY_PATH="${base_policy}" EIP_OUTPUT="${out}" EIP_BASE_SHA="${base_sha}" EIP_HEAD_SHA="${head_sha}" \
-  EIP_ADVISORY_ONLY=true EIP_COMMIT="${head_sha}" \
+  EIP_ADVISORY_ONLY=true EIP_COMMIT="${head_sha}" TREESITTER_DEBUG_LOADER=1 \
   "${binary}" > "${work}/host.log" 2>&1
 status=$?
 set -e
