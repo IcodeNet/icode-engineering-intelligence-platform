@@ -1,0 +1,44 @@
+{
+  "description": "acme-orders-web: the change touches README.md, docs/guide.md and config/app.json only. Documentation and config-only files are skipped, so no importer is counted and the run has no finding although twenty-five files import app.json.",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "README.md",
+    "docs/guide.md",
+    "config/app.json"
+  ],
+  "files": {
+    "README.md": "# acme-orders-web\n",
+    "docs/guide.md": "# Guide\n",
+    "config/app.json": "{ \"orders\": true }\n",
+    "src/consumers/consumer0.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c0 = settings;\n",
+    "src/consumers/consumer1.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c1 = settings;\n",
+    "src/consumers/consumer2.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c2 = settings;\n",
+    "src/consumers/consumer3.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c3 = settings;\n",
+    "src/consumers/consumer4.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c4 = settings;\n",
+    "src/consumers/consumer5.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c5 = settings;\n",
+    "src/consumers/consumer6.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c6 = settings;\n",
+    "src/consumers/consumer7.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c7 = settings;\n",
+    "src/consumers/consumer8.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c8 = settings;\n",
+    "src/consumers/consumer9.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c9 = settings;\n",
+    "src/consumers/consumer10.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c10 = settings;\n",
+    "src/consumers/consumer11.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c11 = settings;\n",
+    "src/consumers/consumer12.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c12 = settings;\n",
+    "src/consumers/consumer13.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c13 = settings;\n",
+    "src/consumers/consumer14.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c14 = settings;\n",
+    "src/consumers/consumer15.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c15 = settings;\n",
+    "src/consumers/consumer16.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c16 = settings;\n",
+    "src/consumers/consumer17.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c17 = settings;\n",
+    "src/consumers/consumer18.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c18 = settings;\n",
+    "src/consumers/consumer19.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c19 = settings;\n",
+    "src/consumers/consumer20.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c20 = settings;\n",
+    "src/consumers/consumer21.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c21 = settings;\n",
+    "src/consumers/consumer22.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c22 = settings;\n",
+    "src/consumers/consumer23.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c23 = settings;\n",
+    "src/consumers/consumer24.ts": "import settings from '../../config/app.json';\nimport { guide } from './guide';\nexport const c24 = settings;\n"
+  },
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfRiskScoreOver: 100\n  dimensions:\n    analyzers:\n      FilesTouched: { enabled: false }\n      ComponentComplexity: { enabled: false }\n      ConditionalLogic: { enabled: false }\n      BranchingLogic: { enabled: false }\n      CyclomaticComplexity: { enabled: false }\n      DataApiDependency: { enabled: false }\n      TestImpact: { enabled: false }\n      RiskUnknowns: { enabled: false }\n      NestingDepth: { enabled: false }\n      CognitiveComplexity: { enabled: false }\n      OwnershipDispersion: { enabled: false }\n      BlastRadius: { enabled: true }\n      HotspotChurn: { enabled: false }\n      InterfaceChangeRisk: { enabled: false }\n",
+  "expectGatePass": true
+}

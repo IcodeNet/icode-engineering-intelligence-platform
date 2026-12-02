@@ -1,0 +1,36 @@
+{
+  "description": "acme-orders-web: the change touches src/orders/index.ts. Twenty files import '../orders', which resolves to that index file by path (high confidence); a twenty-first file imports '../billing' and does not count. The blast radius threshold of 20 is reached, so one Info finding reports the count with its confidence.",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/orders/index.ts"
+  ],
+  "files": {
+    "src/orders/index.ts": "export const ordersEnabled = true;\n",
+    "src/consumers/consumer0.ts": "import { ordersEnabled } from '../orders';\nexport const c0 = ordersEnabled;\n",
+    "src/consumers/consumer1.ts": "import { ordersEnabled } from '../orders';\nexport const c1 = ordersEnabled;\n",
+    "src/consumers/consumer2.ts": "import { ordersEnabled } from '../orders';\nexport const c2 = ordersEnabled;\n",
+    "src/consumers/consumer3.ts": "import { ordersEnabled } from '../orders';\nexport const c3 = ordersEnabled;\n",
+    "src/consumers/consumer4.ts": "import { ordersEnabled } from '../orders';\nexport const c4 = ordersEnabled;\n",
+    "src/consumers/consumer5.ts": "import { ordersEnabled } from '../orders';\nexport const c5 = ordersEnabled;\n",
+    "src/consumers/consumer6.ts": "import { ordersEnabled } from '../orders';\nexport const c6 = ordersEnabled;\n",
+    "src/consumers/consumer7.ts": "import { ordersEnabled } from '../orders';\nexport const c7 = ordersEnabled;\n",
+    "src/consumers/consumer8.ts": "import { ordersEnabled } from '../orders';\nexport const c8 = ordersEnabled;\n",
+    "src/consumers/consumer9.ts": "import { ordersEnabled } from '../orders';\nexport const c9 = ordersEnabled;\n",
+    "src/consumers/consumer10.ts": "import { ordersEnabled } from '../orders';\nexport const c10 = ordersEnabled;\n",
+    "src/consumers/consumer11.ts": "import { ordersEnabled } from '../orders';\nexport const c11 = ordersEnabled;\n",
+    "src/consumers/consumer12.ts": "import { ordersEnabled } from '../orders';\nexport const c12 = ordersEnabled;\n",
+    "src/consumers/consumer13.ts": "import { ordersEnabled } from '../orders';\nexport const c13 = ordersEnabled;\n",
+    "src/consumers/consumer14.ts": "import { ordersEnabled } from '../orders';\nexport const c14 = ordersEnabled;\n",
+    "src/consumers/consumer15.ts": "import { ordersEnabled } from '../orders';\nexport const c15 = ordersEnabled;\n",
+    "src/consumers/consumer16.ts": "import { ordersEnabled } from '../orders';\nexport const c16 = ordersEnabled;\n",
+    "src/consumers/consumer17.ts": "import { ordersEnabled } from '../orders';\nexport const c17 = ordersEnabled;\n",
+    "src/consumers/consumer18.ts": "import { ordersEnabled } from '../orders';\nexport const c18 = ordersEnabled;\n",
+    "src/consumers/consumer19.ts": "import { ordersEnabled } from '../orders';\nexport const c19 = ordersEnabled;\n",
+    "src/consumers/unrelated.ts": "import { total } from '../billing';\nexport const u = total;\n"
+  },
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfRiskScoreOver: 100\n  dimensions:\n    analyzers:\n      FilesTouched: { enabled: false }\n      ComponentComplexity: { enabled: false }\n      ConditionalLogic: { enabled: false }\n      BranchingLogic: { enabled: false }\n      CyclomaticComplexity: { enabled: false }\n      DataApiDependency: { enabled: false }\n      TestImpact: { enabled: false }\n      RiskUnknowns: { enabled: false }\n      NestingDepth: { enabled: false }\n      CognitiveComplexity: { enabled: false }\n      OwnershipDispersion: { enabled: false }\n      BlastRadius: { enabled: true }\n      HotspotChurn: { enabled: false }\n      InterfaceChangeRisk: { enabled: false }\n",
+  "expectGatePass": true
+}
