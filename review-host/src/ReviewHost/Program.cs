@@ -85,7 +85,8 @@ if (orgPolicy != null)
         configWarnings.Add(layerNote);
         orgPolicyNote ??= layerNote;
         orgPolicyFailsRun = orgPolicyFailsRun || !advisoryRun;
-    }}
+    }
+}
 else
 {
     effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);

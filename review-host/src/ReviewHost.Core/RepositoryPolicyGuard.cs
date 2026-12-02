@@ -15,6 +15,9 @@ public static class RepositoryPolicyGuard
     /// <summary>Largest repository policy file read from a pull request checkout, in bytes (256 KB).</summary>
     public const long MaxBytes = 256 * 1024;
 
+    /// <summary>Largest policy file read for the YAML limits when no other size check applies (a <c>base</c> source or a path outside the checkout), in bytes (1 MB).</summary>
+    public const long MaxUncheckedBytes = 1024 * 1024;
+
     /// <summary>True when the policy source says the policy file comes from the pull request head.</summary>
     public static bool IsPullRequestControlled(string? policySource) =>
         string.Equals(policySource?.Trim(), "head", StringComparison.OrdinalIgnoreCase)
@@ -82,8 +85,8 @@ public static class RepositoryPolicyGuard
 
     /// <summary>
     /// Why a policy file that exists is too complex to read, or null. The YAML limits of <see cref="PolicyYamlBudget"/> apply to every
-    /// policy source, because the merge and the loaders walk the file as they read it. A file that cannot be read here is left to the
-    /// loaders.
+    /// policy source, because the merge and the loaders walk the file as they read it. A file over <see cref="MaxUncheckedBytes"/> is refused before it is read, so a source exempt from the
+    /// <see cref="MaxBytes"/> check is still bounded. A file that cannot be read here is left to the loaders.
     /// </summary>
     private static string? ComplexityReason(string repositoryPolicyPath)
     {
@@ -91,6 +94,8 @@ public static class RepositoryPolicyGuard
         {
             if (!File.Exists(repositoryPolicyPath))
                 return null;
+            if (new FileInfo(repositoryPolicyPath).Length > MaxUncheckedBytes)
+                return $"it is larger than {MaxUncheckedBytes / 1024} KB";
             return PolicyYamlBudget.IsTooComplex(File.ReadAllText(repositoryPolicyPath)) ? PolicyYamlBudget.Reason : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

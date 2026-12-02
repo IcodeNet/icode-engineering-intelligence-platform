@@ -163,9 +163,9 @@ public class PolicyYamlBudgetTests : IDisposable
     [Fact]
     public void NodeBudget_CountsAnAliasOncePerUse()
     {
-        // The anchored list is 11 nodes and each alias adds 11 more, so 4544 aliases fit and 4546 do not.
+        // The anchored list is 11 nodes and each alias adds 11 more, so 4544 aliases fit and 4545 do not.
         var fits = "[&l [a, a, a, a, a, a, a, a, a, a], " + string.Join(",", Enumerable.Repeat("*l", 4544)) + "]";
-        var over = "[&l [a, a, a, a, a, a, a, a, a, a], " + string.Join(",", Enumerable.Repeat("*l", 4546)) + "]";
+        var over = "[&l [a, a, a, a, a, a, a, a, a, a], " + string.Join(",", Enumerable.Repeat("*l", 4545)) + "]";
 
         Assert.False(PolicyYamlBudget.IsTooComplex(fits));
         Assert.True(PolicyYamlBudget.IsTooComplex(over));
