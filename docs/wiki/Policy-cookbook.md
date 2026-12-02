@@ -426,7 +426,8 @@ report:
     enabled: false   # default true
 ```
 
-- **What counts.** The analysed files (after `paths.exclude`) less documentation, binary, config-only, lock and generated files. A pull request that changes only documentation scores 1.
+- **What counts.** The analysed files (after `paths.exclude`) less documentation, binary, config-only, lock and generated files, whose lines count as zero. A pull request that changes only documentation or config scores 1, however large it is.
+- **Minutes and score.** The minutes follow the lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
 - **How it is scored.** Each signal adds points by band and the sum gives the score. The bands, the minutes formula and every property are in [Artefact schemas](../artefact-schemas.md#review-effort).
 - **Off.** `enabled: false` writes `ReviewEffort` as `null`, and the comment has no Effort part. A value that is not a boolean is reported as an Info `EIP-Config` finding and the estimate stays on.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the estimate on, because the key defaults to on.

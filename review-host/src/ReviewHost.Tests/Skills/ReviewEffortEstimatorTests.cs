@@ -152,6 +152,28 @@ public class ReviewEffortEstimatorTests
     }
 
     [Fact]
+    public void NoTests_IsNotEarnedByADependencyOrCiOnlyChange()
+    {
+        var diff = FileDiff("package.json", 2, 1) + FileDiff(".github/workflows/ci.yml", 4, 2);
+        var effort = ReviewEffortEstimator.Estimate(new[] { "package.json", ".github/workflows/ci.yml" }, diff, null)!;
+        Assert.Equal(2, effort.Files);
+        Assert.DoesNotContain(effort.Drivers, d => d.Signal == "NoTests");
+
+        var withSource = ReviewEffortEstimator.Estimate(new[] { "package.json", "src/orders/export.ts" }, FileDiff("package.json", 2, 1) + FileDiff("src/orders/export.ts", 3, 0), null)!;
+        Assert.Contains(withSource.Drivers, d => d.Signal == "NoTests");
+    }
+
+    [Fact]
+    public void FilesInTheDiffThatWereNotAnalysed_AddNoLinesOrFiles()
+    {
+        var diff = FileDiff("src/orders/export.ts", 10, 0) + FileDiff("src/orders/huge.ts", 5000, 0);
+        var effort = ReviewEffortEstimator.Estimate(new[] { "src/orders/export.ts" }, diff, null)!;
+        Assert.Equal(1, effort.Files);
+        Assert.Equal(10, effort.LinesAdded);
+        Assert.Equal(0, effort.SkippedFiles);
+    }
+
+    [Fact]
     public void Hotspot_CountsOnlyAtTheFullDimensionScore_AndNotWithoutPrRisk()
     {
         var diff = FileDiff("src/a.py", 5, 0) + FileDiff("tests/test_a.py", 5, 0);

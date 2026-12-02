@@ -191,6 +191,9 @@ effort_case shown '{"Score":2,"Minutes":15,"Drivers":[]}' "${low} · **Effort:**
 effort_case null 'null' "${low} · **Findings:** none · **Gate:** passed"
 effort_case text-score '{"Score":"2/5 <b>[x](https://example.test)</b>","Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
 effort_case out-of-range '{"Score":9,"Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
+effort_case minutes-below-contract '{"Score":2,"Minutes":4}' "${low} · **Findings:** none · **Gate:** passed"
+effort_case minutes-above-contract '{"Score":5,"Minutes":241}' "${low} · **Findings:** none · **Gate:** passed"
+effort_case minutes-at-cap '{"Score":5,"Minutes":240}' "${low} · **Effort:** 5/5 (~240 min) · **Findings:** none · **Gate:** passed"
 effort_case boolean-minutes '{"Score":3,"Minutes":true}' "${low} · **Findings:** none · **Gate:** passed"
 effort_case float-score '{"Score":2.5,"Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
 

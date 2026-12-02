@@ -210,7 +210,7 @@ parts = [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']
 effort = run_summary.get("ReviewEffort")
 if isinstance(effort, dict):
     score, minutes = effort.get("Score"), effort.get("Minutes")
-    if type(score) is int and 1 <= score <= 5 and type(minutes) is int and 0 < minutes <= 10000:
+    if type(score) is int and 1 <= score <= 5 and type(minutes) is int and 5 <= minutes <= 240:
         parts.append(f"**Effort:** {score}/5 (~{minutes} min)")
 parts.append(f"**Findings:** {by_severity or 'none'}")
 gate = run_summary.get("GatePassed")

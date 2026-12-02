@@ -88,7 +88,7 @@ A reader that needs the whole job duration takes it from the workflow run (the G
 
 `run-summary.json` has a `ReviewEffort` object (since 1.7): a score from 1 to 5 and an estimated review time in minutes, so a reviewer can plan the review before opening the diff. It is deterministic and never gates a merge. It is `null` when `report.reviewEffort.enabled` is `false` (see [Review effort](wiki/Policy-cookbook.md#review-effort)) or the run had no diff (no base or head commit). The pull request comment shows it in its header line after the risk, for example `**Effort:** 2/5 (~35 min)`, and leaves it out when the object is missing or `null`.
 
-The estimate reads the analysed files (after `paths.exclude`) and the diff. Documentation, binary and config-only files, lock files and generated files (`*.Designer.*`, `*.g.*`, `*.generated.*`, protobuf output, minified scripts and styles, source maps) do not count; CI definitions and dependency manifests do, as in hotspot churn. Each signal adds points:
+The estimate reads the analysed files (after `paths.exclude`) and the diff. Documentation, binary and config-only files, lock files and generated files (`*.Designer.*`, `*.g.*`, `*.generated.*`, protobuf output, minified scripts and styles, source maps) do not count, so their lines count as zero: a large documentation or config change scores 1. Deleted files and files over the size limit are not analysed and add nothing. CI definitions and dependency manifests count, as in hotspot churn. Each signal adds points:
 
 | Signal | Points |
 |--------|--------|
@@ -96,9 +96,9 @@ The estimate reads the analysed files (after `paths.exclude`) and the diff. Docu
 | `Files`: counted files | 1 over 15, 2 over 30 |
 | `Modules`: distinct first two directory levels of the counted files (`src/orders`; the root is one module) | 1 over 3, 2 over 5 |
 | `Hotspot`: the PR risk hotspot churn dimension reached its threshold and a counted file changed | 1 |
-| `NoTests`: source files changed and no test file did | 1 |
+| `NoTests`: a file with a source code extension changed and no test file did (a dependency or CI-only change does not earn it) | 1 |
 
-The score is 1 for 0 points, 2 for 1 to 2, 3 for 3 to 4, 4 for 5 to 6 and 5 for 7 or more. The minutes are 5, plus 0.1 per changed line, plus 1 per counted file, rounded up to a multiple of 5 and at most 240. A test file is one that a stack of `testExpectation.stacks` recognises, or a file under a `test`, `tests`, `__tests__` or `spec` directory, or named `test_*`, `test-*`, `*.test.*` or `*.spec.*`. The weights are in `ReviewEffortWeights` in the Review Host.
+The score is 1 for 0 points, 2 for 1 to 2, 3 for 3 to 4, 4 for 5 to 6 and 5 for 7 or more. The minutes are 5, plus 0.1 per changed line, plus 1 per counted file, rounded up to a multiple of 5 and at most 240. The minutes follow the lines and files, not the score, so a high score that comes from modules, a hotspot or a missing test can come with few minutes, and a long change with tests can score 3 with a long estimate. A test file is one that a stack of `testExpectation.stacks` recognises, or a file under a `test`, `tests`, `__tests__` or `spec` directory, or named `test_*`, `test-*`, `*.test.*` or `*.spec.*`. The weights are in `ReviewEffortWeights` in the Review Host.
 
 | Property | Meaning |
 |----------|---------|

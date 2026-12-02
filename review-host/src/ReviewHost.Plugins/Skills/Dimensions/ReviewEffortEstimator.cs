@@ -23,7 +23,7 @@ public static class ReviewEffortWeights
     /// <summary>Points when the PR risk hotspot churn dimension reached its threshold (a counted file with many recent commits).</summary>
     public const int HotspotPoints = 1;
 
-    /// <summary>Points when source files changed and no test file did.</summary>
+    /// <summary>Points when a file with a source code extension changed and no test file did.</summary>
     public const int NoTestsPoints = 1;
 
     /// <summary>Score bands of the total points: over 0, 2, 4 and 6 points give scores 2 to 5; 0 points is score 1.</summary>
@@ -67,7 +67,7 @@ public static class ReviewEffortWeights
 
 /// <summary>
 /// Estimates how much effort a reviewer needs for a pull request, from deterministic signals only: the lines and files of the change, the modules it
-/// touches, whether a hotspot file changed and whether tests changed. Documentation, binary, config-only, lock and generated files do not count
+/// touches, whether a hotspot file changed and whether tests changed. Only the analysed files count, so a deleted file or one over the size limit adds no line. Documentation, binary, config-only, lock and generated files do not count
 /// (<see cref="ChangedFileClassifier.IsSkippedForChurn"/> and <see cref="IsGenerated"/>); CI definitions and dependency manifests do. The files that
 /// <c>paths.exclude</c> removed are not in the change the estimator sees.
 /// </summary>
@@ -102,7 +102,8 @@ public static class ReviewEffortEstimator
         var lines = CountLines(unifiedDiff);
         var counted = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in changedFiles.Concat(lines.Keys))
+        // The analysed files only: a file that the host did not read (deleted, binary or over the size limit) is in the diff but not counted.
+        foreach (var file in changedFiles)
         {
             var path = DiffAnalysisHelpers.NormalizePath(file);
             if (path.Length > 0 && seen.Add(path) && Counts(path))
@@ -123,7 +124,7 @@ public static class ReviewEffortEstimator
 
         var modules = counted.Select(ModuleOf).Distinct(StringComparer.Ordinal).Count();
         var testsChanged = counted.Any(IsTest);
-        var sourceChanged = counted.Any(p => !IsTest(p));
+        var sourceChanged = counted.Any(p => IsSourceCode(p) && !IsTest(p));
         var hotspot = counted.Count > 0 && prRisk?.DimensionScores?.Any(d => string.Equals(d.Name, HotspotDimension, StringComparison.Ordinal) && d.RawScore >= 1.0) == true;
         return Build(added, removed, counted.Count, skipped, modules, testsChanged, sourceChanged, hotspot);
     }
@@ -174,6 +175,15 @@ public static class ReviewEffortEstimator
 
     /// <summary>A test file of any stack of <c>testExpectation.stacks</c>, or a file under a <c>test</c>, <c>tests</c>, <c>__tests__</c> or <c>spec</c> directory, or named <c>test_*</c>, <c>test-*</c>, <c>*.test.*</c> or <c>*.spec.*</c>.</summary>
     internal static bool IsTest(string path) => TestExpectationStacks.IsTest(TestExpectationStacks.All, path) || SafeMatch(GenericTest, path);
+
+    private static readonly HashSet<string> SourceExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".fs", ".vb", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py", ".java", ".kt", ".kts", ".scala",
+        ".go", ".rb", ".php", ".rs", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".sh", ".ps1"
+    };
+
+    /// <summary>A file with a source code extension. Only such a file without a test change earns <c>NoTests</c>; CI definitions and dependency manifests count as files but not as source.</summary>
+    internal static bool IsSourceCode(string path) => SourceExtensions.Contains(Path.GetExtension(path));
 
     /// <summary>The module of a path: its first two directory levels (<c>src/orders</c> for <c>src/orders/export.ts</c>), its directory when it has one level, and <c>.</c> at the root.</summary>
     internal static string ModuleOf(string path)
@@ -242,9 +252,8 @@ public static class ReviewEffortEstimator
             {
                 file = HeaderPath(raw[4..], "b/") ?? oldPath;
             }
-            else if (HunkHeader.IsMatch(raw))
+            else if (SafeHunk(raw) is { } m)
             {
-                var m = HunkHeader.Match(raw);
                 oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
                 newRemaining = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 1;
             }
@@ -272,6 +281,19 @@ public static class ReviewEffortEstimator
         if (text.StartsWith(prefix, StringComparison.Ordinal))
             text = text[prefix.Length..];
         return DiffAnalysisHelpers.NormalizePath(text);
+    }
+
+    private static Match? SafeHunk(string line)
+    {
+        try
+        {
+            var match = HunkHeader.Match(line);
+            return match.Success ? match : null;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
     }
 
     private static bool SafeMatch(Regex regex, string text)
