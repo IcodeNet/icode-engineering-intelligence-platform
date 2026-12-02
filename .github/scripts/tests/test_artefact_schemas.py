@@ -5,6 +5,7 @@ check-doc-facts.py. These tests keep the files themselves well formed: every pro
 every required property is declared, and the top level stays open for later minor versions.
 """
 
+import importlib.util
 import json
 import re
 import unittest
@@ -12,6 +13,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SCHEMAS = sorted((REPO / "schemas").glob("*.schema.json"))
+SPEC = importlib.util.spec_from_file_location("check_doc_facts", REPO / ".github" / "scripts" / "check-doc-facts.py")
+facts = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(facts)
 SUPPORTED = {"$schema", "$id", "$defs", "$ref", "$comment", "title", "description", "type", "properties", "required", "items",
              "additionalProperties", "const", "pattern", "format"}
 
@@ -38,7 +42,7 @@ class ArtefactSchemaStructureTests(unittest.TestCase):
             with self.subTest(schema=path.name):
                 data = json.loads(path.read_text(encoding="utf-8"))
                 self.assertEqual(data["$schema"], "https://json-schema.org/draft/2020-12/schema")
-                self.assertEqual(data["$id"], f"https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/{path.name}")
+                self.assertEqual(data["$id"], facts.SCHEMA_ID_BASE + f"schemas/{path.name}")
                 self.assertRegex(data["x-eip-schemaVersion"], r"^\d+\.\d+$")
                 self.assertTrue(data["title"].startswith("EIP "))
                 self.assertIn("minor version adds optional properties", data["description"])
@@ -52,6 +56,8 @@ class ArtefactSchemaStructureTests(unittest.TestCase):
             for where, node in walk(data, "$"):
                 with self.subTest(schema=path.name, at=where):
                     unknown = [k for k in node if k not in SUPPORTED and not k.startswith("x-")]
+                    if "$ref" in node:
+                        unknown += [k for k in node if k not in ("$ref", "description", "title", "$comment")]
                     self.assertEqual(unknown, [], "the .NET contract tests read only the keywords in SUPPORTED")
                     for name, sub in node.get("properties", {}).items():
                         self.assertTrue(sub.get("description"), f"{where}.properties.{name} has no description")

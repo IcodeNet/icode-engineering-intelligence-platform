@@ -280,7 +280,7 @@ Each PR run produces:
 * `results.sarif`: SARIF 2.1.0 for GitHub Code Scanning inline annotations
 * `routing.json`: optional reviewer suggestions (CODEOWNERS-based)
 * `baseline.json`: fingerprints of the active findings; the reusable workflow uploads it from the default branch as `eip-baseline` (`publish-baseline`) and gives it to pull requests (`use-baseline`)
-* `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.3, with an `Ai` audit block and a `Baseline` comparison)
+* `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.4, with an `Ai` audit block and a `Baseline` comparison)
 
 `findings.json`, `run-summary.json`, `routing.json` and `baseline.json` have published JSON Schemas in [`schemas/`](schemas/findings.schema.json); see [docs/artefact-schemas.md](docs/artefact-schemas.md) for the versioning rules and how a consumer matches versions.
 

@@ -76,10 +76,14 @@ internal sealed class MiniJsonSchema
     {
         if (schema.ValueKind != JsonValueKind.Object)
             return;
+        var hasReference = schema.TryGetProperty("$ref", out _);
         foreach (var member in schema.EnumerateObject())
         {
             if (!Known.Contains(member.Name) && !member.Name.StartsWith("x-", StringComparison.Ordinal))
                 found.Add(path + "." + member.Name);
+            // Check follows a $ref and ignores its siblings, so only annotations may stand beside one.
+            else if (hasReference && member.Name != "$ref" && member.Name != "description" && member.Name != "title" && member.Name != "$comment")
+                found.Add(path + "." + member.Name + " (beside $ref)");
         }
         if (schema.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object)
             foreach (var p in props.EnumerateObject())

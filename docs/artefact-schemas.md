@@ -5,13 +5,15 @@ Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.4 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.3 |
-| `routing.json` | Reviewers suggested from CODEOWNERS; written only when routing finds a match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.4 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 
 `routing.json` carries the same version constant as `findings.json`. `results.sarif` follows SARIF 2.1.0 and `report.md` is for people, so neither has a schema file here. The reporting module also writes `outcomes.json` and `trend-report.json`; they are described in [Trend report](wiki/Trend-report.md) and have no schema file yet. The policy file has its own schema, [`review-host/policy/policy.schema.json`](../review-host/policy/policy.schema.json).
 
-Each schema carries its version in `x-eip-schemaVersion`, repeats it in the description, and names itself in `$id`, for example `https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/findings.schema.json`. To validate against the schema of a release, read the file from the release tag instead of `master`.
+Each schema carries its version in `x-eip-schemaVersion`, repeats it in the description, and names itself in `$id`, for example `https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/findings.schema.json`. The `master` copy is the unreleased head. To validate against the schema of a release, read the file from the release tag instead.
+
+The sets of values that the descriptions list (severities, statuses, reason codes) are documentation. The schemas do not validate them with `enum`, so that a later minor version can add a value.
 
 ## Property names
 
@@ -35,7 +37,7 @@ How a consumer matches versions:
 
 1. Read the major part of the version and accept the majors you support. Do not compare the whole string: a reader that requires `1.3` rejects `1.4` for no reason.
 2. Ignore properties you do not know, and read a value you do not know from a documented set (a `Status`, a reason code, a rule id) as unknown instead of failing.
-3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. For example, `AnalysedFileCount` in `run-summary.json` is optional: a file written by an earlier build of the same version does not have it. Where a property was added after the first version of its artefact, its description in the schema names the version.
+3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. Where a property was added after the first version of its artefact, its description in the schema names the version (for example `AnalysedFileCount`, since 1.4).
 
 The reporting module follows these rules. The trend report reads `findings.json` and `run-summary.json` of major 1 and counts a run with any other major as degraded (`findings-schema-unsupported`, `summary-schema-unsupported`) instead of reading it. A shell check on the major looks like this:
 
