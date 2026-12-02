@@ -2,9 +2,12 @@
 
 The test fails when:
   - a project file under review-host/ has no packages.lock.json beside it, or the file does not parse, or it lacks the
-    `net10.0` target or the `net10.0/linux-x64` target (one lock file has to cover the plain restore and the linux-x64 restore),
+    `net10.0` target, the `net10.0/linux-x64` target or the `net10.0/linux-arm64` target (one lock file has to cover the plain restore
+    and the restore of each release architecture, and the two runtime targets list the same packages),
   - a package reference of a project has no direct entry in its lock file,
-  - review-host/Directory.Build.props does not set RestorePackagesWithLockFile and RuntimeIdentifiers (linux-x64),
+  - review-host/Directory.Build.props does not set RestorePackagesWithLockFile and RuntimeIdentifiers (linux-x64;linux-arm64),
+  - a `dotnet restore -r` or `--runtime` in a workflow or script (it replaces the RuntimeIdentifiers list with one identifier, which does
+    not match the lock files; the restores of the release pass -p:RuntimeIdentifier=<rid> instead),
   - a `dotnet restore` in a workflow, in action.yml or in a script under .github/scripts or tools does not pass --locked-mode,
   - a `dotnet build`, `publish`, `test`, `run` or `pack` there restores without RestoreLockedMode=true (a command with
     --no-restore or --no-build does not restore).
@@ -77,7 +80,9 @@ class LockFileTests(unittest.TestCase):
             data = json.loads(lock.read_text(encoding="utf-8"))
             self.assertEqual(data.get("version"), 1, f"{lock.name} version")
             targets = set(data.get("dependencies", {}))
-            self.assertEqual(targets, {"net10.0", "net10.0/linux-x64"}, f"{lock.relative_to(ROOT)} targets")
+            self.assertEqual(targets, {"net10.0", "net10.0/linux-x64", "net10.0/linux-arm64"}, f"{lock.relative_to(ROOT)} targets")
+            # The runtime-specific packages of the two release architectures are the same packages at the same versions.
+            self.assertEqual(data["dependencies"]["net10.0/linux-x64"], data["dependencies"]["net10.0/linux-arm64"], f"{lock.relative_to(ROOT)} runtime targets")
 
     def test_every_package_reference_is_locked(self):
         for project in self.projects():
@@ -92,7 +97,7 @@ class LockFileTests(unittest.TestCase):
     def test_props_enables_lock_files_and_the_runtime_target(self):
         props = (REVIEW_HOST / "Directory.Build.props").read_text(encoding="utf-8")
         self.assertIn("<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>", props)
-        self.assertIn("<RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>", props)
+        self.assertIn("<RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>", props)
 
     def test_no_project_turns_lock_files_off(self):
         for project in self.projects():
@@ -116,8 +121,16 @@ class LockedModeTests(unittest.TestCase):
         self.assertIn("-p:RestoreLockedMode=true", build)
         # Without it the single-file publish adds the implicit ILLink.Tasks package, which no lock file holds (NU1004).
         self.assertIn("-p:EnableSingleFileAnalyzer=false", build)
+        self.assertIn('-r "${rid}"', build)
         sbom = (ROOT / ".github" / "scripts" / "generate-sbom.sh").read_text(encoding="utf-8")
-        self.assertIn("-r linux-x64 --locked-mode", sbom)
+        self.assertIn('"-p:RuntimeIdentifier=${rid}" --locked-mode', sbom)
+
+    def test_no_restore_replaces_the_runtime_identifiers_list(self):
+        # `dotnet restore -r <rid>` sets RuntimeIdentifiers to that one identifier, so a locked restore that uses it does not match a lock file
+        # that holds both release architectures (NU1004), and an unlocked one rewrites the lock files down to one target.
+        for path in scanned_files():
+            for command in re.findall(r'(?:\bdotnet(?:\.exe)?|"\$\{dotnet_cmd\}")\s+restore\b[^\n]*', without_comments(path.read_text(encoding="utf-8"))):
+                self.assertNotRegex(command, r"\s(-r|--runtime)\s", f"{path.relative_to(ROOT)}: {command}")
 
     def test_the_scanner_reads_scripts_in_subfolders(self):
         files = scanned_files()

@@ -29,7 +29,7 @@ In scope:
 - The Review Host (`review-host/`), including its plugins, policy loading, redaction and the AI client guards.
 - The reusable workflows in `.github/workflows/` and their permissions.
 - The composite action (`action.yml`) and the helper scripts in `.github/scripts/`.
-- Release assets and their attestations: the `linux-x64` archive, its checksum, its build provenance, and the CycloneDX SBOM with its attestation.
+- Release assets and their attestations: the `linux-x64` and `linux-arm64` archives, their checksums, their build provenance, and the CycloneDX SBOM of each with its attestation.
 - The rollout kit in `tools/rollout/` and the reporting module in `reporting/`.
 
 Out of scope:
