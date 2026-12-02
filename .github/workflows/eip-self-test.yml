@@ -1,6 +1,7 @@
-# Self-test for the reusable workflow: calls .github/workflows/eip-pr-review.yml from this
-# repository, so a pull request runs its own version of the workflow end to end, with the Review
-# Host built from the PR head. The assert job then checks the uploaded artefacts.
+# Self-test for the reusable workflow and the composite action: calls .github/workflows/eip-pr-review.yml
+# and the action at the repository root (uses: ./) from this repository, so a pull request runs its own
+# version of both end to end, with the Review Host built from the PR head. The assert and action-assert
+# jobs then check the artefacts.
 name: EIP reusable workflow self-test
 
 on:
@@ -9,6 +10,7 @@ on:
     paths:
       - .github/workflows/eip-pr-review.yml
       - .github/workflows/eip-self-test.yml
+      - action.yml
       - .github/scripts/**
       - .github/eip-self-test/**
       - review-host/**
@@ -234,3 +236,131 @@ jobs:
           assert str(notes[0].get("rule") or notes[0].get("Rule")) == "EIP-Config", notes[0]
           print("organisation policy applied from", org["Source"], "with one lock violation recorded as an Info finding")
           PY
+
+  # The composite action at the repository root, from the pull request head. There is no release binary to
+  # download for a pull request, so the action builds the Review Host from the head commit (eip-ref). The
+  # release path is covered by the script tests (.github/scripts/tests) and by consumers.
+  action:
+    name: Composite action (self-test)
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    needs: scanner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR merge ref
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          fetch-depth: 0
+
+      # The scanner job's artefact goes to a directory outside the checkout, which the action passes as ingest-dir.
+      - name: Download the synthetic scanner artefact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: selftest-scan
+          path: ${{ runner.temp }}/eip-ingest/selftest-scan
+
+      - name: Run the action
+        id: eip
+        uses: ./
+        with:
+          eip-ref: ${{ github.event.pull_request.head.sha }}
+          policy-path: .github/eip-self-test/policy.yml
+          policy-source: base
+          advisory-only: "true"
+          artifact-prefix: eip-self-test-action
+          build-comment: "true"
+          ingest-dir: ${{ runner.temp }}/eip-ingest
+
+      - name: Check the outputs and artefacts
+        shell: bash
+        env:
+          GATE_PASSED: ${{ steps.eip.outputs.gate-passed }}
+          RISK_TIER: ${{ steps.eip.outputs.risk-tier }}
+          ACTIVE_FINDINGS: ${{ steps.eip.outputs.active-findings }}
+          POLICY_SOURCE_USED: ${{ steps.eip.outputs.policy-source-used }}
+          EIP_COMMIT: ${{ steps.eip.outputs.eip-commit }}
+          FINDINGS_PATH: ${{ steps.eip.outputs.findings-path }}
+          SUMMARY_PATH: ${{ steps.eip.outputs.run-summary-path }}
+          REPORT_PATH: ${{ steps.eip.outputs.report-path }}
+          SARIF_PATH: ${{ steps.eip.outputs.sarif-path }}
+          COMMENT_PATH: ${{ steps.eip.outputs.comment-path }}
+          RISK_LABEL: ${{ steps.eip.outputs.risk-label }}
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          for f in "${FINDINGS_PATH}" "${SUMMARY_PATH}" "${REPORT_PATH}" "${SARIF_PATH}" "${COMMENT_PATH}"; do
+            test -n "${f}" && test -s "${f}" || { echo "::error::an artefact path output is empty or the file is missing"; exit 1; }
+          done
+          python3 - <<'PY'
+          import json, os
+          findings = json.load(open(os.environ["FINDINGS_PATH"]))
+          summary = json.load(open(os.environ["SUMMARY_PATH"]))
+          json.load(open(os.environ["SARIF_PATH"]))
+          assert os.environ["POLICY_SOURCE_USED"] == "base", os.environ["POLICY_SOURCE_USED"]
+          assert os.environ["EIP_COMMIT"] == os.environ["EXPECTED_COMMIT"], os.environ["EIP_COMMIT"]
+          assert findings["policy"]["source"] == "base" and summary["Policy"]["Source"] == "base"
+          assert findings["eip"]["commit"] == os.environ["EXPECTED_COMMIT"], findings["eip"]
+          # The fixture policy is advisory, so the gate passes.
+          assert os.environ["GATE_PASSED"] == "true" and summary["GatePassed"] is True
+          assert os.environ["RISK_TIER"] == summary["PrRiskMetrics"]["RiskTier"]
+          assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
+          assert os.environ["RISK_LABEL"] in ("eip-risk-low", "eip-risk-medium", "eip-risk-high"), os.environ["RISK_LABEL"]
+          assert "<!-- REVIEW_HOST_REPORT -->" in open(os.environ["COMMENT_PATH"]).read()
+          print("action outputs match findings.json and run-summary.json; comment body built")
+          PY
+
+      # The fixture policy is read from the base commit, so a pull request that adds the ingest source to it is
+      # judged by the older copy; the check runs when the base policy has the source.
+      - name: Check the ingested scanner result
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FINDINGS_PATH: ${{ steps.eip.outputs.findings-path }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${GITHUB_REPOSITORY}/contents/.github/eip-self-test/policy.yml?ref=${BASE_SHA}" > base-policy.yml
+          if ! grep -q '^ingest:' base-policy.yml; then
+            echo "::notice title=ingest self-test::The base commit's fixture policy has no ingest source yet, so the ingested result is not checked in this run."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os
+          findings = json.load(open(os.environ["FINDINGS_PATH"]))["findings"]
+          ingested = [f for f in findings if f.get("sourcePlugin") == "SarifIngest"]
+          assert ingested, "no SarifIngest finding: ingest-dir did not reach the Review Host"
+          print(f"{len(ingested)} SarifIngest finding(s) from ingest-dir")
+          PY
+
+  # The action uploads its artefacts under the artifact-prefix; findings.json and run-summary.json must be among them.
+  action-assert:
+    name: Assert action artefacts
+    needs: action
+    if: ${{ needs.action.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Download the action's artefacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: eip-self-test-action-*
+          merge-multiple: true
+          path: artefacts
+
+      - name: Check findings.json and run-summary.json exist and parse
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l artefacts
+          for f in findings.json run-summary.json; do
+            test -s "artefacts/${f}" || { echo "::error::artefacts/${f} is missing or empty"; exit 1; }
+            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
+            echo "${f} parses"
+          done

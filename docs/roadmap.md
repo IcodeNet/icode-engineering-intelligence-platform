@@ -67,6 +67,7 @@ Deeper signal and the data to act on it.
 - A default repo-health report generator that needs only Python 3, with a workflow template that needs no pnpm and a synthetic sample report
 - PR title, body and full Azure DevOps work-item context
 - Prebuilt Review Host: each release carries a self-contained linux-x64 binary with a checksum and build provenance, and callers select it with `eip-version` to skip the build
+- Composite action at the repository root (`uses: IcodeNet/icode-engineering-intelligence-platform@<ref>`): runs the verified prebuilt Review Host as a step and exposes the gate result and artefact paths as outputs; see [Use as a step](cross-repo-consumption.md#13-use-as-a-step). Listing it on GitHub Marketplace is a repository setting
 
 ---
 

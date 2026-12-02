@@ -1,0 +1,333 @@
+# EIP review as one step: a composite action that downloads the prebuilt Review Host of a release, verifies
+# its checksum and build provenance, resolves the repository policy and runs the host on the pull request.
+# It is the step-shaped alternative to the reusable workflow (.github/workflows/eip-pr-review.yml); see
+# docs/cross-repo-consumption.md, "Use as a step".
+#
+# The action does not post comments, upload SARIF or touch labels: it writes the artefacts, exposes their
+# paths and the gate result as outputs, and leaves those publishing steps to the caller's job (permissions
+# stay with the caller). Every input reaches a script through the environment, never inside a `run:` body.
+name: EIP pull request review
+description: Runs the EIP Review Host on a pull request from a verified prebuilt release binary and exposes the gate result and artefact paths.
+author: iCode
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  eip-version:
+    description: "Release tag of a published EIP release, for example v1.2.0. The action downloads the prebuilt linux-x64 Review Host of that release, checks its SHA-256 and verifies its build provenance (fails closed). Set this or eip-ref."
+    required: false
+    default: ""
+  eip-ref:
+    description: "Full 40-character commit SHA of EIP to build the Review Host from (needs the .NET SDK; the action sets it up). For testing a commit that has no release, as the repository's own self-test does. Not combined with eip-version."
+    required: false
+    default: ""
+  eip-repo-token:
+    description: "Token that reads the EIP repository (release assets, attestations, default policy). The run's own token reads a public EIP repository; pass a token only when EIP is private or in another organisation."
+    required: false
+    default: ${{ github.token }}
+  policy-path:
+    description: "Repository-relative path of the repository policy file."
+    required: false
+    default: .github/eip/policy.yml
+  policy-source:
+    description: "base (default): read the policy from the pull request base commit, so a pull request cannot change the policy it is judged by; falls back to the pull request copy, with a notice, when the base has no policy file and advisory-only is true (a gating run fails instead). head: read it from the checkout, so policy edits in the pull request apply to that pull request."
+    required: false
+    default: base
+  advisory-only:
+    description: "true: a failed gate does not fail the step (the gate-passed output still reports it). false: a failed gate fails the step."
+    required: false
+    default: "true"
+  artifact-prefix:
+    description: "Prefix of the uploaded artefacts: <prefix>-findings, -report, -routing, -run-summary and -sarif. Letters, digits, '.', '_' and '-', at most 64 characters."
+    required: false
+    default: eip
+  upload-artifacts:
+    description: "true uploads the Review Host artefacts as workflow artefacts named from artifact-prefix; false leaves that to the caller."
+    required: false
+    default: "true"
+  build-comment:
+    description: "true builds the pull request comment body (comment-path) and the risk label (risk-label) with the script the reusable workflow uses. The action does not post it."
+    required: false
+    default: "false"
+  ingest-dir:
+    description: "Optional absolute directory of scanner SARIF files for the ingest: policy section. It must exist outside the checkout, under the runner temporary directory, and hold no symbolic links."
+    required: false
+    default: ""
+  baseline-path:
+    description: "Optional absolute path of a baseline.json from a default-branch run, so findings already on the default branch are marked existing. It must be a regular file outside the checkout, under the runner temporary directory."
+    required: false
+    default: ""
+
+outputs:
+  gate-passed:
+    description: "true when the Review Host gate passed, false when it failed. Empty when no run-summary.json was written."
+    value: ${{ steps.outputs.outputs.gate-passed }}
+  risk-tier:
+    description: "Pull request risk tier from run-summary.json: Low, Medium or High. Empty when no run-summary.json was written."
+    value: ${{ steps.outputs.outputs.risk-tier }}
+  active-findings:
+    description: "Number of active (not suppressed) findings in run-summary.json. Empty when no run-summary.json was written."
+    value: ${{ steps.outputs.outputs.active-findings }}
+  policy-source-used:
+    description: "Policy source the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
+    value: ${{ steps.policy.outputs.source-used }}
+  eip-commit:
+    description: "Full commit SHA of the EIP build that ran: the commit of the release tag, or eip-ref."
+    value: ${{ steps.release.outputs.commit || steps.build.outputs.commit }}
+  output-dir:
+    description: "Directory the Review Host wrote its artefacts to (outside the checkout)."
+    value: ${{ steps.outputs.outputs.output-dir }}
+  findings-path:
+    description: "Path of findings.json. Empty when the host did not write it."
+    value: ${{ steps.outputs.outputs.findings-path }}
+  report-path:
+    description: "Path of report.md. Empty when the host did not write it."
+    value: ${{ steps.outputs.outputs.report-path }}
+  sarif-path:
+    description: "Path of results.sarif, for github/codeql-action/upload-sarif. Empty when the host did not write it."
+    value: ${{ steps.outputs.outputs.sarif-path }}
+  routing-path:
+    description: "Path of routing.json. Empty when the host did not write it."
+    value: ${{ steps.outputs.outputs.routing-path }}
+  run-summary-path:
+    description: "Path of run-summary.json. Empty when the host did not write it."
+    value: ${{ steps.outputs.outputs.run-summary-path }}
+  comment-path:
+    description: "Path of the pull request comment body (it starts with the marker <!-- REVIEW_HOST_REPORT -->). Empty unless build-comment is true and a report exists."
+    value: ${{ steps.comment.outputs.comment-path }}
+  risk-label:
+    description: "Risk label for the pull request: eip-risk-low, eip-risk-medium or eip-risk-high. Empty unless build-comment is true and a report exists."
+    value: ${{ steps.comment.outputs.risk-label }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      id: validate
+      shell: bash
+      env:
+        EIP_VERSION: ${{ inputs.eip-version }}
+        EIP_REF: ${{ inputs.eip-ref }}
+        POLICY_PATH: ${{ inputs.policy-path }}
+        POLICY_SOURCE: ${{ inputs.policy-source }}
+        ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        UPLOAD_ARTIFACTS: ${{ inputs.upload-artifacts }}
+        BUILD_COMMENT: ${{ inputs.build-comment }}
+        INGEST_DIR: ${{ inputs.ingest-dir }}
+        BASELINE_PATH: ${{ inputs.baseline-path }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        GITHUB_WORKSPACE: ${{ github.workspace }}
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${EIP_ACTION_PATH}/.github/scripts/validate-action-inputs.sh"
+
+    # The same rules as the reusable workflow: the base commit's policy is read as data and written outside the workspace.
+    - name: Resolve repository policy
+      id: policy
+      shell: bash
+      env:
+        POLICY_SOURCE: ${{ inputs.policy-source }}
+        POLICY_PATH: ${{ inputs.policy-path }}
+        ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        OUT_FILE: ${{ runner.temp }}/eip-policy.yml
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${EIP_ACTION_PATH}/.github/scripts/resolve-policy.sh"
+
+    # --- Release mode (eip-version): prebuilt binary ---
+    - name: Resolve the release commit and default policy
+      id: release
+      if: ${{ steps.validate.outputs.mode == 'release' }}
+      shell: bash
+      env:
+        EIP_VERSION: ${{ inputs.eip-version }}
+        EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+        EIP_POLICY_DEST: ${{ runner.temp }}/eip-base-policy.yml
+        GH_TOKEN: ${{ inputs.eip-repo-token }}
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${EIP_ACTION_PATH}/.github/scripts/resolve-release.sh"
+
+    # Checksum, archive shape and build provenance (signer workflow, tag ref, tag commit, hosted runner); any failure stops the job.
+    - name: Download and verify prebuilt Review Host
+      if: ${{ steps.validate.outputs.mode == 'release' }}
+      shell: bash
+      env:
+        EIP_VERSION: ${{ inputs.eip-version }}
+        EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+        EIP_EXPECTED_COMMIT: ${{ steps.release.outputs.commit }}
+        EIP_DEST_DIR: ${{ runner.temp }}/eip-host
+        GH_TOKEN: ${{ inputs.eip-repo-token }}
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${EIP_ACTION_PATH}/.github/scripts/fetch-review-host.sh"
+
+    # --- Source mode (eip-ref): build the Review Host from a commit ---
+    - name: Checkout EIP (Review Host source)
+      if: ${{ steps.validate.outputs.mode == 'source' }}
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        repository: IcodeNet/icode-engineering-intelligence-platform
+        ref: ${{ inputs.eip-ref }}
+        path: .eip-repo
+        token: ${{ inputs.eip-repo-token }}
+        persist-credentials: false
+
+    # MSBuild, NuGet and the .NET SDK probe parent directories for Directory.Build.*, nuget.config and global.json, so the
+    # checkout moves to runner.temp, whose parents hold no pull request files, and the Review Host builds there.
+    - name: Move EIP outside the workspace and check its commit
+      id: source
+      if: ${{ steps.validate.outputs.mode == 'source' }}
+      shell: bash
+      env:
+        EIP_DIR: ${{ runner.temp }}/eip-repo
+        EIP_REF: ${{ inputs.eip-ref }}
+      run: |
+        set -euo pipefail
+        rm -rf "${EIP_DIR}"
+        mv .eip-repo "${EIP_DIR}"
+        commit="$(git -C "${EIP_DIR}" rev-parse HEAD)"
+        if [[ "${commit}" != "${EIP_REF}" ]]; then
+          echo "::error::the EIP checkout is ${commit}, not eip-ref ${EIP_REF}"
+          exit 1
+        fi
+        echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+
+    - name: Setup .NET
+      if: ${{ steps.validate.outputs.mode == 'source' }}
+      uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      with:
+        dotnet-version: "10.0.x"
+
+    - name: Build Review Host
+      id: build
+      if: ${{ steps.validate.outputs.mode == 'source' }}
+      shell: bash
+      working-directory: ${{ runner.temp }}/eip-repo/review-host
+      env:
+        EIP_COMMIT: ${{ steps.source.outputs.commit }}
+      run: |
+        set -euo pipefail
+        dotnet build ReviewHost.slnx -c Release
+        dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
+        echo "commit=${EIP_COMMIT}" >> "${GITHUB_OUTPUT}"
+
+    # --- Run ---
+    # The AI and storage credentials are not inputs: the caller sets them as `env:` on the step that uses this action
+    # (for example AZURE_AI_KEY or ANTHROPIC_API_KEY) and the Review Host reads them from its environment.
+    - name: Run Review Host
+      id: host
+      shell: bash
+      env:
+        GITHUB_WORKSPACE: ${{ github.workspace }}
+        EIP_POLICY_PATH: ${{ steps.policy.outputs.path }}
+        # Stamped into findings.json and run-summary.json so a run can be tied to its policy and EIP build.
+        EIP_POLICY_SOURCE: ${{ steps.policy.outputs.source-used }}
+        # A gating run (false) fails when the repository policy is refused; an advisory run falls back to the base policy.
+        EIP_ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        EIP_REF: ${{ inputs.eip-ref || inputs.eip-version }}
+        EIP_COMMIT: ${{ steps.release.outputs.commit || steps.build.outputs.commit }}
+        EIP_BASE_POLICY_PATH: ${{ steps.release.outputs.base-policy || format('{0}/eip-repo/review-host/policy/policy.yml', runner.temp) }}
+        EIP_HOST_BIN: ${{ steps.validate.outputs.mode == 'release' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
+        EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
+        EIP_OUTPUT: ${{ runner.temp }}/eip-out
+        EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # Empty unless the caller passed baseline-path or ingest-dir; both lie outside the checkout.
+        EIP_BASELINE_PATH: ${{ steps.validate.outputs.baseline-path }}
+        EIP_INGEST_DIR: ${{ steps.validate.outputs.ingest-dir }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_EVENT_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_HEAD_REF: ${{ github.head_ref }}
+        EIP_PR_TITLE: ${{ github.event.pull_request.title }}
+        EIP_PR_BODY: ${{ github.event.pull_request.body }}
+      run: |
+        mkdir -p "${EIP_OUTPUT}"
+        # truncate PR body to avoid env size limits (first 8K chars)
+        if [[ -n "${EIP_PR_BODY:-}" && ${#EIP_PR_BODY} -gt 8192 ]]; then
+          export EIP_PR_BODY="${EIP_PR_BODY:0:8192}"
+        fi
+        if [[ -n "${EIP_HOST_BIN}" ]]; then
+          "${EIP_HOST_BIN}"
+        else
+          dotnet "${EIP_HOST_DLL}"
+        fi
+      # advisory-only is a string input: when "true", a gate failure (host exit 1) does not fail the step.
+      continue-on-error: ${{ inputs.advisory-only == 'true' }}
+
+    - name: Expose the run summary and artefact paths as outputs
+      id: outputs
+      if: ${{ always() && (steps.host.outcome == 'success' || steps.host.outcome == 'failure') }}
+      shell: bash
+      env:
+        EIP_OUTPUT: ${{ runner.temp }}/eip-out
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${EIP_ACTION_PATH}/.github/scripts/write-action-outputs.sh"
+
+    # Optional: the comment body and risk label come from the script the reusable workflow runs. The script works in the
+    # current directory, so it runs in the output directory. The caller posts the comment.
+    - name: Build the pull request comment body
+      id: comment
+      if: ${{ always() && inputs.build-comment == 'true' && steps.outputs.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ runner.temp }}/eip-out
+      env:
+        GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        bash "${EIP_ACTION_PATH}/.github/scripts/build-pr-comment.sh"
+        if [[ -s pr-comment.md ]]; then
+          echo "comment-path=${PWD}/pr-comment.md" >> "${GITHUB_OUTPUT}"
+          echo "risk-label=$(tr -d '\r\n' < .eip-risk-label 2>/dev/null || true)" >> "${GITHUB_OUTPUT}"
+        fi
+
+    # --- Artefacts (upload-artifacts) ---
+    - name: Upload findings artefact
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.outputs.outputs.findings-path != '' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-prefix }}-findings
+        path: ${{ steps.outputs.outputs.findings-path }}
+        retention-days: 14
+        if-no-files-found: warn
+
+    - name: Upload report artefact
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.outputs.outputs.report-path != '' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-prefix }}-report
+        path: ${{ steps.outputs.outputs.report-path }}
+        retention-days: 14
+        if-no-files-found: warn
+
+    - name: Upload routing artefact
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.outputs.outputs.routing-path != '' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-prefix }}-routing
+        path: ${{ steps.outputs.outputs.routing-path }}
+        retention-days: 14
+        if-no-files-found: ignore
+
+    - name: Upload run-summary artefact
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.outputs.outputs.run-summary-path != '' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-prefix }}-run-summary
+        path: ${{ steps.outputs.outputs.run-summary-path }}
+        retention-days: 14
+        if-no-files-found: ignore
+
+    - name: Upload SARIF artefact
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.outputs.outputs.sarif-path != '' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-prefix }}-sarif
+        path: ${{ steps.outputs.outputs.sarif-path }}
+        retention-days: 14
+        if-no-files-found: ignore

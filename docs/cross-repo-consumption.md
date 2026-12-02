@@ -257,3 +257,111 @@ The `org-policy-repo`, `org-policy-ref` and `org-policy-path` inputs add an orga
 - **Trust boundary.** The inputs and `advisory-only` come from the caller workflow, which on a `pull_request` trigger is the merge ref's copy. A pull request that edits it can set `advisory-only: true` or drop the inputs, so the organisation policy is advisory in practice unless the workflow is protected: a required workflow or ruleset, plus CODEOWNERS on `.github/workflows/` and `.github/eip/`. Lock `inlineSuppressions`, `suppressions`, `gate.advisoryOnly` and `plugins.SecretScan` too (`lockPresets: [security]` does). See [Organisation policy](wiki/Organisation-policy.md#protect-the-caller-workflow).
 - **Output.** `run-summary.json` has an `Organisation` block: `Applied`, `Source`, `Sha256`, `LockViolation`, `Locked` and `LockViolations`.
 - **Rollout.** `tools/rollout/onboard.sh` adds the workflow and policy file to a list of repositories and `tools/rollout/ruleset-require-eip.json` requires the check.
+
+---
+
+## 13) Use as a step
+
+`action.yml` at the repository root is a composite action. It is the step-shaped alternative to the reusable workflow, for teams that prefer to keep the review inside a job they own. The action runs the prebuilt Review Host of a release and exposes the gate result and the artefact paths as outputs. Posting the comment, uploading SARIF and labelling stay in the caller's job, so the caller decides the permissions.
+
+```yaml
+name: EIP Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  eip:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write     # post the comment
+      security-events: write   # upload SARIF to Code Scanning
+    steps:
+      - uses: actions/checkout@<full-sha>  # v4.x
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          fetch-depth: 0
+
+      - name: EIP review
+        id: eip
+        uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.2.0
+        with:
+          eip-version: v1.2.0
+          policy-path: .github/eip/policy.yml
+          policy-source: base
+          advisory-only: "true"
+          build-comment: "true"
+        env:
+          # Optional AI credentials: set the variables of your ai.provider on this step only.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+      - name: Upload SARIF to Code Scanning
+        if: ${{ always() && steps.eip.outputs.sarif-path != '' }}
+        uses: github/codeql-action/upload-sarif@<full-sha>  # v4.x
+        with:
+          sarif_file: ${{ steps.eip.outputs.sarif-path }}
+          category: eip-review
+          wait-for-processing: false
+
+      - name: Post the sticky comment
+        if: ${{ always() && steps.eip.outputs.comment-path != '' }}
+        uses: actions/github-script@<full-sha>  # v7.x
+        env:
+          COMMENT_PATH: ${{ steps.eip.outputs.comment-path }}
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- REVIEW_HOST_REPORT -->";
+            const body = fs.readFileSync(process.env.COMMENT_PATH, "utf8");
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+```
+
+Pin the third-party actions to full commit SHAs. Skip the SARIF and comment steps on pull requests from forks, whose token is read-only (`if: github.event.pull_request.head.repo.fork == false`).
+
+### Inputs
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `eip-version` | empty | Release tag such as `v1.2.0` (exactly `v<major>.<minor>.<patch>`). Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. |
+| `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. |
+| `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
+| `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |
+| `policy-source` | `base` | `base` reads the policy from the pull request base commit as data; `head` reads the checkout's copy. Same rules as the workflow input. |
+| `advisory-only` | `"true"` | `"true"`: a failed gate does not fail the step. `"false"`: it does. |
+| `artifact-prefix` | `eip` | Prefix of the uploaded artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`). |
+| `upload-artifacts` | `"true"` | `"false"` leaves the upload to the caller. |
+| `build-comment` | `"false"` | `"true"` builds the comment body and risk label with `build-pr-comment.sh`. The action does not post it. |
+| `ingest-dir` | empty | Absolute directory of scanner SARIF files for the `ingest:` policy section. It must exist, lie under `$RUNNER_TEMP`, outside the checkout, and hold no symbolic links. |
+| `baseline-path` | empty | Absolute path of a `baseline.json` from a default-branch run. A regular file under `$RUNNER_TEMP`, outside the checkout. |
+
+AI and storage credentials are not inputs. Set the variables of your `ai.provider` (see [ai-providers.md](ai-providers.md)) as `env:` on the step that uses the action. Every step of the action sees that environment, so keep the list to the credentials the provider needs.
+
+### Outputs
+
+| Output | Value |
+|--------|-------|
+| `gate-passed`, `risk-tier`, `active-findings` | From `run-summary.json`, as in the workflow outputs. Empty when no summary was written. |
+| `policy-source-used` | `base`, `head` or `head-fallback`. |
+| `eip-commit` | Commit of the release tag, or `eip-ref`. |
+| `output-dir` | Directory of the artefacts, under `$RUNNER_TEMP`. |
+| `findings-path`, `report-path`, `sarif-path`, `routing-path`, `run-summary-path` | Path of each artefact the host wrote; empty for one it did not write. |
+| `comment-path`, `risk-label` | With `build-comment`: the comment body (it starts with `<!-- REVIEW_HOST_REPORT -->`) and `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`. |
+
+### Safety and permissions
+
+- **Validation.** `validate-action-inputs.sh` checks every input before anything is downloaded. Inputs and pull request values reach scripts through `env:`, never inside a `run:` body.
+- **Fail closed.** The release path uses `fetch-review-host.sh`, as the workflow does: the SHA-256 must match, the archive must hold exactly one regular file named `ReviewHost`, and `gh attestation verify` must confirm that `release.yml` of the EIP repository built it from `refs/tags/<eip-version>` at the tag's commit on a GitHub-hosted runner. The tag's commit is resolved through the API, and the EIP default policy is read at that commit, so the binary and its default policy are one version whichever ref `uses:` pins. A failure stops the job before anything runs.
+- **Permissions.** The action itself needs `contents: read` for the checkout the caller performs. It calls the EIP repository with `eip-repo-token`, which is the run's own token by default; for a public EIP repository that reads release assets and attestations without a further scope. Add `pull-requests: write` and `security-events: write` only for the comment and SARIF steps you write.
+- **Checkout.** The caller checks out the pull request merge ref with `fetch-depth: 0`, as the workflow does. The action runs on `pull_request` events and stops with an error elsewhere.
+- **Not in the action.** Reviewer routing from CODEOWNERS, risk labels on the pull request, the organisation policy layer, baseline download and publishing, and the bootstrap path belong to the reusable workflow. The action accepts a baseline or scanner results that the caller has already placed on the runner (`baseline-path`, `ingest-dir`).
+- **Marketplace.** Listing an action on GitHub Marketplace is a repository setting that the owner of the repository controls. Until it is set, the action is used by repository reference as shown above.
