@@ -104,67 +104,15 @@ Whether a server accepts `json-schema` varies by server, version and model, so `
 
 ## Quick start
 
-Each block is the smallest policy for the provider. Pass the secret under `secrets:` in the caller workflow, or set the variable in your own job, then open a pull request and read `Ai.Status` and `Ai.Reason` in `run-summary.json`. The policy file is `.github/eip/policy.yml`; a repository `ai` section replaces the whole base `ai` section, so keep the keys you need in it ([Policy cookbook](Policy-cookbook.md#how-the-overlay-works)).
+Pass the secret under `secrets:` in the caller workflow, or set the variable in your own job, then open a pull request and read `Ai.Status` and `Ai.Reason` in `run-summary.json`. A repository `ai` section replaces the whole base `ai` section, so keep the keys you need in it ([Policy cookbook](Policy-cookbook.md#how-the-overlay-works)). Each reference section holds the smallest policy for its provider.
 
-### Azure OpenAI
-
-```yaml
-ai:
-  enabled: true
-  provider: azure-openai
-  model: <deployment-name>
-```
-
-Secrets: `azure-ai-endpoint` and `azure-ai-key`. Reference: [Azure OpenAI](../ai-providers.md#azure-openai); provisioning: [Azure AI setup](../azure-ai-setup.md).
-
-### OpenAI
-
-```yaml
-ai:
-  enabled: true
-  provider: openai
-  model: <model>
-```
-
-Secret: `openai-api-key`. Reference: [OpenAI](../ai-providers.md#openai).
-
-### Anthropic
-
-```yaml
-ai:
-  enabled: true
-  provider: anthropic
-  model: <model>
-  responseFormat: json-schema
-```
-
-Secret: `anthropic-api-key`. Reference: [Anthropic](../ai-providers.md#anthropic).
-
-### OpenAI-compatible server or gateway
-
-```yaml
-ai:
-  enabled: true
-  provider: openai-compatible
-  model: <model-name-the-server-expects>
-  baseUrl: https://models.acme-co.example/v1
-  allowedHosts: [models.acme-co.example]
-```
-
-Secret: `ai-api-key`, when the server needs a key. Reference: [OpenAI-compatible servers](../ai-providers.md#openai-compatible-servers) and [Endpoint allow-list](../ai-providers.md#endpoint-allow-list). If the server is a gateway, read [Gateway safety](Gateway-safety.md).
-
-### Ollama on your own runner
-
-```yaml
-ai:
-  enabled: true
-  provider: ollama
-  model: <model-you-pulled>
-  allowPrivateNetwork: true
-  timeoutSeconds: 300
-```
-
-No secret. Reference: [Ollama](../ai-providers.md#ollama-local-models).
+| `ai.provider` | Workflow secret | Policy and limits | Provisioning |
+|---------------|-----------------|-------------------|--------------|
+| `azure-openai` | `azure-ai-endpoint`, `azure-ai-key` | [Azure OpenAI](../ai-providers.md#azure-openai) | [Azure AI setup](../azure-ai-setup.md) |
+| `openai` | `openai-api-key` | [OpenAI](../ai-providers.md#openai) | |
+| `anthropic` | `anthropic-api-key` | [Anthropic](../ai-providers.md#anthropic) | |
+| `openai-compatible` | `ai-api-key`, when the server needs one | [OpenAI-compatible servers](../ai-providers.md#openai-compatible-servers), [Endpoint allow-list](../ai-providers.md#endpoint-allow-list) | [Gateway safety](Gateway-safety.md) for a gateway |
+| `ollama` | none | [Ollama](../ai-providers.md#ollama-local-models) | |
 
 ## The scorecard
 

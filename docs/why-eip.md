@@ -28,6 +28,26 @@ The reusable workflow is [`.github/workflows/eip-pr-review.yml`](../.github/work
 
 ---
 
+## What it checks
+
+| Check | What it catches | Example |
+|-------|----------------|---------|
+| **Architecture boundary** | A changed file that contains text it must not contain, or an added import that names a forbidden module (`matchMode: imports`) | Files under `src/ui` must not mention `src/server/db`, so a layer crossing is flagged in the pull request that introduces it |
+| **Secret scan** | Credentials in added lines | The default patterns cover AWS access keys, GitHub tokens, Slack tokens and private keys; you add your own patterns |
+| **Test expectation** | Source changes without a test change | A change under `src/` must be accompanied by a change to a test file |
+| **PR risk** | Large or risky pull requests | A weighted score over 14 deterministic dimensions |
+| **Cross-repo boundary** | A forbidden crossing between path prefixes | Files under `src/clients` must not mention `acme-orders-db` |
+| **Work-item linkage** | A pull request with no work-item reference | Advisory `Info` finding when `#123` or `AB#456` is missing and the check is on |
+| **AI code review** | Semantic issues in the diff | Security, bug risk, performance and maintainability; advisory only |
+
+The secret scan matches regexes against added lines. It does not detect secrets by entropy.
+
+PR risk is deterministic and policy driven. The dimensions are files touched, component complexity, conditional logic, branching logic, cyclomatic complexity, nesting depth, cognitive complexity, data and API dependency, interface change risk, test impact, risk unknowns, blast radius, hotspot churn and ownership dispersion. Thresholds and weights are set in the `prRisk` policy section, and the weighted score sets the `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label.
+
+Suppressions are inline (`// eip-ignore:SecretScan` on the line, or on the line above, for findings that carry a line number) or in the policy (a `suppressions` entry with a rule, an optional file glob, a reason and an optional expiry date). Suppressed findings stay in `findings.json` with the reason and the source. See [Policy cookbook](wiki/Policy-cookbook.md#suppressions-with-expiry).
+
+---
+
 ## Six properties
 
 ### 1. It runs in your CI

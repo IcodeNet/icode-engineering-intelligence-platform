@@ -59,14 +59,7 @@ Each run uploads `findings.json` and `report.md`, and can also upload `results.s
 
 ## Why EIP for enterprises
 
-* **Your code stays in your tenant.** The review runs on your runners. Outbound calls happen only for features you switch on: the model endpoint you choose for AI review, your Azure Blob Storage account and Azure DevOps.
-* **Rules decide; AI advises.** Deterministic checks decide the gate. AI findings never gate a merge, whatever the policy says.
-* **Policy is code you review.** One YAML file in your repository, changed by pull request, with policy suppressions that carry a reason and an expiry date, and inline markers that are visible in review.
-* **Results appear where you already work.** A sticky comment, a risk label, Code Scanning annotations and a native check.
-* **Every run leaves evidence.** Up to six artefacts per run, including runs where the gate fails, with stable fingerprints.
-* **Open source, no seat licence.** MIT licensed. You pay for Actions minutes and any Azure usage you choose.
-
-Read [Why EIP for enterprises](docs/why-eip.md), then follow the staged adoption path in the [wiki](docs/wiki/Home.md).
+Your code stays in your tenant, rules decide while AI only advises, policy is code you review, results appear in native GitHub surfaces, every run leaves evidence and the licence is MIT with no seat fee. [Why EIP for enterprises](docs/why-eip.md) states each property, names the file that backs it and shows how to verify it. The staged adoption path is in the [wiki](docs/wiki/Home.md).
 
 ---
 
