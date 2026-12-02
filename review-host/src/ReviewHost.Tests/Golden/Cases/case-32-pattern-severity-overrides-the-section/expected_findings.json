@@ -1,0 +1,7 @@
+[
+  {
+    "Id": "SecretScan-acme-test-token",
+    "File": "src/server/payments/config.ts",
+    "Line": 12
+  }
+]

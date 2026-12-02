@@ -22,19 +22,6 @@ gate:
   advisoryOnly: true
   pluginTimeoutSeconds: 30
 
-secretScan:
-  enabled: true
-  severity: Blocker
-  patterns:
-    - id: aws-access-key
-      regex: "AKIA[0-9A-Z]{16}"
-    - id: github-pat
-      regex: "ghp_[A-Za-z0-9]{36,}"
-    - id: slack-token
-      regex: "xox[baprs]-[A-Za-z0-9-]{10,}"
-    - id: private-key
-      regex: "-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----"
-
 architecture:
   forbiddenDependencies:
     - fromPrefix: src/ui
@@ -67,7 +54,7 @@ Replace the example paths (`src/ui`, `src/server/db`, `src`, `tests`) with yours
 What each section does:
 
 - `gate.advisoryOnly: true` means the gate always passes. Findings are still reported.
-- `secretScan` matches the patterns against added lines. Keep the `patterns` list: without it the scan finds nothing.
+- `secretScan` is not in this policy, so the 13 built-in patterns apply to added lines. Add the section only to change the list, and then list every pattern: a `secretScan` section without `patterns` finds nothing. See [Secret scan](Secret-scan.md).
 - `architecture` flags a changed file under `fromPrefix` whose content contains the text `toPrefix`, or, with `matchMode: imports`, an added import that names `toPrefix`. Start with one or two rules.
 - `testExpectation` raises a `Minor` finding when a change under a watched path has no matching test file change.
 - `prRisk` scores the pull request on 14 deterministic dimensions and adds a risk label.

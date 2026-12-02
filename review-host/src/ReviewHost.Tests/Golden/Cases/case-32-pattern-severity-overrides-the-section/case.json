@@ -1,0 +1,13 @@
+{
+  "description": "acme-orders-web: the policy gives the pattern for an (invented) sandbox key its own severity, Minor, under a section severity of Blocker. The key is found at its line in the file at the pull request head, the finding is Minor, and the Blocker gate passes.",
+  "skills": [
+    "SecretScan"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/payments/config.ts"
+  ],
+  "unifiedDiff": "diff --git a/src/server/payments/config.ts b/src/server/payments/config.ts\n--- a/src/server/payments/config.ts\n+++ b/src/server/payments/config.ts\n@@ -10,4 +10,5 @@ export const paymentsConfig = {\n   currency: 'GBP',\n   timeoutMs: 5000,\n+  sandboxKey: 'acme_test_Q7xT2mWk9LpR4vZs8NbY3cHd',\n   retries: 3,\n };\n",
+  "policyYaml": "gate:\n  failThreshold: Blocker\n  advisoryOnly: false\nsecretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: acme-live-key\n      description: \"Invented live key.\"\n      regex: \"acme_live_[A-Za-z0-9]{24}\"\n    - id: acme-test-token\n      description: \"Invented sandbox key; Minor, because it opens no real account.\"\n      severity: Minor\n      regex: \"acme_test_[A-Za-z0-9]{24}\"\n",
+  "expectGatePass": true
+}

@@ -377,7 +377,7 @@ public static class PolicyLoader
         return new ArchitectureConfig { ForbiddenDependencies = rules, MatchMode = mode, Warnings = warnings };
     }
 
-    /// <summary>Load secretScan section (enabled, severity, patterns).</summary>
+    /// <summary>Load secretScan section (enabled, severity, patterns with an optional severity and description of their own, excludePaths).</summary>
     public static SecretScanConfig LoadSecretScan(string policyPath)
     {
         if (!File.Exists(policyPath))
@@ -390,17 +390,27 @@ public static class PolicyLoader
         var severity = Severity.Blocker;
         if (GetString(section, "severity") is { } sevStr && Enum.TryParse<Severity>(sevStr, ignoreCase: true, out var s))
             severity = s;
+        var warnings = new List<string>();
         var patterns = new List<SecretPattern>();
         var patternList = GetList(section, "patterns");
         if (patternList != null)
         {
-            foreach (var item in patternList)
+            for (var i = 0; i < patternList.Count; i++)
             {
-                if (item is Dictionary<object, object> d && GetString(d, "id") is { } id && GetString(d, "regex") is { } regex)
-                    patterns.Add(new SecretPattern(id, regex));
+                if (patternList[i] is Dictionary<object, object> d && GetString(d, "id") is { } id && GetString(d, "regex") is { } regex)
+                {
+                    Severity? patternSeverity = null;
+                    if (GetString(d, "severity") is { } patternSeverityText)
+                    {
+                        if (Enum.TryParse<Severity>(patternSeverityText, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+                            patternSeverity = parsed;
+                        else
+                            warnings.Add($"secretScan.patterns[{i}].severity: '{SanitiseForMessage(patternSeverityText)}' is not Info, Minor, Major or Blocker; the pattern uses secretScan.severity");
+                    }
+                    patterns.Add(new SecretPattern(id, regex, patternSeverity, GetString(d, "description")));
+                }
             }
         }
-        var warnings = new List<string>();
         var excludePaths = PathExclusion.CleanGlobs(GetStringList(section, "excludePaths"), "secretScan.excludePaths", warnings);
         return new SecretScanConfig { Enabled = enabled, Severity = severity, Patterns = patterns, ExcludePaths = excludePaths, Warnings = warnings };
     }

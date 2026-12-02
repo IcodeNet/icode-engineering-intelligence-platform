@@ -76,7 +76,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "properties": {"id": {"type": "string"}, "regex": {"type": "string"}},
+            "properties": {"id": {"type": "string"}, "regex": {"type": "string"}, "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default: secretScan.severity."}, "description": {"type": "string", "description": "What the pattern matches. Not written to any artefact."}},
             "additionalProperties": false
           }
         },

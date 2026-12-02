@@ -27,7 +27,17 @@ public sealed record ArchitectureConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
-public sealed record SecretPattern(string Id, string Regex);
+/// <summary>
+/// One secret pattern of <c>secretScan.patterns</c>. <paramref name="Severity"/> overrides <c>secretScan.severity</c> for the findings of this pattern; <paramref name="Description"/> says
+/// what the pattern matches, for the people who read the policy, and is not written to any artefact.
+/// </summary>
+public sealed record SecretPattern(string Id, string Regex, Severity? Severity = null, string? Description = null);
+
+public static class SecretScanLimits
+{
+    /// <summary>Time allowed for one pattern over one line. The built-in patterns are linear and finish in microseconds; a pattern that runs past this is skipped for the line.</summary>
+    public static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
+}
 
 public sealed record SecretScanConfig
 {

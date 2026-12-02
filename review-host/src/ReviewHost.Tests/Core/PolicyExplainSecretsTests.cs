@@ -121,8 +121,8 @@ public sealed class PolicyExplainSecretsTests : IDisposable
         Assert.Empty(PolicyValidator.Validate(path));
         var root = new DeserializerBuilder().Build().Deserialize<Dictionary<string, object>>(plain);
         var patterns = (List<object>)((Dictionary<object, object>)root["secretScan"])["patterns"];
-        Assert.Equal(4, patterns.Count);
-        Assert.Equal("AKIA[0-9A-Z]{16}", ((Dictionary<object, object>)patterns[0])["regex"]);
+        Assert.Equal(13, patterns.Count);
+        Assert.Equal("(AKIA|ASIA)[0-9A-Z]{16}", ((Dictionary<object, object>)patterns[0])["regex"]);
         Assert.Equal(PolicyLoader.LoadPaths(basePolicy).Exclude, PolicyLoader.LoadPaths(path).Exclude);
         var baseAi = PolicyLoader.LoadAIConfig(basePolicy);
         var renderedAi = PolicyLoader.LoadAIConfig(path);
