@@ -50,6 +50,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download last EIP run-summary for this PR
         uses: dawidd6/action-download-artifact@v3
         with:
@@ -62,6 +64,7 @@ jobs:
           ref: v1.0.0
           path: .eip-repo
           token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional: only when the caller's token cannot read EIP
+          persist-credentials: false
       - name: Build outcome payload
         env:
           MERGED: ${{ github.event.pull_request.merged }}

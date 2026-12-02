@@ -254,6 +254,7 @@ jobs:
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
+          persist-credentials: false
 
       # The scanner job's artefact goes to a directory outside the checkout, which the action passes as ingest-dir.
       - name: Download the synthetic scanner artefact

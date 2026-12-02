@@ -46,6 +46,7 @@ jobs:
           ref: ${{ inputs.eip-ref }}
           path: .eip-repo
           token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
 
       - name: Build outcome payload
         env:

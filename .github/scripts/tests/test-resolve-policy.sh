@@ -44,6 +44,26 @@ run POLICY_SOURCE=head
 [[ ${rc} -eq 0 && ! -e "${root}/out.yml" ]] && grep -qx 'path=.github/eip/policy.yml' "${root}/gh-output" && grep -qx 'source-used=head' "${root}/gh-output"
 check "head keeps the relative path and writes no copy" $?
 
+run POLICY_SOURCE=head ADVISORY_ONLY=false
+[[ ${rc} -ne 0 && ! -s "${root}/gh-output" ]] && grep -q '^::error.*allow-head-policy-gating' "${root}/out.log"
+check "head with a gating run fails unless allow-head-policy-gating is true" $?
+
+run POLICY_SOURCE=head ADVISORY_ONLY=false ALLOW_HEAD_POLICY_GATING=false
+[[ ${rc} -ne 0 && ! -s "${root}/gh-output" ]]
+check "head with a gating run fails when allow-head-policy-gating is false" $?
+
+run POLICY_SOURCE=head ADVISORY_ONLY=false ALLOW_HEAD_POLICY_GATING=true
+[[ ${rc} -eq 0 ]] && grep -qx 'source-used=head' "${root}/gh-output"
+check "head with a gating run passes when allow-head-policy-gating is true" $?
+
+run POLICY_SOURCE=head ADVISORY_ONLY=true
+[[ ${rc} -eq 0 ]] && grep -qx 'source-used=head' "${root}/gh-output"
+check "head with an advisory run needs no opt-in" $?
+
+run ADVISORY_ONLY=false
+[[ ${rc} -eq 0 ]] && grep -qx 'source-used=base' "${root}/gh-output"
+check "base with a gating run needs no opt-in" $?
+
 run BASE_SHA="${nopolicy}" HEAD_SHA="${nopolicy}"
 [[ ${rc} -eq 0 ]] && grep -qx 'source-used=head-fallback' "${root}/gh-output" && grep -qx 'path=.github/eip/policy.yml' "${root}/gh-output"
 check "an advisory run falls back to the pull request copy" $?

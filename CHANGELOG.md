@@ -26,6 +26,7 @@ This section becomes 1.2.0.
 
 ### Changed
 
+- The bootstrap engine (an empty `eip-ref`) is deprecated and prints a warning that it lacks the Review Host features. The inputs `test-watch-paths`, `test-file-regex`, `architecture-scan-prefixes`, `architecture-forbidden-text` and `secret-regex-overrides` are read only by that engine and are deprecated; no example sets them. See [Deprecated bootstrap engine](docs/cross-repo-consumption.md#deprecated-bootstrap-engine-and-its-inputs).
 - `findings.json` has `schemaVersion` 1.4: each finding also has `fingerprintV2` and `status`, and a finding has a `fix` object only when it has a fix. `run-summary.json` has `schemaVersion` 1.3 with the additive `Ai`, `Baseline` and `Organisation` blocks.
 - AI findings are capped at `Major`. A governance key that cannot be read skips AI review instead of being ignored.
 - `results.sarif` sets `run.columnKind` to `utf16CodeUnits`, so every column counts UTF-16 code units.
@@ -35,6 +36,8 @@ This section becomes 1.2.0.
 
 ### Security
 
+- Every `actions/checkout` step in the reusable workflows and the composite action sets `persist-credentials: false`, so no token stays in the checkout's git configuration. The fetch of the `eip-version` tag receives the token through the environment of that one command.
+- The workflow input `allow-head-policy-gating` (and the action input of the same name) is `false` by default. `policy-source: head` together with `advisory-only: false` fails early unless it is `true`, because the pull request's own policy then decides the gate. See [Cross-repo consumption](docs/cross-repo-consumption.md#4-how-the-reusable-workflow-stays-safe-across-repositories).
 - Policy YAML is bounded: a layer over 50,000 nodes or 64 levels once aliases are expanded, or one with an alias inside its own anchor, is refused.
 - The AI client never follows redirects, guards the endpoint against private and link-local hosts unless `ai.allowPrivateNetwork` is set, and restricts the endpoint host with `ai.allowedHosts`.
 - Redaction covers the diff, the pull request title and body and work-item text before any AI call, and a redaction timeout skips the call.

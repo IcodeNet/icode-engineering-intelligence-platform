@@ -74,7 +74,7 @@ The job fails only when both switches allow it and an active finding reaches the
 - **Use a full SHA.** A short SHA does not resolve in `uses:`.
 - **Do not use a branch in production.** A branch moves with every EIP commit, so two runs of the same pull request can behave differently.
 - **Check what ran.** The step `Log EIP ref and commit` prints `EIP ref (input)` and `EIP commit SHA`.
-- **Empty `eip-ref` runs the bootstrap path.** The workflow then runs a smaller Python check from the EIP `master` branch and does not build the Review Host. It covers policy file presence, test expectation, secret scan and architecture only: no risk dimensions, no AI review and no SARIF upload. Set `eip-ref` for the full host.
+- **Empty `eip-ref` runs the deprecated bootstrap engine.** The workflow prints a deprecation warning and runs a smaller Python check from the EIP `master` branch and does not build the Review Host. It covers policy file presence, test expectation, secret scan and architecture only: no risk dimensions, no AI review and no SARIF upload. Set `eip-ref` for the full host.
 
 ## Checkout of EIP fails with exit code 128
 

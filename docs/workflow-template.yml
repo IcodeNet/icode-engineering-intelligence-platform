@@ -34,6 +34,7 @@ jobs:
       # base (default): read the policy from the PR base commit, so a PR cannot change the policy
       # it is judged by (this holds only while a PR cannot change this caller workflow; protect
       # .github/workflows/ and .github/eip/ with CODEOWNERS before gating). head: read it from the PR merge ref (policy edits apply to that PR).
+      # head with advisory-only: false is refused unless you also set allow-head-policy-gating: true.
       policy-source: base
       advisory-only: true
       artifact-prefix: eip
@@ -54,12 +55,7 @@ jobs:
       # $RUNNER_TEMP/eip-ingest/<name>, so the policy `ingest:` path starts with the name.
       # See docs/wiki/Ingest-scanner-results.md.
       # ingest-artifacts: scan-deps,scan-secrets
-      # Optional — keep in sync with your .github/eip/policy.yml:
-      # test-watch-paths: "src/"
-      # test-file-regex: "(\\.test\\.(ts|tsx|js|jsx)$|\\.spec\\.(ts|tsx|js|jsx)$)"
-      # architecture-scan-prefixes: "src/ui/"
-      # architecture-forbidden-text: "src/server/db"
-      # secret-regex-overrides: '[{"pattern":"...","label":"..."}]'
+      # Test expectation, architecture and secret-scan settings live in .github/eip/policy.yml.
     # Optional. Needed only when EIP is private or in another organisation that this
     # repository's token cannot read. Without it, the workflow uses the run's own token.
     # secrets:

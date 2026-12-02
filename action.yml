@@ -31,13 +31,17 @@ inputs:
     required: false
     default: .github/eip/policy.yml
   policy-source:
-    description: "base (default): read the policy from the pull request base commit, so a pull request cannot change the policy it is judged by; falls back to the pull request copy, with a notice, when the base has no policy file and advisory-only is true (a gating run fails instead). head: read it from the checkout, so policy edits in the pull request apply to that pull request."
+    description: "base (default): read the policy from the pull request base commit, so a pull request cannot change the policy it is judged by; falls back to the pull request copy, with a notice, when the base has no policy file and advisory-only is true (a gating run fails instead). head: read it from the checkout, so policy edits in the pull request apply to that pull request; with advisory-only false it also needs allow-head-policy-gating true."
     required: false
     default: base
   advisory-only:
     description: "true: a failed gate does not fail the step (the gate-passed output still reports it). false: a failed gate fails the step."
     required: false
     default: "true"
+  allow-head-policy-gating:
+    description: "Opt-in. With policy-source head and advisory-only false, the policy file of the pull request itself decides the gate, so the pull request can loosen the policy it is judged by. The step fails early with an error unless this input is true. No effect with policy-source base or with advisory-only true."
+    required: false
+    default: "false"
   artifact-prefix:
     description: "Prefix of the uploaded artefacts: <prefix>-findings, -report, -routing, -run-summary and -sarif. Letters, digits, '.', '_' and '-', at most 64 characters."
     required: false
@@ -112,6 +116,7 @@ runs:
         POLICY_PATH: ${{ inputs.policy-path }}
         POLICY_SOURCE: ${{ inputs.policy-source }}
         ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        ALLOW_HEAD_POLICY_GATING: ${{ inputs.allow-head-policy-gating }}
         ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
         UPLOAD_ARTIFACTS: ${{ inputs.upload-artifacts }}
         BUILD_COMMENT: ${{ inputs.build-comment }}
@@ -132,6 +137,7 @@ runs:
         POLICY_SOURCE: ${{ inputs.policy-source }}
         POLICY_PATH: ${{ inputs.policy-path }}
         ADVISORY_ONLY: ${{ inputs.advisory-only }}
+        ALLOW_HEAD_POLICY_GATING: ${{ inputs.allow-head-policy-gating }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         OUT_FILE: ${{ runner.temp }}/eip-policy.yml
