@@ -147,7 +147,7 @@ A failed run before the publish step leaves at most a draft release. Run the wor
 
 ## Verify a published release
 
-Run this sequence after the release candidate and again after the release, with `T` set to the tag and `SHA` to the release commit. It checks both architectures; `EIP live verify` checks `linux-x64` only, so the `linux-arm64` archive, provenance and SBOM are verified by these commands alone.
+Run this sequence after the release candidate and again after the release, with `T` set to the tag and `SHA` to the release commit. It checks both architectures. `EIP live verify` also downloads and verifies the `linux-x64` and `linux-arm64` archives (checksum and provenance with `fetch-review-host.sh`, SBOM checksum and attestation) and runs `--version` for the binary of the runner's architecture only, because an x64 runner cannot execute the arm64 binary; the commands below are the manual check of the same assets.
 
 ```bash
 R=IcodeNet/icode-engineering-intelligence-platform; T=v<x.y.z>-rc.1; SHA=<release commit sha>

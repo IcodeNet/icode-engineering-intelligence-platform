@@ -6,7 +6,8 @@ capability (<results dir>/<id>.json) and exits 1 when a check failed. The summar
 all jobs into a Markdown table and a JSON file.
 
 Subcommands:
-  release        download a release, check checksums, provenance, SBOM attestation and run --version
+  release        download a release for linux-x64 and linux-arm64, check checksums, provenance and SBOM attestation of
+                 both, and run --version of the binary of the runner's own architecture
   reports        run the trend report and delivery metrics scripts against the repository and check what they write
   code-scanning  read the Code Scanning analyses and look for an upload by EIP
   pr-artefacts   read the setup status artefact and the caller banner of the latest self-test pull request run
@@ -23,6 +24,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -40,8 +42,21 @@ PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 SHA40 = re.compile(r"^[0-9a-f]{40}\Z")
 SEMVER_1X = re.compile(r"^1\.[0-9]+\Z")
 
-ARCHIVE = "eip-review-host-linux-x64.tar.gz"
-SBOM = "eip-review-host-linux-x64.cdx.json"
+# runner architecture (RUNNER_ARCH), runtime identifier of the release assets, suffix of the record ids of that architecture
+ARCHES = (("X64", "linux-x64", ""), ("ARM64", "linux-arm64", "-arm64"))
+MACHINE_ARCH = {"x86_64": "X64", "amd64": "X64", "aarch64": "ARM64", "arm64": "ARM64"}
+
+
+def archive_of(rid):
+    return "eip-review-host-{}.tar.gz".format(rid)
+
+
+def sbom_of(rid):
+    return "eip-review-host-{}.cdx.json".format(rid)
+
+
+ARCHIVE = archive_of("linux-x64")
+SBOM = sbom_of("linux-x64")
 SBOM_PREDICATE_TYPE = "https://cyclonedx.org/bom"
 SELF_TEST_WORKFLOW = "eip-self-test.yml"
 SELF_TEST_PREFIX = "eip-self-test"
@@ -63,9 +78,14 @@ RESULTS = (PASS, FAIL, UNAVAILABLE, SKIPPED, SANDBOX)
 CHECKS = [
     ("release-download", "release", "Release download, checksum and build provenance (fetch-review-host.sh)",
      "Release download, checksum and attestation (`fetch-review-host.sh`)"),
+    ("release-download-arm64", "release", "Release download, checksum and build provenance of the linux-arm64 archive (fetch-review-host.sh)",
+     "Release download, checksum and attestation (`fetch-review-host.sh`)"),
     ("release-sbom-attestation", "release", "Release SBOM asset, checksum and attestation (predicate equals the asset)",
      "Release SBOM attestation, digest checks and assets (`attest` and `upload` jobs of `release.yml`)"),
-    ("release-binary-version", "release", "Release binary runs on a hosted runner (--version)",
+    ("release-sbom-attestation-arm64", "release",
+     "Release linux-arm64 SBOM asset, checksum and attestation (predicate equals the asset)",
+     "Release SBOM attestation, digest checks and assets (`attest` and `upload` jobs of `release.yml`)"),
+    ("release-binary-version", "release", "Release binary of the runner's architecture runs on a hosted runner (--version)",
      "Release download, checksum and attestation (`fetch-review-host.sh`)"),
     ("trend-report-scripts", "reports", "Trend report scripts against this repository (artefact API, schema 1.x)",
      "Trend report workflow (`eip-trend-report.yml`)"),
@@ -323,6 +343,12 @@ def resolve_tag(repo, requested):
     return "", False
 
 
+def runner_arch(env):
+    """RUNNER_ARCH of the environment; when it is unset, the architecture of the machine. Empty when neither is known."""
+    value = (env.get("RUNNER_ARCH") or "").strip()
+    return value or MACHINE_ARCH.get(platform.machine().lower(), "")
+
+
 def fetch_script(env_values):
     """Run fetch-review-host.sh; returns (returncode, last output line)."""
     done = subprocess.run(["bash", str(HERE / "fetch-review-host.sh")], capture_output=True, check=False, timeout=300,
@@ -343,7 +369,8 @@ def release_mark_all(env, ids, result, detail, url=""):
         write_record(env, check_id, result, detail, url)
 
 
-@guarded(["release-download", "release-sbom-attestation", "release-binary-version"])
+@guarded(["release-download", "release-download-arm64", "release-sbom-attestation", "release-sbom-attestation-arm64",
+          "release-binary-version"])
 def release_check(env):
     repo = repository(env)
     ids = [c[0] for c in CHECKS if c[1] == "release"]
@@ -386,53 +413,74 @@ def release_check(env):
         release_mark_all(env, ids, FAIL, "the commit of {} is not a full SHA".format(tag), url)
         return 1
 
+    present = [a for a in ARCHES if archive_of(a[1]) in assets and archive_of(a[1]) + ".sha256" in assets]
+    for _, rid, suffix in ARCHES:
+        if not any(a[1] == rid for a in present):
+            write_record(env, "release-download" + suffix, UNAVAILABLE,
+                         "release {} has no {} binary assets ({} and its checksum)".format(tag, rid, archive_of(rid)), url)
+            write_record(env, "release-sbom-attestation" + suffix, UNAVAILABLE, "release {} has no {} assets".format(tag, rid), url)
+
     failed = False
     with tempfile.TemporaryDirectory() as work:
         download = os.path.join(work, "assets")
-        binary_dir = os.path.join(work, "bin")
-        patterns = [ARCHIVE, ARCHIVE + ".sha256"]
-        has_sbom = SBOM in assets and SBOM + ".sha256" in assets
-        if has_sbom:
-            patterns += [SBOM, SBOM + ".sha256"]
         args = ["release", "download", tag, "--repo", repo, "--dir", download]
-        for pattern in patterns:
-            args += ["--pattern", pattern]
+        for _, rid, _ in present:
+            names = [archive_of(rid), archive_of(rid) + ".sha256"]
+            if sbom_of(rid) in assets and sbom_of(rid) + ".sha256" in assets:
+                names += [sbom_of(rid), sbom_of(rid) + ".sha256"]
+            for pattern in names:
+                args += ["--pattern", pattern]
         try:
             run_gh(args)
         except GhError as error:
             release_mark_all(env, ids, FAIL, "the assets of {} could not be downloaded: {}".format(tag, error), url)
             return 1
-
-        archive_path = os.path.join(download, ARCHIVE)
-        if not os.path.isfile(archive_path):
+        if not os.path.isfile(os.path.join(download, ARCHIVE)):
             release_mark_all(env, ids, FAIL, "the download of {} did not produce {}".format(tag, ARCHIVE), url)
             return 1
-        archive_sha = sha256_of(archive_path)
 
-        # 1. fetch-review-host.sh: the script adopters run (download, checksum, provenance, archive shape, extraction).
-        try:
-            code, last = fetch_script({"EIP_VERSION": tag, "EIP_REPOSITORY": repo, "EIP_SIGNER_REPOSITORY": repo, "EIP_EXPECTED_COMMIT": commit,
-                                       "EIP_DEST_DIR": binary_dir})
-        except (OSError, subprocess.SubprocessError) as error:
-            code, last = 1, "the script could not run: " + type(error).__name__
-        if code == 0:
-            write_record(env, "release-download", PASS,
-                         "{}: fetch-review-host.sh downloaded the archive, matched sha256 {}, verified the build provenance "
-                         "for commit {} and extracted ReviewHost".format(tag, archive_sha[:12], commit[:12]), url)
-        else:
-            failed = True
-            write_record(env, "release-download", FAIL, "{}: fetch-review-host.sh failed: {}".format(tag, last), url)
+        extracted = {}
+        for arch, rid, suffix in present:
+            archive_path = os.path.join(download, archive_of(rid))
+            if not os.path.isfile(archive_path):
+                failed = True
+                write_record(env, "release-download" + suffix, FAIL, "the download of {} did not produce {}".format(tag, archive_of(rid)), url)
+                write_record(env, "release-sbom-attestation" + suffix, FAIL, "the download of {} did not produce {}".format(tag, archive_of(rid)), url)
+                continue
+            archive_sha = sha256_of(archive_path)
+            binary_dir = os.path.join(work, "bin-" + rid)
 
-        # 2. SBOM: asset, checksum, attestation, predicate equals the asset.
-        if not has_sbom:
-            write_record(env, "release-sbom-attestation", UNAVAILABLE, "release {} has no SBOM asset".format(tag), url)
-        else:
-            failed |= not sbom_check(env, repo, tag, commit, download, archive_path, archive_sha, url)
+            # 1. fetch-review-host.sh: the script adopters run (download, checksum, provenance, archive shape, extraction).
+            # It chooses the asset by RUNNER_ARCH, so each pass sets the architecture of the asset it checks.
+            try:
+                code, last = fetch_script({"EIP_VERSION": tag, "EIP_REPOSITORY": repo, "EIP_SIGNER_REPOSITORY": repo,
+                                           "EIP_EXPECTED_COMMIT": commit, "EIP_DEST_DIR": binary_dir, "RUNNER_ARCH": arch})
+            except (OSError, subprocess.SubprocessError) as error:
+                code, last = 1, "the script could not run: " + type(error).__name__
+            if code == 0:
+                write_record(env, "release-download" + suffix, PASS,
+                             "{}: fetch-review-host.sh downloaded {}, matched sha256 {}, verified the build provenance "
+                             "for commit {} and extracted ReviewHost".format(tag, archive_of(rid), archive_sha[:12], commit[:12]), url)
+            else:
+                failed = True
+                write_record(env, "release-download" + suffix, FAIL, "{}: fetch-review-host.sh failed for {}: {}".format(tag, rid, last), url)
+            extracted[arch] = (code, binary_dir)
 
-        # 3. The binary runs and reports the tag and the commit.
+            # 2. SBOM: asset, checksum, attestation, predicate equals the asset.
+            if sbom_of(rid) not in assets or sbom_of(rid) + ".sha256" not in assets:
+                write_record(env, "release-sbom-attestation" + suffix, UNAVAILABLE, "release {} has no {} SBOM asset".format(tag, rid), url)
+            else:
+                failed |= not sbom_check(env, repo, tag, commit, download, archive_path, archive_sha, url, rid,
+                                         "release-sbom-attestation" + suffix)
+
+        # 3. The binary of the runner's own architecture runs and reports the tag and the commit. The other
+        # architecture's binary cannot execute here, so its archive is checked by the records above only.
+        native = runner_arch(env)
+        code, binary_dir = extracted.get(native, (1, ""))
         binary = os.path.join(binary_dir, "ReviewHost")
         if code != 0 or not os.path.isfile(binary):
-            write_record(env, "release-binary-version", UNAVAILABLE, "the binary was not extracted, so it did not run", url)
+            write_record(env, "release-binary-version", UNAVAILABLE,
+                         "the binary of the runner architecture ({}) was not extracted, so it did not run".format(native or "unknown"), url)
         else:
             expected = "EIP Review Host {}+{}".format(tag[1:], commit[:12])
             try:
@@ -440,22 +488,22 @@ def release_check(env):
             except (OSError, subprocess.SubprocessError) as error:
                 rc, printed = 1, "the binary could not run: " + type(error).__name__
             if rc == 0 and printed == expected:
-                write_record(env, "release-binary-version", PASS, "--version printed '{}'".format(printed), url)
+                write_record(env, "release-binary-version", PASS, "{}: --version printed '{}'".format(native, printed), url)
             else:
                 failed = True
-                write_record(env, "release-binary-version", FAIL, "--version printed '{}', expected '{}'".format(printed, expected), url)
+                write_record(env, "release-binary-version", FAIL, "{}: --version printed '{}', expected '{}'".format(native, printed, expected), url)
     return 1 if failed else 0
 
 
-def sbom_check(env, repo, tag, commit, download, archive_path, archive_sha, url):
-    sbom_path = os.path.join(download, SBOM)
+def sbom_check(env, repo, tag, commit, download, archive_path, archive_sha, url, rid="linux-x64", record_id="release-sbom-attestation"):
+    sbom_path = os.path.join(download, sbom_of(rid))
     try:
         expected = parse_checksum_file(Path(sbom_path + ".sha256").read_text(encoding="utf-8", errors="replace"))
     except OSError:
         expected = ""
     actual = sha256_of(sbom_path)
     if not expected or expected != actual:
-        write_record(env, "release-sbom-attestation", FAIL, "{}: the SBOM checksum file does not match the SBOM asset".format(tag), url)
+        write_record(env, record_id, FAIL, "{}: the SBOM checksum file does not match the SBOM asset".format(tag), url)
         return False
     try:
         output = run_gh(["attestation", "verify", archive_path, "--repo", repo,
@@ -464,11 +512,11 @@ def sbom_check(env, repo, tag, commit, download, archive_path, archive_sha, url)
                          "--source-ref", "refs/tags/{}".format(tag), "--source-digest", commit,
                          "--deny-self-hosted-runners", "--format", "json"])
     except GhError as error:
-        write_record(env, "release-sbom-attestation", FAIL, "{}: the SBOM attestation did not verify: {}".format(tag, error), url)
+        write_record(env, record_id, FAIL, "{}: the SBOM attestation did not verify: {}".format(tag, error), url)
         return False
     with open(sbom_path, "rb") as handle:
         ok, message = compare_sbom(output, handle.read(), archive_sha)
-    write_record(env, "release-sbom-attestation", PASS if ok else FAIL,
+    write_record(env, record_id, PASS if ok else FAIL,
                  "{}: SBOM sha256 {} matches its checksum file; {}".format(tag, actual[:12], message), url)
     return ok
 
