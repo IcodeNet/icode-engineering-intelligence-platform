@@ -344,7 +344,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | `ingest-dir` | empty | Absolute directory of scanner SARIF files for the `ingest:` policy section. It must exist, lie under `$RUNNER_TEMP`, outside the checkout, and hold no symbolic links. |
 | `baseline-path` | empty | Absolute path of a `baseline.json` from a default-branch run. A regular file under `$RUNNER_TEMP`, outside the checkout. |
 
-AI and storage credentials are not inputs. Set the variables of your `ai.provider` (see [ai-providers.md](ai-providers.md)) as `env:` on the step that uses the action. Every step of the action sees that environment, so keep the list to the credentials the provider needs.
+AI and storage credentials are not inputs. Set the variables of your `ai.provider` (see [ai-providers.md](ai-providers.md)) as `env:` on the step that uses the action. Every step of the action sees that environment, AI keys included. The scripts those steps run come from the ref that `uses:` pins, and the third-party actions inside are pinned to full commit SHAs, so trusting that ref is the boundary: pin it to a tag commit SHA. Keep the list to the credentials the provider needs.
 
 ### Outputs
 
