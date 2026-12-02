@@ -1,11 +1,12 @@
-# Cuts a release: creates the version tag on a commit of master and starts the release workflow for it. An agent or a person starts it
-# with workflow_dispatch (tag and sha); the owner approves the tag job, which runs in the `release` environment, whose required
-# reviewers are the approval gate. Two jobs: preflight (reads only) runs .github/scripts/cut-release-checks.sh before anyone is asked to
-# approve; tag runs the same checks again once approved, creates the tag through the REST API (POST git/refs) and dispatches release.yml
-# on the tag. A tag created with the workflow's GITHUB_TOKEN starts no push workflow, so the tag job dispatches release.yml with
-# --ref <tag>; release.yml's own checks (the ref is refs/tags/<tag>, the checkout is the tag commit) apply as for a pushed tag.
-# See docs/releasing.md#cut-a-release.
+# Cuts a release: creates the version tag on a commit of master, and the tag push starts release.yml. An agent or a person starts it with
+# workflow_dispatch (tag and sha); the owner approves the tag job, which runs in the `release` environment, whose required reviewers
+# are the approval gate. Two jobs: preflight (reads only) runs .github/scripts/cut-release-checks.sh before anyone is asked to approve;
+# tag runs the same checks again once approved, mints a token of the release GitHub App from secrets of the `release` environment
+# and creates the tag with it through the REST API (POST git/refs). A tag created with an App token fires the push event, so
+# release.yml starts through its tag trigger and runs all its own checks. The workflow's GITHUB_TOKEN never writes: only the App,
+# which is on the bypass list of the tag ruleset, can create a v* tag. See docs/releasing.md#cut-a-release.
 name: EIP cut release
+run-name: Cut ${{ inputs.tag }} on ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
@@ -57,9 +58,8 @@ jobs:
     timeout-minutes: 10
     environment: release
     permissions:
-      contents: write  # create the tag ref
-      checks: read     # read the check runs of the commit
-      actions: write   # dispatch release.yml on the tag
+      contents: read  # check out the scripts, compare commits, read tags and CHANGELOG.md (the tag is created with the App token)
+      checks: read    # read the check runs of the commit
     steps:
       - name: Checkout scripts
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -77,36 +77,46 @@ jobs:
           SHA: ${{ inputs.sha }}
         run: bash .github/scripts/cut-release-checks.sh "${TAG}" "${SHA}"
 
+      # The secrets exist only in the `release` environment. An environment that is missing, or that GitHub created on first use
+      # without them, cannot tag.
+      - name: Check the release App secrets
+        shell: bash
+        env:
+          RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_APP_CLIENT_ID}" || -z "${RELEASE_APP_PRIVATE_KEY}" ]]; then
+            echo "::error::the release environment has no RELEASE_APP_CLIENT_ID or RELEASE_APP_PRIVATE_KEY secret, so no tag is created (docs/releasing.md#cut-a-release)"
+            exit 1
+          fi
+
+      # The token covers this repository only, with Contents write only, and is revoked when the job ends.
+      - name: Mint the release App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Create the tag
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
           SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
           if ! created="$(gh api -X POST "repos/${GH_REPO}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${SHA}" --jq '.ref + " " + .object.sha')"; then
-            echo "::error::cannot create refs/tags/${TAG}. The tag ruleset must list GitHub Actions as a bypass actor (docs/releasing.md#cut-a-release)."
+            echo "::error::cannot create refs/tags/${TAG}. The release App needs Contents write on this repository and a place on the bypass list of the tag ruleset (docs/releasing.md#cut-a-release)."
             exit 1
           fi
           if [[ "${created}" != "refs/tags/${TAG} ${SHA}" ]]; then
             echo "::error::the API created '${created}', expected refs/tags/${TAG} ${SHA}"
             exit 1
           fi
-          echo "Created ${TAG} on ${SHA}"
-
-      # A tag created with GITHUB_TOKEN starts no push workflow; a workflow_dispatch event does start one.
-      - name: Start the release workflow on the tag
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          if ! gh api -X POST "repos/${GH_REPO}/actions/workflows/release.yml/dispatches" -f "ref=${TAG}" -f "inputs[tag]=${TAG}"; then
-            echo "::error::${TAG} exists but release.yml did not start. Start it with: gh workflow run release.yml --ref ${TAG} -f tag=${TAG}"
-            exit 1
-          fi
-          echo "Started release.yml on ${TAG}"
+          echo "Created ${TAG} on ${SHA}; the tag push starts release.yml"
