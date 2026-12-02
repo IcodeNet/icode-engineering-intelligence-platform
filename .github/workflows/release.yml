@@ -1,10 +1,12 @@
 # Publishes a release with the prebuilt Review Host: a self-contained single-file linux-x64 binary,
-# its SHA-256 checksum and a build provenance attestation. Releases are immutable once published,
+# its SHA-256 checksum, a build provenance attestation, and a CycloneDX SBOM (a separate asset with its own checksum)
+# that is attested to the archive. Releases are immutable once published,
 # so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
 # pushes the version tag; the workflow does the rest. A tag with a suffix (v1.2.0-rc.1) is published as a
 # pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
 # the run stamp). The release notes are the tag's section of CHANGELOG.md when there is one, else generated notes.
-# The build is .github/scripts/build-release.sh, which the release dry run (eip-release-dry-run.yml) also runs.
+# The build is .github/scripts/build-release.sh and the SBOM is .github/scripts/generate-sbom.sh; the release dry run
+# (eip-release-dry-run.yml) runs both.
 # Consumers select the binary with `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md).
 name: EIP release
 
@@ -122,10 +124,41 @@ jobs:
           bash .github/scripts/fetch-review-host.sh
           bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}" "${EIP_SOURCE_COMMIT}"
 
+      # The digest of the smoke-tested archive is recorded before any other tool runs. Both attestations are bound to it, and the
+      # check below fails the job when the archive or its checksum file changed in between.
+      - name: Record the archive digest
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(sha256sum dist/eip-review-host-linux-x64.tar.gz | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+
+      # The SBOM is generated and validated after the smoke test and before any attestation. It is a separate asset: the archive keeps one entry.
+      - name: Generate and validate the CycloneDX SBOM
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: bash .github/scripts/generate-sbom.sh "${TAG#v}" dist
+
+      - name: Check the archive is unchanged
+        shell: bash
+        env:
+          EXPECTED: ${{ steps.archive.outputs.sha256 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
+
       - name: Generate build provenance
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
-          subject-path: dist/eip-review-host-linux-x64.tar.gz
+          subject-name: eip-review-host-linux-x64.tar.gz
+          subject-digest: sha256:${{ steps.archive.outputs.sha256 }}
+
+      # The subject is the smoke-tested archive (by digest) and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
+      - name: Attest the SBOM
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-name: eip-review-host-linux-x64.tar.gz
+          subject-digest: sha256:${{ steps.archive.outputs.sha256 }}
+          sbom-path: dist/eip-review-host-linux-x64.cdx.json
 
       - name: Upload build output
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -158,7 +191,7 @@ jobs:
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           set -euo pipefail
-          assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256)
+          assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256 dist/eip-review-host-linux-x64.cdx.json dist/eip-review-host-linux-x64.cdx.json.sha256)
           # Notes: the CHANGELOG.md section when the build job found one, else generated notes.
           if [[ -s dist/release-notes.md ]]; then
             notes_args=(--notes-file dist/release-notes.md)
