@@ -102,6 +102,8 @@ public class ArtefactSchemaTests : IDisposable
         var dir = Sample("minimal");
         var none = Array.Empty<Finding>();
         ArtifactWriter.Write(dir, none);
+        // Write adds routing.json only when routing found a match; the sample writes the empty result directly.
+        ArtifactWriter.WriteRoutingJson(Path.Combine(dir, "routing.json"), new RoutingResult());
         BaselineStore.Write(dir, none, null);
         RunSummaryWriter.Write(dir, RunSummaryWriter.Build(none, null, gatePassed: true));
     }
