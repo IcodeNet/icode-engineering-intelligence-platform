@@ -102,7 +102,8 @@ public class ArtefactSchemaTests : IDisposable
             LockPresets = new[] { "security" }, Locked = new[] { "gate" }, LockViolations = new[] { "gate.advisoryOnly" }
         };
         RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits,
-            new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 }));
+            new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 },
+            ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true)));
     }
 
     private void WriteMinimal()
@@ -263,6 +264,38 @@ public class ArtefactSchemaTests : IDisposable
         offset["Cost"]!.AsObject()["JobStartedAt"] = "2030-01-01T09:58:00+02:00";
         using (var doc = JsonDocument.Parse(offset.ToJsonString()))
             Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Cost.JobStartedAt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RunSummary_ReviewEffort_IsWrittenWhenEstimated_AndNullOtherwise()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var effort = rich.RootElement.GetProperty("ReviewEffort");
+        Assert.Equal(3, effort.GetProperty("Score").GetInt32());
+        Assert.Equal(60, effort.GetProperty("Minutes").GetInt32());
+        Assert.Equal("Lines", effort.GetProperty("Drivers")[0].GetProperty("Signal").GetString());
+        Assert.Equal(JsonValueKind.Null, minimal.RootElement.GetProperty("ReviewEffort").ValueKind);
+    }
+
+    [Fact]
+    public void Validator_RejectsAReviewEffortWithATextScore_OrADriverWithoutASignal()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        var text = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        text["ReviewEffort"]!.AsObject()["Score"] = "high";
+        using (var doc = JsonDocument.Parse(text.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("ReviewEffort.Score", StringComparison.Ordinal));
+
+        var driver = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        driver["ReviewEffort"]!["Drivers"]![0]!.AsObject().Remove("Signal");
+        using (var doc = JsonDocument.Parse(driver.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Signal", StringComparison.Ordinal));
     }
 
     [Fact]

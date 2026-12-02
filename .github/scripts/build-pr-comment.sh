@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build pr-comment.md from report.md: marker, title, one-line header (risk badge, active findings by severity, gate
-# result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the collapsed risk
+# Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
+# severity, gate result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the collapsed risk
 # rationale and "What is EIP?", then report.md.
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
@@ -205,8 +205,14 @@ for f in active:
     counts[severity_of(f)] += 1
 by_severity = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES if counts[s])
 
-parts = [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']}",
-         f"**Findings:** {by_severity or 'none'}"]
+parts = [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']}"]
+# Review effort (run-summary.json 1.7): left out when the block is missing (an older summary, report.reviewEffort.enabled false) or not whole numbers in range.
+effort = run_summary.get("ReviewEffort")
+if isinstance(effort, dict):
+    score, minutes = effort.get("Score"), effort.get("Minutes")
+    if type(score) is int and 1 <= score <= 5 and type(minutes) is int and 5 <= minutes <= 240:
+        parts.append(f"**Effort:** {score}/5 (~{minutes} min)")
+parts.append(f"**Findings:** {by_severity or 'none'}")
 gate = run_summary.get("GatePassed")
 if isinstance(gate, bool):
     parts.append("**Gate:** " + ("passed" if gate else "failed"))

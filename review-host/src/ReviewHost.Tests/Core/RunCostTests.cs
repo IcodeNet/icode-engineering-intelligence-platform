@@ -29,7 +29,7 @@ public class RunCostTests : IDisposable
     {
         var summary = RunSummaryWriter.Build(Array.Empty<Finding>(), new ArtifactMetadata { ExecutionDurationMs = 1500 }, gatePassed: true);
 
-        Assert.Equal("1.6", summary.SchemaVersion);
+        Assert.Equal("1.7", summary.SchemaVersion);
         Assert.NotNull(summary.Cost);
         Assert.Equal(1500, summary.Cost!.HostDurationMs);
         Assert.Equal(0, summary.Cost.ArtefactBytes);
