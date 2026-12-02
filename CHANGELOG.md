@@ -2,15 +2,15 @@
 
 All notable changes to the iCode Engineering Intelligence Platform (EIP) are listed here, newest version first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versions are [semantic](https://semver.org/spec/v2.0.0.html).
 
-Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.3](docs/upgrade-to-1.3.md) (and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the release before it).
+Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.4](docs/upgrade-to-1.4.md) (and [Upgrade to 1.3](docs/upgrade-to-1.3.md) and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the releases before it).
 
 ## [Unreleased]
 
-## [1.3.1]
+## [1.4.0]
 
 ### Security
 
-- **The download steps pin attestation verification on (affects v1.2.0 and v1.3.0).** The composite action's "Download and verify prebuilt Review Host" step and the two download steps of the reusable workflow set `EIP_VERIFY_ATTESTATION=true` and `EIP_LOCAL_ASSET_DIR=''` in their own step environment. A composite action step inherits the environment of the job that calls it, so with v1.2.0 and v1.3.0 a variable of the caller job, or one written to `GITHUB_ENV` by an earlier step, can switch the build provenance check off or make the download script read an archive from a local directory. With v1.3.1 the step sets both values itself, so the checksum and build provenance are always verified. Callers of the composite action move to v1.3.1; see [Upgrade to 1.3](docs/upgrade-to-1.3.md#131).
+- **The download steps pin attestation verification on (affects v1.2.0 and v1.3.0).** The composite action's "Download and verify prebuilt Review Host" step and the two download steps of the reusable workflow set `EIP_VERIFY_ATTESTATION=true` and `EIP_LOCAL_ASSET_DIR=''` in their own step environment. A composite action step inherits the environment of the job that calls it, so with v1.2.0 and v1.3.0 a variable of the caller job, or one written to `GITHUB_ENV` by an earlier step, can switch the build provenance check off or make the download script read an archive from a local directory. With v1.4.0 the step sets both values itself, so the checksum and build provenance are always verified. Callers of the composite action that set `eip-version` move to v1.4.0. Callers of the reusable workflow are not exposed, because a caller cannot set the environment of a called workflow's jobs; the pin there is a safeguard. See [Upgrade to 1.4](docs/upgrade-to-1.4.md).
 
 ### Added
 
