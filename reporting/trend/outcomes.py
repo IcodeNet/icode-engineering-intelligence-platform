@@ -28,6 +28,20 @@ MAX_FINDING_RECORDS = 5000
 MAX_PR_RECORDS = 500
 MAX_RULE_RECORDS = 500
 
+# Rule health (see rule_health). The shares are over the settled findings of a rule. Every comparison uses
+# whole counts, so a share of exactly 50% or 80% meets its threshold whatever the rounding of the report.
+HEALTH_MIN_FINDINGS = 10          # fewer settled findings than this: no hint, "too few findings"
+HEALTH_SUPPRESSED_PERCENT = 50    # suppressed share at or above this: "often suppressed"
+HEALTH_PRESENT_PERCENT = 80       # present-at-merge share at or above this: "rarely acted on"
+HEALTH_FIXED_PERCENT = 50         # fixed share at or above this: "effective"
+HEALTH_MAX_ROWS = 50
+HEALTH_HINTS = {
+    "too-few-findings": "too few findings",
+    "often-suppressed": "often suppressed: review the rule or its threshold",
+    "rarely-acted-on": "rarely acted on",
+    "effective": "effective",
+}
+
 Item = namedtuple("Item", "v1 v2 rule suppressed advisory existing")
 
 EXCLUDE_REASONS = {
@@ -199,3 +213,67 @@ def derive(runs, top):
         },
     }
     return summary, document
+
+
+def health_hint(findings, fixed, suppressed, present_at_merge):
+    """Return the hint code for one rule, or None when no hint applies.
+
+    The checks run in order, and the first that holds wins: often suppressed, rarely acted on, effective.
+    A rule with fewer than HEALTH_MIN_FINDINGS settled findings gets "too-few-findings" and nothing else.
+    """
+    if findings < HEALTH_MIN_FINDINGS:
+        return "too-few-findings"
+    if suppressed * 100 >= HEALTH_SUPPRESSED_PERCENT * findings:
+        return "often-suppressed"
+    if present_at_merge * 100 >= HEALTH_PRESENT_PERCENT * findings:
+        return "rarely-acted-on"
+    if fixed * 100 >= HEALTH_FIXED_PERCENT * findings:
+        return "effective"
+    return None
+
+
+def rule_health(runs):
+    """Return the rule-health section: one row per rule with settled findings.
+
+    A finding is settled when its pull request is merged or closed (see the module note); findings of open
+    or unknown pull requests, and findings already on the baseline, are not counted. The shares are
+    percentages of the rule's settled findings. Present at close is part of the findings but has no column,
+    so the three shares can add up to less than 100%. Rows are ordered by findings descending, then by rule,
+    and cut at HEALTH_MAX_ROWS.
+    """
+    groups = {}
+    for run in runs:
+        if run.group is not None:
+            groups.setdefault(run.group, []).append(run)
+    per_rule, pull_requests = {}, {}
+    for group in sorted(groups):
+        group_runs = groups[group]
+        records, _, _ = analyse(group_runs)
+        state = group_runs[-1].pr_state
+        if records is None or state not in SETTLED_STATES:
+            continue
+        for rule, _, outcome, _ in records:
+            counts = per_rule.setdefault(rule, new_counts())
+            add_outcome(counts, outcome, state, False)
+            pull_requests.setdefault(rule, set()).add(group)
+    rows = []
+    for rule, counts in per_rule.items():
+        findings = counts["fixed"] + counts["suppressed"] + counts["presentAtMerge"] + counts["presentAtClose"]
+        code = health_hint(findings, counts["fixed"], counts["suppressed"], counts["presentAtMerge"])
+        rows.append({
+            "rule": rule, "findings": findings, "pullRequests": len(pull_requests[rule]),
+            "suppressedShare": percent(counts["suppressed"], findings),
+            "fixedShare": percent(counts["fixed"], findings),
+            "presentAtMergeShare": percent(counts["presentAtMerge"], findings),
+            "hint": code, "hintText": HEALTH_HINTS.get(code, ""),
+        })
+    rows.sort(key=lambda row: (-row["findings"], row["rule"]))
+    return {
+        "minFindings": HEALTH_MIN_FINDINGS,
+        "thresholds": {"suppressedPercent": HEALTH_SUPPRESSED_PERCENT, "presentAtMergePercent": HEALTH_PRESENT_PERCENT,
+                       "fixedPercent": HEALTH_FIXED_PERCENT},
+        "distinct": len(rows),
+        "maxRows": HEALTH_MAX_ROWS,
+        "truncated": len(rows) > HEALTH_MAX_ROWS,
+        "rows": rows[:HEALTH_MAX_ROWS],
+    }
