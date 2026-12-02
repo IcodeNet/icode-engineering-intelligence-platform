@@ -158,7 +158,7 @@ To link a work item back to the PR, add the PR URL to the description, or use `a
 EIP ships reusable workflows that hook into each run:
 
 - **`eip-pr-review.yml`**: the review itself; uploads all artefacts.
-- **`eip-record-pr-outcome.yml`**: on PR close, combines the last run summary with the merge result into `eip-outcome.json` (see [tracking-dismiss-accept-rate.md](tracking-dismiss-accept-rate.md)).
+- **`eip-record-pr-outcome.yml`**: on PR close, combines the last run summary with the merge result into `eip-outcome.json` (deprecated: the [trend report](wiki/Trend-report.md#per-finding-outcomes) derives per-finding outcomes; see [tracking-dismiss-accept-rate.md](tracking-dismiss-accept-rate.md)).
 - **`eip-trend-report.yml`**: scheduled trend report (below).
 - **`eip-findings-to-workitems.yml`**: opt-in issues or Azure Boards work items from the findings of the same run (above).
 - **`eip-delivery-metrics.yml`**: scheduled delivery metrics from pull requests and run summaries (see [Delivery metrics](wiki/Delivery-metrics.md)).

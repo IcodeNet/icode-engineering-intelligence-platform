@@ -92,7 +92,7 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 | How many findings the host dropped or changed because the model got the file, the line or the severity wrong | `Ai.Validation` (`Malformed`, `FileNotInDiff`, `LineNotInDiff`, `SeverityCapped`, `TextShortened`) |
 | Which prompt produced a run | `Ai.PromptVersion` and `Ai.PromptSha256`; the hash changes when a repository prompt override changes |
 | How many AI findings the threshold removes | `Ai.FindingsReturned`, `Ai.FindingsKept` and `Ai.FindingsBelowMinConfidence` |
-| Share of AI findings acted on | Your own count: findings in `findings.json` whose `Id` starts with `AICodeReview-`, against the ones reviewers fixed or dismissed. See [tracking-dismiss-accept-rate.md](../tracking-dismiss-accept-rate.md) |
+| Share of AI findings acted on | Your own count: findings in `findings.json` whose `Id` starts with `AICodeReview-`, against the ones reviewers fixed or dismissed. The [trend report](Trend-report.md#per-finding-outcomes) gives the fix rate per rule |
 | Whether the AI step worked | `Ai.Status` (`disabled`, `skipped`, `completed` or `failed`), `Ai.Reason` when a call was skipped or failed for a known cause (for example `http-429`, `timeout`, `reply-not-json`), and the `PluginOutcomes` entry named `AICodeReview` in `run-summary.json` |
 
 The `Ai` block never holds the endpoint, the key, a prompt or any pull request content. With `ai.enabled: false` it is `{ "Enabled": false, "Status": "disabled" }`. The field list is in [AI providers](../ai-providers.md#fields-of-the-ai-block). Azure cost reports remain the record of what you are billed.

@@ -75,5 +75,4 @@ Include **repo-level agent skills** (e.g. `.agents/skills` and optionally `AGENT
 ## 7. Roadmap placement
 
 - **EIP:** Listed in [roadmap.md](roadmap.md) under "Candidates for later phases".
-- **PRD:** Referenced from the roadmap phases in PRD-Consolidated.md.
 - **Scheduling:** No implementation until approved and scheduled.
