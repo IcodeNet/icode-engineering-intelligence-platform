@@ -2,9 +2,15 @@
 
 All notable changes to the iCode Engineering Intelligence Platform (EIP) are listed here, newest version first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versions are [semantic](https://semver.org/spec/v2.0.0.html).
 
-Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.3](docs/upgrade-to-1.3.md) (and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the release before it).
+Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.4](docs/upgrade-to-1.4.md) (and [Upgrade to 1.3](docs/upgrade-to-1.3.md) and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the releases before it).
 
 ## [Unreleased]
+
+## [1.4.0]
+
+### Security
+
+- **The download steps pin attestation verification on (affects v1.2.0 and v1.3.0).** The composite action's "Download and verify prebuilt Review Host" step and the two download steps of the reusable workflow set `EIP_VERIFY_ATTESTATION=true` and `EIP_LOCAL_ASSET_DIR=''` in their own step environment. A composite action step inherits the environment of the job that calls it, so with v1.2.0 and v1.3.0 a variable of the caller job, or one written to `GITHUB_ENV` by an earlier step, can switch the build provenance check off or make the download script read an archive from a local directory. With v1.4.0 the step sets both values itself, so the checksum and build provenance are always verified. Callers of the composite action that set `eip-version` move to v1.4.0. Callers of the reusable workflow are not exposed, because a caller cannot set the environment of a called workflow's jobs; the pin there is a safeguard. See [Upgrade to 1.4](docs/upgrade-to-1.4.md).
 
 ### Added
 
@@ -12,14 +18,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 - **Server URL handling for the GitHub CLI.** `fetch-review-host.sh` and `resolve-release.sh` point `gh` at the server named by `GITHUB_SERVER_URL` (`GH_HOST`, and `GH_ENTERPRISE_TOKEN` copied from `GH_TOKEN` when unset) when it is not github.com, and a failed verification on such a server says where the attestation was looked up. This is tested with a stub `gh` only.
 - **GitHub Enterprise Server page.** [GitHub Enterprise Server](docs/wiki/GitHub-Enterprise-Server.md) says what works from a mirror, what is tested with stand-ins and what is not verified, including build provenance on an instance, and recommends a build from source there. [Verification status](docs/verification-status.md) lists it as not verified.
 
-### Security
-
-- **The download step pins attestation verification on.** The composite action's "Download and verify prebuilt Review Host" step and the two download steps of the reusable workflow set `EIP_VERIFY_ATTESTATION` to `true` and `EIP_LOCAL_ASSET_DIR` to empty in their own environment. A composite action step inherits the environment of the job that calls it, so a variable of that job or one written to `GITHUB_ENV` can no longer switch the build provenance check off or make the script read an archive from a directory.
-
 ### Changed
 
 - **Live AI scorecard in the job log.** `eip-ai-eval.yml` prints `scorecard.md` between `::group::Scorecard` and `::endgroup::` markers in the job log, and `scorecard.json` in a second group when it is 64 KiB or smaller, in addition to the job summary and the `ai-eval-live-scorecard` artefact. The log holds scores, counts, tokens, cost and latency only; the recordings stay in the artefact. [AI evaluation](docs/ai-evaluation.md#live-results) has a section for recording a live scorecard.
-- **Bootstrap engine deprecated; `engine` input.** The reusable workflow takes an `engine` input, `reviewhost` (default) or `bootstrap`; any other value fails the run. `reviewhost` runs the Review Host and needs `eip-ref`. `bootstrap` runs the deprecated bootstrap engine with a deprecation warning, needs an empty `eip-ref` and runs only with `advisory-only: true`; a gating run is refused. The check runs in the first step of the review job, before any checkout. The bootstrap engine is planned for removal one release later. The composite action has no bootstrap engine and no `engine` input.
+- **Breaking: `engine` input; bootstrap engine deprecated.** The reusable workflow takes an `engine` input, `reviewhost` (default) or `bootstrap`; any other value fails the run. `reviewhost` runs the Review Host and needs `eip-ref`. `bootstrap` runs the deprecated bootstrap engine with a deprecation warning, needs an empty `eip-ref` and runs only with `advisory-only: true`; a gating run is refused. The check runs in the first step of the review job, before any checkout. The bootstrap engine is planned for removal one release later. The composite action has no bootstrap engine and no `engine` input.
   - **Breaking: upgrade.** A caller that passes an empty `eip-ref` (or none) and relied on the bootstrap engine now fails in the `Validate engine` step with a message that points at the quickstart. To restore the old behaviour, add `engine: bootstrap` to its `with:` block; it stays advisory only, so a caller with `advisory-only: false` must set `eip-ref` to the commit SHA of a release (and `eip-version` to its tag) and leave `engine` at its default. Callers that set `eip-ref` need no change.
 
 ### Fixed

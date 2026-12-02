@@ -242,9 +242,9 @@ Branch protection should require this workflow to pass.
 A team that prefers a step to a reusable workflow can use the composite action at the repository root. It runs the verified prebuilt Review Host of a release inside the team's own job and exposes the gate result and artefact paths as outputs; the caller posts the comment and uploads SARIF.
 
 ```yaml
-      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.3.0
+      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.4.0
         with:
-          eip-version: v1.3.0
+          eip-version: v1.4.0
 ```
 
 See [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md#13-use-as-a-step) for the inputs, outputs, permissions and a complete caller example.
@@ -264,6 +264,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
 - [docs/verification-status.md](docs/verification-status.md): how each capability is verified today, and which paths have no live run
 - [CHANGELOG.md](CHANGELOG.md): what each release adds, changes, secures and fixes
+- [docs/upgrade-to-1.4.md](docs/upgrade-to-1.4.md): what changes for an adopter in release 1.4, who must act, and how to pin it
 - [docs/upgrade-to-1.3.md](docs/upgrade-to-1.3.md): what changes for an adopter in release 1.3, and how to pin it
 - [docs/upgrade-to-1.2.md](docs/upgrade-to-1.2.md): what adopters may change in release 1.2, and how to pin it
 

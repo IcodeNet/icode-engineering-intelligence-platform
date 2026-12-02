@@ -4,6 +4,8 @@ A caller workflow and a repository policy that work with 1.2.0 keep running with
 
 [Changelog](../CHANGELOG.md) | [Upgrade to 1.2](upgrade-to-1.2.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
+For the release after 1.3.0, read [Upgrade to 1.4](upgrade-to-1.4.md).
+
 ## Pin the release
 
 Pin the workflow, the scripts and the prebuilt Review Host to the same release. Find the commit of the tag `v1.3.0`:
@@ -52,7 +54,7 @@ These three are on by default. A 1.2 caller that edits nothing gets them.
 | **SBOM per architecture.** Each architecture has its own `eip-review-host-<rid>.cdx.json`, its checksum and an SBOM attestation bound to the archive of that architecture. The `linux-x64` archive and checksum names are unchanged; the SBOM assets and their attestations are new in 1.3 (the 1.2.0 release has none). | Anyone who verifies releases or collects SBOMs. | Nothing, or verify the SBOM as described in Releasing. For the arm64 archive, replace `linux-x64` with `linux-arm64` in the verify commands. See [The SBOM](releasing.md#the-sbom). |
 | **Source builds restore in locked mode.** A build from source (`eip-ref` without `eip-version`) and `eip-ai-eval.yml` restore with `RestoreLockedMode`, so a restore that differs from the `packages.lock.json` files fails. | Callers that point `eip-ref` at a fork or a branch that changes a project file without its lock files. A release commit and the default branch are consistent. | Commit the changed `packages.lock.json` files with the project file. See [NuGet lock files](releasing.md#nuget-lock-files). |
 | **Rollout kit `--eip-ref` takes only a SHA.** `onboard.sh` writes the latest release tag and its commit by default, `--eip-version <tag>` pins a tag and `--eip-ref <sha>` pins a full 40-character commit SHA, which must be the commit of the named tag. | Scripts that call `onboard.sh --eip-ref <tag>`. | Use `--eip-version <tag>` for a tag. See [Rollout kit](wiki/Organisation-policy.md#rollout-kit). |
-| **Bootstrap review reads the base policy secret patterns.** With `eip-ref` empty, the deprecated bootstrap engine scans for the same 13 shapes and raises a `Major` `SECRET_PATTERN_CONFIG` finding when it cannot read them. | Callers that still run the bootstrap engine. | Set `eip-ref` to move to the Review Host. |
+| **Bootstrap review reads the base policy secret patterns.** With `engine: bootstrap` (1.3.0: `eip-ref` empty), the deprecated bootstrap engine scans for the same 13 shapes and raises a `Major` `SECRET_PATTERN_CONFIG` finding when it cannot read them. | Callers that still run the bootstrap engine. | Set `eip-ref` to move to the Review Host. |
 
 ## New optional capabilities
 
