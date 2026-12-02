@@ -127,6 +127,9 @@ jobs:
       - name: Test build-release.sh (stub dotnet, version stamping, archive shape, checksum, bad input)
         run: bash .github/scripts/tests/test-build-release.sh
 
+      - name: Test generate-sbom.sh (stub CycloneDX, file name, checksum, validation, pinned tool install)
+        run: bash .github/scripts/tests/test-generate-sbom.sh
+
       - name: Test extract-release-notes.sh (changelog sections, heading forms, fallbacks)
         run: bash .github/scripts/tests/test-extract-release-notes.sh
 

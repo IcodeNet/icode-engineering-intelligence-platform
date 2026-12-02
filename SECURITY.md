@@ -29,7 +29,7 @@ In scope:
 - The Review Host (`review-host/`), including its plugins, policy loading, redaction and the AI client guards.
 - The reusable workflows in `.github/workflows/` and their permissions.
 - The composite action (`action.yml`) and the helper scripts in `.github/scripts/`.
-- Release assets and their attestations: the `linux-x64` archive, its checksum and its build provenance.
+- Release assets and their attestations: the `linux-x64` archive, its checksum, its build provenance, and the CycloneDX SBOM with its attestation.
 - The rollout kit in `tools/rollout/` and the reporting module in `reporting/`.
 
 Out of scope:
@@ -43,4 +43,4 @@ Out of scope:
 
 The maintainers acknowledge a report, assess it and agree a fix and a disclosure plan with the reporter. A confirmed vulnerability is fixed on `master`, released as a patch of the latest minor release, and described under Security in [CHANGELOG.md](CHANGELOG.md). The reporter is credited on request. A report that is not a vulnerability is closed with an explanation.
 
-Verify a release before you use it: check the SHA-256 of the archive and its build provenance with `gh attestation verify`, as [Releasing](docs/releasing.md) describes.
+Verify a release before you use it: check the SHA-256 of the archive and its build provenance with `gh attestation verify`. The SBOM lists the NuGet packages of the Review Host for your own vulnerability scanning, and `gh attestation verify --predicate-type https://cyclonedx.org/bom` verifies it, as [Releasing](docs/releasing.md) describes.
