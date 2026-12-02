@@ -38,39 +38,9 @@ The callee workflow is `IcodeNet/icode-engineering-intelligence-platform/.github
 
 ## 3) Caller workflow example
 
-`.github/workflows/eip-review.yml` in the consumer repository:
+The caller workflow is `.github/workflows/eip-review.yml` in the consumer repository. [Quickstart step 2](quickstart.md#2-add-the-caller-workflow-two-minutes) shows the smallest working file and [workflow-template.yml](workflow-template.yml) is the complete copy-paste version, with the `concurrency` group, the optional `merge_group` trigger and the optional secrets. A repository whose token cannot read EIP (private, or another organisation) passes `eip-repo-token` under `secrets:` ([Cross-organisation token](#5-cross-organisation-token)).
 
-```yaml
-name: EIP Review
-
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
-  security-events: write
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
-jobs:
-  eip:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.2.0
-    with:
-      eip-ref: <tag-commit-sha>
-      policy-path: .github/eip/policy.yml
-      policy-source: base
-      advisory-only: true
-      artifact-prefix: eip
-    secrets:
-      eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional; only when the caller's token cannot read EIP (private or another organisation)
-```
-
-**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. The example pins the full 40-character commit SHA of a release tag and keeps the tag name in a comment: use the latest release tag and its commit SHA (for example `v1.2.0`). A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer the commit SHA in production; [Quickstart](quickstart.md#1-pin-the-eip-release-two-minutes) shows how to resolve a tag to its commit SHA.
+**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. Pin the full 40-character commit SHA of a release tag and keep the tag name in a comment. A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer the commit SHA in production; [Quickstart](quickstart.md#1-pin-the-eip-release-two-minutes) shows how to resolve a tag to its commit SHA.
 
 ### Pin a release and run the prebuilt binary
 

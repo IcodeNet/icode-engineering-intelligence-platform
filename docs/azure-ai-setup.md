@@ -1,6 +1,6 @@
 # Azure AI setup
 
-This page covers what is specific to Azure: creating the resource and the model deployment, finding the endpoint and the key, and the Azure endpoint rules. Everything that is the same for every provider (policy keys, governance, cost control, reply format, the audit block, failures) is in [AI providers](ai-providers.md). To compare Azure with the other providers, read [Choose your model provider](wiki/Choose-your-model-provider.md).
+This page covers what is specific to Azure: creating the resource and the model deployment and finding the endpoint and the key. The policy, the endpoint rules, governance, cost control, reply format, the audit block and failures are in [AI providers](ai-providers.md#azure-openai). To compare Azure with the other providers, read [Choose your model provider](wiki/Choose-your-model-provider.md).
 
 With `ai.provider: azure-openai` (the default), the Review Host calls the Azure OpenAI v1 API at `https://<resource>.openai.azure.com/openai/v1/` through the OpenAI client. The deployment name is sent as the model. EIP asks for a JSON object (JSON object mode) and reads the findings from it; with `ai.responseFormat: json-schema` it sends the findings schema instead.
 
@@ -98,42 +98,18 @@ Pass the credentials under `secrets:` in the caller workflow, as `azure-ai-endpo
 
 ### Policy
 
+The policy keys, the endpoint rules and the cost and governance settings are in [AI providers](ai-providers.md#azure-openai). The smallest policy is:
+
 ```yaml
 ai:
   enabled: true
-  provider: azure-openai    # the default
-  model: <deployment-name>  # the deployment name; AZURE_AI_DEPLOYMENT overrides it
-  timeoutSeconds: 60
-  maxTokens: 4096
-  minConfidence: 0.7
+  provider: azure-openai
+  model: <deployment-name>
 ```
 
-The other keys (cost control, governance, fallback, reply format) are described in [AI providers](ai-providers.md#policy). When the policy sets no model, `ai.model` is `gpt-4o`, which is the default of the policy reader and not a recommendation.
-
-### Endpoint and timeout
-
-The client calls `https://<resource>.openai.azure.com/openai/v1/`. `AZURE_AI_ENDPOINT` is the resource root; EIP appends `/openai/v1/` unless the endpoint already ends with it. No `api-version` is sent.
-
-`ai.baseUrl`, when set, replaces the endpoint from `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`, and `AZURE_AI_ENDPOINT` is then not needed). EIP appends `/openai/v1/` to it in the same way (a path that already ends with `/openai/v1` is kept, and one that ends with `/openai` gets `/v1`), so it cannot name a gateway with another path layout; use `openai-compatible` for that. The endpoint guard checks `ai.baseUrl` with the rules of [Endpoint allow-list](ai-providers.md#endpoint-allow-list).
-
-`AZURE_AI_ENDPOINT` is a value you set as a secret or a variable. EIP checks only that it is an absolute `http` or `https` URL, so plain `http` is accepted; with a non-empty `ai.allowedHosts`, its host must be listed.
-
-With `policy-source: head` (or the advisory `head-fallback`) the policy comes from the pull request, so a pull request can set `ai.baseUrl` to any public `https` host and send `AZURE_AI_KEY` and the redacted diff there. The default `policy-source: base` reads the policy from the base commit. Use `base` for any repository that has AI review on.
-
-The deadline, retries and the plugin timeout are described in [Timeouts and retries](ai-providers.md#timeouts-and-retries).
+Retention, logging and region are those of your Azure resource; confirm them with the data owner ([Data handling](ai-providers.md#data-handling)).
 
 ---
-
-## Cost
-
-Set `ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens` from your own Azure price list. With both set, the run records an estimated cost; `ai.costBudgetPerRun` and `ai.maxCostPerRun` limit what a run sends and spends (see [Cost control](ai-providers.md#cost-control)). Azure cost reports remain the record of what you are billed.
-
-## Security
-
-- Before anything is sent, EIP redacts the diff, the pull request title and body and linked work-item text. See [What is sent to the model](wiki/Adoption-4-AI-assisted.md#what-is-sent-to-the-model).
-- The console log, the artefacts and the audit block never contain the endpoint, the key or an exception message from the service; a failed call logs only the exception type.
-- Store the key in GitHub Actions secrets or environment variables, never in `policy.yml` or code.
-- Calls go to the endpoint you configure. Retention, logging and region are those of your Azure resource; confirm them with the data owner.
 
 ## Troubleshooting
 
@@ -148,4 +124,4 @@ Set `ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens` from your
 
 - [Quickstart](quickstart.md)
 - [AI providers](ai-providers.md)
-- [EIP value proposition](eip-value-proposition.md)
+- [Why EIP for enterprises](why-eip.md)

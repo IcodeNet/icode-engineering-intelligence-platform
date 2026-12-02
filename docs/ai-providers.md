@@ -86,9 +86,10 @@ ai:
 ```
 
 - **Credentials.** `AZURE_AI_ENDPOINT` (the resource root) and `AZURE_AI_KEY`, from the secrets `azure-ai-endpoint` and `azure-ai-key`. `AZURE_AI_DEPLOYMENT`, from `azure-ai-deployment`, takes precedence over `ai.model`.
-- **Endpoint.** EIP appends `/openai/v1/` to the endpoint unless it already ends with it, and sends no `api-version`. `ai.baseUrl`, when set, replaces `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`) and goes through the endpoint guard. See [Azure AI setup](azure-ai-setup.md#endpoint-and-timeout).
+- **Endpoint.** EIP appends `/openai/v1/` to the endpoint unless it already ends with it (a path that ends with `/openai` gets `/v1`), and sends no `api-version`. `ai.baseUrl`, when set, replaces `AZURE_AI_ENDPOINT` (the key still comes from `AZURE_AI_KEY`, and `AZURE_AI_ENDPOINT` is then not needed), gets the same suffix and goes through the endpoint guard. It cannot name a gateway with another path layout; use `openai-compatible` for that.
 - **Reply format.** JSON object mode by default; the findings schema with `responseFormat: json-schema`.
-- **Limits.** `AZURE_AI_ENDPOINT` is a value you set. EIP checks that it is an absolute `http` or `https` URL and, with a non-empty `allowedHosts`, that its host is listed; the address rules of the endpoint guard apply to `ai.baseUrl` only.
+- **Limits.** `AZURE_AI_ENDPOINT` is a value you set as a secret or a variable. EIP checks that it is an absolute `http` or `https` URL, so plain `http` is accepted, and, with a non-empty `allowedHosts`, that its host is listed; the address rules of the endpoint guard apply to `ai.baseUrl` only. Use `policy-source: base` ([Where to set these keys](#where-to-set-these-keys)): with `head`, a pull request can set `ai.baseUrl` to any public `https` host and send `AZURE_AI_KEY` and the redacted diff there.
+- **Default model.** When the policy sets no model, `ai.model` is `gpt-4o`, the default of the policy reader and not a recommendation.
 
 ## OpenAI
 
