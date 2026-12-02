@@ -9,10 +9,10 @@
 #   <version>  the release version without the leading v: x.y.z or x.y.z-suffix (1.2.0, 1.2.0-rc.1, 1.2.0-dryrun)
 #   <out-dir>  receives the SBOM and its .sha256 file (created when missing)
 #
-# It reads the project, not the binary. It restores the project for linux-x64 (dotnet restore -r linux-x64, the restore that
-# build-release.sh's publish runs), then the tool reads the assets file of that restore (--disable-package-restore), so the SBOM
-# runs from a fresh checkout at the same commit as the build and resolves the same project. Without package lock files the build and
-# this restore resolve packages separately; nothing compares the SBOM with the binary.
+# It reads the project, not the binary. It restores the project for linux-x64 in locked mode (dotnet restore -r linux-x64 --locked-mode,
+# the restore that build-release.sh's publish runs), then the tool reads the assets file of that restore (--disable-package-restore), so
+# the SBOM runs from a fresh checkout at the same commit as the build. The packages.lock.json files in the repository fix the packages:
+# the build and this restore resolve the same ones from the same lock files, and a restore that differs from them fails.
 # It lists the NuGet packages of ReviewHost and its project references. The .NET runtime that the single-file binary bundles
 # is not a NuGet package of the project and is not listed. The tool writes to a temporary directory and the script copies the
 # validated files to <out-dir>.
@@ -56,7 +56,7 @@ mkdir -p -- "${work}/sbom"
 rm -f -- "${out}/${sbom}" "${out}/${sbom}.sha256"
 
 echo "Restoring ReviewHost for linux-x64"
-"${dotnet_cmd}" restore "${project}" -r linux-x64
+"${dotnet_cmd}" restore "${project}" -r linux-x64 --locked-mode
 
 echo "Generating the CycloneDX SBOM for ReviewHost ${version}"
 "${cyclonedx_cmd}" "${project}" --output-format json --output "${work}/sbom" --filename "${sbom}" \

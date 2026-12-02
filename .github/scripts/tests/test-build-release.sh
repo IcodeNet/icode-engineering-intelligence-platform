@@ -45,7 +45,7 @@ else
   fail "a release build succeeds"; cat "${root}/build.log"
 fi
 args="$(cat "${root}/args.txt" 2>/dev/null || true)"
-for want in "-c Release" "-r linux-x64" "--self-contained" "-p:PublishSingleFile=true" "-p:IncludeNativeLibrariesForSelfExtract=true" \
+for want in "-c Release" "-r linux-x64" "--self-contained" "-p:RestoreLockedMode=true" "-p:PublishSingleFile=true" "-p:IncludeNativeLibrariesForSelfExtract=true" \
   "-p:Version=1.2.0-rc.1" "-p:InformationalVersion=1.2.0-rc.1+0123456789ab" "-p:IncludeSourceRevisionInInformationalVersion=false" "review-host/src/ReviewHost/ReviewHost.csproj"; do
   [[ "${args}" == *"${want}"* ]] && pass "publish argument: ${want}" || { fail "publish argument missing: ${want}"; echo "  args: ${args}"; }
 done

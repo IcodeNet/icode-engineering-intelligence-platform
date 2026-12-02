@@ -42,9 +42,10 @@ else
   trap 'rm -rf "${publish}"' EXIT
 fi
 
+# RestoreLockedMode makes the publish's restore use the packages.lock.json files of the repository; a restore that differs fails.
 echo "Building Review Host ${informational} (linux-x64, single file)"
 "${dotnet_cmd}" publish "${root}/review-host/src/ReviewHost/ReviewHost.csproj" -c Release \
-  -r linux-x64 --self-contained \
+  -r linux-x64 --self-contained -p:RestoreLockedMode=true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
   "-p:Version=${version}" "-p:InformationalVersion=${informational}" -p:IncludeSourceRevisionInInformationalVersion=false \
   -o "${publish}"
