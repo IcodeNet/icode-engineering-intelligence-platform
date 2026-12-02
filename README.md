@@ -267,6 +267,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/integrations.md](docs/integrations.md): issues, work items, follow-on workflows and dashboards
 - [docs/artefact-schemas.md](docs/artefact-schemas.md): JSON Schemas of the run artefacts and the versioning rules for readers
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
+- [docs/verification-status.md](docs/verification-status.md): how each capability is verified today, and which paths have no live run
 - [CHANGELOG.md](CHANGELOG.md): what each release adds, changes, secures and fixes
 - [docs/upgrade-to-1.2.md](docs/upgrade-to-1.2.md): what adopters may change in release 1.2, and how to pin it
 
@@ -279,7 +280,7 @@ Each PR run produces:
 * `findings.json`: machine-readable inspection results (schema v1.4, fingerprints v1 and v2, status, plugin outcomes)
 * `report.md`: human-readable review summary
 * `results.sarif`: SARIF 2.1.0 for GitHub Code Scanning inline annotations
-* `routing.json`: optional reviewer suggestions (CODEOWNERS-based)
+* `routing.json`: reviewers suggested from CODEOWNERS, written on every run (`suggestedReviewers` is empty when nothing matches)
 * `baseline.json`: fingerprints of the active findings; the reusable workflow uploads it from the default branch as `eip-baseline` (`publish-baseline`) and gives it to pull requests (`use-baseline`)
 * `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.4, with an `Ai` audit block and a `Baseline` comparison)
 
