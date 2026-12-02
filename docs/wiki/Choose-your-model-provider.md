@@ -55,7 +55,7 @@ See [Cost control](../ai-providers.md#cost-control) and [Cost cap](../ai-provide
 
 - Plain `http` is accepted for `ollama` only for a loopback host, with `ai.allowPrivateNetwork: true`. Every other host must use `https` and be listed in `ai.allowedHosts`.
 - No key is read or sent, and no other provider's key can reach an Ollama server, also when Ollama is a fallback entry.
-- The reusable workflow runs on `ubuntu-latest` unless you set its `runs-on` input, for example `'["self-hosted","linux","x64"]'`, so the review job reaches a server on your runner. See [Ollama](../ai-providers.md#ollama-local-models).
+- The reusable workflow runs on `ubuntu-latest` unless you set its `runs-on` input, for example `'["self-hosted","linux","x64"]'`, so the review job reaches a server on your runner (Linux runners only). See [Ollama](../ai-providers.md#ollama-local-models).
 - Use an ephemeral self-hosted runner that is dedicated to trusted repositories, and avoid self-hosted runners for public repositories (see [Self-hosted runners](../cross-repo-consumption.md#self-hosted-runners)).
 - A model has a context window, and a large diff can exceed it. Raise the window on the server for the diffs you review.
 

@@ -85,6 +85,16 @@ gate:
 
 `advisoryOnly: true` keeps findings from failing the job. AI review, persistence and incident feedback are off until you turn them on.
 
+The Review Host can also write a commented starter file, as an alternative to the copy-paste above. Run it at the repository root, with the release binary or from an EIP checkout:
+
+```bash
+ReviewHost --init-policy                     # advisory profile: findings never block a merge
+ReviewHost --init-policy --profile enforce   # gate at Major and above, inline eip-ignore markers ignored
+dotnet run --project <eip-checkout>/review-host/src/ReviewHost -c Release -- --init-policy   # from an EIP checkout
+```
+
+The file is `.github/eip/policy.yml`. It starts with the editor-completion line, carries a comment for each section with a link to its documentation, and keeps AI review off. The command refuses to overwrite an existing file (add `--force`), and refuses an output path outside the current directory or under a symbolic link (`--output <path>` names another file inside it). It exits 0 when it writes the file, 1 when it refuses and 2 for invalid arguments. `ReviewHost --explain-policy` prints the policy that EIP reads and the layer that set each key; see [Policy not picked up](wiki/Troubleshooting.md#policy-not-picked-up).
+
 A repository without the policy file on its base branch is normal for this first pull request: an advisory run reads the policy from the pull request and logs a notice. Once the pull request merges, the base branch holds the policy and later runs read it from there ([Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay)).
 
 ## 4. Open a pull request (one minute)

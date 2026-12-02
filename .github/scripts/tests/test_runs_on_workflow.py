@@ -28,7 +28,7 @@ def evaluate(expression, value):
     assert match, expression
     if value.startswith(match.group(1)):
         parsed = json.loads(value)
-        if parsed:  # an empty array is falsy in an expression, so the string would be used
+        if parsed:  # an empty array is falsy in an expression, so '[]' falls back to the string, which is not a runner
             return parsed
     return value
 
@@ -71,11 +71,27 @@ class RunsOnWorkflowTests(unittest.TestCase):
             self.assertEqual(step["env"]["EIP_RUNNER_ARCH"], "${{ runner.arch }}")
             self.assertNotIn("if", step, "the check decides on eip-version in the script, so the step always runs")
             run = step["run"]
-            self.assertIn('-n "${EIP_VERSION}"', run)
-            self.assertIn('!= "Linux"', run)
-            self.assertIn('!= "X64"', run)
+            os_check = run.index('"${EIP_RUNNER_OS}" != "Linux"')
+            arch_check = run.index('"${EIP_RUNNER_ARCH}" != "X64"')
+            self.assertLess(os_check, arch_check)
+            # Linux is required in every mode: the OS test is not conditioned on eip-version.
+            self.assertNotIn("EIP_VERSION", run[os_check - 20:os_check + 40])
+            self.assertIn('-n "${EIP_VERSION}" && "${EIP_RUNNER_ARCH}" != "X64"', run)
             self.assertIn("::error::", run)
             self.assertIn("exit 1", run)
+
+    def test_expression_for_an_empty_array_is_not_a_runner(self):
+        self.assertEqual(evaluate(EXPRESSION, "[]"), "[]")
+
+    def test_runner_check_behaviour(self):
+        import subprocess
+        step = next(s for s in WORKFLOW["jobs"]["review"]["steps"] if s["name"] == CHECK)
+        cases = [("v1.2.0", "Linux", "X64", 0), ("v1.2.0", "Linux", "ARM64", 1), ("", "Linux", "ARM64", 0),
+                 ("", "macOS", "ARM64", 1), ("", "Windows", "X64", 1), ("v1.2.0", "macOS", "ARM64", 1)]
+        for version, os_name, arch, code in cases:
+            env = {"EIP_VERSION": version, "EIP_RUNNER_OS": os_name, "EIP_RUNNER_ARCH": arch, "PATH": "/usr/bin:/bin"}
+            result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, code, (version, os_name, arch))
 
     def test_no_runs_on_value_reaches_a_script_through_interpolation(self):
         for job in JOBS:
