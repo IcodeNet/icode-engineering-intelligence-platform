@@ -105,6 +105,18 @@ class AiEvalWorkflowTests(unittest.TestCase):
                 continue
             self.assertIn("steps.keys.outputs.present == 'true'", step, name + " does not wait for a key")
 
+    def test_the_scorecard_is_printed_to_the_log_without_the_recordings(self):
+        steps = re.split(r"(?m)^      - name: ", self.text)[1:]
+        printing = [step for step in steps if step.startswith("Print the scorecard in the job log")]
+        self.assertEqual(len(printing), 1)
+        step = printing[0]
+        self.assertIn('echo "::group::Scorecard"', step)
+        self.assertIn('echo "::endgroup::"', step)
+        self.assertIn("scorecard.md", step)
+        self.assertIn("scorecard.json", step)
+        self.assertNotIn("recording", step.replace("The recordings (the model replies) stay in the artefact.", ""))
+        self.assertNotRegex(step, r"secrets\.|\bset -x\b|\benv\b\s*$|printenv")
+
 
 if __name__ == "__main__":
     unittest.main()

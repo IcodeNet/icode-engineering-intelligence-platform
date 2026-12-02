@@ -7,6 +7,7 @@
 # A target whose key is missing is listed as skipped in the scorecard and costs nothing. With no key at all, the job ends after one notice.
 # The run holds one total budget (input "budget"): it sets ai.maxCostPerRun to what is left before each case and stops when nothing is left.
 # The scorecard (scorecard.json, scorecard.md) and the replies as recordings are uploaded as the artefact ai-eval-live-scorecard.
+# scorecard.md also goes to the job summary and, with scorecard.json, to the job log between ::group::Scorecard markers, so the numbers can be read without the artefact. The recordings are never printed.
 # See docs/ai-evaluation.md.
 name: EIP AI evaluation (live)
 
@@ -96,6 +97,30 @@ jobs:
         run: |
           if [ -f "$EIP_AI_EVAL_OUT/scorecard.md" ]; then
             cat "$EIP_AI_EVAL_OUT/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Print the scorecard in the job log
+        if: ${{ !cancelled() && steps.keys.outputs.present == 'true' }}
+        env:
+          EIP_AI_EVAL_OUT: ${{ runner.temp }}/eip-ai-eval
+        run: |
+          # Only scorecard.md and scorecard.json are printed: scores, counts, tokens, cost and latency. The recordings (the model replies) stay in the artefact.
+          echo "::group::Scorecard"
+          if [ -f "$EIP_AI_EVAL_OUT/scorecard.md" ]; then
+            cat "$EIP_AI_EVAL_OUT/scorecard.md"
+          else
+            echo "No scorecard.md was written."
+          fi
+          echo "::endgroup::"
+          if [ -f "$EIP_AI_EVAL_OUT/scorecard.json" ]; then
+            size=$(wc -c < "$EIP_AI_EVAL_OUT/scorecard.json")
+            if [ "$size" -le 65536 ]; then
+              echo "::group::Scorecard JSON"
+              cat "$EIP_AI_EVAL_OUT/scorecard.json"
+              echo "::endgroup::"
+            else
+              echo "::notice::scorecard.json is $size bytes, too large to print; read it in the artefact ai-eval-live-scorecard."
+            fi
           fi
 
       - name: Upload the scorecard and the recordings

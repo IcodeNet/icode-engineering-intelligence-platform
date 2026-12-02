@@ -168,6 +168,22 @@ The live run goes through the same plugin, matcher and scorer as the replay. It 
 
 Every measure that is a share shows its counts and a 95 percent Wilson interval, because a set of 15 cases is too small for a bare percentage. Deterministic rules decide every number; no model judges the output.
 
+## Live results
+
+This section records live scorecards. It holds one row per run, added by a pull request after the run, so every number can be traced to a run. A row is never estimated or rounded up: it is copied from the scorecard.
+
+To record a run:
+
+1. Open the run of `EIP AI evaluation (live)`. The scorecard is in the job log (the groups `Scorecard` and `Scorecard JSON` of the step `Print the scorecard in the job log`), in the job summary and in the artefact `ai-eval-live-scorecard`.
+2. Add a row with the date of the run, the provider and model from the target, the run URL, the cases run out of the cases planned, precision and recall as `numerator/denominator` with their 95 percent intervals, the input and output tokens, and the cost with its currency.
+3. Keep the prices and the prompt version (`review-v1`) in the notes under the table when they differ from the previous row.
+
+| Date | Provider | Model | Run URL | Cases (run of planned) | Precision | Recall | Tokens (input / output) | Cost |
+|------|----------|-------|---------|------------------------|-----------|--------|-------------------------|------|
+| _No live run is recorded yet._ | | | | | | | | |
+
+A single run of a small synthetic set says little about general quality (see [Limits](#limits)); read each row with its intervals.
+
 ## The redaction canary test
 
 `AiEvalCanaryTests` builds the real client of each provider the factory supports (`azure-openai`, `openai`, `openai-compatible`, `anthropic` and `ollama`) with a fake network handler, and runs every redaction case through the real plugin. The first reply is not JSON, so the plugin sends its repair request as well. The test reads each HTTP request (URL, headers and body) and fails when a canary value is in it, in plain or unicode-escaped form. It also fails when nothing was redacted or when the request does not carry the pull request, so it cannot pass on an empty request. A further test fails when the factory gains a provider that the canary test does not cover.
