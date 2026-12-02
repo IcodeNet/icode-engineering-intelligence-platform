@@ -31,6 +31,29 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # TEMPORARY (removed in the next commit): restores without lock files, checks the files in locked mode and prints them to the log.
+      - name: TEMPORARY generate NuGet lock files
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --version
+          dotnet restore review-host/ReviewHost.slnx
+          dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj
+          dotnet restore review-host/src/ReviewHost/ReviewHost.csproj -r linux-x64
+          mkdir -p "${RUNNER_TEMP}/lock-before"
+          while IFS= read -r f; do mkdir -p "${RUNNER_TEMP}/lock-before/$(dirname "$f")"; cp "$f" "${RUNNER_TEMP}/lock-before/$f"; done < <(find review-host -name packages.lock.json | sort)
+          dotnet restore review-host/ReviewHost.slnx --locked-mode --force
+          dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj --locked-mode --force
+          dotnet restore review-host/src/ReviewHost/ReviewHost.csproj -r linux-x64 --locked-mode --force
+          while IFS= read -r f; do cmp "$f" "${RUNNER_TEMP}/lock-before/$f"; done < <(find review-host -name packages.lock.json | sort)
+          while IFS= read -r f; do
+            echo "@@@BEGIN ${f}"
+            cat "$f"
+            echo
+            echo "@@@SHA256 $(sha256sum "$f" | cut -d' ' -f1) ${f}"
+            echo "@@@END ${f}"
+          done < <(find review-host -name packages.lock.json | sort)
+
       - name: Build
         run: dotnet build review-host/ReviewHost.slnx -c Release
 
