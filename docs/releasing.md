@@ -117,11 +117,41 @@ After each release candidate tag, run the `EIP live verify` workflow with `-f ch
 
 A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit renames the `[Unreleased]` heading to `## [X.Y.Z]` (without a date), drops the "becomes" sentence and adds an empty `[Unreleased]` section above it. The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
 
+## Cut a release
+
+The `EIP cut release` workflow (`.github/workflows/cut-release.yml`) creates a version tag on a commit of `master` once the owner approves it, and starts the release workflow on that tag. An agent or a person starts it from `master` with the tag and the full commit SHA:
+
+```bash
+gh workflow run cut-release.yml --repo IcodeNet/icode-engineering-intelligence-platform --ref master \
+  -f tag=v<x.y.z>-rc.1 -f sha=<commit sha>
+```
+
+It has two jobs, and the workflow grants no permission at the top level.
+
+| Job | Permissions | What it does |
+|-----|-------------|--------------|
+| `preflight` | `contents: read`, `checks: read` | Runs `.github/scripts/cut-release-checks.sh`, so a request that fails a check never reaches the owner. |
+| `tag` (environment `release`) | `contents: write`, `checks: read`, `actions: write` | Waits for a required reviewer of the `release` environment to approve, runs the same checks again, creates the tag through the REST API (`POST git/refs`) and dispatches `release.yml` on the tag. |
+
+`cut-release-checks.sh` fails with a message that names the failed check when:
+
+- the tag does not match the pattern `release.yml` accepts (`v1.2.3` or `v1.2.3-rc.1`), or the SHA is not 40 lower-case hexadecimal characters;
+- the workflow does not run from `refs/heads/master`;
+- the commit is not on `master` (the compare API reports it neither identical to nor behind the branch head);
+- the tag exists;
+- for a release (a tag without a suffix): no release candidate tag `v<x.y.z>-rc.N` points at the same commit, or `CHANGELOG.md` at that commit has no non-empty `## [X.Y.Z]` section;
+- a check run on the commit has not completed with `success` or `skipped`, or the commit has no check run. The runs of the cut release workflow itself, whose job names start with `Cut release`, are not counted.
+
+A tag created with the workflow's `GITHUB_TOKEN` starts no workflow on its push, but a `workflow_dispatch` event from that token does. The `tag` job therefore runs `release.yml` with `--ref <tag>` and `tag=<tag>`, the manual run that `release.yml` accepts: its build job still requires the ref to be `refs/tags/<tag>` and the checkout to be the tag commit. When the tag exists but the dispatch fails, the job prints the command that starts the release.
+
+The flow is the one in [Owner steps](#owner-steps): cut `v<x.y.z>-rc.1` on the release commit, verify the pre-release, then cut `v<x.y.z>` on the same commit. The `release` environment and the tag ruleset bypass that the workflow needs are owner settings (step 1).
+
 ## Owner steps
 
 These steps need repository settings or a tag push, which only the owner can do.
 
 1. **Tag ruleset.** Create a ruleset for the tag pattern `v*` that restricts creation, update and deletion, with the repository admin role on the bypass list. A pushed version tag then cannot be moved or deleted.
+   For [Cut a release](#cut-a-release), add the GitHub Actions app to the bypass list, so the workflow can create tags, and create the environment `release` with the owner as required reviewer and deployment branches limited to `master`.
 2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, and push a tag with a suffix on it:
 
    ```bash

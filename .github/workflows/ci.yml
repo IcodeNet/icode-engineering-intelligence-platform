@@ -148,6 +148,9 @@ jobs:
       - name: Test extract-release-notes.sh (changelog sections, heading forms, fallbacks)
         run: bash .github/scripts/tests/test-extract-release-notes.sh
 
+      - name: Test cut-release-checks.sh (stubbed gh, tag and SHA shapes, branch, tag reuse, release candidate, changelog section, check runs)
+        run: bash .github/scripts/tests/test-cut-release-checks.sh
+
       - name: Test check-release-binary.sh (stub host, version, artefact stamps, AST finding)
         run: bash .github/scripts/tests/test-check-release-binary.sh
 
@@ -183,6 +186,9 @@ jobs:
 
       - name: Test release.yml and eip-release-dry-run.yml structure (tag trigger, permissions, step order, pre-release, notes)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_release_workflow.py' -v
+
+      - name: Test cut-release.yml structure (manual trigger, permissions, release environment, checks before the tag, REST tag, release dispatch)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_cut_release_workflow.py' -v
 
       - name: Test the NuGet lock files and locked restores (a lock file per project, every restoring dotnet command in locked mode)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_nuget_lock_files.py' -v

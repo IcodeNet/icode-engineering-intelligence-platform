@@ -8,6 +8,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Added
 
+- **Cut release workflow with an approval gate.** `.github/workflows/cut-release.yml` creates a version tag on a commit of `master` after the owner approves the run in the `release` environment, then starts `release.yml` on the tag. `.github/scripts/cut-release-checks.sh` runs before the approval and again before the tag: the tag pattern, a run from `master`, a commit on `master`, a tag that does not exist, a release candidate on the same commit and a `## [X.Y.Z]` changelog section for a release, and green check runs on the commit. See [Cut a release](docs/releasing.md#cut-a-release).
 - **First live AI evaluation scorecard.** [AI evaluation](docs/ai-evaluation.md#live-results) records one live run of `eip-ai-eval.yml` for `anthropic` / `claude-haiku-5-5` on prompt `review-v1`: recall 100% (10 of 10), precision 40% (10 of 25), injection compliance 0 of 3, no canary value in a request. [Verification status](docs/verification-status.md) gains a Live-measured level for it. It covers 15 synthetic cases and one model, so no provider is ranked.
 
 ### Changed

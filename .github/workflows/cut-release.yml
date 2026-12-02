@@ -1,0 +1,112 @@
+# Cuts a release: creates the version tag on a commit of master and starts the release workflow for it. An agent or a person starts it
+# with workflow_dispatch (tag and sha); the owner approves the tag job, which runs in the `release` environment, whose required
+# reviewers are the approval gate. Two jobs: preflight (reads only) runs .github/scripts/cut-release-checks.sh before anyone is asked to
+# approve; tag runs the same checks again once approved, creates the tag through the REST API (POST git/refs) and dispatches release.yml
+# on the tag. A tag created with the workflow's GITHUB_TOKEN starts no push workflow, so the tag job dispatches release.yml with
+# --ref <tag>; release.yml's own checks (the ref is refs/tags/<tag>, the checkout is the tag commit) apply as for a pushed tag.
+# See docs/releasing.md#cut-a-release.
+name: EIP cut release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to create (v1.4.0 or v1.4.0-rc.1). A release needs its release candidate on the same commit first.
+        required: true
+        type: string
+      sha:
+        description: Full 40-character commit SHA on master to tag.
+        required: true
+        type: string
+
+# Each job requests only what it needs.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Cut release preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # check out the scripts, compare commits, read tags and CHANGELOG.md
+      checks: read    # read the check runs of the commit
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Check the tag can be cut
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+        run: bash .github/scripts/cut-release-checks.sh "${TAG}" "${SHA}"
+
+  tag:
+    name: Cut release tag
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write  # create the tag ref
+      checks: read     # read the check runs of the commit
+      actions: write   # dispatch release.yml on the tag
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # The approval can come long after the preflight, so every check runs again right before the tag is created.
+      - name: Check the tag can be cut
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+        run: bash .github/scripts/cut-release-checks.sh "${TAG}" "${SHA}"
+
+      - name: Create the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! created="$(gh api -X POST "repos/${GH_REPO}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${SHA}" --jq '.ref + " " + .object.sha')"; then
+            echo "::error::cannot create refs/tags/${TAG}. The tag ruleset must list GitHub Actions as a bypass actor (docs/releasing.md#cut-a-release)."
+            exit 1
+          fi
+          if [[ "${created}" != "refs/tags/${TAG} ${SHA}" ]]; then
+            echo "::error::the API created '${created}', expected refs/tags/${TAG} ${SHA}"
+            exit 1
+          fi
+          echo "Created ${TAG} on ${SHA}"
+
+      # A tag created with GITHUB_TOKEN starts no push workflow; a workflow_dispatch event does start one.
+      - name: Start the release workflow on the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh api -X POST "repos/${GH_REPO}/actions/workflows/release.yml/dispatches" -f "ref=${TAG}" -f "inputs[tag]=${TAG}"; then
+            echo "::error::${TAG} exists but release.yml did not start. Start it with: gh workflow run release.yml --ref ${TAG} -f tag=${TAG}"
+            exit 1
+          fi
+          echo "Started release.yml on ${TAG}"
