@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Added
+
+- **Accept or dismiss a finding from the pull request.** Each finding row has a finding id, its v2 fingerprint: the findings table of the sticky PR comment has an `Id` column and `report.md` shows `Finding id:` under each finding. The opt-in reusable workflow `eip-baseline-command.yml`, called from an `issue_comment` caller (`docs/baseline-command-template.yml`), reads a maintainer's `/eip dismiss <id> <reason>` or `/eip accept <id>` comment, checks that the commenter has write, maintain or admin permission through the REST collaborators endpoint and that the id is in the `findings.json` artefact of the pull request's head commit, and opens a pull request against the default branch that records the decision, the sanitised reason, the commenter and the source pull request in `.github/eip/baseline-decisions.json`. It replies on the pull request with a link. It never checks out the pull request, never pushes to its branch and never writes to the default branch directly; only the job that opens the decisions pull request has `contents: write` and `pull-requests: write`. See [Baseline decisions](docs/baseline-decisions.md).
+
 ### Fixed
 
 - **Related pull request links on GitHub Enterprise Server.** The links of the "Related pull requests" list point at the server named by `GITHUB_SERVER_URL`. The value is used only when it is a plain `https` server address (a host name and an optional port, with no path, query, fragment or user information); any other value, and no value, gives `https://github.com`.

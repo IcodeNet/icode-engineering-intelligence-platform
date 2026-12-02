@@ -1,0 +1,154 @@
+name: EIP Baseline Command (Reusable)
+
+# Records a reviewer's decision on one finding from a pull request comment. A maintainer comments
+# `/eip dismiss <finding-id> <reason>` or `/eip accept <finding-id>`; this workflow opens a pull request against the default
+# branch that adds the decision to the baseline decisions file, and replies on the source pull request with a link.
+# Opt-in: a caller workflow on `issue_comment` calls it (docs/baseline-decisions.md). Trust boundary:
+#   - `issue_comment` runs in the base repository with its token, so nothing of the pull request is checked out or run;
+#     the only checkout is the EIP scripts at the pinned eip-ref;
+#   - only a comment on a pull request, from a user (not a bot) whose REST collaborators permission is write, maintain or
+#     admin, is acted on; the comment must match a strict pattern, and the reason reaches the script through env only and
+#     is reduced to a safe character set;
+#   - the finding id must be a v2 fingerprint in the findings.json artefact of the pull request's head commit;
+#   - the job that reads has read permissions only; write permissions are on the job that opens the decisions pull
+#     request, and the default branch changes only when a person merges that pull request.
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP repo ref that supplies the script. Pin the full commit SHA of a release tag, the same value as the eip-ref of the review workflow."
+        required: true
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix of the review workflow (default eip). The finding id is validated against <artifact-prefix>-findings."
+        required: false
+        default: eip
+        type: string
+      decisions-path:
+        description: "Path of the baseline decisions file in the repository, relative to its root (default .github/eip/baseline-decisions.json)."
+        required: false
+        default: .github/eip/baseline-decisions.json
+        type: string
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read.
+        required: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: EIP baseline command check
+    if: >-
+      ${{ github.event_name == 'issue_comment'
+      && github.event.action == 'created'
+      && github.event.issue.pull_request
+      && github.event.comment.user.type == 'User'
+      && !endsWith(github.event.comment.user.login, '[bot]')
+      && startsWith(github.event.comment.body, '/eip ') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read          # list and download the findings artefact of the pull request's head commit
+      pull-requests: read    # read the pull request's state and head commit
+    outputs:
+      outcome: ${{ steps.check.outputs.outcome }}
+      code: ${{ steps.check.outputs.code }}
+      pr: ${{ steps.check.outputs.pr }}
+      verb: ${{ steps.check.outputs.verb }}
+      fingerprint: ${{ steps.check.outputs.fingerprint }}
+      login: ${{ steps.check.outputs.login }}
+      rule: ${{ steps.check.outputs.rule }}
+      reason: ${{ steps.check.outputs.reason }}
+
+    steps:
+      # The EIP repository at a pinned ref, only for the script. This is not the pull request: nothing of it is checked out.
+      - name: Checkout the EIP script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Check the command, the commenter and the finding id
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ github.event.issue.number }}
+          EIP_COMMENT_BODY: ${{ github.event.comment.body }}
+          EIP_COMMENTER: ${{ github.event.comment.user.login }}
+          EIP_COMMENTER_TYPE: ${{ github.event.comment.user.type }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+        run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py check
+
+  record:
+    name: EIP baseline command record
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'accepted' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write        # create the decisions branch and commit the file through the contents API
+      pull-requests: write   # open the decisions pull request and reply on the source pull request
+
+    steps:
+      - name: Checkout the EIP script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Open the decisions pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_VERB: ${{ needs.check.outputs.verb }}
+          EIP_FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_RULE: ${{ needs.check.outputs.rule }}
+          EIP_REASON: ${{ needs.check.outputs.reason }}
+          EIP_DECISIONS_PATH: ${{ inputs.decisions-path }}
+        run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py open-pr
+
+  reply-rejected:
+    name: EIP baseline command reply
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'rejected' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write   # reply on the source pull request
+
+    steps:
+      - name: Checkout the EIP script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Reply that the command was not accepted
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_CODE: ${{ needs.check.outputs.code }}
+          EIP_FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
+        run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py reply

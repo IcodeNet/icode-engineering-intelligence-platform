@@ -259,6 +259,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/workflow-template.yml](docs/workflow-template.yml): copy-paste caller workflow
 - [docs/wiki/Organisation-policy.md](docs/wiki/Organisation-policy.md): one policy for many repositories, locked keys, the rollout script and a ruleset recipe
 - [docs/integrations.md](docs/integrations.md): issues, work items, follow-on workflows and dashboards
+- [docs/baseline-decisions.md](docs/baseline-decisions.md): accept or dismiss a finding from the pull request, recorded in the repository by pull request
 - [docs/artefact-schemas.md](docs/artefact-schemas.md): JSON Schemas of the run artefacts and the versioning rules for readers
 - [docs/schema-versioning.md](docs/schema-versioning.md): the version of every artefact, what a minor and a major version allow, how long readers accept the previous major version, and how to check a version
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities

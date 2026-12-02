@@ -472,8 +472,8 @@ if active:
     rank = {s: i for i, s in enumerate(SEVERITIES)}
     ordered = sorted(active, key=lambda f: (rank[severity_of(f)], str(field(f, "File") or ""), field(f, "Line") if type(field(f, "Line")) is int else 0))
     print("")
-    print("| Severity | Rule | File:line | Message |")
-    print("|----------|------|-----------|---------|")
+    print("| Severity | Rule | File:line | Message | Id |")
+    print("|----------|------|-----------|---------|----|")
     for f in ordered[:max_rows]:
         path = str(field(f, "File") or "")
         line = field(f, "Line")
@@ -481,7 +481,10 @@ if active:
         if path and type(line) is int and line > 0:
             where += f":{line}"
         rule = md_escape(one_line(field(f, "Rule"), MESSAGE_MAX))
-        print(f"| {severity_of(f)} | {rule} | {where} | {md_escape(one_line(field(f, 'Message'), MESSAGE_MAX))} |")
+        # The finding id is the v2 fingerprint, shown only in its exact form, so a reviewer can quote it in /eip dismiss or /eip accept.
+        fingerprint = field(f, "fingerprintV2")
+        finding_id = f"`{fingerprint}`" if isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{32}", fingerprint) else "—"
+        print(f"| {severity_of(f)} | {rule} | {where} | {md_escape(one_line(field(f, 'Message'), MESSAGE_MAX))} | {finding_id} |")
     if len(ordered) > max_rows:
         print("")
         print(f"…and {len(ordered) - max_rows} more in `findings.json`.")

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline test for build-pr-comment.sh: only a whole-number PR risk score reaches the comment, so a crafted
 # run-summary.json cannot inject Markdown or HTML; the caller workflow banner follows the marker; the header line and the
-# findings table match their snapshot, the table stops at 20 rows, and a run with no active finding has no table; the
+# findings table match their snapshot (an Id column shows only an exact v2 fingerprint), the table stops at 20 rows, and a run with no active finding has no table; the
 # collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
 # older run summaries; the walkthrough section of report.md moves to after the findings table, and only a whole-line pair
 # of markers moves anything.
@@ -76,8 +76,8 @@ JSON
   cat > "${dir}/findings.json" <<'JSON'
 {"findings":[
  {"severity":"Info","Rule":"PrRisk-HotspotChurn","Message":"Hotspot: 20 commits | see @acme-co/web `x`","File":"src/orders/view.tsx","Line":12,"IsSuppressed":false},
- {"severity":"Blocker","Rule":"SecretScan","Message":"Secret-shaped value in the diff.","File":"src/config.ts","Line":4,"IsSuppressed":false},
- {"severity":"Minor","Rule":"PrRisk","Message":"Component complexity signal is 117;\nthreshold is 20.","File":"","Line":null,"IsSuppressed":false},
+ {"severity":"Blocker","Rule":"SecretScan","Message":"Secret-shaped value in the diff.","File":"src/config.ts","Line":4,"IsSuppressed":false,"fingerprintV2":"0123456789abcdef0123456789abcdef"},
+ {"severity":"Minor","Rule":"PrRisk","Message":"Component complexity signal is 117;\nthreshold is 20.","File":"","Line":null,"IsSuppressed":false,"fingerprintV2":"`not | an id`"},
  {"severity":"Major","Rule":"Arch","Message":"Suppressed.","File":"src/a.ts","Line":1,"IsSuppressed":true}]}
 JSON
   (cd "${dir}" && GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/7 GITHUB_RUN_ID=7 bash "${script}" >/dev/null 2>&1)
@@ -90,11 +90,11 @@ JSON
 
 **Run:** [`7`](https://github.com/acme-co/acme-orders-web/actions/runs/7) (artifacts: `findings.json`, `report.md`)
 
-| Severity | Rule | File:line | Message |
-|----------|------|-----------|---------|
-| Blocker | SecretScan | src/config.ts:4 | Secret-shaped value in the diff. |
-| Minor | PrRisk | — | Component complexity signal is 117; threshold is 20. |
-| Info | PrRisk-HotspotChurn | src/orders/view.tsx:12 | Hotspot: 20 commits \| see &#64;acme-co/web \`x\` |
+| Severity | Rule | File:line | Message | Id |
+|----------|------|-----------|---------|----|
+| Blocker | SecretScan | src/config.ts:4 | Secret-shaped value in the diff. | `0123456789abcdef0123456789abcdef` |
+| Minor | PrRisk | — | Component complexity signal is 117; threshold is 20. | — |
+| Info | PrRisk-HotspotChurn | src/orders/view.tsx:12 | Hotspot: 20 commits \| see &#64;acme-co/web \`x\` | — |
 
 <details>
 MD
@@ -160,8 +160,8 @@ print(json.dumps({"findings": [
   local cut
   cut="$(python3 -c 'print("src/" + "a" * 195 + "\u2026")')"
   if grep -qF -- '**Findings:** 1 Major, 1 Minor' "${dir}/pr-comment.md" \
-     && grep -qxF -- '| Major | R x | src/b c.ts | bad ? text |' "${dir}/pr-comment.md" \
-     && grep -qxF -- "| Minor | Long | ${cut}:2 | m |" "${dir}/pr-comment.md"; then
+     && grep -qxF -- '| Major | R x | src/b c.ts | bad ? text | — |' "${dir}/pr-comment.md" \
+     && grep -qxF -- "| Minor | Long | ${cut}:2 | m | — |" "${dir}/pr-comment.md"; then
     echo "ok   - hostile-values"
   else
     echo "FAIL - hostile-values"

@@ -1,0 +1,30 @@
+name: EIP Baseline Command
+
+# Copy to .github/workflows/eip-baseline-command.yml in your repository. Pin the full commit SHA of an EIP release tag,
+# with the version in a comment, for both uses: and eip-ref. See docs/baseline-decisions.md.
+on:
+  issue_comment:
+    types: [created]
+
+# The most the called workflow's jobs may use. Its reading job narrows this to actions: read and pull-requests: read;
+# only the job that opens the decisions pull request gets contents: write and pull-requests: write.
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: eip-baseline-command-${{ github.event.issue.number }}
+
+jobs:
+  baseline-command:
+    name: EIP baseline command
+    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip ') }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-baseline-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.5.0
+    with:
+      eip-ref: 0123456789abcdef0123456789abcdef01234567
+      artifact-prefix: eip
+      decisions-path: .github/eip/baseline-decisions.json
+    # Only when EIP is private or in another organisation that this repository's token cannot read:
+    # secrets:
+    #   eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
