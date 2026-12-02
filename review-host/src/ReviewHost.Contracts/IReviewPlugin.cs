@@ -20,6 +20,11 @@ public sealed record ReviewContext
     public string? UnifiedDiff { get; init; }
     /// <summary>Path to policy.yml so plugins can load their section.</summary>
     public string? PolicyPath { get; init; }
+    /// <summary>
+    /// Where the repository policy of the run came from (<c>EIP_POLICY_SOURCE</c>): <c>base</c>, <c>head</c> or <c>head-fallback</c>, or null for a run outside the workflow.
+    /// Policy text that is sent to a model as maintainer guidance (<c>ai.pathNotes</c>) is used only when the pull request does not control the policy.
+    /// </summary>
+    public string? PolicySource { get; init; }
     /// <summary>PR title when running in CI (from EIP_PR_TITLE).</summary>
     public string? PrTitle { get; init; }
     /// <summary>PR body/description when running in CI (from EIP_PR_BODY).</summary>

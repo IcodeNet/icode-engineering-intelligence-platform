@@ -283,7 +283,7 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.6", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.7", summary["SchemaVersion"]
           cost = summary["Cost"]
           assert isinstance(cost["HostDurationMs"], int) and cost["HostDurationMs"] >= 0, cost
           assert isinstance(cost["ArtefactBytes"], int) and cost["ArtefactBytes"] > 0, cost

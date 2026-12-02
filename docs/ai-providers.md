@@ -377,7 +377,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
     "EstimatedCost": 0.06,
     "Currency": "USD",
     "Truncated": false,
-    "Redactions": { "Diff": 1, "PrTitle": 0, "PrBody": 2, "WorkItems": 0, "Timeouts": 0 },
+    "Redactions": { "Diff": 1, "PrTitle": 0, "PrBody": 2, "WorkItems": 0, "Timeouts": 0, "PathNotes": 0 },
     "FindingsReturned": 6,
     "FindingsKept": 4,
     "MinConfidence": 0.7,
@@ -392,11 +392,11 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | `Status` | `disabled` (policy off), `skipped` (policy on, no call made), `completed` or `failed` (see the reasons above) |
 | `Reason` | A code from the tables above; null when the run completed |
 | `Provider`, `Model` | The provider label and the model or deployment name that served the call; never an endpoint |
-| `PromptVersion`, `PromptSha256` | The version of the built-in prompt templates, and the SHA-256 of the system prompt and the user-message templates (not of pull request content). A repository `systemPrompt` or `systemPromptOverrides` entry changes the hash. A run whose prompt carries `ai.pathNotes` records `review-v1-notes`, and its hash also covers those notes (see [AI reviewer notes per path](wiki/Policy-cookbook.md#ai-reviewer-notes-per-path)) |
+| `PromptVersion`, `PromptSha256` | The version of the built-in prompt templates, and the SHA-256 of the system prompt and the user-message templates (not of pull request content). A repository `systemPrompt` or `systemPromptOverrides` entry changes the hash. A run whose prompt carries `ai.pathNotes` records `review-v1-notes.2`, and its hash also covers those notes. A run refused by governance before any prompt is built records `review-v1` and the hash without notes (see [AI reviewer notes per path](wiki/Policy-cookbook.md#ai-reviewer-notes-per-path)) |
 | `InputTokens`, `OutputTokens`, `CachedInputTokens` | From the response usage; null when no response arrived or the provider reports none. `CachedInputTokens` is the part of `InputTokens` read from a provider cache |
 | `EstimatedCost`, `Currency` | Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage |
 | `Truncated` | True when the diff or the pull request context was cut to fit a limit |
-| `Redactions` | Replacements made before truncation, by source (`Diff`, `PrTitle`, `PrBody`, `WorkItems`). `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` |
+| `Redactions` | Replacements made before truncation, by source (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, and `PathNotes` since schema 1.7 for `ai.pathNotes` and the file names listed with them). `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` |
 | `FindingsReturned`, `FindingsKept`, `MinConfidence`, `FindingsBelowMinConfidence` | AI findings before and after `ai.minConfidence`, the threshold and the number it dropped. A finding without a confidence counts as 0 for this threshold and keeps a null confidence in the output |
 | `Attempts` | Requests made, counting a format fallback and the repeat after a reply that was not JSON. Null when no call was made |
 | `ResponseFormat`, `ResponseFormatFallback` | The response format of the last request and whether a `json-schema` request was repeated in `json-object` mode |

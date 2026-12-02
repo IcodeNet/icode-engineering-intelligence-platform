@@ -273,12 +273,12 @@
         "systemPrompt": {"type": "string"},
         "systemPromptOverrides": {"type": "object", "additionalProperties": {"type": "string"}},
         "pathNotes": {
-          "description": "Reviewer guidance per path glob for the advisory AI review. A note goes into the prompt only when its glob matches a changed file, in a delimited reviewer-guidance block before the pull request content and the diff, after the same redaction as the rest of the prompt. At most 20 entries are read, a note longer than 500 characters is not used, and at most 2,000 characters of notes go into one review; notes left out by a limit add one EIP-Config note. Policy text: keep it in the policy that is read from the base commit (policy-source: base).",
+          "description": "Reviewer guidance per path glob for the advisory AI review. A note goes into the prompt only when the policy is read from the base commit (policy-source: base; with head or head-fallback the notes are ignored with an EIP-Config note) and its glob matches a changed file, in a delimited reviewer-guidance block before the pull request content and the diff, after the same redaction as the rest of the prompt. At most 20 entries are read, a note longer than 500 characters or with a path longer than 200 characters is not used, and at most 2,000 characters of notes go into one review; notes left out by a limit add one EIP-Config note.",
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "path": {"description": "Path glob, as in customRules: ** matches any number of segments, * and ? stay inside one segment, compared without regard to case. Required.", "type": "string"},
+              "path": {"description": "Path glob, as in customRules: ** matches any number of segments, * and ? stay inside one segment, compared without regard to case. At most 200 characters. Required.", "type": "string", "maxLength": 200},
               "note": {"description": "The guidance for the files the glob matches, at most 500 characters. Required.", "type": "string", "maxLength": 500}
             },
             "additionalProperties": false

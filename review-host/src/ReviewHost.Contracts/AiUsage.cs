@@ -5,8 +5,9 @@ namespace ReviewHost.Contracts;
 /// <param name="PrTitle">Replacements in the pull request title.</param>
 /// <param name="PrBody">Replacements in the pull request body.</param>
 /// <param name="WorkItems">Replacements in linked work-item text (titles, types, states, comment authors and comment text).</param>
+/// <param name="PathNotes">Replacements in the <c>ai.pathNotes</c> sent with the prompt and in the file names listed with them (since run-summary 1.7).</param>
 /// <param name="Timeouts">Texts replaced whole by <c>[REDACTED:timeout]</c> because a redaction pattern timed out or the run's redaction time budget was used up. Such a text adds nothing to the other counts.</param>
-public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems, int Timeouts = 0);
+public sealed record AiRedactionCounts(int Diff, int PrTitle, int PrBody, int WorkItems, int Timeouts = 0, int PathNotes = 0);
 
 /// <summary>
 /// What the host-side finding validator did to the findings of one reply. A finding is dropped when it cannot be read
