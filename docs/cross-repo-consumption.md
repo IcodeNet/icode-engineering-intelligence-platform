@@ -110,6 +110,33 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 - **Your own checkout step.** A caller that uses the composite action chooses the depth in its own checkout step; the policy step fetches a missing base or head commit one commit deep with the run's token when that checkout is shallow, and fails with an error when it cannot. The `fetch-depth` input applies to the reusable workflow's checkout.
 - **Cost limits.** The two PR risk dimensions that scale with the repository are bounded. Hotspot churn runs one `git log` pass limited to 20,000 commits and 20 seconds; when git is still running at the limit it is stopped and the dimension reports `skipped (timeout)`. Blast radius reads at most 20,000 source files and stops after 10 seconds; its summary then says that the count is a lower bound. `prRisk.timeBudgetSeconds` (default 25, which keeps the run under the 30 seconds of `gate.pluginTimeoutSeconds`; `0` for no budget) bounds the whole PR risk run: when it is used up, a dimension that has not run yet reports `skipped (time budget)`. A skipped dimension raises an Info finding, `PrRisk-DimensionSkipped`, that names it and the reason, so the skip shows in the comment and in the SARIF file. The risk score counts a skipped dimension at its own weight as unknown (the larger of 0.5 and the average of the other dimensions), so a skip does not lower the score and the `PrRisk-RiskScore` finding is kept for a risky pull request.
 
+### Artefact retention
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `artifact-retention-days` | `14` | Days GitHub keeps the five review artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`), an integer from 1 to 90. The first step of the review job fails the run for any other value. The published baseline has its own retention input (section 10). |
+
+- **Trend report.** The [trend report](wiki/Trend-report.md#retention) reads a 28-day window by default and can use only the runs whose artefacts still exist. A repository that runs it needs `artifact-retention-days` of 28 or more; 30 is recommended. With the default of 14 the report covers about the last 14 days.
+- **Cost.** Retained artefacts count against the repository's artefact storage. The review artefacts are small (usually under a megabyte per run), so a longer retention costs storage in proportion to the number of runs per day times the days kept; on a busy repository with a storage quota, raise it only as far as the trend window needs. A repository or organisation retention cap, if set, overrides a longer value.
+
+### Merge queue
+
+A repository whose ruleset or branch protection requires the EIP check and uses a merge queue needs the caller workflow to listen for `merge_group` events. The queue starts a `merge_group` run for each group and waits for the required check on it; a caller that triggers on `pull_request` only never reports that check, so the queue waits.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+```
+
+- **What runs.** The reusable workflow reviews the merge group: it checks out `github.event.merge_group.head_sha`, diffs `github.event.merge_group.base_sha` against it, and reads the policy from that base commit (`policy-source: base`). The deterministic checks gate in the queue as they do on the pull request, with the same `advisory-only` and policy rules. AI review, if enabled in the policy, runs as it does for a pull request, with an empty pull request title and body.
+- **What is skipped.** A merge group has no pull request, so the sticky comment, the risk label, reviewer requests, fix suggestions and the Code Scanning upload are skipped. The report goes to the job summary and the artefacts, which carry the same names as for a pull request. A structure test asserts that every step that reads the pull request context is guarded.
+- **Required-check name.** The check is named after the caller's job and the called job (for example `eip / EIP deterministic review`). Pull request and merge group runs report the same name, so the one required check covers both. Keep the caller's job name unchanged between the two events.
+- **Concurrency.** A caller `concurrency` group built from `github.head_ref || github.ref` gives each merge group its own group, because the queue ref is unique per group.
+- **Not verified live.** The merge queue path has not run in a repository with a merge queue; the checks are structural.
+
 ---
 
 ## 4) How the reusable workflow stays safe across repositories
@@ -363,6 +390,10 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | `baseline-path` | empty | Absolute path of a `baseline.json` from a default-branch run. A regular file under `$RUNNER_TEMP`, outside the checkout. |
 
 AI and storage credentials are not inputs. Set the variables of your `ai.provider` (see [ai-providers.md](ai-providers.md)) as `env:` on the step that uses the action. Every step of the action sees that environment, AI keys included. The scripts those steps run come from the ref that `uses:` pins, and the third-party actions inside are pinned to full commit SHAs, so trusting that ref is the boundary: pin it to a tag commit SHA. Keep the list to the credentials the provider needs.
+
+### Events
+
+The action reads the base and head commits from the pull request, or from the merge group on a `merge_group` event (`github.event.merge_group.base_sha` and `head_sha`), so the same step serves a merge queue when the caller triggers on `merge_group` and checks out the merge group head (the default checkout of that event). On a `merge_group` event the action needs no pull request number. Any other event fails the input check. Posting the comment and labelling remain the caller's steps, which a merge group does not have. The action's artefact uploads use the repository's default retention; set `upload-artifacts: "false"` and upload them with your own `retention-days` to choose it.
 
 ### Outputs
 

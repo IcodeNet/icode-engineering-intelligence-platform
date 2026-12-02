@@ -48,6 +48,9 @@ bad "a branch name as eip-ref" EIP_VERSION= EIP_REF=main
 bad "a short SHA as eip-ref" EIP_VERSION= EIP_REF=abc1234
 bad "an upper-case SHA as eip-ref" EIP_VERSION= EIP_REF="$(printf 'A%.0s' $(seq 1 40))"
 bad "no pull request number" PR_NUMBER=
+ok "merge_group event without a pull request number" PR_NUMBER= EVENT_NAME=merge_group
+bad "merge_group event without a base SHA" PR_NUMBER= EVENT_NAME=merge_group BASE_SHA=
+bad "merge_group event without a head SHA" PR_NUMBER= EVENT_NAME=merge_group HEAD_SHA=
 bad "a malformed base SHA" BASE_SHA=main
 bad "a malformed head SHA" HEAD_SHA=
 bad "policy-source other than base or head" POLICY_SOURCE=merge

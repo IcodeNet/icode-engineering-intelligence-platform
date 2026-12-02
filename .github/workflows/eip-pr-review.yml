@@ -83,6 +83,11 @@ on:
         required: false
         default: 30
         type: number
+      artifact-retention-days:
+        description: "Days GitHub keeps the artefacts of a review run (findings, report, routing, run summary, SARIF), an integer from 1 to 90; any other value fails the run early. The default of 14 keeps storage use low. The trend report reads a 28-day window by default, so a repository that runs it needs 28 or more (30 is recommended); with less, the report covers only the runs that remain. Longer retention uses more artefact storage. The published baseline has its own input, baseline-retention-days. Applies to pull request and merge queue runs."
+        required: false
+        default: 14
+        type: number
       ingest-artifacts:
         description: "Comma-separated names of artefacts that scanner jobs of the caller uploaded earlier in the same workflow run (at most 10 names; letters, digits, '.', '_' and '-', at most 64 characters each). Each is downloaded to <runner temp>/eip-ingest/<name>, outside the checkout, and EIP_INGEST_DIR names that directory for the Review Host, so the ingest: policy section reads the SARIF files with a path such as <name>/results.sarif. The calling job lists the scanner jobs in needs. An invalid name fails the run; an artefact that is not found is a notice, and a gating ingest source then reports <source>.ingest-incomplete. Empty (default) ingests nothing. Requires eip-ref."
         required: false
@@ -174,7 +179,8 @@ permissions:
 jobs:
   review:
     name: EIP deterministic review
-    if: ${{ github.event.pull_request.number != null }}
+    # Pull request runs, and merge queue runs (merge_group events), where the range comes from the merge group.
+    if: ${{ github.event.pull_request.number != null || github.event.merge_group.head_sha != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 15  # cap job duration
     outputs:
@@ -184,6 +190,16 @@ jobs:
       active-findings: ${{ steps.summary.outputs.active-findings }}
 
     steps:
+      - name: Validate artifact-retention-days
+        shell: bash
+        env:
+          EIP_RETENTION_DAYS: ${{ inputs.artifact-retention-days }}
+        run: |
+          if [[ ! "${EIP_RETENTION_DAYS}" =~ ^[0-9]+$ ]] || (( ${#EIP_RETENTION_DAYS} > 3 )) || (( 10#${EIP_RETENTION_DAYS} < 1 || 10#${EIP_RETENTION_DAYS} > 90 )); then
+            echo "::error::artifact-retention-days must be an integer from 1 to 90, got '${EIP_RETENTION_DAYS}'"
+            exit 1
+          fi
+
       # --- Checkout & diff ---
       - name: Validate fetch-depth
         shell: bash
@@ -199,7 +215,8 @@ jobs:
       - name: Checkout PR merge ref
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          # A pull request run reviews the merge ref; a merge queue run reviews the merge group's own head commit.
+          ref: ${{ github.event.pull_request.number != null && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.event.merge_group.head_sha }}
           fetch-depth: ${{ inputs.fetch-depth }}
           persist-credentials: false
 
@@ -209,8 +226,8 @@ jobs:
       - name: Fetch the base and head commits of a shallow checkout
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EIP_FETCH_TOKEN: ${{ github.token }}
           EIP_SERVER_URL: ${{ github.server_url }}
         run: |
@@ -233,8 +250,8 @@ jobs:
       - name: Collect changed files
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           if [[ -n "${BASE_SHA}" && -n "${HEAD_SHA}" ]]; then
@@ -265,7 +282,7 @@ jobs:
           POLICY_PATH: ${{ inputs.policy-path }}
           ADVISORY_ONLY: ${{ inputs.advisory-only }}
           ALLOW_HEAD_POLICY_GATING: ${{ inputs.allow-head-policy-gating }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           OUT_FILE: ${{ runner.temp }}/eip-policy.yml
         run: |
           set -euo pipefail
@@ -344,7 +361,7 @@ jobs:
         if: ${{ inputs.request-reviewers == true && inputs.eip-ref != '' }}
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           # A shallow checkout got the base commit in the fetch step above.
@@ -635,8 +652,8 @@ jobs:
           EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
           EIP_HOST_BIN: ${{ inputs.eip-version != '' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
           EIP_OUTPUT: ${{ github.workspace }}/.eip-out
-          EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           # Empty unless use-baseline found a default-branch baseline; the path is outside the checkout.
           EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
           # Empty unless ingest-artifacts is set; the directory is outside the checkout.
@@ -718,8 +735,8 @@ jobs:
           EIP_ARCHITECTURE_SCAN_PREFIXES: ${{ inputs.architecture-scan-prefixes }}
           EIP_ARCHITECTURE_FORBIDDEN_TEXT: ${{ inputs.architecture-forbidden-text }}
           EIP_SECRET_REGEX_OVERRIDES: ${{ inputs.secret-regex-overrides }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EIP_ADVISORY_ONLY: ${{ inputs.advisory-only }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python .eip-repo/.github/scripts/eip-bootstrap-review.py
@@ -732,7 +749,7 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-findings
           path: findings.json
-          retention-days: 14
+          retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: warn
 
       - name: Upload report artifact
@@ -741,7 +758,7 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-report
           path: report.md
-          retention-days: 14
+          retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: warn
 
       # optional routing.json (suggested reviewers from CODEOWNERS)
@@ -751,7 +768,7 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-routing
           path: routing.json
-          retention-days: 14
+          retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: ignore
 
       # run-summary.json for dashboards and n8n
@@ -761,7 +778,7 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-run-summary
           path: run-summary.json
-          retention-days: 14
+          retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: ignore
 
       # Upload SARIF to GitHub Code Scanning (only for Review Host path, not forks)
@@ -771,11 +788,11 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-sarif
           path: results.sarif
-          retention-days: 14
+          retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: ignore
 
       - name: Upload SARIF to Code Scanning
-        if: ${{ inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: results.sarif
@@ -786,7 +803,7 @@ jobs:
       # optionally set PR reviewers from routing.json (off by default; fork-safe)
       # GitHub API 422: cannot request the PR author as reviewer — we exclude the author from the list.
       - name: Request reviewers from routing.json
-        if: ${{ inputs.request-reviewers == true && github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && inputs.request-reviewers == true && github.event.pull_request.head.repo.fork == false && always() }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
         with:
           script: |
@@ -827,7 +844,7 @@ jobs:
 
       # Apply EIP risk label so it appears in PR list (not only in comment)
       - name: Apply EIP risk label to PR
-        if: ${{ github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && always() }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
         with:
           script: |
@@ -882,10 +899,24 @@ jobs:
             fi
           fi
 
+      # A merge queue run has no pull request to comment on, label or request reviewers for: those steps above and below
+      # are skipped, and the gate result is the check status of this job.
+      - name: Note merge queue run in the summary
+        if: ${{ github.event_name == 'merge_group' && always() }}
+        shell: bash
+        env:
+          EIP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          EIP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          {
+            echo "### EIP merge queue run"
+            echo "Reviewed the merge group range \`${EIP_BASE_SHA:0:12}..${EIP_HEAD_SHA:0:12}\` with the policy from the base commit. The pull request comment, risk label, reviewer requests, suggestions and Code Scanning upload apply to pull request runs only."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       # Fork-safe: skip posting comment when PR is from a fork (no write access to fork PRs).
       # Single sticky comment: update the oldest EIP comment and delete any others so only one remains.
       - name: Upsert sticky PR comment
-        if: ${{ github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && always() }}
         env:
           GITHUB_RUN_ID: ${{ github.run_id }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
@@ -950,14 +981,14 @@ jobs:
       # pull request, a policy that is not from the base commit, a head commit that findings.json does not describe, or a fix already posted for this
       # head commit. The token needs pull-requests: write; a read-only token (Dependabot, a restricted caller) is a notice. The step never fails the job.
       - name: Post fix suggestions
-        if: ${{ inputs.suggestions == true && inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && inputs.suggestions == true && inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           EIP_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
-          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EIP_FINDINGS_PATH: findings.json
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/post-suggestions.py
         run: python3 "${EIP_SCRIPT}"

@@ -7,6 +7,14 @@ name: EIP Review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Merge queue. Needed only when a ruleset with a merge queue requires the EIP check: the queue starts
+  # a merge_group run for each group and waits for the required check on it. Without this trigger the
+  # check never reports and the queue waits. The review runs on the merge group's base and head commits
+  # with the policy from the base commit; the comment, risk label, reviewer requests, suggestions and
+  # Code Scanning upload are skipped (there is no pull request). Keep the job name `EIP deterministic
+  # review` (or the name your ruleset requires) the same for both events. See docs/cross-repo-consumption.md.
+  merge_group:
+    types: [checks_requested]
 
 # A called workflow gets at most the permissions its caller grants, so grant all four.
 permissions:
@@ -38,6 +46,9 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip
+      # Optional. Days GitHub keeps the review artefacts, 1 to 90 (default 14). The trend report reads 28 days by default,
+      # so set 30 when you run it. Longer retention uses more artefact storage.
+      # artifact-retention-days: 30
       # Optional. New findings only (off until you set these): add `push: branches: [<default-branch>]` under `on:`,
       # then set publish-baseline: true and use-baseline: true here and gate.newFindingsOnly: true in the policy.
       # Private repositories also pass the baseline-token secret (a token with Actions read access).

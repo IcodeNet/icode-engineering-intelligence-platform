@@ -123,8 +123,9 @@ runs:
         INGEST_DIR: ${{ inputs.ingest-dir }}
         BASELINE_PATH: ${{ inputs.baseline-path }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         GITHUB_WORKSPACE: ${{ github.workspace }}
         EIP_ACTION_PATH: ${{ github.action_path }}
       run: bash "${EIP_ACTION_PATH}/.github/scripts/validate-action-inputs.sh"
@@ -138,8 +139,8 @@ runs:
         POLICY_PATH: ${{ inputs.policy-path }}
         ADVISORY_ONLY: ${{ inputs.advisory-only }}
         ALLOW_HEAD_POLICY_GATING: ${{ inputs.allow-head-policy-gating }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         OUT_FILE: ${{ runner.temp }}/eip-policy.yml
         EIP_FETCH_TOKEN: ${{ github.token }}
         EIP_SERVER_URL: ${{ github.server_url }}
@@ -242,8 +243,8 @@ runs:
         EIP_HOST_BIN: ${{ steps.validate.outputs.mode == 'release' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
         EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
         EIP_OUTPUT: ${{ runner.temp }}/eip-out
-        EIP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        EIP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         # Empty unless the caller passed baseline-path or ingest-dir; both lie outside the checkout.
         EIP_BASELINE_PATH: ${{ steps.validate.outputs.baseline-path }}
         EIP_INGEST_DIR: ${{ steps.validate.outputs.ingest-dir }}
