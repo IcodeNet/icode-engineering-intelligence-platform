@@ -134,3 +134,9 @@ incidentFeedback:
 # are ignored produce one Info EIP-Config finding with the count.
 inlineSuppressions:
   enabled: true
+
+# Fix suggestions on the pull request. A finding that carries a fix (a custom rule with a replacement) is posted as a
+# suggestion block when this is true and the caller of the reusable workflow sets suggestions: true. Off by default.
+# review:
+#   suggestions:
+#     enabled: false

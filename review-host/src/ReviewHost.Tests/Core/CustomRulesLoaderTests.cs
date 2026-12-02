@@ -363,4 +363,167 @@ public class CustomRulesLoaderTests : IDisposable
         Assert.Equal("abc d", rule.Message);
         Assert.Equal("fixit", rule.Suggestion);
     }
+
+
+    private const string GroupedPattern = @"^(\s*)var\s+(\w+)";
+
+    private static string ReplacementLine(string yamlValue) => $"      replacement: {yamlValue}\n";
+
+    [Fact]
+    public void Replacement_IsReadWithItsGroupSubstitutions()
+    {
+        var config = Load(OneRule("no-var", GroupedPattern, ReplacementLine("'${1}let $2'")));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal("${1}let $2", Assert.Single(config.Rules).Replacement);
+    }
+
+    [Fact]
+    public void Replacement_Missing_IsNull()
+    {
+        Assert.Null(Assert.Single(Load(OneRule("no-var", GroupedPattern)).Rules).Replacement);
+    }
+
+    [Fact]
+    public void Replacement_Empty_IsValidAndRemovesTheLine()
+    {
+        var config = Load(OneRule("no-debugger", "debugger;", ReplacementLine("''")));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal("", Assert.Single(config.Rules).Replacement);
+    }
+
+    [Fact]
+    public void Replacement_TrailingLineBreakOfABlockScalarIsDropped()
+    {
+        var config = Load("""
+            customRules:
+              rules:
+                - id: two-lines
+                  pattern: 'x'
+                  replacement: |
+                    first
+                    second
+            """);
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal("first\nsecond", Assert.Single(config.Rules).Replacement);
+    }
+
+    [Theory]
+    [InlineData("'$$ and $& and $0 and $1 and ${2}'")]
+    [InlineData("'cost: $ 5 and a lone $'")]
+    public void Replacement_SupportedSubstitutions_AreAccepted(string yamlValue)
+    {
+        var config = Load(OneRule("subs", GroupedPattern, ReplacementLine(yamlValue)));
+
+        Assert.Empty(config.Warnings);
+        Assert.NotNull(Assert.Single(config.Rules).Replacement);
+    }
+
+    [Fact]
+    public void Replacement_CanNameAGroupOfThePattern()
+    {
+        var config = Load(OneRule("named", @"(?<kw>var)\s+(?<id>\w+)", ReplacementLine("'let ${id}'")));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal("let ${id}", Assert.Single(config.Rules).Replacement);
+    }
+
+    [Theory]
+    [InlineData("'$3'")]
+    [InlineData("'${nope}'")]
+    [InlineData("'${}'")]
+    [InlineData("'${1'")]
+    [InlineData("'$1234'")]
+    [InlineData("'a $` b'")]
+    [InlineData("\"a $' b\"")]
+    [InlineData("'a $+ b'")]
+    [InlineData("'a $_ b'")]
+    public void Replacement_ThatNamesAMissingGroupOrAnUnsupportedSubstitution_IsDroppedAndTheRuleStillRuns(string yamlValue)
+    {
+        var config = Load(OneRule("bad", GroupedPattern, ReplacementLine(yamlValue)));
+
+        var rule = Assert.Single(config.Rules);
+        Assert.Null(rule.Replacement);
+        var warning = Assert.Single(config.Warnings);
+        Assert.Contains("replacement is not usable", warning);
+        Assert.Contains("the rule runs without a fix", warning);
+    }
+
+    [Fact]
+    public void Replacement_WithGroupReferenceAndNoGroupsInThePattern_IsDropped()
+    {
+        var config = Load(OneRule("nogroups", "console", ReplacementLine("'$1'")));
+
+        Assert.Null(Assert.Single(config.Rules).Replacement);
+        Assert.Single(config.Warnings);
+    }
+
+    [Fact]
+    public void Replacement_LongerThanTheLimit_IsDropped()
+    {
+        var config = Load(OneRule("long", "x", ReplacementLine($"'{new string('a', CustomRuleLimits.MaxReplacementLength + 1)}'")));
+
+        Assert.Null(Assert.Single(config.Rules).Replacement);
+        Assert.Contains("longer than 500 characters", Assert.Single(config.Warnings));
+    }
+
+    [Fact]
+    public void Replacement_AtTheLengthLimit_IsAccepted()
+    {
+        var config = Load(OneRule("long", "x", ReplacementLine($"'{new string('a', CustomRuleLimits.MaxReplacementLength)}'")));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal(CustomRuleLimits.MaxReplacementLength, Assert.Single(config.Rules).Replacement!.Length);
+    }
+
+    [Fact]
+    public void Replacement_WithMoreLinesThanTheCap_IsDropped_AndTheCapItselfIsAccepted()
+    {
+        string Lines(int count) => "\"" + string.Join("\\n", Enumerable.Repeat("x", count)) + "\"";
+
+        var over = Load(OneRule("over", "x", ReplacementLine(Lines(CustomRuleLimits.MaxFixLines + 1))));
+        Assert.Null(Assert.Single(over.Rules).Replacement);
+        Assert.Contains("more than 10 lines", Assert.Single(over.Warnings));
+
+        var atCap = Load(OneRule("cap", "x", ReplacementLine(Lines(CustomRuleLimits.MaxFixLines))));
+        Assert.Empty(atCap.Warnings);
+        Assert.Equal(CustomRuleLimits.MaxFixLines, Assert.Single(atCap.Rules).Replacement!.Split('\n').Length);
+    }
+
+    [Theory]
+    [InlineData("\"a\\x07b\"")]
+    [InlineData("\"a\\u202Eb\"")]
+    [InlineData("\"a\\u200Bb\"")]
+    [InlineData("\"a\\rb\"")]
+    public void Replacement_WithControlOrInvisibleCharacters_IsDropped(string yamlValue)
+    {
+        var config = Load(OneRule("hidden", "x", ReplacementLine(yamlValue)));
+
+        Assert.Null(Assert.Single(config.Rules).Replacement);
+        Assert.Contains("control, invisible or direction-changing", Assert.Single(config.Warnings));
+    }
+
+    [Fact]
+    public void Replacement_KeepsTabsAndLineBreaks()
+    {
+        var config = Load(OneRule("layout", "x", ReplacementLine("\"a\\n\\tb\"")));
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal("a\n\tb", Assert.Single(config.Rules).Replacement);
+    }
+
+    [Fact]
+    public void LoadReviewSuggestions_IsOffUnlessTheKeyIsTrue()
+    {
+        Assert.False(PolicyLoader.LoadReviewSuggestions(WriteTemp("gate:\n  failThreshold: Major\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReviewSuggestions(WriteTemp("review:\n  suggestions:\n    enabled: false\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReviewSuggestions(WriteTemp("review:\n  suggestions:\n    enabled: maybe\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReviewSuggestions(WriteTemp("review:\n  suggestions: true\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReviewSuggestions(WriteTemp("review: {}\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReviewSuggestions(Path.Combine(Path.GetTempPath(), $"eip-missing-{Guid.NewGuid():N}.yml")).Enabled);
+        Assert.True(PolicyLoader.LoadReviewSuggestions(WriteTemp("review:\n  suggestions:\n    enabled: true\n")).Enabled);
+        Assert.True(PolicyLoader.LoadReviewSuggestions(WriteTemp("review:\n  suggestions:\n    enabled: yes\n")).Enabled);
+    }
 }

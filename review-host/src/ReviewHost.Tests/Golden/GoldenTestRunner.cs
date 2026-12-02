@@ -74,7 +74,7 @@ public static class GoldenTestRunner
         GoldenCaseEngine.Run(input, tempFiles);
 
     /// <summary>
-    /// Matches actual findings to expected (1:1 by Id; optional File/Line).
+    /// Matches actual findings to expected (1:1 by Id; optional File/Line/Fix).
     /// TP = matched, FP = actual not matched, FN = expected not matched.
     /// </summary>
     public static GoldenCaseResult Compare(string caseName, ExpectedFinding[] expected, IReadOnlyList<Finding> actual,
@@ -84,10 +84,7 @@ public static class GoldenTestRunner
         var matched = 0;
         foreach (var a in actual)
         {
-            var idx = expectedList.FindIndex(e =>
-                string.Equals(e.Id, a.Id, StringComparison.Ordinal)
-                && (e.File == null || string.Equals(e.File, a.File, StringComparison.OrdinalIgnoreCase))
-                && (e.Line == null || e.Line == a.Line));
+            var idx = expectedList.FindIndex(e => e.Matches(a));
             if (idx >= 0)
             {
                 matched++;

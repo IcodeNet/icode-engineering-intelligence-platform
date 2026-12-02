@@ -15,6 +15,9 @@ public sealed record Finding
     public required string Category { get; init; }
     public int? Line { get; init; }
     public string? Suggestion { get; init; }
+
+    /// <summary>Optional machine-applicable fix for the finding (see <see cref="FindingFix"/>). Only deterministic rules that know the exact fix set it; it is written to <c>findings.json</c> as <c>fix</c> and to <c>results.sarif</c> as <c>fixes</c>.</summary>
+    public FindingFix? Fix { get; init; }
     public double? Confidence { get; init; }
     public string? Fingerprint { get; init; }
 

@@ -13,7 +13,8 @@ namespace ReviewHost.Skills;
 /// Runs the <c>customRules</c> policy section. Each rule is a regular expression matched against one line at a time, with a
 /// match timeout. A rule reports <c>Custom-&lt;id&gt;</c> at the line number in the new file. Rules that scan added lines read
 /// them from the unified diff; the others read the whole changed file. Configuration problems and timeouts become Info
-/// <c>EIP-Config</c> findings, never exceptions.
+/// <c>EIP-Config</c> findings, never exceptions. A rule with a <c>replacement</c> also gives the finding a <see cref="FindingFix"/>, but only for a matched
+/// line that is an added line of the diff (with the same text), because a suggestion can only be placed on the lines that the pull request adds.
 /// </summary>
 public sealed class CustomRulesSkill : IReviewSkill
 {
@@ -79,6 +80,8 @@ public sealed class CustomRulesSkill : IReviewSkill
         var used = new Dictionary<CustomRule, TimeSpan>();
         var linesCapNoted = false;
         var scanStart = _clock();
+        // Added lines per file (number to text), built when a rule with a replacement first matches in the file.
+        var addedByNumber = new Dictionary<string, Dictionary<int, string>>(StringComparer.OrdinalIgnoreCase);
 
         bool RunBudgetSpent()
         {
@@ -171,7 +174,25 @@ public sealed class CustomRulesSkill : IReviewSkill
                     if (!hit)
                         continue;
 
-                    findings.Add(CreateFinding(rule, file, line.Number));
+                    FindingFix? fix = null;
+                    if (rule.Replacement != null && hasDiff && text.Length == line.Text.Length)
+                    {
+                        if (!addedByNumber.TryGetValue(file, out var addedNumbers))
+                        {
+                            addedNumbers = new Dictionary<int, string>();
+                            if (added.ByFile.TryGetValue(file, out var addedForFile) && !added.UnparsedFiles.Contains(file))
+                            {
+                                foreach (var addedLine in addedForFile)
+                                    addedNumbers[addedLine.Number] = addedLine.Text;
+                            }
+                            addedByNumber[file] = addedNumbers;
+                        }
+                        // The fix must replace a line of the pull request head that the diff adds, and the text it was built from must be that line.
+                        if (addedNumbers.TryGetValue(line.Number, out var addedText) && string.Equals(addedText, line.Text, StringComparison.Ordinal))
+                            fix = BuildFix(rule, line.Text, line.Number);
+                    }
+
+                    findings.Add(CreateFinding(rule, file, line.Number, fix));
                     if (findings.Count >= CustomRuleLimits.MaxFindings)
                     {
                         warnings.Add($"customRules: reached {CustomRuleLimits.MaxFindings} findings; the rest are not reported");
@@ -199,7 +220,37 @@ public sealed class CustomRulesSkill : IReviewSkill
         return result.Lines.Select(l => new ScanLine(l.Number, l.Text)).ToList();
     }
 
-    private static Finding CreateFinding(CustomRule rule, string file, int line) => new()
+    /// <summary>
+    /// Applies the rule's replacement to the matched line. Returns null when the replacement changes nothing, the pattern times out, or the result is
+    /// longer than <see cref="CustomRuleLimits.MaxFixLength"/> characters or has more than <see cref="CustomRuleLimits.MaxFixLines"/> lines.
+    /// </summary>
+    private static FindingFix? BuildFix(CustomRule rule, string lineText, int number)
+    {
+        if (rule.Replacement == null)
+            return null;
+        string replaced;
+        try
+        {
+            replaced = rule.Pattern.Replace(lineText, rule.Replacement);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return null;
+        }
+        if (string.Equals(replaced, lineText, StringComparison.Ordinal))
+            return null;
+        if (replaced.Length > CustomRuleLimits.MaxFixLength || replaced.Count(c => c == '\n') + 1 > CustomRuleLimits.MaxFixLines)
+            return null;
+        return new FindingFix
+        {
+            StartLine = number,
+            EndLine = number,
+            ReplacementText = replaced,
+            Description = rule.Suggestion ?? $"Apply the replacement of rule '{rule.Id}'."
+        };
+    }
+
+    private static Finding CreateFinding(CustomRule rule, string file, int line, FindingFix? fix) => new()
     {
         Id = rule.RuleName,
         Severity = rule.Severity,
@@ -209,6 +260,7 @@ public sealed class CustomRulesSkill : IReviewSkill
         Line = line,
         Category = "CustomRule",
         Suggestion = rule.Suggestion,
+        Fix = fix,
         Confidence = 0.9
     };
 

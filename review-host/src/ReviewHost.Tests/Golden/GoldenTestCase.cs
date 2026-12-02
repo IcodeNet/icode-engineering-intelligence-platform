@@ -1,3 +1,5 @@
+using ReviewHost.Contracts;
+
 namespace ReviewHost.Tests.Golden;
 
 /// <summary>
@@ -67,15 +69,38 @@ internal sealed class UnifiedDiffConverter : System.Text.Json.Serialization.Json
     }
 }
 
+/// <summary>The patch a finding must carry: the lines it replaces and the text that replaces them.</summary>
+public sealed class ExpectedFix
+{
+    public int StartLine { get; set; }
+    public int EndLine { get; set; }
+    public string ReplacementText { get; set; } = "";
+}
+
 /// <summary>
 /// One expected finding (manually verified as a true positive).
-/// Matching is by Id; optional File/Line for stricter checks.
+/// Matching is by Id; optional File/Line for stricter checks, and an optional Fix (the expected patch) that the actual finding must carry exactly.
 /// </summary>
 public sealed class ExpectedFinding
 {
     public string Id { get; set; } = "";
     public string? File { get; set; }
     public int? Line { get; set; }
+
+    /// <summary>The expected patch. Null: the fix of the actual finding is not checked. It is left out of expected_findings.json when null.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ExpectedFix? Fix { get; set; }
+
+    /// <summary>True when <paramref name="actual"/> has this Id and, where set, this File, Line and Fix.</summary>
+    public bool Matches(Finding actual) =>
+        string.Equals(Id, actual.Id, StringComparison.Ordinal)
+        && (File == null || string.Equals(File, actual.File, StringComparison.OrdinalIgnoreCase))
+        && (Line == null || Line == actual.Line)
+        && (Fix == null
+            || (actual.Fix != null
+                && actual.Fix.StartLine == Fix.StartLine
+                && actual.Fix.EndLine == Fix.EndLine
+                && string.Equals(actual.Fix.ReplacementText, Fix.ReplacementText, StringComparison.Ordinal)));
 }
 
 /// <summary>

@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Post the fixes in findings.json as suggestion comments in one pull request review.
+
+The Review Host puts a machine-applicable fix on a finding only for a line that the pull request adds (see
+FindingFix). This script turns each fix into a review comment with a suggestion block. It is opt-in twice: the
+workflow input `suggestions` starts the step, and the policy key `review.suggestions.enabled`, which the host records
+in findings.json as `suggestions.enabled`, must be true as well.
+
+It posts nothing, and exits 0 with a notice, when:
+  - findings.json is missing or unreadable;
+  - the pull request comes from a fork (head repository is not this repository) or the head repository is unknown;
+  - the policy does not enable suggestions, or was not read from the base commit (a pull request must not switch the
+    feature on for itself through its own copy of the policy);
+  - findings.json describes another head commit than the one the workflow runs for;
+  - a comment for the same head commit and fix is already on the pull request (re-runs are idempotent);
+  - the token cannot write pull requests, or GitHub refuses the comments.
+
+A fix is never posted for a SecretScan finding, for a line that a SecretScan finding flags, or for a suppressed finding.
+At most EIP_MAX_SUGGESTIONS (default and upper limit 20) suggestions are posted in one review.
+
+Environment:
+  GH_TOKEN             token that can write pull requests (gh reads it)
+  GITHUB_REPOSITORY    <owner>/<repo> of the repository the pull request targets
+  EIP_HEAD_REPO        <owner>/<repo> of the pull request head
+  EIP_PR_NUMBER        pull request number
+  EIP_HEAD_SHA         head commit of the pull request, as the event reports it
+  EIP_FINDINGS_PATH    findings.json (default: findings.json)
+  EIP_MAX_SUGGESTIONS  cap on suggestions per review, 1 to 20 (default 20)
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+DEFAULT_MAX = 20
+MAX_FIX_LINES = 10
+MAX_FIX_LENGTH = 4000
+MAX_TEXT = 300
+SECRET_RULE = "SecretScan"
+REVIEW_MARKER = "<!-- eip-suggestions:{sha} -->"
+COMMENT_MARKER = "<!-- eip-suggestion:{sha}:{key} -->"
+MARKER_PATTERN = re.compile(r"<!-- eip-suggestion:([0-9a-fA-F]+):([0-9a-f]{16}) -->")
+
+
+def notice(message):
+    print(f"::notice title=EIP suggestions::{message}")
+
+
+def md_escape(text):
+    """Escape untrusted text for inline Markdown, as MarkdownText.Escape does: no links, HTML, mentions or line breaks."""
+    out = []
+    previous_break = False
+    for ch in str(text):
+        if ch in "\r\n\t" or ord(ch) < 32 or ord(ch) == 127:
+            if not previous_break:
+                out.append(" ")
+            previous_break = True
+            continue
+        previous_break = False
+        if ch == "&":
+            out.append("&amp;")
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch == "@":
+            out.append("&#64;")
+        elif ch in "\\`*_{}[]()#+!|~":
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def suggestion_block(text):
+    """A suggestion block whose fence is longer than any run of backticks in the text, so the text cannot close it."""
+    text = text.replace("\r", "")
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    if text == "":
+        return f"{fence}suggestion\n{fence}"
+    return f"{fence}suggestion\n{text}\n{fence}"
+
+
+def safe_path(path):
+    return (
+        isinstance(path, str)
+        and path != ""
+        and not path.startswith("/")
+        and "\\" not in path
+        and ".." not in path.split("/")
+        and not any(ord(c) < 32 for c in path)
+    )
+
+
+def normalise(path):
+    return path.strip().replace("\\", "/") if isinstance(path, str) else ""
+
+
+def is_secret_finding(finding):
+    return finding.get("Rule") == SECRET_RULE or finding.get("sourcePlugin") == SECRET_RULE
+
+
+def read_fix(finding):
+    """The fix of a finding as (file, start, end, text, description), or None when it is missing or malformed."""
+    fix = finding.get("fix")
+    file = finding.get("File")
+    if not isinstance(fix, dict) or not safe_path(file):
+        return None
+    start, end, text = fix.get("startLine"), fix.get("endLine"), fix.get("replacementText")
+    if not (isinstance(start, int) and isinstance(end, int) and not isinstance(start, bool) and not isinstance(end, bool)):
+        return None
+    if start < 1 or end < start or end - start >= MAX_FIX_LINES or not isinstance(text, str):
+        return None
+    if len(text) > MAX_FIX_LENGTH or text.count("\n") + 1 > MAX_FIX_LINES:
+        return None
+    description = fix.get("description")
+    return file, start, end, text, description if isinstance(description, str) else ""
+
+
+def secret_guard(findings):
+    """Lines (and whole files, for a finding without a line) that a SecretScan finding flags, suppressed findings included."""
+    lines, files = set(), set()
+    for f in findings:
+        if not isinstance(f, dict) or not is_secret_finding(f):
+            continue
+        file = normalise(f.get("File")).lower()
+        line = f.get("Line")
+        if isinstance(line, int) and not isinstance(line, bool) and line > 0:
+            lines.add((file, line))
+        else:
+            files.add(file)
+    return lines, files
+
+
+def select_fixes(doc, cap):
+    """Fixes to post, in findings order: not suppressed, not secret related, valid, not overlapping an earlier one."""
+    findings = [f for f in doc.get("findings", []) if isinstance(f, dict)]
+    secret_lines, secret_files = secret_guard(findings)
+    changed = doc.get("changedFiles")
+    changed = {normalise(c) for c in changed} if isinstance(changed, list) else None
+    picked, taken = [], []
+    for f in findings:
+        if f.get("fix") is None or f.get("IsSuppressed") is True or is_secret_finding(f):
+            continue
+        fix = read_fix(f)
+        if fix is None:
+            continue
+        file, start, end, text, description = fix
+        key = normalise(file).lower()
+        if key in secret_files or any((key, n) in secret_lines for n in range(start, end + 1)):
+            continue
+        if changed is not None and normalise(file) not in changed:
+            continue
+        if any(t_file == key and not (end < t_start or start > t_end) for t_file, t_start, t_end in taken):
+            continue
+        taken.append((key, start, end))
+        picked.append({
+            "file": file, "start": start, "end": end, "text": text, "description": description,
+            "rule": str(f.get("Rule", "")), "severity": str(f.get("severity", "")), "message": str(f.get("Message", "")),
+        })
+    return picked[:cap], max(0, len(picked) - cap)
+
+
+def fix_key(fix):
+    raw = json.dumps([fix["file"], fix["start"], fix["end"], fix["text"], fix["rule"]], ensure_ascii=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def comment_body(sha, fix):
+    header = f"**EIP**: {md_escape(fix['rule'])}"
+    if fix["severity"]:
+        header += f" ({md_escape(fix['severity'])})"
+    parts = [COMMENT_MARKER.format(sha=sha, key=fix_key(fix)), header + " " + md_escape(fix["message"][:MAX_TEXT])]
+    description = fix["description"][:MAX_TEXT]
+    if description and description != fix["message"][:MAX_TEXT]:
+        parts.append(md_escape(description))
+    parts.append(suggestion_block(fix["text"]))
+    return "\n\n".join(parts)
+
+
+def review_comment(sha, fix):
+    comment = {"path": fix["file"], "line": fix["end"], "side": "RIGHT", "body": comment_body(sha, fix)}
+    if fix["start"] < fix["end"]:
+        comment["start_line"] = fix["start"]
+        comment["start_side"] = "RIGHT"
+    return comment
+
+
+def gh(args, payload=None):
+    try:
+        done = subprocess.run(["gh", *args], input=payload, capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.SubprocessError) as error:
+        return 127, "", str(error)
+    return done.returncode, done.stdout, done.stderr
+
+
+def existing_markers(repo, number):
+    """Markers (head sha, key) of EIP suggestion comments already on the pull request, or None when they cannot be listed."""
+    code, out, err = gh(["api", f"repos/{repo}/pulls/{number}/comments", "--paginate", "--jq", "[.[] | (.body // \"\")]"])
+    if code != 0:
+        return None, err
+    markers, decoder, position, text = set(), json.JSONDecoder(), 0, out
+    while position < len(text):
+        while position < len(text) and text[position].isspace():
+            position += 1
+        if position >= len(text):
+            break
+        try:
+            value, position = decoder.raw_decode(text, position)
+        except ValueError:
+            return None, "the comment list is not JSON"
+        if isinstance(value, list):
+            for body in value:
+                if isinstance(body, str):
+                    markers.update((m.group(1).lower(), m.group(2)) for m in MARKER_PATTERN.finditer(body))
+    return markers, ""
+
+
+def main():
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    head_repo = os.environ.get("EIP_HEAD_REPO", "")
+    number = os.environ.get("EIP_PR_NUMBER", "")
+    event_sha = os.environ.get("EIP_HEAD_SHA", "").strip().lower()
+    path = os.environ.get("EIP_FINDINGS_PATH", "findings.json")
+    try:
+        cap = max(1, min(DEFAULT_MAX, int(os.environ.get("EIP_MAX_SUGGESTIONS", DEFAULT_MAX))))
+    except ValueError:
+        cap = DEFAULT_MAX
+
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo) or not number.isdigit() or not re.fullmatch(r"[0-9a-f]{40}", event_sha):
+        notice("GITHUB_REPOSITORY, EIP_PR_NUMBER or EIP_HEAD_SHA is missing or malformed; no suggestions posted.")
+        return 0
+    if head_repo.lower() != repo.lower():
+        notice("The pull request does not come from this repository (a fork, or an unknown head repository); no suggestions posted.")
+        return 0
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        notice(f"{path} is missing or not JSON; no suggestions posted.")
+        return 0
+    if not isinstance(doc, dict):
+        notice(f"{path} is not a findings document; no suggestions posted.")
+        return 0
+
+    enabled = doc.get("suggestions")
+    if not (isinstance(enabled, dict) and enabled.get("enabled") is True):
+        notice("review.suggestions.enabled is not true in the effective policy; no suggestions posted.")
+        return 0
+    policy = doc.get("policy")
+    if not (isinstance(policy, dict) and policy.get("source") == "base"):
+        notice("The policy was not read from the base commit, so it cannot switch suggestions on; no suggestions posted.")
+        return 0
+    sha = str(doc.get("headSha", "")).strip().lower()
+    if sha != event_sha:
+        notice("findings.json was written for another head commit; no suggestions posted.")
+        return 0
+
+    fixes, over_cap = select_fixes(doc, cap)
+    if not fixes:
+        notice("No finding carries a fix that can be posted.")
+        return 0
+
+    markers, problem = existing_markers(repo, number)
+    if markers is None:
+        notice(f"The existing review comments could not be read ({problem.strip()[:200]}); no suggestions posted, so none are posted twice.")
+        return 0
+    fresh = [fix for fix in fixes if (sha, fix_key(fix)) not in markers]
+    if not fresh:
+        notice("The suggestions for this commit are already on the pull request.")
+        return 0
+
+    body = REVIEW_MARKER.format(sha=sha) + f"\n\nEIP suggests {len(fresh)} fix{'' if len(fresh) == 1 else 'es'} for added lines. Review each one before you commit it."
+    if over_cap:
+        body += f"\n\n{over_cap} more fix{'' if over_cap == 1 else 'es'} not shown (at most {cap} per review); see `findings.json` or `results.sarif`."
+    review = {"commit_id": sha, "event": "COMMENT", "body": body, "comments": [review_comment(sha, fix) for fix in fresh]}
+    code, _, err = gh(["api", "--method", "POST", f"repos/{repo}/pulls/{number}/reviews", "--input", "-"], json.dumps(review))
+    if code == 0:
+        notice(f"Posted {len(fresh)} suggestion{'' if len(fresh) == 1 else 's'} in one review.")
+        return 0
+    if "403" in err or "Resource not accessible" in err:
+        notice("The token cannot write pull requests (a read-only token, as for Dependabot or a restricted caller); no suggestions posted.")
+        return 0
+    if "422" not in err:
+        notice(f"GitHub refused the review ({err.strip()[:200]}); no suggestions posted.")
+        return 0
+
+    # One comment on a line outside the diff makes GitHub refuse the whole review; post the comments one by one instead.
+    posted = 0
+    for fix in fresh:
+        single = review_comment(sha, fix)
+        single["commit_id"] = sha
+        code, _, _ = gh(["api", "--method", "POST", f"repos/{repo}/pulls/{number}/comments", "--input", "-"], json.dumps(single))
+        posted += 1 if code == 0 else 0
+    notice(f"GitHub refused the batch; posted {posted} of {len(fresh)} suggestions one by one.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

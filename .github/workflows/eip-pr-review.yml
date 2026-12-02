@@ -98,6 +98,11 @@ on:
         required: false
         default: ""
         type: string
+      suggestions:
+        description: "If true, post the fixes that findings carry (custom rules with a replacement) as suggestion comments in one pull request review, at most 20, once per head commit. It is the first of two opt-ins: the policy must also set review.suggestions.enabled to true, and the policy must be read from the base commit (policy-source base). Skipped for fork pull requests, and when the token cannot write pull requests. Off by default. Requires eip-ref."
+        required: false
+        default: false
+        type: boolean
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -864,6 +869,24 @@ jobs:
               if (err.response) console.error("Status:", err.response.status, "data:", JSON.stringify(err.response.data));
               throw err;
             }
+
+      # Opt-in (suggestions input and review.suggestions.enabled in the base policy). Posts the fixes in findings.json as suggestion comments in
+      # one review. The script runs from the EIP checkout, not from the pull request, and reads the host's findings.json. It posts nothing for a fork
+      # pull request, a policy that is not from the base commit, a head commit that findings.json does not describe, or a fix already posted for this
+      # head commit. The token needs pull-requests: write; a read-only token (Dependabot, a restricted caller) is a notice. The step never fails the job.
+      - name: Post fix suggestions
+        if: ${{ inputs.suggestions == true && inputs.eip-ref != '' && github.event.pull_request.head.repo.fork == false && always() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EIP_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_FINDINGS_PATH: findings.json
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/post-suggestions.py
+        run: python3 "${EIP_SCRIPT}"
+        continue-on-error: true
 
       # --- Gate (bootstrap path only) ---
       - name: Enforce gate (non-advisory mode)

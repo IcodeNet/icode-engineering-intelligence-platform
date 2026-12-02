@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
@@ -100,8 +101,26 @@ public static class ArtifactWriter
             }).ToList()
         };
 
-        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(path, json);
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        // Optional properties of schema 1.4 that appear only when they apply: a finding's machine-applicable fix, and the policy's
+        // review.suggestions.enabled for the workflow step that posts suggestions.
+        var root = JsonSerializer.SerializeToNode(payload, options)!.AsObject();
+        if (metadata?.SuggestionsEnabled == true)
+            root["suggestions"] = new JsonObject { ["enabled"] = true };
+        var findingNodes = root["findings"]!.AsArray();
+        for (var i = 0; i < findings.Count; i++)
+        {
+            if (findings[i].Fix is not { } fix)
+                continue;
+            findingNodes[i]!.AsObject()["fix"] = new JsonObject
+            {
+                ["startLine"] = fix.StartLine,
+                ["endLine"] = fix.EndLine,
+                ["replacementText"] = fix.ReplacementText,
+                ["description"] = fix.Description
+            };
+        }
+        File.WriteAllText(path, root.ToJsonString(options));
     }
 
     private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata)
@@ -244,6 +263,8 @@ public sealed record ArtifactMetadata
     public PrRiskMetricsSummary? PrRiskMetrics { get; init; }
     /// <summary>Effective-policy hash and EIP build identity, written to findings.json and run-summary.json.</summary>
     public RunStamp? Stamp { get; init; }
+    /// <summary>True when the effective policy sets <c>review.suggestions.enabled</c>; <c>findings.json</c> then has <c>suggestions: { enabled: true }</c>.</summary>
+    public bool SuggestionsEnabled { get; init; }
 }
 
 public sealed record PrRiskMetricsSummary

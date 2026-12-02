@@ -89,6 +89,7 @@
               "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor.", "type": "string"},
               "message": {"description": "Finding message. Default: Custom rule '<id>' matched.", "type": "string"},
               "suggestion": {"description": "How to fix it.", "type": "string"},
+              "replacement": {"description": "Optional regular expression replacement ($1, ${name}, $& and $$) applied to the matched line; the result is the fix that findings.json, results.sarif and, when review.suggestions is on, a pull request suggestion carry. An empty text removes the line. At most 500 characters and 10 lines. Only a matched added line gets a fix.", "type": "string"},
               "addedLinesOnly": {"description": "true (default): match the added lines of the pull request diff. false: match every line of each changed file.", "type": ["boolean", "integer", "string"]}
             },
             "additionalProperties": false
@@ -292,6 +293,19 @@
     "incidentFeedback": {
       "type": "object",
       "properties": {"enabled": {"type": ["boolean", "integer", "string"]}, "incidentDataPath": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "review": {
+      "description": "How the workflow presents findings on the pull request.",
+      "type": "object",
+      "properties": {
+        "suggestions": {
+          "description": "Post the fixes of findings as suggestion comments in one pull request review. Off by default. It also needs the suggestions input of the reusable workflow, a policy read from the base commit, a pull request from the same repository and a token that can write pull requests.",
+          "type": "object",
+          "properties": {"enabled": {"type": ["boolean", "integer", "string"]}},
+          "additionalProperties": false
+        }
+      },
       "additionalProperties": false
     }
   },

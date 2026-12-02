@@ -274,4 +274,65 @@ public class ArtifactWriterTests : IDisposable
         Assert.True(arr[3].GetProperty("advisoryOnly").GetBoolean());
         Assert.False(arr[4].GetProperty("advisoryOnly").GetBoolean());
     }
+
+
+    private static Finding FixFinding(string id, FindingFix? fix) => new()
+    {
+        Id = id, Severity = Severity.Minor, Rule = id, Message = "m", File = "src/app.ts", Category = "CustomRule", Line = fix?.StartLine, Fix = fix
+    };
+
+    [Fact]
+    public void Write_FindingWithFix_HasAFixObject_AndOtherFindingsHaveNone()
+    {
+        var withFix = FixFinding("Custom-a", new FindingFix { StartLine = 4, EndLine = 4, ReplacementText = "  let a = 1;", Description = "Use let." });
+        var without = FixFinding("Custom-b", null);
+
+        ArtifactWriter.Write(_outputDir, new[] { withFix, without });
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
+        Assert.Equal("1.4", doc.RootElement.GetProperty("schemaVersion").GetString());
+        var findings = doc.RootElement.GetProperty("findings");
+        var fix = findings[0].GetProperty("fix");
+        Assert.Equal(4, fix.GetProperty("startLine").GetInt32());
+        Assert.Equal(4, fix.GetProperty("endLine").GetInt32());
+        Assert.Equal("  let a = 1;", fix.GetProperty("replacementText").GetString());
+        Assert.Equal("Use let.", fix.GetProperty("description").GetString());
+        Assert.Equal("Custom-a", findings[0].GetProperty("Id").GetString());
+        Assert.False(findings[1].TryGetProperty("fix", out _));
+        Assert.Equal("Custom-b", findings[1].GetProperty("Id").GetString());
+    }
+
+    [Fact]
+    public void Write_EmptyFixText_IsKept()
+    {
+        ArtifactWriter.Write(_outputDir, new[] { FixFinding("Custom-a", new FindingFix { StartLine = 2, EndLine = 2, ReplacementText = "" }) });
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
+        var fix = doc.RootElement.GetProperty("findings")[0].GetProperty("fix");
+        Assert.Equal("", fix.GetProperty("replacementText").GetString());
+        Assert.Equal(JsonValueKind.Null, fix.GetProperty("description").ValueKind);
+    }
+
+    [Fact]
+    public void Write_WithoutFixes_AddsNoFixOrSuggestionsProperty()
+    {
+        ArtifactWriter.Write(_outputDir, new[] { FixFinding("Custom-b", null) }, new ArtifactMetadata { RunId = "1" });
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
+        Assert.False(doc.RootElement.TryGetProperty("suggestions", out _));
+        Assert.False(doc.RootElement.GetProperty("findings")[0].TryGetProperty("fix", out _));
+        Assert.Equal("1", doc.RootElement.GetProperty("runId").GetString());
+    }
+
+    [Fact]
+    public void Write_SuggestionsEnabled_IsRecordedOnlyWhenTheMetadataSaysSo()
+    {
+        ArtifactWriter.Write(_outputDir, Array.Empty<Finding>(), new ArtifactMetadata { SuggestionsEnabled = true });
+        using (var on = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json"))))
+            Assert.True(on.RootElement.GetProperty("suggestions").GetProperty("enabled").GetBoolean());
+
+        ArtifactWriter.Write(_outputDir, Array.Empty<Finding>(), new ArtifactMetadata { SuggestionsEnabled = false });
+        using var off = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
+        Assert.False(off.RootElement.TryGetProperty("suggestions", out _));
+    }
 }

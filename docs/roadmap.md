@@ -50,6 +50,7 @@ Room to grow without reworking the core.
 - Cross-repo boundary checks; work-item linkage and incident correlation hooks
 - Import-aware architecture rules: `architecture.matchMode: imports` reads the import statements of C#, TypeScript, JavaScript, Python and Java files (comments and strings ignored), resolves relative imports and tsconfig path aliases, checks added lines only and reports the resolved import at its line; `substring` is the default and the fallback for other languages
 - Custom rules in policy: regex rules with a path scope, severity, message, suggestion and an added-lines or whole-file scope, run with a match timeout through the same suppression, fingerprint and SARIF path as the built-in checks
+- Fix suggestions: a custom rule with a `replacement` gives its finding a patch for the matched added line (`fix` in `findings.json`, `fixes` in `results.sarif`), never for a secret; with `review.suggestions.enabled` in the policy and `suggestions: true` in the workflow, the patches are posted as suggestion blocks in one review (at most 20, once per head commit, skipped for fork pull requests). See [Fixes and suggestions](wiki/Policy-cookbook.md#fixes-and-suggestions)
 - SARIF ingest: the `ingest` policy section reads SARIF 2.1.0 files from the directory in `EIP_INGEST_DIR` (outside the checkout), maps scanner levels to EIP severities and reports the results as findings with a per-source advisory switch, scope and suppression setting. See [Ingest scanner results](wiki/Ingest-scanner-results.md). The `ingest-artifacts` input of the reusable workflow downloads scanner artefacts of the same run into that directory.
 
 ## Phase 4: AI and analytics (current)
@@ -89,7 +90,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 | **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Trends across runs are in the [trend report](wiki/Trend-report.md). Per-finding outcomes (fixed, suppressed or present at merge or close, with a fix rate per rule) are in the trend report. Remaining: the workflow publishes the default branch baseline automatically. |
 | **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
 | **Leadership dashboard** | Aggregate run summaries across repositories into risk, quality and trend views. |
-| **Suggested fixes** | For a subset of deterministic rules, include a suggested patch or "how to fix" note. |
+| **Suggested fixes** | Partly delivered: custom rules with a `replacement` carry a patch and can post it as a suggestion on the pull request. Remaining: patches for built-in rules where the fix is exact. |
 
 ### Scale and ecosystem
 

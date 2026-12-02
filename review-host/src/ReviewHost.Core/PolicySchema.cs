@@ -52,7 +52,7 @@ public static class PolicySchema
         Obj("secretScan", B("enabled"), S("severity"), Items("patterns", S("id"), S("regex"))),
         Obj("customRules",
             B("enabled"),
-            Items("rules", S("id"), S("pattern"), L("include"), L("exclude"), S("severity"), S("message"), S("suggestion"), B("addedLinesOnly"))),
+            Items("rules", S("id"), S("pattern"), L("include"), L("exclude"), S("severity"), S("message"), S("suggestion"), S("replacement"), B("addedLinesOnly"))),
         Obj("testExpectation", B("enabled"), L("watchPathPrefixes"), L("testPathPrefixes"), L("testFileNameRegexes")),
         Obj("prRisk",
             B("enabled"),
@@ -91,7 +91,8 @@ public static class PolicySchema
         Obj("businessContext",
             B("enabled"), B("workItemLinkCheckEnabled"), B("workItemRequireRef"), S("workItemBaseUrl"),
             B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
-        Obj("incidentFeedback", B("enabled"), S("incidentDataPath")));
+        Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
+        Obj("review", Obj("suggestions", B("enabled"))));
 
     /// <summary>
     /// Keys that no check reads. The validator reports each with <c>has no effect</c> instead of <c>unknown key</c>,

@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
+- The sections are `gate`, `architecture`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback` and `review`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -26,6 +26,7 @@ Defaults that matter when you write a section:
 | `crossRepo` | `enabled` | Off |
 | `businessContext` | `enabled` | Off |
 | `incidentFeedback` | `enabled` | Off |
+| `review` | `suggestions.enabled` | Off |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
 | `gate` | `newFindingsOnly` | `false` |
@@ -194,6 +195,7 @@ customRules:
 | `rules[].severity` | `Info`, `Minor`, `Major` or `Blocker`, in any case. | `Minor` |
 | `rules[].message` | The finding message. | `Custom rule '<id>' matched.` |
 | `rules[].suggestion` | How to fix it. | None |
+| `rules[].replacement` | A regular expression replacement that gives the finding a fix. See [Fixes and suggestions](#fixes-and-suggestions). | None |
 | `rules[].addedLinesOnly` | `true`: match the lines the pull request adds. `false`: match every line of each changed file. | `true` |
 
 How a rule runs:
@@ -210,6 +212,7 @@ Configuration problems are reported, never thrown. Each one is an Info `EIP-Conf
 
 - A rule with a missing, malformed or repeated `id`, a missing, over-long or invalid `pattern`, or too many or over-long globs is skipped, and the other rules still run. A bad regular expression reads `customRules.rules[1] (id 'x'): pattern is not a valid regular expression (<reason>); rule skipped`.
 - An unknown `severity` becomes `Minor`, and an `addedLinesOnly` value that is not a boolean becomes `true`, each with a finding.
+- A `replacement` that cannot be used is dropped with a finding (`replacement is not usable (<reason>); the rule runs without a fix`), and the rule still reports.
 - A rule whose pattern runs past the match timeout on one line is skipped for the rest of the run, with one finding for that rule.
 
 Safety limits, because the policy can come from a pull request:
@@ -228,6 +231,8 @@ Safety limits, because the policy can come from a pull request:
 | Characters matched per line | The first 2,000 |
 | Custom findings per run | 500 |
 | Message and suggestion | Cut to 500 characters; control characters become spaces, and bidirectional and zero-width characters are removed |
+| Replacement | 500 characters and 10 lines; a replacement with a control, bidirectional or zero-width character is dropped |
+| Fix | 4,000 characters and 10 lines after the replacement is applied; a longer fix is not reported, and the finding still is |
 
 Patterns that the linear-time (non-backtracking) regular expression engine supports run on it. Patterns with lookarounds, backreferences or atomic groups, such as `todo-without-ticket` below, run on the backtracking engine, where the match timeout and the time budgets are the protection.
 
@@ -257,6 +262,49 @@ customRules:
       severity: Major
       message: 'Files that import @acme/legacy-client must move to the orders client.'
 ```
+
+### Fixes and suggestions
+
+A rule with a `replacement` knows the fix. The replacement is a .NET regular expression replacement that is applied to the matched line, and the result is a fix that travels with the finding:
+
+```yaml
+customRules:
+  enabled: true
+  rules:
+    - id: no-var
+      pattern: '^(\s*)var\s+(\w+)'
+      severity: Minor
+      message: 'Use let or const instead of var.'
+      replacement: '${1}let $2'
+    - id: no-debugger
+      pattern: '^\s*debugger;\s*$'
+      severity: Major
+      message: 'Remove debugger statements.'
+      replacement: ''
+review:
+  suggestions:
+    enabled: true
+```
+
+- **Substitutions.** `$1` and `${name}` insert a group of the pattern, `$&` inserts the whole match and `$$` inserts a dollar sign. A reference to a group that the pattern does not have, and the substitutions `` $` ``, `$'`, `$+` and `$_` (which paste text from outside the match), are refused. Only the matched part of the line changes, so the indentation and the rest of the line stay as written. Every match in the line is replaced.
+- **Empty replacement.** `replacement: ''` removes the line. A replacement can hold line breaks (`"first\nsecond"`), up to 10 lines. One trailing line break, as a YAML block scalar leaves, is dropped.
+- **Added lines only.** A fix is reported only for a matched line that the pull request adds, because a suggestion can be placed only on added lines. A whole-file rule (`addedLinesOnly: false`) that matches a line the pull request did not add reports the finding without a fix, and so does a rule that runs without a diff, a line over 2,000 characters, a replacement that changes nothing and a result over the fix limits.
+- **Never a secret.** A `SecretScan` finding never has a fix, and no finding has one on a line that `SecretScan` flags, because a fix repeats the text of its line.
+- **Artefacts.** `findings.json` gives the finding a `fix` object (`startLine`, `endLine`, `replacementText`, `description`; present only when there is a fix), and `results.sarif` gives the result a `fixes` entry with an `artifactChanges` replacement whose `deletedRegion` covers the lines with their line breaks. Both stay at schema 1.4 because the field is optional.
+
+To show the fixes on the pull request, turn on both opt-ins:
+
+1. Set `review.suggestions.enabled: true` in the policy.
+2. Set `suggestions: true` under `with:` in the caller of the reusable workflow, next to `eip-ref` (the Review Host path).
+
+The workflow then posts the fixes as `suggestion` blocks in one review, at most 20, so the author can apply each with GitHub's "Commit suggestion". It posts nothing, and logs a notice, when:
+
+- the pull request comes from a fork, because the token cannot write there;
+- the policy does not come from the base commit (`policy-source: base`, the default), so a pull request cannot switch the feature on for itself;
+- the token cannot write pull requests (a Dependabot run, or a caller that grants `pull-requests: read` only);
+- the same fix was already posted for the head commit, so a re-run does not repeat it; a new commit gets its own comments, and GitHub marks the old ones outdated.
+
+A finding that is suppressed gets no comment. The comment text is escaped, and a replacement that contains backticks is placed inside a longer fence, so it cannot close the block early. If GitHub refuses the review because a line is outside the diff, the script posts the comments one by one and skips the ones GitHub refuses.
 
 ## Suppressions with expiry
 

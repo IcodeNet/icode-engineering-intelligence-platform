@@ -370,4 +370,14 @@ public class PolicyBooleanParsingTests : IDisposable
         Assert.Empty(PolicyLoader.GetBooleanWarnings("/nonexistent/policy.yml"));
         Assert.Empty(PolicyLoader.GetBooleanWarnings(WriteTempYaml("gate:\n  failThreshold: Major\ninlineSuppressions: {}\n")));
     }
+
+    [Fact]
+    public void GetBooleanWarnings_ReviewSuggestionsEnabled_ReportsAnUnrecognisedValue_AndTheFeatureStaysOff()
+    {
+        var path = WriteTempYaml("review:\n  suggestions:\n    enabled: maybe\n");
+
+        Assert.Equal("review.suggestions.enabled: 'maybe' is not a boolean; using false", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
+        Assert.False(PolicyLoader.LoadReviewSuggestions(path).Enabled);
+        Assert.Empty(PolicyLoader.GetBooleanWarnings(WriteTempYaml("review:\n  suggestions:\n    enabled: true\n")));
+    }
 }

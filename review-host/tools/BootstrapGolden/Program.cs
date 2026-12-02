@@ -69,7 +69,13 @@ internal static class Program
 
                 var output = GoldenCaseEngine.Run(input, tempPaths);
                 var actual = output.Findings
-                    .Select(f => new ExpectedFinding { Id = f.Id, File = string.IsNullOrEmpty(f.File) ? null : f.File, Line = f.Line })
+                    .Select(f => new ExpectedFinding
+                    {
+                        Id = f.Id,
+                        File = string.IsNullOrEmpty(f.File) ? null : f.File,
+                        Line = f.Line,
+                        Fix = f.Fix == null ? null : new ExpectedFix { StartLine = f.Fix.StartLine, EndLine = f.Fix.EndLine, ReplacementText = f.Fix.ReplacementText }
+                    })
                     .ToList();
                 var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
 
@@ -117,10 +123,7 @@ internal static class Program
         var unmatched = 0;
         foreach (var a in output.Findings)
         {
-            var idx = remaining.FindIndex(e =>
-                string.Equals(e.Id, a.Id, StringComparison.Ordinal)
-                && (e.File == null || string.Equals(e.File, a.File, StringComparison.OrdinalIgnoreCase))
-                && (e.Line == null || e.Line == a.Line));
+            var idx = remaining.FindIndex(e => e.Matches(a));
             if (idx >= 0)
                 remaining.RemoveAt(idx);
             else

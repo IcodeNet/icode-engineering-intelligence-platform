@@ -235,4 +235,31 @@ public class SecretScanSkillTests : IDisposable
             try { Directory.Delete(dir, true); } catch { }
         }
     }
+
+
+    [Fact]
+    public void SecretFindings_NeverCarryAFix()
+    {
+        // A fix would repeat the line that holds the secret, so the secret scan never offers one.
+        var policy = WriteTempPolicy("""
+            secretScan:
+              enabled: true
+              severity: Blocker
+              patterns:
+                - id: AwsKey
+                  regex: "AKIA[0-9A-Z]{16}"
+            """);
+        var diff = """
+            +++ b/src/config.ts
+            @@ -0,0 +1,2 @@
+            +const key = "AKIA1234567890ABCDEF";
+            +const other = "AKIA0987654321FEDCBA";
+            """;
+        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, UnifiedDiff = diff, ChangedFiles = new[] { "src/config.ts" } };
+
+        var findings = new SecretScanSkill().Evaluate(ctx);
+
+        Assert.Equal(2, findings.Count);
+        Assert.All(findings, f => Assert.Null(f.Fix));
+    }
 }

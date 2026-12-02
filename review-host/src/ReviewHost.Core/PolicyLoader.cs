@@ -244,6 +244,9 @@ public static class PolicyLoader
                 Check(section, sectionName + ".", key, IsFailClosed(sectionName, key) ? false : def);
         }
 
+        if (GetSection(root, "review") is { } review && review.TryGetValue("suggestions", out var suggestionsNode) && suggestionsNode is Dictionary<object, object> suggestions)
+            Check(suggestions, "review.suggestions.", "enabled", false);
+
         if (GetSection(root, "plugins") is { } plugins)
         {
             foreach (var kv in plugins)
@@ -959,10 +962,10 @@ public static class PolicyLoader
 
     /// <summary>
     /// Load and validate the customRules section: <c>enabled</c> and a <c>rules</c> list of
-    /// <c>id</c>, <c>pattern</c>, <c>include</c>, <c>exclude</c>, <c>severity</c>, <c>message</c>, <c>suggestion</c> and <c>addedLinesOnly</c>.
+    /// <c>id</c>, <c>pattern</c>, <c>include</c>, <c>exclude</c>, <c>severity</c>, <c>message</c>, <c>suggestion</c>, <c>replacement</c> and <c>addedLinesOnly</c>.
     /// A rule with a missing, malformed or duplicate id, a missing, over-long or invalid pattern, or an unusable glob is skipped and
     /// reported in <see cref="CustomRulesConfig.Warnings"/>; the other rules still run. An unknown severity becomes Minor and a
-    /// non-boolean <c>addedLinesOnly</c> becomes true, each with a warning. Rules past <see cref="CustomRuleLimits.MaxRules"/> are ignored.
+    /// non-boolean <c>addedLinesOnly</c> becomes true, each with a warning. A <c>replacement</c> that fails <see cref="TryReadReplacement"/> is dropped with a warning and the rule still runs without a fix. Rules past <see cref="CustomRuleLimits.MaxRules"/> are ignored.
     /// A missing section, or <c>enabled: false</c>, returns a disabled config with no warnings.
     /// </summary>
     public static CustomRulesConfig LoadCustomRules(string policyPath)
@@ -1054,6 +1057,15 @@ public static class PolicyLoader
                     warnings.Add($"{loc}: addedLinesOnly '{SanitiseForMessage(aloText)}' is not a boolean; using true");
             }
 
+            string? replacement = null;
+            if (GetString(d, "replacement") is { } replacementText)
+            {
+                if (TryReadReplacement(replacementText, regex, out var cleanedReplacement, out var replacementProblem))
+                    replacement = cleanedReplacement;
+                else
+                    warnings.Add($"{loc}: replacement is not usable ({replacementProblem}); the rule runs without a fix");
+            }
+
             rules.Add(new CustomRule
             {
                 Id = id,
@@ -1063,10 +1075,116 @@ public static class PolicyLoader
                 Severity = severity,
                 Message = CleanText(GetString(d, "message")),
                 Suggestion = CleanText(GetString(d, "suggestion")),
+                Replacement = replacement,
                 AddedLinesOnly = addedLinesOnly
             });
         }
         return new CustomRulesConfig { Enabled = true, Rules = rules, Warnings = warnings };
+    }
+
+    /// <summary>
+    /// Checks the <c>replacement</c> of a custom rule against its compiled <paramref name="pattern"/>. Line breaks are normalised to <c>\n</c> and one
+    /// trailing line break is dropped (a YAML block scalar ends with one). The replacement is refused when it is longer than
+    /// <see cref="CustomRuleLimits.MaxReplacementLength"/> characters or has more than <see cref="CustomRuleLimits.MaxFixLines"/> lines, holds a control
+    /// character other than a line break or a tab, or a format character (bidirectional controls and zero-width characters can disguise code), or uses a
+    /// substitution that this feature does not support or that names a group the pattern does not have. Supported substitutions are <c>$n</c>, <c>${name}</c>,
+    /// <c>$&amp;</c> and <c>$$</c>; <c>$`</c>, <c>$'</c>, <c>$+</c> and <c>$_</c> paste text from outside the match and are refused. An empty replacement is valid and removes the line.
+    /// </summary>
+    internal static bool TryReadReplacement(string value, System.Text.RegularExpressions.Regex pattern, out string replacement, out string problem)
+    {
+        replacement = "";
+        problem = "";
+        var text = value.Replace("\r\n", "\n");
+        if (text.EndsWith('\n'))
+            text = text[..^1];
+        if (text.Length > CustomRuleLimits.MaxReplacementLength)
+        {
+            problem = $"longer than {CustomRuleLimits.MaxReplacementLength} characters";
+            return false;
+        }
+        if (text.Count(c => c == '\n') + 1 > CustomRuleLimits.MaxFixLines)
+        {
+            problem = $"more than {CustomRuleLimits.MaxFixLines} lines";
+            return false;
+        }
+        foreach (var c in text)
+        {
+            if (c is '\n' or '\t')
+                continue;
+            if (IsUnsafeForMessage(c))
+            {
+                problem = "it holds a control, invisible or direction-changing character";
+                return false;
+            }
+        }
+
+        var groups = pattern.GetGroupNumbers();
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] != '$' || i + 1 >= text.Length)
+                continue;
+            var next = text[i + 1];
+            if (next is '$' or '&')
+            {
+                i++;
+            }
+            else if (next is '`' or '\'' or '+' or '_')
+            {
+                problem = $"the substitution '${next}' is not supported";
+                return false;
+            }
+            else if (next is >= '0' and <= '9')
+            {
+                var end = i + 1;
+                while (end < text.Length && text[end] is >= '0' and <= '9')
+                    end++;
+                if (end - (i + 1) > 3 || !groups.Contains(int.Parse(text[(i + 1)..end], System.Globalization.CultureInfo.InvariantCulture)))
+                {
+                    problem = $"'{text[i..end]}' names a group that the pattern does not have";
+                    return false;
+                }
+                i = end - 1;
+            }
+            else if (next == '{')
+            {
+                var close = text.IndexOf('}', i + 2);
+                var name = close < 0 ? "" : text[(i + 2)..close];
+                var known = name.Length > 0 && name.Length <= 64
+                    && (name.All(char.IsAsciiDigit)
+                        ? name.Length <= 3 && groups.Contains(int.Parse(name, System.Globalization.CultureInfo.InvariantCulture))
+                        : pattern.GroupNumberFromName(name) >= 0);
+                if (!known)
+                {
+                    problem = "a '${...}' substitution does not name a group of the pattern";
+                    return false;
+                }
+                i = close;
+            }
+        }
+
+        replacement = text;
+        return true;
+    }
+
+    /// <summary>
+    /// Reads <c>review.suggestions.enabled</c>: whether the workflow may post the fixes of the findings as suggestions on the pull request.
+    /// Off unless the value is a recognised true spelling; a missing file, section or key, or an unrecognised value, is off.
+    /// </summary>
+    public static ReviewSuggestionsConfig LoadReviewSuggestions(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReviewSuggestionsConfig();
+        var review = GetSection(DeserializeRoot(policyPath), "review");
+        if (review == null || !review.TryGetValue("suggestions", out var node))
+            return new ReviewSuggestionsConfig();
+        Dictionary<object, object>? suggestions = null;
+        if (node is Dictionary<object, object> map)
+            suggestions = map;
+        else if (node is Dictionary<string, object> stringMap)
+            suggestions = stringMap.ToDictionary(kv => (object)kv.Key, kv => kv.Value);
+        return suggestions == null
+            ? new ReviewSuggestionsConfig()
+            : new ReviewSuggestionsConfig { Enabled = GetBool(suggestions, "enabled", false) };
     }
 
     /// <summary>

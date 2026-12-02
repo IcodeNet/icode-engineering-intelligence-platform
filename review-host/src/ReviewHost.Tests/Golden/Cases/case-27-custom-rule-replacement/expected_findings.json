@@ -1,0 +1,27 @@
+[
+  {
+    "Id": "Custom-no-var",
+    "File": "src/orders/total.ts",
+    "Line": 4,
+    "Fix": {
+      "StartLine": 4,
+      "EndLine": 4,
+      "ReplacementText": "  let sum = 0;"
+    }
+  },
+  {
+    "Id": "Custom-no-todo",
+    "File": "src/orders/total.ts",
+    "Line": 6
+  },
+  {
+    "Id": "Custom-no-debugger",
+    "File": "src/orders/total.ts",
+    "Line": 7,
+    "Fix": {
+      "StartLine": 7,
+      "EndLine": 7,
+      "ReplacementText": ""
+    }
+  }
+]
