@@ -130,6 +130,9 @@ jobs:
       - name: Test generate-sbom.sh (stub CycloneDX, file name, checksum, validation, pinned tool install)
         run: bash .github/scripts/tests/test-generate-sbom.sh
 
+      - name: Test check-archive-digest.sh (unchanged archive passes, a changed archive or checksum fails)
+        run: bash .github/scripts/tests/test-check-archive-digest.sh
+
       - name: Test extract-release-notes.sh (changelog sections, heading forms, fallbacks)
         run: bash .github/scripts/tests/test-extract-release-notes.sh
 

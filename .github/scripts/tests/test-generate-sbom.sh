@@ -72,7 +72,7 @@ else
   fail "a valid SBOM is accepted"; cat "${root}/sbom.log"
 fi
 args="$(cat "${root}/args.txt" 2>/dev/null || true)"
-for want in "review-host/src/ReviewHost/ReviewHost.csproj" "--output-format json" "--filename ${sbom}" "--set-name ReviewHost" "--set-version 1.2.0-rc.1"; do
+for want in "review-host/src/ReviewHost/ReviewHost.csproj" "--output-format json" "--filename ${sbom}" "--set-name ReviewHost" "--set-version 1.2.0-rc.1" "--disable-package-restore"; do
   [[ "${args}" == *"${want}"* ]] && pass "tool argument: ${want}" || { fail "tool argument missing: ${want}"; echo "  args: ${args}"; }
 done
 [[ "$(ls "${root}/out1" | sort | tr '\n' ' ')" == "${sbom} ${sbom}.sha256 " ]] && pass "the output directory holds the SBOM and its checksum only" || fail "the output directory holds the SBOM and its checksum only"

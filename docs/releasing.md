@@ -15,7 +15,7 @@ A tag with a suffix after the version (`v1.2.0-rc.1`) is published as a pre-rele
 
 ## The SBOM
 
-`.github/scripts/generate-sbom.sh <version> <out-dir>` generates the SBOM with the [CycloneDX .NET tool](https://github.com/CycloneDX/cyclonedx-dotnet) (the NuGet package `CycloneDX`, command `dotnet-CycloneDX`), pinned to an exact version in the script and installed into a temporary directory. It writes `eip-review-host-linux-x64.cdx.json` and its checksum, and fails (leaving no file) unless the document parses, is a CycloneDX document, names `ReviewHost` at the release version as `metadata.component`, and lists at least one named component. `release.yml` runs it after the smoke test, so a binary that fails its check gets neither attestation. The `Attest the SBOM` step (`actions/attest-sbom`, pinned to a full commit SHA) runs in the build job with the permissions that the provenance attestation already needs (`id-token: write`, `attestations: write`); the upload job still writes `contents` only.
+`.github/scripts/generate-sbom.sh <version> <out-dir>` generates the SBOM with the [CycloneDX .NET tool](https://github.com/CycloneDX/cyclonedx-dotnet) (the NuGet package `CycloneDX`, command `dotnet-CycloneDX`), pinned to an exact version in the script and installed into a temporary directory. It writes `eip-review-host-linux-x64.cdx.json` and its checksum, and fails (leaving no file) unless the document parses, is a CycloneDX document, names `ReviewHost` at the release version as `metadata.component`, and lists at least one named component. The tool does not restore packages (`--disable-package-restore`): it reads the assets file of the release build's `-r linux-x64` restore. `release.yml` records the archive digest after the smoke test, runs the script, then `check-archive-digest.sh` fails the job unless the archive and its checksum file still match the recorded digest. A binary that fails its smoke test or that changed gets neither attestation, and both attestations name the recorded digest (`subject-digest`) instead of a file on disk. The `Attest the SBOM` step (`actions/attest`, pinned to a full commit SHA) runs in the build job with the permissions that the provenance attestation already needs (`id-token: write`, `attestations: write`); the upload job still writes `contents` only.
 
 To check a downloaded release, verify the archive as before, then verify the SBOM attestation for the same archive and the checksum of the SBOM file:
 
@@ -27,7 +27,13 @@ gh attestation verify eip-review-host-linux-x64.tar.gz --repo IcodeNet/icode-eng
 sha256sum -c eip-review-host-linux-x64.cdx.json.sha256
 ```
 
-`--format json` prints the verified statement; its `predicate` is the SBOM that the workflow attested, which must equal the attached `eip-review-host-linux-x64.cdx.json`.
+`sha256sum -c` shows that the two SBOM assets agree with each other. To show that the attested SBOM is the attached file, compare them as JSON (the statement is not byte for byte the file):
+
+```bash
+diff <(gh attestation verify eip-review-host-linux-x64.tar.gz --repo IcodeNet/icode-engineering-intelligence-platform \
+    --predicate-type https://cyclonedx.org/bom --format json | jq -S '.[0].verificationResult.statement.predicate') \
+  <(jq -S . eip-review-host-linux-x64.cdx.json) && echo "the attested SBOM is the attached file"
+```
 
 ## Versions
 
@@ -44,7 +50,7 @@ The tag names the version, and the binary reports it.
 
 ## Checks before a tag
 
-- The `EIP CI` workflow runs the .NET tests (including `EipVersionTests`, which compares the SARIF driver version with `EipVersion.Current`), the shell tests for `build-release.sh`, `generate-sbom.sh`, `extract-release-notes.sh` and `check-release-binary.sh`, and a structure test for `release.yml` and the dry run (trigger, permissions, step order, pre-release and notes logic).
+- The `EIP CI` workflow runs the .NET tests (including `EipVersionTests`, which compares the SARIF driver version with `EipVersion.Current`), the shell tests for `build-release.sh`, `generate-sbom.sh`, `check-archive-digest.sh`, `extract-release-notes.sh` and `check-release-binary.sh`, and a structure test for `release.yml` and the dry run (trigger, permissions, step order, pre-release and notes logic).
 - The release workflow itself runs the same fixture check (`check-release-binary.sh`) on the built archive before it attests and publishes, so a binary that fails to start, reports the wrong version or loses its AST analysis is never released.
 - The `EIP release dry run` workflow runs on a pull request that touches the release build, the Review Host source or the scripts it uses, and on request (`workflow_dispatch`). It builds the single-file linux-x64 binary with `build-release.sh` and the dummy version `1.2.0-dryrun`, extracts it with `fetch-review-host.sh` (checksum and archive shape, no attestation), runs `--version`, and reviews a small synthetic repository with `check-release-binary.sh`. The check requires the version in the banner, in `results.sarif` and in the run stamp, and an AST finding (a `PrRisk-*` finding with a line that names a function), which exists only when the tree-sitter libraries load from the single-file binary. The dry run also runs `generate-sbom.sh` with the same pinned tool and checks the SBOM (non-empty, components, `ReviewHost` as the metadata component) and prints the component count; it does not attest it. The dry run uploads nothing, attests nothing and creates no release.
 

@@ -8,9 +8,11 @@
 #   <version>  the release version without the leading v: x.y.z or x.y.z-suffix (1.2.0, 1.2.0-rc.1, 1.2.0-dryrun)
 #   <out-dir>  receives the SBOM and its .sha256 file (created when missing)
 #
-# Run it after build-release.sh: the NuGet packages that the project resolves are read from the restored project.
+# Run it after build-release.sh: the tool does not restore (--disable-package-restore); it reads the project assets file that the
+# release build's restore (-r linux-x64) wrote, so the SBOM lists the packages of the published binary.
 # It lists the NuGet packages of ReviewHost and its project references. The .NET runtime that the single-file binary bundles
-# is not a NuGet package of the project and is not listed.
+# is not a NuGet package of the project and is not listed. The tool never writes into the archive directory: it writes to a
+# temporary directory and the script copies the validated files (the workflow also checks the archive digest around this step).
 #
 # Environment:
 #   EIP_CYCLONEDX  the CycloneDX command (default: the pinned CycloneDX .NET tool, installed into a temporary directory);
@@ -47,13 +49,13 @@ else
   cyclonedx_cmd="${work}/tool/dotnet-CycloneDX"
 fi
 
-mkdir -p "${out}"
-mkdir -p "${work}/sbom"
-rm -f "${out}/${sbom}" "${out}/${sbom}.sha256"
+mkdir -p -- "${out}"
+mkdir -p -- "${work}/sbom"
+rm -f -- "${out}/${sbom}" "${out}/${sbom}.sha256"
 
 echo "Generating the CycloneDX SBOM for ReviewHost ${version}"
 "${cyclonedx_cmd}" "${project}" --output-format json --output "${work}/sbom" --filename "${sbom}" \
-  --set-name ReviewHost --set-version "${version}"
+  --set-name ReviewHost --set-version "${version}" --disable-package-restore
 
 if [[ ! -s "${work}/sbom/${sbom}" ]]; then
   echo "::error::CycloneDX did not write a non-empty ${sbom}"
@@ -102,7 +104,9 @@ if errors:
 print(f"SBOM: CycloneDX {bom['specVersion']}, metadata.component ReviewHost {version}, {len(components)} components")
 PY
 
+# The checksum is written beside the SBOM first, so a failure leaves neither file in the output directory.
+(cd "${work}/sbom" && sha256sum "${sbom}" > "${work}/${sbom}.sha256")
 cp -- "${work}/sbom/${sbom}" "${out}/${sbom}"
-(cd "${out}" && sha256sum "${sbom}" > "${sbom}.sha256")
+cp -- "${work}/${sbom}.sha256" "${out}/${sbom}.sha256"
 ls -l "${out}/${sbom}" "${out}/${sbom}.sha256"
 cat "${out}/${sbom}.sha256"

@@ -124,6 +124,15 @@ jobs:
           bash .github/scripts/fetch-review-host.sh
           bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}" "${EIP_SOURCE_COMMIT}"
 
+      # The digest of the smoke-tested archive is recorded before any other tool runs. Both attestations are bound to it, and the
+      # check below fails the job when the archive or its checksum file changed in between.
+      - name: Record the archive digest
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(sha256sum dist/eip-review-host-linux-x64.tar.gz | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+
       # The SBOM is generated and validated after the smoke test and before any attestation. It is a separate asset: the archive keeps one entry.
       - name: Generate and validate the CycloneDX SBOM
         shell: bash
@@ -131,16 +140,24 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: bash .github/scripts/generate-sbom.sh "${TAG#v}" dist
 
+      - name: Check the archive is unchanged
+        shell: bash
+        env:
+          EXPECTED: ${{ steps.archive.outputs.sha256 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
+
       - name: Generate build provenance
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
-          subject-path: dist/eip-review-host-linux-x64.tar.gz
+          subject-name: eip-review-host-linux-x64.tar.gz
+          subject-digest: sha256:${{ steps.archive.outputs.sha256 }}
 
-      # The subject is the archive and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
+      # The subject is the smoke-tested archive (by digest) and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
       - name: Attest the SBOM
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
         with:
-          subject-path: dist/eip-review-host-linux-x64.tar.gz
+          subject-name: eip-review-host-linux-x64.tar.gz
+          subject-digest: sha256:${{ steps.archive.outputs.sha256 }}
           sbom-path: dist/eip-review-host-linux-x64.cdx.json
 
       - name: Upload build output
