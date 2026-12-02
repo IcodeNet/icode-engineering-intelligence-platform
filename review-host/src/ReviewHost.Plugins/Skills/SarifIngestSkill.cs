@@ -41,7 +41,7 @@ public sealed class SarifIngestSkill : IReviewSkill
         if (config.Sources.Count == 0 && config.Warnings.Count == 0)
             return [];
 
-        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, context.ChangedFiles, context.UnifiedDiff);
+        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, context.AllChangedFiles, context.FullUnifiedDiff);
         var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
         findings.AddRange(result.Findings);
         return findings;

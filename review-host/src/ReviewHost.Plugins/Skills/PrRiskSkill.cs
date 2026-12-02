@@ -43,22 +43,29 @@ public sealed class PrRiskSkill : IReviewSkill
         AstMetricsCache.Initialize(context);
 
         var dimensionResults = new List<DimensionResult>();
-        foreach (var analyzer in Analyzers)
+        try
         {
-            if (config.DimensionAnalyzersEnabled.Count > 0 && config.DimensionAnalyzersEnabled.TryGetValue(analyzer.Name, out var dimOn) && !dimOn)
-                continue;
-            try
+            foreach (var analyzer in Analyzers)
             {
-                dimensionResults.Add(analyzer.Analyze(context));
-            }
-            catch
-            {
-                dimensionResults.Add(new DimensionResult
+                if (config.DimensionAnalyzersEnabled.Count > 0 && config.DimensionAnalyzersEnabled.TryGetValue(analyzer.Name, out var dimOn) && !dimOn)
+                    continue;
+                try
                 {
-                    Dimension = analyzer.Name,
-                    Summary = "Analyzer failed."
-                });
+                    dimensionResults.Add(analyzer.Analyze(context));
+                }
+                catch
+                {
+                    dimensionResults.Add(new DimensionResult
+                    {
+                        Dimension = analyzer.Name,
+                        Summary = "Analyzer failed."
+                    });
+                }
             }
+        }
+        finally
+        {
+            AstMetricsCache.Reset();
         }
 
         var aggregated = RiskAggregator.Aggregate(dimensionResults, config.WarnIfRiskScoreOver);

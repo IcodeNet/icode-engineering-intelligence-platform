@@ -21,30 +21,18 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
         {
             var astMax = AstMetricsCache.MaxNestingDepth;
             var astRaw = NormalizeToUnit(astMax, DefaultHighThreshold);
-            var astFindings = new List<Finding>();
-            if (astMax >= DefaultHighThreshold)
-            {
-                astFindings.AddRange(AstFindingBuilder.BuildFindings(
-                    "PrRisk-NestingDepth",
-                    $"Maximum nesting depth is {astMax}; threshold is {DefaultHighThreshold}.",
-                    "Function `{0}` has nesting depth {1}.",
-                    f => f.MaxNestingDepth));
-                if (astFindings.Count == 0)
-                    astFindings.Add(new Finding
-                    {
-                        Id = "PrRisk-NestingDepth", Severity = Severity.Minor, Rule = "PrRisk",
-                        Message = $"Maximum nesting depth is {astMax}; threshold is {DefaultHighThreshold}.",
-                        File = "", Category = "Risk",
-                        Suggestion = "Extract deeply nested logic into helper functions.", Confidence = 0.9,
-                        RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-NestingDepth")
-                    });
-            }
+            // A finding exists only for a function nested to the threshold or deeper; the PR maximum scores the dimension and appears in the summary.
+            const int functionLimit = DefaultHighThreshold - 1;
+            var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.MaxNestingDepth, functionLimit);
             return new DimensionResult
             {
                 Dimension = Name, RawScore = astRaw, Weight = 1.0,
                 Level = DeriveLevel(astRaw),
-                Summary = AstFindingBuilder.BuildSummary($"Max nesting depth: {astMax} (AST).", f => f.MaxNestingDepth),
-                Findings = astFindings
+                Summary = AstFindingBuilder.BuildSummary(
+                    $"Max nesting depth: {astMax} (AST, scored against {DefaultHighThreshold}).", offenders, f => f.MaxNestingDepth, functionLimit),
+                Findings = AstFindingBuilder.BuildFindings(
+                    "PrRisk-NestingDepth", offenders, f => f.MaxNestingDepth, functionLimit, "nesting depth {0}",
+                    "Extract deeply nested logic into helper functions.")
             };
         }
 

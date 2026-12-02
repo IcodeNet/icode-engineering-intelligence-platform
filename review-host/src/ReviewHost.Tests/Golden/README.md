@@ -39,6 +39,10 @@
 | `case-25-import-mode-substring-fallback` | ArchitectureBoundary | A Ruby file has no import reader, so imports mode falls back to substring matching and reports the file without a line. |
 | `case-26-import-mode-added-lines-only` | ArchitectureBoundary | A forbidden import that is not on an added line is not reported. |
 | `case-27-custom-rule-replacement` | CustomRules | Two rules with a `replacement` give their findings an expected patch: `Custom-no-var` rewrites line 4 and keeps its indentation through capture groups, `Custom-no-debugger` removes line 7 with an empty replacement. `Custom-no-todo` has no replacement and no patch. `GoldenSetTests` also checks the patch in `findings.json` and `results.sarif`. |
+| `case-28-function-below-limit-is-clean` | PrRisk | A function with cyclomatic complexity 7 is below the per-function limit of 15, so it has no finding although the PR totals are above their low PR-wide thresholds; the Minor gate passes. |
+| `case-29-only-the-function-over-its-limit-is-flagged` | PrRisk | In one file, `shippingBand` (below the limit) gets no finding and `classifyOrder` (over the limit) gets one finding on each of four dimensions, anchored at its first line. |
+| `case-30-excluded-path-is-not-analysed` | PrRisk | With no `paths` section the default `paths.exclude` list removes `src/generated/ordersClient.ts`; only the hand-written file with the same over-limit function gets findings. |
+| `case-31-paths-exclude-keeps-the-secret-scan` | CustomRules, SecretScan | `paths.exclude: [src/legacy/**]` hides the folder from the custom rule, but the secret scan still finds the invented key in it; the Blocker gate fails. |
 
 ## Case format
 

@@ -1,4 +1,5 @@
 using ReviewHost.Contracts;
+using ReviewHost.Core;
 using ReviewHost.Skills;
 
 namespace ReviewHost.Tests.Skills;
@@ -261,5 +262,98 @@ public class SecretScanSkillTests : IDisposable
 
         Assert.Equal(2, findings.Count);
         Assert.All(findings, f => Assert.Null(f.Fix));
+    }
+
+    // --- paths.exclude and secretScan.excludePaths ---
+
+    private const string AwsPolicy = """
+        secretScan:
+          enabled: true
+          severity: Blocker
+          patterns:
+            - id: AwsKey
+              regex: "AKIA[0-9A-Z]{16}"
+        """;
+
+    private const string TwoFileDiff =
+        "diff --git a/dist/config.js b/dist/config.js\n--- a/dist/config.js\n+++ b/dist/config.js\n@@ -0,0 +1,1 @@\n+const key = \"AKIA1234567890ABCDEF\";\n" +
+        "diff --git a/docs/samples/config.md b/docs/samples/config.md\n--- a/docs/samples/config.md\n+++ b/docs/samples/config.md\n@@ -0,0 +1,1 @@\n+key: AKIA1234567890ABCDEF\n";
+
+    [Fact]
+    public void PathsExclude_DoesNotHideASecretInAnExcludedFile()
+    {
+        var policy = WriteTempPolicy(AwsPolicy);
+        var context = new ReviewContext
+        {
+            RepoRoot = "/tmp",
+            PolicyPath = policy,
+            UnifiedDiff = TwoFileDiff,
+            ChangedFiles = new[] { "dist/config.js", "docs/samples/config.md" }
+        };
+
+        var applied = PathExclusion.Apply(context, PathExclusion.DefaultExclude);
+
+        Assert.Equal(new[] { "docs/samples/config.md" }, applied.ChangedFiles.ToArray());
+        var findings = new SecretScanSkill().Evaluate(applied);
+        Assert.Equal(new[] { "dist/config.js", "docs/samples/config.md" }, findings.Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
+    public void ExcludePaths_RemovesAFileFromTheScan()
+    {
+        var policy = WriteTempPolicy(AwsPolicy + "\n  excludePaths:\n    - \"docs/samples/**\"\n");
+        var context = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, UnifiedDiff = TwoFileDiff, ChangedFiles = new[] { "dist/config.js", "docs/samples/config.md" } };
+
+        var findings = new SecretScanSkill().Evaluate(context);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("dist/config.js", finding.File);
+    }
+
+    [Fact]
+    public void ExcludePaths_ThatCoverTheWholeDiff_DoNotFallBackToReadingFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"eip-secret-exclude-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "docs", "samples"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "docs", "samples", "config.md"), "key: AKIA1234567890ABCDEF\n");
+            var policy = WriteTempPolicy(AwsPolicy + "\n  excludePaths:\n    - \"docs/samples/**\"\n");
+            var diff = "diff --git a/docs/samples/config.md b/docs/samples/config.md\n--- a/docs/samples/config.md\n+++ b/docs/samples/config.md\n@@ -0,0 +1,1 @@\n+key: AKIA1234567890ABCDEF\n";
+            var context = new ReviewContext { RepoRoot = root, PolicyPath = policy, UnifiedDiff = diff, ChangedFiles = new[] { "docs/samples/config.md" } };
+
+            Assert.Empty(new SecretScanSkill().Evaluate(context));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void WithoutADiff_TheScanReadsFilesThatPathsExcludeRemoved_UnlessExcludePathsNamesThem()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"eip-secret-nodiff-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "dist"));
+        Directory.CreateDirectory(Path.Combine(root, "docs"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "dist", "config.js"), "const key = \"AKIA1234567890ABCDEF\";\n");
+            File.WriteAllText(Path.Combine(root, "docs", "config.md"), "key: AKIA1234567890ABCDEF\n");
+            var files = new[] { "dist/config.js", "docs/config.md" };
+
+            var open = new ReviewContext { RepoRoot = root, PolicyPath = WriteTempPolicy(AwsPolicy), ChangedFiles = files };
+            var applied = PathExclusion.Apply(open, PathExclusion.DefaultExclude);
+            Assert.Equal(new[] { "docs/config.md" }, applied.ChangedFiles.ToArray());
+            Assert.Equal(2, new SecretScanSkill().Evaluate(applied).Count);
+
+            var narrowed = applied with { PolicyPath = WriteTempPolicy(AwsPolicy + "\n  excludePaths:\n    - \"dist/**\"\n") };
+            var finding = Assert.Single(new SecretScanSkill().Evaluate(narrowed));
+            Assert.Equal("docs/config.md", finding.File);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 }

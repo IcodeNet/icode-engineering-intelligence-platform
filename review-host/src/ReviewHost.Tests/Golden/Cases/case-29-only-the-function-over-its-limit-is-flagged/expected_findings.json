@@ -1,0 +1,22 @@
+[
+  {
+    "Id": "PrRisk-CyclomaticComplexity",
+    "File": "src/orders/orderRules.ts",
+    "Line": 13
+  },
+  {
+    "Id": "PrRisk-CognitiveComplexity",
+    "File": "src/orders/orderRules.ts",
+    "Line": 13
+  },
+  {
+    "Id": "PrRisk-ConditionalLogic",
+    "File": "src/orders/orderRules.ts",
+    "Line": 13
+  },
+  {
+    "Id": "PrRisk-BranchingLogic",
+    "File": "src/orders/orderRules.ts",
+    "Line": 13
+  }
+]

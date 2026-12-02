@@ -348,4 +348,165 @@ public class UnifiedDiffLinesTests
         Assert.Equal("Src/A.ts", actual);
         Assert.Equal(new[] { new LineRange(1, 2) }, added.Hunks["src/a.ts"].ToArray());
     }
+
+    // --- RemoveFiles ---
+
+    private static string[] GitDiffOfTwoFiles() =>
+    [
+        "diff --git a/src/a.ts b/src/a.ts",
+        "--- a/src/a.ts",
+        "+++ b/src/a.ts",
+        "@@ -1,1 +1,2 @@",
+        " keep",
+        "+added a",
+        "diff --git a/dist/b.js b/dist/b.js",
+        "--- a/dist/b.js",
+        "+++ b/dist/b.js",
+        "@@ -1,1 +1,2 @@",
+        " keep",
+        "+added b"
+    ];
+
+    [Fact]
+    public void RemoveFiles_DropsTheSectionsThatMatch_AndKeepsTheOthersIntact()
+    {
+        var diff = Diff(GitDiffOfTwoFiles());
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p.StartsWith("dist/", StringComparison.Ordinal));
+
+        Assert.Equal(Diff(GitDiffOfTwoFiles().Take(6).ToArray()), result);
+        Assert.Equal(new[] { "src/a.ts" }, UnifiedDiffLines.ParseAddedLines(result).Order.ToArray());
+    }
+
+    [Fact]
+    public void RemoveFiles_CanDropTheFirstSection_AndKeepsTheLineBreakAtTheEnd()
+    {
+        var diff = Diff(GitDiffOfTwoFiles());
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p == "src/a.ts");
+
+        Assert.Equal(Diff(GitDiffOfTwoFiles().Skip(6).ToArray()), result);
+    }
+
+    [Fact]
+    public void RemoveFiles_WhenNothingMatches_ReturnsTheSameString()
+    {
+        var diff = Diff(GitDiffOfTwoFiles());
+
+        Assert.Same(diff, UnifiedDiffLines.RemoveFiles(diff, _ => false));
+    }
+
+    [Fact]
+    public void RemoveFiles_WhenEverySectionMatches_ReturnsNull()
+    {
+        Assert.Null(UnifiedDiffLines.RemoveFiles(Diff(GitDiffOfTwoFiles()), _ => true));
+    }
+
+    [Fact]
+    public void RemoveFiles_EmptyOrNullInput_IsReturnedAsIs()
+    {
+        Assert.Null(UnifiedDiffLines.RemoveFiles(null, _ => true));
+        Assert.Equal("", UnifiedDiffLines.RemoveFiles("", _ => true));
+    }
+
+    [Fact]
+    public void RemoveFiles_ReadsDiffsWithoutDiffGitLines()
+    {
+        var diff = Diff(
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,1 +1,2 @@",
+            " keep",
+            "+added a",
+            "--- a/dist/b.js",
+            "+++ b/dist/b.js",
+            "@@ -1,1 +1,2 @@",
+            " keep",
+            "+added b",
+            "--- a/src/c.ts",
+            "+++ b/src/c.ts",
+            "@@ -1,1 +1,2 @@",
+            " keep",
+            "+added c");
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p.StartsWith("dist/", StringComparison.Ordinal));
+
+        Assert.Equal(new[] { "src/a.ts", "src/c.ts" }, UnifiedDiffLines.ParseAddedLines(result).Order.ToArray());
+        Assert.DoesNotContain("added b", result);
+    }
+
+    [Fact]
+    public void RemoveFiles_ReadsDiffsThatHaveOnlyPlusHeaders()
+    {
+        var diff = "+++ b/src/a.ts\n+if (a) { return 1; }\n+++ b/dist/b.js\n+var x = 1;\n";
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p.StartsWith("dist/", StringComparison.Ordinal));
+
+        Assert.Equal("+++ b/src/a.ts\n+if (a) { return 1; }\n", result);
+    }
+
+    [Fact]
+    public void RemoveFiles_AContentLineThatLooksLikeAHeaderDoesNotStartASection()
+    {
+        // The removed line "-- x" shows as "--- x" and the added line "++ y" as "+++ y": both sit inside the hunk, which the counts say.
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,2 @@",
+            "--- x",
+            "+++ y",
+            " keep",
+            "diff --git a/dist/b.js b/dist/b.js",
+            "--- a/dist/b.js",
+            "+++ b/dist/b.js",
+            "@@ -1,1 +1,2 @@",
+            " keep",
+            "+added b");
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p.StartsWith("dist/", StringComparison.Ordinal));
+
+        Assert.Contains("+++ y", result);
+        Assert.DoesNotContain("added b", result);
+    }
+
+    [Fact]
+    public void RemoveFiles_UsesTheNewPathOfARenameAndTheDiffGitPathOfAModeChange()
+    {
+        var diff = Diff(
+            "diff --git a/src/old.ts b/dist/new.ts",
+            "similarity index 100%",
+            "rename from src/old.ts",
+            "rename to dist/new.ts",
+            "diff --git a/dist/tool.sh b/dist/tool.sh",
+            "old mode 100644",
+            "new mode 100755",
+            "diff --git a/src/keep.ts b/src/keep.ts",
+            "--- a/src/keep.ts",
+            "+++ b/src/keep.ts",
+            "@@ -1,1 +1,2 @@",
+            " keep",
+            "+added");
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p.StartsWith("dist/", StringComparison.Ordinal));
+
+        Assert.Equal(Diff(
+            "diff --git a/src/keep.ts b/src/keep.ts",
+            "--- a/src/keep.ts",
+            "+++ b/src/keep.ts",
+            "@@ -1,1 +1,2 @@",
+            " keep",
+            "+added"), result);
+    }
+
+    [Fact]
+    public void RemoveFiles_KeepsTextBeforeTheFirstSection()
+    {
+        var diff = Diff("From: someone", "") + Diff(GitDiffOfTwoFiles());
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => p.StartsWith("dist/", StringComparison.Ordinal));
+
+        Assert.StartsWith("From: someone\n\ndiff --git a/src/a.ts", result);
+        Assert.DoesNotContain("dist/b.js", result);
+    }
 }

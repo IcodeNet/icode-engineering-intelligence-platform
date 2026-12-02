@@ -26,6 +26,17 @@ public sealed record ReviewContext
     public string? PrBody { get; init; }
     /// <summary>Full work-item context when fetchFullContext enabled and Azure DevOps available (title, description, parent, related, comments).</summary>
     public LinkedWorkItemSummary? LinkedWorkItemSummary { get; init; }
+    /// <summary>
+    /// The changed files before <c>paths.exclude</c> removed any, or null when none was removed. Checks that must still see an excluded
+    /// path (<c>SecretScan</c> and SARIF ingest) read <see cref="AllChangedFiles"/>.
+    /// </summary>
+    public IReadOnlyList<string>? ChangedFilesBeforeExclusion { get; init; }
+    /// <summary>The unified diff before <c>paths.exclude</c> removed any file, or null when none was removed. Read through <see cref="FullUnifiedDiff"/>.</summary>
+    public string? UnifiedDiffBeforeExclusion { get; init; }
+    /// <summary>Every changed file, <c>paths.exclude</c> not applied. Equal to <see cref="ChangedFiles"/> when no path was excluded.</summary>
+    public IReadOnlyList<string> AllChangedFiles => ChangedFilesBeforeExclusion ?? ChangedFiles;
+    /// <summary>The whole unified diff, <c>paths.exclude</c> not applied. Equal to <see cref="UnifiedDiff"/> when no path was excluded.</summary>
+    public string? FullUnifiedDiff => UnifiedDiffBeforeExclusion ?? UnifiedDiff;
     /// <summary>Changed files that plugins skipped because they were not safe to read. Shared by every plugin of a run; the host reports one combined note.</summary>
     public SafeReadSkips ReadSkips { get; init; } = new();
     /// <summary>Where the AI plugin records what its call used (tokens, redaction counts, prompt hash). Shared by every plugin of a run.</summary>

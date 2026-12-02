@@ -42,14 +42,21 @@ public class PolicyValidatorTests : IDisposable
               matchMode: imports
               forbiddenDependencies:
                 - { fromPrefix: client, toPrefix: server }
+            paths:
+              exclude: ["**/dist/**", "src/legacy/**"]
             secretScan:
               enabled: true
               severity: Blocker
               patterns:
                 - { id: token, regex: "tok_[a-z]+" }
+              excludePaths: ["docs/samples/**"]
             testExpectation: { enabled: true, watchPathPrefixes: [src], testPathPrefixes: [tests], testFileNameRegexes: ["Tests?$"] }
             prRisk:
               warnIfRiskScoreOver: 60
+              warnIfFunctionCyclomaticOver: 12
+              warnIfFunctionCognitiveOver: 12
+              warnIfFunctionConditionalOver: 12
+              warnIfFunctionBranchingOver: 12
               dimensions:
                 analyzers:
                   BlastRadius: { enabled: false }

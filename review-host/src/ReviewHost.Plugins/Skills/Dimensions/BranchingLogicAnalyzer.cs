@@ -18,23 +18,18 @@ public sealed class BranchingLogicAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalBranching;
             var rawScore = NormalizeToUnit(total, threshold);
-            var findings = new List<Finding>();
-            if (total > threshold)
-            {
-                findings.AddRange(AstFindingBuilder.BuildFindings(
-                    "PrRisk-BranchingLogic",
-                    $"Branching logic is high ({total}); threshold is {threshold}.",
-                    "Function `{0}` has {1} branch(es).",
-                    f => f.BranchingCount));
-                if (findings.Count == 0)
-                    findings.Add(MakeFallback(total, threshold));
-            }
+            // A finding exists only for a function whose own count is over the per-function limit; the PR total scores the dimension and appears in the summary.
+            var limit = config.WarnIfFunctionBranchingOver;
+            var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.BranchingCount, limit);
             return new DimensionResult
             {
                 Dimension = Name, RawScore = rawScore, Weight = config.Weights.BranchingLogic,
                 Level = DeriveLevel(rawScore),
-                Summary = AstFindingBuilder.BuildSummary($"{total} branch(es) detected (AST).", f => f.BranchingCount),
-                Findings = findings
+                Summary = AstFindingBuilder.BuildSummary(
+                    $"{total} branch(es) in total (AST, scored against {threshold}).", offenders, f => f.BranchingCount, limit),
+                Findings = AstFindingBuilder.BuildFindings(
+                    "PrRisk-BranchingLogic", offenders, f => f.BranchingCount, limit, "{0} branch(es)",
+                    "Prioritize branch-coverage tests for newly introduced execution paths.")
             };
         }
 

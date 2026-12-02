@@ -399,7 +399,31 @@ public static class PolicyLoader
                     patterns.Add(new SecretPattern(id, regex));
             }
         }
-        return new SecretScanConfig { Enabled = enabled, Severity = severity, Patterns = patterns };
+        var warnings = new List<string>();
+        var excludePaths = PathExclusion.CleanGlobs(GetStringList(section, "excludePaths"), "secretScan.excludePaths", warnings);
+        return new SecretScanConfig { Enabled = enabled, Severity = severity, Patterns = patterns, ExcludePaths = excludePaths, Warnings = warnings };
+    }
+
+    /// <summary>
+    /// Load the <c>paths</c> section. <c>paths.exclude</c> is the list of globs that no check analyses (<see cref="PathExclusion"/>). A missing section or key gives
+    /// <see cref="PathExclusion.DefaultExclude"/>; an explicit empty list excludes nothing; a value that is not a list gives the default and a warning.
+    /// </summary>
+    public static PathsConfig LoadPaths(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new PathsConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "paths");
+        if (section == null || !section.ContainsKey("exclude"))
+            return new PathsConfig();
+        var warnings = new List<string>();
+        var list = GetList(section, "exclude");
+        if (list == null)
+        {
+            warnings.Add("paths.exclude: expected a list of globs; using the default list");
+            return new PathsConfig { Warnings = warnings };
+        }
+        var globs = PathExclusion.CleanGlobs(list.Select(x => x?.ToString() ?? ""), "paths.exclude", warnings);
+        return new PathsConfig { Exclude = globs, Warnings = warnings };
     }
 
     /// <summary>Load testExpectation section.</summary>
@@ -435,6 +459,10 @@ public static class PolicyLoader
         var conditionalLogicOver = GetInt(section, "warnIfConditionalLogicOver") ?? 20;
         var branchingLogicOver = GetInt(section, "warnIfBranchingLogicOver") ?? 10;
         var cyclomaticComplexityOver = GetInt(section, "warnIfCyclomaticComplexityOver") ?? 30;
+        var functionCyclomaticOver = GetInt(section, "warnIfFunctionCyclomaticOver") ?? 15;
+        var functionCognitiveOver = GetInt(section, "warnIfFunctionCognitiveOver") ?? 15;
+        var functionConditionalOver = GetInt(section, "warnIfFunctionConditionalOver") ?? 15;
+        var functionBranchingOver = GetInt(section, "warnIfFunctionBranchingOver") ?? 15;
         var dataApiDependencyFilesOver = GetInt(section, "warnIfDataApiDependencyFilesOver") ?? 3;
         var riskScoreOver = GetInt(section, "warnIfRiskScoreOver") ?? 70;
         var componentPathIndicators = GetStringList(section, "componentPathIndicators");
@@ -482,6 +510,10 @@ public static class PolicyLoader
             WarnIfConditionalLogicOver = conditionalLogicOver,
             WarnIfBranchingLogicOver = branchingLogicOver,
             WarnIfCyclomaticComplexityOver = cyclomaticComplexityOver,
+            WarnIfFunctionCyclomaticOver = functionCyclomaticOver,
+            WarnIfFunctionCognitiveOver = functionCognitiveOver,
+            WarnIfFunctionConditionalOver = functionConditionalOver,
+            WarnIfFunctionBranchingOver = functionBranchingOver,
             WarnIfDataApiDependencyFilesOver = dataApiDependencyFilesOver,
             WarnIfRiskScoreOver = riskScoreOver,
             ComponentPathIndicators = componentPathIndicators.Count > 0 ? componentPathIndicators : new[] { "component", "components", ".tsx", ".jsx" },

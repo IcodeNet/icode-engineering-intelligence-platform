@@ -1,0 +1,15 @@
+{
+  "description": "acme-orders-web: one file holds two touched functions. shippingBand (cyclomatic 7) is below the per-function limit of 15 and gets no finding. classifyOrder (cyclomatic 21, cognitive 20, 20 conditionals, 21 branches) is over the limit on four dimensions: each dimension reports one finding anchored at the function's first line. Nesting depth is 1, below its limit, so there is no nesting finding. The Minor gate fails.",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/orders/orderRules.ts"
+  ],
+  "files": {
+    "src/orders/orderRules.ts": "// Shipping rules for acme-orders-web.\nfunction shippingBand(weightKg: number): string {\n  if (weightKg < 1) { return \"band-1\"; }\n  if (weightKg < 2) { return \"band-2\"; }\n  if (weightKg < 3) { return \"band-3\"; }\n  if (weightKg < 4) { return \"band-4\"; }\n  if (weightKg < 5) { return \"band-5\"; }\n  if (weightKg < 6) { return \"band-6\"; }\n  return \"band-last\";\n}\n\n// Order classification for acme-orders-web.\nfunction classifyOrder(orderValue: number): string {\n  if (orderValue < 1) { return \"class-1\"; }\n  if (orderValue < 2) { return \"class-2\"; }\n  if (orderValue < 3) { return \"class-3\"; }\n  if (orderValue < 4) { return \"class-4\"; }\n  if (orderValue < 5) { return \"class-5\"; }\n  if (orderValue < 6) { return \"class-6\"; }\n  if (orderValue < 7) { return \"class-7\"; }\n  if (orderValue < 8) { return \"class-8\"; }\n  if (orderValue < 9) { return \"class-9\"; }\n  if (orderValue < 10) { return \"class-10\"; }\n  if (orderValue < 11) { return \"class-11\"; }\n  if (orderValue < 12) { return \"class-12\"; }\n  if (orderValue < 13) { return \"class-13\"; }\n  if (orderValue < 14) { return \"class-14\"; }\n  if (orderValue < 15) { return \"class-15\"; }\n  if (orderValue < 16) { return \"class-16\"; }\n  if (orderValue < 17) { return \"class-17\"; }\n  if (orderValue < 18) { return \"class-18\"; }\n  if (orderValue < 19) { return \"class-19\"; }\n  if (orderValue < 20) { return \"class-20\"; }\n  return \"class-last\";\n}\n"
+  },
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfRiskScoreOver: 100\n  dimensions:\n    analyzers:\n      FilesTouched: { enabled: false }\n      ComponentComplexity: { enabled: false }\n      ConditionalLogic: { enabled: true }\n      BranchingLogic: { enabled: true }\n      CyclomaticComplexity: { enabled: true }\n      DataApiDependency: { enabled: false }\n      TestImpact: { enabled: false }\n      RiskUnknowns: { enabled: false }\n      NestingDepth: { enabled: true }\n      CognitiveComplexity: { enabled: true }\n      OwnershipDispersion: { enabled: false }\n      BlastRadius: { enabled: false }\n      HotspotChurn: { enabled: false }\n      InterfaceChangeRisk: { enabled: false }\n",
+  "expectGatePass": false
+}

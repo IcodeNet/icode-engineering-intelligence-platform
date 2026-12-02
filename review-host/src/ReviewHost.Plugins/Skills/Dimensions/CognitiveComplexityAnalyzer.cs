@@ -30,23 +30,17 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalCognitiveComplexity;
             var rawScore = NormalizeToUnit(total, thresholdForLevel);
-            var findings = new List<Finding>();
-            if (total > thresholdForFinding)
-            {
-                findings.AddRange(AstFindingBuilder.BuildFindings(
-                    "PrRisk-CognitiveComplexity",
-                    $"Cognitive complexity is {total}; threshold is {thresholdForFinding}.",
-                    "Function `{0}` has cognitive complexity {1}.",
-                    f => f.CognitiveComplexity));
-                if (findings.Count == 0)
-                    findings.Add(MakeFallback(total, thresholdForFinding));
-            }
+            // A finding exists only for a function whose own complexity is over the per-function limit; the PR total scores the dimension and appears in the summary.
+            var limit = config.WarnIfFunctionCognitiveOver;
+            var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.CognitiveComplexity, limit);
             return new DimensionResult
             {
                 Dimension = Name, RawScore = rawScore, Weight = 1.5,
                 Level = DeriveLevel(rawScore),
-                Summary = AstFindingBuilder.BuildSummary($"Cognitive complexity: {total} (AST, threshold {thresholdForFinding}).", f => f.CognitiveComplexity),
-                Findings = findings
+                Summary = AstFindingBuilder.BuildSummary(
+                    $"Cognitive complexity: PR total {total} (AST, scored against {thresholdForLevel}).", offenders, f => f.CognitiveComplexity, limit),
+                Findings = AstFindingBuilder.BuildFindings(
+                    "PrRisk-CognitiveComplexity", offenders, f => f.CognitiveComplexity, limit, "cognitive complexity {0}")
             };
         }
 
