@@ -11,6 +11,10 @@ public static class ArtifactWriter
 {
     public const string SchemaVersion = "1.4";
 
+    /// <summary>The form of a finding id in report.md: a v2 fingerprint, 32 lower-case hexadecimal characters.</summary>
+    private static readonly System.Text.RegularExpressions.Regex FindingIdPattern =
+        new(@"^[0-9a-f]{32}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     public static void Write(
         string outputDir,
         IReadOnlyList<Finding> findings,
@@ -206,6 +210,9 @@ public static class ArtifactWriter
                 lines.Add($"  {MarkdownText.Escape(f.Message)}");
                 if (!string.IsNullOrEmpty(f.Suggestion))
                     lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
+                // The stable finding id (the v2 fingerprint) that a reviewer quotes in `/eip dismiss <id> <reason>` or `/eip accept <id>`.
+                if (f.FingerprintV2 != null && FindingIdPattern.IsMatch(f.FingerprintV2))
+                    lines.Add($"  Finding id: `{f.FingerprintV2}`");
                 var docUrl = MarkdownText.SafeUrl(f.RuleDocUrl);
                 if (docUrl != null)
                     lines.Add($"  Docs: [Rule documentation]({docUrl})");

@@ -69,6 +69,33 @@ public class MarkdownTextTests : IDisposable
     }
 
     [Fact]
+    public void Report_FindingRowCarriesItsFindingId()
+    {
+        var report = Report(new Finding
+        {
+            Id = "T-2", Severity = Severity.Minor, Rule = "TestExpectation", Category = "Quality",
+            Message = "Source changed without a matching test change.", File = "src/app.ts",
+            FingerprintV2 = "0123456789abcdef0123456789abcdef"
+        });
+        Assert.Contains("  Finding id: `0123456789abcdef0123456789abcdef`", report);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-fingerprint`")]
+    [InlineData("0123456789ABCDEF0123456789ABCDEF")]
+    public void Report_FindingIdIsLeftOutWhenItIsNotAFingerprint(string? fingerprint)
+    {
+        var report = Report(new Finding
+        {
+            Id = "T-3", Severity = Severity.Minor, Rule = "TestExpectation", Category = "Quality",
+            Message = "Source changed without a matching test change.", File = "src/app.ts",
+            FingerprintV2 = fingerprint
+        });
+        Assert.DoesNotContain("Finding id:", report);
+    }
+
+    [Fact]
     public void Report_DangerousMessageAndSuggestionAreInert()
     {
         var report = Report(new Finding

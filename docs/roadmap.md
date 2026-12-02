@@ -34,6 +34,7 @@ What makes the output auditable and safe to rely on.
 - Suppression engine (inline `eip-ignore` by line and `eip-ignore-file` by file, both behind the `inlineSuppressions.enabled` switch, and policy-level with expiry); `SecretScan` reports true file line numbers from the diff hunks
 - Stable fingerprints for de-duplication and analytics, plus a line-independent fingerprint v2 (`eip/v2` in SARIF)
 - Finding lifecycle, partly: each finding is `new` or `existing` against a baseline file (`EIP_BASELINE_PATH`), `run-summary.json` lists resolved findings, and `gate.newFindingsOnly` gates on new findings only. The reusable workflow publishes a default-branch baseline artefact (`publish-baseline`) and supplies it to pull request runs (`use-baseline`).
+- Baseline decisions: each finding row carries its finding id, and the opt-in `eip-baseline-command.yml` turns a maintainer's `/eip dismiss <id> <reason>` or `/eip accept <id>` comment into a pull request that records the decision in the repository ([Baseline decisions](baseline-decisions.md))
 - Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
 - Policy validation (unknown sections and keys and wrong types become `EIP-Config` findings) and a JSON Schema for editor completion
@@ -101,7 +102,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 
 | Capability | What it adds |
 |-----------|--------------|
-| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Trends across runs are in the [trend report](wiki/Trend-report.md). Per-finding outcomes (fixed, suppressed or present at merge or close, with a fix rate per rule) are in the trend report. |
+| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file; accept and dismiss decisions recorded by pull request in a decisions file). Remaining: the published baseline reads the dismissed findings of the decisions file. Trends across runs are in the [trend report](wiki/Trend-report.md). Per-finding outcomes (fixed, suppressed or present at merge or close, with a fix rate per rule) are in the trend report. |
 | **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
 | **Leadership dashboard** | Aggregate run summaries across repositories into risk, quality and trend views. |
 | **Suggested fixes** | Partly delivered: custom rules with a `replacement` carry a patch and can post it as a suggestion on the pull request. Remaining: patches for built-in rules where the fix is exact. |
