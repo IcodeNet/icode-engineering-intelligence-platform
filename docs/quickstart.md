@@ -8,7 +8,17 @@ Examples use the invented repository `acme-co/acme-orders-web`.
 
 ## 1. Pin the EIP release (two minutes)
 
-The caller workflow names one full 40-character commit SHA twice: in `uses:` and in `eip-ref:`. Resolve the SHA of the latest release tag with `gh`:
+The caller workflow names one full 40-character commit SHA twice: in `uses:` and in `eip-ref:`.
+
+The [rollout kit](wiki/Organisation-policy.md#rollout-kit) looks up the latest stable release and its commit SHA for you and writes `uses: ...@<sha> # <tag>`, `eip-ref: <sha>` and `eip-version: <tag>` into the workflow it adds, so you never look one up. It opens a pull request with the workflow and a minimal policy (steps 2 and 3) in each repository of a list:
+
+```bash
+printf 'acme-co/acme-orders-web\n' > repos.txt
+tools/rollout/onboard.sh --repos repos.txt --dry-run   # prints the resolved release and commit, makes no change
+tools/rollout/onboard.sh --repos repos.txt
+```
+
+`--eip-version <tag>` pins another release and `--eip-ref <sha>` pins an explicit commit. To add the workflow by hand instead, resolve the SHA of the latest release tag with `gh`:
 
 ```bash
 EIP=IcodeNet/icode-engineering-intelligence-platform

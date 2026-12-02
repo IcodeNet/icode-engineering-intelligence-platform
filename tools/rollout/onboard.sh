@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Opens the two-file EIP onboarding pull request in each repository of a list, with the GitHub REST API through `gh api`.
 #
-#   onboard.sh --repos <file> --eip-ref <tag-or-sha> [options]
+#   onboard.sh --repos <file> [--eip-version <tag> | --eip-ref <sha>] [options]
 #
 # Files added to each repository:
-#   .github/workflows/eip-review.yml   the caller workflow, from docs/workflow-template.yml
+#   .github/workflows/eip-review.yml   the caller workflow, from docs/workflow-template.yml, pinned to a release commit
 #   .github/eip/policy.yml             a minimal repository policy overlay
 #
 # Options:
 #   --repos <file>              one <owner>/<repository> per line; blank lines and lines starting with # are ignored (required)
-#   --eip-ref <ref>             release tag such as v1.2.3, or a full 40-character commit SHA (required); written into the workflow
+#   --eip-version <tag>         release tag to pin, such as v1.2.3 (default: the latest stable release); its commit SHA is looked up
+#   --eip-ref <sha>             full 40-character lower-case commit SHA to pin; with --eip-version it must be the commit of that tag
 #   --org-policy-repo <o/r>     organisation policy repository (needs --org-policy-ref)
 #   --org-policy-ref <sha>      full 40-character commit SHA of the organisation policy repository
 #   --org-policy-path <path>    path of the organisation policy file (default eip/org-policy.yml)
@@ -17,6 +18,12 @@
 #   --branch <name>             branch to create in each repository (default eip/onboard)
 #   --dry-run                   print the planned `gh api` calls and make none
 #   -h, --help                  this text
+#
+# The pin: without --eip-version and --eip-ref the script reads the latest stable release (`releases/latest` skips pre-releases and
+# drafts) and the commit of its tag (`git/ref/tags/<tag>`, and `git/tags/<sha>` for an annotated tag). The workflow gets
+# `uses: ...@<sha> # <tag>`, `eip-ref: <sha>` and `eip-version: <tag>`. A failed lookup stops the run before any repository is
+# touched; the script never writes a branch name or a tag name as the reference. A dry run makes the lookups (they only read) and
+# prints the pin. With --eip-ref alone nothing is looked up and `eip-version` stays commented out.
 #
 # A repository is skipped when both files already exist on its default branch or when an onboarding pull request from the branch
 # is open. A file that is already on the branch is not written again, so a repeated run finishes an interrupted one.
@@ -28,7 +35,10 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 gh_bin="${GH:-gh}"
 template="${here}/../../docs/workflow-template.yml"
-repos_file="" eip_ref="" org_repo="" org_ref="" org_path="" policy_file="" branch="eip/onboard" dry_run=0
+eip_repo="IcodeNet/icode-engineering-intelligence-platform"
+eip_sha_pattern='^[0-9a-f]{40}$'
+eip_tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+repos_file="" eip_ref="" eip_version="" org_repo="" org_ref="" org_path="" policy_file="" branch="eip/onboard" dry_run=0
 workflow_path=".github/workflows/eip-review.yml"
 policy_path=".github/eip/policy.yml"
 
@@ -39,6 +49,7 @@ while (( $# > 0 )); do
   case "$1" in
     --repos) repos_file="${2:-}"; shift 2 ;;
     --eip-ref) eip_ref="${2:-}"; shift 2 ;;
+    --eip-version) eip_version="${2:-}"; shift 2 ;;
     --org-policy-repo) org_repo="${2:-}"; shift 2 ;;
     --org-policy-ref) org_ref="${2:-}"; shift 2 ;;
     --org-policy-path) org_path="${2:-}"; shift 2 ;;
@@ -51,8 +62,8 @@ while (( $# > 0 )); do
 done
 
 [[ -n "${repos_file}" && -f "${repos_file}" ]] || die "--repos must name a file"
-[[ -n "${eip_ref}" ]] || die "--eip-ref is required"
-[[ "${eip_ref}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ || "${eip_ref}" =~ ^[0-9a-f]{40}$ ]] || die "--eip-ref must be a release tag such as v1.2.3 or a full 40-character commit SHA"
+[[ -z "${eip_ref}" || "${eip_ref}" =~ ${eip_sha_pattern} ]] || die "--eip-ref must be a full 40-character lower-case commit SHA (use --eip-version for a release tag)"
+[[ -z "${eip_version}" || "${eip_version}" =~ ${eip_tag_pattern} ]] || die "--eip-version must be a release tag such as v1.2.3 or v1.2.3-rc.1"
 [[ "${branch}" =~ ^[A-Za-z0-9._/-]+$ && "${branch}" != */ && "${branch}" != *..* && "${branch}" != /* && "${branch}" != -* && "${branch}" != *.lock ]] || die "--branch is not a valid branch name"
 if [[ -n "${org_repo}${org_ref}${org_path}" ]]; then
   [[ "${org_repo}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "--org-policy-repo must look like <owner>/<repository>"
@@ -63,10 +74,58 @@ fi
 [[ -f "${template}" ]] || die "workflow template not found at ${template}"
 [[ -z "${policy_file}" || -f "${policy_file}" ]] || die "--policy-file must name a file"
 
+# Resolves what the workflow is pinned to: eip_sha (always a commit SHA) and eip_tag (a release tag, or empty with --eip-ref alone).
+# Lookups only read. A failed lookup stops the script; there is no fallback to a branch or a moving ref.
+lookup_failed() { echo "error: $*" >&2; exit 1; }
+
+resolve_tag_commit() { # resolve_tag_commit <tag> -> prints the commit SHA the tag points at
+  local tag="$1" out type sha hops
+  out="$("${gh_bin}" api "repos/${eip_repo}/git/ref/tags/${tag}" --jq '.object.type + " " + .object.sha' 2>&1)" \
+    || lookup_failed "cannot read the tag ${tag} of ${eip_repo}: ${out}"
+  for hops in 1 2 3 4; do
+    type="${out%% *}"; sha="${out#* }"
+    [[ "${sha}" =~ ${eip_sha_pattern} ]] || lookup_failed "the lookup of ${tag} returned '${out}', not an object SHA"
+    case "${type}" in
+      commit) printf '%s\n' "${sha}"; return 0 ;;
+      tag) out="$("${gh_bin}" api "repos/${eip_repo}/git/tags/${sha}" --jq '.object.type + " " + .object.sha' 2>&1)" \
+             || lookup_failed "cannot read the annotated tag object ${sha} of ${tag}: ${out}" ;;
+      *) lookup_failed "the tag ${tag} points at a ${type}, not a commit" ;;
+    esac
+  done
+  lookup_failed "the tag ${tag} is nested too deeply to resolve to a commit"
+}
+
+resolve_pin() {
+  eip_tag="${eip_version}" eip_sha="${eip_ref}"
+  if [[ -z "${eip_tag}" && -n "${eip_sha}" ]]; then return 0; fi
+  if [[ -z "${eip_tag}" ]]; then
+    eip_tag="$("${gh_bin}" api "repos/${eip_repo}/releases/latest" --jq .tag_name 2>&1)" \
+      || lookup_failed "cannot read the latest release of ${eip_repo}: ${eip_tag}. Pass --eip-version <tag> to pin a tag."
+    [[ "${eip_tag}" =~ ${eip_tag_pattern} ]] \
+      || lookup_failed "the latest release tag of ${eip_repo} is '${eip_tag}', not a version tag such as v1.2.3. Pass --eip-version <tag> to pin a tag."
+  fi
+  local commit
+  commit="$(resolve_tag_commit "${eip_tag}")" || exit 1
+  if [[ -n "${eip_sha}" && "${eip_sha}" != "${commit}" ]]; then
+    lookup_failed "--eip-ref ${eip_sha} is not the commit of ${eip_tag} (${commit})"
+  fi
+  eip_sha="${commit}"
+}
+resolve_pin
+if [[ -n "${eip_tag}" ]]; then
+  echo "EIP pin: ${eip_tag} -> ${eip_sha}"
+else
+  echo "EIP pin: ${eip_sha} (explicit commit; no release tag, eip-version left out)"
+fi
+
 # The workflow: the template with the EIP reference filled in and, when asked for, the organisation policy inputs enabled.
 render_workflow() {
-  local text
-  text="$(sed -e "s|@EIP_REF\$|@${eip_ref}|" -e "s|^\\(      eip-ref: \\)EIP_REF\$|\\1${eip_ref}|" "${template}")"
+  local text note=""
+  [[ -z "${eip_tag}" ]] || note=" # ${eip_tag}"
+  text="$(sed -e "s|@EIP_REF\$|@${eip_sha}${note}|" -e "s|^\\(      eip-ref: \\)EIP_REF\$|\\1${eip_sha}|" "${template}")"
+  if [[ -n "${eip_tag}" ]]; then
+    text="$(printf '%s\n' "${text}" | sed -e "s|^      # eip-version: v1\\.2\\.0\$|      eip-version: ${eip_tag}|")"
+  fi
   if [[ -n "${org_repo}" ]]; then
     text="$(printf '%s\n' "${text}" | sed \
       -e "s|^      # org-policy-repo: .*|      org-policy-repo: ${org_repo}|" \

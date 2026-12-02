@@ -1,5 +1,5 @@
 # Copy this file to your repo as .github/workflows/eip-review.yml (or another name).
-# Replace placeholders: EIP_REF (a release tag or full commit SHA), policy-path, artifact-prefix; add optional inputs and secrets as needed.
+# Replace placeholders: EIP_REF (the full commit SHA of a release tag; `tools/rollout/onboard.sh` looks it up and writes it), policy-path, artifact-prefix; add optional inputs and secrets as needed.
 # See docs/quickstart.md and docs/cross-repo-consumption.md.
 
 name: EIP Review
@@ -37,6 +37,7 @@ jobs:
       # Optional. A release tag (for example v1.2.0) that has the prebuilt Review Host attached.
       # Set it, with EIP_REF (and uses:) pinned to the full commit SHA of that tag, to download, verify
       # and run the binary instead of building from source. Leave it out to build from eip-ref.
+      # `tools/rollout/onboard.sh` writes the latest release tag here, with its commit SHA.
       # eip-version: v1.2.0
       policy-path: .github/eip/policy.yml
       # base (default): read the policy from the PR base commit, so a PR cannot change the policy
