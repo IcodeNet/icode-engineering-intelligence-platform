@@ -153,6 +153,9 @@ on:
       anthropic-api-key:
         description: API key for the anthropic provider (ai.provider anthropic). Mapped to ANTHROPIC_API_KEY for the Review Host step only. When absent, the anthropic provider makes no call.
         required: false
+      azure-devops-pat:
+        description: "Azure DevOps personal access token with Work Items: Read, for businessContext.fetchFullContext. Mapped to EIP_AZURE_DEVOPS_PAT for the Review Host step on pull request runs only (no other step and no merge queue run gets it). When absent, the host adds one Info EIP-Config note and loads no work-item context."
+        required: false
       baseline-token:
         description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used only by use-baseline. When absent, use-baseline uses the run's own token, which has no Actions scope in this workflow, so it works only where artefacts are readable without one (a public repository). A failed lookup is a notice and the run continues without a baseline."
         required: false
@@ -675,6 +678,8 @@ jobs:
           OPENAI_API_KEY: ${{ github.event.pull_request.number != null && secrets.openai-api-key || '' }}
           EIP_AI_API_KEY: ${{ github.event.pull_request.number != null && secrets.ai-api-key || '' }}
           ANTHROPIC_API_KEY: ${{ github.event.pull_request.number != null && secrets.anthropic-api-key || '' }}
+          # The Azure DevOps token follows the same guard: it reaches the host on pull request runs only, never on a merge queue run.
+          EIP_AZURE_DEVOPS_PAT: ${{ github.event.pull_request.number != null && secrets.azure-devops-pat || '' }}
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
         run: |
           mkdir -p "$EIP_OUTPUT"

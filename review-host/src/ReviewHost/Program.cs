@@ -150,10 +150,12 @@ if (businessContext.Enabled && businessContext.FetchFullContext)
     var credential = AzureDevOpsCredentialResolver.GetCredential(); // PAT from env or az account get-access-token; never log
     var prText = string.Join("\n", new[] { prTitle, prBody }.Where(s => !string.IsNullOrWhiteSpace(s)));
     var workItemIds = WorkItemIdParser.ParseAzureDevOpsIds(prText);
-    if (workItemIds.Count > 0 && !string.IsNullOrWhiteSpace(org) && !string.IsNullOrWhiteSpace(project) && credential != null)
+    // Notes name what is missing and never a value; the credential is not part of any message.
+    var workItemNotes = WorkItemContextSetup.SkipNotes(workItemIds.Count > 0, org, project, credential != null);
+    if (workItemIds.Count > 0 && workItemNotes.Count == 0 && credential != null)
     {
         IWorkItemContextProvider provider = new AzureDevOpsApiWorkItemProvider();
-        var summary = provider.GetContextAsync(workItemIds, org, project, credential).GetAwaiter().GetResult();
+        var summary = provider.GetContextAsync(workItemIds, org!, project!, credential).GetAwaiter().GetResult();
         if (summary != null)
         {
             context = context with { LinkedWorkItemSummary = summary };
@@ -162,10 +164,10 @@ if (businessContext.Enabled && businessContext.FetchFullContext)
         else
             Console.WriteLine("Work item context: fetch returned no data (check credential and org/project).");
     }
-    else if (workItemIds.Count > 0)
+    foreach (var note in workItemNotes)
     {
-        Console.WriteLine("Work item context skipped: set EIP_AZURE_DEVOPS_ORG and EIP_AZURE_DEVOPS_PROJECT (or policy), and use EIP_AZURE_DEVOPS_PAT or az login.");
-        configWarnings.Add("Work item context skipped: set org/project (policy or env) and EIP_AZURE_DEVOPS_PAT or az login.");
+        Console.WriteLine($"Work item context skipped: {note}");
+        configWarnings.Add(note);
     }
 }
 
