@@ -99,7 +99,7 @@ To check that a change to source files comes with a change to a test, name the s
 
 ```bash
 ReviewHost --init-policy --stack dotnet            # .NET: .cs, .fs and .vb files, tests under Tests folders or named *Tests.cs
-ReviewHost --init-policy --stack node              # JavaScript and TypeScript: *.test.ts, *.spec.js, __tests__/
+ReviewHost --init-policy --stack node              # JavaScript and TypeScript: *.test.ts, *.spec.js, __tests__/, tests/
 ReviewHost --init-policy --stack python            # Python: tests/, test_*.py, *_test.py
 ReviewHost --init-policy --stack java              # Java, Kotlin and Scala: src/test/, *Test.java, *IT.java
 ReviewHost --init-policy --stack go                # Go: *_test.go
@@ -112,7 +112,7 @@ testExpectation:
   stacks: [dotnet, node]
 ```
 
-The regexes of each stack are in the [Policy cookbook](wiki/Policy-cookbook.md#stacks).
+The finding is `Minor`, so it is advisory under the default policy and the enforce profile and gates a merge only when `gate.failThreshold` is `Minor` or lower and `advisoryOnly` is `false`. The regexes of each stack are in the [Policy cookbook](wiki/Policy-cookbook.md#stacks).
 
 A repository without the policy file on its base branch is normal for this first pull request: an advisory run reads the policy from the pull request and logs a notice. Once the pull request merges, the base branch holds the policy and later runs read it from there ([Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay)).
 
@@ -136,7 +136,7 @@ The **EIP Review** check starts within a minute. Its log names the EIP ref and c
 |-------|--------------|
 | The pull request conversation | One sticky EIP comment, updated in place on each push: the risk tier, the findings by severity and a link to the run. An `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label sits beside it. |
 | **Security → Code scanning**, and annotations in the diff | Findings from `results.sarif`, when Code Scanning is on for the repository. |
-| The run's **Artifacts** | `eip-findings` (`findings.json`), `eip-report` (`report.md`), `eip-routing` (`routing.json`), `eip-run-summary` (`run-summary.json`) and `eip-sarif` (`results.sarif`). The prefix is your `artifact-prefix`. |
+| The run's **Artifacts** | `eip-findings` (`findings.json`), `eip-report` (`report.md`), `eip-routing` (`routing.json`), `eip-run-summary` (`run-summary.json`), `eip-sarif` (`results.sarif`) and `eip-setup-status` (`setup-status.json` and `setup-status.md`). The prefix is your `artifact-prefix`. |
 
 ```bash
 gh run list --workflow eip-review.yml --limit 1

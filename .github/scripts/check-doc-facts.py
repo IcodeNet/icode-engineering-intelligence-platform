@@ -55,6 +55,7 @@ DOC_ROOTS = ["README.md", "AGENTS.md", "docs", "review-host", "reporting"]
 ARTIFACT_WRITER = "review-host/src/ReviewHost.Core/ArtifactWriter.cs"
 RUN_SUMMARY_WRITER = "review-host/src/ReviewHost.Core/RunSummaryWriter.cs"
 BASELINE_STORE = "review-host/src/ReviewHost.Core/Baseline.cs"
+TREND_AGGREGATE = "reporting/trend/aggregate.py"
 SCHEMA_FILES = {
     "findings.json": "schemas/findings.schema.json",
     "run-summary.json": "schemas/run-summary.schema.json",
@@ -110,6 +111,12 @@ def schema_versions(root):
         if len({v for _, v in hits}) != 1:
             fail(rel, hits[1][0], f"one schema version of {file} (found {sorted({v for _, v in hits})})")
         found[file] = (hits[0][1], f"{rel}:{hits[0][0]}")
+    lines = read_lines(root, TREND_AGGREGATE)
+    hits = [(n, m.group(1)) for n, line in enumerate(lines, 1)
+            for m in [re.match(r'REPORT_SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"', line)] if m]
+    if len(hits) != 1:
+        fail(TREND_AGGREGATE, None, "the one REPORT_SCHEMA_VERSION of trend-report.json")
+    found["trend-report.json"] = (hits[0][1], f"{TREND_AGGREGATE}:{hits[0][0]}")
     return found
 
 

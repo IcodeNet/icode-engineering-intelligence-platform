@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / ".github/scripts/build-setup-status.py"
 WIKI = (ROOT / "docs/wiki/Troubleshooting.md").read_text()
@@ -59,8 +61,7 @@ class RowStates(unittest.TestCase):
         public = status(run({"EIP_SS_SARIF_OUTCOME": "failure"})[0], "code-scanning")
         self.assertNotIn("Advanced Security", public["detail"])
         for extra in ({"EIP_SS_SARIF_OUTCOME": "skipped", "EIP_SS_REPO_FORK": "true"},
-                      {"EIP_SS_SARIF_OUTCOME": "skipped", "EIP_SS_EVENT_NAME": "merge_group"},
-                      {"EIP_SS_SARIF_OUTCOME": "skipped", "EIP_SS_EIP_REF": ""}):
+                      {"EIP_SS_SARIF_OUTCOME": "skipped", "EIP_SS_EVENT_NAME": "merge_group"}):
             self.assertEqual(status(run(extra)[0], "code-scanning")["status"], "not-used")
 
     def test_policy_rows(self):
@@ -99,7 +100,6 @@ class RowStates(unittest.TestCase):
         missing = status(run({"EIP_SS_USE_BASELINE": "true"})[0], "baseline")
         self.assertEqual(missing["status"], "attention")
         self.assertIn("publish-baseline", missing["fix"])
-        self.assertEqual(status(run({"EIP_SS_USE_BASELINE": "true", "EIP_SS_EIP_REF": ""})[0], "baseline")["status"], "attention")
         self.assertIn("use-baseline", status(run({"EIP_SS_PUBLISH_BASELINE": "true"})[0], "baseline")["fix"])
 
     def test_ai(self):
@@ -110,6 +110,18 @@ class RowStates(unittest.TestCase):
         self.assertIn("no-key", skipped["detail"])
         self.assertIn("openai", skipped["detail"])
         self.assertEqual(status(run()[0], "ai-review")["status"], "not-used")  # no run summary
+
+    def test_ai_skip_without_reason_is_not_a_fault(self):
+        for extra in ({}, {"EIP_SS_AI_KEYS": "openai"}):
+            row = status(run(extra, ai={"Enabled": True, "Status": "skipped"})[0], "ai-review")
+            self.assertEqual(row["status"], "not-used", extra)
+            self.assertIn("ollama", row["fix"])
+        failed = status(run(ai={"Enabled": True, "Status": "failed", "Reason": "http-401"})[0], "ai-review")
+        self.assertEqual(failed["status"], "attention")
+
+    def test_ai_fork_and_merge_queue_are_not_flagged(self):
+        for extra in ({"EIP_SS_REPO_FORK": "true"}, {"EIP_SS_EVENT_NAME": "merge_group"}):
+            self.assertEqual(status(run(extra, ai={"Enabled": True, "Status": "failed", "Reason": "x"})[0], "ai-review")["status"], "not-used")
 
     def test_ai_reports_key_presence_only(self):
         data, md, _ = run({"EIP_SS_AI_KEYS": "anthropic,bogus", "AZURE_AI_KEY": "sk-secret-value", "OPENAI_API_KEY": "sk-secret-value"},
@@ -132,7 +144,6 @@ class RowStates(unittest.TestCase):
         self.assertIn("Built from source", source["detail"])
         branch = status(run({"EIP_SS_EIP_VERSION": "", "EIP_SS_EIP_REF": "master"})[0], "eip-version")
         self.assertEqual(branch["status"], "attention")
-        self.assertEqual(status(run({"EIP_SS_EIP_VERSION": "", "EIP_SS_EIP_REF": ""})[0], "eip-version")["status"], "attention")
 
     def test_attention_count(self):
         data, _, out = run({"EIP_SS_SARIF_OUTCOME": "failure", "EIP_SS_POLICY_SOURCE": "head-fallback"})
@@ -149,6 +160,9 @@ class Escaping(unittest.TestCase):
         for needle in ("<img", "](https://example.test)", "@acme-co", "\n# h"):
             self.assertNotIn(needle, md)
         self.assertIn("&lt;img", md)
+        # the JSON keeps the raw text, not the escaped text
+        self.assertIn(evil.replace("\n", " ")[:20], json.dumps(data["rows"][-1]) + json.dumps(data["rows"][4]) + json.dumps(data["rows"][5]))
+        self.assertNotIn("&lt;", json.dumps(data))
         # only the structural tags of the block itself are present
         tags = set(re.findall(r"</?[a-z]+>", md))
         self.assertTrue(tags <= {"<details>", "</details>", "<summary>", "</summary>"}, tags)
@@ -160,6 +174,47 @@ class Escaping(unittest.TestCase):
     def test_long_values_are_capped(self):
         data, md, _ = run({"EIP_SS_EIP_VERSION": "v" * 5000})
         self.assertLess(len(md), 6000)
+
+
+    def test_bidi_and_zero_width_characters_are_removed(self):
+        hidden = "a\u202eb\u200bc\u2066d\ufeffe"
+        data, md, _ = run({"EIP_SS_EIP_VERSION": hidden})
+        for ch in "\u202e\u200b\u2066\ufeff":
+            self.assertNotIn(ch, md)
+            self.assertNotIn(ch, json.dumps(data, ensure_ascii=False))
+        self.assertIn("abcde", md)
+
+
+class WorkflowWiring(unittest.TestCase):
+    WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/eip-pr-review.yml").read_text())
+    STEPS = {s["name"]: s for s in WORKFLOW["jobs"]["review"]["steps"]}
+
+    def test_the_configured_policy_path_is_displayed(self):
+        env = self.STEPS["Build Setup status"]["env"]
+        self.assertEqual(env["EIP_SS_POLICY_PATH"], "${{ inputs.policy-path }}")
+        self.assertNotIn("steps.policy.outputs.path", yaml.safe_dump(self.STEPS["Build Setup status"]))
+
+    def test_the_block_is_built_on_the_review_host_path_only_and_outside_the_checkout(self):
+        step = self.STEPS["Build Setup status"]
+        self.assertIn("inputs.eip-ref != ''", step["if"])
+        self.assertTrue(step["env"]["EIP_SS_MD_PATH"].startswith("${{ runner.temp }}/"))
+        self.assertTrue(step["env"]["EIP_SS_JSON_PATH"].startswith("${{ runner.temp }}/"))
+        self.assertEqual(step["env"]["EIP_SS_RUN_SUMMARY_PATH"], "${{ github.workspace }}/.eip-out/run-summary.json")
+        self.assertIn("runner.temp", self.STEPS["Upload Setup status artifact"]["with"]["path"])
+
+    def test_ai_keys_output_holds_provider_names_only(self):
+        script = self.STEPS["Run Review Host"]["run"]
+        start, end = script.index('ai_keys=""'), script.index('echo "ai-keys=')
+        end = script.index("\n", end)
+        snippet = script[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out")
+            env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": out, "AZURE_AI_KEY": "sk-secret-1", "AZURE_AI_ENDPOINT": "https://secret.example.test",
+                   "OPENAI_API_KEY": "sk-secret-2", "EIP_AI_API_KEY": "", "ANTHROPIC_API_KEY": "sk-secret-3"}
+            subprocess.run(["bash", "-c", snippet], env=env, check=True, capture_output=True)
+            text = Path(out).read_text()
+        self.assertEqual(text.strip(), "ai-keys=azure-openai,openai,anthropic")
+        self.assertNotIn("secret", text)
 
 
 class DocsLinks(unittest.TestCase):

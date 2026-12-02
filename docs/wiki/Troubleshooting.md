@@ -36,11 +36,11 @@ The SARIF file is always available as the `eip-sarif` artefact, so you can inspe
 
 ## Setup status
 
-Every run writes a collapsed **Setup status** block at the end of the job summary, and `setup-status.json` and `setup-status.md` in the `<artifact-prefix>-setup-status` artefact. The block has one row per setup check. A row is **OK**, **Needs attention** (a feature is configured but not working, or a setting is risky) or **Not used** (an opt-in feature that is off; this is not a fault). On the first EIP run of a repository, when at least one row needs attention, the sticky pull request comment carries the same block; later runs keep it in the job summary only. The block reads only workflow inputs, step outcomes and whether a secret is set. It never shows a secret value.
+Every run on the Review Host path (`eip-ref` set) writes a collapsed **Setup status** block at the end of the job summary, and `setup-status.json` and `setup-status.md` in the `<artifact-prefix>-setup-status` artefact. The deprecated bootstrap engine (empty `eip-ref`) writes none. The block has one row per setup check. A row is **OK**, **Needs attention** (a feature is configured but not working, or a setting is risky) or **Not used** (an opt-in feature that is off; this is not a fault). When the run creates the first EIP comment on a pull request and at least one row needs attention, the sticky comment carries the same block; later runs on that pull request update the comment without it and keep the block in the job summary. The block reads only workflow inputs, step outcomes and whether a secret is set. It never shows a secret value.
 
 ### Setup status: Code Scanning
 
-Shows whether the `Upload SARIF to Code Scanning` step succeeded. It needs attention when the upload failed: Code Scanning is off, a private repository has no GitHub Advanced Security, or the caller does not grant `security-events: write`. The review itself is unaffected and `results.sarif` stays in the `-sarif` artefact. The row is not used for fork pull requests, merge queue runs and runs without `eip-ref`. See [SARIF upload is skipped or fails](#sarif-upload-is-skipped-or-fails).
+Shows whether the `Upload SARIF to Code Scanning` step succeeded. It needs attention when the upload failed: Code Scanning is off, a private repository has no GitHub Advanced Security, or the caller does not grant `security-events: write`. The review itself is unaffected and `results.sarif` stays in the `-sarif` artefact. The row is not used for fork pull requests and merge queue runs. See [SARIF upload is skipped or fails](#sarif-upload-is-skipped-or-fails).
 
 ### Setup status: Repository policy file
 
@@ -52,11 +52,11 @@ Shows where the policy was read from and whether the gate can fail the job. `bas
 
 ### Setup status: Baseline
 
-Shows whether a default-branch baseline is in use. **Not used** means neither `use-baseline` nor `publish-baseline` is set. Needs attention means `use-baseline` is on but no baseline was found (none published, expired or unreadable), or `eip-ref` is empty so the input has no effect. Fix: set `publish-baseline: true` on the default branch and pass `baseline-token` when artefacts need a token.
+Shows whether a default-branch baseline is in use. **Not used** means neither `use-baseline` nor `publish-baseline` is set. Needs attention means `use-baseline` is on but no baseline was found (none published, expired or unreadable). Fix: set `publish-baseline: true` on the default branch and pass `baseline-token` when artefacts need a token.
 
 ### Setup status: AI review
 
-Shows the `Ai` block of `run-summary.json` and which provider key secrets are set (names only, never values). **Not used** means `ai.enabled` is false. Needs attention means AI review is enabled but skipped or failed; read the reason in [AI review reason codes](#ai-review-reason-codes). A merge queue run passes no AI key, so AI review is skipped there by design.
+Shows the `Ai` block of `run-summary.json` and which provider key secrets are set (names only, never values). **Not used** means `ai.enabled` is false. Needs attention means AI review is enabled and failed or was skipped with a reason code; read the reason in [AI review reason codes](#ai-review-reason-codes). A skip without a reason code is shown as not used: it covers a missing key and a run with nothing to review, and `ollama` and a keyless `openai-compatible` endpoint need no key. Fork pull requests and merge queue runs get no AI key, so AI review does not run there by design.
 
 ### Setup status: Organisation policy
 
@@ -64,7 +64,7 @@ Shows whether an organisation policy is merged in. **Not used** means `org-polic
 
 ### Setup status: EIP version and binary
 
-Shows how the Review Host was obtained. OK when a prebuilt release binary passed its checksum and build provenance check (`eip-version`), or when it was built from a pinned `eip-ref`. Needs attention when `eip-ref` is empty (the deprecated bootstrap engine) or is a branch name, or when `eip-version` is set but the verification step did not succeed.
+Shows how the Review Host was obtained. OK when a prebuilt release binary passed its checksum and build provenance check (`eip-version`), or when it was built from a pinned `eip-ref`. Needs attention when `eip-ref` is a branch name or other moving ref, or when `eip-version` is set but the verification step did not succeed.
 
 ## Policy not picked up
 
@@ -205,5 +205,6 @@ Reviewer requests run only when `request-reviewers: true` and the pull request i
 | `results.sarif` | `eip-sarif` | Code Scanning |
 | `routing.json` | `eip-routing` | |
 | `run-summary.json` | `eip-run-summary` | Blob container, when persistence is on |
+| `setup-status.json`, `setup-status.md` | `eip-setup-status` | Job summary (`setup-status.md`), first sticky comment |
 
 Download one with `gh run download <run-id> -n eip-run-summary`. Workflow artefacts are kept for 14 days.

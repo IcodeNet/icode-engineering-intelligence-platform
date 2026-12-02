@@ -957,12 +957,13 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       # --- Setup status (collapsed block of what is on, off or needs attention) ---
-      # build-setup-status.py reads only env values and step outcomes (key presence as true/false, never a value), writes
-      # setup-status.md and setup-status.json, and the block goes into the job summary on every run. The second step adds it to the
-      # sticky comment only on the repository's first EIP run (no EIP comment exists yet) and only when a row needs attention.
+      # Runs on the Review Host path (eip-ref set). build-setup-status.py reads only env values and step outcomes (key presence as
+      # provider names, never a value) and writes setup-status.md and setup-status.json to a directory under runner.temp, outside the
+      # pull request checkout. The block goes into the job summary on every such run. The sticky comment carries it only when a row
+      # needs attention and no EIP comment exists yet on this pull request (add-setup-status-to-comment.py decides).
       - name: Build Setup status
         id: setupstatus
-        if: always()
+        if: ${{ inputs.eip-ref != '' && always() }}
         continue-on-error: true
         shell: bash
         env:
@@ -975,7 +976,8 @@ jobs:
           EIP_SS_EIP_VERSION: ${{ inputs.eip-version }}
           EIP_SS_EIP_COMMIT: ${{ steps.eipref.outputs.commit }}
           EIP_SS_FETCH_OUTCOME: ${{ steps.fetchhost.outcome }}
-          EIP_SS_POLICY_PATH: ${{ steps.policy.outputs.path }}
+          # The configured path; steps.policy.outputs.path is a temporary copy when policy-source is base.
+          EIP_SS_POLICY_PATH: ${{ inputs.policy-path }}
           EIP_SS_POLICY_SOURCE: ${{ steps.policy.outputs.source-used }}
           EIP_SS_ADVISORY_ONLY: ${{ inputs.advisory-only }}
           EIP_SS_WORKSPACE: ${{ github.workspace }}
@@ -984,51 +986,58 @@ jobs:
           EIP_SS_BASELINE_FOUND: ${{ steps.baseline.outputs.path != '' }}
           EIP_SS_ORG_POLICY_REPO: ${{ inputs.org-policy-repo }}
           EIP_SS_ORG_POLICY_SOURCE: ${{ steps.orgpolicy.outputs.source }}
-          EIP_SS_RUN_SUMMARY_PATH: ${{ github.workspace }}/run-summary.json
+          EIP_SS_RUN_SUMMARY_PATH: ${{ github.workspace }}/.eip-out/run-summary.json
           # Names of the providers whose key is set (see the Run Review Host step); never a value.
           EIP_SS_AI_KEYS: ${{ steps.runhost.outputs.ai-keys }}
+          EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md
+          EIP_SS_JSON_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.json
         run: |
           script=.eip-repo/.github/scripts/build-setup-status.py
           if [[ ! -f "${script}" ]]; then
             echo "::notice title=EIP setup status::${script} is not in this EIP checkout; skipping the Setup status block."
             exit 0
           fi
+          mkdir -p "${RUNNER_TEMP}/eip-setup-status"
           python3 "${script}"
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f setup-status.md ]]; then
-            { echo; cat setup-status.md; } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f "${EIP_SS_MD_PATH}" ]]; then
+            { echo; cat "${EIP_SS_MD_PATH}"; } >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Upload Setup status artifact
-        if: always()
+        if: ${{ inputs.eip-ref != '' && always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ inputs.artifact-prefix }}-setup-status
-          path: |
-            setup-status.json
-            setup-status.md
+          path: ${{ runner.temp }}/eip-setup-status/
           retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: ignore
 
-      - name: Add Setup status to the first sticky comment
+      - name: List pull request comments for Setup status
+        id: setupcomments
         if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && steps.setupstatus.outputs.needs-attention != '' && steps.setupstatus.outputs.needs-attention != '0' && always() }}
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
         with:
           script: |
             const fs = require("fs");
-            const marker = "<!-- REVIEW_HOST_REPORT -->";
-            const legacySignature = "EIP Review Report";
-            if (!fs.existsSync("pr-comment.md") || !fs.existsSync("setup-status.md")) return;
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner, repo: context.repo.repo, issue_number: context.payload.pull_request.number, per_page: 100
             });
-            const existing = comments.some((c) => c.body && (c.body.includes(marker) || (c.user && c.user.type === "Bot" && c.body.includes(legacySignature))));
-            if (existing) { console.log("An EIP comment exists; Setup status stays in the job summary."); return; }
-            const body = fs.readFileSync("pr-comment.md", "utf8");
-            const block = fs.readFileSync("setup-status.md", "utf8");
-            if (body.length + block.length > 60000) { console.log("Comment too long; skipping Setup status."); return; }
-            fs.writeFileSync("pr-comment.md", body.trimEnd() + "\n\n" + block);
-            console.log("Added Setup status to the first sticky comment.");
+            const slim = comments.map((c) => ({ userType: c.user ? c.user.type : "", body: c.body || "" }));
+            const out = process.env.RUNNER_TEMP + "/eip-setup-status/comments.json";
+            fs.writeFileSync(out, JSON.stringify(slim));
+            core.setOutput("path", out);
+
+      - name: Add Setup status to the first EIP comment on the pull request
+        if: ${{ github.event.pull_request.number != null && steps.setupcomments.outputs.path != '' && always() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          EIP_SS_COMMENTS_PATH: ${{ steps.setupcomments.outputs.path }}
+          EIP_SS_COMMENT_PATH: pr-comment.md
+          EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md
+          EIP_SS_NEEDS_ATTENTION: ${{ steps.setupstatus.outputs.needs-attention }}
+        run: python3 .eip-repo/.github/scripts/add-setup-status-to-comment.py
       # --- end Setup status ---
 
       # Fork-safe: skip posting comment when PR is from a fork (no write access to fork PRs).

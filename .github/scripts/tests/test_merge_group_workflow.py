@@ -43,7 +43,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
     def test_known_pull_request_only_steps_carry_the_guard(self):
         names = {s["name"]: s for s in REVIEW["steps"]}
         for name in ("Upload SARIF to Code Scanning", "Request reviewers from routing.json", "Apply EIP risk label to PR",
-                     "Upsert sticky PR comment", "Post fix suggestions", "Add Setup status to the first sticky comment"):
+                     "Upsert sticky PR comment", "Post fix suggestions", "List pull request comments for Setup status", "Add Setup status to the first EIP comment on the pull request"):
             self.assertIn(GUARD, names[name]["if"], name)
 
     def test_range_falls_back_to_the_merge_group(self):

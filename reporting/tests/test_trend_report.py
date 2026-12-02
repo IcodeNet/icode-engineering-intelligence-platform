@@ -356,7 +356,7 @@ class OutcomeTests(unittest.TestCase):
         self.assertIn("Per-finding outcomes", md)
         for line in md.splitlines():
             if line.startswith("| `"):
-                self.assertIn(len(re.findall(r"(?<!\\)\|", line)), (3, 4, 11), line)
+                self.assertIn(len(re.findall(r"(?<!\\)\|", line)), (3, 4, 8, 11), line)
 
     def test_empty_report_has_a_clear_note(self):
         with tempfile.TemporaryDirectory() as tmp:
