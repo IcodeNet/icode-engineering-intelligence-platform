@@ -71,6 +71,10 @@ jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 
 A consumer reads a `Kind` it does not know as unknown. The array holds at most 50 entries, the last one included, sorted by `Area`, `Kind` and `Detail`; when more than 50 distinct entries were recorded, the first 49 in that order are listed and the last entry (`Area` is `Limits`) says how many were not listed. `report.md`, the pull request comment and the job summary list the same entries under "Analysis limits", and show nothing when the array is empty. See [Why does my report say analysis was limited?](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited).
 
+## AI redactions
+
+`Ai.Redactions` counts the replacements made before an AI call by the text they came from: `Diff`, `PrTitle`, `PrBody`, `WorkItems` and, since 1.8, `PathNotes` (the `ai.pathNotes` sent with the prompt and the file names listed with them). `Timeouts` counts texts replaced whole by `[REDACTED:timeout]`. A reader of an earlier minor version ignores `PathNotes`.
+
 ## Run cost
 
 `run-summary.json` has a `Cost` object (since 1.6) that is always written. It records what the run cost in time and bytes, so a trend or a dashboard can show how long the review takes and how large its artefacts are.

@@ -26,6 +26,7 @@ SAMPLES = ROOT / "docs" / "samples"
 FIXTURES_SCHEMA_1_4 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-4"
 FIXTURES_SCHEMA_1_6 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-6"
 FIXTURES_SCHEMA_1_7 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-7"
+FIXTURES_SCHEMA_1_8 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-8"
 WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-report.yml"
 ISSUE_WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-issue.yml"
 NOW = "2026-11-23T09:00:00Z"
@@ -189,6 +190,16 @@ class RunSummarySchema17Tests(unittest.TestCase):
         self.assertEqual(report["runs"]["analysed"], 1)
         self.assertEqual(report["gate"]["passed"], 1)
         self.assertEqual(aggregate.schema_major("1.7"), aggregate.SUPPORTED_MAJOR)
+
+
+class RunSummarySchema18Tests(unittest.TestCase):
+    """A run-summary 1.8 (with Ai.Redactions.PathNotes) is read like an earlier 1.x summary: the trend report checks the major only."""
+
+    def test_run_summary_1_8_is_analysed(self):
+        report = aggregate.aggregate(str(FIXTURES_SCHEMA_1_8), when(NOW), days=None)
+        self.assertEqual(report["runs"]["analysed"], 1)
+        self.assertEqual(report["gate"]["passed"], 1)
+        self.assertEqual(aggregate.schema_major("1.8"), aggregate.SUPPORTED_MAJOR)
 
 
 class OutcomeTests(unittest.TestCase):

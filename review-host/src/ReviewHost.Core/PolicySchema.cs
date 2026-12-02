@@ -89,7 +89,7 @@ public static class PolicySchema
             Items("fallback", S("provider"), S("model"), S("baseUrl")), N("maxCostPerRun"), S("responseFormat"), I("timeoutSeconds"),
             I("maxTokens"), N("costBudgetPerRun"), S("promptVersion"), S("systemPrompt"),
             N("minConfidence"), N("costPerMillionInputTokens"), N("costPerMillionOutputTokens"), S("costCurrency"),
-            new PolicyNode("systemPromptOverrides", PolicyKind.StringMap)),
+            new PolicyNode("systemPromptOverrides", PolicyKind.StringMap), Items("pathNotes", S("path"), S("note"))),
         Obj("persistence", B("enabled"), S("containerName")),
         Obj("crossRepo",
             B("enabled"),

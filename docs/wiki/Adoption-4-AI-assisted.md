@@ -60,6 +60,7 @@ ai:
 - `minConfidence` (0 to 1, default 0) drops AI findings whose confidence is lower. The host applies it and counts the drops in `run-summary.json`. A finding without a confidence counts as 0 for this threshold, so with `minConfidence` above 0 the host drops it; the finding itself keeps a null confidence.
 - `costPerMillionInputTokens` and `costPerMillionOutputTokens` have no default. Set them from the price list of the model you configure (the values above are examples). With both set, the run records `EstimatedCost`; with neither or only one, it records null. The budget check uses the input rate, or a planning rate of 2.50 per million tokens when none is set. The input rate therefore also drives diff truncation, and a rate of 0 makes the estimated input cost 0, which disables truncation.
 - `systemPromptOverrides` maps a path prefix to a prompt. The longest matching prefix among the changed files wins. `ai.systemPrompt` sets one prompt for the whole repository. Both are policy text, sent as written and not redacted, so they must not hold secrets. The policy comes from the base branch by default, so a pull request cannot change them.
+- `pathNotes` adds reviewer guidance per path glob to the built-in prompt, only for the changed files a glob matches, in a delimited block and after redaction, and only when the policy is read from the base commit. See [AI reviewer notes per path](Policy-cookbook.md#ai-reviewer-notes-per-path).
 
 Pass the secret of your provider under `secrets:` in the caller workflow (see [Workflow secrets](../ai-providers.md#workflow-secrets)).
 
@@ -86,11 +87,11 @@ AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: 
 | Tokens used per pull request | `Ai.InputTokens` and `Ai.OutputTokens` in `run-summary.json`; `Ai.CachedInputTokens` is the part of the input a provider read from its cache (null when not reported) |
 | Estimated cost per pull request | `Ai.EstimatedCost` and `Ai.Currency` (null unless both rates are set) |
 | Whether the budget truncates diffs | `Ai.Truncated` |
-| What was redacted | `Ai.Redactions` (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, `Timeouts`) |
+| What was redacted | `Ai.Redactions` (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, `PathNotes`, `Timeouts`) |
 | Which provider and model served a run | `Ai.Provider` and `Ai.Model` |
 | How many requests a review took, and which reply format was used | `Ai.Attempts`, `Ai.ResponseFormat`, `Ai.ResponseFormatFallback`, `Ai.FinishReason` and `Ai.OutputTruncated` |
 | How many findings the host dropped or changed because the model got the file, the line or the severity wrong | `Ai.Validation` (`Malformed`, `FileNotInDiff`, `LineNotInDiff`, `SeverityCapped`, `TextShortened`) |
-| Which prompt produced a run | `Ai.PromptVersion` and `Ai.PromptSha256`; the hash changes when a repository prompt override changes |
+| Which prompt produced a run | `Ai.PromptVersion` and `Ai.PromptSha256`; the hash changes when a repository prompt override changes, and `review-v1-notes.2` marks a run whose prompt carries `ai.pathNotes` |
 | How many AI findings the threshold removes | `Ai.FindingsReturned`, `Ai.FindingsKept` and `Ai.FindingsBelowMinConfidence` |
 | Share of AI findings acted on | Your own count: findings in `findings.json` whose `Id` starts with `AICodeReview-`, against the ones reviewers fixed or dismissed. The [trend report](Trend-report.md#per-finding-outcomes) gives the fix rate per rule |
 | Whether the AI step worked | `Ai.Status` (`disabled`, `skipped`, `completed` or `failed`), `Ai.Reason` when a call was skipped or failed for a known cause (for example `http-429`, `timeout`, `reply-not-json`), and the `PluginOutcomes` entry named `AICodeReview` in `run-summary.json` |

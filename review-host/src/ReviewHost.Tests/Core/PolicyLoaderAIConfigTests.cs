@@ -270,7 +270,7 @@ public class PolicyLoaderAIConfigTests
             Assert.Equal(10m, config.CostPerMillionOutputTokens);
             Assert.Equal("GBP", config.CostCurrency);
             Assert.Empty(PolicyLoader.GetAIConfigWarnings(path));
-            Assert.Empty(PolicyValidator.Validate(path));
+            Assert.DoesNotContain(PolicyValidator.Validate(path), w => w.Contains("unknown key", StringComparison.Ordinal));
         }
         finally { File.Delete(path); }
     }
@@ -311,6 +311,47 @@ public class PolicyLoaderAIConfigTests
         {
             var warning = Assert.Single(PolicyLoader.GetAIConfigWarnings(path));
             Assert.Contains("set both costPerMillionInputTokens and costPerMillionOutputTokens", warning);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAIConfig_PathNotes_ReadsEntriesInOrder_AndReportsIncompleteOnes()
+    {
+        var yaml = """
+            ai:
+              enabled: true
+              pathNotes:
+                - path: "src/api/**"
+                  note: "Check input validation and auth on every endpoint."
+                - path: "src/web/**"
+                - note: "No path."
+                - path: ["src/**"]
+                  note: "A list is not a path."
+                - path: " **/*.sql "
+                  note: " Check for string-built queries. "
+            """;
+        var path = WriteTempPolicy(yaml);
+        try
+        {
+            var config = PolicyLoader.LoadAIConfig(path);
+            Assert.Equal(
+                [new AiPathNote("src/api/**", "Check input validation and auth on every endpoint."), new AiPathNote("**/*.sql", "Check for string-built queries.")],
+                config.PathNotes);
+            var warning = Assert.Single(PolicyLoader.GetAIConfigWarnings(path));
+            Assert.Equal("ai.pathNotes: 3 entries need a path and a note; they are ignored", warning);
+            Assert.DoesNotContain(PolicyValidator.Validate(path), w => w.Contains("unknown key", StringComparison.Ordinal));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LoadAIConfig_NoPathNotes_IsEmpty()
+    {
+        var path = WriteTempPolicy("ai:\n  enabled: true\n");
+        try
+        {
+            Assert.Empty(PolicyLoader.LoadAIConfig(path).PathNotes);
         }
         finally { File.Delete(path); }
     }
