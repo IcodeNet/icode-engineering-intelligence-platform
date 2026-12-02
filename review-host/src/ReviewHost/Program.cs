@@ -308,7 +308,11 @@ var runCost = RunCostBuilder.Build(
     outputDir,
     Environment.GetEnvironmentVariable(RunCostBuilder.JobStartedAtVariable),
     DateTimeOffset.UtcNow);
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost);
+// report.reviewEffort.enabled (default true): the review effort estimate from the analysed files, the diff and the hotspot signal of PR risk.
+var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
+    ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
+    : null;
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present

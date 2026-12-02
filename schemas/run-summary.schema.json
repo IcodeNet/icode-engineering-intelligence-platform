@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.7. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.7",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.8. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.8",
   "type": "object",
   "properties": {
     "SchemaVersion": {
-      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.7\". Match on the major part only.",
+      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.8\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -149,6 +149,10 @@
     "Cost": {
       "$ref": "#/$defs/runCost",
       "description": "What the run cost in time and bytes (since 1.6). Always written."
+    },
+    "ReviewEffort": {
+      "$ref": "#/$defs/reviewEffort",
+      "description": "The estimated review effort of the change (since 1.7): a score from 1 to 5, the estimated review time in minutes and the signals that raised the score. null when report.reviewEffort.enabled is false or the run had no diff. A reader of 1.6 or earlier finds no ReviewEffort and treats it as absent."
     }
   },
   "required": [
@@ -672,7 +676,7 @@
           "type": "integer"
         },
         "PathNotes": {
-          "description": "Replacements in the ai.pathNotes sent with the prompt and in the file names listed with them (since 1.7).",
+          "description": "Replacements in the ai.pathNotes sent with the prompt and in the file names listed with them (since 1.8).",
           "type": "integer"
         }
       },
@@ -789,6 +793,92 @@
       "required": [
         "HostDurationMs",
         "ArtefactBytes"
+      ],
+      "additionalProperties": true
+    },
+    "reviewEffort": {
+      "description": "The review effort estimate (since 1.7). Deterministic: points from the changed lines, files and modules, a hotspot and a missing test change are summed and mapped to a score; docs/artefact-schemas.md gives the weights.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Score": {
+          "description": "1 (a glance) to 5 (a long, cross-module review): 0 points give 1, 1 to 2 points give 2, 3 to 4 give 3, 5 to 6 give 4, 7 or more give 5.",
+          "type": "integer"
+        },
+        "Minutes": {
+          "description": "Estimated review time in minutes: 5 plus 0.1 per changed line plus 1 per counted file, rounded up to a multiple of 5, from 5 to 240.",
+          "type": "integer"
+        },
+        "Points": {
+          "description": "The sum of the points of the Drivers.",
+          "type": "integer"
+        },
+        "LinesAdded": {
+          "description": "Lines added in the counted files.",
+          "type": "integer"
+        },
+        "LinesRemoved": {
+          "description": "Lines removed in the counted files.",
+          "type": "integer"
+        },
+        "Files": {
+          "description": "Changed files that count: the analysed files (after paths.exclude) less documentation, binary, config-only, lock and generated files. CI definitions and dependency manifests count.",
+          "type": "integer"
+        },
+        "SkippedFiles": {
+          "description": "Analysed files that do not count towards the effort.",
+          "type": "integer"
+        },
+        "Modules": {
+          "description": "Distinct modules of the counted files; a module is the first two directory levels of a path, and the root is one module.",
+          "type": "integer"
+        },
+        "TestsChanged": {
+          "description": "True when a counted file is a test file.",
+          "type": "boolean"
+        },
+        "Hotspot": {
+          "description": "True when the PR risk hotspot churn dimension reached its threshold and a counted file changed; false when PR risk did not run.",
+          "type": "boolean"
+        },
+        "Drivers": {
+          "description": "The signals that added points, most points first. Empty when no signal added a point.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reviewEffortDriver"
+          }
+        }
+      },
+      "required": [
+        "Score",
+        "Minutes",
+        "Drivers"
+      ],
+      "additionalProperties": true
+    },
+    "reviewEffortDriver": {
+      "description": "One signal that raised the review effort.",
+      "type": "object",
+      "properties": {
+        "Signal": {
+          "description": "Lines, Files, Modules, Hotspot or NoTests. A reader treats another value as unknown.",
+          "type": "string"
+        },
+        "Points": {
+          "description": "The points the signal added, 1 or more.",
+          "type": "integer"
+        },
+        "Detail": {
+          "description": "One sentence that names the value, for example \"420 changed lines (+300 -120).\"",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Signal",
+        "Points",
+        "Detail"
       ],
       "additionalProperties": true
     }

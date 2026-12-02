@@ -289,6 +289,12 @@ public sealed record ReportAnnotationsConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>The <c>report.reviewEffort</c> key: whether <c>run-summary.json</c> and the pull request comment carry the review effort estimate. On by default.</summary>
+public sealed record ReportReviewEffortConfig
+{
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 

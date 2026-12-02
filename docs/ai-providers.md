@@ -396,7 +396,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 | `InputTokens`, `OutputTokens`, `CachedInputTokens` | From the response usage; null when no response arrived or the provider reports none. `CachedInputTokens` is the part of `InputTokens` read from a provider cache |
 | `EstimatedCost`, `Currency` | Tokens times the policy rates, divided by one million. Null unless both rates are set and the response reported usage |
 | `Truncated` | True when the diff or the pull request context was cut to fit a limit |
-| `Redactions` | Replacements made before truncation, by source (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, and `PathNotes` since schema 1.7 for `ai.pathNotes` and the file names listed with them). `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` |
+| `Redactions` | Replacements made before truncation, by source (`Diff`, `PrTitle`, `PrBody`, `WorkItems`, and `PathNotes` since schema 1.8 for `ai.pathNotes` and the file names listed with them). `Timeouts` counts texts replaced whole by `[REDACTED:timeout]` |
 | `FindingsReturned`, `FindingsKept`, `MinConfidence`, `FindingsBelowMinConfidence` | AI findings before and after `ai.minConfidence`, the threshold and the number it dropped. A finding without a confidence counts as 0 for this threshold and keeps a null confidence in the output |
 | `Attempts` | Requests made, counting a format fallback and the repeat after a reply that was not JSON. Null when no call was made |
 | `ResponseFormat`, `ResponseFormatFallback` | The response format of the last request and whether a `json-schema` request was repeated in `json-object` mode |

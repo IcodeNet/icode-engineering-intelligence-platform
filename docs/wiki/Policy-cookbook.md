@@ -29,6 +29,7 @@ Defaults that matter when you write a section:
 | `incidentFeedback` | `enabled` | Off |
 | `review` | `suggestions.enabled` | Off |
 | `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
+| `report` | `reviewEffort.enabled` | On: the run writes the [review effort](#review-effort) estimate |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
@@ -414,6 +415,22 @@ report:
 - **Required Code Scanning results.** A repository ruleset that requires Code Scanning results sees only the annotated alerts, so a repository that raises `minSeverity` also narrows what that rule sees; the EIP gate is unaffected. An organisation can lock `report.annotations.minSeverity` to keep one value everywhere.
 - **Names and mistakes.** The value is a severity name in any case. Anything else (a number, another word) is reported as an Info `EIP-Config` finding and the default `Minor` applies.
 - **Section and lock.** `report` replaces the whole base section like any other section. The setting changes only what Code Scanning shows, so the `security` lock preset of an [organisation policy](Organisation-policy.md) does not lock it; an organisation that wants one value everywhere lists `report.annotations.minSeverity` under `locked`.
+
+## Review effort
+
+The run estimates how much effort the review of the pull request takes: a score from 1 to 5 and a time in minutes, from the changed lines, files and modules, a hotspot file and whether tests changed. It is written to `run-summary.json` (`ReviewEffort`) and shown in the header line of the sticky comment after the risk, for example `**Effort:** 2/5 (~35 min)`. It is on by default and never gates a merge.
+
+```yaml
+report:
+  reviewEffort:
+    enabled: false   # default true
+```
+
+- **What counts.** The analysed files (after `paths.exclude`) less documentation, binary, config-only, lock and generated files, whose lines count as zero. A pull request that changes only documentation or config scores 1, however large it is.
+- **Minutes and score.** The minutes follow the lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
+- **How it is scored.** Each signal adds points by band and the sum gives the score. The bands, the minutes formula and every property are in [Artefact schemas](../artefact-schemas.md#review-effort).
+- **Off.** `enabled: false` writes `ReviewEffort` as `null`, and the comment has no Effort part. A value that is not a boolean is reported as an Info `EIP-Config` finding and the estimate stays on.
+- **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the estimate on, because the key defaults to on.
 
 ## Suppressions with expiry
 

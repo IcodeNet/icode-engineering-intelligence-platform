@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.4",
+  "runId": "2003",
+  "repository": "acme-co/acme-orders-web",
+  "timestamp": "2026-11-20T09:30:00Z",
+  "findings": [
+    {
+      "id": "f21",
+      "severity": "Info",
+      "rule": "WorkItemLinkage",
+      "message": "Synthetic finding.",
+      "file": "src/ui/cart.tsx",
+      "category": "Quality",
+      "line": 10,
+      "fingerprint": "fp21",
+      "fingerprintV2": "v2-21",
+      "status": "new",
+      "isSuppressed": false,
+      "suppressionReason": null,
+      "suppressionSource": null,
+      "sourcePlugin": "WorkItems",
+      "advisoryOnly": true
+    }
+  ]
+}

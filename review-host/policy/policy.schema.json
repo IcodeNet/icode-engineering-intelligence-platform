@@ -397,6 +397,17 @@
             }
           },
           "additionalProperties": false
+        },
+        "reviewEffort": {
+          "description": "The review effort estimate: a score from 1 to 5 and an estimated review time from the changed lines, files and modules, a hotspot and whether tests changed. It is written to run-summary.json (ReviewEffort) and shown in the header line of the pull request comment. It never gates a merge.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Write the estimate. Default true; false writes ReviewEffort as null and leaves it out of the comment.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

@@ -1,0 +1,81 @@
+{
+  "SchemaVersion": "1.8",
+  "Repository": "acme-co/acme-orders-web",
+  "Branch": "feature/synthetic",
+  "Timestamp": "2026-11-21T09:30:00Z",
+  "RunId": "2004",
+  "GatePassed": true,
+  "TotalFindings": 1,
+  "ActiveFindings": 1,
+  "SuppressedFindings": 0,
+  "CountsBySeverity": {
+    "Info": 1
+  },
+  "CountsByRule": {
+    "WorkItemLinkage": 1
+  },
+  "ChangedFileCount": 8,
+  "DiffLineCount": 120,
+  "ExecutionDurationMs": 4200,
+  "PluginOutcomes": [],
+  "PrRiskMetrics": {
+    "RiskScore": 11,
+    "RiskTier": "Low"
+  },
+  "Trend": {
+    "RiskTier": "Low",
+    "RiskScore": 11,
+    "TopRecurringRules": [],
+    "TopFilesByFindings": [
+      {
+        "File": "src/ui/cart.tsx",
+        "Count": 1
+      }
+    ]
+  },
+  "Ai": {
+    "Enabled": true,
+    "Status": "completed",
+    "Reason": null,
+    "Provider": "openai",
+    "InputTokens": 4000,
+    "OutputTokens": 700,
+    "EstimatedCost": 0.0144,
+    "Currency": "USD",
+    "Redactions": {
+      "Diff": 0,
+      "PrTitle": 0,
+      "PrBody": 0,
+      "WorkItems": 0,
+      "Timeouts": 0,
+      "PathNotes": 1
+    }
+  },
+  "AnalysedFileCount": 8,
+  "Limits": [],
+  "Cost": {
+    "HostDurationMs": 4300,
+    "JobStartedAt": "2026-11-21T09:29:00Z",
+    "JobElapsedMsAtHostEnd": 61500,
+    "ArtefactBytes": 48213
+  },
+  "ReviewEffort": {
+    "Score": 2,
+    "Minutes": 35,
+    "Points": 2,
+    "LinesAdded": 210,
+    "LinesRemoved": 44,
+    "Files": 2,
+    "SkippedFiles": 1,
+    "Modules": 1,
+    "TestsChanged": true,
+    "Hotspot": false,
+    "Drivers": [
+      {
+        "Signal": "Lines",
+        "Points": 2,
+        "Detail": "254 changed lines (+210 -44)."
+      }
+    ]
+  }
+}

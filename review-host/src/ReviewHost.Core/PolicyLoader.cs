@@ -249,6 +249,9 @@ public static class PolicyLoader
         if (GetSection(root, "review") is { } review && review.TryGetValue("suggestions", out var suggestionsNode) && suggestionsNode is Dictionary<object, object> suggestions)
             Check(suggestions, "review.suggestions.", "enabled", false);
 
+        if (GetSection(root, "report") is { } reportSection && AsMap(reportSection, "reviewEffort") is { } reviewEffort)
+            Check(reviewEffort, "report.reviewEffort.", "enabled", true);
+
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
             foreach (var rule in new[] { "title", "description", "linkedWorkItem" })
@@ -1453,6 +1456,20 @@ public static class PolicyLoader
         {
             Warnings = new[] { $"report.annotations.minSeverity: '{SanitiseForMessage(text)}' is not Info, Minor, Major or Blocker; using Minor" }
         };
+    }
+
+    /// <summary>
+    /// Reads <c>report.reviewEffort.enabled</c>: whether the run writes the review effort estimate. On unless the value is a recognised false spelling;
+    /// a missing file, section or key is on, and an unrecognised value is on with a warning from <see cref="GetBooleanWarnings"/>.
+    /// </summary>
+    public static ReportReviewEffortConfig LoadReportReviewEffort(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportReviewEffortConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "reviewEffort") is not { } reviewEffort)
+            return new ReportReviewEffortConfig();
+        return new ReportReviewEffortConfig { Enabled = GetBool(reviewEffort, "enabled", true) };
     }
 
     /// <summary>
