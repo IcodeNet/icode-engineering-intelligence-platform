@@ -157,7 +157,7 @@ Rotate the token regularly and keep its scope to the one repository.
 - **Location:** the policy lives in the consumer repository at `policy-path` (default `.github/eip/policy.yml`).
 - **Source:** with `policy-source: base` (default) the policy is read from the pull request's base commit, so a policy change applies from the pull request after it merges. This holds only while a pull request cannot change the caller workflow: on a `pull_request` trigger the caller workflow comes from the merge ref, so protect `.github/workflows/` and `.github/eip/` with `CODEOWNERS` and required code owner review, or require the workflow through an organisation ruleset (required workflows), before gating. When the base commit has no regular policy file, an advisory run falls back to the pull request's copy and logs a notice (`policy-source-used` is `head-fallback`); a gating run (`advisory-only: false`) fails with an error. With `policy-source: head` the merge-ref copy applies to the pull request itself.
 - **Overlay:** when the Review Host runs, the effective policy is the EIP base (`review-host/policy/policy.yml`, passed as `EIP_BASE_POLICY_PATH`) plus your overrides. Per section (`gate`, `architecture`, `secretScan`, `testExpectation`, `prRisk`, `suppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback`), your section wins when present; otherwise the base section is used.
-- **Disable overlay:** set `EIP_POLICY_OVERLAY=false` to use only your file.
+- **Disable overlay:** set `EIP_POLICY_OVERLAY=false` to use only your file. The setting does not apply when an organisation policy is set (section 12).
 - **Company-specific values** such as the Azure DevOps organisation and project belong in your repository policy (or `EIP_AZURE_DEVOPS_ORG` / `EIP_AZURE_DEVOPS_PROJECT`), never in the EIP base policy.
 
 ---
@@ -174,6 +174,7 @@ Rotate the token regularly and keep its scope to the one repository.
 | `anthropic-api-key` | API key for `ai.provider: anthropic`, mapped to `ANTHROPIC_API_KEY` | No |
 | `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
 | `baseline-token` | Read access to Actions artefacts, for `use-baseline` only (section 10) | No |
+| `org-policy-token` | Contents read access to `org-policy-repo`, for a private organisation policy repository only (section 12) | No |
 
 Pass these under `secrets:` in the caller workflow. Persistence also needs `persistence.enabled: true` in the policy; without it the connection string is ignored. See [azure-ai-setup.md](azure-ai-setup.md).
 
@@ -237,3 +238,22 @@ The `ingest-artifacts` input reads SARIF files that scanner jobs of the same wor
 - **Permission.** None beyond the four scopes in section 3. The download reads artefacts of the current run only and uses the runner's own artefact credential, not a `GITHUB_TOKEN` scope, so the caller does not grant `actions: read` and passes no token.
 - The directory is emptied before the download, and a symbolic link inside an artefact is removed.
 - **Trust boundary.** On a `pull_request` event the caller workflow file comes from the merge ref, so a pull request can change `ingest-artifacts` or the scanner jobs, or add a job that uploads a listed name first (the first upload of a name wins in a run). The artefacts are as trusted as the caller workflow and the scanner jobs. Keep scanner configuration on the base branch, protect the caller workflow (a required workflow or ruleset, or CODEOWNERS on `.github/workflows/`), and keep ingest sources `advisory: true` unless the caller workflow is protected. See [Ingest scanner results](wiki/Ingest-scanner-results.md#use-the-reusable-workflow).
+
+---
+
+## 12) Organisation policy
+
+The `org-policy-repo`, `org-policy-ref` and `org-policy-path` inputs add an organisation layer between the EIP base policy and the repository policy. The file can lock keys that a repository cannot change. The full guide is [Organisation policy](wiki/Organisation-policy.md).
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `org-policy-repo` | empty | `<owner>/<repository>` that holds the organisation policy file. Empty uses no organisation policy. Needs `eip-ref`. |
+| `org-policy-ref` | empty | Full 40-character lower-case commit SHA of that repository. A branch or tag fails the step. Required with `org-policy-repo`. |
+| `org-policy-path` | `eip/org-policy.yml` | Path of the file in that repository: letters, digits, `.`, `_`, `-` and `/`, at most 200 characters, no `..`. |
+
+- **Source.** The step `Checkout organisation policy` checks the repository out at the pinned commit with `persist-credentials: false` and the `org-policy-token` secret (the run's own token when absent). `prepare-org-policy.sh` runs from the EIP checkout: it validates the inputs, empties the checkout path first, confirms that the checkout is the pinned commit, refuses a symbolic link on the path and a file over 256 KB, copies the one file to `$RUNNER_TEMP/eip-org-policy/policy.yml` and removes the checkout from the workspace. The Review Host reads the copy through `EIP_ORG_POLICY_PATH` and refuses a path inside the checkout.
+- **Failure.** An invalid input fails the step. A policy that cannot be fetched or read fails a gating run (`advisory-only: false`). An advisory run logs a warning and the host reports one Info `EIP-Config` finding and continues with the base and repository layers.
+- **Permissions.** No workflow permission is added.
+- **Trust boundary.** The inputs come from the caller workflow, which on a `pull_request` trigger is the merge ref's copy. Protect `.github/workflows/` with CODEOWNERS and a ruleset so a pull request cannot drop the inputs.
+- **Output.** `run-summary.json` has an `Organisation` block: `Applied`, `Source`, `Sha256`, `LockViolation`, `Locked` and `LockViolations`.
+- **Rollout.** `tools/rollout/onboard.sh` adds the workflow and policy file to a list of repositories and `tools/rollout/ruleset-require-eip.json` requires the check.

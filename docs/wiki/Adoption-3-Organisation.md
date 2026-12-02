@@ -19,15 +19,20 @@ Roll EIP out across many repositories on one pinned version, with the same stage
 | Forbidden crossings between path prefixes (`crossRepo`) | Built |
 | SARIF to Code Scanning in every repository | Built |
 | Artefacts kept in Azure Blob Storage for audit | Built |
-| Organisation-level policy inheritance (one policy governing many repositories) | Planned |
+| [Organisation policy](Organisation-policy.md): one policy file that governs many repositories, with locked keys | Built |
+| Rollout kit: one script opens the onboarding pull request across a repository list, and a ruleset requires the check | Built |
 | Cross-repository trend dashboard | Planned |
 | Finding lifecycle (new, recurring, resolved) | Planned |
 
-Until organisation-level inheritance exists, each repository holds its own full policy sections. Keep one reference policy in a template repository, copy it into each repository by pull request, and let each repository change only what it needs. Treat the copy as a convention, not a feature: EIP does not compare the copies.
+Keep the organisation policy in one repository, pin it by full commit SHA in every caller workflow, and let each repository hold a thin overlay. The organisation policy locks the keys that repositories must not change, such as the AI governance keys and the secret scan. See [Organisation policy](Organisation-policy.md).
+
+Without an organisation policy each repository holds its own full policy sections, because a section in the repository policy replaces the whole base section.
 
 ## Policy to switch on
 
-Pin one EIP version in every caller workflow, with the same full commit SHA in `uses:` and `eip-ref:`. Move all repositories to a new version in one coordinated set of pull requests.
+Pin one EIP version in every caller workflow, with the same full commit SHA in `uses:` and `eip-ref:`. Move all repositories to a new version in one coordinated set of pull requests. The [rollout kit](Organisation-policy.md#rollout-kit) opens the onboarding pull request in each repository of a list and the [ruleset recipe](Organisation-policy.md#require-the-check-with-a-ruleset) requires the check.
+
+Set the organisation policy with `org-policy-repo`, `org-policy-ref` and `org-policy-path` ([inputs](../cross-repo-consumption.md#12-organisation-policy)).
 
 Add boundary rules that span layers or services. The check scans changed files in the repository under review and flags a file under `fromPrefix` whose content contains the text `toPrefix`:
 
@@ -41,7 +46,7 @@ crossRepo:
       toPrefix: acme-payments-internal
 ```
 
-The check reads `enabled` and `forbiddenCrossings` only. A `repositories` key has no effect and is reported as one Info `EIP-Config` note. `enabled: true` is required because the section replaces the base section.
+The check reads `enabled` and `forbiddenCrossings` only. A `repositories` key has no effect and is reported as one Info `EIP-Config` note. `enabled: true` is required unless an organisation policy is set, because without one the section replaces the base section.
 
 Keep findings in Azure Blob Storage for audit and trends:
 
@@ -65,7 +70,7 @@ Pass `azure-storage-connection-string` under `secrets:` in the caller workflow. 
 ## Exit criteria
 
 - The target repositories are at stage 2, on one pinned EIP version.
-- Policy changes flow by pull request to the repositories, and the reference policy has an owner.
+- Policy changes flow by pull request to one policy repository, callers raise `org-policy-ref` to adopt them, and the organisation policy has an owner.
 - A quarterly rule review is in the calendar: look at `CountsByRule` and the suppression list, retire rules nobody acts on and tighten the ones that catch real defects.
 
 Stage 4 is independent of this stage: go to [Adoption 4: AI-assisted](Adoption-4-AI-assisted.md) when you want advisory AI review.

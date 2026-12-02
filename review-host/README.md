@@ -36,7 +36,7 @@ dotnet run
 
 - **Locally** from `review-host/src/ReviewHost`: resolves `policy/policy.yml` relative to the review-host folder.
 - **In GitHub Actions**: `GITHUB_WORKSPACE` is the repo root; `EIP_POLICY_PATH` points to the repo's policy (e.g. `.github/eip/policy.yml`).
-- **Policy overlay**: effective policy = EIP default (base) merged with repo policy. Per section, repo wins when present; missing sections inherit from base.
+- **Policy overlay**: effective policy = EIP default (base) merged with repo policy. Per section, repo wins when present; missing sections inherit from base. With an organisation policy (`EIP_ORG_POLICY_PATH`, set by the workflow inputs `org-policy-repo`, `org-policy-ref` and `org-policy-path`) the layers are base, organisation and repository, maps merge key by key, and keys that the organisation policy locks cannot be set by the repository. See `docs/wiki/Organisation-policy.md`.
 
 Set `EIP_POLICY_PATH` to override the policy path in any environment.
 

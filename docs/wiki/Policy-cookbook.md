@@ -12,6 +12,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 - A section you leave out uses the base section.
 - The sections are `gate`, `architecture`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext` and `incidentFeedback`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
+- With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
 Defaults that matter when you write a section:
 
@@ -432,7 +433,3 @@ ingest:
     scope: changed
     severityMap: { error: Major, warning: Minor, note: Info }
 ```
-
-## Planned, not built
-
-- Organisation-level policy inheritance. Each repository carries its own sections today.

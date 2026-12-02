@@ -14,6 +14,7 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | `reporting/` | Python reporting module: weekly repo health, daily delivery digest, trend report, Teams playbook, unit tests in `reporting/tests` |
 | `.github/workflows/` | Reusable review workflow (`eip-pr-review.yml`), outcome recording, trend report and the repository's own CI (`ci.yml`) |
 | `.github/scripts/` | Helpers for the PR comment, baseline, ingest and outcome payload |
+| `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
 | `docs/` | Onboarding, integrations, Azure AI setup, roadmap, workflow template |
 
 ## Build and test

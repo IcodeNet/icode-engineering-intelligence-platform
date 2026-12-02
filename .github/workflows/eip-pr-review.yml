@@ -83,6 +83,21 @@ on:
         required: false
         default: ""
         type: string
+      org-policy-repo:
+        description: "Repository (<owner>/<repository>) that holds the organisation policy file. The file is merged between the EIP base policy and the repository policy, and the keys it lists under locked: cannot be set by the repository policy. The workflow checks the repository out at org-policy-ref into a directory outside the pull request checkout and gives the Review Host the copied file as EIP_ORG_POLICY_PATH. Needs org-policy-ref and eip-ref. Private repositories also pass the org-policy-token secret. A gating run (advisory-only false) fails when the file cannot be fetched or read. Empty (default) uses no organisation policy."
+        required: false
+        default: ""
+        type: string
+      org-policy-ref:
+        description: "Full 40-character lower-case commit SHA of org-policy-repo. A branch or tag is not accepted, so the organisation policy cannot change under a run. Required with org-policy-repo."
+        required: false
+        default: ""
+        type: string
+      org-policy-path:
+        description: "Path of the organisation policy file in org-policy-repo. Empty (default) means eip/org-policy.yml."
+        required: false
+        default: ""
+        type: string
     outputs:
       policy-source-used:
         description: "Policy source that the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
@@ -120,6 +135,9 @@ on:
         required: false
       baseline-token:
         description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used only by use-baseline. When absent, use-baseline uses the run's own token, which has no Actions scope in this workflow, so it works only where artefacts are readable without one (a public repository). A failed lookup is a notice and the run continues without a baseline."
+        required: false
+      org-policy-token:
+        description: "Token with read access to org-policy-repo (contents: read). Needed only when that repository is private. When absent, the checkout uses the run's own token, which reads public repositories and this repository."
         required: false
       azure-storage-connection-string:
         description: Azure Blob Storage connection string for finding persistence. Persistence runs only when persistence.enabled is true in the policy and this secret is set; otherwise it is skipped.
@@ -468,6 +486,59 @@ jobs:
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
         run: bash "${EIP_SCRIPT}" finish
 
+      # Opt-in (org-policy-repo). The organisation policy file comes from a repository commit that the caller pins with a full SHA, never from
+      # the pull request. prepare-org-policy.sh (run from the EIP checkout) validates the inputs and empties the checkout directory
+      # first, then copies the one file to runner.temp/eip-org-policy, outside the checkout, and removes the checkout from the workspace.
+      # The host refuses a path inside the checkout.
+      - name: Check org-policy inputs
+        if: ${{ (inputs.org-policy-repo != '' && inputs.eip-ref == '') || (inputs.org-policy-repo == '' && (inputs.org-policy-ref != '' || inputs.org-policy-path != '')) }}
+        run: |
+          echo "::error title=org-policy::org-policy-repo needs eip-ref (the Review Host path), and org-policy-ref and org-policy-path need org-policy-repo"
+          exit 1
+
+      - name: Validate org-policy inputs
+        id: orgvalidate
+        if: ${{ inputs.eip-ref != '' && inputs.org-policy-repo != '' }}
+        shell: bash
+        env:
+          EIP_ORG_REPO: ${{ inputs.org-policy-repo }}
+          EIP_ORG_REF: ${{ inputs.org-policy-ref }}
+          EIP_ORG_FILE: ${{ inputs.org-policy-path }}
+          EIP_REVIEW_REF: ${{ inputs.eip-ref }}
+          EIP_ORG_DEST_DIR: ${{ runner.temp }}/eip-org-policy
+          EIP_ORG_CHECKOUT_DIR: ${{ github.workspace }}/.eip-org-policy
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-org-policy.sh
+        run: bash "${EIP_SCRIPT}" validate
+
+      # A failed checkout is handled by the next step: it fails a gating run and is a warning in an advisory run.
+      - name: Checkout organisation policy
+        id: orgcheckout
+        if: ${{ steps.orgvalidate.outcome == 'success' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: ${{ inputs.org-policy-repo }}
+          ref: ${{ inputs.org-policy-ref }}
+          path: .eip-org-policy
+          token: ${{ secrets.org-policy-token || github.token }}
+          persist-credentials: false
+          fetch-depth: 1
+        continue-on-error: ${{ inputs.advisory-only }}
+
+      - name: Copy organisation policy outside the checkout
+        id: orgpolicy
+        if: ${{ steps.orgvalidate.outcome == 'success' && always() }}
+        shell: bash
+        env:
+          EIP_ORG_REPO: ${{ inputs.org-policy-repo }}
+          EIP_ORG_REF: ${{ inputs.org-policy-ref }}
+          EIP_ORG_FILE: ${{ steps.orgvalidate.outputs.file }}
+          EIP_ORG_DEST_DIR: ${{ runner.temp }}/eip-org-policy
+          EIP_ORG_CHECKOUT_DIR: ${{ github.workspace }}/.eip-org-policy
+          EIP_ORG_CHECKOUT_OUTCOME: ${{ steps.orgcheckout.outcome }}
+          EIP_ORG_ADVISORY: ${{ inputs.advisory-only }}
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-org-policy.sh
+        run: bash "${EIP_SCRIPT}" finish
+
       - name: Run Review Host
         if: ${{ inputs.eip-ref != '' }}
         timeout-minutes: 10  # cap host run
@@ -490,6 +561,9 @@ jobs:
           EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
           # Empty unless ingest-artifacts is set; the directory is outside the checkout.
           EIP_INGEST_DIR: ${{ steps.ingest.outputs.dir }}
+          # Empty unless org-policy-repo is set; the file is a copy outside the checkout, and the source names repository, commit and path.
+          EIP_ORG_POLICY_PATH: ${{ steps.orgpolicy.outputs.path }}
+          EIP_ORG_POLICY_SOURCE: ${{ steps.orgpolicy.outputs.source }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}

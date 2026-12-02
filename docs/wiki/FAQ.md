@@ -74,7 +74,7 @@ Yes: `plugins.<Name>.enabled: false`, or the section's own `enabled: false` for 
 
 ## Can one policy govern many repositories?
 
-Not built. Organisation-level policy inheritance is planned. Each repository holds its own sections; see [Adoption 3](Adoption-3-Organisation.md).
+Yes. Set `org-policy-repo`, `org-policy-ref` and `org-policy-path` in the caller workflow: the organisation policy sits between the EIP base policy and each repository policy, and it can lock keys that a repository cannot change. See [Organisation policy](Organisation-policy.md).
 
 ## Does EIP track a finding across pull requests?
 
