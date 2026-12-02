@@ -1,6 +1,6 @@
 # Upgrade to 1.4
 
-1.4.0 adds a security fix for the composite action, the `engine` input of the reusable workflow and two optional inputs for mirrors and forks. Most callers of the reusable workflow that already pin a release change only the pin. This page lists who must act and what to do.
+1.4.0 adds a security fix for the composite action, the `engine` input of the reusable workflow and two optional inputs for mirrors and forks. Most callers of the reusable workflow that already pin a release change only the pin. Callers of the composite action are unaffected by the `engine` change, because the action has no `engine` input, so for them the move is a pin change only. This page lists who must act and what to do.
 
 [Changelog](../CHANGELOG.md) | [Upgrade to 1.3](upgrade-to-1.3.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
@@ -39,3 +39,8 @@ For the composite action, pin the step the same way:
 ```
 
 The [rollout kit](wiki/Organisation-policy.md#rollout-kit) writes this pin for you. Details are in [Pin a release and run the prebuilt binary](cross-repo-consumption.md#pin-a-release-and-run-the-prebuilt-binary).
+
+## Check the upgrade
+
+1. Update `uses:` (and, for the reusable workflow, `eip-ref`) and `eip-version` to the release.
+2. Open a pull request and check that the review run passes the `Validate engine` step of the reusable workflow, or the download step of the composite action, and uploads its artefacts.
