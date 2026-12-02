@@ -53,6 +53,7 @@ The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/wo
 
 - **Present tense.** Describe what exists now. Do not narrate change over time: no "used to", "no longer", "now does X rather than Y", and no references to old commits or earlier names. Planned work appears only as clearly labelled plans.
 - **Examples are synthetic.** All examples, test cases, fixtures and docs use generic, invented names, for example the app `acme-orders-web` in the organisation `acme-co`. Do not name or hint at real companies, clients, employers, pull request numbers, ticket keys, milestone numbering, or internal repository or branch names. Use placeholders such as `<org>` and `<repo>` where a value is needed.
+- **Changelog.** `CHANGELOG.md` is the only file that may describe changes per version, under Added, Changed, Security and Fixed headings. Every other writing rule applies to it: no pull request numbers, author names, dates, employer hints or secrets, and synthetic names only.
 - **Style.** Write plain, concise British English.
 
 ## Integrations

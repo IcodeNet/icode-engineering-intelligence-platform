@@ -265,6 +265,8 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/wiki/Organisation-policy.md](docs/wiki/Organisation-policy.md): one policy for many repositories, locked keys, the rollout script and a ruleset recipe
 - [docs/integrations.md](docs/integrations.md): issues, work items, follow-on workflows and dashboards
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
+- [CHANGELOG.md](CHANGELOG.md): what each release adds, changes, secures and fixes
+- [docs/upgrade-to-1.2.md](docs/upgrade-to-1.2.md): what adopters may change in release 1.2, and how to pin it
 
 ---
 
