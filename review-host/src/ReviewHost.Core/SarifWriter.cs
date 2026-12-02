@@ -28,6 +28,8 @@ public static class SarifWriter
             {
                 new
                 {
+                    // Columns count UTF-16 code units, the unit that FindingFix.FinalLineLength and the fix regions use.
+                    columnKind = "utf16CodeUnits",
                     tool = new
                     {
                         driver = new

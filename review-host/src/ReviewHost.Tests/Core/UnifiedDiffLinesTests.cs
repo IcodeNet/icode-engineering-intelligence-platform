@@ -284,6 +284,52 @@ public class UnifiedDiffLinesTests
     }
 
     [Fact]
+    public void NoNewlineMarkerOnTheOldSideBeforeASecondHunk_IsNotRecorded_AndTheSecondHunkKeepsItsLineNumbers()
+    {
+        // Git writes the marker only at the end of a file, so a marker before another hunk of the same file does not occur in its output.
+        // The parser still ties a marker to the line before it and does not let it touch the lines of the next hunk.
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,2 +1,1 @@",
+            " one",
+            "-two",
+            "\\ No newline at end of file",
+            "@@ -10,1 +10,2 @@",
+            " ten",
+            "+eleven");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Empty(added.NoFinalNewline);
+        Assert.Equal(new[] { (11, "eleven") }, added.ByFile["src/a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+        Assert.Empty(added.UnparsedFiles);
+    }
+
+    [Fact]
+    public void NoNewlineMarkerOnTheNewSideBeforeASecondHunk_IsRecordedForThePrecedingLine_NotForTheSecondHunk()
+    {
+        var diff = Diff(
+            "diff --git a/src/a.ts b/src/a.ts",
+            "--- a/src/a.ts",
+            "+++ b/src/a.ts",
+            "@@ -1,1 +1,2 @@",
+            " one",
+            "+two",
+            "\\ No newline at end of file",
+            "@@ -10,1 +11,2 @@",
+            " ten",
+            "+eleven");
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(2, added.NoFinalNewline["src/a.ts"]);
+        Assert.Equal(new[] { (2, "two"), (12, "eleven") }, added.ByFile["src/a.ts"].Select(l => (l.Number, l.Text)).ToArray());
+        Assert.Empty(added.UnparsedFiles);
+    }
+
+    [Fact]
     public void FileThatEndsWithANewline_HasNoNoFinalNewlineEntry()
     {
         var diff = Diff("--- a/a.ts", "+++ b/a.ts", "@@ -1,1 +1,2 @@", " one", "+two");

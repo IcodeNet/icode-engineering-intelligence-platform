@@ -21,7 +21,7 @@ public sealed record FindingFix
 
     /// <summary>
     /// Set only when the last replaced line is the last line of the file and the file has no final line break: the length of that line in
-    /// characters, without a line break. It is not written to <c>findings.json</c>; the SARIF writer uses it to end the deleted region at the
+    /// UTF-16 code units, without a line break. It is not written to <c>findings.json</c>; the SARIF writer uses it to end the deleted region at the
     /// end of that line instead of at the start of a line that does not exist.
     /// </summary>
     public int? FinalLineLength { get; init; }

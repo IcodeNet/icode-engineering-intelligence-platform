@@ -71,7 +71,7 @@ ai:
 
 The policy is read from the base commit by default (`policy-source: base`), so a pull request cannot change the endpoint, the allow-list or the key it is judged with.
 
-`ai.allowedHosts` sits in the same policy file as `ai.baseUrl`, so it protects only when the policy comes from the base commit. With `policy-source: head`, a pull request can set `ai.provider`, `ai.baseUrl` and `ai.allowedHosts` together, and the API key and the redacted diff go to the host that the pull request names. Use `policy-source: base` for any repository that has AI review on. A gating run does not fall back to the head policy (the `head-fallback` rule in [VERIFICATION.md](../review-host/VERIFICATION.md)); only an advisory run can.
+`ai.allowedHosts` sits in the same policy file as `ai.baseUrl`, so it protects only when the policy comes from the base commit. With `policy-source: head`, a pull request can set `ai.provider`, `ai.baseUrl` and `ai.allowedHosts` together, and the API key and the redacted diff go to the host that the pull request names. Use `policy-source: base` for any repository that has AI review on. When the base commit has no policy file, an advisory run falls back to the head policy and reports `policy-source-used` as `head-fallback`, so the pull request then sets the AI section; a gating run fails instead (see [Cross-repo consumption](cross-repo-consumption.md)).
 
 ## Azure OpenAI
 
