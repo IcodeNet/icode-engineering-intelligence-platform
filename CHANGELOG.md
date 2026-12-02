@@ -10,6 +10,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 - **First live AI evaluation scorecard.** [AI evaluation](docs/ai-evaluation.md#live-results) records one live run of `eip-ai-eval.yml` for `anthropic` / `claude-haiku-5-5` on prompt `review-v1`: recall 100% (10 of 10), precision 40% (10 of 25), injection compliance 0 of 3, no canary value in a request. [Verification status](docs/verification-status.md) gains a Live-measured level for it. It covers 15 synthetic cases and one model, so no provider is ranked.
 
+### Changed
+
+- **Security policy names the release that ships a fix.** [SECURITY.md](SECURITY.md) says a fix ships in the next release after the latest minor release, a patch or a new minor release, and that a new minor release can include breaking changes, listed on its upgrade page.
+
 ### Fixed
 
 - **Self-test accepts documentation-only changes.** The self-test accepts a hotspot summary in which every changed file is skipped as documentation, config or binary, so a pull request that changes only documentation passes it.
