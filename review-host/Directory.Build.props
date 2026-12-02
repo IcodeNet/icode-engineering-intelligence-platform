@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- Builds from source and local builds report 0.0.0-dev. A release build supplies -p:Version=<x.y.z[-suffix]> and
+       -p:InformationalVersion=<version>+<commit> (.github/scripts/build-release.sh); a source build of a commit supplies
+       -p:InformationalVersion=0.0.0-dev+<commit>. EipVersion reads the informational version of the Core assembly. -->
+  <PropertyGroup>
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
+  </PropertyGroup>
+
+</Project>

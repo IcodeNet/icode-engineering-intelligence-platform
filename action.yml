@@ -211,7 +211,8 @@ runs:
       run: |
         set -euo pipefail
         dotnet build ReviewHost.slnx -c Release
-        dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish
+        # A build from source reports 0.0.0-dev with the EIP commit as build metadata (0.0.0-dev+<12 characters>).
+        dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}"
         echo "commit=${EIP_COMMIT}" >> "${GITHUB_OUTPUT}"
 
     # --- Run ---

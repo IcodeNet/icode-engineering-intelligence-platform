@@ -1,0 +1,73 @@
+# Release dry run: builds the same self-contained single-file linux-x64 Review Host as release.yml (through the same script,
+# .github/scripts/build-release.sh), packs it the same way, extracts it with fetch-review-host.sh and runs it on a small
+# fixture repository. It checks that the binary starts, reports the build version (--version, the run banner, SARIF
+# tool.driver.version, the run stamp) and loads the tree-sitter libraries (an AST finding exists). It uploads nothing,
+# attests nothing and creates no release or tag. A pull request that touches the release build, the Review Host source
+# or the scripts it uses runs it; it can also be started by hand.
+name: EIP release dry run
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/eip-release-dry-run.yml"
+      - ".github/scripts/build-release.sh"
+      - ".github/scripts/check-release-binary.sh"
+      - ".github/scripts/extract-release-notes.sh"
+      - ".github/scripts/fetch-review-host.sh"
+      - ".github/scripts/fixtures/release-dry-run/**"
+      - "review-host/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dry-run-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    name: Build, pack and run the release binary (linux-x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "10.0.x"
+
+      # The version is a dummy: the check compares what the binary reports with it.
+      - name: Build and pack as release.yml does
+        shell: bash
+        env:
+          DRY_RUN_VERSION: 1.2.0-dryrun
+          EIP_SOURCE_COMMIT: ${{ github.sha }}
+          EIP_PUBLISH_DIR: ${{ runner.temp }}/dry-run-publish
+        run: bash .github/scripts/build-release.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-dist"
+
+      # The consumer's extraction logic: checksum, one regular file entry named ReviewHost. Attestation does not apply to a dry run.
+      - name: Extract as a consumer does
+        shell: bash
+        env:
+          EIP_VERSION: v1.2.0-dryrun
+          EIP_LOCAL_ASSET_DIR: ${{ runner.temp }}/dry-run-dist
+          EIP_DEST_DIR: ${{ runner.temp }}/dry-run-host
+          EIP_VERIFY_ATTESTATION: "false"
+        run: bash .github/scripts/fetch-review-host.sh
+
+      - name: Run the binary on the fixture
+        shell: bash
+        env:
+          DRY_RUN_VERSION: 1.2.0-dryrun
+          EIP_SOURCE_COMMIT: ${{ github.sha }}
+          EIP_DEST_DIR: ${{ runner.temp }}/dry-run-host
+        run: |
+          set -euo pipefail
+          ls -l "${EIP_DEST_DIR}/ReviewHost"
+          bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${DRY_RUN_VERSION}" "${EIP_SOURCE_COMMIT}"

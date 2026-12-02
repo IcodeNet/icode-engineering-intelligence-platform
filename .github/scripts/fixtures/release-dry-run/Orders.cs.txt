@@ -1,0 +1,39 @@
+namespace Acme.Orders
+{
+    public static class OrderRouter
+    {
+        public static string Route(int quantity, bool express, string region, bool gift)
+        {
+            if (quantity <= 0)
+            {
+                return "reject";
+            }
+
+            if (express && region == "eu")
+            {
+                return "eu-express";
+            }
+
+            if (express || gift)
+            {
+                for (var i = 0; i < quantity; i++)
+                {
+                    if (i % 2 == 0 && gift)
+                    {
+                        return "gift-wrap";
+                    }
+                }
+            }
+
+            switch (region)
+            {
+                case "us":
+                    return "us-standard";
+                case "eu":
+                    return "eu-standard";
+                default:
+                    return "standard";
+            }
+        }
+    }
+}
