@@ -153,24 +153,26 @@ The flow is the one in [Owner steps](#owner-steps): cut `v<x.y.z>-rc.1` on the r
 
 These steps are owner settings, run once, in this order.
 
-1. **Create the GitHub App.** Open github.com, **Settings → Developer settings → GitHub Apps → New GitHub App** (`https://github.com/settings/apps/new`). Give it a name such as `eip-release-tagger` and any homepage URL. Clear **Webhook → Active**. Under **Repository permissions**, set **Contents** to **Read and write** and leave every other permission at **No access**. Under **Where can this GitHub App be installed?**, choose **Only on this account**. Create the App, then note its **App ID** and **Client ID**. Under **Private keys**, choose **Generate a private key**, which downloads a `.pem` file. Then **Install App**, choose **Only select repositories** and pick this repository.
-2. **Create the `release` environment**, with the owner as required reviewer, deployment branches limited to `master`, and `prevent_self_review` off, so the owner can approve a run that the owner's own token started:
+1. **Create the GitHub App.** Open github.com, **Settings → Developer settings → GitHub Apps → New GitHub App** (`https://github.com/settings/apps/new`). Give it a name such as `eip-release-tagger` and any homepage URL. Clear **Webhook → Active**. Under **Repository permissions**, set **Contents** to **Read and write** and leave every other permission at **No access**. Under **Where can this GitHub App be installed?**, choose **Only on this account**. Create the App, then note its **App ID** and **Client ID**. Under **Private keys**, choose **Generate a private key**, which downloads a `.pem` file. Then **Install App** (the App's page also shows the install link `https://github.com/apps/<app-slug>/installations/new`), choose **Only select repositories** and pick this repository.
+2. **Create the `release` environment**, with the owner as required reviewer, deployment branches limited to `master`, `prevent_self_review` off, so the owner can approve a run that the owner's own token started, and `can_admins_bypass` off, so no admin can skip the required approval:
 
    ```bash
    gh api -X PUT repos/<owner>/<repo>/environments/release --input - <<'JSON'
-   {"reviewers":[{"type":"User","id":<owner user id>}],"prevent_self_review":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+   {"reviewers":[{"type":"User","id":<owner user id>}],"prevent_self_review":false,"can_admins_bypass":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
    JSON
    gh api -X POST repos/<owner>/<repo>/environments/release/deployment-branch-policies -f name=master -f type=branch
    ```
 
-3. **Set the two environment secrets.** Read the key from its file, then delete the file:
+3. **Set the two environment secrets.** Set them on the `release` environment (`--env release`), never as repository secrets. Read the key from its file:
 
    ```bash
    gh secret set RELEASE_APP_CLIENT_ID --env release --repo <owner>/<repo> --body '<client id>'
    gh secret set RELEASE_APP_PRIVATE_KEY --env release --repo <owner>/<repo> < <path to the .pem file>
    ```
 
-4. **Add the App to the bypass list of the tag ruleset**, keeping the repository admin role (`RepositoryRole` 5). `<app id>` is the App ID from step 1:
+   Then delete the `.pem` file.
+
+4. **Add the App to the bypass list of the tag ruleset**, keeping the repository admin role (`RepositoryRole` 5). `<app id>` is the App ID from step 1. The App must be installed on this repository before this update, otherwise GitHub rejects the bypass actor with "must be part of the ruleset source or owner organization":
 
    ```bash
    gh api -X PUT repos/<owner>/<repo>/rulesets/<ruleset id> --input - <<'JSON'
