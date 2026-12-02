@@ -15,7 +15,7 @@ branding:
 
 inputs:
   eip-version:
-    description: "Release tag of a published EIP release, for example v1.3.0 (a pre-release tag such as v1.3.0-rc.1 is accepted). The action downloads the prebuilt Review Host of that release for the runner's architecture (linux-x64 or linux-arm64), checks its SHA-256 and verifies its build provenance (fails closed). Set this or eip-ref."
+    description: "Release tag of a published EIP release, for example v1.4.0 (a pre-release tag such as v1.4.0-rc.1 is accepted). The action downloads the prebuilt Review Host of that release for the runner's architecture (linux-x64 or linux-arm64), checks its SHA-256 and verifies its build provenance (fails closed). Set this or eip-ref."
     required: false
     default: ""
   eip-ref:
