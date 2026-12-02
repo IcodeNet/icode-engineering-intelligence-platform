@@ -85,13 +85,8 @@ public static class PolicyLoader
         if (!File.Exists(policyPath))
             return new GateConfig();
 
-        var yaml = File.ReadAllText(policyPath);
-        var deserializer = new DeserializerBuilder()
-            .IgnoreUnmatchedProperties()
-            .Build();
-
-        var root = deserializer.Deserialize<Dictionary<string, object>>(yaml);
-        if (root == null || !root.TryGetValue("gate", out var gateObj) || gateObj is not Dictionary<object, object> gate)
+        var root = DeserializeRoot(policyPath);
+        if (!root.TryGetValue("gate", out var gateObj) || gateObj is not Dictionary<object, object> gate)
             return new GateConfig();
 
         var failThreshold = Severity.Blocker;
@@ -1147,9 +1142,14 @@ public static class PolicyLoader
         return true;
     }
 
+    /// <summary>
+    /// Reads the policy file as a map. Every loader and the validator read through here, so a file whose anchors and aliases expand past
+    /// <see cref="PolicyYamlBudget"/> is never deserialized: it throws <see cref="PolicyYamlTooComplexException"/>.
+    /// </summary>
     internal static Dictionary<string, object> DeserializeRoot(string policyPath)
     {
         var yaml = File.ReadAllText(policyPath);
+        PolicyYamlBudget.ThrowIfTooComplex(yaml);
         var deserializer = new DeserializerBuilder().IgnoreUnmatchedProperties().Build();
         var root = deserializer.Deserialize<Dictionary<string, object>>(yaml);
         return root ?? new Dictionary<string, object>();

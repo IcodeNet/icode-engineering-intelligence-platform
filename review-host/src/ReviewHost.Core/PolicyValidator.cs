@@ -27,6 +27,10 @@ public static class PolicyValidator
             var root = PolicyLoader.DeserializeRoot(policyPath);
             CheckObject(PolicySchema.Root, root, "", warnings);
         }
+        catch (PolicyYamlTooComplexException)
+        {
+            warnings.Add($"Policy: its {PolicyYamlBudget.Reason}, so its keys were not checked.");
+        }
         catch (Exception)
         {
             warnings.Add("Policy: could not be read as a YAML map, so its keys were not checked.");
