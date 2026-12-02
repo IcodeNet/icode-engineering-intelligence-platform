@@ -609,7 +609,7 @@ class DryRunWorkflowTests(unittest.TestCase):
         dry, sbom, check = job_block(self.text, "dry-run"), job_block(self.text, "sbom"), job_block(self.text, "outputs")
         for rid in ("linux-x64", "linux-arm64"):
             self.assertIn(f"archive-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.archive.outputs.sha256-{rid} || '' }}}}\n", dry)
-            self.assertIn(f"sbom-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.digest.outputs.sha256 || '' }}}}\n", sbom)
+            self.assertIn(f"sbom-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.digest.outputs.sha256-{rid} || '' }}}}\n", sbom)
         self.assertEqual(needs_of(check), ["dry-run", "sbom"])
         self.assertEqual(permissions_of(check), {"contents": "read"})
         self.assertIn("ARCHIVE_X64: ${{ needs.dry-run.outputs.archive-sha256-linux-x64 }}", check)
@@ -621,6 +621,12 @@ class DryRunWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{", line)
         record = re.search(r"- name: Record the archive digest\n(?:        .*\n)+", dry).group(0)
         self.assertIn("^[0-9a-f]{64}$", record)
+        record = re.search(r"- name: Record the SBOM digest\n(?:        .*\n)+", sbom).group(0)
+        self.assertIn('[[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]', record)
+        self.assertIn('echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"', record)
+        self.assertEqual(record.count("GITHUB_OUTPUT"), 1)
+        self.assertIn("EXPECTED: ${{ steps.digest.outputs[format('sha256-{0}', matrix.rid)] }}", sbom)
+        self.assertNotRegex(sbom, r"steps\.digest\.outputs\.sha256(?![-\w])")
 
     def test_the_dummy_version_is_a_valid_suffixed_version_used_throughout(self):
         self.assertEqual(set(re.findall(r"DRY_RUN_VERSION: (\S+)", self.text)), {"1.2.0-dryrun"})

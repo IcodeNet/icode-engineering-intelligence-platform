@@ -137,8 +137,8 @@ jobs:
       matrix:
         rid: [linux-x64, linux-arm64]
     outputs:
-      sbom-sha256-linux-x64: ${{ matrix.rid == 'linux-x64' && steps.digest.outputs.sha256 || '' }}
-      sbom-sha256-linux-arm64: ${{ matrix.rid == 'linux-arm64' && steps.digest.outputs.sha256 || '' }}
+      sbom-sha256-linux-x64: ${{ matrix.rid == 'linux-x64' && steps.digest.outputs.sha256-linux-x64 || '' }}
+      sbom-sha256-linux-arm64: ${{ matrix.rid == 'linux-arm64' && steps.digest.outputs.sha256-linux-arm64 || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -166,7 +166,12 @@ jobs:
           RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          echo "sha256=$(sha256sum "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-${RID}.cdx.json" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          digest="$(sha256sum "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-${RID}.cdx.json" | cut -d' ' -f1)"
+          if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the SBOM digest is not 64 lower-case hexadecimal characters"
+            exit 1
+          fi
+          echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"
 
       # What the attest job checks before signing and the upload job before publishing, run on the files the step above wrote.
       - name: Validate the SBOM as data and check its digest
@@ -174,7 +179,7 @@ jobs:
         env:
           DRY_RUN_VERSION: 1.2.0-dryrun
           RID: ${{ matrix.rid }}
-          EXPECTED: ${{ steps.digest.outputs.sha256 }}
+          EXPECTED: ${{ steps.digest.outputs[format('sha256-{0}', matrix.rid)] }}
         run: |
           set -euo pipefail
           bash .github/scripts/validate-sbom.sh "${DRY_RUN_VERSION}" "${RUNNER_TEMP}/dry-run-sbom/eip-review-host-${RID}.cdx.json"
