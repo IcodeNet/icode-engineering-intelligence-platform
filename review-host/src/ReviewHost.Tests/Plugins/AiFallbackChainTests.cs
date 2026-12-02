@@ -550,12 +550,21 @@ public class AiFallbackChainTests
     [InlineData(60, 60, 3, 30)]
     [InlineData(20, 20, 2, 12)]
     [InlineData(5, 5, 3, 2)]
-    [InlineData(60, 25, 2, 5)]
+    [InlineData(60, 36, 2, 16)]
     public void CallShare_HoldsBackTheSmallerOfTenSecondsAndAFifthOfTheTimeoutForEachLaterEntry(int timeoutSeconds, int leftSeconds, int later, int expectedSeconds)
     {
         var share = AICodeReviewPlugin.CallShare(TimeSpan.FromSeconds(timeoutSeconds), TimeSpan.FromSeconds(leftSeconds), later);
 
         Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), share);
+    }
+
+    [Fact]
+    public void CallShare_WhenTheReservesLeaveLessThanAnEqualShare_GivesTheEqualShare()
+    {
+        // 21 s left, two later entries: the reserves (2 x 10 s) would leave 1 s; an equal split gives 7 s.
+        var share = AICodeReviewPlugin.CallShare(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(21), 2);
+
+        Assert.Equal(TimeSpan.FromSeconds(7), share);
     }
 
     [Fact]

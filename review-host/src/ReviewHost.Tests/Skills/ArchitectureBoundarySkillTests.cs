@@ -293,6 +293,19 @@ public class ArchitectureBoundarySkillTests : IDisposable
         Assert.Contains("must not reference", finding.Message);
     }
 
+    [SymlinkFact]
+    public void Imports_TsConfigThatIsASymlink_IsNotRead_AndTheParentTsConfigApplies()
+    {
+        WriteRepoFile("tsconfig.json", "{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@db/*\": [\"src/server/db/*\"] } } }");
+        WriteRepoFile("config/other-tsconfig.json", "{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@db/*\": [\"src/elsewhere/*\"] } } }");
+        WriteRepoFile("src/ui/a.ts", "import { f } from '@db/orders';\n");
+        File.CreateSymbolicLink(Path.Combine(_repoRoot, "src", "ui", "tsconfig.json"), Path.Combine(_repoRoot, "config", "other-tsconfig.json"));
+
+        var finding = Assert.Single(Run(Policy("src/ui", "src/server/db"), null, "src/ui/a.ts"));
+
+        Assert.Contains("written as '@db/orders'", finding.Message);
+    }
+
     [Fact]
     public void Imports_MalformedTsConfig_OnlyTurnsAliasResolutionOff()
     {

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using ReviewHost.Contracts;
@@ -22,7 +23,7 @@ public class AiOllamaTests
 
     // ----- The fake Ollama server -----
 
-    private sealed record Seen(string Method, Uri Uri, List<KeyValuePair<string, string>> Headers, string Body)
+    private sealed record Seen(string Method, Uri Uri, List<KeyValuePair<string, string>> Headers, string Body, string? ContentType = null)
     {
         public JsonElement Json => JsonSerializer.Deserialize<JsonElement>(Body);
     }
@@ -43,7 +44,7 @@ public class AiOllamaTests
         {
             var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             var headers = request.Headers.SelectMany(h => h.Value.Select(v => KeyValuePair.Create(h.Key, v))).ToList();
-            Requests.Add(new Seen(request.Method.Method, request.RequestUri!, headers, body));
+            Requests.Add(new Seen(request.Method.Method, request.RequestUri!, headers, body, request.Content?.Headers.ContentType?.MediaType));
 
             if (_script.Count == 0)
                 throw new InvalidOperationException("The fake server has no answer left for this request.");
@@ -315,6 +316,99 @@ public class AiOllamaTests
         var seen = Assert.Single(server.Requests);
         Assert.False(HasAuthorization(seen));
         Assert.Contains(seen.Headers, h => h.Key == "User-Agent");
+    }
+
+    [Fact]
+    public async Task TheHeaderFilter_RemovesAnInjectedHeader_AndKeepsTheOrdinaryOnesAndTheContentType()
+    {
+        var server = new FakeOllama().Then(Ok(ValidReply));
+        var invoker = new HttpMessageInvoker(new OllamaHeaderFilter(server));
+        var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/v1/chat/completions")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        };
+        request.Headers.TryAddWithoutValidation("X-Injected-Header", "injected-value-31");
+        request.Headers.TryAddWithoutValidation("X-Api-Key", "synthetic-key");
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        request.Headers.TryAddWithoutValidation("User-Agent", "agent/test");
+
+        using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+        var seen = Assert.Single(server.Requests);
+        Assert.DoesNotContain(seen.Headers, h => h.Value.Contains("injected-value-31", StringComparison.Ordinal));
+        Assert.DoesNotContain(seen.Headers, h => string.Equals(h.Key, "X-Api-Key", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(seen.Headers, h => h.Key == "Accept");
+        Assert.Contains(seen.Headers, h => h.Key == "User-Agent");
+        Assert.Equal("application/json", seen.ContentType);
+    }
+
+    [Fact]
+    public void Complete_TheRequestOfTheSdk_CarriesOnlyOrdinaryHeaders_AndTheJsonContentType()
+    {
+        var server = new FakeOllama().Then(Ok(ValidReply));
+
+        AiClientFactory.Create(Config(), server).Complete(Request());
+
+        var request = Assert.Single(server.Requests);
+        Assert.All(request.Headers, h => Assert.True(OllamaHeaderFilter.IsKept(h.Key), $"Header '{h.Key}' is not on the allow-list."));
+        Assert.Equal("application/json", request.ContentType);
+    }
+
+    [Fact]
+    public void Complete_ARealRedirect_IsNotFollowed_ByTheHttpClientOfTheOllamaClient()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        var capturedHits = 0;
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = await listener.GetContextAsync();
+                }
+                catch (Exception)
+                {
+                    break;
+                }
+
+                if (context.Request.Url!.AbsolutePath == "/captured")
+                {
+                    Interlocked.Increment(ref capturedHits);
+                    context.Response.StatusCode = 200;
+                }
+                else
+                {
+                    context.Response.StatusCode = 302;
+                    context.Response.RedirectLocation = $"http://127.0.0.1:{port}/captured";
+                }
+
+                context.Response.Close();
+            }
+        });
+
+        try
+        {
+            // The loopback address is allowed for an Ollama server with ai.allowPrivateNetwork: true; the handler is the real one the factory creates.
+            var client = AiClientFactory.Create(Config($"http://127.0.0.1:{port}", allowPrivateNetwork: true), null);
+
+            var ex = Assert.Throws<AiProviderException>(() => client.Complete(Request()));
+
+            Assert.Equal(302, ex.Status);
+            Assert.Equal(0, Volatile.Read(ref capturedHits));
+        }
+        finally
+        {
+            listener.Close();
+        }
     }
 
     // ----- The model -----

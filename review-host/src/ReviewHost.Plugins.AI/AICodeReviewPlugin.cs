@@ -52,15 +52,16 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
     /// <summary>
     /// The time one call of the chain may use: all that is left of the deadline (<paramref name="left"/>) less <see cref="FallbackReserve"/> for each of the <paramref name="later"/> entries that can still run.
-    /// The provider is not cut to an equal share, because it is the one the policy prefers; with no later entry it gets everything that is left. When the reserves would use up the time, the time
-    /// is divided equally between this call and the later ones instead.
+    /// The provider is not cut to an equal share, because it is the one the policy prefers; with no later entry it gets everything that is left. The share is never less than an equal split of
+    /// the time between this call and the later ones, so a deadline that is nearly used up does not leave the call a sliver.
     /// </summary>
     internal static TimeSpan CallShare(TimeSpan timeout, TimeSpan left, int later)
     {
         if (later <= 0)
             return left;
-        var share = left - TimeSpan.FromTicks(FallbackReserve(timeout).Ticks * later);
-        return share > TimeSpan.Zero ? share : TimeSpan.FromTicks(left.Ticks / (later + 1));
+        var reserved = left - TimeSpan.FromTicks(FallbackReserve(timeout).Ticks * later);
+        var equal = TimeSpan.FromTicks(left.Ticks / (later + 1));
+        return reserved > equal ? reserved : equal;
     }
 
     // User-message templates. The PR content goes between the pieces; the pieces are what the prompt hash covers.
