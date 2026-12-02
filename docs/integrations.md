@@ -68,30 +68,35 @@ Other useful `gh` calls:
 
 ## 2. Azure Boards work items with the Azure DevOps CLI
 
-Requires the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`) and a credential: `AZURE_DEVOPS_EXT_PAT` set from a secret, or `az login` with a federated identity.
+Requires the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`) and a credential: `AZURE_DEVOPS_EXT_PAT` set from a secret (scope **Work Items: Read & write**), or `az login` with a federated identity.
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-ORG_URL="https://dev.azure.com/<your-org>"
-PROJECT="<your-project>"
-az devops configure --defaults organization="$ORG_URL" project="$PROJECT"
+`.github/scripts/create-ado-work-items.sh` in this repository opens one work item per finding that is new (`status` is `new`), not suppressed and at or above `--min-severity` (default `Major`). Each work item carries the tags `eip` and `eip-fp-<FingerprintV2>` (the fingerprint without a line number, so a finding that moves to another line keeps its tag; `Fingerprint` when a file has no `FingerprintV2`); a finding whose tag is already on a work item is skipped, so a second run creates nothing. A finding with a missing or unknown severity is counted and reported, and control characters in its text are replaced by a space. `az boards query` prints an empty string or `None` when nothing matches; the script treats both as no existing work item. It is an optional step of your own workflow, after the EIP job: EIP's workflows do not run it and need no permission for it. `--dry-run` prints what it would create and calls no `az` command (it does not look for existing work items).
 
-jq -c '.findings[] | select((.IsSuppressed // false) | not) | select(.severity == "Blocker" or .severity == "Major")' findings.json |
-while read -r f; do
-  fp=$(jq -r '.Fingerprint' <<<"$f")
-  existing=$(az boards query --wiql "SELECT [System.Id] FROM WorkItems WHERE [System.Tags] CONTAINS 'eip-fp-$fp'" --query '[0].id' -o tsv)
-  [ -n "$existing" ] && continue
-  az boards work-item create \
-    --type "Bug" \
-    --title "EIP: $(jq -r '.Rule' <<<"$f") in $(jq -r '.File // "PR"' <<<"$f")" \
-    --description "$(jq -r '.Message + "<br/>Suggestion: " + (.Suggestion // "n/a")' <<<"$f")" \
-    --fields "System.Tags=eip; eip-fp-$fp" \
-    --output none
-done
+```yaml
+  work-items:
+    needs: eip
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-findings            # artefact-prefix of the EIP call
+      - name: Open work items for new findings
+        env:
+          AZURE_DEVOPS_EXT_PAT: ${{ secrets.AZURE_DEVOPS_WORK_ITEMS_PAT }}
+        run: |
+          az extension add --name azure-devops
+          curl -fsSL "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/<eip-ref>/.github/scripts/create-ado-work-items.sh" -o create-ado-work-items.sh
+          bash create-ado-work-items.sh --findings findings.json --min-severity Major \
+            --org-url "https://dev.azure.com/<your-org>" --project "<your-project>" \
+            --pr-url "${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
 ```
 
-To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and set `businessContext.fetchFullContext: true` in your policy (it is off in the base policy). The Review Host reads an Azure DevOps credential from `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`, or from `az login`, when it runs where one exists, such as a local run; the reusable workflow and the action pass no Azure DevOps credential, so without one the host skips the full context and the other checks still run. Your `businessContext` section replaces the base section as a whole, so also set `enabled: true`.
+Pin `<eip-ref>` to the same full commit SHA as the workflow call (and compare the script's hash with the one in that commit), and use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it locally with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
+
+To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and set `businessContext.fetchFullContext: true` in your policy (it is off in the base policy). The Review Host reads an Azure DevOps credential from `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`, or from `az login`. The reusable workflow maps its optional `azure-devops-pat` secret (scope Work Items: Read) to `EIP_AZURE_DEVOPS_PAT` on pull request runs; the action takes the variable from the `env:` of your step. Without a credential the host adds one Info `EIP-Config` note, skips the full context and runs the other checks. See [Azure DevOps token](cross-repo-consumption.md#9-optional-secrets-ai-and-persistence). Your `businessContext` section replaces the base section as a whole, so also set `enabled: true`.
 
 ---
 

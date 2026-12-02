@@ -136,6 +136,12 @@ jobs:
       - name: Test merge queue guards and artefact retention in the reusable workflow
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_merge_group_workflow.py' -v
 
+      - name: Test create-ado-work-items.sh (stubbed az, filters, fingerprint tag, idempotency, dry run, failures)
+        run: bash .github/scripts/tests/test-create-ado-work-items.sh
+
+      - name: Test the azure-devops-pat secret (host step only, pull request runs only, never the baseline job or the action)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_azure_devops_secret.py' -v
+
       - name: Test resolve-policy.sh against the workflow's inline policy step (same decisions)
         run: bash .github/scripts/tests/test-policy-drift.sh
 

@@ -214,11 +214,20 @@ Rotate the token regularly and keep its scope to the one repository.
 | `openai-api-key` | API key for `ai.provider: openai`, mapped to `OPENAI_API_KEY` | No |
 | `ai-api-key` | API key for `ai.provider: openai-compatible`, mapped to `EIP_AI_API_KEY` | No |
 | `anthropic-api-key` | API key for `ai.provider: anthropic`, mapped to `ANTHROPIC_API_KEY` | No |
+| `azure-devops-pat` | Azure DevOps personal access token with **Work Items: Read**, for `businessContext.fetchFullContext`, mapped to `EIP_AZURE_DEVOPS_PAT` | No |
 | `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
 | `baseline-token` | Read access to Actions artefacts, for `use-baseline` only (section 10) | No |
 | `org-policy-token` | Contents read access to `org-policy-repo`, for a private organisation policy repository only (section 12) | No |
 
 Pass these under `secrets:` in the caller workflow. Persistence also needs `persistence.enabled: true` in the policy; without it the connection string is ignored. See [azure-ai-setup.md](azure-ai-setup.md).
+
+**Azure DevOps token.** `azure-devops-pat` is the credential for `businessContext.fetchFullContext: true` (work-item context). The organisation and project come from the policy (`businessContext.azureDevOpsOrg`, `azureDevOpsProject`) or from `EIP_AZURE_DEVOPS_ORG` and `EIP_AZURE_DEVOPS_PROJECT`; the credential never goes in the policy.
+
+- **Scope.** Create the token with the single scope **Work Items: Read** (Azure DevOps, User settings, Personal access tokens, Custom defined). The host only reads work items, relations and comments. Give it the shortest expiry that suits you and rotate it.
+- **Where it reaches.** The workflow maps the secret to `EIP_AZURE_DEVOPS_PAT` for the Review Host step on pull request runs only, as it does the AI keys. A merge queue run and the baseline job get none, so a queued run loads no work-item context and adds one Info `EIP-Config` note. No other step reads it.
+- **Without it.** With `fetchFullContext: true` and no credential, the host adds one Info `EIP-Config` note that names the variable and the secret, loads no work items and runs every other check. The note never shows a value.
+- **What the AI provider sees.** Work-item titles, types, states, comment authors and comment text pass through the same secret redaction as the diff before any AI provider receives them (`AICodeReviewPlugin.BuildPrIntentSection`). The credential itself is never sent to a provider, written to an artefact or logged.
+- **Composite action.** The action has no secret input. Set `EIP_AZURE_DEVOPS_PAT` in the `env:` of the step that uses the action, from your own secret, the way you set an AI key.
 
 ---
 

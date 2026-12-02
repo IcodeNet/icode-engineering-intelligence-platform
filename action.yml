@@ -226,7 +226,8 @@ runs:
 
     # --- Run ---
     # The AI and storage credentials are not inputs: the caller sets them as `env:` on the step that uses this action
-    # (for example AZURE_AI_KEY or ANTHROPIC_API_KEY) and the Review Host reads them from its environment.
+    # (for example AZURE_AI_KEY or ANTHROPIC_API_KEY) and the Review Host reads them from its environment. The same holds
+    # for the Azure DevOps token of businessContext.fetchFullContext: the caller sets EIP_AZURE_DEVOPS_PAT in that step's env.
     - name: Run Review Host
       id: host
       shell: bash
