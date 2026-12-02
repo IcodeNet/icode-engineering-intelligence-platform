@@ -7,13 +7,12 @@ Run EIP on one repository in advisory mode. Nothing blocks a merge. The goal is 
 ## Entry criteria
 
 - One repository and a named owner who reads the findings.
-- The caller workflow has all four permissions: `contents: read`, `pull-requests: write`, `issues: write`, `security-events: write`.
-- The workflow input `advisory-only` is `true` and the EIP ref is a pinned tag or commit SHA.
-- A team that prefers a step to a reusable workflow can run the composite action instead, with `advisory-only: "true"` and a pinned `eip-version`; see [Use as a step](../cross-repo-consumption.md#13-use-as-a-step). The caller then grants only the permissions of the steps it writes.
+- The [Quickstart](../quickstart.md) is done: the caller workflow runs with `advisory-only: true` and a pinned EIP commit SHA, with all four permissions, and one pull request has produced a comment and artefacts.
+- A team that runs the composite action instead keeps `advisory-only: "true"` and a pinned `eip-version`; see [Use as a step](../cross-repo-consumption.md#13-use-as-a-step).
 
 ## Policy to switch on
 
-Create `.github/eip/policy.yml`. Each section below is complete, because a section in your file replaces the whole base section.
+Replace the minimal policy of the [Quickstart](../quickstart.md#3-add-a-minimal-policy-one-minute) in `.github/eip/policy.yml` with this one. Each section below is complete, because a section in your file replaces the whole base section.
 
 ```yaml
 schemaVersion: "1.0"

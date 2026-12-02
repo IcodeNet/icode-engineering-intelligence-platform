@@ -2,7 +2,7 @@
 
 This guide explains how any company's GitHub repository consumes the iCode Engineering Intelligence Platform (EIP) reusable workflow, and what to configure when the repository and EIP live in different organisations.
 
-**Short onboarding:** [Add EIP to your repository](add-eip-to-your-repo.md). **Copy-paste workflow:** [workflow-template.yml](workflow-template.yml).
+**First setup:** [Quickstart](quickstart.md). **Copy-paste workflow:** [workflow-template.yml](workflow-template.yml). This page is the reference for access, inputs, secrets and tokens.
 
 The callee workflow is `IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml`. Examples use the invented repository `acme-co/acme-orders-web`.
 
@@ -70,7 +70,7 @@ jobs:
       eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional; only when the caller's token cannot read EIP (private or another organisation)
 ```
 
-**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. The example pins the full 40-character commit SHA of a release tag and keeps the tag name in a comment: use the latest release tag and its commit SHA (for example `v1.2.0`). A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer the commit SHA in production (see [Add EIP to your repository](add-eip-to-your-repo.md)).
+**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. The example pins the full 40-character commit SHA of a release tag and keeps the tag name in a comment: use the latest release tag and its commit SHA (for example `v1.2.0`). A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer the commit SHA in production; [Quickstart](quickstart.md#1-pin-the-eip-release-two-minutes) shows how to resolve a tag to its commit SHA.
 
 ### Pin a release and run the prebuilt binary
 

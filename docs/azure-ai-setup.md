@@ -146,6 +146,6 @@ Set `ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens` from your
 
 ## Next steps
 
-- [Add EIP to your repo](add-eip-to-your-repo.md)
+- [Quickstart](quickstart.md)
 - [AI providers](ai-providers.md)
 - [EIP value proposition](eip-value-proposition.md)

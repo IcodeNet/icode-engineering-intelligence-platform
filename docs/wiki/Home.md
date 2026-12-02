@@ -11,7 +11,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 
 ## Fastest path to a first run
 
-1. Add the caller workflow and a policy file: [Add EIP to your repository](../add-eip-to-your-repo.md) (the workflow is [workflow-template.yml](../workflow-template.yml)).
+1. Follow the [Quickstart](../quickstart.md): add the caller workflow ([workflow-template.yml](../workflow-template.yml)) and a policy file.
 2. Open a pull request. Read the sticky comment and download the `eip-run-summary` artefact.
 3. Follow [Adoption 1: Observe](Adoption-1-Observe.md).
 

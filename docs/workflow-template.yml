@@ -1,6 +1,6 @@
 # Copy this file to your repo as .github/workflows/eip-review.yml (or another name).
 # Replace placeholders: EIP_REF (a release tag or full commit SHA), policy-path, artifact-prefix; add optional inputs and secrets as needed.
-# See docs/add-eip-to-your-repo.md and docs/cross-repo-consumption.md.
+# See docs/quickstart.md and docs/cross-repo-consumption.md.
 
 name: EIP Review
 
