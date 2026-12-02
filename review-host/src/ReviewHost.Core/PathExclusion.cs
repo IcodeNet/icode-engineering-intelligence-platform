@@ -80,6 +80,18 @@ public static class PathExclusion
     }
 
     /// <summary>
+    /// The skipped files (binary, over the size limit and the rest that <see cref="DiffService.Filter"/> leaves out) without those that match
+    /// <paramref name="globs"/>, so a file that <c>paths.exclude</c> removes is not named anywhere in the report. The list itself is returned when nothing matches.
+    /// </summary>
+    public static IReadOnlyList<ReviewSkippedFile> RemoveExcluded(IReadOnlyList<ReviewSkippedFile> skipped, IReadOnlyList<string> globs)
+    {
+        if (globs.Count == 0 || skipped.Count == 0)
+            return skipped;
+        var kept = skipped.Where(f => !IsExcluded(globs, f.Path)).ToList();
+        return kept.Count == skipped.Count ? skipped : kept;
+    }
+
+    /// <summary>
     /// Cleans a glob list read from the policy: blank entries are dropped, a glob over <see cref="CustomRuleLimits.MaxGlobLength"/> characters is ignored
     /// and reported, and entries past <see cref="MaxGlobs"/> are ignored and reported. <paramref name="key"/> names the policy key in the warnings.
     /// </summary>

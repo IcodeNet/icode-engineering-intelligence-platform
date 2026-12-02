@@ -72,7 +72,7 @@ public static class WalkthroughMarkdown
     /// <summary>The line after the section.</summary>
     public const string EndMarker = "<!-- eip-walkthrough:end -->";
 
-    /// <summary>At most this many rows; the rest are counted in one line under the table.</summary>
+    /// <summary>At most this many module rows; the rest are counted in one line under the table. The combined row is not counted and always shows.</summary>
     public const int MaxRows = 10;
 
     /// <summary>A path in the table is cut to this many characters.</summary>
@@ -113,14 +113,16 @@ public static class WalkthroughMarkdown
         lines.Add("");
         lines.Add("| Area | Files | Lines | What changed |");
         lines.Add("| --- | --- | --- | --- |");
-        foreach (var area in rows.Take(MaxRows))
+        var modules = rows.Where(a => !a.IsDocsAndConfig).ToList();
+        var shown = modules.Take(MaxRows).Concat(rows.Where(a => a.IsDocsAndConfig));
+        foreach (var area in shown)
         {
             var files = area.Files.Count.ToString(CultureInfo.InvariantCulture);
             lines.Add($"| {AreaCell(area)} | {files} | {LinesText(area.Added, area.Removed)} | {WhatChanged(area)} |");
         }
-        if (rows.Count > MaxRows)
+        if (modules.Count > MaxRows)
         {
-            var more = rows.Count - MaxRows;
+            var more = modules.Count - MaxRows;
             lines.Add("");
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"…and {more} more {(more == 1 ? "area" : "areas")}."));
         }

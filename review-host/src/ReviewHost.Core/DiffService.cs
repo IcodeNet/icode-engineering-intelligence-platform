@@ -139,6 +139,9 @@ public static class DiffService
                 WorkingDirectory = repoRoot,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                // git writes paths and diff text as UTF-8; read them as UTF-8 whatever the console code page is.
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };

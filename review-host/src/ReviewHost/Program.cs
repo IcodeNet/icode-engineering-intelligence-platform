@@ -108,6 +108,8 @@ configWarnings.AddRange(PolicyLoader.LoadSecretScan(effectivePolicyPath).Warning
 var reportAnnotations = PolicyLoader.LoadReportAnnotations(effectivePolicyPath);
 configWarnings.AddRange(reportAnnotations.Warnings);
 context = PathExclusion.Apply(context, pathsConfig.Exclude);
+// A binary or oversize file that paths.exclude removes is not named in the walkthrough either.
+skippedFiles = PathExclusion.RemoveExcluded(skippedFiles, pathsConfig.Exclude);
 var excludedFileCount = context.AllChangedFiles.Count - context.ChangedFiles.Count;
 
 // Full work-item context (host + Azure DevOps API or MCP). When fetchFullContext and org/project/credential set, enrich context. Credentials from env (PAT) or az CLI only; never from policy.
@@ -306,6 +308,9 @@ if (PolicyLoader.LoadReportSequenceDiagram(effectivePolicyPath).Enabled)
 var relatedPullRequests = PolicyLoader.LoadReportRelatedPullRequests(effectivePolicyPath).Enabled
     ? new ReviewHost.Skills.Dimensions.RelatedPullRequestsFinder().Find(repoRoot, baseSha, context.ChangedFiles, metadata.PullRequestNumber, metadata.Repository, DateTimeOffset.UtcNow, context.Limits)
     : null;
+// The links point at the GitHub server of the run (GITHUB_SERVER_URL, validated; https://github.com when it is missing or not a plain https server address).
+if (relatedPullRequests != null)
+    relatedPullRequests = relatedPullRequests with { ServerUrl = RelatedPullRequestsMarkdown.ServerUrl(Environment.GetEnvironmentVariable("GITHUB_SERVER_URL")) };
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
 ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests);
