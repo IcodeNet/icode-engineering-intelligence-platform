@@ -58,7 +58,7 @@ class TriggerAndInputTests(unittest.TestCase):
 
 class PermissionTests(unittest.TestCase):
     def test_exact_permissions(self):
-        self.assertEqual(WORKFLOW["permissions"], {"contents": "read", "issues": "write"})
+        self.assertEqual(WORKFLOW["permissions"], {"contents": "read"})
         self.assertEqual(JOBS["issues"]["permissions"], {"contents": "read", "issues": "write"})
         self.assertEqual(JOBS["boards"]["permissions"], {"contents": "read"})
 
@@ -103,6 +103,16 @@ class NeverInTheMergePathTests(unittest.TestCase):
             for s in steps(job):
                 if s.get("name") in ("Checkout the EIP scripts", "Open issues for new findings", "Open work items for new findings"):
                     self.assertIn("steps.download.outcome == 'success'", s["if"], s["name"])
+
+
+class FailureVisibilityTests(unittest.TestCase):
+    def test_the_last_step_warns_when_a_step_failed(self):
+        for job in JOBS:
+            last = steps(job)[-1]
+            self.assertEqual(last["name"], "Warn that the job failed")
+            self.assertEqual(last["if"], "${{ failure() }}")
+            self.assertIn("::warning::", last["run"])
+            self.assertNotIn("env", last)
 
 
 class StepTests(unittest.TestCase):

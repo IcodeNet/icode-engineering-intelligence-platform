@@ -53,7 +53,7 @@ on:
         default: false
         type: boolean
       azure-devops-org-url:
-        description: "Azure DevOps organisation URL, for example https://dev.azure.com/acme-co (target boards only; required for boards unless dry-run is true)."
+        description: "Azure DevOps organisation URL, for example https://dev.azure.com/acme-co (target boards only; required for boards unless dry-run is true). It must be the real host of your organisation: the token is sent there."
         required: false
         default: ""
         type: string
@@ -72,12 +72,11 @@ on:
         description: "Azure DevOps personal access token with the scope Work Items: Read & write (target boards only; required for boards unless dry-run is true). Use a token other than the read-only one of the review. It reaches only the step that runs findings-to-boards.sh."
         required: false
 
-# Both jobs set their own permissions. contents: read is for the checkout of the EIP scripts. The same-run artefact
+# Each job sets its own permissions. contents: read is for the checkout of the EIP scripts. The same-run artefact
 # download needs no scope: download-artifact reads artefacts of the current run through the runner's own credential.
-# A caller must grant issues: write on the calling job, also for target boards, because the called workflow declares it.
+# A caller must grant issues: write on the calling job, also for target boards, because the issues job declares it.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   issues:
@@ -161,6 +160,12 @@ jobs:
           if [[ -n "${EIP_PR_NUMBER}" ]]; then args+=(--pr-url "${EIP_SERVER_URL}/${EIP_REPOSITORY}/pull/${EIP_PR_NUMBER}"); fi
           if [[ "${EIP_DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
           bash .eip-repo/tools/integrations/findings-to-issues.sh "${args[@]}"
+
+      # The job continues on error, so a failure would otherwise show as a green run. The review gate is not affected.
+      - name: Warn that the job failed
+        if: ${{ failure() }}
+        shell: bash
+        run: echo "::warning::EIP findings to issues failed; see the log of this job. The review and its gate are not affected."
 
   boards:
     name: EIP findings to Azure Boards
@@ -272,3 +277,9 @@ jobs:
           if [[ -n "${EIP_PR_NUMBER}" ]]; then args+=(--pr-url "${EIP_SERVER_URL}/${EIP_REPOSITORY}/pull/${EIP_PR_NUMBER}"); fi
           if [[ "${EIP_DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
           bash .eip-repo/tools/integrations/findings-to-boards.sh "${args[@]}"
+
+      # The job continues on error, so a failure would otherwise show as a green run. The review gate is not affected.
+      - name: Warn that the job failed
+        if: ${{ failure() }}
+        shell: bash
+        run: echo "::warning::EIP findings to Azure Boards failed; see the log of this job. The review and its gate are not affected."

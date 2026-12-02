@@ -479,7 +479,7 @@ With `advisory-only: "true"`, the step succeeds even when the Review Host crashe
 | `label` | `eip` | Label of the issues and of the de-duplication search (target `issues`). |
 | `trusted-author` | `github-actions[bot]` | Only issues created by this login count for the de-duplication search (target `issues`). An empty value counts any author. |
 | `dry-run` | `false` | Print what would be created and call no tracker API. |
-| `azure-devops-org-url` | empty | Organisation URL such as `https://dev.azure.com/acme-co` (target `boards`; required unless `dry-run` is true). |
+| `azure-devops-org-url` | empty | Organisation URL such as `https://dev.azure.com/acme-co` (target `boards`; required unless `dry-run` is true). Use the real host of your organisation: the token is sent there. |
 | `azure-devops-project` | empty | Project name (target `boards`; required unless `dry-run` is true). |
 | `work-item-type` | `Bug` | Work item type (target `boards`). |
 
@@ -488,5 +488,5 @@ With `advisory-only: "true"`, the step succeeds even when the Review Host crashe
 | `azure-devops-pat` | Azure DevOps token with the scope **Work Items: Read & write**, for target `boards`. It is read by the single step that runs `findings-to-boards.sh`. Use a token other than the read-only one of the review. | No (needed for `boards` unless `dry-run` is true) |
 
 - **Permissions.** The calling job grants `contents: read` and `issues: write`, also for `boards`, because a called workflow cannot request more than its caller grants. The `issues` job holds both; the `boards` job holds `contents: read` only. No `actions: read` is needed: the download reads the current run.
-- **Skips.** A pull request from a fork and a merge queue run are skipped. Both jobs continue on error and run one at a time per repository.
+- **Skips.** A pull request from a fork and a merge queue run are skipped. Both jobs continue on error (a last step warns when one failed) and run one at a time per repository; a queued run can be replaced by a newer queued run.
 - **Not covered.** The workflow reads one run. For findings from another run, download the artefact and call the script yourself (see [Integrations](integrations.md#1-github-issues-with-findings-to-issuessh)).
