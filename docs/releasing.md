@@ -13,7 +13,7 @@ A release carries the same four assets for each of two architectures, `linux-x64
 - An SBOM attestation per architecture: the archive of that architecture is the subject and its SBOM is the predicate (predicate type `https://cyclonedx.org/bom`), signed by the release workflow and bound to the tag like the provenance attestation.
 - Release notes: the tag's section of `CHANGELOG.md` when it has one, else generated notes.
 
-A tag with a suffix after the version (`v1.4.0-rc.1`) is published as a pre-release. A tag without one is a full release.
+A tag with a suffix after the version (`v1.5.0-rc.1`) is published as a pre-release. A tag without one is a full release.
 
 ### The architectures
 
@@ -90,12 +90,12 @@ diff <(gh attestation verify eip-review-host-linux-x64.tar.gz --repo IcodeNet/ic
 
 The tag names the version, and the binary reports it.
 
-| Where | Value for the tag `v1.4.0` |
+| Where | Value for the tag `v1.5.0` |
 |-------|----------------------------|
-| `ReviewHost --version` | `EIP Review Host 1.4.0+<first 12 characters of the tag commit>` |
-| Run banner | `EIP Review Host (1.4.0+<commit>): wrote findings.json, ...` |
-| `results.sarif`, `runs[0].tool.driver.version` | `1.4.0` |
-| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.4.0+<commit>` |
+| `ReviewHost --version` | `EIP Review Host 1.5.0+<first 12 characters of the tag commit>` |
+| Run banner | `EIP Review Host (1.5.0+<commit>): wrote findings.json, ...` |
+| `results.sarif`, `runs[0].tool.driver.version` | `1.5.0` |
+| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.5.0+<commit>` |
 
 `EipVersion` (in `ReviewHost.Core`) reads the informational version of its assembly: `Current` is the version without the `+<commit>` metadata, `Build` is the metadata and `Informational` is the whole string. A build without a version reports `0.0.0-dev`. A build from source in the reusable workflow or the composite action (`eip-ref`) reports `0.0.0-dev+<first 12 characters of the EIP commit>`. `review-host/Directory.Build.props` sets the default `Version`, and `.github/scripts/build-release.sh` passes `-p:Version` and `-p:InformationalVersion` for a release.
 
@@ -192,15 +192,15 @@ These steps are owner settings, run once, in this order.
 
 ## Owner steps
 
-These steps need repository settings or a tag push, which only the owner can do.
+These steps need repository settings or an approval in the `release` environment, which only the owner can give.
 
 1. **Tag ruleset.** Create a ruleset for the tag pattern `v*` that restricts creation, update and deletion, with the repository admin role on the bypass list. A pushed version tag then cannot be moved or deleted.
    For [Cut a release](#cut-a-release), the release App is on the bypass list too; see [Set up the release App and environment](#set-up-the-release-app-and-environment).
-2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, and push a tag with a suffix on it:
+2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, start [Cut a release](#cut-a-release) for a tag with a suffix on it, and approve the run in the `release` environment:
 
    ```bash
-   gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/refs \
-     -f ref=refs/tags/v<x.y.z>-rc.1 -f sha=<commit sha>
+   gh workflow run cut-release.yml --repo IcodeNet/icode-engineering-intelligence-platform --ref master \
+     -f tag=v<x.y.z>-rc.1 -f sha=<commit sha>
    ```
 
    The `EIP release` workflow builds, attests, attaches the assets to a draft and publishes it as a pre-release. Check that the release lists the eight assets (an archive, an SBOM and their checksums for each of `linux-x64` and `linux-arm64`) and that the attestations of each archive verify (shown for `linux-x64`; repeat with `eip-review-host-linux-arm64.tar.gz`):
@@ -215,7 +215,7 @@ These steps need repository settings or a tag push, which only the owner can do.
      --signer-workflow IcodeNet/icode-engineering-intelligence-platform/.github/workflows/release.yml \
      --source-ref refs/tags/v<x.y.z>-rc.1
    ```
-3. **Release.** Push `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
+3. **Release.** Cut `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
 
 A failed run before the publish step leaves at most a draft release. Run the workflow again for the same tag (`gh workflow run release.yml --ref <tag> -f tag=<tag>`); it reuses the draft and replaces its assets. When the `attest` job succeeded and the `upload` job failed, the attestations of that run stay in place for an archive that is not published; the new run attests its own archive.
 
