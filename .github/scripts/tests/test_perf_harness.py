@@ -223,6 +223,27 @@ class BudgetCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("analysed no files", result.stdout)
 
+    def test_the_blast_radius_scan_must_have_found_importers_below_the_cap(self):
+        def with_summary(text):
+            data = self.summary()
+            data["PrRiskMetrics"]["DimensionScores"][0]["Summary"] = text
+            return data
+        for text in ("~1 downstream importer(s) of changed modules.", "~99 downstream importer(s) of changed modules."):
+            result, _ = self.run_cli(with_summary(text), 1000)
+            self.assertEqual(result.returncode, 0, text + result.stdout)
+        for text in ("~0 downstream importer(s) of changed modules.", "~100 downstream importer(s) of changed modules.",
+                     "~250 downstream importer(s) of changed modules.", "no count here"):
+            result, markdown = self.run_cli(with_summary(text), 1000)
+            self.assertEqual(result.returncode, 1, text)
+            self.assertTrue("blast radius scan found" in markdown or "no importer count" in markdown, text)
+
+    def test_a_summary_without_a_blast_radius_dimension_fails(self):
+        data = self.summary()
+        data["PrRiskMetrics"]["DimensionScores"] = []
+        result, markdown = self.run_cli(data, 1000)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no importer count", markdown)
+
     def test_a_run_far_below_the_intended_size_fails(self):
         result, _ = self.run_cli(self.summary(analysed=100), 1000)
         self.assertEqual(result.returncode, 1)
