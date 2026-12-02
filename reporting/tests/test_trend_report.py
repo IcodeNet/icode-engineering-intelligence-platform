@@ -23,6 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 TREND = ROOT / "reporting" / "trend"
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs"
 SAMPLES = ROOT / "docs" / "samples"
+FIXTURES_SCHEMA_1_4 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-4"
 WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-report.yml"
 ISSUE_WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-issue.yml"
 NOW = "2026-11-23T09:00:00Z"
@@ -149,6 +150,18 @@ class AggregateFixtureTests(unittest.TestCase):
         self.assertEqual(report["weeks"], [])
         self.assertIn("No run summaries", render_markdown.render(report))
         self.assertIn("No run summaries", render_html.render(report))
+
+
+class RunSummarySchema14Tests(unittest.TestCase):
+    """A run-summary 1.4 (with AnalysedFileCount) is read like an earlier 1.x summary. The fixture is outside
+    trend-runs so that the committed samples, which are built from trend-runs, do not change."""
+
+    def test_run_summary_1_4_is_analysed(self):
+        report = aggregate.aggregate(str(FIXTURES_SCHEMA_1_4), when(NOW), days=None)
+        self.assertEqual(report["runs"]["analysed"], 1)
+        self.assertEqual(report["gate"]["passed"], 1)
+        self.assertEqual(report["rules"]["top"][0]["rule"], "WorkItemLinkage")
+        self.assertEqual(report["riskTiers"][0]["tier"], "Low")
 
 
 class OutcomeTests(unittest.TestCase):

@@ -2,6 +2,8 @@
 
 This page lists what "working" means for each capability of the iCode Engineering Intelligence Platform (EIP) Review Host, and how to check it locally and in CI. It is organised by roadmap phase: **Deterministic foundation**, **Enterprise trust**, **Extensibility**, and **AI and analytics**.
 
+How each capability is verified today, and which paths have no live run, is listed in [Verification status](../docs/verification-status.md).
+
 Throughout, the "repository under review" is any company's GitHub repository that calls the EIP reusable workflow. Examples use the invented app `acme-orders-web` in the organisation `acme-co`.
 
 ---
@@ -63,7 +65,7 @@ Throughout, the "repository under review" is any company's GitHub repository tha
 
 ## Enterprise trust
 
-- **Reviewer routing:** with a CODEOWNERS file that matches changed paths, the host writes `routing.json`; the workflow uploads it; with `request-reviewers: true` (non-fork) reviewers are requested from it.
+- **Reviewer routing:** the host writes `routing.json` on every run, with `suggestedReviewers` empty when no CODEOWNERS entry matches the changed paths; the workflow uploads it; with `request-reviewers: true` (non-fork) reviewers are requested from it.
 - **Policy overlay:** with a repository policy that omits a section (for example `secretScan`), the effective policy uses the EIP base section. `EIP_POLICY_OVERLAY=false` disables the merge.
 - **SARIF:** `results.sarif` is SARIF 2.1.0 with EIP as the tool driver; the workflow uploads it to Code Scanning so findings show inline on the PR diff.
 - **Version stamping:** the build version is the assembly informational version of `ReviewHost.Core`. `EipVersion.Current` is the version without build metadata (`1.2.0-rc.1`), `EipVersion.Build` is the metadata after `+` (the first 12 characters of the commit) and `EipVersion.Informational` is the whole string; a build with no version reports `0.0.0-dev` (`review-host/Directory.Build.props`). `results.sarif` `runs[0].tool.driver.version` is `Current`; the run banner, `ReviewHost --version`, `findings.json` `eip.version` and `run-summary.json` `Eip.Version` are `Informational`. A release build passes `-p:Version=<tag without v>` and `-p:InformationalVersion=<version>+<commit>` (`.github/scripts/build-release.sh`, called by `release.yml`); a build from source in `eip-pr-review.yml` and `action.yml` passes `-p:InformationalVersion=0.0.0-dev+<commit>`. Tests: `EipVersionTests` (splitting, the dev fallback, `Current` free of metadata, the SARIF driver version equal to `EipVersion.Current`, the run stamp equal to `Informational`), `.github/scripts/tests/test-build-release.sh` (stub `dotnet`: the version arguments, one archive entry, the checksum, extraction by `fetch-review-host.sh`, bad input); the self-test asserts the `0.0.0-dev+<commit>` stamp and the SARIF driver version from a source build.
