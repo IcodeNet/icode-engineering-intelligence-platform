@@ -399,6 +399,41 @@ public class PolicyExplainTests : IDisposable
         Assert.False(composition.OrgPolicyConfigured);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Composer_WithARefusedRepositoryAndOrganisationPolicy_ListsTheNotesInOrder_AndSetsTheFailureFlagsOnlyForAGatingRun(bool advisoryRun)
+    {
+        // An oversize repository policy (source head) and an organisation policy that is not there, with no base policy file.
+        var repo = WriteRepo("# " + new string('x', 300 * 1024) + "\n");
+
+        var composition = PolicyComposer.Compose(new PolicyCompositionRequest
+        {
+            RepoRoot = _cwd,
+            PolicyPath = repo,
+            PolicySource = "head",
+            AdvisoryRun = advisoryRun,
+            BasePolicyPath = Path.Combine(_outside, "none.yml"),
+            OrgPolicyPath = Path.Combine(_outside, "missing.yml"),
+            Log = _ => { }
+        });
+
+        Assert.Equal(3, composition.Warnings.Count);
+        Assert.StartsWith("Repository policy: the file in the pull request checkout is not read because it is larger than 256 KB", composition.Warnings[0]);
+        Assert.StartsWith("Organisation policy: the file was not found", composition.Warnings[1]);
+        Assert.Equal("Policy file missing or not found; using default gate and plugin config.", composition.Warnings[2]);
+        Assert.Equal(composition.Warnings[0], composition.RepositoryPolicyNote);
+        Assert.Equal(composition.Warnings[1], composition.OrgPolicyNote);
+        Assert.Equal("", composition.FullRepoPolicyPath);
+        Assert.True(composition.OrgPolicyConfigured);
+        Assert.Null(composition.OrgPolicy);
+        // A gating run fails on a refused layer; an advisory run notes it and continues.
+        Assert.Equal(!advisoryRun, composition.PolicyRefusalFailsRun);
+        Assert.Equal(!advisoryRun, composition.OrgPolicyFailsRun);
+        Assert.Contains(advisoryRun ? "the run uses the EIP base policy" : "the run fails", composition.Warnings[0]);
+        Assert.Contains(advisoryRun ? "the run continues without the organisation layer" : "the run fails", composition.Warnings[1]);
+    }
+
     [Fact]
     public void Origins_ForTwoLayers_FollowTheSectionAndForThreeLayersTheKey()
     {
