@@ -179,25 +179,35 @@ A configured organisation policy that cannot be read is never replaced by a weak
 
 `tools/rollout/onboard.sh` opens the onboarding pull request in every repository of a list. It uses `gh api` (REST) and adds two files:
 
-- `.github/workflows/eip-review.yml`, from [workflow-template.yml](../workflow-template.yml), with the EIP reference and, when given, the organisation policy inputs filled in.
+- `.github/workflows/eip-review.yml`, from [workflow-template.yml](../workflow-template.yml), pinned to a release commit and, when given, with the organisation policy inputs filled in.
 - `.github/eip/policy.yml`, a minimal repository policy (advisory gate).
 
 ```bash
 printf 'acme-co/orders-web\nacme-co/orders-api\n' > repos.txt
 
-# Print the planned calls; nothing is called.
-tools/rollout/onboard.sh --repos repos.txt --eip-ref v1.2.0 \
+# Print the pin and the planned calls; nothing is written.
+tools/rollout/onboard.sh --repos repos.txt \
   --org-policy-repo acme-co/eip-policy \
   --org-policy-ref 0123456789abcdef0123456789abcdef01234567 \
   --dry-run
 
 # Open the pull requests.
-tools/rollout/onboard.sh --repos repos.txt --eip-ref v1.2.0 \
+tools/rollout/onboard.sh --repos repos.txt \
   --org-policy-repo acme-co/eip-policy \
   --org-policy-ref 0123456789abcdef0123456789abcdef01234567
 ```
 
-Use a tag as `--eip-ref` only when the caller can pin it; a full commit SHA is stricter. The script is safe to run again:
+### The EIP pin
+
+The script resolves the EIP version once, before it touches any repository, and writes the same pin into every workflow:
+
+- With no pin option it reads the latest stable release (`gh api repos/<eip-repo>/releases/latest`, which skips pre-releases and drafts) and the commit of its tag (`git/ref/tags/<tag>`; an annotated tag is followed through `git/tags/<sha>` to its commit).
+- `--eip-version <tag>` pins a release tag instead, such as `v1.2.0` or `v1.2.0-rc.1` (it must match `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`); its commit is looked up the same way.
+- `--eip-ref <sha>` pins an explicit 40-character lower-case commit SHA. Alone, it makes no lookup and leaves `eip-version` out, so the Review Host is built from source. With `--eip-version`, the SHA must be the commit of that tag.
+
+The workflow gets `uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<sha> # <tag>`, `eip-ref: <sha>` and `eip-version: <tag>`. The reference is always a commit SHA, so a moved tag cannot change what runs. A dry run makes the lookups, which only read, and prints `EIP pin: <tag> -> <sha>`. When a lookup fails, the script stops with an error before any repository is read or written; it never falls back to a branch or a tag name. `eip-version` selects the prebuilt Review Host, so a release without the `eip-review-host-linux-x64.tar.gz` asset needs `--eip-ref` alone.
+
+The script is safe to run again:
 
 - A repository with both files on its default branch is skipped.
 - A repository with an open pull request from the branch (default `eip/onboard`, set with `--branch`) is skipped.
