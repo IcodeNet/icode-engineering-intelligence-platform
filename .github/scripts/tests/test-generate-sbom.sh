@@ -73,7 +73,7 @@ if run_sbom 1.2.0-rc.1 "${root}/out1"; then
 else
   fail "a valid SBOM is accepted"; cat "${root}/sbom.log"
 fi
-[[ "$(cat "${root}/dotnet-args.txt" 2>/dev/null)" == "restore "*"review-host/src/ReviewHost/ReviewHost.csproj -r linux-x64 --locked-mode" ]] && pass "the project is restored for linux-x64 in locked mode (one dotnet call)" || { fail "the project is restored for linux-x64 in locked mode (one dotnet call)"; cat "${root}/dotnet-args.txt" 2>/dev/null; }
+[[ "$(cat "${root}/dotnet-args.txt" 2>/dev/null)" == "restore "*"review-host/src/ReviewHost/ReviewHost.csproj -p:RuntimeIdentifier=linux-x64 --locked-mode" ]] && pass "the project is restored for linux-x64 in locked mode (one dotnet call)" || { fail "the project is restored for linux-x64 in locked mode (one dotnet call)"; cat "${root}/dotnet-args.txt" 2>/dev/null; }
 args="$(cat "${root}/args.txt" 2>/dev/null || true)"
 for want in "review-host/src/ReviewHost/ReviewHost.csproj" "--output-format json" "--filename ${sbom}" "--set-name ReviewHost" "--set-version 1.2.0-rc.1" "--disable-package-restore"; do
   [[ "${args}" == *"${want}"* ]] && pass "tool argument: ${want}" || { fail "tool argument missing: ${want}"; echo "  args: ${args}"; }
@@ -156,6 +156,29 @@ pin="$(grep -oE '^cyclonedx_version="[0-9]+\.[0-9]+\.[0-9]+"' "${script}" | grep
 [[ -n "${pin}" ]] && pass "the script pins an exact tool version (${pin})" || fail "the script pins an exact tool version"
 dargs="$(grep '^tool install' "${root}/dotnet-args.txt" 2>/dev/null || true)"
 [[ "${dargs}" == "tool install CycloneDX --version ${pin} --tool-path "* ]] && pass "dotnet installs CycloneDX at the pinned version" || { fail "dotnet installs CycloneDX at the pinned version"; echo "  args: ${dargs}"; }
+
+# 7. EIP_RID selects the restore and the file name; the default is linux-x64; anything else fails before dotnet runs
+rm -f "${root}/args.txt" "${root}/dotnet-args.txt"
+arm_sbom="eip-review-host-linux-arm64.cdx.json"
+if EIP_RID=linux-arm64 run_sbom 1.2.0 "${root}/out-arm64"; then
+  pass "an arm64 SBOM is accepted"
+else
+  fail "an arm64 SBOM is accepted"; cat "${root}/sbom.log"
+fi
+[[ "$(cat "${root}/dotnet-args.txt" 2>/dev/null)" == "restore "*"review-host/src/ReviewHost/ReviewHost.csproj -p:RuntimeIdentifier=linux-arm64 --locked-mode" ]] && pass "the project is restored for linux-arm64 in locked mode" || { fail "the project is restored for linux-arm64 in locked mode"; cat "${root}/dotnet-args.txt" 2>/dev/null; }
+[[ "$(cat "${root}/args.txt" 2>/dev/null)" == *"--filename ${arm_sbom}"* ]] && pass "the tool writes ${arm_sbom}" || fail "the tool writes ${arm_sbom}"
+[[ "$(ls "${root}/out-arm64" | sort | tr '\n' ' ')" == "${arm_sbom} ${arm_sbom}.sha256 " ]] && pass "the arm64 output directory holds the arm64 SBOM and its checksum only" || fail "the arm64 output directory holds the arm64 SBOM and its checksum only"
+(cd "${root}/out-arm64" && sha256sum -c "${arm_sbom}.sha256" >/dev/null 2>&1) && pass "the arm64 checksum file verifies" || fail "the arm64 checksum file verifies"
+for bad in linux-arm win-x64 "linux-x64;linux-arm64" "../x"; do
+  rm -f "${root}/args.txt" "${root}/dotnet-args.txt"
+  if EIP_RID="${bad}" run_sbom 1.2.0 "${root}/bad-rid"; then
+    fail "EIP_RID '${bad}' is refused (expected failure)"
+  elif [[ -e "${root}/args.txt" || -e "${root}/dotnet-args.txt" ]] || ! grep -q "EIP_RID must be linux-x64 or linux-arm64" "${root}/sbom.log"; then
+    fail "EIP_RID '${bad}' is refused before dotnet or the tool run"
+  else
+    pass "EIP_RID '${bad}' is refused"
+  fi
+done
 
 if [[ "${failures}" -ne 0 ]]; then
   echo "${failures} check(s) failed"
