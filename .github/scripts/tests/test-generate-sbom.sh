@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test for generate-sbom.sh with a stub CycloneDX command: the tool is called for the ReviewHost project with JSON output,
+# Offline test for generate-sbom.sh with a stub CycloneDX command and a stub dotnet: the project is restored for linux-x64, the tool is called for the ReviewHost project with JSON output,
 # the file name and the name and version of the metadata component, the SBOM and its checksum land in the output directory, the
 # SBOM is separate from the archive that build-release.sh makes, and a document that is missing, empty, not CycloneDX, without
 # components or about another component is refused. A stub dotnet checks the install of the pinned tool.
@@ -42,10 +42,12 @@ case "${STUB_MODE:-ok}" in
   *) printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"%s","version":"%s"}},"components":[{"name":"Anthropic","version":"13.16.0"},{"name":"OpenAI","version":"2.15.0"}]}' "${set_name}" "${set_version}" > "${out}/${name}" ;;
 esac
 STUB
-# A stub dotnet: records the tool install and creates the tool command in --tool-path.
+# A stub dotnet: records its calls (one line each) and, for a tool install, creates the tool command in --tool-path.
 cat > "${root}/bin/dotnet" <<'STUB'
 #!/usr/bin/env bash
-echo "$@" > "${STUB_DOTNET_ARGS_FILE}"
+echo "$@" >> "${STUB_DOTNET_ARGS_FILE}"
+[[ "${STUB_DOTNET_FAIL_RESTORE:-}" == "1" && "$1" == "restore" ]] && exit 1
+[[ "$1" == "restore" ]] && exit 0
 dir=""
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--tool-path" ]]; then dir="$2"; fi
@@ -61,16 +63,17 @@ pass() { echo "ok   - $1"; }
 fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
 
 run_sbom() { # run_sbom <version> <outdir> ; environment is inherited
-  EIP_CYCLONEDX="${root}/bin/cyclonedx" STUB_ARGS_FILE="${root}/args.txt" bash "${script}" "$1" "$2" > "${root}/sbom.log" 2>&1
+  EIP_DOTNET="${root}/bin/dotnet" STUB_DOTNET_ARGS_FILE="${root}/dotnet-args.txt" EIP_CYCLONEDX="${root}/bin/cyclonedx" STUB_ARGS_FILE="${root}/args.txt" bash "${script}" "$1" "$2" > "${root}/sbom.log" 2>&1
 }
 
-# 1. a good document: the tool arguments, the files and the checksum
-rm -f "${root}/args.txt"
+# 1. a good document: the restore, the tool arguments, the files and the checksum
+rm -f "${root}/args.txt" "${root}/dotnet-args.txt"
 if run_sbom 1.2.0-rc.1 "${root}/out1"; then
   pass "a valid SBOM is accepted"
 else
   fail "a valid SBOM is accepted"; cat "${root}/sbom.log"
 fi
+[[ "$(cat "${root}/dotnet-args.txt" 2>/dev/null)" == "restore "*"review-host/src/ReviewHost/ReviewHost.csproj -r linux-x64" ]] && pass "the project is restored for linux-x64 (one dotnet call)" || { fail "the project is restored for linux-x64 (one dotnet call)"; cat "${root}/dotnet-args.txt" 2>/dev/null; }
 args="$(cat "${root}/args.txt" 2>/dev/null || true)"
 for want in "review-host/src/ReviewHost/ReviewHost.csproj" "--output-format json" "--filename ${sbom}" "--set-name ReviewHost" "--set-version 1.2.0-rc.1" "--disable-package-restore"; do
   [[ "${args}" == *"${want}"* ]] && pass "tool argument: ${want}" || { fail "tool argument missing: ${want}"; echo "  args: ${args}"; }
@@ -107,6 +110,16 @@ for bad in v1.2.0 1.2 "1.2.0 rc" '1.2.0;Foo=bar'; do
   fi
 done
 
+# 4b. a failed restore stops before the tool runs and leaves nothing behind
+rm -f "${root}/args.txt"; rm -rf "${root}/norestore"
+if STUB_DOTNET_FAIL_RESTORE=1 run_sbom 1.2.0 "${root}/norestore"; then
+  fail "a failed restore fails the run"
+elif [[ -e "${root}/args.txt" || -e "${root}/norestore/${sbom}" ]]; then
+  fail "a failed restore stops before the tool runs"
+else
+  pass "a failed restore fails the run before the tool runs"
+fi
+
 # 5. documents that fail the check leave no SBOM behind
 expect_refused() { # expect_refused <mode> <message fragment>
   rm -rf "${root}/refused"
@@ -141,7 +154,7 @@ else
 fi
 pin="$(grep -oE '^cyclonedx_version="[0-9]+\.[0-9]+\.[0-9]+"' "${script}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 [[ -n "${pin}" ]] && pass "the script pins an exact tool version (${pin})" || fail "the script pins an exact tool version"
-dargs="$(cat "${root}/dotnet-args.txt" 2>/dev/null || true)"
+dargs="$(grep '^tool install' "${root}/dotnet-args.txt" 2>/dev/null || true)"
 [[ "${dargs}" == "tool install CycloneDX --version ${pin} --tool-path "* ]] && pass "dotnet installs CycloneDX at the pinned version" || { fail "dotnet installs CycloneDX at the pinned version"; echo "  args: ${dargs}"; }
 
 if [[ "${failures}" -ne 0 ]]; then

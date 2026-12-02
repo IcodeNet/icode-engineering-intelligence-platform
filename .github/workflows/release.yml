@@ -1,12 +1,14 @@
 # Publishes a release with the prebuilt Review Host: a self-contained single-file linux-x64 binary,
 # its SHA-256 checksum, a build provenance attestation, and a CycloneDX SBOM (a separate asset with its own checksum)
-# that is attested to the archive. Releases are immutable once published,
+# that is attested to the archive. Four jobs: build (builds and smoke-tests, reads only), sbom (generates the SBOM from a fresh
+# checkout, reads only), attest (the only job that signs; it re-checks both digests and validates the SBOM as data) and upload
+# (re-checks both digests again, then publishes). Releases are immutable once published,
 # so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
 # pushes the version tag; the workflow does the rest. A tag with a suffix (v1.2.0-rc.1) is published as a
 # pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
 # the run stamp). The release notes are the tag's section of CHANGELOG.md when there is one, else generated notes.
-# The build is .github/scripts/build-release.sh and the SBOM is .github/scripts/generate-sbom.sh; the release dry run
-# (eip-release-dry-run.yml) runs both.
+# The build is .github/scripts/build-release.sh, the SBOM is .github/scripts/generate-sbom.sh and its check is validate-sbom.sh; the
+# release dry run (eip-release-dry-run.yml) runs the build and the SBOM job without attesting.
 # Consumers select the binary with `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md).
 name: EIP release
 
@@ -29,16 +31,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build and attest Review Host (linux-x64)
+    name: Build and smoke-test Review Host (linux-x64)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read       # check out the tag
-      id-token: write      # sign the provenance attestation
-      attestations: write  # store the provenance attestation
+      contents: read  # check out the tag; nothing in this job signs
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
+      # The digest of the smoke-tested archive. It travels as a job output, apart from the artefact, so the later jobs compare the
+      # artefact they download with it.
+      archive-sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
       - name: Validate release tag
         id: tag
@@ -124,41 +127,14 @@ jobs:
           bash .github/scripts/fetch-review-host.sh
           bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}" "${EIP_SOURCE_COMMIT}"
 
-      # The digest of the smoke-tested archive is recorded before any other tool runs. Both attestations are bound to it, and the
-      # check below fails the job when the archive or its checksum file changed in between.
+      # The digest of the smoke-tested archive is recorded here and travels as a job output (archive-sha256). The attest and upload jobs
+      # check the downloaded archive against it before they sign and before they publish.
       - name: Record the archive digest
         id: archive
         shell: bash
         run: |
           set -euo pipefail
           echo "sha256=$(sha256sum dist/eip-review-host-linux-x64.tar.gz | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
-
-      # The SBOM is generated and validated after the smoke test and before any attestation. It is a separate asset: the archive keeps one entry.
-      - name: Generate and validate the CycloneDX SBOM
-        shell: bash
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: bash .github/scripts/generate-sbom.sh "${TAG#v}" dist
-
-      - name: Check the archive is unchanged
-        shell: bash
-        env:
-          EXPECTED: ${{ steps.archive.outputs.sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
-
-      - name: Generate build provenance
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
-          subject-name: eip-review-host-linux-x64.tar.gz
-          subject-digest: sha256:${{ steps.archive.outputs.sha256 }}
-
-      # The subject is the smoke-tested archive (by digest) and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
-      - name: Attest the SBOM
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
-        with:
-          subject-name: eip-review-host-linux-x64.tar.gz
-          subject-digest: sha256:${{ steps.archive.outputs.sha256 }}
-          sbom-path: dist/eip-review-host-linux-x64.cdx.json
 
       - name: Upload build output
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -168,19 +144,170 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  upload:
-    name: Attach assets and publish the release
+  # The SBOM comes from a job of its own: a fresh checkout of the same tag commit, a restore for linux-x64 as the build runs it, and
+  # the CycloneDX tool. The tool is third-party code fetched from nuget.org, so this job reads only: no signing token, no attestation
+  # and no write access to the release. It does not see the archive.
+  sbom:
+    name: Generate the CycloneDX SBOM
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read  # check out the tag
+    outputs:
+      sbom-sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check the checkout is the tag commit
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}" || { echo "::error::checked-out commit differs from the commit ${TAG} the run started from"; exit 1; }
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Generate and validate the CycloneDX SBOM
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: bash .github/scripts/generate-sbom.sh "${TAG#v}" sbom-dist
+
+      - name: Record the SBOM digest
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(sha256sum sbom-dist/eip-review-host-linux-x64.cdx.json | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: eip-review-host-linux-x64-sbom
+          path: sbom-dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  # The only job that signs. It holds the signing permissions and runs no third-party tool: it checks out the tag for the scripts,
+  # re-checks the archive and the SBOM against the digests the build and sbom jobs recorded, validates the SBOM as data, and attests.
+  attest:
+    name: Attest the archive and the SBOM
+    needs: [build, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write  # create the draft release, upload assets, publish
+      contents: read       # check out the tag (the scripts)
+      id-token: write      # sign the attestations
+      attestations: write  # store the attestations
     steps:
+      - name: Checkout tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Check the checkout is the tag commit
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}" || { echo "::error::checked-out commit differs from the commit ${TAG} the run started from"; exit 1; }
+
       - name: Download build output
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64
           path: dist
+
+      - name: Download the SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-review-host-linux-x64-sbom
+          path: dist
+
+      - name: Check the archive is unchanged
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.build.outputs.archive-sha256 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
+
+      - name: Check the SBOM is unchanged
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist eip-review-host-linux-x64.cdx.json
+
+      - name: Validate the SBOM as data
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: bash .github/scripts/validate-sbom.sh "${TAG#v}" dist/eip-review-host-linux-x64.cdx.json
+
+      - name: Generate build provenance
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-name: eip-review-host-linux-x64.tar.gz
+          subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}
+
+      # The subject is the smoke-tested archive (by digest) and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
+      - name: Attest the SBOM
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-name: eip-review-host-linux-x64.tar.gz
+          subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}
+          sbom-path: dist/eip-review-host-linux-x64.cdx.json
+
+  upload:
+    name: Attach assets and publish the release
+    needs: [build, sbom, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # check out the scripts, create the draft release, upload assets, publish
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Download build output
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-review-host-linux-x64
+          path: dist
+
+      - name: Download the SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-review-host-linux-x64-sbom
+          path: dist
+
+      # The attestations cover the digests the build and sbom jobs recorded. A file that differs is not published: a published release
+      # is immutable, so the check runs before the draft is created or changed.
+      - name: Re-check the archive digest before publishing
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.build.outputs.archive-sha256 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
+
+      - name: Re-check the SBOM digest before publishing
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist eip-review-host-linux-x64.cdx.json
 
       - name: Create or reuse the draft release, attach assets, publish
         shell: bash

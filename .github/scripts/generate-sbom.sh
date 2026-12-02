@@ -1,26 +1,27 @@
 #!/usr/bin/env bash
 # Generates and validates the CycloneDX software bill of materials (JSON) of the Review Host release:
-# eip-review-host-linux-x64.cdx.json with its SHA-256 checksum file. release.yml attests it and attaches it to the release; the
-# release dry run (eip-release-dry-run.yml) runs this script as well, so the dry run proves the step a release runs. The SBOM
-# is a separate release asset: the archive holds exactly one entry, ReviewHost.
+# eip-review-host-linux-x64.cdx.json with its SHA-256 checksum file. The release workflow runs it in the `sbom` job, which holds no
+# signing permission; the attest job validates the artefact again (validate-sbom.sh) and attests it. The release dry run
+# (eip-release-dry-run.yml) runs this script in a job of its own as well, so the dry run proves the step a release runs. The SBOM is a
+# separate release asset: the archive holds exactly one entry, ReviewHost.
 #
 # Usage: generate-sbom.sh <version> <out-dir>
 #   <version>  the release version without the leading v: x.y.z or x.y.z-suffix (1.2.0, 1.2.0-rc.1, 1.2.0-dryrun)
 #   <out-dir>  receives the SBOM and its .sha256 file (created when missing)
 #
-# Run it after build-release.sh: the tool does not restore (--disable-package-restore); it reads the project assets file that the
-# release build's restore (-r linux-x64) wrote, so the SBOM lists the packages of the published binary.
+# It reads the project, not the binary. It restores the project for linux-x64 (dotnet restore -r linux-x64, the restore that
+# build-release.sh's publish runs), then the tool reads the assets file of that restore (--disable-package-restore), so the SBOM
+# lists the packages of the published binary and runs from a fresh checkout at the same commit as the build.
 # It lists the NuGet packages of ReviewHost and its project references. The .NET runtime that the single-file binary bundles
-# is not a NuGet package of the project and is not listed. The tool never writes into the archive directory: it writes to a
-# temporary directory and the script copies the validated files (the workflow also checks the archive digest around this step).
+# is not a NuGet package of the project and is not listed. The tool writes to a temporary directory and the script copies the
+# validated files to <out-dir>.
 #
 # Environment:
 #   EIP_CYCLONEDX  the CycloneDX command (default: the pinned CycloneDX .NET tool, installed into a temporary directory);
 #                  the shell tests replace it with a stub
-#   EIP_DOTNET     the dotnet command used to install the tool (default: dotnet)
+#   EIP_DOTNET     the dotnet command used to restore and to install the tool (default: dotnet)
 #
-# The check: the file parses, is a CycloneDX document, names ReviewHost with the release version as metadata.component, and lists
-# at least one component. Any failure removes the file and fails the run.
+# The check is validate-sbom.sh. Any failure leaves no file in <out-dir>.
 set -euo pipefail
 
 version="${1:?usage: generate-sbom.sh <version> <out-dir>}"
@@ -53,6 +54,9 @@ mkdir -p -- "${out}"
 mkdir -p -- "${work}/sbom"
 rm -f -- "${out}/${sbom}" "${out}/${sbom}.sha256"
 
+echo "Restoring ReviewHost for linux-x64"
+"${dotnet_cmd}" restore "${project}" -r linux-x64
+
 echo "Generating the CycloneDX SBOM for ReviewHost ${version}"
 "${cyclonedx_cmd}" "${project}" --output-format json --output "${work}/sbom" --filename "${sbom}" \
   --set-name ReviewHost --set-version "${version}" --disable-package-restore
@@ -62,47 +66,7 @@ if [[ ! -s "${work}/sbom/${sbom}" ]]; then
   exit 1
 fi
 
-python3 -I - "${work}/sbom/${sbom}" "${version}" <<'PY'
-import json, sys
-
-path, version = sys.argv[1:3]
-errors = []
-try:
-    with open(path, encoding="utf-8") as handle:
-        bom = json.load(handle)
-except (OSError, ValueError) as exc:
-    print(f"::error::the SBOM does not parse as JSON: {exc}")
-    sys.exit(1)
-if not isinstance(bom, dict):
-    print("::error::the SBOM is not a JSON object")
-    sys.exit(1)
-
-if bom.get("bomFormat") != "CycloneDX":
-    errors.append(f"bomFormat is {bom.get('bomFormat')!r}, expected 'CycloneDX'")
-if not isinstance(bom.get("specVersion"), str) or not bom.get("specVersion"):
-    errors.append("specVersion is missing")
-metadata = bom.get("metadata")
-component = metadata.get("component") if isinstance(metadata, dict) else None
-if not isinstance(component, dict):
-    errors.append("metadata.component is missing")
-else:
-    if component.get("name") != "ReviewHost":
-        errors.append(f"metadata.component.name is {component.get('name')!r}, expected 'ReviewHost'")
-    if component.get("version") != version:
-        errors.append(f"metadata.component.version is {component.get('version')!r}, expected {version!r}")
-components = bom.get("components")
-if not isinstance(components, list) or not components:
-    errors.append("components is missing or empty")
-else:
-    unnamed = [c for c in components if not isinstance(c, dict) or not c.get("name")]
-    if unnamed:
-        errors.append(f"{len(unnamed)} component(s) have no name")
-
-if errors:
-    print("\n".join(f"::error::{e}" for e in errors))
-    sys.exit(1)
-print(f"SBOM: CycloneDX {bom['specVersion']}, metadata.component ReviewHost {version}, {len(components)} components")
-PY
+bash "$(dirname -- "${BASH_SOURCE[0]}")/validate-sbom.sh" "${version}" "${work}/sbom/${sbom}"
 
 # The checksum is written beside the SBOM first, so a failure leaves neither file in the output directory.
 (cd "${work}/sbom" && sha256sum "${sbom}" > "${work}/${sbom}.sha256")
