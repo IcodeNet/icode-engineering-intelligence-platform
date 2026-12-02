@@ -250,6 +250,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/add-eip-to-your-repo.md](docs/add-eip-to-your-repo.md): step-by-step onboarding checklist
 - [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md): access, cross-organisation tokens, inputs and troubleshooting
 - [docs/workflow-template.yml](docs/workflow-template.yml): copy-paste caller workflow
+- [docs/wiki/Organisation-policy.md](docs/wiki/Organisation-policy.md): one policy for many repositories, locked keys, the rollout script and a ruleset recipe
 - [docs/integrations.md](docs/integrations.md): issues, work items, follow-on workflows and dashboards
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
 
@@ -314,7 +315,7 @@ The roadmap runs in four phases. Each phase builds on the one before it.
 
 ### Next
 
-Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, organisation-level policy inheritance, AI governance and audit trail, finding lifecycle (new, recurring, resolved), dependency scanning, other CI platforms, a leadership dashboard, suggested fixes, and repository skills as AI context. See [docs/roadmap.md](docs/roadmap.md).
+Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, AI governance and audit trail, finding lifecycle (new, recurring, resolved), dependency scanning, other CI platforms, a leadership dashboard, suggested fixes, and repository skills as AI context. See [docs/roadmap.md](docs/roadmap.md).
 
 ---
 

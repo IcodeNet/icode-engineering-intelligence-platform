@@ -52,7 +52,44 @@ var overlaySetting = Environment.GetEnvironmentVariable("EIP_POLICY_OVERLAY");
 var overlayEnabled = PolicyLoader.ParseOverlayEnabled(overlaySetting);
 if (PolicyLoader.GetOverlayWarning(overlaySetting) is { } overlayWarning)
     configWarnings.Add(overlayWarning);
-var effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
+
+// Optional organisation layer: EIP_ORG_POLICY_PATH names a file the workflow fetched from a pinned repository commit outside the checkout.
+// Layers: EIP base, organisation, repository. A refused file fails a gating run and is a note in an advisory run; see OrgPolicyLayer.
+var orgPolicyPathSetting = Environment.GetEnvironmentVariable("EIP_ORG_POLICY_PATH");
+var orgPolicyConfigured = !string.IsNullOrWhiteSpace(orgPolicyPathSetting);
+var orgPolicySource = OrgPolicyLayer.CleanSource(Environment.GetEnvironmentVariable("EIP_ORG_POLICY_SOURCE"));
+OrgPolicyDocument? orgPolicy = null;
+string? orgPolicyNote = null;
+if (orgPolicyConfigured)
+{
+    var orgRefusal = OrgPolicyLayer.Load(repoRoot, orgPolicyPathSetting!.Trim(), out orgPolicy);
+    if (orgRefusal != null)
+        orgPolicyNote = OrgPolicyLayer.RefusalNote(orgRefusal, advisoryRun);
+}
+var orgPolicyFailsRun = OrgPolicyLayer.RefusalFailsRun(orgPolicyNote, advisoryRun);
+if (orgPolicyNote != null)
+    configWarnings.Add(orgPolicyNote);
+
+IReadOnlyList<string> orgLockViolations = Array.Empty<string>();
+string effectivePolicyPath;
+if (orgPolicy != null)
+{
+    if (!overlayEnabled)
+        configWarnings.Add("EIP_POLICY_OVERLAY is false, which an organisation policy overrides: the base, organisation and repository layers are merged");
+    configWarnings.AddRange(OrgPolicyLayer.GetLockWarnings(orgPolicy.Locked));
+    effectivePolicyPath = OrgPolicyLayer.Compose(basePolicyPath, orgPolicy, fullRepoPolicyPath, out orgLockViolations, out var policyLayerRefusal);
+    // A layer that expands past the node or depth limit is left out: a gating run fails, an advisory run continues without it.
+    if (policyLayerRefusal != null)
+    {
+        var layerNote = OrgPolicyLayer.LayerRefusalNote(policyLayerRefusal, advisoryRun);
+        configWarnings.Add(layerNote);
+        orgPolicyNote ??= layerNote;
+        orgPolicyFailsRun = orgPolicyFailsRun || !advisoryRun;
+    }}
+else
+{
+    effectivePolicyPath = PolicyLoader.GetEffectivePolicyPath(basePolicyPath, fullRepoPolicyPath, overlayEnabled);
+}
 
 if (string.IsNullOrEmpty(effectivePolicyPath) || !File.Exists(effectivePolicyPath))
     configWarnings.Add("Policy file missing or not found; using default gate and plugin config.");
@@ -63,6 +100,17 @@ configWarnings.AddRange(PolicyLoader.GetBooleanWarnings(effectivePolicyPath));
 // Unknown sections and keys and wrong types in the effective (merged) policy; reported once, never thrown.
 configWarnings.AddRange(PolicyValidator.Validate(effectivePolicyPath));
 var gate = PolicyLoader.LoadGate(effectivePolicyPath);
+
+// Lock violations: an Info note by default; with lockViolation: block a Major finding, and a gating run fails (see the exit below).
+var orgBlocksRun = orgPolicy != null && OrgPolicyLayer.BlocksRun(orgPolicy.Mode, orgLockViolations.Count, advisoryRun, gate.AdvisoryOnly);
+var orgViolationFindings = new List<Finding>();
+if (orgPolicy != null && orgLockViolations.Count > 0)
+{
+    if (orgPolicy.Mode == OrgLockViolationMode.Block)
+        orgViolationFindings.AddRange(OrgPolicyLayer.ViolationFindings(orgLockViolations));
+    else
+        configWarnings.AddRange(orgLockViolations.Select(OrgPolicyLayer.ViolationMessage));
+}
 
 // Populate context with changed files and unified diff when base/head refs available.
 IReadOnlyList<string> changedFiles = Array.Empty<string>();
@@ -189,6 +237,9 @@ if (configWarnings.Count > 0)
     findings = findings!.Concat(configFindings).ToList();
 }
 
+if (orgViolationFindings.Count > 0)
+    findings = findings!.Concat(orgViolationFindings).ToList();
+
 // Apply suppressions (inline eip-ignore + policy-level) before gate and artifact write
 var policySuppressions = PolicyLoader.LoadSuppressions(effectivePolicyPath);
 var allowInlineSuppressions = PolicyLoader.LoadInlineSuppressionsEnabled(effectivePolicyPath);
@@ -248,10 +299,24 @@ BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
 // so the host decides here, after the artefacts are written, and records the failure in run-summary.json.
-var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun;
+var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun && !orgPolicyFailsRun && !orgBlocksRun;
 
 // Write run summary
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary);
+OrgPolicySummary? orgSummary = !orgPolicyConfigured
+    ? null
+    : orgPolicy == null
+        ? new OrgPolicySummary { Applied = false, Source = orgPolicySource }
+        : new OrgPolicySummary
+        {
+            Applied = true,
+            Source = orgPolicySource,
+            Sha256 = orgPolicy.Sha256,
+            LockViolation = orgPolicy.Mode == OrgLockViolationMode.Block ? "block" : "warn",
+            LockPresets = orgPolicy.Presets,
+            Locked = orgPolicy.Locked,
+            LockViolations = orgLockViolations
+        };
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present
@@ -275,6 +340,18 @@ if (BlobPersistenceService.ShouldPersist(persistenceConfig, connectionStringPres
 if (policyRefusalFailsRun)
 {
     Console.Error.WriteLine($"EIP gate failed: {repositoryPolicyNote}");
+    return 1;
+}
+
+if (orgPolicyFailsRun)
+{
+    Console.Error.WriteLine($"EIP gate failed: {orgPolicyNote}");
+    return 1;
+}
+
+if (orgBlocksRun)
+{
+    Console.Error.WriteLine($"EIP gate failed: the repository policy sets {orgLockViolations.Count} key(s) that the organisation policy locks (lockViolation: block): {string.Join(", ", orgLockViolations)}");
     return 1;
 }
 

@@ -23,6 +23,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Adoption 2: Enforce](Adoption-2-Enforce.md) | Turn on the gate in two steps and require the check |
 | [Adoption 3: Organisation](Adoption-3-Organisation.md) | Roll EIP out across many repositories with pinned versions and cross-boundary rules |
 | [Adoption 4: AI-assisted](Adoption-4-AI-assisted.md) | Add advisory AI review in your own Azure subscription |
+| [Organisation policy](Organisation-policy.md) | Govern many repositories from one policy file, lock keys and roll the workflow out with a script |
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
 | [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
@@ -42,13 +43,12 @@ Stages 3 and 4 are independent: a single team can reach stage 4 without stage 3.
 
 ## Reading the policy
 
-The policy is YAML. The base file is [review-host/policy/policy.yml](../../review-host/policy/policy.yml); your repository adds `.github/eip/policy.yml`. A section in your file replaces the whole base section, so every snippet in this wiki is a complete section. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
+The policy is YAML. The base file is [review-host/policy/policy.yml](../../review-host/policy/policy.yml); your repository adds `.github/eip/policy.yml`. A section in your file replaces the whole base section unless an organisation policy is set, so every snippet in this wiki is a complete section. With an organisation policy the layers merge key by key; see [Organisation policy](Organisation-policy.md). See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
 
 ## Capabilities that are planned
 
 These are not built. Pages mark them as planned wherever they matter.
 
-- Organisation-level policy inheritance
 - Finding lifecycle: automatic default-branch baseline and per-finding outcomes
 - A leadership dashboard across repositories
 

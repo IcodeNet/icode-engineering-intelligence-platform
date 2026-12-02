@@ -26,6 +26,8 @@ What makes the output auditable and safe to rely on.
 
 - CODEOWNERS reviewer routing (`routing.json`, optional reviewer requests)
 - Policy overlay: EIP base policy plus repository overrides
+- Organisation policy: a third layer between the base and the repository, read from a pinned repository commit, merged key by key, with `locked:` keys that a repository cannot change and a `lockViolation` mode (`warn` or `block`); recorded in `run-summary.json`
+- Rollout kit: `tools/rollout/onboard.sh` opens the two-file onboarding pull request across a repository list (with a dry run), and a ruleset recipe requires the EIP check
 - Policy read from the pull request base commit by default (`policy-source`), so a pull request cannot change the policy it is judged by
 - SARIF 2.1.0 output with inline Code Scanning annotations
 - Suppression engine (inline `eip-ignore` by line and `eip-ignore-file` by file, both behind the `inlineSuppressions.enabled` switch, and policy-level with expiry); `SecretScan` reports true file line numbers from the diff hunks
@@ -93,7 +95,6 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 
 | Capability | What it adds |
 |-----------|--------------|
-| **Organisation-level policy inheritance** | Organisation defaults plus repository overlay, so one policy governs many repositories. |
 | **Dynamic plugin loading** | Load plugins from a path or manifest at run time. |
 | **Other CI platforms** | Run the same host and artefacts from Azure DevOps Pipelines or GitLab CI. |
 | **Compliance and access control** | Audit log of policy changes and gate overrides; access control for any dashboard or API. |

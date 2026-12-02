@@ -21,7 +21,8 @@ public static class RunSummaryWriter
         ArtifactMetadata? metadata,
         bool gatePassed,
         AiAudit? ai = null,
-        BaselineSummary? baseline = null)
+        BaselineSummary? baseline = null,
+        OrgPolicySummary? organisation = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -92,7 +93,8 @@ public static class RunSummaryWriter
             Policy = metadata?.Stamp?.Policy,
             Eip = metadata?.Stamp?.Eip,
             Ai = ai ?? AiAuditBuilder.Disabled,
-            Baseline = baseline
+            Baseline = baseline,
+            Organisation = organisation
         };
     }
 }
@@ -128,6 +130,8 @@ public sealed record RunSummary
     public AiAudit? Ai { get; init; }
     /// <summary>New, existing and resolved counts against the baseline; additive, null when the run did not compare.</summary>
     public BaselineSummary? Baseline { get; init; }
+    /// <summary>The organisation policy layer: its source, hash, locked keys and the locked keys the repository policy set; additive, null when no organisation policy is configured.</summary>
+    public OrgPolicySummary? Organisation { get; init; }
 }
 
 /// <summary>Per-run trend aggregates for reporting and dashboards.</summary>

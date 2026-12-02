@@ -1,0 +1,13 @@
+# Fixture organisation policy for the reusable workflow self-test (.github/workflows/eip-self-test.yml).
+# The self-test fetches this file from the pull request head commit with org-policy-repo, org-policy-ref and org-policy-path.
+# It locks one key that the fixture repository policy sets, so the run records one lock violation.
+lockViolation: warn
+locked:
+  - secretScan.severity
+  - ai.allowedProviders
+
+secretScan:
+  severity: Blocker
+
+ai:
+  allowedProviders: [azure-openai]

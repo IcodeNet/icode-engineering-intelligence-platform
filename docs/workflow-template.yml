@@ -43,6 +43,12 @@ jobs:
       # See docs/cross-repo-consumption.md.
       # publish-baseline: true
       # use-baseline: true
+      # Optional. Organisation policy: a policy file in a repository, pinned to a full 40-character commit SHA, merged between the EIP
+      # base policy and this repository's policy. Keys it locks cannot be set in this repository. Needs eip-ref. Add the
+      # org-policy-token secret when that repository is private. See docs/wiki/Organisation-policy.md.
+      # org-policy-repo: acme-co/eip-policy
+      # org-policy-ref: 0123456789abcdef0123456789abcdef01234567
+      # org-policy-path: eip/org-policy.yml
       # Optional. Ingest scanner SARIF: scanner jobs of this workflow upload artefacts, this job lists them in
       # `needs:`, and ingest-artifacts names them (comma-separated, at most 10). Each lands in
       # $RUNNER_TEMP/eip-ingest/<name>, so the policy `ingest:` path starts with the name.
@@ -58,6 +64,8 @@ jobs:
     # repository's token cannot read. Without it, the workflow uses the run's own token.
     # secrets:
     #   eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
+    #   # Private organisation policy repository (org-policy-repo): a token with read access to it.
+    #   org-policy-token: ${{ secrets.EIP_ORG_POLICY_READ_TOKEN }}
     #   # AI review (optional; mapped to the Review Host step only):
     #   # azure-ai-endpoint / azure-ai-key / azure-ai-deployment for ai.provider azure-openai,
     #   # openai-api-key (OPENAI_API_KEY) for openai, ai-api-key (EIP_AI_API_KEY) for openai-compatible,

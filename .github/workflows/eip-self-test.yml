@@ -76,6 +76,10 @@ jobs:
     uses: ./.github/workflows/eip-pr-review.yml
     with:
       ingest-artifacts: selftest-scan
+      # The organisation policy is read from this repository at the pull request head commit.
+      org-policy-repo: ${{ github.repository }}
+      org-policy-ref: ${{ github.event.pull_request.head.sha }}
+      org-policy-path: .github/eip-self-test/org-policy.yml
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       policy-path: .github/eip-self-test/policy.yml
       policy-source: base
@@ -204,4 +208,29 @@ jobs:
           assert ingested, "no SarifIngest finding: ingest-artifacts did not reach the Review Host"
           assert any(str(f.get("rule") or f.get("Rule") or "").startswith("selftest.") for f in ingested), ingested
           print(f"{len(ingested)} SarifIngest finding(s) from the downloaded scanner artefact")
+          PY
+
+      # The organisation policy layer: the file is fetched from the pinned commit, merged, and its lock is recorded.
+      # The fixture repository policy sets secretScan.severity, which the organisation policy locks.
+      - name: Check the organisation policy layer
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ github.repository }}@${{ github.event.pull_request.head.sha }}:.github/eip-self-test/org-policy.yml
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          summary = json.load(open("artefacts/run-summary.json"))
+          org = summary["Organisation"]
+          assert org is not None, "run-summary.json has no Organisation block"
+          assert org["Applied"] is True, org
+          assert org["Source"] == os.environ["EXPECTED_SOURCE"], org["Source"]
+          assert re.fullmatch(r"[0-9a-f]{64}", org["Sha256"] or ""), org["Sha256"]
+          assert org["LockViolation"] == "warn", org["LockViolation"]
+          assert org["Locked"] == ["secretScan.severity", "ai.allowedProviders"], org["Locked"]
+          assert org["LockViolations"] == ["secretScan.severity"], org["LockViolations"]
+          findings = json.load(open("artefacts/findings.json"))["findings"]
+          notes = [f for f in findings if "which the organisation policy locks" in str(f.get("message") or f.get("Message") or "")]
+          assert len(notes) == 1, notes
+          assert str(notes[0].get("rule") or notes[0].get("Rule")) == "EIP-Config", notes[0]
+          print("organisation policy applied from", org["Source"], "with one lock violation recorded as an Info finding")
           PY

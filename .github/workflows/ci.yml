@@ -75,3 +75,9 @@ jobs:
 
       - name: Test prepare-ingest.sh (artefact names, links, missing artefacts)
         run: bash .github/scripts/tests/test-prepare-ingest.sh
+
+      - name: Test prepare-org-policy.sh (inputs, pinned commit, links, size, gating and advisory failures)
+        run: bash .github/scripts/tests/test-prepare-org-policy.sh
+
+      - name: Test the rollout kit (dry run and stubbed gh against synthetic repositories)
+        run: bash .github/scripts/tests/test-onboard.sh
