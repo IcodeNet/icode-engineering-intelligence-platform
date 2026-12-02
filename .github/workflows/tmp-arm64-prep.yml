@@ -1,4 +1,4 @@
-# Temporary: regenerates the NuGet lock files for linux-x64 and linux-arm64 and probes matrix job outputs. Removed in a later commit.
+# Temporary: compares the SBOMs of the two architectures. Removed in a later commit.
 name: tmp arm64 prep
 on:
   push:
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  lock:
+  sbomdiff:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -17,60 +17,21 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
-      - name: Regenerate and print the lock files
+      - name: Generate both SBOMs and compare them
         shell: bash
         run: |
           set -euo pipefail
-          dotnet --version
-          dotnet restore review-host/ReviewHost.slnx
-          dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj
-          mkdir -p "${RUNNER_TEMP}/first"
-          while read -r f; do mkdir -p "${RUNNER_TEMP}/first/$(dirname "$f")"; cp "$f" "${RUNNER_TEMP}/first/$f"; done < <(find review-host -name packages.lock.json | sort)
-          dotnet restore review-host/ReviewHost.slnx --locked-mode --force
-          dotnet restore review-host/tools/BootstrapGolden/BootstrapGolden.csproj --locked-mode --force
-          dotnet restore review-host/src/ReviewHost/ReviewHost.csproj -p:RuntimeIdentifier=linux-x64 --locked-mode --force
-          dotnet restore review-host/src/ReviewHost/ReviewHost.csproj -p:RuntimeIdentifier=linux-arm64 --locked-mode --force
-          while read -r f; do cmp "$f" "${RUNNER_TEMP}/first/$f"; done < <(find review-host -name packages.lock.json | sort)
-          echo "locked restores of the plain, linux-x64 and linux-arm64 restores match the regenerated files"
-          while read -r f; do
-            echo "=====BEGIN-LOCK ${f} sha256=$(sha256sum "$f" | cut -d' ' -f1)"
-            base64 -w 76 "$f"
-            echo "=====END-LOCK ${f}"
-          done < <(find review-host -name packages.lock.json | sort)
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: linux-x64
-            runner: ubuntu-latest
-          - rid: linux-arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    outputs:
-      d-linux-x64: ${{ steps.s.outputs.d-linux-x64 }}
-      d-linux-arm64: ${{ steps.s.outputs.d-linux-arm64 }}
-    steps:
-      - id: s
-        shell: bash
-        env:
-          RID: ${{ matrix.rid }}
-        run: |
-          uname -m; echo "RUNNER_ARCH=${RUNNER_ARCH} RUNNER_OS=${RUNNER_OS}"
-          echo "d-${RID}=value-${RID}" >> "${GITHUB_OUTPUT}"
-  read:
-    needs: probe
-    strategy:
-      fail-fast: false
-      matrix:
-        rid: [linux-x64, linux-arm64]
-    runs-on: ubuntu-latest
-    steps:
-      - shell: bash
-        env:
-          VALUE: ${{ needs.probe.outputs[format('d-{0}', matrix.rid)] }}
-          RID: ${{ matrix.rid }}
-        run: |
-          echo "probe output for ${RID}: '${VALUE}'"
-          test "${VALUE}" = "value-${RID}"
+          EIP_RID=linux-x64 bash .github/scripts/generate-sbom.sh 1.2.0-dryrun "${RUNNER_TEMP}/sbom-x64"
+          EIP_RID=linux-arm64 bash .github/scripts/generate-sbom.sh 1.2.0-dryrun "${RUNNER_TEMP}/sbom-arm64"
+          python3 -I - "${RUNNER_TEMP}/sbom-x64/eip-review-host-linux-x64.cdx.json" "${RUNNER_TEMP}/sbom-arm64/eip-review-host-linux-arm64.cdx.json" <<'PY'
+          import json, sys
+          def comps(path):
+              bom = json.load(open(path))
+              return sorted((c.get("name"), c.get("version"), c.get("purl")) for c in bom["components"])
+          a, b = comps(sys.argv[1]), comps(sys.argv[2])
+          print("x64 components:", len(a), "arm64 components:", len(b))
+          print("component sets identical:", a == b)
+          print("only in x64:", [c for c in a if c not in b])
+          print("only in arm64:", [c for c in b if c not in a])
+          PY
+          cmp "${RUNNER_TEMP}/sbom-x64/eip-review-host-linux-x64.cdx.json" "${RUNNER_TEMP}/sbom-arm64/eip-review-host-linux-arm64.cdx.json" && echo "files byte-identical" || echo "files differ (serial number and timestamps are expected to differ)"

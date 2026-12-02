@@ -1,15 +1,18 @@
-# Publishes a release with the prebuilt Review Host: a self-contained single-file linux-x64 binary,
+# Publishes a release with the prebuilt Review Host: a self-contained single-file binary for linux-x64 and for linux-arm64, each with
 # its SHA-256 checksum, a build provenance attestation, and a CycloneDX SBOM (a separate asset with its own checksum)
-# that is attested to the archive. Four jobs: build (builds and smoke-tests, reads only), sbom (generates the SBOM from a fresh
+# that is attested to that architecture's archive. Four jobs: build (builds and smoke-tests, reads only), sbom (generates the SBOM from a fresh
 # checkout, reads only), attest (the only job that signs; it re-checks both digests and validates the SBOM as data) and upload
-# (re-checks the digests of the archive, the SBOM and the release notes, then publishes). Releases are immutable once published,
+# (re-checks the digests of every archive, every SBOM and the release notes, then publishes). The build, sbom and attest jobs run once per
+# architecture (a matrix over linux-x64 and linux-arm64); the arm64 build runs on a GitHub-hosted arm64 runner (ubuntu-24.04-arm), so its
+# smoke test runs the binary natively. Each architecture has its own archive, SBOM, digests and attestations. Releases are immutable once published,
 # so this workflow attaches the assets to a draft release and publishes it afterwards. The owner
 # pushes the version tag; the workflow does the rest. A tag with a suffix (v1.2.0-rc.1) is published as a
 # pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
 # the run stamp). The release notes are the tag's section of CHANGELOG.md when there is one, else generated notes.
 # The build is .github/scripts/build-release.sh, the SBOM is .github/scripts/generate-sbom.sh and its check is validate-sbom.sh; the
-# release dry run (eip-release-dry-run.yml) runs the build and the SBOM job without attesting.
-# Consumers select the binary with `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md).
+# release dry run (eip-release-dry-run.yml) runs the build and the SBOM job for both architectures without attesting.
+# Consumers select the binary with `eip-version` in eip-pr-review.yml (see docs/cross-repo-consumption.md); fetch-review-host.sh
+# picks the asset of the runner's architecture (RUNNER_ARCH).
 name: EIP release
 
 on:
@@ -31,18 +34,29 @@ concurrency:
 
 jobs:
   build:
-    name: Build and smoke-test Review Host (linux-x64)
-    runs-on: ubuntu-latest
+    name: Build and smoke-test Review Host (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-latest
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read  # check out the tag; nothing in this job signs
+    # Each matrix leg sets the outputs of its own architecture and leaves the other's empty; Actions keeps the value that a leg set.
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
-      # The digest of the smoke-tested archive. It travels as a job output, apart from the artefact, so the later jobs compare the
+      # The digest of each smoke-tested archive. It travels as a job output, apart from the artefact, so the later jobs compare the
       # artefact they download with it.
-      archive-sha256: ${{ steps.archive.outputs.sha256 }}
-      # The digest of release-notes.md, or none when the tag has no CHANGELOG.md section. The upload job checks the notes against it.
+      archive-sha256-linux-x64: ${{ steps.archive.outputs.sha256-linux-x64 }}
+      archive-sha256-linux-arm64: ${{ steps.archive.outputs.sha256-linux-arm64 }}
+      # The digest of release-notes.md, or none when the tag has no CHANGELOG.md section. Both legs extract the same notes from the same
+      # commit; the upload job checks the notes of both artefacts against it.
       notes-sha256: ${{ steps.notes.outputs.sha256 }}
     steps:
       - name: Validate release tag
@@ -97,6 +111,7 @@ jobs:
         shell: bash
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          EIP_RID: ${{ matrix.rid }}
           EIP_SOURCE_COMMIT: ${{ github.sha }}
           EIP_PUBLISH_DIR: ${{ runner.temp }}/publish
         run: bash .github/scripts/build-release.sh "${TAG#v}" dist
@@ -114,7 +129,8 @@ jobs:
             echo "::notice::no CHANGELOG.md section for ${TAG}; the release gets generated notes"
           fi
 
-      # A broken binary is neither attested nor published: the archive is extracted as a consumer extracts it and run on a fixture.
+      # A broken binary is neither attested nor published: the archive is extracted as a consumer extracts it (fetch-review-host.sh takes
+      # the asset of the runner's architecture, RUNNER_ARCH) and run on a fixture. Each architecture runs on a runner of its own.
       - name: Smoke-test the built binary
         shell: bash
         env:
@@ -134,9 +150,11 @@ jobs:
       - name: Record the archive digest
         id: archive
         shell: bash
+        env:
+          RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          echo "sha256=$(sha256sum dist/eip-review-host-linux-x64.tar.gz | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          echo "sha256-${RID}=$(sha256sum "dist/eip-review-host-${RID}.tar.gz" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
 
       - name: Record the release notes digest
         id: notes
@@ -154,10 +172,11 @@ jobs:
       - name: Check the build output holds exactly its files
         shell: bash
         env:
+          RID: ${{ matrix.rid }}
           NOTES_SHA256: ${{ steps.notes.outputs.sha256 }}
         run: |
           set -euo pipefail
-          expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)
+          expected=("eip-review-host-${RID}.tar.gz" "eip-review-host-${RID}.tar.gz.sha256")
           if [[ "${NOTES_SHA256}" != "none" ]]; then
             expected+=(release-notes.md)
           fi
@@ -166,23 +185,30 @@ jobs:
       - name: Upload build output
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: eip-review-host-linux-x64
+          name: eip-review-host-${{ matrix.rid }}
           path: dist/
           retention-days: 7
           if-no-files-found: error
 
-  # The SBOM comes from a job of its own: a fresh checkout of the same tag commit, a restore for linux-x64 as the build runs it, and
+  # The SBOM comes from a job of its own: a fresh checkout of the same tag commit, a restore for the architecture as the build runs it, and
   # the CycloneDX tool. The tool is third-party code fetched from nuget.org, so this job reads only: no signing token, no attestation
-  # and no write access to the release. It does not see the archive.
+  # and no write access to the release. It does not see the archive. Each architecture has its own SBOM, generated from the restore of
+  # its runtime identifier and attested to its own archive, so every archive and its SBOM are bound one to one. The restore does not
+  # run the binary, so both legs run on an x64 runner.
   sbom:
-    name: Generate the CycloneDX SBOM
+    name: Generate the CycloneDX SBOM (${{ matrix.rid }})
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-arm64]
     permissions:
       contents: read  # check out the tag
     outputs:
-      sbom-sha256: ${{ steps.digest.outputs.sha256 }}
+      sbom-sha256-linux-x64: ${{ steps.digest.outputs.sha256-linux-x64 }}
+      sbom-sha256-linux-arm64: ${{ steps.digest.outputs.sha256-linux-arm64 }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -207,30 +233,38 @@ jobs:
         shell: bash
         env:
           TAG: ${{ needs.build.outputs.tag }}
+          EIP_RID: ${{ matrix.rid }}
         run: bash .github/scripts/generate-sbom.sh "${TAG#v}" sbom-dist
 
       - name: Record the SBOM digest
         id: digest
         shell: bash
+        env:
+          RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          echo "sha256=$(sha256sum sbom-dist/eip-review-host-linux-x64.cdx.json | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          echo "sha256-${RID}=$(sha256sum "sbom-dist/eip-review-host-${RID}.cdx.json" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
 
       - name: Upload the SBOM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: eip-review-host-linux-x64-sbom
+          name: eip-review-host-${{ matrix.rid }}-sbom
           path: sbom-dist/
           retention-days: 7
           if-no-files-found: error
 
   # The only job that signs. It holds the signing permissions and runs no third-party tool: it checks out the tag for the scripts,
   # re-checks the archive and the SBOM against the digests the build and sbom jobs recorded, validates the SBOM as data, and attests.
+  # One leg per architecture: each leg takes the artefacts and the digests of its own architecture only, and its subject is that archive.
   attest:
-    name: Attest the archive and the SBOM
+    name: Attest the archive and the SBOM (${{ matrix.rid }})
     needs: [build, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-arm64]
     permissions:
       contents: read       # check out the tag (the scripts)
       id-token: write      # sign the attestations
@@ -254,13 +288,13 @@ jobs:
       - name: Download build output
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: eip-review-host-linux-x64
+          name: eip-review-host-${{ matrix.rid }}
           path: dist
 
       - name: Download the SBOM
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: eip-review-host-linux-x64-sbom
+          name: eip-review-host-${{ matrix.rid }}-sbom
           path: sbom-dist
 
       # Each artefact is downloaded into a directory of its own and holds exactly its expected files, so the SBOM job cannot add or
@@ -268,47 +302,51 @@ jobs:
       - name: Check the artefacts hold exactly their files
         shell: bash
         env:
+          RID: ${{ matrix.rid }}
           NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}
         run: |
           set -euo pipefail
-          expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)
+          expected=("eip-review-host-${RID}.tar.gz" "eip-review-host-${RID}.tar.gz.sha256")
           if [[ "${NOTES_SHA256}" != "none" ]]; then
             expected+=(release-notes.md)
           fi
           bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"
-          bash .github/scripts/check-artefact-files.sh sbom-dist eip-review-host-linux-x64.cdx.json eip-review-host-linux-x64.cdx.json.sha256
+          bash .github/scripts/check-artefact-files.sh sbom-dist "eip-review-host-${RID}.cdx.json" "eip-review-host-${RID}.cdx.json.sha256"
 
       - name: Check the archive is unchanged
         shell: bash
         env:
-          EXPECTED: ${{ needs.build.outputs.archive-sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
+          RID: ${{ matrix.rid }}
+          EXPECTED: ${{ needs.build.outputs[format('archive-sha256-{0}', matrix.rid)] }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist "eip-review-host-${RID}.tar.gz"
 
       - name: Check the SBOM is unchanged
         shell: bash
         env:
-          EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist eip-review-host-linux-x64.cdx.json
+          RID: ${{ matrix.rid }}
+          EXPECTED: ${{ needs.sbom.outputs[format('sbom-sha256-{0}', matrix.rid)] }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist "eip-review-host-${RID}.cdx.json"
 
       - name: Validate the SBOM as data
         shell: bash
         env:
           TAG: ${{ needs.build.outputs.tag }}
-        run: bash .github/scripts/validate-sbom.sh "${TAG#v}" sbom-dist/eip-review-host-linux-x64.cdx.json
+          RID: ${{ matrix.rid }}
+        run: bash .github/scripts/validate-sbom.sh "${TAG#v}" "sbom-dist/eip-review-host-${RID}.cdx.json"
 
       - name: Generate build provenance
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
-          subject-name: eip-review-host-linux-x64.tar.gz
-          subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}
+          subject-name: eip-review-host-${{ matrix.rid }}.tar.gz
+          subject-digest: sha256:${{ needs.build.outputs[format('archive-sha256-{0}', matrix.rid)] }}
 
-      # The subject is the smoke-tested archive (by digest) and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
+      # The subject is the smoke-tested archive of this architecture (by digest) and the predicate is the SBOM (predicate type https://cyclonedx.org/bom).
       - name: Attest the SBOM
         uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
         with:
-          subject-name: eip-review-host-linux-x64.tar.gz
-          subject-digest: sha256:${{ needs.build.outputs.archive-sha256 }}
-          sbom-path: sbom-dist/eip-review-host-linux-x64.cdx.json
+          subject-name: eip-review-host-${{ matrix.rid }}.tar.gz
+          subject-digest: sha256:${{ needs.build.outputs[format('archive-sha256-{0}', matrix.rid)] }}
+          sbom-path: sbom-dist/eip-review-host-${{ matrix.rid }}.cdx.json
 
   upload:
     name: Attach assets and publish the release
@@ -333,17 +371,30 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}" || { echo "::error::checked-out commit differs from the commit ${TAG} the run started from"; exit 1; }
 
-      - name: Download build output
+      # One artefact per architecture and kind, each downloaded into a directory of its own.
+      - name: Download the linux-x64 build output
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64
-          path: dist
+          path: dist-linux-x64
 
-      - name: Download the SBOM
+      - name: Download the linux-x64 SBOM
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64-sbom
-          path: sbom-dist
+          path: sbom-dist-linux-x64
+
+      - name: Download the linux-arm64 build output
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-review-host-linux-arm64
+          path: dist-linux-arm64
+
+      - name: Download the linux-arm64 SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-review-host-linux-arm64-sbom
+          path: sbom-dist-linux-arm64
 
       # Each artefact is downloaded into a directory of its own and holds exactly its expected files, so the SBOM job cannot add or
       # replace a file of the build output (the archive, its checksum or the release notes).
@@ -353,32 +404,50 @@ jobs:
           NOTES_SHA256: ${{ needs.build.outputs.notes-sha256 }}
         run: |
           set -euo pipefail
-          expected=(eip-review-host-linux-x64.tar.gz eip-review-host-linux-x64.tar.gz.sha256)
-          if [[ "${NOTES_SHA256}" != "none" ]]; then
-            expected+=(release-notes.md)
-          fi
-          bash .github/scripts/check-artefact-files.sh dist "${expected[@]}"
-          bash .github/scripts/check-artefact-files.sh sbom-dist eip-review-host-linux-x64.cdx.json eip-review-host-linux-x64.cdx.json.sha256
+          for rid in linux-x64 linux-arm64; do
+            expected=("eip-review-host-${rid}.tar.gz" "eip-review-host-${rid}.tar.gz.sha256")
+            if [[ "${NOTES_SHA256}" != "none" ]]; then
+              expected+=(release-notes.md)
+            fi
+            bash .github/scripts/check-artefact-files.sh "dist-${rid}" "${expected[@]}"
+            bash .github/scripts/check-artefact-files.sh "sbom-dist-${rid}" "eip-review-host-${rid}.cdx.json" "eip-review-host-${rid}.cdx.json.sha256"
+          done
 
       # The attestations cover the digests the build and sbom jobs recorded. A file that differs is not published: a published release
       # is immutable, so the check runs before the draft is created or changed.
-      - name: Re-check the archive digest before publishing
+      - name: Re-check the linux-x64 archive digest before publishing
         shell: bash
         env:
-          EXPECTED: ${{ needs.build.outputs.archive-sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist
+          EXPECTED: ${{ needs.build.outputs.archive-sha256-linux-x64 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist-linux-x64 eip-review-host-linux-x64.tar.gz
 
-      - name: Re-check the SBOM digest before publishing
+      - name: Re-check the linux-arm64 archive digest before publishing
         shell: bash
         env:
-          EXPECTED: ${{ needs.sbom.outputs.sbom-sha256 }}
-        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist eip-review-host-linux-x64.cdx.json
+          EXPECTED: ${{ needs.build.outputs.archive-sha256-linux-arm64 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" dist-linux-arm64 eip-review-host-linux-arm64.tar.gz
 
+      - name: Re-check the linux-x64 SBOM digest before publishing
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.sbom.outputs.sbom-sha256-linux-x64 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist-linux-x64 eip-review-host-linux-x64.cdx.json
+
+      - name: Re-check the linux-arm64 SBOM digest before publishing
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.sbom.outputs.sbom-sha256-linux-arm64 }}
+        run: bash .github/scripts/check-archive-digest.sh "${EXPECTED}" sbom-dist-linux-arm64 eip-review-host-linux-arm64.cdx.json
+
+      # Both build artefacts carry the notes; each is checked against the one recorded digest.
       - name: Re-check the release notes digest before publishing
         shell: bash
         env:
           EXPECTED: ${{ needs.build.outputs.notes-sha256 }}
-        run: bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist
+        run: |
+          set -euo pipefail
+          bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist-linux-x64
+          bash .github/scripts/check-notes-digest.sh "${EXPECTED}" dist-linux-arm64
 
       - name: Create or reuse the draft release, attach assets, publish
         shell: bash
@@ -389,10 +458,10 @@ jobs:
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           set -euo pipefail
-          assets=(dist/eip-review-host-linux-x64.tar.gz dist/eip-review-host-linux-x64.tar.gz.sha256 sbom-dist/eip-review-host-linux-x64.cdx.json sbom-dist/eip-review-host-linux-x64.cdx.json.sha256)
+          assets=(dist-linux-x64/eip-review-host-linux-x64.tar.gz dist-linux-x64/eip-review-host-linux-x64.tar.gz.sha256 sbom-dist-linux-x64/eip-review-host-linux-x64.cdx.json sbom-dist-linux-x64/eip-review-host-linux-x64.cdx.json.sha256 dist-linux-arm64/eip-review-host-linux-arm64.tar.gz dist-linux-arm64/eip-review-host-linux-arm64.tar.gz.sha256 sbom-dist-linux-arm64/eip-review-host-linux-arm64.cdx.json sbom-dist-linux-arm64/eip-review-host-linux-arm64.cdx.json.sha256)
           # Notes: the CHANGELOG.md section when the build job found one, else generated notes.
-          if [[ -s dist/release-notes.md ]]; then
-            notes_args=(--notes-file dist/release-notes.md)
+          if [[ -s dist-linux-x64/release-notes.md ]]; then
+            notes_args=(--notes-file dist-linux-x64/release-notes.md)
           else
             notes_args=(--generate-notes)
           fi
@@ -408,8 +477,8 @@ jobs:
             fi
             # A draft from an earlier attempt: replace its assets before publishing.
             gh release upload "${TAG}" "${assets[@]}" --clobber
-            if [[ -s dist/release-notes.md ]]; then
-              gh release edit "${TAG}" --notes-file dist/release-notes.md
+            if [[ -s dist-linux-x64/release-notes.md ]]; then
+              gh release edit "${TAG}" --notes-file dist-linux-x64/release-notes.md
             fi
           else
             gh release create "${TAG}" "${assets[@]}" --draft --verify-tag --title "${TAG}" "${notes_args[@]}" "${prerelease_args[@]}"
