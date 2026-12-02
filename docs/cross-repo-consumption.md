@@ -350,7 +350,7 @@ The `org-policy-repo`, `org-policy-ref` and `org-policy-path` inputs add an orga
 - **Trust boundary.** The inputs and `advisory-only` come from the caller workflow, which on a `pull_request` trigger is the merge ref's copy. A pull request that edits it can set `advisory-only: true` or drop the inputs, so the organisation policy is advisory in practice unless the workflow is protected: a required workflow or ruleset, plus CODEOWNERS on `.github/workflows/` and `.github/eip/`. Lock `inlineSuppressions`, `suppressions`, `gate.advisoryOnly` and `plugins.SecretScan` too (`lockPresets: [security]` does). See [Organisation policy](wiki/Organisation-policy.md#protect-the-caller-workflow).
 - **Output.** `run-summary.json` has an `Organisation` block: `Applied`, `Source`, `Sha256`, `LockViolation`, `Locked` and `LockViolations`.
 - **Fix suggestions.** The `suggestions` input (boolean, `false` by default, needs `eip-ref`) posts the fixes that findings carry as suggestion comments in one pull request review, at most 20, once per head commit. It is the first of two opt-ins: the policy must also set `review.suggestions.enabled: true` and be read from the base commit (`policy-source: base`). Fork pull requests, and tokens that cannot write pull requests, are skipped.
-- **Rollout.** `tools/rollout/onboard.sh` adds the workflow and policy file to a list of repositories and `tools/rollout/ruleset-require-eip.json` requires the check.
+- **Rollout.** `tools/rollout/onboard.sh` adds the workflow, pinned to the latest release commit, and the policy file to a list of repositories and `tools/rollout/ruleset-require-eip.json` requires the check.
 
 ---
 
