@@ -136,6 +136,9 @@ on:
       active-findings:
         description: "Number of active (not suppressed) findings in run-summary.json. Empty when no run-summary.json was written."
         value: ${{ jobs.review.outputs.active-findings }}
+      caller-workflow-changed:
+        description: "true when the pull request changes the caller workflow file (named by github.workflow_ref), a file under .github/workflows/ or .github/eip/, or the policy-path file; false when it does not; empty when the changed files could not be listed. A signal for reviewers, not a control: a pull request that rewrites its own caller workflow can also drop the call. Protect the workflow with CODEOWNERS and required code owner review, or require it from the organisation."
+        value: ${{ jobs.review.outputs.caller-workflow-changed }}
     secrets:
       eip-repo-token:
         description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read (for example secrets.EIP_REPO_READ_TOKEN). When absent, the EIP checkouts use the run's own token.
@@ -196,6 +199,7 @@ jobs:
       gate-passed: ${{ steps.summary.outputs.gate-passed }}
       risk-tier: ${{ steps.summary.outputs.risk-tier }}
       active-findings: ${{ steps.summary.outputs.active-findings }}
+      caller-workflow-changed: ${{ steps.caller.outputs.caller-workflow-changed }}
 
     steps:
       - name: Validate artifact-retention-days
@@ -876,11 +880,31 @@ jobs:
               throw err;
             }
 
+      # Signal for reviewers: does the pull request change the workflow that runs EIP, or the files that configure it?
+      # github.workflow_ref names the caller workflow. The script lists the changed files with git diff, matches them
+      # as data and writes a banner outside the workspace, so the pull request cannot supply one. A pull request that
+      # rewrites its own caller workflow can also drop the call, so this is not a control; CODEOWNERS or a required
+      # workflow is. Every value reaches the script through env only. The step never fails the job.
+      - name: Detect a change to the caller workflow
+        id: caller
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        env:
+          EIP_WORKFLOW_REF: ${{ github.workflow_ref }}
+          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          EIP_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
+        run: python3 .eip-repo/.github/scripts/caller-workflow-change.py
+
       # Build full body once (marker + "What is EIP?" + report + artifact link); use for both job summary and PR comment.
       - name: Prepare PR comment body
         if: always()
         shell: bash
         env:
+          EIP_CALLER_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: bash .eip-repo/.github/scripts/build-pr-comment.sh
@@ -932,13 +956,21 @@ jobs:
       - name: Add report to workflow summary
         if: always()
         shell: bash
+        env:
+          EIP_CALLER_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
         run: |
           set -euo pipefail
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
             if [[ -f pr-comment.md ]]; then
               cat pr-comment.md >> "${GITHUB_STEP_SUMMARY}"
-            elif [[ -f report.md ]]; then
-              cat report.md >> "${GITHUB_STEP_SUMMARY}"
+            else
+              # No comment body: the caller workflow banner still reaches the summary.
+              if [[ -f "${EIP_CALLER_BANNER_PATH}" && ! -L "${EIP_CALLER_BANNER_PATH}" ]]; then
+                cat "${EIP_CALLER_BANNER_PATH}" >> "${GITHUB_STEP_SUMMARY}"
+              fi
+              if [[ -f report.md ]]; then
+                cat report.md >> "${GITHUB_STEP_SUMMARY}"
+              fi
             fi
           fi
 

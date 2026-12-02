@@ -145,6 +145,16 @@ With `policy-source: base` (the default) the policy is read from the base commit
 /.github/workflows/  @acme-co/platform-owners
 ```
 
+### The caller workflow change notice
+
+EIP tells reviewers when a pull request changes the workflow that runs it. The job reads `github.workflow_ref`, which names the caller workflow file, lists the files the pull request changes with `git diff` and compares them as data. When the pull request changes the caller workflow file, any file under `.github/workflows/` or `.github/eip/`, or the file named by `policy-path`, the sticky comment and the job summary open with a warning:
+
+> This pull request changes the workflow that runs EIP (`.github/workflows/eip.yml`). The EIP result for this pull request comes from the pull request's own version of that workflow; review the workflow change before trusting the check.
+
+The `caller-workflow-changed` output of the workflow and of the action is `true` or `false`, and empty when the changed files could not be listed. A job after the review can read it, for example to request an extra reviewer. When the changed files cannot be listed, the output is empty and the comment says that EIP could not check. The action reads the pull request commits that its policy step fetches, one commit deep when the checkout is shallow, and compares them directly; a checkout with `fetch-depth: 0` always lists them.
+
+This notice is a signal for reviewers, not a control. A pull request that rewrites its own caller workflow can also remove the call to EIP, change `uses:` to another version or replace the job body with `exit 0`, and then no notice appears. The control is the pair above: `CODEOWNERS` with required code owner review on `.github/workflows/` and `.github/eip/`, or a workflow that your organisation requires through a ruleset. The notice makes a workflow change visible to the reviewer when the workflow does run. It adds no finding, so there is nothing to suppress and nothing that gates; the gate stays with deterministic findings. See [Verification status](../verification-status.md) for how this is tested.
+
 ## What to measure
 
 From `run-summary.json` across runs:
