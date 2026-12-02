@@ -39,7 +39,7 @@ Every restore of the repository runs in locked mode: a restore fails when a lock
 | Where | How locked mode is set |
 |-------|------------------------|
 | `ci.yml` (build and test job) | `dotnet restore ... --locked-mode` for the solution and for `BootstrapGolden`; the build and the golden check then run with `--no-restore` |
-| `build-release.sh` (used by `release.yml` and the release dry run) | `-p:RestoreLockedMode=true` on `dotnet publish -r linux-x64` |
+| `build-release.sh` (used by `release.yml` and the release dry run) | `-p:RestoreLockedMode=true` on `dotnet publish -r linux-x64`, with `-p:EnableSingleFileAnalyzer=false`: the single-file analyzer makes the SDK add the implicit `Microsoft.NET.ILLink.Tasks` package, which no lock file holds and which changes with the SDK version |
 | `generate-sbom.sh` (used by the `sbom` job of `release.yml` and the dry run) | `dotnet restore -r linux-x64 --locked-mode` |
 | `eip-pr-review.yml` and `action.yml` (build from source) | `-p:RestoreLockedMode=true` on `dotnet build` and `dotnet publish` |
 | `eip-ai-eval.yml` | `-p:RestoreLockedMode=true` on `dotnet build` |

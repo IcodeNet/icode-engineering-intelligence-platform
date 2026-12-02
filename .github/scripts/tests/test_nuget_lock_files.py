@@ -112,6 +112,8 @@ class LockedModeTests(unittest.TestCase):
     def test_the_release_scripts_are_locked(self):
         build = (ROOT / ".github" / "scripts" / "build-release.sh").read_text(encoding="utf-8")
         self.assertIn("-p:RestoreLockedMode=true", build)
+        # Without it the single-file publish adds the implicit ILLink.Tasks package, which no lock file holds (NU1004).
+        self.assertIn("-p:EnableSingleFileAnalyzer=false", build)
         sbom = (ROOT / ".github" / "scripts" / "generate-sbom.sh").read_text(encoding="utf-8")
         self.assertIn("-r linux-x64 --locked-mode", sbom)
 

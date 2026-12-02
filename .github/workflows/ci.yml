@@ -31,27 +31,6 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      # TEMPORARY experiment (removed in the next commit): which publish properties keep the lock file valid.
-      - name: TEMPORARY restore variants
-        shell: bash
-        run: |
-          dotnet --list-sdks
-          csproj=review-host/src/ReviewHost/ReviewHost.csproj
-          common=(-r linux-x64 --locked-mode --force)
-          i=0
-          while IFS= read -r variant; do
-            i=$((i + 1))
-            echo "@@@VARIANT ${i}: ${variant}"
-            # shellcheck disable=SC2086
-            if dotnet restore "${csproj}" "${common[@]}" ${variant} > "${RUNNER_TEMP}/v.log" 2>&1; then echo "@@@RESULT ${i} PASS"; else echo "@@@RESULT ${i} FAIL"; grep -m2 "NU1004" "${RUNNER_TEMP}/v.log" | cut -c1-600; fi
-          done <<'VARIANTS'
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableSingleFileAnalyzer=false
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableSingleFileAnalyzer=false -p:EnableTrimAnalyzer=false -p:EnableAotAnalyzer=false
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:SelfContained=true
-          VARIANTS
-
       # Locked mode: the restore fails when a packages.lock.json is missing or does not match the project files.
       - name: Restore in locked mode
         run: |

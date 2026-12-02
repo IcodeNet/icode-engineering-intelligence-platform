@@ -43,9 +43,12 @@ else
 fi
 
 # RestoreLockedMode makes the publish's restore use the packages.lock.json files of the repository; a restore that differs fails.
+# PublishSingleFile switches the single-file analyzer on, and the SDK then adds the implicit package Microsoft.NET.ILLink.Tasks (at the
+# version of the installed SDK) to every project, which no lock file holds. EnableSingleFileAnalyzer=false keeps the restore of the
+# publish equal to the plain restore, so one lock file covers both and an SDK update does not change it.
 echo "Building Review Host ${informational} (linux-x64, single file)"
 "${dotnet_cmd}" publish "${root}/review-host/src/ReviewHost/ReviewHost.csproj" -c Release \
-  -r linux-x64 --self-contained -p:RestoreLockedMode=true \
+  -r linux-x64 --self-contained -p:RestoreLockedMode=true -p:EnableSingleFileAnalyzer=false \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
   "-p:Version=${version}" "-p:InformationalVersion=${informational}" -p:IncludeSourceRevisionInInformationalVersion=false \
   -o "${publish}"
