@@ -181,7 +181,8 @@ jobs:
             echo "${f} parses"
           done
 
-      # The fixture policy has no report section, so the default minimum reaches results.sarif through the host.
+      # The policy is read from the base commit. Until the base policy carries report.annotations.minSeverity: Major, the default Minor applies;
+      # once it does, change the expected value below to Major.
       - name: Check the annotation budget reached results.sarif
         shell: bash
         run: |
