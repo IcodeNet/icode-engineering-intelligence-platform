@@ -101,11 +101,26 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          if bash .github/scripts/extract-release-notes.sh CHANGELOG.md "${TAG#v}" dist/release-notes.md; then
+          if bash .github/scripts/extract-release-notes.sh CHANGELOG.md "${TAG#v}" dist/release-notes.md "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${TAG}"; then
             :
           else
             echo "::notice::no CHANGELOG.md section for ${TAG}; the release gets generated notes"
           fi
+
+      # A broken binary is neither attested nor published: the archive is extracted as a consumer extracts it and run on a fixture.
+      - name: Smoke-test the built binary
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          EIP_SOURCE_COMMIT: ${{ github.sha }}
+          EIP_VERSION: ${{ steps.tag.outputs.tag }}
+          EIP_LOCAL_ASSET_DIR: dist
+          EIP_DEST_DIR: ${{ runner.temp }}/smoke-host
+          EIP_VERIFY_ATTESTATION: "false"
+        run: |
+          set -euo pipefail
+          bash .github/scripts/fetch-review-host.sh
+          bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}" "${EIP_SOURCE_COMMIT}"
 
       - name: Generate build provenance
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0

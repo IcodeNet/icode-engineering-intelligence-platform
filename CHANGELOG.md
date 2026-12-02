@@ -22,6 +22,9 @@ This section becomes 1.2.0.
 - **Fix suggestions.** A custom rule with a `replacement` gives its finding a fix (`fix` in `findings.json`, `fixes` in `results.sarif`). The `suggestions` workflow input with `review.suggestions.enabled` posts the fixes as suggestion comments. See [Fixes and suggestions](docs/wiki/Policy-cookbook.md#fixes-and-suggestions).
 - **Composite action.** `uses: IcodeNet/icode-engineering-intelligence-platform@<ref>` runs the verified prebuilt Review Host as one step and exposes the gate result and artefact paths as outputs. See [Use as a step](docs/cross-repo-consumption.md#13-use-as-a-step).
 - **File-level suppressions.** `eip-ignore-file` markers suppress a rule for a whole file.
+- **Version stamping.** The tag names the version the binary reports: `ReviewHost --version`, the run banner, `findings.json` `eip.version` and `run-summary.json` `Eip.Version` carry `<version>+<commit>`, and `results.sarif` `tool.driver.version` carries the version. A build from source reports `0.0.0-dev+<commit>`. See [Releasing](docs/releasing.md).
+- **Pre-release tags.** A tag with a suffix (`v1.2.0-rc.1`) is published as a pre-release, and the release notes are the tag's section of this file.
+- **Release dry run.** A workflow builds, packs, extracts and runs the release binary on a synthetic repository for every pull request that touches the release build; the release workflow runs the same check before it attests the archive.
 - **Documentation.** A provider chooser, a gateway safety page and a relative-link check for the Markdown files (`.github/scripts/check-doc-links.py`).
 
 ### Changed
@@ -32,6 +35,10 @@ This section becomes 1.2.0.
 - `SecretScan` reports the true line of a finding in the file and scans a diff that the parser could not follow as a whole. The fingerprint of a `SecretScan` finding in a modified file follows the line in the file.
 - `gate.newFindingsOnly` never exempts `SecretScan` findings.
 - The release workflow attaches the assets to a draft release and then publishes it.
+
+### Fixed
+
+- The prebuilt single-file binary loads the tree-sitter native libraries, so the AST dimensions (function-level complexity findings) are available in it. Before, the libraries were not found and the host fell back to regex analysis.
 
 ### Security
 

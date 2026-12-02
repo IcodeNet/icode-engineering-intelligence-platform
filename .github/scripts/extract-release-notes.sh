@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Writes the release notes for one version from CHANGELOG.md.
 #
-# Usage: extract-release-notes.sh <changelog> <version> <out-file>
+# Usage: extract-release-notes.sh <changelog> <version> <out-file> [<blob-base-url>]
 #   <version>  with or without a leading v (1.2.0 or v1.2.0, 1.2.0-rc.1)
+#   <blob-base-url>  optional, for example https://github.com/<owner>/<repo>/blob/v1.2.0: relative Markdown link targets
+#              (docs/page.md, ./docs/page.md#anchor) become <blob-base-url>/docs/page.md so they resolve on the release page.
+#              Absolute URLs, #anchors and links starting with / are left alone.
 #
 # The section starts at a level-two heading whose first token is the version, in any of these forms:
 #   ## [1.2.0]   ## [1.2.0] - 2026-01-31   ## 1.2.0   ## v1.2.0   ## [v1.2.0]
@@ -20,6 +23,7 @@ set -euo pipefail
 changelog="${1:-}"
 version="${2:-}"
 out="${3:-}"
+blob_base="${4:-}"
 if [[ -z "${changelog}" || -z "${version}" || -z "${out}" ]]; then
   echo "usage: extract-release-notes.sh <changelog> <version> <out-file>" >&2
   exit 2
@@ -36,7 +40,7 @@ if [[ ! -f "${changelog}" ]]; then
 fi
 
 tmp="$(mktemp)"
-trap 'rm -f "${tmp}" "${tmp}.trim"' EXIT
+trap 'rm -f "${tmp}" "${tmp}.trim" "${tmp}.links"' EXIT
 
 # section <heading-token>: prints the section whose heading starts with the token. The awk program reads to the end of its
 # input (no early exit) so the upstream tr never meets a closed pipe.
@@ -80,6 +84,27 @@ fi
 if [[ ! -s "${tmp}" ]]; then
   echo "no notes for ${version} in ${changelog}; release notes are generated" >&2
   exit 1
+fi
+
+if [[ -n "${blob_base}" ]]; then
+  awk -v base="${blob_base%/}" '
+    function rewrite(line,   out, rest, target, pre) {
+      out = ""; rest = line
+      while (match(rest, /\]\([^)]*\)/)) {
+        pre = substr(rest, 1, RSTART + 1)
+        target = substr(rest, RSTART + 2, RLENGTH - 3)
+        rest = substr(rest, RSTART + RLENGTH)
+        if (target != "" && target !~ /^([A-Za-z][A-Za-z0-9+.-]*:|#|\/)/ && target !~ / /) {
+          sub(/^\.\//, "", target)
+          target = base "/" target
+        }
+        out = out pre target ")"
+      }
+      return out rest
+    }
+    { print rewrite($0) }
+  ' "${tmp}" > "${tmp}.links"
+  mv "${tmp}.links" "${tmp}"
 fi
 
 mkdir -p "$(dirname -- "${out}")"

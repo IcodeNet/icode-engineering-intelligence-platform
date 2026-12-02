@@ -110,6 +110,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             index_of(names, "Setup .NET"),
             index_of(names, "Publish self-contained single-file Review Host"),
             index_of(names, "Extract release notes"),
+            index_of(names, "Smoke-test the built binary"),
             index_of(names, "Generate build provenance"),
             index_of(names, "Upload build output"),
         ]
@@ -122,6 +123,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("dotnet publish", scripts)
         self.assertIn("EIP_SOURCE_COMMIT: ${{ github.sha }}", self.build)
         self.assertIn("TAG: ${{ steps.tag.outputs.tag }}", self.build)
+
+    def test_the_binary_is_smoke_tested_before_it_is_attested(self):
+        scripts = "\n".join(run_script_lines(self.build.splitlines()))
+        self.assertIn('bash .github/scripts/fetch-review-host.sh', scripts)
+        self.assertIn('bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}"', scripts)
+        self.assertIn('EIP_VERIFY_ATTESTATION: "false"', self.build)
 
     def test_the_attestation_covers_the_archive_only(self):
         self.assertRegex(self.build, r"subject-path: dist/eip-review-host-linux-x64\.tar\.gz\n")
@@ -143,7 +150,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_notes_come_from_the_changelog_with_generated_notes_as_the_fallback(self):
         build_scripts = "\n".join(run_script_lines(self.build.splitlines()))
-        self.assertIn('bash .github/scripts/extract-release-notes.sh CHANGELOG.md "${TAG#v}" dist/release-notes.md', build_scripts)
+        self.assertIn('bash .github/scripts/extract-release-notes.sh CHANGELOG.md "${TAG#v}" dist/release-notes.md "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${TAG}"', build_scripts)
         self.assertIn("notes_args=(--notes-file dist/release-notes.md)", self.upload)
         self.assertIn("notes_args=(--generate-notes)", self.upload)
         self.assertRegex(self.upload, r'gh release create .*"\$\{notes_args\[@\]\}"')

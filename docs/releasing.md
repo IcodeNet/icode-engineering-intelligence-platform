@@ -27,6 +27,7 @@ The tag names the version, and the binary reports it.
 ## Checks before a tag
 
 - The `EIP CI` workflow runs the .NET tests (including `EipVersionTests`, which compares the SARIF driver version with `EipVersion.Current`), the shell tests for `build-release.sh`, `extract-release-notes.sh` and `check-release-binary.sh`, and a structure test for `release.yml` and the dry run (trigger, permissions, step order, pre-release and notes logic).
+- The release workflow itself runs the same fixture check (`check-release-binary.sh`) on the built archive before it attests and publishes, so a binary that fails to start, reports the wrong version or loses its AST analysis is never released.
 - The `EIP release dry run` workflow runs on a pull request that touches the release build, the Review Host source or the scripts it uses, and on request (`workflow_dispatch`). It builds the single-file linux-x64 binary with `build-release.sh` and the dummy version `1.2.0-dryrun`, extracts it with `fetch-review-host.sh` (checksum and archive shape, no attestation), runs `--version`, and reviews a small synthetic repository with `check-release-binary.sh`. The check requires the version in the banner, in `results.sarif` and in the run stamp, and an AST finding (a `PrRisk-*` finding with a line that names a function), which exists only when the tree-sitter libraries load from the single-file binary. The dry run uploads nothing, attests nothing and creates no release.
 
 ## Changelog
@@ -37,14 +38,14 @@ The tag names the version, and the binary reports it.
 2. The `## [Unreleased]` section, only when it says it becomes that version (a sentence such as `This section becomes X.Y.Z.`, which is left out of the notes).
 3. Generated notes, when the changelog is missing or neither section applies.
 
-A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. Before tagging the release, the `[Unreleased]` heading is replaced by the dated `## [X.Y.Z]` heading.
+A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit replaces the `[Unreleased]` heading with the dated `## [X.Y.Z]` heading (and drops the "becomes" sentence). The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
 
 ## Owner steps
 
 These steps need repository settings or a tag push, which only the owner can do.
 
 1. **Tag ruleset.** Create a ruleset for the tag pattern `v*` that restricts creation, update and deletion, with the repository admin role on the bypass list. A pushed version tag then cannot be moved or deleted.
-2. **Release candidate.** Choose the commit on the default branch whose `EIP CI` run is green, and push a tag with a suffix on it:
+2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, and push a tag with a suffix on it:
 
    ```bash
    gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/refs \
@@ -59,6 +60,6 @@ These steps need repository settings or a tag push, which only the owner can do.
      --signer-workflow IcodeNet/icode-engineering-intelligence-platform/.github/workflows/release.yml \
      --source-ref refs/tags/v<x.y.z>-rc.1
    ```
-3. **Release.** Push `v<x.y.z>` on the same commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
+3. **Release.** Push `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
 
 A failed run before the publish step leaves at most a draft release. Run the workflow again for the same tag (`gh workflow run release.yml --ref <tag> -f tag=<tag>`); it reuses the draft and replaces its assets.

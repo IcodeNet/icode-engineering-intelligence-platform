@@ -169,6 +169,21 @@ if [[ -f "${repo_changelog}" ]]; then
   fi
 fi
 
+# relative links become absolute with a base URL; absolute URLs, anchors and root-relative links stay
+printf '## [3.0.0]\n\nSee [guide](docs/guide.md#top), [dot](./docs/x.md), [site](https://example.invalid/a), [anchor](#here), [root](/abs/path), [two](docs/a.md) and [three](docs/b.md "title").\n' > "${root}/links.md"
+bash "${script}" "${root}/links.md" 3.0.0 "${root}/notes.md" "https://example.invalid/o/r/blob/v3.0.0/" > /dev/null 2>&1
+expected='See [guide](https://example.invalid/o/r/blob/v3.0.0/docs/guide.md#top), [dot](https://example.invalid/o/r/blob/v3.0.0/docs/x.md), [site](https://example.invalid/a), [anchor](#here), [root](/abs/path), [two](https://example.invalid/o/r/blob/v3.0.0/docs/a.md) and [three](docs/b.md "title").'
+[[ "$(cat "${root}/notes.md")" == "${expected}" ]] && pass "relative links are rewritten to the base URL" || { fail "relative links are rewritten to the base URL"; cat "${root}/notes.md"; }
+bash "${script}" "${root}/links.md" 3.0.0 "${root}/notes.md" > /dev/null 2>&1
+grep -q '](docs/guide.md#top)' "${root}/notes.md" && pass "without a base URL the links are unchanged" || fail "without a base URL the links are unchanged"
+if [[ -f "${here}/../../../CHANGELOG.md" ]]; then
+  named="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## / {f=0} f' "${here}/../../../CHANGELOG.md" | grep -Eio 'becomes v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed -E 's/^becomes v?//I')"
+  if [[ -n "${named}" ]]; then
+    bash "${script}" "${here}/../../../CHANGELOG.md" "${named}" "${root}/notes.md" "https://example.invalid/o/r/blob/v${named}" > /dev/null 2>&1
+    ! grep -Eq '\]\((\./)?docs/' "${root}/notes.md" && grep -q 'blob/v' "${root}/notes.md" && pass "the repository changelog has no relative docs links left" || fail "the repository changelog has no relative docs links left"
+  fi
+fi
+
 # CRLF line endings
 printf '## [2.0.0] - 2026-02-01\r\n\r\n- Windows line endings.\r\n\r\n## [1.9.0]\r\n\r\n- Older.\r\n' > "${root}/crlf.md"
 bash "${script}" "${root}/crlf.md" 2.0.0 "${root}/notes.md" > "${root}/run.log" 2>&1

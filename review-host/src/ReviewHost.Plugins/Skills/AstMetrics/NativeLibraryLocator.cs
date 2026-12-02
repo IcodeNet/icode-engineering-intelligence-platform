@@ -1,19 +1,80 @@
+using System.Runtime.InteropServices;
+
 namespace ReviewHost.Skills.AstMetrics;
+
+/// <summary>What the locator needs to know about the process; tests supply their own.</summary>
+internal sealed record NativeLibraryEnvironment(
+    string BaseDirectory,
+    string? NativeSearchDirectories,
+    bool IsSingleFile,
+    string RuntimeIdentifier,
+    string CoreLibraryName,
+    Func<string, bool> FileExists)
+{
+    /// <summary>The environment of the running process.</summary>
+    public static NativeLibraryEnvironment Current() => new(
+        AppContext.BaseDirectory,
+        AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string,
+        IsSingleFileProcess(),
+        CurrentRuntimeIdentifier(),
+        CurrentCoreLibraryName(),
+        File.Exists);
+
+    // An assembly in a single-file bundle has no location on disk. The analyser that warns about Location in single-file apps is
+    // the reason for the pragma: the empty result is what is tested here.
+#pragma warning disable IL3000
+    private static bool IsSingleFileProcess() => string.IsNullOrEmpty(typeof(NativeLibraryLocator).Assembly.Location);
+#pragma warning restore IL3000
+
+    private static string CurrentRuntimeIdentifier()
+    {
+        var os = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "win"
+            : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "osx"
+            : "linux";
+        return $"{os}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
+    }
+
+    private static string CurrentCoreLibraryName() =>
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "tree-sitter.dll"
+        : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "libtree-sitter.dylib"
+        : "libtree-sitter.so";
+}
 
 /// <summary>
 /// Lets the tree-sitter bindings find their native libraries in a single-file binary. The bindings probe
 /// <c>AppContext.BaseDirectory</c> and <c>runtimes/&lt;rid&gt;/native</c> beneath it; a single-file binary reports its own directory as the base
-/// directory, while the bundled native libraries are extracted elsewhere (<c>IncludeNativeLibrariesForSelfExtract</c>). When the libraries
-/// are not in the base directory, the base directory is pointed at the directory that holds them.
+/// directory, while the bundled native libraries are extracted elsewhere (<c>IncludeNativeLibrariesForSelfExtract</c>). In a single-file
+/// process whose base directory holds no libraries, the base directory is pointed at the directory of this process's own bundle, as the
+/// host lists it in <c>NATIVE_DLL_SEARCH_DIRECTORIES</c>. No other directory is searched: not the temporary directory, not the extraction
+/// directory of another bundle, not the working directory or the repository under review. Without a match nothing changes and the
+/// host's regex fallback applies.
 /// </summary>
 internal static class NativeLibraryLocator
 {
-    private const string CoreLibrary = "libtree-sitter.so";
     private const string BaseDirectoryKey = "APP_CONTEXT_BASE_DIRECTORY";
     private static readonly object Gate = new();
     private static bool _done;
 
-    /// <summary>Points the base directory at the directory with the native libraries when the current one has none. Runs once.</summary>
+    /// <summary>The directory to use as the base directory, or null to leave it alone.</summary>
+    public static string? SelectBaseDirectory(NativeLibraryEnvironment env)
+    {
+        if (!env.IsSingleFile)
+            return null;
+        if (HasLibraries(env, env.BaseDirectory))
+            return null;
+        foreach (var entry in (env.NativeSearchDirectories ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = entry.Trim();
+            if (!Path.IsPathRooted(directory) || SameDirectory(directory, env.BaseDirectory))
+                continue;
+            if (HasLibraries(env, directory))
+                return directory;
+        }
+
+        return null;
+    }
+
+    /// <summary>Points the base directory at this process's own native library directory when it applies. Runs once.</summary>
     public static void EnsureBaseDirectory()
     {
         lock (Gate)
@@ -23,11 +84,18 @@ internal static class NativeLibraryLocator
             _done = true;
             try
             {
-                if (HasLibraries(AppContext.BaseDirectory))
-                    return;
-                var found = Candidates().FirstOrDefault(HasLibraries);
-                if (found != null)
-                    AppContext.SetData(BaseDirectoryKey, found.EndsWith(Path.DirectorySeparatorChar) ? found : found + Path.DirectorySeparatorChar);
+                var debug = Environment.GetEnvironmentVariable("TREESITTER_DEBUG_LOADER") == "1";
+                var selected = SelectBaseDirectory(NativeLibraryEnvironment.Current());
+                if (selected != null)
+                {
+                    AppContext.SetData(BaseDirectoryKey, selected.EndsWith(Path.DirectorySeparatorChar) ? selected : selected + Path.DirectorySeparatorChar);
+                    if (debug)
+                        Console.Error.WriteLine($"[EIP] tree-sitter native libraries: base directory set to {selected}");
+                }
+                else if (debug)
+                {
+                    Console.Error.WriteLine("[EIP] tree-sitter native libraries: base directory unchanged");
+                }
             }
             catch
             {
@@ -36,33 +104,11 @@ internal static class NativeLibraryLocator
         }
     }
 
-    private static bool HasLibraries(string? directory) =>
+    private static bool HasLibraries(NativeLibraryEnvironment env, string directory) =>
         !string.IsNullOrEmpty(directory)
-        && (File.Exists(Path.Combine(directory, CoreLibrary)) || File.Exists(Path.Combine(directory, "runtimes", "linux-x64", "native", CoreLibrary)));
+        && (env.FileExists(Path.Combine(directory, env.CoreLibraryName))
+            || env.FileExists(Path.Combine(directory, "runtimes", env.RuntimeIdentifier, "native", env.CoreLibraryName)));
 
-    private static IEnumerable<string> Candidates()
-    {
-        // The host lists the directories it searches for native libraries; for a single-file binary that includes the extraction directory.
-        if (AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") is string searched)
-        {
-            foreach (var directory in searched.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-                yield return directory;
-        }
-
-        // The default extraction location: <base>/<application name>/<hash>.
-        var baseDirectory = Environment.GetEnvironmentVariable("DOTNET_BUNDLE_EXTRACT_BASE_DIR");
-        if (string.IsNullOrWhiteSpace(baseDirectory))
-        {
-            var home = Environment.GetEnvironmentVariable("HOME");
-            baseDirectory = string.IsNullOrWhiteSpace(home) ? Path.GetTempPath() : Path.Combine(home, ".net");
-        }
-
-        var application = Path.GetFileNameWithoutExtension(Environment.ProcessPath);
-        var root = string.IsNullOrEmpty(application) ? null : Path.Combine(baseDirectory, application);
-        if (root != null && Directory.Exists(root))
-        {
-            foreach (var directory in Directory.EnumerateDirectories(root).OrderByDescending(d => Directory.GetLastWriteTimeUtc(d)))
-                yield return directory;
-        }
-    }
+    private static bool SameDirectory(string a, string b) =>
+        string.Equals(a.TrimEnd(Path.DirectorySeparatorChar), b.TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal);
 }
