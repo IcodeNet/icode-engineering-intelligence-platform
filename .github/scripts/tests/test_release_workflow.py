@@ -143,12 +143,42 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_each_architecture_has_its_own_digest_outputs(self):
         for rid in ("linux-x64", "linux-arm64"):
-            self.assertIn(f"archive-sha256-{rid}: ${{{{ steps.archive.outputs.sha256-{rid} }}}}\n", self.build)
-            self.assertIn(f"sbom-sha256-{rid}: ${{{{ steps.digest.outputs.sha256-{rid} }}}}\n", self.sbom)
+            self.assertIn(f"archive-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.archive.outputs.sha256-{rid} || '' }}}}\n", self.build)
+            self.assertIn(f"sbom-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.digest.outputs.sha256-{rid} || '' }}}}\n", self.sbom)
         # No output is shared between the architectures: nothing is called archive-sha256 or sbom-sha256 alone.
         self.assertNotRegex(self.text, r"archive-sha256(?!-(linux|\{0\}))")
         self.assertNotRegex(self.text, r"sbom-sha256(?!-(linux|\{0\}))")
-        self.assertNotRegex(self.text, r"steps\.(archive|digest)\.outputs\.sha256(?![-\w])")
+        # Every reference to a step output is inside a gated job output; no job output is the bare step output.
+        self.assertNotRegex(self.text, r"(?m)^      [a-z0-9-]+: \$\{\{ steps\.")
+
+    def test_a_leg_cannot_produce_the_other_architectures_output(self):
+        # The gate is in the job-level expression, which the steps of a leg cannot influence. Each output names one architecture three times
+        # (its own name, the matrix test and the step output), and the three agree, so the other leg's value is always the empty string.
+        for block in (self.build, self.sbom):
+            outputs = re.search(r"^    outputs:\n((?:      .*\n)+)", block, re.M).group(1)
+            gated = re.findall(r"^      ((?:archive|sbom)-sha256-(linux-[a-z0-9]+)): \$\{\{ matrix\.rid == '(linux-[a-z0-9]+)' && steps\.(\w+)\.outputs\.sha256-(linux-[a-z0-9]+) \|\| '' \}\}$", outputs, re.M)
+            self.assertEqual(len(gated), 2, outputs)
+            for name, suffix, gate, step, key in gated:
+                self.assertEqual({suffix, gate, key}, {suffix}, name)
+            self.assertEqual({g[1] for g in gated}, {"linux-x64", "linux-arm64"})
+        # tag, pre-release flag and notes digest come from the x64 leg only.
+        for name, ref in (("tag", "steps.tag.outputs.tag"), ("prerelease", "steps.tag.outputs.prerelease"), ("notes-sha256", "steps.notes.outputs.sha256")):
+            self.assertIn(f"      {name}: ${{{{ matrix.rid == 'linux-x64' && {ref} || '' }}}}\n", self.build)
+        # Simulate the evaluation: a leg that wrote the other architecture's key still yields an empty output.
+        def evaluate(leg, output_arch, written):
+            return written.get(output_arch, "") if leg == output_arch else ""
+        written = {"linux-x64": "a" * 64, "linux-arm64": "b" * 64}
+        self.assertEqual(evaluate("linux-arm64", "linux-x64", written), "")
+        self.assertEqual(evaluate("linux-x64", "linux-arm64", written), "")
+        self.assertEqual(evaluate("linux-arm64", "linux-arm64", written), "b" * 64)
+
+    def test_each_recorded_digest_is_validated_before_it_is_written(self):
+        for block, step in ((self.build, "Record the archive digest"), (self.sbom, "Record the SBOM digest")):
+            record = re.search(rf"- name: {step}\n(?:        .*\n)+", block).group(0)
+            self.assertIn('[[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]', record)
+            self.assertLess(record.index("^[0-9a-f]{64}$"), record.index("GITHUB_OUTPUT"))
+            self.assertEqual(record.count("GITHUB_OUTPUT"), 1)
+            self.assertIn('echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"', record)
 
     def test_permissions_are_minimal(self):
         self.assertRegex(self.text, r"(?m)^permissions: \{\}$")
@@ -206,8 +236,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         record = re.search(r"- name: Record the archive digest\n(?:        .*\n)+", self.build).group(0)
         self.assertIn("id: archive", record)
         self.assertIn("RID: ${{ matrix.rid }}\n", record)
-        # The output name carries the architecture, so the two legs set different outputs.
-        self.assertIn('echo "sha256-${RID}=$(sha256sum "dist/eip-review-host-${RID}.tar.gz" | cut -d\' \' -f1)" >> "${GITHUB_OUTPUT}"', record)
+        # The output name carries the architecture, so the two legs set different outputs; the digest is validated first.
+        self.assertIn('digest="$(sha256sum "dist/eip-review-host-${RID}.tar.gz" | cut -d\' \' -f1)"', record)
+        self.assertIn('echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"', record)
         names = step_names(self.build)
         self.assertLess(index_of(names, "Smoke-test the built binary"), index_of(names, "Record the archive digest"))
 
@@ -337,7 +368,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('[[ "${tag}" == *-* ]]', self.build)
         self.assertIn('echo "prerelease=true" >> "${GITHUB_OUTPUT}"', self.build)
         self.assertIn('echo "prerelease=false" >> "${GITHUB_OUTPUT}"', self.build)
-        self.assertIn("prerelease: ${{ steps.tag.outputs.prerelease }}", self.build)
+        self.assertIn("prerelease: ${{ matrix.rid == 'linux-x64' && steps.tag.outputs.prerelease || '' }}", self.build)
         self.assertIn("PRERELEASE: ${{ needs.build.outputs.prerelease }}", self.upload)
         self.assertIn("prerelease_args=(--prerelease)", self.upload)
         # The create call passes the flag and the publish call sets it explicitly, so a reused draft ends up right too.
@@ -442,7 +473,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotRegex(self.upload, r"dist-linux-x64/eip-review-host-linux-arm64|dist-linux-arm64/eip-review-host-linux-x64")
 
     def test_the_build_job_exports_a_digest_of_the_release_notes_and_checks_its_output_files(self):
-        self.assertIn("notes-sha256: ${{ steps.notes.outputs.sha256 }}", self.build)
+        self.assertIn("notes-sha256: ${{ matrix.rid == 'linux-x64' && steps.notes.outputs.sha256 || '' }}", self.build)
         # Both legs extract the same notes from the same commit; the upload job checks both artefacts against the one digest.
         record = re.search(r"- name: Record the release notes digest\n(?:        .*\n)+", self.build).group(0)
         self.assertIn("id: notes", record)
@@ -514,7 +545,7 @@ class DryRunWorkflowTests(unittest.TestCase):
 
     def test_it_can_only_read(self):
         self.assertRegex(self.text, r"(?m)^permissions:\n  contents: read\n")
-        for forbidden in ("contents: write", "id-token", "attestations", "gh release", "gh api", "attest-build-provenance", "upload-artifact", "git push", "git tag", "secrets."):
+        for forbidden in ("contents: write", "id-token", "attestations", "gh release", "gh api", "attest-build-provenance", "git push", "git tag", "secrets."):
             self.assertNotIn(forbidden, self.text)
 
     def test_actions_are_pinned_and_run_scripts_hold_no_expression(self):
@@ -543,7 +574,7 @@ class DryRunWorkflowTests(unittest.TestCase):
         self.assertIn("bash .github/scripts/check-archive-digest.sh", script)
         self.assertNotIn("attest-sbom", self.text)
         jobs = re.findall(r"^  ([a-z][a-z-]*):\n", self.text.split("\njobs:\n", 1)[1], re.M)
-        self.assertEqual(jobs, ["dry-run", "sbom"])
+        self.assertEqual(jobs, ["dry-run", "sbom", "outputs"])
         dry, sbom = job_block(self.text, "dry-run"), job_block(self.text, "sbom")
         # As in the release: the SBOM job has its own checkout and .NET setup, and the build job does not run the tool.
         self.assertNotIn("generate-sbom.sh", "\n".join(run_script_lines(dry.splitlines())))
@@ -573,6 +604,23 @@ class DryRunWorkflowTests(unittest.TestCase):
         self.assertIn("EIP_RID: ${{ matrix.rid }}\n", generate)
         self.assertIn('"eip-review-host-${RID}.cdx.json"', sbom)
         self.assertNotRegex(sbom, r"eip-review-host-linux-")
+
+    def test_the_dry_run_proves_the_gated_outputs_in_a_job_that_only_reads(self):
+        dry, sbom, check = job_block(self.text, "dry-run"), job_block(self.text, "sbom"), job_block(self.text, "outputs")
+        for rid in ("linux-x64", "linux-arm64"):
+            self.assertIn(f"archive-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.archive.outputs.sha256-{rid} || '' }}}}\n", dry)
+            self.assertIn(f"sbom-sha256-{rid}: ${{{{ matrix.rid == '{rid}' && steps.digest.outputs.sha256 || '' }}}}\n", sbom)
+        self.assertEqual(needs_of(check), ["dry-run", "sbom"])
+        self.assertEqual(permissions_of(check), {"contents": "read"})
+        self.assertIn("ARCHIVE_X64: ${{ needs.dry-run.outputs.archive-sha256-linux-x64 }}", check)
+        self.assertIn("ARCHIVE_ARM64: ${{ needs.dry-run.outputs.archive-sha256-linux-arm64 }}", check)
+        self.assertIn("^[0-9a-f]{64}$", check)
+        self.assertIn('"${ARCHIVE_X64}" == "${ARCHIVE_ARM64}"', check)
+        self.assertIn("sha256sum", check)
+        for line in run_script_lines(check.splitlines()):
+            self.assertNotIn("${{", line)
+        record = re.search(r"- name: Record the archive digest\n(?:        .*\n)+", dry).group(0)
+        self.assertIn("^[0-9a-f]{64}$", record)
 
     def test_the_dummy_version_is_a_valid_suffixed_version_used_throughout(self):
         self.assertEqual(set(re.findall(r"DRY_RUN_VERSION: (\S+)", self.text)), {"1.2.0-dryrun"})

@@ -47,17 +47,19 @@ jobs:
             runner: ubuntu-24.04-arm
     permissions:
       contents: read  # check out the tag; nothing in this job signs
-    # Each matrix leg sets the outputs of its own architecture and leaves the other's empty; Actions keeps the value that a leg set.
+    # Every output is gated on the matrix leg in this job-level expression, which the steps of a leg cannot influence: the arm64 leg can
+    # only produce the arm64 digest and the x64 leg only the x64 digest (the other output is the empty string, which Actions does not let
+    # overwrite a value that another leg set). The tag, the pre-release flag and the notes digest come from the x64 leg only.
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-      prerelease: ${{ steps.tag.outputs.prerelease }}
+      tag: ${{ matrix.rid == 'linux-x64' && steps.tag.outputs.tag || '' }}
+      prerelease: ${{ matrix.rid == 'linux-x64' && steps.tag.outputs.prerelease || '' }}
       # The digest of each smoke-tested archive. It travels as a job output, apart from the artefact, so the later jobs compare the
       # artefact they download with it.
-      archive-sha256-linux-x64: ${{ steps.archive.outputs.sha256-linux-x64 }}
-      archive-sha256-linux-arm64: ${{ steps.archive.outputs.sha256-linux-arm64 }}
+      archive-sha256-linux-x64: ${{ matrix.rid == 'linux-x64' && steps.archive.outputs.sha256-linux-x64 || '' }}
+      archive-sha256-linux-arm64: ${{ matrix.rid == 'linux-arm64' && steps.archive.outputs.sha256-linux-arm64 || '' }}
       # The digest of release-notes.md, or none when the tag has no CHANGELOG.md section. Both legs extract the same notes from the same
       # commit; the upload job checks the notes of both artefacts against it.
-      notes-sha256: ${{ steps.notes.outputs.sha256 }}
+      notes-sha256: ${{ matrix.rid == 'linux-x64' && steps.notes.outputs.sha256 || '' }}
     steps:
       - name: Validate release tag
         id: tag
@@ -145,7 +147,7 @@ jobs:
           bash .github/scripts/fetch-review-host.sh
           bash .github/scripts/check-release-binary.sh "${EIP_DEST_DIR}/ReviewHost" "${TAG#v}" "${EIP_SOURCE_COMMIT}"
 
-      # The digest of the smoke-tested archive is recorded here and travels as a job output (archive-sha256). The attest and upload jobs
+      # The digest of the smoke-tested archive is recorded here and travels as a job output (archive-sha256-<rid>, gated on the leg). The attest and upload jobs
       # check the downloaded archive against it before they sign and before they publish.
       - name: Record the archive digest
         id: archive
@@ -154,7 +156,12 @@ jobs:
           RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          echo "sha256-${RID}=$(sha256sum "dist/eip-review-host-${RID}.tar.gz" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          digest="$(sha256sum "dist/eip-review-host-${RID}.tar.gz" | cut -d' ' -f1)"
+          if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the archive digest is not 64 lower-case hexadecimal characters"
+            exit 1
+          fi
+          echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: Record the release notes digest
         id: notes
@@ -207,8 +214,8 @@ jobs:
     permissions:
       contents: read  # check out the tag
     outputs:
-      sbom-sha256-linux-x64: ${{ steps.digest.outputs.sha256-linux-x64 }}
-      sbom-sha256-linux-arm64: ${{ steps.digest.outputs.sha256-linux-arm64 }}
+      sbom-sha256-linux-x64: ${{ matrix.rid == 'linux-x64' && steps.digest.outputs.sha256-linux-x64 || '' }}
+      sbom-sha256-linux-arm64: ${{ matrix.rid == 'linux-arm64' && steps.digest.outputs.sha256-linux-arm64 || '' }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -243,7 +250,12 @@ jobs:
           RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          echo "sha256-${RID}=$(sha256sum "sbom-dist/eip-review-host-${RID}.cdx.json" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+          digest="$(sha256sum "sbom-dist/eip-review-host-${RID}.cdx.json" | cut -d' ' -f1)"
+          if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the SBOM digest is not 64 lower-case hexadecimal characters"
+            exit 1
+          fi
+          echo "sha256-${RID}=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload the SBOM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
