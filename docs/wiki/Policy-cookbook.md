@@ -199,13 +199,17 @@ A changed source file of a listed stack, with no changed test file of a listed s
 
 | Stack | Source file | Test file |
 |-------|-------------|-----------|
-| `dotnet` | `\.(cs\|fs\|vb)$` | A file under a `tests/`, `test/` or `*Tests/` folder, or a name ending `Test`, `Tests`, `Spec` or `Specs` (`src/Orders.Tests/OrderTests.cs`; an interface `ITests.cs` is not a test) |
-| `node` | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | `order.test.ts`, `order.spec.js`, `order.cy.ts`, or a file under `__tests__/` |
+| `dotnet` | `.cs`, `.fs`, `.vb`, except `*.Designer.*`, `*.g.*` and `*.g.i.*` | A file under a `tests/`, `test/` or `*Tests/` folder, or a name ending `Test`, `Tests`, `Spec` or `Specs` (`src/Orders.Tests/OrderTests.cs`; an interface `ITests.cs` is not a test) |
+| `node` | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, except declaration files (`*.d.ts`, `*.d.mts`, `*.d.cts`) | `order.test.ts`, `order.spec.js`, `order.cy.ts`, or a file under `__tests__/`, `tests/` or `test/` |
 | `python` | `\.py$` | A file under `tests/` or `test/`, `test_order.py`, `order_test.py`, `order_tests.py` |
 | `java` | `.java`, `.kt`, `.kts`, `.scala` | A file under `src/test/`, `OrderTest.java`, `OrderTestCase.java`, `OrderSpec.scala`, `OrderIT.java`, `TestOrder.java` |
 | `go` | `\.go$` | `order_test.go` |
 
-With a stack, an empty `watchPathPrefixes` or `testPathPrefixes` means the whole repository, and an entry narrows the check to that folder (`watchPathPrefixes: [src]` ignores a changed `tools/build.py`). A `testFileNameRegexes` entry adds a file name pattern to the stack's test regex instead of replacing it. A name that is not a stack is ignored and reported as an Info `EIP-Config` note. Without a stack, the behaviour above applies unchanged: both prefix lists need an entry, and the built-in file name patterns of every language decide what a test file is.
+With a stack, an empty `watchPathPrefixes` or `testPathPrefixes` means the whole repository, and an entry narrows the check to that folder (`watchPathPrefixes: [src]` ignores a changed `tools/build.py`). A `testFileNameRegexes` entry adds a file name pattern to the stack's test regex instead of replacing it. A name that is not a stack is ignored and reported as an Info `EIP-Config` note. Without a known stack, the prefix rules above decide: both prefix lists need an entry, and the built-in file name patterns of every language decide what a test file is. Stack names are case-insensitive (`DotNet` and `dotnet` name the same stack).
+
+The finding is `Minor`. With the default `failThreshold` (`Blocker`) and `advisoryOnly: true`, and with the `--init-policy` enforce profile (`failThreshold: Major`), it stays advisory: it gates a merge only when `gate.failThreshold` is `Minor` or lower and `advisoryOnly` is `false`. Turning on `stacks` therefore adds a finding to the comment and the annotations without blocking anything until the gate is lowered.
+
+A stack counts every file that its source regex matches, so some files that nobody writes by hand count as source: configuration (`vite.config.ts`), Storybook stories (`OrderCard.stories.tsx`), migrations, `AssemblyInfo.cs` and `setup.py`. Generated sources `*.Designer.cs`, `*.g.cs` and `*.g.i.cs` are not source for the `dotnet` stack, and `*.d.ts` declaration files are not source for `node`; any other generated file counts as source unless `paths.exclude` lists it (`paths.exclude: ["**/Migrations/**"]`). `watchPathPrefixes` narrows the check to the folders that hold hand-written code.
 
 `ReviewHost --init-policy --stack dotnet,python` writes the section above into the starter policy (the option can be repeated: `--stack dotnet --stack python`). `ReviewHost --explain-policy` prints a `Test expectation` block that says whether the check is on, which stacks it reads and, when it is off, a hint with the stack names.
 

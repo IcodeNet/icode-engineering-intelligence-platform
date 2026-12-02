@@ -130,4 +130,14 @@ public class PolicySchemaFileTests
         Assert.Contains("review", PolicySchema.SectionNames);
         Assert.Contains("report", PolicySchema.SectionNames);
     }
+
+    [Fact]
+    public void TestExpectationStacks_AcceptANameInAnyCase()
+    {
+        // The loader reads a stack name case-insensitively, so the schema lists the names as examples and does not restrict the items to lower-case values.
+        var items = LoadSchema().GetProperty("properties").GetProperty("testExpectation").GetProperty("properties").GetProperty("stacks").GetProperty("items");
+        Assert.Equal("string", items.GetProperty("type").GetString());
+        Assert.False(items.TryGetProperty("enum", out _));
+        Assert.Equal(TestExpectationStacks.All.Select(stack => stack.Name), items.GetProperty("examples").EnumerateArray().Select(e => e.GetString()));
+    }
 }
