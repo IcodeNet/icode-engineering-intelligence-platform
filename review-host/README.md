@@ -44,10 +44,11 @@ Set `EIP_POLICY_PATH` to override the policy path in any environment.
 
 Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:
 
-- `findings.json` — machine-readable findings (schema v1.3)
+- `findings.json` — machine-readable findings (schema v1.4)
 - `report.md` — human-readable summary
 - `results.sarif` — SARIF 2.1.0 for GitHub Code Scanning inline annotations
 - `routing.json` — suggested reviewers from CODEOWNERS
+- `baseline.json` — fingerprints of the active findings, for new-findings-only gating
 - `run-summary.json` — lightweight per-run digest for dashboards and integrations
 
 ### Environment variables
@@ -59,13 +60,20 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 | `EIP_BASE_POLICY_PATH` | Path to base policy (for policy overlay) |
 | `EIP_OUTPUT` | Output directory for artefacts |
 | `EIP_BASE_SHA` / `EIP_HEAD_SHA` | Git refs for diff computation |
+| `EIP_POLICY_SOURCE` | Where the repository policy came from: `base`, `head` or `head-fallback`; recorded in the run stamp |
+| `EIP_ADVISORY_ONLY` | `true` makes the run advisory; any other value or none is a gating run, which fails on a refused repository policy |
+| `EIP_ORG_POLICY_PATH` | Path to an organisation policy file outside the checkout, merged between the base policy and the repository policy |
+| `EIP_BASELINE_PATH` | A previous `baseline.json` or `findings.json` outside the checkout; findings in it are `existing`, others `new` |
 | `EIP_POLICY_OVERLAY` | Set `false` (or `no`, `off`, `0`) to disable overlay |
 | `EIP_MAX_FILE_BYTES` | File size limit (default 1 MiB) |
 | `EIP_INGEST_DIR` | Directory of scanner SARIF files read by the `ingest:` policy section. Must be outside the checkout; unset means nothing is ingested |
 | `EIP_RULE_DOC_BASE_URL` | Base URL for PrRisk rule documentation (e.g. wiki); when set, findings include `RuleDocUrl` and report.md/SARIF show a docs link per rule |
-| `AZURE_AI_ENDPOINT` | Azure AI Foundry / OpenAI endpoint |
+| `AZURE_AI_ENDPOINT` | Azure AI Foundry / OpenAI endpoint (`azure-openai`) |
 | `AZURE_AI_KEY` | Azure AI API key |
 | `AZURE_AI_DEPLOYMENT` | Model deployment name (default: gpt-4o) |
+| `OPENAI_API_KEY` | API key for the `openai` provider |
+| `EIP_AI_API_KEY` | API key for the `openai-compatible` provider (optional for a server that needs none) |
+| `ANTHROPIC_API_KEY` | API key for the `anthropic` provider |
 | `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob Storage for persistence; used only when the policy sets `persistence.enabled: true` |
 | `EIP_AZURE_DEVOPS_ORG` | Azure DevOps organisation (or in policy) |
 | `EIP_AZURE_DEVOPS_PROJECT` | Azure DevOps project (or in policy) |
@@ -76,7 +84,7 @@ Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts 
 
 - **Credentials are only read from environment variables** (or CI secrets mapped to env). Never put PATs, API keys, or connection strings in `policy.yml` or any committed file.
 - **Azure DevOps:** Use `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT` in CI; locally you can rely on `az login` and the host will use `az account get-access-token` when PAT is not set. Org/project may be in policy (they are not secret).
-- **Azure AI:** `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY` from env only.
+- **AI providers:** `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY` (`azure-openai`), `OPENAI_API_KEY` (`openai`), `EIP_AI_API_KEY` (`openai-compatible`) and `ANTHROPIC_API_KEY` (`anthropic`) from env only. `ollama` needs no key. See [AI providers](../docs/ai-providers.md).
 - **Persistence:** `AZURE_STORAGE_CONNECTION_STRING` from env only. Artefacts upload only when the policy has `persistence.enabled: true` and the variable is set; with persistence off the variable is ignored.
 - The host never logs or writes credentials to artifacts (findings.json, report.md, run-summary.json).
 - **Incident data (hotspot job):** `EIP_INCIDENT_API_KEY` is used by the **pipeline or script** that calls your incident tool's API and writes the file at `incidentDataPath`. The Review Host only reads that file; it does not use this key. Store the key as a secret where that job runs (e.g. GitHub Actions secret, Azure Key Vault reference).
@@ -88,7 +96,7 @@ EIP follows a **secrets-outside-config** model so credentials are not in policy 
 | Concern | Source | Used for | Never |
 |--------|--------|----------|--------|
 | **Azure DevOps (work items)** | Env: `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`; or `az account get-access-token` when PAT not set | Setting `Authorization` on REST calls to Azure DevOps (work items, relations, comments) | Policy, logs, findings, report, SARIF, run-summary |
-| **Azure AI (code review)** | Env: `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY` | Calling the AI model with a redacted diff | Policy, logs (only token counts), artifacts |
+| **AI provider (code review)** | Env: `AZURE_AI_ENDPOINT` and `AZURE_AI_KEY`, `OPENAI_API_KEY`, `EIP_AI_API_KEY` or `ANTHROPIC_API_KEY`, by provider | Calling the AI model with a redacted diff | Policy, logs (only token counts), artifacts |
 | **Persistence (Blob)** | Env: `AZURE_STORAGE_CONNECTION_STRING` | Uploading findings/run-summary to Azure Blob | Policy, logs, artifacts |
 
 **Flow (Azure DevOps example):**

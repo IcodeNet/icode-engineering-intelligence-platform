@@ -52,7 +52,6 @@ The policy is YAML. The base file is [review-host/policy/policy.yml](../../revie
 
 These are not built. Pages mark them as planned wherever they matter.
 
-- Finding lifecycle: automatic default-branch baseline and per-finding outcomes
 - A leadership dashboard across repositories
 
 See the [roadmap](../roadmap.md).

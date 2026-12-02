@@ -63,7 +63,7 @@ Each run uploads `findings.json` and `report.md`, and can also upload `results.s
 * **Rules decide; AI advises.** Deterministic checks decide the gate. AI findings never gate a merge, whatever the policy says.
 * **Policy is code you review.** One YAML file in your repository, changed by pull request, with policy suppressions that carry a reason and an expiry date, and inline markers that are visible in review.
 * **Results appear where you already work.** A sticky comment, a risk label, Code Scanning annotations and a native check.
-* **Every run leaves evidence.** Five artefacts per run, including runs where the gate fails, with stable fingerprints.
+* **Every run leaves evidence.** Up to six artefacts per run, including runs where the gate fails, with stable fingerprints.
 * **Open source, no seat licence.** MIT licensed. You pay for Actions minutes and any Azure usage you choose.
 
 Read [Why EIP for enterprises](docs/why-eip.md), then follow the staged adoption path in the [wiki](docs/wiki/Home.md).
@@ -329,7 +329,7 @@ The roadmap runs in four phases. Each phase builds on the one before it.
 
 ### Next
 
-Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, AI governance and audit trail, finding lifecycle (new, recurring, resolved), dependency scanning, other CI platforms, a leadership dashboard, suggested fixes, and repository skills as AI context. See [docs/roadmap.md](docs/roadmap.md).
+Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, other CI platforms, a leadership dashboard across repositories, compliance and access control, suggested fixes for built-in rules, an AI human-review flag, and repository skills as AI context. Finding lifecycle, AI governance and the audit block, third-party SARIF ingest and suggested fixes for custom rules are delivered in part; the roadmap lists what remains. See [docs/roadmap.md](docs/roadmap.md).
 
 ---
 

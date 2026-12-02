@@ -28,11 +28,11 @@ Set `ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens` from your
 
 ## How do I tell AI findings apart from deterministic ones?
 
-Each finding in `findings.json` (schema 1.3) carries `sourcePlugin`, the name of the plugin that produced it (`null` for host and configuration findings), and `advisoryOnly`. `advisoryOnly` is `true` when the finding can never affect the gate: it comes from an AI plugin, it is an `EIP-Config` finding, or its plugin is in the policy's advisory-only set. Filter on `advisoryOnly` or `sourcePlugin` rather than on the `Id` prefix. `results.sarif` carries `sourcePlugin` in each result's `properties`. A suppressed finding keeps its own `advisoryOnly` value and is shown by `isSuppressed`. A policy with `gate.advisoryOnly: true` makes the whole run advisory and does not change the per-finding value.
+Each finding in `findings.json` (since schema 1.3) carries `sourcePlugin`, the name of the plugin that produced it (`null` for host and configuration findings), and `advisoryOnly`. `advisoryOnly` is `true` when the finding can never affect the gate: it comes from an AI plugin, it is an `EIP-Config` finding, or its plugin is in the policy's advisory-only set. Filter on `advisoryOnly` or `sourcePlugin` rather than on the `Id` prefix. `results.sarif` carries `sourcePlugin` in each result's `properties`. A suppressed finding keeps its own `advisoryOnly` value and is shown by `isSuppressed`. A policy with `gate.advisoryOnly: true` makes the whole run advisory and does not change the per-finding value.
 
 ## What does the policy overlay do?
 
-The effective policy is the base policy plus your repository policy. A section in your file replaces the whole base section; keys are not merged, and a missing key takes the reader's default, not the base value. Sections you leave out use the base. See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
+The effective policy is the base policy plus your repository policy. A section in your file replaces the whole base section; keys are not merged, and a missing key takes the reader's default, not the base value. Sections you leave out use the base. With an organisation policy set, the layers merge key by key instead; see [Organisation policy](Organisation-policy.md). See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
 
 ## Which permissions does the workflow need?
 
@@ -66,11 +66,11 @@ See [Policy cookbook](Policy-cookbook.md#turn-inline-markers-off-for-gating).
 
 ## How do I pin a version?
 
-Use the same full commit SHA (or a tag) in `uses:` and in `eip-ref:`. A branch name moves on every EIP commit. See [Troubleshooting](Troubleshooting.md#eip-ref-and-version-pinning).
+Use the same full commit SHA in `uses:` and in `eip-ref:`. The SHA is the recommended pin; the workflow also accepts the tag name, but a moved tag then moves the scripts with it. A branch name moves on every EIP commit. See [Troubleshooting](Troubleshooting.md#eip-ref-and-version-pinning).
 
 ## Does it work with a private mirror of EIP?
 
-Yes. Point `uses:` and the checkout at the mirror, and pass `eip-repo-token` when the caller's token cannot read it. See [cross-repo-consumption.md](../cross-repo-consumption.md#5-cross-organisation-token).
+Not by changing `uses:` alone. The workflow, the action and the outcome and trend workflows check out and download from `IcodeNet/icode-engineering-intelligence-platform` by name, so a mirror needs a fork of EIP whose workflow files name the mirror. Use a fork you control and review, call it by its own `uses:` path, and pass `eip-repo-token` when the caller's token cannot read it. See [cross-repo-consumption.md](../cross-repo-consumption.md#5-cross-organisation-token).
 
 ## What does it cost?
 
@@ -94,8 +94,8 @@ Yes. Set `org-policy-repo`, `org-policy-ref` and `org-policy-path` in the caller
 
 ## Does EIP track a finding across pull requests?
 
-Not built. Each finding carries a stable fingerprint, but new, recurring and resolved tracking (finding lifecycle) is planned.
+Yes, within one repository. Each finding carries a stable fingerprint, and with a baseline file each finding is `new` or `existing` and the run summary lists resolved findings. The reusable workflow can publish the default-branch baseline (`publish-baseline`) and supply it to pull requests (`use-baseline`), and the [trend report](Trend-report.md) records per-finding outcomes. A view across repositories is planned.
 
 ## Where do the results go?
 
-A sticky comment, an `eip-risk-*` label, Code Scanning annotations and five run artefacts. See [Why EIP](../why-eip.md#5-every-run-leaves-evidence).
+A sticky comment, an `eip-risk-*` label, Code Scanning annotations and up to six run artefacts. See [Why EIP](../why-eip.md#5-every-run-leaves-evidence).

@@ -1,6 +1,6 @@
 # Add EIP to your repository in five minutes
 
-This guide adds the iCode Engineering Intelligence Platform (EIP) to a GitHub repository with two small files. EIP is advisory: it never blocks a merge.
+This guide adds the iCode Engineering Intelligence Platform (EIP) to a GitHub repository with two small files. EIP is advisory by default: it never blocks a merge until you turn gating on.
 
 **Reference:** [Cross-repo consumption guide](cross-repo-consumption.md) covers access, inputs, tokens and troubleshooting. **Copy-paste workflow:** [workflow-template.yml](workflow-template.yml).
 
@@ -13,7 +13,7 @@ On every pull request:
 - **A sticky PR comment** with the findings and a link to the run. One comment, updated in place.
 - **A risk label**, one of `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`.
 - **Code Scanning annotations** on the diff, from `results.sarif`.
-- **Run artefacts**, named from `artifact-prefix`: `<prefix>-findings` (`findings.json`), `<prefix>-report` (`report.md`), `<prefix>-routing` (`routing.json`), `<prefix>-run-summary` (`run-summary.json`) and `<prefix>-sarif` (`results.sarif`).
+- **Run artefacts**, named from `artifact-prefix`: `<prefix>-findings` (`findings.json`), `<prefix>-report` (`report.md`), `<prefix>-routing` (`routing.json`), `<prefix>-run-summary` (`run-summary.json`) and `<prefix>-sarif` (`results.sarif`). A run on the default branch with `publish-baseline: true` uploads `<prefix>-baseline` (`baseline.json`) as well.
 
 ---
 
@@ -93,7 +93,7 @@ Open a PR, or push to an existing one. Then check:
 - The **EIP Review** run succeeds. Its log shows the EIP ref and commit it ran.
 - The PR has a single EIP comment and one `eip-risk-*` label.
 - Findings appear as Code Scanning annotations on the diff, when Code Scanning is on for the repository.
-- The run's artefacts include `eip-findings`, `eip-report`, `eip-run-summary` and `eip-sarif`.
+- The run's artefacts include `eip-findings`, `eip-report`, `eip-routing`, `eip-run-summary` and `eip-sarif`.
 
 If no comment appears, check that the organisation allows **GitHub Actions to create and approve pull requests**. PRs from forks never get a comment.
 
@@ -186,7 +186,7 @@ The full file also sets `businessContext` for a repository that tracks work in G
     enabled: true
     workItemLinkCheckEnabled: true
     workItemRequireRef: true   # advisory finding when a PR has no #123 or AB#456 reference
-    fetchFullContext: true     # load linked Azure DevOps work items (set org, project and a credential)
+    fetchFullContext: true     # load linked Azure DevOps work items (set org and project; the workflow passes no Azure DevOps credential, so the host skips the full context unless its environment has one)
   ```
 
   A section in your repository policy replaces the base section as a whole, so list every key you need. Without `enabled: true` the section is off.
