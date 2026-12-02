@@ -9,10 +9,10 @@ Release 1.2.0 needs no change to a working 1.1.0 caller workflow or repository p
 Pin the workflow, the scripts and the prebuilt Review Host to the same release. After `v1.2.0` is published, find the commit of the tag:
 
 ```bash
-gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.2.0 --jq .object.sha
+gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.2.0 --jq '.object | "\(.type) \(.sha) \(.url)"'
 ```
 
-If the result is a tag object (`.object.type` is `tag`), read its `.object.url` to get the commit SHA. Then set `uses:` and `eip-ref` to the full 40-character commit SHA and `eip-version` to the tag:
+If the type is `commit`, the SHA is the commit of the tag. If it is `tag` (an annotated tag), request the printed URL with `gh api <url> --jq .object.sha` to get the commit SHA. Then set `uses:` and `eip-ref` to the full 40-character commit SHA and `eip-version` to the tag:
 
 ```yaml
     uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.2.0
@@ -77,7 +77,7 @@ Put the `ai` governance keys in a policy that is read from the base commit (`pol
 
 ## Composite action
 
-The action is the step-shaped alternative to the reusable workflow. It runs the verified prebuilt Review Host of a release, so it needs `eip-version` (or `eip-ref` for a commit with no release, which is not combined with `eip-version`). It does not post comments, upload SARIF or touch labels: the caller's job does that, and so decides the permissions.
+The action is the step-shaped alternative to the reusable workflow. It runs the verified prebuilt Review Host of a release, so it needs `eip-version`. `eip-ref` (not combined with `eip-version`) builds the Review Host from that commit with the .NET SDK for a commit that has no release; that path runs no checksum or build provenance check, so use only a SHA you have reviewed. It does not post comments, upload SARIF or touch labels: the caller's job does that, and so decides the permissions.
 
 ```yaml
       - name: EIP review
