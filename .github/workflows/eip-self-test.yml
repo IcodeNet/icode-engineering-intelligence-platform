@@ -270,7 +270,7 @@ jobs:
           policy-path: .github/eip-self-test/policy.yml
           policy-source: base
           advisory-only: "true"
-          artifact-prefix: eip-self-test-action
+          artifact-prefix: eip-action-selftest
           build-comment: "true"
           ingest-dir: ${{ runner.temp }}/eip-ingest
 
@@ -350,7 +350,7 @@ jobs:
       - name: Download the action's artefacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: eip-self-test-action-*
+          pattern: eip-action-selftest-*
           merge-multiple: true
           path: artefacts
 
