@@ -75,17 +75,36 @@ def parse_scalar(text):
 
 def read_secret_policy_lines(lines):
     """Line reader for `secretScan` (no YAML library is needed on the runner). Returns (patterns, entry_count, default_severity):
-    `entry_count` is the number of `- id:` entries under `secretScan.patterns`, whether or not each could be read."""
+    `entry_count` is the number of list items of `secretScan.patterns` (the items at the list's own indentation, whatever key
+    comes first), whether or not each could be read. A nested list, such as `examples:` with its own `- id:` item, is not counted,
+    and a `severity:` counts as the section default only at the indentation of the section's own keys."""
     patterns = []
     entries = 0
     default_severity = "Blocker"
     in_section = False
+    section_indent = None
     patterns_indent = None
+    item_indent = None
+    key_indent = None
     current = None
 
     def close():
         if current and current.get("id") and current.get("regex"):
             patterns.append((current["regex"], current["id"], current.get("severity") or default_severity))
+
+    def read_key(text):
+        found = re.match(r"^(id|regex|severity):\s*(.*)$", text)
+        if not found or current is None:
+            return
+        value = parse_scalar(found.group(2))
+        if value is None:
+            if found.group(1) == "id":
+                current["id"] = None
+            return
+        if found.group(1) == "severity":
+            value = value.capitalize() if value.capitalize() in SEVERITIES else None
+        if value:
+            current[found.group(1)] = value
 
     for line in lines:
         if not line.strip() or line.lstrip().startswith("#"):
@@ -95,50 +114,68 @@ def read_secret_policy_lines(lines):
             close()
             current = None
             in_section = line.startswith("secretScan:")
+            section_indent = None
             patterns_indent = None
+            item_indent = None
             continue
         if not in_section:
             continue
+        if section_indent is None:
+            section_indent = indent
         if patterns_indent is None:
             found = re.match(r"^(\s+)patterns:\s*(#.*)?$", line)
-            if found:
+            if found and indent == section_indent:
                 patterns_indent = len(found.group(1))
+                item_indent = None
                 continue
             found = re.match(r"^\s+severity:\s*(.*)$", line)
-            if found:
+            if found and indent == section_indent:
                 value = parse_scalar(found.group(1))
                 if value and value.capitalize() in SEVERITIES:
                     default_severity = value.capitalize()
             continue
-        if indent <= patterns_indent and not line.lstrip().startswith("-"):
+        is_item = line.lstrip().startswith("-")
+        if (indent <= patterns_indent and not is_item) or (is_item and item_indent is not None and indent < item_indent):
             close()
             current = None
             patterns_indent = None
+            item_indent = None
+            # The line that ends the list can be a section key such as `severity:`; read it as one.
+            if indent == section_indent:
+                found = re.match(r"^\s+severity:\s*(.*)$", line)
+                if found:
+                    value = parse_scalar(found.group(1))
+                    if value and value.capitalize() in SEVERITIES:
+                        default_severity = value.capitalize()
             continue
-        found = re.match(r"^\s*-\s+id:\s*(.*)$", line)
-        if found:
+        if is_item:
+            if item_indent is None:
+                item_indent = indent
+            if indent != item_indent:
+                continue  # an item of a nested list belongs to its entry and is not a pattern
             close()
             entries += 1
-            current = {"id": parse_scalar(found.group(1))}
+            current = {}
+            after = re.match(r"^\s*-(\s+)(\S.*)$", line)
+            if after:
+                key_indent = indent + 1 + len(after.group(1))
+                read_key(after.group(2))
+            else:
+                key_indent = None
             continue
-        found = re.match(r"^\s+(regex|severity):\s*(.*)$", line)
-        if found and current is not None:
-            value = parse_scalar(found.group(2))
-            if value is None:
-                continue
-            if found.group(1) == "severity":
-                value = value.capitalize() if value.capitalize() in SEVERITIES else None
-            if value:
-                current[found.group(1)] = value
+        if current is not None and (key_indent is None or indent == key_indent):
+            if key_indent is None:
+                key_indent = indent
+            read_key(line.strip())
     close()
     return patterns, entries, default_severity
 
 
 def read_secret_policy(policy_path=None):
     """Read `secretScan.patterns` of the base policy. Returns (patterns, problem): `patterns` is a list of (regex, id, severity);
-    `problem` is None when every `- id:` entry was read, otherwise a sentence that says what went wrong.
+    `problem` is None when every entry of the patterns list was read, otherwise a sentence that says what went wrong.
 
-    PyYAML reads the file when it is importable; the line reader is the fallback and also counts the `- id:` entries, so a
+    PyYAML reads the file when it is importable; the line reader is the fallback and also counts the list items, so a
     pattern that is dropped (for any reason) shows as a mismatch instead of silently shrinking the scan."""
     path = Path(policy_path or BASE_POLICY)
     try:
@@ -161,7 +198,7 @@ def read_secret_policy(policy_path=None):
     except Exception:
         patterns = line_patterns
     if not patterns:
-        return [], f"no secret patterns were read from '{path}' ({entries} `- id:` entries)"
+        return [], f"no secret patterns were read from '{path}' ({entries} entries)"
     if len(patterns) != entries:
         return patterns, f"{len(patterns)} of {entries} secret patterns were read from '{path}'"
     return patterns, None

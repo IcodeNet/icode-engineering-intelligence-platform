@@ -46,6 +46,9 @@ public class TestExpectationStacksTests : IDisposable
     [InlineData("node", "src/orders/order.spec.tsx")]
     [InlineData("node", "e2e/checkout.cy.js")]
     [InlineData("node", "src/__tests__/helpers.js")]
+    [InlineData("node", "tests/setup.ts")]
+    [InlineData("node", "web/test/helpers.js")]
+    [InlineData("node", "tests/orders.js")]
     [InlineData("python", "tests/test_orders.py")]
     [InlineData("python", "pkg/tests/unit/conftest.py")]
     [InlineData("python", "pkg/test_orders.py")]
@@ -71,6 +74,12 @@ public class TestExpectationStacksTests : IDisposable
     [InlineData("dotnet", "src/Contest/Basket.cs")]
     [InlineData("node", "src/orders/order.ts")]
     [InlineData("node", "src/orders/latest.ts")]
+    [InlineData("node", "src/orders/latest/order.ts")]
+    [InlineData("node", "src/contest/order.ts")]
+    [InlineData("node", "vite.config.ts")]
+    [InlineData("node", "src/orders/OrderCard.stories.tsx")]
+    [InlineData("dotnet", "src/Acme.Orders/Designer.cs")]
+    [InlineData("dotnet", "src/Acme.Orders/Big.cs")]
     [InlineData("python", "pkg/orders.py")]
     [InlineData("python", "pkg/attest.py")]
     [InlineData("python", "pkg/contest/orders.py")]
@@ -93,6 +102,20 @@ public class TestExpectationStacksTests : IDisposable
     [InlineData("java", "src/orders/order.cs")]
     [InlineData("go", "src/orders/order.ts")]
     public void SourceRegex_IgnoresAFileOfAnotherLanguage(string stack, string path)
+    {
+        Assert.False(TestExpectationStacks.IsSource(Stack(stack), path), path);
+        Assert.False(TestExpectationStacks.IsTest(Stack(stack), path), path);
+    }
+
+    [Theory]
+    [InlineData("dotnet", "src/Acme.Orders/OrderForm.Designer.cs")]
+    [InlineData("dotnet", "src/Acme.Orders/OrderForm.Designer.vb")]
+    [InlineData("dotnet", "src/Acme.Orders/Orders.g.cs")]
+    [InlineData("dotnet", "obj/Debug/Orders.g.i.cs")]
+    [InlineData("node", "src/types/orders.d.ts")]
+    [InlineData("node", "src/types/orders.d.mts")]
+    [InlineData("node", "src/types/orders.d.cts")]
+    public void SourceRegex_IgnoresAGeneratedOrDeclarationFile(string stack, string path)
     {
         Assert.False(TestExpectationStacks.IsSource(Stack(stack), path), path);
         Assert.False(TestExpectationStacks.IsTest(Stack(stack), path), path);
@@ -197,7 +220,7 @@ public class TestExpectationStacksTests : IDisposable
     }
 
     [Fact]
-    public void Skill_DisabledOrWithoutAKnownStackKeepsTheEarlierBehaviour()
+    public void Skill_DisabledOrWithoutAKnownStack_UsesThePrefixRules()
     {
         Assert.Empty(RunPolicy("testExpectation:\n  enabled: false\n  stacks: [dotnet]\n", "src/Orders/OrderService.cs"));
         Assert.Empty(RunPolicy("testExpectation:\n  enabled: true\n  stacks: [cobol]\n", "src/Orders/OrderService.cs"));
@@ -227,8 +250,23 @@ public class TestExpectationStacksTests : IDisposable
     }
 
     [Fact]
+    public void Skill_AGeneratedFileAloneIsNotAChange_AndAConfigFileIs()
+    {
+        Assert.Empty(Run("[dotnet]", "src/Acme.Orders/OrderForm.Designer.cs"));
+        Assert.Single(Run("[dotnet]", "src/Acme.Orders/OrderService.cs", "src/Acme.Orders/OrderForm.Designer.cs"));
+        Assert.Single(Run("[node]", "vite.config.ts"));
+        Assert.Empty(Run("[node]", "src/types/orders.d.ts"));
+    }
+
+    [Fact]
     public void Validator_AcceptsStacksAsAKey()
     {
         Assert.Empty(PolicyValidator.Validate(WritePolicy("testExpectation:\n  enabled: true\n  stacks: [dotnet, python]\n")));
+    }
+
+    [Fact]
+    public void Validator_AcceptsStackNamesInAnyCase()
+    {
+        Assert.Empty(PolicyValidator.Validate(WritePolicy("testExpectation:\n  enabled: true\n  stacks: [DotNet, Node, TS, Python]\n")));
     }
 }
