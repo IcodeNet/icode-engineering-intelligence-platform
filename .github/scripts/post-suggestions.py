@@ -76,7 +76,11 @@ def md_escape(text):
 
 
 def suggestion_block(text):
-    """A suggestion block whose fence is longer than any run of backticks in the text, so the text cannot close it."""
+    """A suggestion block whose fence is longer than any run of backticks in the text, so the text cannot close it.
+
+    The host drops the trailing carriage return of every line it reads and findings.json does not record the file's line
+    ending, so the block always uses line feeds; applying a suggestion to a line of a CRLF file can turn that line to LF.
+    """
     text = text.replace("\r", "")
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * max(3, longest + 1)
@@ -198,9 +202,26 @@ def gh(args, payload=None):
     return done.returncode, done.stdout, done.stderr
 
 
+BOT_LOGIN = "github-actions[bot]"
+
+
+def bot_logins():
+    """Logins whose comments count as this script's own: the Actions bot, and the token's user when `gh api user` can tell."""
+    logins = {BOT_LOGIN}
+    code, out, _ = gh(["api", "user", "--jq", ".login"])
+    if code == 0 and out.strip():
+        logins.add(out.strip().lower())
+    return logins
+
+
 def existing_markers(repo, number):
-    """Markers (head sha, key) of EIP suggestion comments already on the pull request, or None when they cannot be listed."""
-    code, out, err = gh(["api", f"repos/{repo}/pulls/{number}/comments", "--paginate", "--jq", "[.[] | (.body // \"\")]"])
+    """Markers (head sha, key) of EIP suggestion comments that the bot authored on the pull request, or None when they cannot be listed.
+
+    A marker in a comment by anyone else is ignored, so another user cannot suppress a suggestion by pasting its marker.
+    """
+    authors = bot_logins()
+    jq = "[.[] | {user: {login: (.user.login // \"\")}, body: (.body // \"\")}]"
+    code, out, err = gh(["api", f"repos/{repo}/pulls/{number}/comments", "--paginate", "--jq", jq])
     if code != 0:
         return None, err
     markers, decoder, position, text = set(), json.JSONDecoder(), 0, out
@@ -214,9 +235,14 @@ def existing_markers(repo, number):
         except ValueError:
             return None, "the comment list is not JSON"
         if isinstance(value, list):
-            for body in value:
-                if isinstance(body, str):
-                    markers.update((m.group(1).lower(), m.group(2)) for m in MARKER_PATTERN.finditer(body))
+            for comment in value:
+                if not isinstance(comment, dict) or not isinstance(comment.get("body"), str):
+                    continue
+                user = comment.get("user")
+                login = user.get("login") if isinstance(user, dict) else None
+                if not isinstance(login, str) or login.lower() not in authors:
+                    continue
+                markers.update((m.group(1).lower(), m.group(2)) for m in MARKER_PATTERN.finditer(comment["body"]))
     return markers, ""
 
 

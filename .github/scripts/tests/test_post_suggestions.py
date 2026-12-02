@@ -45,6 +45,8 @@ case "$*" in
   *"/comments"*)
     if [[ -n "${STUB_LIST_FAIL:-}" ]]; then echo "HTTP 500" >&2; exit 1; fi
     cat "$STUB_DIR/comments.json" ;;
+  "api user"*)
+    if [[ -n "${STUB_USER:-}" ]]; then echo "$STUB_USER"; else echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 """
@@ -91,6 +93,11 @@ class PostSuggestionsTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {**self.env, **env}, clear=False), contextlib.redirect_stdout(out):
             code = post.main()
         return code, out.getvalue()
+
+    def put_comments(self, *items):
+        """Existing review comments: (login, body) pairs, or a bare body for one written by the Actions bot."""
+        listed = [{"user": {"login": i[0]}, "body": i[1]} if isinstance(i, tuple) else {"user": {"login": "github-actions[bot]"}, "body": i} for i in items]
+        (self.dir / "comments.json").write_text(json.dumps(listed))
 
     def calls(self):
         log = self.dir / "calls.log"
@@ -161,7 +168,7 @@ class PostSuggestionsTests(unittest.TestCase):
         self.run_script(doc)
         posted = self.reviews()[0]["comments"][0]["body"]
         self.assertEqual(len(self.reviews()), 1)
-        (self.dir / "comments.json").write_text(json.dumps(["unrelated comment", posted]))
+        self.put_comments("unrelated comment", posted)
         code, out = self.run_script(doc)
         self.assertEqual(code, 0)
         self.assertEqual(len(self.reviews()), 1)
@@ -170,17 +177,34 @@ class PostSuggestionsTests(unittest.TestCase):
     def test_marker_of_another_commit_does_not_block_a_new_review(self):
         self.run_script(document([finding()]))
         old = self.reviews()[0]["comments"][0]["body"].replace(SHA, OTHER_SHA)
-        (self.dir / "comments.json").write_text(json.dumps([old]))
+        self.put_comments(old)
         self.run_script(document([finding()]))
         self.assertEqual(len(self.reviews()), 2)
 
     def test_only_new_fixes_are_posted_on_a_partial_rerun(self):
         self.run_script(document([finding()]))
         posted = self.reviews()[0]["comments"][0]["body"]
-        (self.dir / "comments.json").write_text(json.dumps([posted]))
+        self.put_comments(posted)
         self.run_script(document([finding(), finding(rule="Custom-other", file="src/orders/other.ts", line=2, text="x")]))
         second = self.reviews()[1]
         self.assertEqual([c["path"] for c in second["comments"]], ["src/orders/other.ts"])
+
+    def test_a_marker_in_another_users_comment_does_not_suppress_the_suggestion(self):
+        doc = document([finding()])
+        self.run_script(doc)
+        posted = self.reviews()[0]["comments"][0]["body"]
+        self.put_comments(("some-author", posted))
+        self.run_script(doc)
+        self.assertEqual(len(self.reviews()), 2)
+
+    def test_a_marker_from_the_tokens_user_counts_as_the_bots(self):
+        doc = document([finding()])
+        self.run_script(doc)
+        posted = self.reviews()[0]["comments"][0]["body"]
+        self.put_comments(("acme-review-bot", posted))
+        code, out = self.run_script(doc, STUB_USER="acme-review-bot")
+        self.assertEqual(len(self.reviews()), 1)
+        self.assertIn("already on the pull request", out)
 
     def test_existing_comments_that_cannot_be_listed_post_nothing(self):
         code, out = self.run_script(document([finding()]), STUB_LIST_FAIL="1")
@@ -299,6 +323,8 @@ class PostSuggestionsTests(unittest.TestCase):
         self.assertEqual(post.suggestion_block("a"), "```suggestion\na\n```")
         self.assertEqual(post.suggestion_block(""), "```suggestion\n```")
         self.assertEqual(post.suggestion_block("a\r\nb"), "```suggestion\na\nb\n```")
+        # The line ending of the file is not recorded, so the block always uses line feeds.
+        self.assertNotIn("\r", post.suggestion_block("let a = 1;\r"))
         self.assertEqual(post.suggestion_block("```"), "````suggestion\n```\n````")
 
 

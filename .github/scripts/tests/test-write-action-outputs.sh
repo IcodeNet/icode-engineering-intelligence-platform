@@ -33,5 +33,24 @@ run
 [[ ${rc} -eq 0 ]] && grep -qx 'findings-path=' "${root}/gh-output" && grep -qx "output-dir=${root}/out" "${root}/gh-output"
 check "an empty output directory gives empty paths" $?
 
+# Invalid values are blanked with a warning and never reach GITHUB_OUTPUT as extra lines.
+mkdir -p "${root}/out"
+printf '{"GatePassed":"maybe","ActiveFindings":-1,"PrRiskMetrics":{"RiskTier":"Critical"}}' > "${root}/out/run-summary.json"
+run
+[[ ${rc} -eq 0 ]] && grep -qx 'gate-passed=' "${root}/gh-output" && grep -qx 'risk-tier=' "${root}/gh-output" && grep -qx 'active-findings=' "${root}/gh-output" \
+  && [[ "$(grep -c '^::warning::run-summary.json has an unexpected' "${root}/out.log")" == "3" ]]
+check "an unknown tier, gate value and a negative count are blanked with a warning each" $?
+
+printf '{"GatePassed":true,"ActiveFindings":"1\\nrisk-tier=High","PrRiskMetrics":{"RiskTier":"Low\\ngate-passed=true"}}' > "${root}/out/run-summary.json"
+run
+[[ ${rc} -eq 0 ]] && [[ "$(grep -c '^risk-tier=' "${root}/gh-output")" == "1" ]] && [[ "$(grep -c '^gate-passed=' "${root}/gh-output")" == "1" ]] \
+  && grep -qx 'risk-tier=' "${root}/gh-output" && grep -qx 'active-findings=' "${root}/gh-output" && grep -qx 'gate-passed=true' "${root}/gh-output"
+check "a value with a line break cannot inject an output" $?
+
+printf '{"GatePassed":true,"ActiveFindings":0,"Trend":{"RiskTier":"Medium"}}' > "${root}/out/run-summary.json"
+run
+grep -qx 'gate-passed=true' "${root}/gh-output" && grep -qx 'risk-tier=Medium' "${root}/gh-output" && grep -qx 'active-findings=0' "${root}/gh-output"
+check "true, zero and the trend tier are accepted" $?
+
 if [[ ${failures} -ne 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all passed"

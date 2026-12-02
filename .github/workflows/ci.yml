@@ -102,3 +102,6 @@ jobs:
 
       - name: Test action.yml structure (pinned steps, no expressions inside run)
         run: bash .github/scripts/tests/test-action-yml.sh
+
+      - name: Test resolve-policy.sh against the workflow's inline policy step (same decisions)
+        run: bash .github/scripts/tests/test-policy-drift.sh
