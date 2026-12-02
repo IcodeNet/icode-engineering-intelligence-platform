@@ -153,7 +153,8 @@ public class PrRiskTimeBudgetTests : IDisposable
     public void WhileTheBudgetHoldsTheCostlyAnalyzersRun()
     {
         var root = CreateRepo();
-        File.WriteAllText(Path.Combine(root, "checkout.ts"), "import { x } from './acme-orders-web';\n");
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        File.WriteAllText(Path.Combine(root, "src", "checkout.ts"), "import { x } from './acme-orders-web';\n");
         var git = new FakeGitRunner(new GitRunResult(0, ""));
         var analyzers = new IDimensionAnalyzer[] { new BlastRadiusAnalyzer(), new HotspotChurnAnalyzer(git) };
         var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };

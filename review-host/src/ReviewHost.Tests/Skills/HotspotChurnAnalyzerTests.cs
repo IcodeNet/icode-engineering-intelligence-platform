@@ -298,6 +298,84 @@ public class HotspotChurnAnalyzerTests : IDisposable
         Assert.Empty(git.Calls);
     }
 
+    [Fact]
+    public void DocumentationAndConfigFilesAreNotCountedAndCannotBeTheHotspot()
+    {
+        var root = CreateRepo();
+        var log = new StringBuilder();
+        for (var i = 0; i < 12; i++)
+            log.Append(Commit("README.md", "tsconfig.json", "docs/guide.md", "assets/logo.png", "src/a.cs"));
+        var git = new FakeGitRunner(Log(log.ToString()));
+
+        var result = new HotspotChurnAnalyzer(git).Analyze(Context(root, "README.md", "tsconfig.json", "docs/guide.md", "assets/logo.png", "src/a.cs"));
+
+        Assert.Equal(
+            "Max file churn: src/a.cs (12 commits in 90 days). 4 changed file(s) skipped as documentation, config or binary.",
+            result.Summary);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("src/a.cs", finding.File);
+    }
+
+    [Theory]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData("azure-pipelines.yml")]
+    [InlineData("k8s/base/deployment.yaml")]
+    [InlineData("package.json")]
+    [InlineData("src/Acme.Orders/Acme.Orders.csproj")]
+    public void PipelineAndDependencyFilesStayCountedAndCanBeTheHotspot(string path)
+    {
+        var root = CreateRepo();
+        var log = new StringBuilder();
+        for (var i = 0; i < 10; i++)
+            log.Append(Commit(path, "README.md"));
+
+        var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(log.ToString()))).Analyze(Context(root, "README.md", path));
+
+        Assert.Equal($"Max file churn: {path} (10 commits in 90 days). 1 changed file(s) skipped as documentation, config or binary.", result.Summary);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal(path, finding.File);
+    }
+
+    [Fact]
+    public void AChangeOfDocumentationOnlyReadsNoHistoryAndRaisesNoHotspot()
+    {
+        var root = CreateRepo();
+        var log = new StringBuilder();
+        for (var i = 0; i < 30; i++)
+            log.Append(Commit("README.md", "yarn.lock"));
+        var git = new FakeGitRunner(Log(log.ToString()));
+
+        var result = new HotspotChurnAnalyzer(git).Analyze(Context(root, "README.md", "yarn.lock"));
+
+        Assert.Equal(
+            "Max file churn: 0 commits in 90 days. 2 changed file(s) skipped as documentation, config or binary.",
+            result.Summary);
+        Assert.Equal(0.0, result.RawScore);
+        Assert.Null(result.SkippedReason);
+        Assert.Empty(result.Findings);
+        Assert.Empty(git.Calls);
+    }
+
+    [Fact]
+    public void TheSkippedFilesAreNamedWithoutAGitDirectory()
+    {
+        var root = CreateRepo(withGitDir: false);
+
+        var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(""))).Analyze(Context(root, "README.md", "src/a.cs"));
+
+        Assert.Equal("Max file churn: 0 commits in 90 days. 1 changed file(s) skipped as documentation, config or binary.", result.Summary);
+    }
+
+    [Fact]
+    public void ASourceChangeNamesNoSkippedFiles()
+    {
+        var root = CreateRepo();
+
+        var result = new HotspotChurnAnalyzer(new FakeGitRunner(Log(Commit("src/a.cs")))).Analyze(Context(root, "src/a.cs"));
+
+        Assert.DoesNotContain("skipped", result.Summary);
+    }
+
     [RealGitOnUnixFact]
     public void TheRealRunnerReadsGitOutput()
     {

@@ -9,9 +9,13 @@ namespace ReviewHost.Skills.Dimensions;
 /// <summary>
 /// Estimates blast radius by scanning the repo for files that import/reference the changed modules.
 /// Files that import changed modules propagate breakage risk (DRS-OSS change metrics concept).
-/// The scan finds an import keyword, then looks for any changed module name in the rest of that line with one
-/// automaton lookup, so its cost does not grow with the number of changed files. It is bounded by a file cap and a
-/// wall-clock budget; when either stops it, the summary says so and the count is a lower bound.
+/// Documentation, binary and config-only changed files (<see cref="ChangedFileClassifier"/>) have no importers and are left out, as are the files
+/// <c>paths.exclude</c> removed before the checks ran. An import counts when it resolves to a changed module by path (high confidence: relative
+/// specifier, repository path, dotted module path, declared namespace and type) or by a qualified name (medium); a match on the base name alone
+/// (low) never counts towards the score and is named in the summary only. The common base names (index, utils, types, helpers, common,
+/// constants, <c>__init__</c>) never match on the base name. One automaton lookup skips the files that hold no changed name, so the cost
+/// does not grow with the number of changed files. The scan is bounded by a file cap and a wall-clock budget; when either stops it,
+/// the summary says so and the count is a lower bound.
 /// </summary>
 public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
 {
@@ -27,12 +31,6 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
 
     /// <summary>The longest the scan runs.</summary>
     public static readonly TimeSpan DefaultTimeBudget = TimeSpan.FromSeconds(10);
-
-    // An import keyword; the changed module name must follow it on the same line.
-    private static readonly Regex ImportKeyword = new(
-        @"(?:import\s|require\s*\(|from\s+['""]|using\s)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(2));
 
     private static readonly HashSet<string> SourceExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".java" };
@@ -67,7 +65,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
                 Id = "PrRisk-BlastRadius",
                 Severity = Severity.Info,
                 Rule = "PrRisk",
-                Message = $"Estimated blast radius: {importerCount} file(s) import changed modules; threshold is {DefaultThreshold}.",
+                Message = $"Estimated blast radius: {importerCount} file(s) import changed modules ({scan.High} resolved by path, {scan.Medium} by qualified name); threshold is {DefaultThreshold}.",
                 File = "",
                 Category = "Risk",
                 Suggestion = "Verify downstream consumers are unaffected or update integration tests accordingly.",
@@ -82,12 +80,25 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
             RawScore = rawScore,
             Weight = Weight,
             Level = level,
-            Summary = $"~{importerCount} downstream importer(s) of changed modules." + SkippedNote(scan.SkippedDirectories) + CapNote(scan),
+            Summary = $"~{importerCount} downstream importer(s) of changed modules." + ConfidenceNote(scan) + SkippedFilesNote(scan.SkippedChangedFiles) + SkippedNote(scan.SkippedDirectories) + CapNote(scan),
             Findings = findings
         };
     }
 
     // Each note appears only when it applies, so the score and the usual summary are unchanged.
+    private static string ConfidenceNote(ScanState scan)
+    {
+        if (scan.Medium == 0 && scan.Low == 0)
+            return "";
+        var note = $" Confidence: {scan.High} resolved by path (high), {scan.Medium} by qualified name (medium).";
+        if (scan.Low > 0)
+            note += $" {scan.Low} more file(s) match by base name only (low confidence) and are not counted.";
+        return note;
+    }
+
+    private static string SkippedFilesNote(int skipped) =>
+        skipped > 0 ? $" {skipped} changed file(s) skipped as documentation, config or binary." : "";
+
     private static string SkippedNote(int skipped) =>
         skipped > 0 ? $" {skipped} {(skipped == 1 ? "directory" : "directories")} could not be read and {(skipped == 1 ? "was" : "were")} skipped." : "";
 
@@ -132,28 +143,32 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
         public int FilesScanned { get; set; }
         public int PatternTimeouts { get; set; }
         public int OversizeFiles { get; set; }
+        public int SkippedChangedFiles { get; set; }
+        public int High { get; set; }
+        public int Medium { get; set; }
+        public int Low { get; set; }
         public ScanCap Cap { get; set; }
     }
 
     private int EstimateImporterCount(ReviewContext context, ScanState scan, TimeSpan timeLimit)
     {
-        var changedModuleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clock = Stopwatch.StartNew();
+        scan.SkippedChangedFiles = context.ChangedFiles.Count(f => ChangedFileClassifier.IsSkipped(f));
+
+        var index = new ChangedModuleIndex();
         foreach (var file in context.ChangedFiles)
         {
             var n = NormalizePath(file);
-            if (!IsImportableFile(n))
+            if (ChangedFileClassifier.IsSkipped(n) || !IsImportableFile(n))
                 continue;
-            var name = Path.GetFileNameWithoutExtension(n);
-            if (!string.IsNullOrEmpty(name))
-                changedModuleNames.Add(name);
+            // Declared namespaces are read within the time budget; past it a C# file is matched by its directory-qualified name.
+            var readNamespace = n.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && clock.Elapsed < timeLimit;
+            index.Add(n, readNamespace ? ChangedModuleIndex.ReadDeclaredNamespace(context.RepoRoot, n) : null);
         }
 
-        if (changedModuleNames.Count == 0)
+        if (index.Count == 0)
             return 0;
 
-        var matcher = new ModuleNameMatcher(changedModuleNames);
-
-        var importerCount = 0;
         try
         {
             var repoDir = new DirectoryInfo(context.RepoRoot);
@@ -164,7 +179,6 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
                 context.ChangedFiles.Select(f => NormalizePath(f)),
                 StringComparer.OrdinalIgnoreCase);
 
-            var clock = Stopwatch.StartNew();
             foreach (var fileInfo in EnumerateWorkspaceFiles(repoDir, scan))
             {
                 if (clock.Elapsed >= timeLimit)
@@ -198,8 +212,18 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
                     var read = SafeFileReader.ReadText(context.RepoRoot, relativePath);
                     if (read.Status != SafeReadStatus.Ok)
                         continue;
-                    if (ImportsAnyModule(read.Text, matcher))
-                        importerCount++;
+                    switch (index.Resolve(relativePath, read.Text))
+                    {
+                        case ImportConfidence.High:
+                            scan.High++;
+                            break;
+                        case ImportConfidence.Medium:
+                            scan.Medium++;
+                            break;
+                        case ImportConfidence.Low:
+                            scan.Low++;
+                            break;
+                    }
                 }
                 catch (RegexMatchTimeoutException)
                 {
@@ -207,37 +231,13 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
                 }
                 catch { }
 
-                if (importerCount >= MaxImporters)
+                if (scan.High + scan.Medium >= MaxImporters)
                     break;
             }
         }
         catch { }
 
-        return importerCount;
-    }
-
-    /// <summary>
-    /// True when a line holds an import keyword followed, later on that line, by the name of a changed module (any case).
-    /// The text after the first keyword of a line holds the text after every later keyword of that line, so a line is
-    /// checked once. A keyword whose whitespace runs over a line break reads the next line, as the keyword pattern does.
-    /// </summary>
-    private static bool ImportsAnyModule(string content, ModuleNameMatcher matcher)
-    {
-        var text = content.AsSpan();
-        var checkedUpTo = -1;
-        foreach (var keyword in ImportKeyword.EnumerateMatches(text))
-        {
-            var tailStart = keyword.Index + keyword.Length;
-            if (tailStart <= checkedUpTo)
-                continue;
-
-            var lineLength = text[tailStart..].IndexOf('\n');
-            var tailEnd = lineLength < 0 ? text.Length : tailStart + lineLength;
-            if (matcher.ContainsAny(text[tailStart..tailEnd]))
-                return true;
-            checkedUpTo = tailEnd;
-        }
-        return false;
+        return scan.High + scan.Medium;
     }
 
     private static readonly HashSet<string> SkippedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)

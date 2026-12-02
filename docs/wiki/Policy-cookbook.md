@@ -578,6 +578,38 @@ prRisk:
   warnIfFunctionCognitiveOver: 12
 ```
 
+## Hotspot churn and blast radius
+
+Two PR risk dimensions look beyond the diff. Both leave out the changed files that carry no code signal, and blast radius says how sure it is of each importer it counts.
+
+**Files that are left out.** `paths.exclude` removes its files before any check runs (see [Exclude paths](#exclude-paths)). Then one classifier, used by both dimensions, leaves out three more kinds of changed file by path alone:
+
+| Kind | Files |
+|------|-------|
+| Documentation | `*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.txt`, `*.adoc`, `*.svg` (text, not binary), any file under a `docs` directory, and extensionless `README`, `LICENSE`, `NOTICE`, `AUTHORS`, `COPYING` and `CHANGELOG` |
+| Binary | images (`*.png`, `*.jpg`, `*.gif` and others), fonts, archives, PDFs, media and compiled output |
+| Config only | `*.json`, `*.yml`, `*.yaml`, `*.toml`, `*.ini`, `*.cfg`, `*.conf`, `*.properties`, `*.lock`, `go.sum`, `.editorconfig` and `.gitignore` |
+
+Hotspot churn does not count the commits of these files and they cannot be the hotspot, so a pull request that touches `README.md` is never flagged for its churn. One exception: hotspot churn keeps CI and deploy definitions (`.github/workflows/**`, `azure-pipelines*.yml`, `.gitlab-ci.yml`, `docker-compose*.yml`, YAML under a `deploy`, `k8s`, `charts` or `helm` directory) and dependency manifests (`package.json`, `*.csproj`), because a file that changes often there is a real defect signal even though it is configuration. Blast radius still skips them, because no source file imports them. Blast radius looks for importers of source files only. Each dimension names how many changed files it left out in its summary, for example `3 changed file(s) skipped as documentation, config or binary.` A pull request that changes only such files has nothing to measure: both dimensions score 0. That is a measured zero, not a skipped dimension, so the rule for a dimension that did not run is unchanged: a skipped dimension (time budget or git timeout) still counts at its own weight as unknown and never lowers the score.
+
+**How blast radius matches an importer.** A file counts as an importer of a changed file when one of its imports names that file's module path, not its base name. The match is made per language:
+
+| Language | Match | Confidence |
+|----------|-------|------------|
+| TypeScript and JavaScript | A relative specifier (`./utils`, `../lib/utils`) that resolves to the changed file, with or without an extension, and a directory specifier (`../lib`) that resolves to the changed `index` file of that directory. A repository path (`src/lib/utils`) | High |
+| TypeScript and JavaScript | A path under an assumed alias root (`@/lib/utils`, `~/lib/utils`) or relative to an unknown root (`lib/utils`) | Medium |
+| Python | A dotted module path from the repository root (`src.pkg.orders`), a relative import (`from .orders import place`, `from .. import orders`) and `from <package> import <module>`; `__init__.py` is the module of its package | High |
+| Python | A dotted suffix of the module path (`pkg.orders`) | Medium |
+| Java | The dotted path of the file from the repository root | High |
+| Java | The qualified class name (`com.acme.Orders`) as a suffix of the path, including `import static` | Medium |
+| C# | `using` of the namespace that the changed file declares and its type name (`using static Acme.Orders.Checkout;`, `using Shipping = Acme.Orders.Checkout;`) | High |
+| C# | `using` of the directory-qualified name (`Orders.Checkout`) when the changed file declares no namespace | Medium |
+| All | The base name alone (a package named like the changed file, `using Other.Checkout;`), and a C# `using` that names another namespace than the one the changed file declares | Low |
+
+C# imports namespaces, not files, so `using Acme.Orders;` is not attributed to one file. The base names `index`, `utils`, `util`, `types`, `helpers`, `helper`, `common`, `constants` and `__init__` never match on the base name alone, so a changed `index.ts`, `utils.cs` or `types.py` does not match every import that happens to contain that word.
+
+**What each confidence does.** High and medium importers count: they set the dimension score and the `PrRisk-BlastRadius` finding (Info, at 20 importers), and the finding message says how many were resolved by path and by qualified name. Low matches never count and never raise the risk score or a finding. The dimension summary names them once, for example `3 more file(s) match by base name only (low confidence) and are not counted.`, and whenever any importer is medium or low the summary gives the high and medium counts too.
+
 ## Work-item references
 
 Opt in to an `Info` finding when a pull request names no work item (`#123` or `AB#456`):

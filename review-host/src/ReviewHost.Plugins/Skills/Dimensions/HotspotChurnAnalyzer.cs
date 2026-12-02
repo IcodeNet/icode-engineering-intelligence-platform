@@ -7,7 +7,10 @@ namespace ReviewHost.Skills.Dimensions;
 /// Identifies hotspot files by checking recent git commit frequency.
 /// Files changed frequently in recent history are defect-prone (CodeScene hotspot concept).
 /// One <c>git log --name-only</c> pass reads the history of the whole window, bounded by a commit cap and a timeout;
-/// the churn of every changed file comes from that one pass.
+/// the churn of every changed file comes from that one pass. Documentation, binary and config-only changed files
+/// (<see cref="ChangedFileClassifier"/>) are not counted and cannot be the hotspot; the summary names how many were left out. CI and deploy definitions and dependency
+/// manifests (<see cref="ChangedFileClassifier.IsPipelineOrDependencyFile"/>) stay counted, because their frequent change is a defect signal.
+/// <c>paths.exclude</c> removes its files before the checks run.
 /// </summary>
 public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 {
@@ -47,7 +50,9 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 
     public DimensionResult Analyze(ReviewContext context, AnalysisBudget budget)
     {
-        var churn = ComputeMaxChurn(context, budget);
+        var files = context.ChangedFiles.Where(f => !ChangedFileClassifier.IsSkippedForChurn(f)).ToList();
+        var skippedFiles = context.ChangedFiles.Count - files.Count;
+        var churn = ComputeMaxChurn(context, files, budget);
         if (churn.SkipReason != null)
             return SkippedDimension.Result(Name, "Hotspot churn", churn.SkipReason, Weight);
 
@@ -82,16 +87,17 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
             Level = level,
             Summary = (string.IsNullOrEmpty(hotspotFile)
                 ? $"Max file churn: {maxChurn} commits in {RecentDays} days."
-                : $"Max file churn: {hotspotFile} ({maxChurn} commits in {RecentDays} days).") + churn.Note,
+                : $"Max file churn: {hotspotFile} ({maxChurn} commits in {RecentDays} days).") + churn.Note +
+                (skippedFiles > 0 ? $" {skippedFiles} changed file(s) skipped as documentation, config or binary." : ""),
             Findings = findings
         };
     }
 
     private sealed record ChurnResult(int MaxChurn, string? HotspotFile, string? SkipReason = null, string Note = "");
 
-    private ChurnResult ComputeMaxChurn(ReviewContext context, AnalysisBudget budget)
+    private ChurnResult ComputeMaxChurn(ReviewContext context, IReadOnlyList<string> files, AnalysisBudget budget)
     {
-        if (context.ChangedFiles.Count == 0)
+        if (files.Count == 0)
             return new ChurnResult(0, null);
 
         var gitDir = Path.Combine(context.RepoRoot, ".git");
@@ -125,14 +131,14 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
         }
 
         var wanted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in context.ChangedFiles)
+        foreach (var file in files)
             wanted.Add(NormalizePath(file));
 
         var (counts, commits) = CountCommitsPerFile(result, wanted);
 
         var maxCommits = 0;
         string? hotspotFile = null;
-        foreach (var file in context.ChangedFiles)
+        foreach (var file in files)
         {
             if (counts.TryGetValue(NormalizePath(file), out var count) && count > maxCommits)
             {

@@ -139,7 +139,11 @@ public class BlastRadiusAnalyzerTests : IDisposable
     [InlineData("import { x } from './acme-orders-web';\n", 1)]
     [InlineData("import { x } from './ACME-Orders-WEB';\n", 1)]
     [InlineData("const a = require ( './acme-orders-web' );\n", 1)]
-    [InlineData("using Acme.Acme-Orders-Web;\n", 1)]
+    [InlineData("using Acme.Acme-Orders-Web;\n", 0)]
+    [InlineData("import './acme-orders-web';\n", 1)]
+    [InlineData("const m = await import('./acme-orders-web');\n", 1)]
+    [InlineData("import { x } from './acme-orders-web.js';\n", 1)]
+    [InlineData("import { x } from '../src/acme-orders-web';\n", 1)]
     [InlineData("export * from \"./acme-orders-web\";\n", 1)]
     [InlineData("// see acme-orders-web, then import x\n", 0)]
     [InlineData("import { y } from './other';\nconst n = 'acme-orders-web';\n", 0)]
@@ -290,5 +294,157 @@ public class BlastRadiusAnalyzerTests : IDisposable
         WriteImporter(root, "src/checkout.ts");
 
         Assert.DoesNotContain("lower bound", Summary(root));
+    }
+
+    private static DimensionResult Analyze(string root, params string[] changed) =>
+        new BlastRadiusAnalyzer().Analyze(new ReviewContext { RepoRoot = root, ChangedFiles = changed });
+
+    [Fact]
+    public void AMatchOnTheBaseNameAloneIsReportedAndNotCounted()
+    {
+        var root = CreateWorkspace();
+        for (var i = 0; i < 25; i++)
+            WriteFile(root, $"src/low{i}.ts", "import { x } from 'acme-orders-web';\n");
+
+        var result = Analyze(root, "src/acme-orders-web.ts");
+
+        Assert.Equal(
+            "~0 downstream importer(s) of changed modules. Confidence: 0 resolved by path (high), 0 by qualified name (medium). 25 more file(s) match by base name only (low confidence) and are not counted.",
+            result.Summary);
+        Assert.Equal(0.0, result.RawScore);
+        Assert.Equal(DimensionSeverityLevel.Low, result.Level);
+        Assert.Empty(result.Findings);
+        Assert.Null(result.SkippedReason);
+    }
+
+    [Fact]
+    public void AQualifiedNameCountsAndIsReportedAsMediumConfidence()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "web/page.ts", "import { x } from 'lib/acme-orders-web';\n");
+        WriteFile(root, "web/other.ts", "import { x } from './lib/acme-orders-web';\n");
+
+        var result = Analyze(root, "src/lib/acme-orders-web.ts");
+
+        Assert.Equal(
+            "~1 downstream importer(s) of changed modules. Confidence: 0 resolved by path (high), 1 by qualified name (medium).",
+            result.Summary);
+        Assert.Equal(1.0 / 20, result.RawScore, 3);
+    }
+
+    [Fact]
+    public void ThePathResolvedImportersAreCountedOncePerFileAtTheirBestConfidence()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "src/checkout.ts", "import { a } from 'acme-orders-web';\nimport { b } from './acme-orders-web';\n");
+
+        var result = Analyze(root, "src/acme-orders-web.ts");
+
+        Assert.Equal("~1 downstream importer(s) of changed modules.", result.Summary);
+    }
+
+    [Fact]
+    public void ACommonFileNameDoesNotMatchEveryImport()
+    {
+        var root = CreateWorkspace();
+        for (var i = 0; i < 25; i++)
+            WriteFile(root, $"src/consumers/c{i}.ts", "import { total } from '../billing/index';\nimport { u } from '../billing/utils';\nimport t from 'types';\n");
+
+        var result = Analyze(root, "src/orders/index.ts", "src/orders/utils.ts", "src/orders/types.ts");
+
+        Assert.Equal("~0 downstream importer(s) of changed modules.", result.Summary);
+        Assert.Equal(0.0, result.RawScore);
+        Assert.Empty(result.Findings);
+    }
+
+    [Fact]
+    public void AnIndexFileIsFoundByItsDirectory()
+    {
+        var root = CreateWorkspace();
+        for (var i = 0; i < 20; i++)
+            WriteFile(root, $"src/consumers/c{i}.ts", "import { orders } from '../orders';\n");
+
+        var result = Analyze(root, "src/orders/index.ts");
+
+        Assert.Equal("~20 downstream importer(s) of changed modules.", result.Summary);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("PrRisk-BlastRadius", finding.Id);
+        Assert.Equal(Severity.Info, finding.Severity);
+        Assert.Equal(
+            "Estimated blast radius: 20 file(s) import changed modules (20 resolved by path, 0 by qualified name); threshold is 20.",
+            finding.Message);
+        Assert.Equal(1.0, result.RawScore);
+    }
+
+    [Fact]
+    public void APythonImporterIsFoundByTheDottedModulePath()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "app/main.py", "from acme.orders import place\n");
+        WriteFile(root, "app/other.py", "from acme.billing import place\n");
+        WriteFile(root, "app/types_user.py", "from types import SimpleNamespace\n");
+
+        var result = Analyze(root, "acme/orders.py", "acme/types.py");
+
+        Assert.Equal("~1 downstream importer(s) of changed modules.", result.Summary);
+    }
+
+    [Fact]
+    public void ACSharpImporterIsFoundByTheDeclaredNamespaceAndTypeName()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "src/Acme/Orders/Checkout.cs", "namespace Acme.Orders;\n\npublic static class Checkout { }\n");
+        WriteFile(root, "src/Web/Page.cs", "using static Acme.Orders.Checkout;\n");
+        WriteFile(root, "src/Web/Other.cs", "using Acme.Billing;\nusing static Acme.Billing.Invoices;\n");
+
+        var result = Analyze(root, "src/Acme/Orders/Checkout.cs");
+
+        Assert.Equal("~1 downstream importer(s) of changed modules.", result.Summary);
+    }
+
+    [Fact]
+    public void DocumentationAndConfigFilesAreSkippedAndCounted()
+    {
+        var root = CreateWorkspace();
+        WriteFile(root, "src/acme-orders-web.ts", "export const x = 1;\n");
+        WriteImporter(root, "src/checkout.ts");
+
+        var result = Analyze(root, "README.md", "docs/guide.md", "package.json", "assets/logo.png", "src/acme-orders-web.ts");
+
+        Assert.Equal(
+            "~1 downstream importer(s) of changed modules. 4 changed file(s) skipped as documentation, config or binary.",
+            result.Summary);
+    }
+
+    [Fact]
+    public void AChangeOfDocumentationOnlyHasNothingToMeasureAndIsNotASkippedDimension()
+    {
+        var root = CreateWorkspace();
+        WriteImporter(root, "src/checkout.ts");
+
+        var result = Analyze(root, "README.md", "config/acme-orders-web.json");
+
+        Assert.Equal(
+            "~0 downstream importer(s) of changed modules. 2 changed file(s) skipped as documentation, config or binary.",
+            result.Summary);
+        Assert.Equal(0.0, result.RawScore);
+        Assert.Null(result.SkippedReason);
+        Assert.Empty(result.Findings);
+    }
+
+    [Fact]
+    public void ASkippedDimensionStillNeverLowersTheScoreWhileADocumentationOnlyChangeScoresZero()
+    {
+        var root = CreateWorkspace();
+        var other = new DimensionResult { Dimension = "Other", RawScore = 0.9, Weight = 1.0 };
+        var skipped = new BlastRadiusAnalyzer().Analyze(
+            new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } }, new AnalysisBudget(TimeSpan.Zero));
+        var measuredZero = Analyze(root, "README.md");
+
+        var withSkipped = RiskAggregator.Aggregate(new[] { other, skipped });
+        var withZero = RiskAggregator.Aggregate(new[] { other, measuredZero });
+
+        Assert.True(withSkipped.RiskScore >= RiskAggregator.Aggregate(new[] { other }).RiskScore);
+        Assert.True(withZero.RiskScore < withSkipped.RiskScore);
     }
 }
