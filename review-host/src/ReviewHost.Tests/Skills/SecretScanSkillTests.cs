@@ -266,15 +266,6 @@ public class SecretScanSkillTests : IDisposable
 
     // --- paths.exclude and secretScan.excludePaths ---
 
-    private const string AwsPolicy = """
-        secretScan:
-          enabled: true
-          severity: Blocker
-          patterns:
-            - id: AwsKey
-              regex: "AKIA[0-9A-Z]{16}"
-        """;
-
     private const string TwoFileDiff =
         "diff --git a/dist/config.js b/dist/config.js\n--- a/dist/config.js\n+++ b/dist/config.js\n@@ -0,0 +1,1 @@\n+const key = \"AKIA1234567890ABCDEF\";\n" +
         "diff --git a/docs/samples/config.md b/docs/samples/config.md\n--- a/docs/samples/config.md\n+++ b/docs/samples/config.md\n@@ -0,0 +1,1 @@\n+key: AKIA1234567890ABCDEF\n";
