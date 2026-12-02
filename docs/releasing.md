@@ -38,7 +38,7 @@ The tag names the version, and the binary reports it.
 2. The `## [Unreleased]` section, only when it says it becomes that version (a sentence such as `This section becomes X.Y.Z.`, which is left out of the notes).
 3. Generated notes, when the changelog is missing or neither section applies.
 
-A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit replaces the `[Unreleased]` heading with the dated `## [X.Y.Z]` heading (and drops the "becomes" sentence). The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
+A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit renames the `[Unreleased]` heading to `## [X.Y.Z]` (without a date), drops the "becomes" sentence and adds an empty `[Unreleased]` section above it. The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
 
 ## Owner steps
 

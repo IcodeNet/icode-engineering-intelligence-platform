@@ -54,12 +54,12 @@ on:
         default: eip
         type: string
       eip-ref:
-        description: EIP repo ref to run .NET Review Host (branch, tag or commit SHA, e.g. v1.0.0). If set, run Review Host; else run bootstrap Python.
+        description: EIP repo ref that selects the Review Host engine (a commit SHA, tag or branch). The commit SHA of a release tag is the recommended pin. If set, the Review Host runs; if empty, the deprecated bootstrap engine runs.
         required: false
         default: ""
         type: string
       eip-version:
-        description: "Release tag of a published EIP release, for example v1.1.1. When set (with eip-ref), the workflow downloads the prebuilt Review Host binary from that release, verifies its checksum and build provenance, and runs it instead of building from source. eip-ref must resolve to the commit of the same tag. Empty (default) builds the Review Host from eip-ref."
+        description: "Release tag of a published EIP release, for example v1.2.0 (a pre-release tag such as v1.2.0-rc.1 is accepted). When set (with eip-ref), the workflow downloads the prebuilt Review Host binary from that release, verifies its checksum and build provenance, and runs it instead of building from source. eip-ref must resolve to the commit of the same tag. Empty (default) builds the Review Host from eip-ref."
         required: false
         default: ""
         type: string

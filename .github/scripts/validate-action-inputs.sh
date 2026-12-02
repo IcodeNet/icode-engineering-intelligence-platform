@@ -4,7 +4,7 @@
 # the environment; nothing is interpolated into a script. An invalid value fails the step.
 #
 # Environment (the action inputs, then the pull request context):
-#   EIP_VERSION       release tag such as v1.2.0 (release mode); exactly one of EIP_VERSION and EIP_REF is set
+#   EIP_VERSION       release tag such as v1.2.0 or v1.2.0-rc.1 (release mode); exactly one of EIP_VERSION and EIP_REF is set
 #   EIP_REF           full 40-character lower-case commit SHA to build from source (source mode)
 #   POLICY_PATH       repository-relative path, no '..', no leading or trailing '/'
 #   POLICY_SOURCE     base or head
@@ -31,7 +31,7 @@ prefix="${ARTIFACT_PREFIX-}"
 if [[ -n "${version}" && -n "${ref}" ]]; then
   fail "set either eip-version (prebuilt release binary) or eip-ref (build from source), not both"
 elif [[ -n "${version}" ]]; then
-  [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "eip-version must look like v1.2.3"
+  [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "eip-version must look like v1.2.3 or v1.2.3-rc.1"
   mode="release"
 elif [[ -n "${ref}" ]]; then
   [[ "${ref}" =~ ^[0-9a-f]{40}$ ]] || fail "eip-ref must be a full 40-character lower-case commit SHA"

@@ -19,7 +19,7 @@ make_good() { # make_good <dir>
 }
 
 run_fetch() { # run_fetch <assetdir> <destdir>
-  EIP_VERSION=v1.2.3 EIP_LOCAL_ASSET_DIR="$1" EIP_DEST_DIR="$2" EIP_VERIFY_ATTESTATION="${verify:-false}" \
+  EIP_VERSION="${EIP_VERSION_UNDER_TEST:-v1.2.3}" EIP_LOCAL_ASSET_DIR="$1" EIP_DEST_DIR="$2" EIP_VERIFY_ATTESTATION="${verify:-false}" \
     EIP_REPOSITORY=acme-co/eip EIP_EXPECTED_COMMIT="${commit:-}" PATH="${stubpath:-${PATH}}" \
     bash "${script}" >"${root}/out.log" 2>&1
 }
@@ -45,6 +45,12 @@ expect_fail() {
 # 1. valid asset
 make_good "${root}/good"
 expect_pass "valid asset extracts and runs" "${root}/good" "${root}/dest-good"
+version_before="${EIP_VERSION_UNDER_TEST:-}"
+EIP_VERSION_UNDER_TEST=v1.2.3-rc.1
+expect_pass "a pre-release tag is accepted" "${root}/good" "${root}/dest-rc"
+EIP_VERSION_UNDER_TEST=v1.2.3-rc.1/x
+expect_fail "a malformed pre-release tag is refused" "${root}/good" "${root}/dest-rcbad"
+EIP_VERSION_UNDER_TEST="${version_before}"
 
 # 2. archive changed after the checksum was made
 make_good "${root}/tampered"

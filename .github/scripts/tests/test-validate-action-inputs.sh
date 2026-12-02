@@ -34,12 +34,15 @@ bad() { # bad <label> [VAR=value ...]
 
 ok "release mode with a release tag"
 grep -qx 'mode=release' "${root}/gh-output" || { echo "FAIL - mode=release not written"; failures=$((failures + 1)); }
+ok "release mode with a pre-release tag" EIP_VERSION=v1.2.0-rc.1
 ok "source mode with a full SHA" EIP_VERSION= EIP_REF="${sha40}"
 grep -qx 'mode=source' "${root}/gh-output" || { echo "FAIL - mode=source not written"; failures=$((failures + 1)); }
 bad "both eip-version and eip-ref" EIP_REF="${sha40}"
 bad "neither eip-version nor eip-ref" EIP_VERSION=
 bad "version without the v" EIP_VERSION=1.2.0
-bad "version with a pre-release suffix" EIP_VERSION=v1.2.0-rc.1
+bad "version with a branch-like suffix" EIP_VERSION=v1.2.0/main
+bad "version with an empty suffix" EIP_VERSION=v1.2.0-
+bad "version with a four-part number" EIP_VERSION=v1.2.0.1
 bad "version with a shell fragment" 'EIP_VERSION=v1.2.0; id'
 bad "a branch name as eip-ref" EIP_VERSION= EIP_REF=main
 bad "a short SHA as eip-ref" EIP_VERSION= EIP_REF=abc1234

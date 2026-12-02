@@ -13,7 +13,7 @@ on:
         default: run-summary-for-outcome
         type: string
       eip-ref:
-        description: EIP repo ref (tag or commit SHA) to take the outcome script from. Empty uses the EIP default branch; set it to pin.
+        description: EIP repo ref (commit SHA, tag or branch) to take the outcome script from. Pass the same value as eip-ref for eip-pr-review; the commit SHA of a release tag is the recommended pin. Empty uses the EIP default branch, which is not pinned.
         required: false
         default: ""
         type: string

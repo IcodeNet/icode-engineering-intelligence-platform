@@ -6,7 +6,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
-This section becomes 1.2.0.
+## [1.2.0]
 
 ### Added
 
