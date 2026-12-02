@@ -148,6 +148,12 @@ jobs:
       - name: Test resolve-policy.sh against the workflow's inline policy step (same decisions)
         run: bash .github/scripts/tests/test-policy-drift.sh
 
+      - name: Test publish-fork-comment.py (zip extraction, pull request resolution, sanitising, gate line, comment upsert)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_publish_fork_comment.py' -v
+
+      - name: Test eip-publish-fork-comment.yml structure (permissions, trigger condition, pinned actions, no fork checkout, environment-only inputs)
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_fork_comment_workflow.py' -v
+
       - name: Test eip-ai-eval.yml structure (manual trigger only, read-only permissions, pinned actions, secrets only as step environment)
         run: python3 -m unittest discover -s .github/scripts/tests -p 'test_ai_eval_workflow.py' -v
 
