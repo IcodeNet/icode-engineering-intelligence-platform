@@ -243,6 +243,18 @@ The reusable workflow:
 
 Branch protection should require this workflow to pass.
 
+#### Use as a step
+
+A team that prefers a step to a reusable workflow can use the composite action at the repository root. It runs the verified prebuilt Review Host of a release inside the team's own job and exposes the gate result and artefact paths as outputs; the caller posts the comment and uploads SARIF.
+
+```yaml
+      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.2.0
+        with:
+          eip-version: v1.2.0
+```
+
+See [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md#13-use-as-a-step) for the inputs, outputs, permissions and a complete caller example.
+
 ### 3. Onboarding a repository
 
 Any company's GitHub repository can adopt EIP by adding one workflow file and one policy file:

@@ -84,3 +84,21 @@ jobs:
 
       - name: Test the rollout kit (dry run and stubbed gh against synthetic repositories)
         run: bash .github/scripts/tests/test-onboard.sh
+
+      - name: Test validate-action-inputs.sh (modes, shapes, paths outside the checkout)
+        run: bash .github/scripts/tests/test-validate-action-inputs.sh
+
+      - name: Test resolve-policy.sh (base policy read as data, head, fallback, gating failure)
+        run: bash .github/scripts/tests/test-resolve-policy.sh
+
+      - name: Test resolve-release.sh (release commit and default policy fail closed)
+        run: bash .github/scripts/tests/test-resolve-release.sh
+
+      - name: Test write-action-outputs.sh (outputs from run-summary.json)
+        run: bash .github/scripts/tests/test-write-action-outputs.sh
+
+      - name: Install YAML dependency for the action structure test
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user --break-system-packages pyyaml
+
+      - name: Test action.yml structure (pinned steps, no expressions inside run)
+        run: bash .github/scripts/tests/test-action-yml.sh

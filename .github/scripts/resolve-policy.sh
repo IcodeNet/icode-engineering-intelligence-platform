@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Resolves the repository policy for the composite action (action.yml). The same rules as the
+# "Resolve repository policy" step of .github/workflows/eip-pr-review.yml; keep the two in step.
+# The workflow keeps its own copy because it runs before the EIP checkout and a pinned eip-ref can
+# predate this script.
+#
+# With policy-source base the file is read as data from the base commit (git cat-file blob), written
+# outside the workspace and passed to the Review Host by absolute path. Nothing from the pull request
+# is executed. With head the Review Host reads the file from the checkout.
+#
+# Environment:
+#   POLICY_SOURCE   base or head (required)
+#   POLICY_PATH     repository-relative path of the policy file (required)
+#   ADVISORY_ONLY   true or false; a gating run (false) fails when the base commit has no policy file
+#   BASE_SHA        base commit of the pull request (required for base, and for the changed-file notice)
+#   HEAD_SHA        head commit of the pull request (optional; enables the changed-file notice)
+#   OUT_FILE        where the base copy is written (required for base)
+#   GITHUB_OUTPUT   receives path=<policy path> and source-used=base|head|head-fallback
+set -euo pipefail
+
+source_kind="${POLICY_SOURCE:?POLICY_SOURCE is required}"
+policy_path="${POLICY_PATH:?POLICY_PATH is required}"
+advisory="${ADVISORY_ONLY:-true}"
+base_sha="${BASE_SHA:-}"
+head_sha="${HEAD_SHA:-}"
+out="${GITHUB_OUTPUT:-/dev/null}"
+
+case "${source_kind}" in
+  base|head) ;;
+  *) echo "::error::policy-source must be 'base' or 'head', got '${source_kind}'"; exit 1 ;;
+esac
+
+if [[ "${policy_path}" == /* || "${policy_path}" == */ || "${policy_path}" == *..* || "${policy_path}" == *$'\n'* ]]; then
+  echo "::error::policy-path must be a relative file path without '..' or a trailing '/'"
+  exit 1
+fi
+
+# Notice when the pull request edits the policy file itself.
+if [[ -n "${base_sha}" && -n "${head_sha}" ]]; then
+  git fetch --no-tags origin "${base_sha}" "${head_sha}" >/dev/null 2>&1 || true
+  if git diff --name-only "${base_sha}" "${head_sha}" 2>/dev/null | grep -Fxq -- "${policy_path}"; then
+    if [[ "${source_kind}" == "base" ]]; then
+      echo "::notice title=EIP policy changed::This pull request changes ${policy_path}. Policy changes take effect after merge; this run uses the policy from the base branch."
+    else
+      echo "::notice title=EIP policy changed::This pull request changes ${policy_path} and policy-source is 'head', so this run uses the edited policy."
+    fi
+  fi
+fi
+
+if [[ "${source_kind}" == "head" ]]; then
+  echo "path=${policy_path}" >> "${out}"
+  echo "source-used=head" >> "${out}"
+  echo "EIP policy source: head (${policy_path} from the pull request checkout)"
+  exit 0
+fi
+
+: "${base_sha:?BASE_SHA is required when policy-source is base}"
+dest="${OUT_FILE:?OUT_FILE is required when policy-source is base}"
+if [[ ! "${base_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "::error::BASE_SHA must be a full 40-character commit SHA"
+  exit 1
+fi
+
+git fetch --no-tags origin "${base_sha}" >/dev/null 2>&1 || true
+mode="$(git ls-tree "${base_sha}" -- "${policy_path}" 2>/dev/null | awk '{print $1}')"
+if [[ -z "${mode}" ]]; then
+  if [[ "${advisory}" != "true" ]]; then
+    echo "::error::${policy_path} is not a regular file on the base commit; gating runs do not use the pull request's copy. Merge the policy with an advisory run first."
+    exit 1
+  fi
+  echo "::notice title=EIP policy not on base::${policy_path} does not exist on the base commit, so this run uses the copy from the pull request. After this pull request merges, later runs read the policy from the base branch."
+  echo "path=${policy_path}" >> "${out}"
+  echo "source-used=head-fallback" >> "${out}"
+  echo "EIP policy source: head-fallback (no ${policy_path} on base ${base_sha})"
+  exit 0
+fi
+if [[ "${mode}" != "100644" && "${mode}" != "100755" ]]; then
+  echo "::error::${policy_path} on the base commit is not a regular file (mode ${mode})"
+  exit 1
+fi
+mkdir -p -- "$(dirname -- "${dest}")"
+git cat-file blob "${base_sha}:${policy_path}" > "${dest}"
+echo "path=${dest}" >> "${out}"
+echo "source-used=base" >> "${out}"
+echo "EIP policy source: base (${policy_path} at ${base_sha}, written to ${dest})"

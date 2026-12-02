@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Validates the inputs of the composite action (action.yml) before anything is downloaded or run, and
+# writes the selected mode and the resolved optional paths to GITHUB_OUTPUT. Every value arrives through
+# the environment; nothing is interpolated into a script. An invalid value fails the step.
+#
+# Environment (the action inputs, then the pull request context):
+#   EIP_VERSION       release tag such as v1.2.0 (release mode); exactly one of EIP_VERSION and EIP_REF is set
+#   EIP_REF           full 40-character lower-case commit SHA to build from source (source mode)
+#   POLICY_PATH       repository-relative path, no '..', no leading or trailing '/'
+#   POLICY_SOURCE     base or head
+#   ADVISORY_ONLY, UPLOAD_ARTIFACTS, BUILD_COMMENT   true or false
+#   ARTIFACT_PREFIX   letters, digits, '.', '_' and '-', 1 to 64 characters
+#   INGEST_DIR        optional absolute directory of scanner SARIF files; outside the checkout, under RUNNER_TEMP
+#   BASELINE_PATH     optional absolute path of a baseline.json; outside the checkout, under RUNNER_TEMP
+#   PR_NUMBER, BASE_SHA, HEAD_SHA   the pull request; the action runs on pull request events only
+#   GITHUB_WORKSPACE  the checkout (required)
+#   RUNNER_TEMP       when set, INGEST_DIR and BASELINE_PATH must lie under it
+#   GITHUB_OUTPUT     receives mode, ingest-dir and baseline-path
+set -euo pipefail
+
+out="${GITHUB_OUTPUT:-/dev/null}"
+fail() { echo "::error title=EIP action input::$*"; exit 1; }
+
+version="${EIP_VERSION-}"
+ref="${EIP_REF-}"
+policy_path="${POLICY_PATH-}"
+policy_source="${POLICY_SOURCE-}"
+prefix="${ARTIFACT_PREFIX-}"
+
+# Release or source mode.
+if [[ -n "${version}" && -n "${ref}" ]]; then
+  fail "set either eip-version (prebuilt release binary) or eip-ref (build from source), not both"
+elif [[ -n "${version}" ]]; then
+  [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "eip-version must look like v1.2.3"
+  mode="release"
+elif [[ -n "${ref}" ]]; then
+  [[ "${ref}" =~ ^[0-9a-f]{40}$ ]] || fail "eip-ref must be a full 40-character lower-case commit SHA"
+  mode="source"
+else
+  fail "set eip-version to a release tag such as v1.2.3"
+fi
+
+# Pull request context.
+[[ "${PR_NUMBER-}" =~ ^[0-9]+$ ]] || fail "the action runs on pull_request events only; no pull request number in this event"
+[[ "${BASE_SHA-}" =~ ^[0-9a-f]{40}$ ]] || fail "the pull request base SHA is missing or malformed"
+[[ "${HEAD_SHA-}" =~ ^[0-9a-f]{40}$ ]] || fail "the pull request head SHA is missing or malformed"
+
+# Policy.
+case "${policy_source}" in
+  base|head) ;;
+  *) fail "policy-source must be 'base' or 'head'" ;;
+esac
+if [[ -z "${policy_path}" || "${policy_path}" == /* || "${policy_path}" == */ || "${policy_path}" == *..* || "${policy_path}" == *$'\n'* || "${policy_path}" == *$'\r'* ]]; then
+  fail "policy-path must be a relative file path without '..' or a trailing '/'"
+fi
+
+# Switches and names.
+for pair in "advisory-only:${ADVISORY_ONLY-}" "upload-artifacts:${UPLOAD_ARTIFACTS-}" "build-comment:${BUILD_COMMENT-}"; do
+  [[ "${pair#*:}" == "true" || "${pair#*:}" == "false" ]] || fail "${pair%%:*} must be 'true' or 'false'"
+done
+[[ "${prefix}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "artifact-prefix must be 1 to 64 characters: letters, digits, '.', '_' and '-'"
+
+# The Review Host refuses ingest and baseline paths inside the checkout, so they must be outside it.
+workspace="${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
+ws="$(realpath -m -- "${workspace}")"
+resolve_outside() { # resolve_outside <input name> <value> -> sets RESOLVED (not a subshell, so a failure ends the script)
+  local name="$1" value="$2" resolved
+  [[ "${value}" == /* ]] || fail "${name} must be an absolute path"
+  [[ "${value}" != *$'\n'* && "${value}" != *$'\r'* ]] || fail "${name} must be one line"
+  resolved="$(realpath -m -- "${value}")"
+  if [[ -n "${RUNNER_TEMP:-}" && "${resolved}" != "$(realpath -m -- "${RUNNER_TEMP}")/"* ]]; then
+    fail "${name} must be under the runner temporary directory"
+  fi
+  if [[ "${resolved}" == "${ws}" || "${resolved}" == "${ws}/"* || "${ws}" == "${resolved}/"* ]]; then
+    fail "${name} must be outside the checkout"
+  fi
+  RESOLVED="${resolved}"
+}
+
+ingest_dir=""
+if [[ -n "${INGEST_DIR-}" ]]; then
+  resolve_outside ingest-dir "${INGEST_DIR}"; ingest_dir="${RESOLVED}"
+  [[ -d "${ingest_dir}" && ! -L "${INGEST_DIR}" ]] || fail "ingest-dir must be an existing directory and not a symbolic link"
+  if [[ -n "$(find "${ingest_dir}" -type l -print -quit)" ]]; then
+    fail "ingest-dir must not contain symbolic links"
+  fi
+fi
+
+baseline_path=""
+if [[ -n "${BASELINE_PATH-}" ]]; then
+  resolve_outside baseline-path "${BASELINE_PATH}"; baseline_path="${RESOLVED}"
+  [[ -f "${baseline_path}" && ! -L "${BASELINE_PATH}" ]] || fail "baseline-path must be an existing regular file and not a symbolic link"
+fi
+
+{
+  echo "mode=${mode}"
+  echo "ingest-dir=${ingest_dir}"
+  echo "baseline-path=${baseline_path}"
+} >> "${out}"
+echo "EIP action inputs valid: mode=${mode}"
