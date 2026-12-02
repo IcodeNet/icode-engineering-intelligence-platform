@@ -111,10 +111,15 @@ SANDBOX_ROWS = [
 _CONTROL = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
-def clean(text, limit=300):
-    """One line of plain text that is safe in a Markdown table cell and a workflow command."""
+def plain(text, limit=300):
+    """One line of text without control or bidirectional characters. Used for the log and the JSON, where entities would show."""
     text = _CONTROL.sub(" ", str(text))
-    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()[:limit]
+
+
+def clean(text, limit=300):
+    """One line of text that is safe in a Markdown table cell. Only the Markdown rendering applies it."""
+    text = plain(text, 10000)
     for char, entity in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "&#124;"), ("`", "&#96;"), ("[", "&#91;"),
                          ("]", "&#93;"), ("@", "&#64;"), ("\\", "&#92;")):
         text = text.replace(char, entity)
@@ -140,7 +145,7 @@ def write_record(env, check_id, result, detail, evidence_url=""):
     known = {c[0] for c in CHECKS}
     if check_id not in known:
         raise ValueError("unknown check " + str(check_id))
-    record = {"id": check_id, "result": result, "detail": clean(detail, 400), "evidenceUrl": github_url(evidence_url)}
+    record = {"id": check_id, "result": result, "detail": plain(detail, 400), "evidenceUrl": github_url(evidence_url)}
     with open(os.path.join(results_dir(env), check_id + ".json"), "w", encoding="utf-8") as handle:
         json.dump(record, handle, indent=2, sort_keys=True)
         handle.write("\n")
@@ -149,7 +154,7 @@ def write_record(env, check_id, result, detail, evidence_url=""):
 
 
 def notice(level, text):
-    print("::{} title=EIP live verify::{}".format(level, clean(text, 200)))
+    print("::{} title=EIP live verify::{}".format(level, plain(text, 200)))
 
 
 # ---------------------------------------------------------------- gh
@@ -599,10 +604,10 @@ def code_scanning_check(env):
     on_default = [a for a in mine if a.get("ref") == "refs/heads/" + default]
     latest = (on_default or mine)[0]
     where = "on the default branch" if on_default else "on {} (EIP uploads on pull requests; none on the default branch)".format(
-        clean(latest.get("ref", ""), 80))
+        plain(latest.get("ref", ""), 80))
     write_record(env, "code-scanning-upload", PASS,
                  "latest EIP analysis {} created {}, category {}, {} results".format(
-                     where, clean(latest.get("created_at", ""), 30), clean(latest.get("category", ""), 60), latest.get("results_count", "?")),
+                     where, plain(latest.get("created_at", ""), 30), plain(latest.get("category", ""), 60), latest.get("results_count", "?")),
                  "https://github.com/{}/security/code-scanning".format(repo))
     return 0
 
@@ -765,7 +770,7 @@ def build_summary(env, records=None):
         else:
             record = records.get(check_id) or {"result": FAIL, "detail": "no result was recorded; the job failed before it wrote one", "evidenceUrl": ""}
         results.append({"id": check_id, "group": group, "capability": capability, "ledgerRow": ledger, "result": record["result"],
-                        "detail": clean(record.get("detail", ""), 400), "evidenceUrl": github_url(record.get("evidenceUrl", "")), "runUrl": url})
+                        "detail": plain(record.get("detail", ""), 400), "evidenceUrl": github_url(record.get("evidenceUrl", "")), "runUrl": url})
     for check_id, capability, ledger, reason in SANDBOX_ROWS:
         results.append({"id": check_id, "group": "sandbox", "capability": capability, "ledgerRow": ledger, "result": SANDBOX,
                         "detail": reason, "evidenceUrl": "", "runUrl": ""})
@@ -782,7 +787,7 @@ def render_markdown(doc):
     for item in doc["results"]:
         link = item["runUrl"]
         cell = "[run]({})".format(link) if link and item["result"] in (PASS, FAIL, UNAVAILABLE) else "-"
-        detail = item["detail"]
+        detail = clean(item["detail"], 800)
         if item["evidenceUrl"]:
             detail += " ([evidence]({}))".format(item["evidenceUrl"])
         lines.append("| {} | {} | {} | {} |".format(item["capability"], item["result"], cell, detail))
