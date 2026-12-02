@@ -1,3 +1,4 @@
+using ReviewHost.Contracts;
 using ReviewHost.Skills.AstMetrics;
 
 namespace ReviewHost.Tests.Skills;
@@ -7,6 +8,31 @@ public class AstMetricsServiceTests : IDisposable
     private readonly AstMetricsService _service = new();
 
     public void Dispose() => _service.Dispose();
+
+    [Fact]
+    public void AFileOverTheCharacterLimit_IsNotParsed_AndIsRecordedAsASkippedFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"eip-ast-limit-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "src", "Big.cs"), new string('/', AstMetricsService.MaxFileCharacters + 1));
+            var limits = new AnalysisLimits();
+
+            var results = _service.AnalyzeChangedFunctions(root, new[] { "src/Big.cs" }, null, null, limits);
+
+            Assert.Empty(results);
+            var limit = Assert.Single(limits.Snapshot());
+            Assert.Equal("PrRisk.AstMetrics", limit.Area);
+            Assert.Equal("skip", limit.Kind);
+            Assert.Equal(1, limit.Count);
+            Assert.Contains("500000 characters", limit.Detail);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
 
     [Fact]
     public void ParseCSharp_FindsFunctionsAndComputesComplexity()

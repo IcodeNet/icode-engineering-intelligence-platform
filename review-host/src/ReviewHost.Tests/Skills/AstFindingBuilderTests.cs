@@ -172,6 +172,33 @@ public class AstFindingBuilderTests
     }
 
     [Fact]
+    public void BuildFunctionFindings_MoreThanFiveFunctionsOverTheirLimits_IsRecordedAsACap()
+    {
+        var metrics = Enumerable.Range(1, 7).Select(i => Multi($"f{i}", cyclomatic: 15 + i, line: i * 20)).ToArray();
+        var limits = new AnalysisLimits();
+
+        var findings = AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled, limits);
+
+        Assert.Equal(5, findings.Count);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal("PrRisk.FunctionComplexity", limit.Area);
+        Assert.Equal("cap", limit.Kind);
+        Assert.Equal(2, limit.Count);
+        Assert.Contains("7 functions are over their per-function limits", limit.Detail);
+    }
+
+    [Fact]
+    public void BuildFunctionFindings_FiveFunctionsOrFewer_RecordNoLimit()
+    {
+        var metrics = Enumerable.Range(1, 5).Select(i => Multi($"f{i}", cyclomatic: 15 + i, line: i * 20)).ToArray();
+        var limits = new AnalysisLimits();
+
+        Assert.Equal(5, AstFindingBuilder.BuildFunctionFindings(metrics, new PrRiskConfig(), AllEnabled, limits).Count);
+
+        Assert.True(limits.IsEmpty);
+    }
+
+    [Fact]
     public void BuildFunctionFindings_OrderEqualExcessByFileLineAndName_WhateverTheInputOrder()
     {
         var a = Multi("b", cyclomatic: 20, line: 5, file: "src/a.ts");

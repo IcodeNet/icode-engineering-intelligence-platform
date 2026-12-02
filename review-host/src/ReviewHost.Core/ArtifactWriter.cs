@@ -16,7 +16,8 @@ public static class ArtifactWriter
         IReadOnlyList<Finding> findings,
         ArtifactMetadata? metadata = null,
         RoutingResult? routing = null,
-        IReadOnlySet<string>? advisoryOnlyPluginNames = null)
+        IReadOnlySet<string>? advisoryOnlyPluginNames = null,
+        IReadOnlyList<AnalysisLimit>? limits = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -25,7 +26,7 @@ public static class ArtifactWriter
         var sarifPath = Path.Combine(outputDir, "results.sarif");
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata);
+        WriteReportMd(reportPath, findings, metadata, limits);
         SarifWriter.Write(sarifPath, findings, EipVersion.Current);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -123,7 +124,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -170,6 +171,8 @@ public static class ArtifactWriter
             lines.Add("");
         }
 
+        AppendAnalysisLimits(lines, limits);
+
         if (findings.Count == 0)
         {
             lines.Add("No findings.");
@@ -196,6 +199,27 @@ public static class ArtifactWriter
         }
 
         File.WriteAllText(path, string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>
+    /// The "Analysis limits" section: one bullet for each place where the analysis was limited. It is written only when there is one, so a run
+    /// that was not limited has the report it always had. The comment on the pull request and the job summary carry <c>report.md</c>, so they show it too.
+    /// Every text is escaped, because a detail can hold a path or a name taken from the repository, the policy or a scanner file.
+    /// </summary>
+    internal static void AppendAnalysisLimits(List<string> lines, IReadOnlyList<AnalysisLimit>? limits)
+    {
+        if (limits == null || limits.Count == 0)
+            return;
+
+        lines.Add("## Analysis limits");
+        lines.Add("");
+        lines.Add($"The analysis was limited in {limits.Count} place(s), so the results may be incomplete there (Troubleshooting: \"Why does my report say analysis was limited?\").");
+        lines.Add("");
+        foreach (var limit in limits)
+        {
+            lines.Add($"- **{MarkdownText.Escape(limit.Area)}** ({MarkdownText.Escape(limit.Kind)}): {MarkdownText.Escape(limit.Detail)}");
+        }
+        lines.Add("");
     }
 
     /// <summary>Build GitHub blob base URL when repo and ref are available (e.g. https://github.com/owner/repo/blob/abc123).</summary>

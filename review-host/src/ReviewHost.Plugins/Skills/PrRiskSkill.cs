@@ -56,7 +56,7 @@ public sealed class PrRiskSkill : IReviewSkill
 
             // One finding for each function that is over a per-function limit, listing every metric that is over: the complexity dimensions report no function findings of their own.
             if (AstMetricsCache.HasMetrics)
-                functionFindings = AstFindingBuilder.BuildFunctionFindings(AstMetricsCache.Metrics, config, IsEnabled);
+                functionFindings = AstFindingBuilder.BuildFunctionFindings(AstMetricsCache.Metrics, config, IsEnabled, context.Limits);
         }
         finally
         {
@@ -84,9 +84,11 @@ public sealed class PrRiskSkill : IReviewSkill
                 continue;
             try
             {
-                results.Add(analyzer is IBudgetedDimensionAnalyzer budgeted
+                var result = analyzer is IBudgetedDimensionAnalyzer budgeted
                     ? budgeted.Analyze(context, budget)
-                    : analyzer.Analyze(context));
+                    : analyzer.Analyze(context);
+                results.Add(result);
+                RecordSkippedDimension(context, result);
             }
             catch
             {
@@ -98,6 +100,21 @@ public sealed class PrRiskSkill : IReviewSkill
             }
         }
         return results;
+    }
+
+    /// <summary>
+    /// Records a dimension that did not run on <see cref="ReviewContext.Limits"/>: a git call that timed out is a <see cref="AnalysisLimitKinds.Timeout"/>,
+    /// any other reason (the run budget used up) is a <see cref="AnalysisLimitKinds.Skip"/>.
+    /// </summary>
+    private static void RecordSkippedDimension(ReviewContext context, DimensionResult result)
+    {
+        if (string.IsNullOrEmpty(result.SkippedReason))
+            return;
+        var kind = string.Equals(result.SkippedReason, "timeout", StringComparison.Ordinal) ? AnalysisLimitKinds.Timeout : AnalysisLimitKinds.Skip;
+        context.Limits.Record(
+            $"PrRisk.{result.Dimension}",
+            kind,
+            $"The {result.Dimension} dimension did not run ({result.SkippedReason}); the risk score counts it as unknown, not as zero. Raise prRisk.timeBudgetSeconds or review a smaller change.");
     }
 
     /// <summary>

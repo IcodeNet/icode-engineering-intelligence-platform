@@ -66,6 +66,10 @@ public static class PathExclusion
         if (kept.Count == files.Count && string.Equals(filteredDiff, diff, StringComparison.Ordinal))
             return context;
 
+        var excludedCount = files.Count - kept.Count;
+        if (excludedCount > 0)
+            context.Limits.Record("Paths", AnalysisLimitKinds.Excluded, $"paths.exclude removed {excludedCount} of {files.Count} changed file(s) from the checks; the secret scan and ingested scanner results still read them.", excludedCount);
+
         return context with
         {
             ChangedFiles = kept,

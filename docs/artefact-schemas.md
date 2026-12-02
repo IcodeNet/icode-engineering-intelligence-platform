@@ -5,7 +5,7 @@ Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.4 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.4 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.5 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 
@@ -37,13 +37,27 @@ How a consumer matches versions:
 
 1. Read the major part of the version and accept the majors you support. Do not compare the whole string: a reader that requires `1.3` rejects `1.4` for no reason.
 2. Ignore properties you do not know, and read a value you do not know from a documented set (a `Status`, a reason code, a rule id) as unknown instead of failing.
-3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. Where a property was added after the first version of its artefact, its description in the schema names the version (for example `AnalysedFileCount`, since 1.4).
+3. Treat a property that you need but that the file lacks as absent. Only the properties that a schema lists as `required` are always there. Where a property was added after the first version of its artefact, its description in the schema names the version (for example `AnalysedFileCount`, since 1.4, and `Limits`, since 1.5).
 
 The reporting module follows these rules. The trend report reads `findings.json` and `run-summary.json` of major 1 and counts a run with any other major as degraded (`findings-schema-unsupported`, `summary-schema-unsupported`) instead of reading it. A shell check on the major looks like this:
 
 ```bash
 jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 ```
+
+## Analysis limits
+
+`run-summary.json` has a `Limits` array (since 1.5) that lists where the analysis of the run was limited. It is always written, and is an empty array when nothing was limited. Each entry has `Area` (the part of the analysis, for example `PrRisk.BlastRadius`, `PrRisk.HotspotChurn`, `SarifIngest`, `SafeFileReader`, `AI`, `CustomRules`, `Paths` or `Diff`), `Kind`, `Detail` (one sentence) and `Count` (how many files, results or commits were affected, or `null`). `Kind` is one of:
+
+| Kind | Meaning |
+|------|---------|
+| `cap` | A fixed limit stopped further work: the count or the sample that was read is a lower bound. |
+| `skip` | A part of the analysis, or some files, were not analysed at all (a dimension left out of the time budget, a file too large to read). |
+| `timeout` | A time limit stopped the work. |
+| `truncated` | An input or an output was cut to fit a length limit (the diff sent to the AI review, a scanner file with more results than are read, a shallow history). |
+| `excluded` | Files were left out on purpose by the policy (`paths.exclude`). |
+
+A consumer reads a `Kind` it does not know as unknown. The array holds at most 50 entries, sorted by `Area`, `Kind` and `Detail`; when more were recorded, the last entry (`Area` is `Limits`) says how many were not listed. `report.md`, the pull request comment and the job summary list the same entries under "Analysis limits", and show nothing when the array is empty. See [Why does my report say analysis was limited?](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited).
 
 ## Validating an artefact
 

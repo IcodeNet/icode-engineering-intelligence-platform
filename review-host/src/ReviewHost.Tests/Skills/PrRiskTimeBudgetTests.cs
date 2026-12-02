@@ -115,6 +115,41 @@ public class PrRiskTimeBudgetTests : IDisposable
     }
 
     [Fact]
+    public void ADimensionSkippedForTheTimeBudget_IsRecordedAsALimit()
+    {
+        var root = CreateRepo();
+        var git = new FakeGitRunner(new GitRunResult(0, ""));
+        var analyzers = new IDimensionAnalyzer[] { new BlastRadiusAnalyzer(), new HotspotChurnAnalyzer(git) };
+        var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };
+
+        PrRiskSkill.RunAnalyzers(analyzers, context, new PrRiskConfig(), new AnalysisBudget(TimeSpan.Zero));
+
+        var limits = context.Limits.Snapshot();
+        Assert.Equal(new[] { "PrRisk.BlastRadius", "PrRisk.HotspotChurn" }, limits.Select(l => l.Area).ToArray());
+        Assert.All(limits, l => Assert.Equal("skip", l.Kind));
+        Assert.All(limits, l => Assert.Contains("(time budget)", l.Detail));
+        Assert.All(limits, l => Assert.Contains("prRisk.timeBudgetSeconds", l.Detail));
+    }
+
+    [Fact]
+    public void AGitCallThatTimesOut_IsRecordedAsATimeout_AndTheOtherDimensionsAreNot()
+    {
+        var root = CreateRepo();
+        File.WriteAllText(Path.Combine(root, "checkout.ts"), "import { x } from './acme-orders-web';\n");
+        var git = new FakeGitRunner(new GitRunResult(-1, "", TimedOut: true));
+        var counting = new CountingAnalyzer();
+        var analyzers = new IDimensionAnalyzer[] { counting, new BlastRadiusAnalyzer(), new HotspotChurnAnalyzer(git) };
+        var context = new ReviewContext { RepoRoot = root, ChangedFiles = new[] { "src/acme-orders-web.ts" } };
+
+        PrRiskSkill.RunAnalyzers(analyzers, context, new PrRiskConfig(), AnalysisBudget.FromSeconds(60));
+
+        var limit = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal("PrRisk.HotspotChurn", limit.Area);
+        Assert.Equal("timeout", limit.Kind);
+        Assert.Contains("(timeout)", limit.Detail);
+    }
+
+    [Fact]
     public void WhileTheBudgetHoldsTheCostlyAnalyzersRun()
     {
         var root = CreateRepo();
@@ -128,6 +163,7 @@ public class PrRiskTimeBudgetTests : IDisposable
         Assert.Equal("~1 downstream importer(s) of changed modules.", results[0].Summary);
         Assert.Equal("Max file churn: 0 commits in 90 days.", results[1].Summary);
         Assert.Single(git.Calls);
+        Assert.True(context.Limits.IsEmpty);
     }
 
     [Fact]

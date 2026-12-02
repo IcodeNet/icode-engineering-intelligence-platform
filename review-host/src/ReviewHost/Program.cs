@@ -123,15 +123,17 @@ if (orgPolicy != null && orgLockViolations.Count > 0)
 // Populate context with changed files and unified diff when base/head refs available.
 IReadOnlyList<string> changedFiles = Array.Empty<string>();
 string? unifiedDiff = null;
+// Where the analysis is limited (a cap, a skip, a time limit, a cut input, excluded files); every check records into it through the context.
+var analysisLimits = new AnalysisLimits();
 if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
 {
     var raw = DiffService.GetChangedFiles(repoRoot, baseSha.Trim(), headSha.Trim());
-    changedFiles = DiffService.FilterForReview(repoRoot, raw);  // skip binaries and files over EIP_MAX_FILE_BYTES
+    changedFiles = DiffService.FilterForReview(repoRoot, raw, analysisLimits);  // skip binaries and files over EIP_MAX_FILE_BYTES
     unifiedDiff = DiffService.GetUnifiedDiff(repoRoot, baseSha.Trim(), headSha.Trim());
 }
 var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
 var prBody = Environment.GetEnvironmentVariable("EIP_PR_BODY");
-var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PrTitle = prTitle, PrBody = prBody };
+var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PrTitle = prTitle, PrBody = prBody, Limits = analysisLimits };
 
 // paths.exclude: generated, vendored and lock files are removed from the file list and the diff before any check runs.
 // SecretScan and SARIF ingest still read the whole change (ReviewContext.AllChangedFiles); secretScan.excludePaths removes a path from the secret scan.
@@ -268,6 +270,7 @@ findings = SuppressionEngine.Apply(findings, repoRoot, changedFiles, policySuppr
 // One combined Info note for every changed file that a plugin or the suppression scan skipped as unsafe to read (symbolic link, over 2 MB).
 if (context.ReadSkips.ToNote("Safe file reads") is { } readSkipNote)
     findings = findings.Concat(ConfigFindings.FromWarnings(new[] { readSkipNote + "; checks that read file content do not see them" })).ToList();
+context.ReadSkips.AddTo(context.Limits);
 
 // Compute fingerprints for findings that don't already have one
 findings = FingerprintHelper.PopulateFingerprints(findings).ToList();
@@ -317,7 +320,9 @@ metadata = metadata with
 // optional routing.json from CODEOWNERS + changed files
 var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChangedFiles);
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins);
+// Every check has finished: the limits of the run go to report.md and run-summary.json.
+var analysisLimitList = context.Limits.Snapshot();
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
@@ -339,7 +344,7 @@ OrgPolicySummary? orgSummary = !orgPolicyConfigured
             Locked = orgPolicy.Locked,
             LockViolations = orgLockViolations
         };
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList);
 RunSummaryWriter.Write(outputDir, runSummary);
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present

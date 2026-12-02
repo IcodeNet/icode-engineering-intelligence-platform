@@ -42,13 +42,16 @@ public static class SarifIngest
     /// fails closed: when its results were not fully read (no directory, no matching file, a refused, unreadable or malformed
     /// file, a file or result limit, a location outside the repository) it reports one non-advisory
     /// <c>&lt;name&gt;.ingest-incomplete</c> finding, at least Major, so the gate cannot pass on results nobody read.
+    /// Every cap that cuts what is read (the directory listing, the number of files, the results of a file, the results in scope, <c>maxFindings</c>)
+    /// and every file that is too large is also recorded in <paramref name="limits"/> when it is given, under the area <c>SarifIngest</c>.
     /// </summary>
     public static SarifIngestResult Collect(
         IngestConfig config,
         string? ingestDir,
         string repoRoot,
         IReadOnlyList<string> changedFiles,
-        string? unifiedDiff)
+        string? unifiedDiff,
+        AnalysisLimits? limits = null)
     {
         var notes = new List<string>(config.Warnings);
         var findings = new List<Finding>();
@@ -78,6 +81,8 @@ public static class SarifIngest
         }
 
         var files = ListFiles(dir, notes, out var listingTruncated);
+        if (listingTruncated)
+            limits?.Record("SarifIngest", AnalysisLimitKinds.Cap, $"The ingest directory listing is incomplete (more than {IngestLimits.MaxEntriesListed} entries or deeper than {IngestLimits.MaxDepth} levels), so a matching scanner file may not have been read.");
         var changed = new HashSet<string>(changedFiles.Select(f => f.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
         var hasDiff = !string.IsNullOrEmpty(unifiedDiff);
         var added = config.Sources.Any(s => s.Scope == IngestScope.Lines) && hasDiff
@@ -89,6 +94,8 @@ public static class SarifIngest
         foreach (var source in config.Sources)
         {
             var problems = new List<string>();
+            void Limit(string kind, string detail, int? count = null) =>
+                limits?.Record("SarifIngest", kind, $"Source '{source.Name}': {detail}", count);
             void Problem(string detail)
             {
                 if (source.Advisory)
@@ -112,12 +119,15 @@ public static class SarifIngest
             {
                 if (filesRead >= IngestLimits.MaxFiles)
                 {
+                    Limit(AnalysisLimitKinds.Cap, $"more than {IngestLimits.MaxFiles} scanner files in this run; the files after the first {IngestLimits.MaxFiles} were not read.");
                     Problem($"more than {IngestLimits.MaxFiles} files were read in this run; '{PolicyLoader.SanitiseForMessage(relative)}' and later files were not read");
                     break;
                 }
                 var status = SafeFileReader.Check(dir, relative, out var fullPath, IngestLimits.MaxFileBytes);
                 if (status != SafeReadStatus.Ok)
                 {
+                    if (status == SafeReadStatus.TooLarge)
+                        Limit(AnalysisLimitKinds.Skip, $"'{PolicyLoader.SanitiseForMessage(relative)}' is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB and was not read.");
                     Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' was not read ({Describe(status)})");
                     continue;
                 }
@@ -154,6 +164,8 @@ public static class SarifIngest
 
                     var map = source.SeverityMap;
                     var results = ReadResults(runs, lv => map.TryGetValue(lv, out var mapped) ? mapped : map["warning"], out var truncated);
+                    if (truncated)
+                        Limit(AnalysisLimitKinds.Truncated, $"'{PolicyLoader.SanitiseForMessage(relative)}' holds more than {IngestLimits.MaxResultsPerFile} results; the most severe {IngestLimits.MaxResultsPerFile} were kept and the rest were not read.");
                     if (truncated)
                         Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' holds more than {IngestLimits.MaxResultsPerFile} results; the most severe {IngestLimits.MaxResultsPerFile} were kept and the rest were not read");
 
@@ -196,6 +208,10 @@ public static class SarifIngest
                 capped = true;
             }
             if (refused > 0)
+                Limit(AnalysisLimitKinds.Skip, $"{refused} result(s) were skipped because their location is not a path inside the repository.", refused);
+            if (capped)
+                Limit(AnalysisLimitKinds.Cap, $"more than {IngestLimits.MaxCandidatesPerSource} results are in scope; the most severe {IngestLimits.MaxCandidatesPerSource} were kept and the rest were not read.");
+            if (refused > 0)
                 Problem($"{refused} result(s) were skipped because their location is not a path inside the repository");
             if (capped)
                 Problem($"more than {IngestLimits.MaxCandidatesPerSource} results are in scope; the most severe {IngestLimits.MaxCandidatesPerSource} were kept and the rest were not read");
@@ -210,6 +226,7 @@ public static class SarifIngest
                 .ToList();
             if (unique.Count > source.MaxFindings)
             {
+                Limit(AnalysisLimitKinds.Cap, $"{unique.Count} results are in scope; only the most severe {source.MaxFindings} are reported (maxFindings), and {unique.Count - source.MaxFindings} are not.", unique.Count - source.MaxFindings);
                 // The cap is applied before suppression and baseline, so for a gating source an overflow is an incomplete read.
                 Problem($"{unique.Count} results are in scope; only the most severe {source.MaxFindings} are reported (maxFindings)");
                 unique = unique.Take(source.MaxFindings).ToList();

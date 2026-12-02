@@ -13,6 +13,8 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 {
     public string Name => "HotspotChurn";
 
+    private const string Area = "PrRisk.HotspotChurn";
+
     private const double Weight = 1.0;
 
     private const int DefaultThreshold = 10;
@@ -117,7 +119,10 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
         if (result.TimedOut)
             return new ChurnResult(0, null, "timeout");
         if (result.ExitCode != 0)
+        {
+            context.Limits.Record(Area, AnalysisLimitKinds.Skip, "The git history could not be read, so the hotspot churn of the changed files is not counted.");
             return new ChurnResult(0, null, Note: " Git history could not be read.");
+        }
 
         var wanted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in context.ChangedFiles)
@@ -138,9 +143,15 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
 
         var note = "";
         if (result.Truncated || commits >= _maxCommits)
+        {
             note += $" The log was capped at {_maxCommits} commits, so churn counts are lower bounds.";
+            context.Limits.Record(Area, AnalysisLimitKinds.Cap, $"The git log was capped at {_maxCommits} commits; churn counts are lower bounds.", commits);
+        }
         if (File.Exists(Path.Combine(gitDir, "shallow")))
+        {
             note += " The checkout is shallow, so churn counts cover only the history that was fetched.";
+            context.Limits.Record(Area, AnalysisLimitKinds.Truncated, "The checkout is shallow; churn counts cover only the history that was fetched.");
+        }
         return new ChurnResult(maxCommits, hotspotFile, Note: note);
     }
 
