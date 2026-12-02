@@ -201,7 +201,7 @@ effort_case boolean-minutes '{"Score":3,"Minutes":true}' "${low} · **Findings:*
 effort_case float-score '{"Score":2.5,"Minutes":15}' "${low} · **Findings:** none · **Gate:** passed"
 
 # The collapsed "Why" section: a paragraph of the tier, the short head commit, one sentence per triggered dimension
-# (highest score first, at most three) and a "Review ... first" sentence, then the signals as bullets in the same order.
+# (highest score first, at most two) and a "Review ... first" sentence, then the signals as bullets in the same order.
 why_dir() { # why_dir <name>: a fresh case directory with report.md
   local dir="${root}/why-$1"
   mkdir -p "${dir}"
@@ -253,8 +253,9 @@ MD
 )"
 }
 
-# High: five dimensions trigger, three sentences show (highest score first, ties by name), every signal is a bullet,
-# the aggregate PrRisk-RiskScore signal is a bullet without a sentence.
+# High: five dimensions trigger, two sentences show (highest score first, ties by name), every signal is a bullet and a
+# dimension's summary shows on its first bullet only; the aggregate PrRisk-RiskScore signal is a bullet without a sentence.
+# The complexity sentence gives the PR-wide total and names the file that contributes the most.
 why_high() {
   local dir
   dir="$(why_dir high)"
@@ -262,27 +263,28 @@ why_high() {
 {"HeadSha":"0123456789abcdef0123456789abcdef01234567","PrRiskMetrics":{"RiskTier":"High","RiskScore":88,
  "TriggeredSignals":["PrRisk-BlastRadius","PrRisk-ChangedFilesOver","PrRisk-CyclomaticComplexity","PrRisk-DeletesUnderPath","PrRisk-RiskScore","PrRisk-RiskUnknowns","PrRisk-TestImpactGap"],
  "DimensionScores":[{"Name":"FilesTouched","RawScore":1.0,"Level":"High","Summary":"52 file(s) changed, 2900 diff lines."},
-  {"Name":"CyclomaticComplexity","RawScore":0.9,"Level":"High","Summary":"Cyclomatic complexity proxy: 55 (proxy)."},
+  {"Name":"CyclomaticComplexity","RawScore":1.0,"Level":"High","Summary":"Cyclomatic complexity proxy: 55 (proxy)."},
   {"Name":"RiskUnknowns","RawScore":0.9,"Level":"High","Summary":"2 risk unknown(s) detected."},
   {"Name":"BlastRadius","RawScore":0.6,"Level":"Medium","Summary":"~31 downstream importer(s) of changed modules."},
-  {"Name":"TestImpact","RawScore":1.0,"Level":"High","Summary":"Source changes without test changes detected."}]},
+  {"Name":"TestImpact","RawScore":0.95,"Level":"High","Summary":"Source changes without test changes detected."}]},
  "ReviewEffort":{"Score":5,"Minutes":240,"Files":40,"Modules":8,"LinesAdded":2000,"LinesRemoved":800}}
 JSON
   cat > "${dir}/findings.json" <<'JSON'
 {"findings":[
  {"Id":"PrRisk-DeletesUnderPath","Rule":"PrRisk","severity":"Major","Message":"PR deletes files under 'src/billing/'. Verify this is intentional.","File":""},
+ {"Id":"PrRisk-CyclomaticComplexity","Rule":"PrRisk","severity":"Minor","Message":"Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 25.","File":"src/billing/tax.ts","Line":4},
  {"Id":"PrRisk-CyclomaticComplexity","Rule":"PrRisk","severity":"Minor","Message":"Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 30.","File":"src/billing/invoice.ts","Line":10},
  {"Id":"PrRisk-RiskUnknowns","Rule":"PrRisk","severity":"Info","Message":"Risk unknowns: Critical path(s) touched: `src/billing/ledger.ts`.","File":"src/billing/ledger.ts"}]}
 JSON
   why_check high "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>High</strong> risk</summary>
 
-EIP rates this pull request **High** risk (score 88/100) at commit \`0123456\`. It changes 40 files across 8 modules (2800 lines) and deletes files under \`src/billing/\`. Source code changes without a matching test change. Added code in \`src/billing/invoice.ts\` has a high cyclomatic complexity of 55 against a threshold of 20. Review \`src/billing/\` and the untested source changes first.
+EIP rates this pull request **High** risk (score 88/100) at commit \`0123456\`. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`src/billing/invoice.ts\` contributes the most (30). It changes 40 files across 8 modules (2800 lines) and deletes files under \`src/billing/\`. Review \`src/billing/invoice.ts\` and \`src/billing/\` first.
 
+- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 1.00): Cyclomatic complexity proxy: 55 \\(proxy\\).
 - \`PrRisk-ChangedFilesOver\` (FilesTouched, score 1.00): 52 file\\(s\\) changed, 2900 diff lines.
-- \`PrRisk-DeletesUnderPath\` (FilesTouched, score 1.00): 52 file\\(s\\) changed, 2900 diff lines.
-- \`PrRisk-TestImpactGap\` (TestImpact, score 1.00): Source changes without test changes detected.
-- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): Cyclomatic complexity proxy: 55 \\(proxy\\).
+- \`PrRisk-DeletesUnderPath\` (FilesTouched, score 1.00)
+- \`PrRisk-TestImpactGap\` (TestImpact, score 0.95): Source changes without test changes detected.
 - \`PrRisk-RiskUnknowns\` (RiskUnknowns, score 0.90): 2 risk unknown\\(s\\) detected.
 - \`PrRisk-BlastRadius\` (BlastRadius, score 0.60): \\~31 downstream importer\\(s\\) of changed modules.
 - \`PrRisk-RiskScore\`
@@ -352,14 +354,14 @@ hostile = "src/`x`\n</details><img src=x>@acme-co/team\u202e.ts"
 long_path = "src/" + "b" * 300 + ".ts"
 print(json.dumps({"findings": [
   {"Id": "PrRisk-HotspotChurn", "Rule": "PrRisk", "Message": "Hotspot detected: a changed file has 12 commits in the last 90 days (threshold 10).", "File": hostile},
-  {"Id": "PrRisk-CyclomaticComplexity", "Rule": "PrRisk", "Message": "Cyclomatic complexity proxy is high (55); threshold is 20.", "File": long_path},
+  {"Id": "PrRisk-CyclomaticComplexity", "Rule": "PrRisk", "Message": "Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 30.", "File": long_path},
   {"Id": "PrRisk-DeletesUnderPath", "Rule": "PrRisk", "Message": "PR deletes files under '"'"'```'"'"'. Verify this is intentional.", "File": ""}]}))' > "${dir}/findings.json"
   local cut
   cut="$(python3 -c 'print("src/" + "b" * 195 + "…")')"
   why_check hostile "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>
 
-EIP rates this pull request **Medium** risk. The run summary has no risk tier, so the rating comes from the findings and the size of the change.
+EIP rates this pull request **Medium** risk. No risk tier is available, so the rating comes from the findings and the size of the change.
 
 - Deletes under sensitive paths were detected.
 
@@ -377,7 +379,7 @@ PYFIX
   why_check hostile-paths "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>High</strong> risk</summary>
 
-EIP rates this pull request **High** risk. \`src/x </details><img src=x>@acme-co/team.ts\` changed 12 times in the last 90 days, so it is a hotspot where defects cluster. Added code in \`${cut}\` has a high cyclomatic complexity of 55 against a threshold of 20. It is a large change and deletes files under a sensitive path. Review \`src/x </details><img src=x>@acme-co/team.ts\` and \`${cut}\` first.
+EIP rates this pull request **High** risk. \`src/x </details><img src=x>@acme-co/team.ts\` changed 12 times in the last 90 days, so it is a hotspot where defects cluster. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`${cut}\` contributes the most (30). Review \`src/x </details><img src=x>@acme-co/team.ts\` and \`${cut}\` first.
 
 - \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/\\\`x\\\` &lt;/details&gt;&lt;img src=x&gt;&#64;acme-co/team.ts
 - \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): \\[a\\]\\(https://example.test\\) &lt;\\!-- x --&gt;
@@ -414,10 +416,32 @@ MD
   why_check no-summary "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>
 
-EIP rates this pull request **Medium** risk. The run summary has no risk tier, so the rating comes from the findings and the size of the change.
+EIP rates this pull request **Medium** risk. No risk tier is available, so the rating comes from the findings and the size of the change.
 
 - Medium-to-large scope (50 files touched).
 - Changed-file threshold was exceeded.
+
+${advisory}
+</details>
+MD
+)"
+}
+
+# A delete under a sensitive path without a size signal says only what is deleted.
+why_deletes_only() {
+  local dir
+  dir="$(why_dir deletes-only)"
+  cat > "${dir}/run-summary.json" <<'JSON'
+{"PrRiskMetrics":{"RiskTier":"Low","RiskScore":30,"TriggeredSignals":["PrRisk-DeletesUnderPath"],
+ "DimensionScores":[{"Name":"FilesTouched","RawScore":0.2,"Level":"Low","Summary":"3 file(s) changed, 40 diff lines."}]}}
+JSON
+  echo '{"findings":[{"Id":"PrRisk-DeletesUnderPath","Rule":"PrRisk","Message":"PR deletes files under '"'"'db/migrations/'"'"'. Verify this is intentional.","File":""}]}' > "${dir}/findings.json"
+  why_check deletes-only "${dir}" "$(cat <<MD
+<summary>Why EIP identified this PR as <strong>Low</strong> risk</summary>
+
+EIP rates this pull request **Low** risk (score 30/100). It deletes files under \`db/migrations/\`. Review \`db/migrations/\` first.
+
+- \`PrRisk-DeletesUnderPath\` (FilesTouched, score 0.20): 3 file\\(s\\) changed, 40 diff lines.
 
 ${advisory}
 </details>
@@ -435,5 +459,6 @@ why_low
 why_no_signals
 why_hostile
 why_older
+why_deletes_only
 
 exit "${failures}"

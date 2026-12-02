@@ -73,7 +73,7 @@ import re
 # The collapsed "Why" section: a short deterministic paragraph built from run-summary.json and findings.json, then the
 # same signals as bullets. Output: line 1 the tier, line 2 the paragraph, every later line one bullet.
 PATH_MAX = 200
-MAX_SENTENCES = 3
+MAX_SENTENCES = 2
 run_summary = read_json("run-summary.json")
 findings_doc = read_json("findings.json")
 pr_metrics = run_summary.get("PrRiskMetrics")
@@ -148,18 +148,22 @@ def dimension_of(signal):
 
 # One sentence template per dimension: (sentence, file or area to review first). Only whole numbers and sanitised paths go in.
 def s_files_touched(signals):
-    files, modules, lines = scope()
-    if files is None:
-        text = "It is a large change"
-    else:
-        text = f"It changes {plural(files, 'file')}"
-        if modules:
-            text += f" across {plural(modules, 'module')}"
-        if lines:
-            text += f" ({plural(lines, 'line')})"
+    sized = bool(signals & {"PrRisk-ChangedFilesOver", "PrRisk-DiffLinesOver"})
+    text = ""
+    if sized:
+        files, modules, lines = scope()
+        if files is None:
+            text = "It is a large change"
+        else:
+            text = f"It changes {plural(files, 'file')}"
+            if modules:
+                text += f" across {plural(modules, 'module')}"
+            if lines:
+                text += f" ({plural(lines, 'line')})"
     if "PrRisk-DeletesUnderPath" in signals:
         prefix = code(next(iter(re.findall(r"deletes files under '(.*)'\.", message("PrRisk-DeletesUnderPath"))), ""))
-        text += f" and deletes files under {prefix}" if prefix else " and deletes files under a sensitive path"
+        deletes = f"deletes files under {prefix}" if prefix else "deletes files under a sensitive path"
+        text = f"{text} and {deletes}" if text else f"It {deletes}"
         return text + ".", prefix or "the deleted files"
     return text + ".", "the scope of the change"
 
@@ -202,15 +206,31 @@ def s_data_api(signals):
     files = plural(count, "data or API dependency file") if count else "data or API dependency files"
     return f"It changes {files}, so data contracts may shift.", "the data and API changes"
 
-def complexity(signal, label):
+def complexity(signal, label, aggregate=True):
+    # Cyclomatic, cognitive, conditional and branching messages carry the PR-wide total and what each file contributes;
+    # the sentence gives the total and names the file that contributes the most. Nesting depth is a maximum, so it names the file.
     def sentence(signals):
-        msg, path = message(signal), file_of(signal)
+        msg = message(signal)
         threshold = number(r"threshold is (\d+)", msg)
         match = re.search(r"(?:\((\d+)\)|is (\d+))[;.]", msg)
         value = int(match.group(1) or match.group(2)) if match else None
-        where = f"Added code in {path}" if path else "The added code"
         measure = f" of {value} against a threshold of {threshold}" if value is not None and threshold is not None else ""
-        return f"{where} has a high {label}{measure}.", path or "the complex code"
+        if not aggregate:
+            path = file_of(signal)
+            where = f"Added code in {path}" if path else "The added code"
+            return f"{where} has a high {label}{measure}.", path or "the complex code"
+        top, top_share = "", None
+        for f in prrisk:
+            if str(get(f, "Id") or "") != signal:
+                continue
+            share = number(r"contributes (\d+)", get(f, "Message"))
+            path = code(get(f, "File"))
+            if path and share is not None and (top_share is None or share > top_share):
+                top, top_share = path, share
+        text = f"The added code has a high {label}{measure}"
+        if top:
+            text += f"; {top} contributes the most ({top_share})"
+        return text + ".", top or "the complex code"
     return sentence
 
 def s_function(signals):
@@ -226,10 +246,10 @@ TEMPLATES = {
     "OwnershipDispersion": s_ownership, "DataApiDependency": s_data_api,
     "CyclomaticComplexity": complexity("PrRisk-CyclomaticComplexity", "cyclomatic complexity"),
     "CognitiveComplexity": complexity("PrRisk-CognitiveComplexity", "cognitive complexity"),
-    "NestingDepth": complexity("PrRisk-NestingDepth", "nesting depth"),
+    "NestingDepth": complexity("PrRisk-NestingDepth", "nesting depth", aggregate=False),
     "ConditionalLogic": complexity("PrRisk-ConditionalLogic", "count of conditionals"),
     "BranchingLogic": complexity("PrRisk-BranchingLogic", "count of branches"),
-    "ComponentComplexity": complexity("PrRisk-ComponentComplexity", "component complexity"),
+    "ComponentComplexity": complexity("PrRisk-ComponentComplexity", "component complexity", aggregate=False),
     "FunctionComplexity": s_function, "DimensionSkipped": s_skipped,
 }
 
@@ -282,12 +302,14 @@ if tier:
         paragraph = f"{opening} No risk dimension reached its threshold."
     # Bullets: every triggered signal in the same order, with its dimension score and summary.
     order = {d: i for i, d in enumerate(ranked)}
+    summarised = set()  # a dimension's summary shows on its first bullet only
     for sig in sorted(triggered, key=lambda s: (order.get(dimension_of(s), len(order)), s)):
         dim = dimension_of(sig)
         line = code(sig) or "`PrRisk`"
         if dim in scores:
             line += f" ({plain(dim, 60)}, score {scores[dim]:.2f})"
-        summary = summaries.get(dim)
+        summary = summaries.get(dim) if dim not in summarised else None
+        summarised.add(dim)
         if isinstance(summary, str) and summary.strip():
             line += ": " + plain(summary)
         bullets.append(line)
@@ -323,7 +345,7 @@ if not tier:
         tier = "Medium"
     else:
         tier = "Low"
-    paragraph = f"EIP rates this pull request **{tier}** risk{commit}. The run summary has no risk tier, so the rating comes from the findings and the size of the change."
+    paragraph = f"EIP rates this pull request **{tier}** risk{commit}. No risk tier is available, so the rating comes from the findings and the size of the change."
     if not reasons and not bullets:
         reasons.append("No elevated deterministic risk signals were detected above configured thresholds.")
     bullets = reasons + bullets
