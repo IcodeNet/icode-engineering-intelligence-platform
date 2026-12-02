@@ -45,7 +45,7 @@ A change to a value that only another EIP release can read, such as the fingerpr
 
 ## How long readers accept the previous major version
 
-The readers that check the version today are the trend report (`reporting/trend/aggregate.py`: `findings.json` and `run-summary.json` of every run in the window), delivery metrics (`reporting/trend/delivery.py`: `run-summary.json`, its own pull request file and the optional deployment and incident event files), `.github/scripts/fetch-baseline.sh` (`baseline.json`) and the fork comment publisher (`.github/scripts/publish-fork-comment.py`: the gate line from `run-summary.json`). Each reads major version 1 only, because every artefact is at major version 1. A file of another major version is not read: the trend report counts the run as degraded (`findings-schema-unsupported` or `summary-schema-unsupported`), delivery metrics names the unsupported file, `fetch-baseline.sh` continues without a baseline, and the fork comment publisher leaves out the gate line.
+The readers that check the version today are the trend report (`reporting/trend/aggregate.py`: `findings.json` and `run-summary.json` of every run in the window), delivery metrics (`reporting/trend/delivery.py`: `run-summary.json`, its own pull request file and the optional deployment and incident event files), the Review Host baseline loader (`BaselineStore.Load` in `Baseline.cs`: `baseline.json`, or a `findings.json` used as a baseline), `.github/scripts/fetch-baseline.sh` (`baseline.json`) and the fork comment publisher (`.github/scripts/publish-fork-comment.py`: the gate line from `run-summary.json`). Each reads major version 1 only, because every artefact is at major version 1. A file of another major version is not read: the trend report counts the run as degraded (`findings-schema-unsupported` or `summary-schema-unsupported`), delivery metrics names the unsupported file, `BaselineStore.Load` and `fetch-baseline.sh` continue without a baseline (the Review Host adds one Info `EIP-Config` finding and treats every finding as new), and the fork comment publisher leaves out the gate line.
 
 Other scripts read fields of `findings.json` or `run-summary.json` without a version check: `findings-to-issues.sh`, `create-ado-work-items.sh`, `build-pr-comment.sh`, `post-suggestions.py` and `build-outcome-payload.sh`. That is safe within a major version, because a minor version only adds. The rollout kit (`tools/rollout/onboard.sh`) reads no artefact; it writes the minimal policy with its current `schemaVersion`.
 
@@ -56,8 +56,6 @@ Other scripts read fields of `findings.json` or `run-summary.json` without a ver
 - dropping support for N is announced in the CHANGELOG one release ahead, like any other removal (see the next section).
 
 Until then there is no previous major version to read. The scripts that do not check the version (the list above) change in the release that raises a major version, so that they check it too.
-
-Planned: the Review Host baseline loader (`Baseline.Load`, C#) does not read `schemaVersion` and accepts any file with a `fingerprints` or `findings` array; it will check the major version like the other baseline reader.
 
 `outcomes.json`, `trend-report.json`, `delivery.json` and `routing.json` are written for dashboards and follow-on workflows, and no EIP reader consumes them. The promise to a consumer of those files is the one in the rest of this page: a minor version only adds.
 
