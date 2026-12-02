@@ -21,8 +21,8 @@ Roll EIP out across many repositories on one pinned version, with the same stage
 | Artefacts kept in Azure Blob Storage for audit | Built |
 | [Organisation policy](Organisation-policy.md): one policy file that governs many repositories, with locked keys | Built |
 | Rollout kit: one script opens the onboarding pull request across a repository list, and a ruleset requires the check | Built |
-| Cross-repository trend dashboard | Planned |
-| Finding lifecycle (new, recurring, resolved) | Planned |
+| Cross-repository trend dashboard (one view across all repositories) | Planned |
+| Finding lifecycle per repository (new, existing, resolved; default-branch baseline; per-finding outcomes in the trend report) | Built |
 
 Keep the organisation policy in one repository, pin it by full commit SHA in every caller workflow, and let each repository hold a thin overlay. The organisation policy locks the keys that repositories must not change, such as the AI governance keys and the secret scan. See [Organisation policy](Organisation-policy.md).
 

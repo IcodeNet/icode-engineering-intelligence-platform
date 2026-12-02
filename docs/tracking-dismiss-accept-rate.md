@@ -2,6 +2,8 @@
 
 To tune EIP thresholds and measure whether findings lead to changes, you can log **outcomes** when a PR is closed: whether it was merged and how many findings the last EIP run had.
 
+For a per-finding view (fixed, suppressed, present at merge or close, with a fix rate per rule) the [trend report](wiki/Trend-report.md) derives outcomes from the run artefacts without a close-time job; the per-pull-request payload below is the lighter, separate path.
+
 ## Data model
 
 - **Per run:** EIP already writes `run-summary.json` (finding counts, gate result, run id, PR number, repo). This is the “pre-merge” snapshot.
@@ -39,7 +41,7 @@ Add a job that runs when a PR is **closed**, downloads the last EIP run’s **ru
    - **Run** the script with `MERGED=${{ github.event.pull_request.merged }}` and `EIP_RUN_SUMMARY_PATH` pointing to the downloaded run-summary (e.g. `run-summary.json` in the workspace).
    - **Upload** `eip-outcome.json` as an artifact (e.g. `eip-outcome`) or send it to your analytics pipeline.
 
-Example (pseudo):
+Example (pseudo). Pin each third-party action to a full commit SHA with its version as a comment, and `ref:` to the full commit SHA of the latest release tag:
 
 ```yaml
 on:
@@ -49,19 +51,19 @@ jobs:
   record-outcome:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<full-sha>  # v4.x
         with:
           persist-credentials: false
       - name: Download last EIP run-summary for this PR
-        uses: dawidd6/action-download-artifact@v3
+        uses: dawidd6/action-download-artifact@<full-sha>  # v3.x
         with:
           name: eip-run-summary
           pr: ${{ github.event.pull_request.number }}
       - name: Checkout EIP (script)
-        uses: actions/checkout@v4
+        uses: actions/checkout@<full-sha>  # v4.x
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
-          ref: v1.0.0
+          ref: <tag-commit-sha>  # the latest release tag, v1.2.0 here
           path: .eip-repo
           token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional: only when the caller's token cannot read EIP
           persist-credentials: false
@@ -71,7 +73,7 @@ jobs:
           EIP_RUN_SUMMARY_PATH: run-summary.json
         run: bash .eip-repo/.github/scripts/build-outcome-payload.sh
       - name: Upload outcome
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@<full-sha>  # v4.x
         with:
           name: eip-outcome-${{ github.event.pull_request.number }}
           path: eip-outcome.json

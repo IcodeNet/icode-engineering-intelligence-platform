@@ -75,7 +75,7 @@ businessContext:
   azureDevOpsProject: acme-orders
 ```
 
-`fetchFullContext` and `workItemRequireRef` are opt-in. The credential comes from `EIP_AZURE_DEVOPS_PAT` or `az login`, never from the policy.
+`fetchFullContext` and `workItemRequireRef` are opt-in. The credential is never in the policy. The Review Host reads an Azure DevOps credential from `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`, or from `az login`, when it runs where one exists, such as a local run; the reusable workflow and the action pass no Azure DevOps credential, so without one the host skips the full context and the other checks still run.
 
 AI stays advisory whatever the policy says. `plugins.AICodeReview.advisoryOnly: false` is ignored and reported as a configuration finding.
 

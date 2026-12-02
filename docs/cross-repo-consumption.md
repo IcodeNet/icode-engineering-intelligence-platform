@@ -15,7 +15,7 @@ The callee workflow is `IcodeNet/icode-engineering-intelligence-platform/.github
 | EIP repo is public | Nothing in the EIP repo. The consumer organisation's Actions policy must allow reusable workflows from public repositories. |
 | EIP repo is private, consumer in the same organisation | EIP repo owner: **Settings → Actions → General → Access** → allow repositories in the organisation. |
 | EIP repo is private, consumer in another organisation of the same enterprise account | EIP repo owner: allow access from repositories in the enterprise. |
-| EIP repo is private, consumer in an unrelated organisation | Use a fork or mirror of EIP that the consumer organisation controls, or ask the owner to grant access. |
+| EIP repo is private, consumer in an unrelated organisation | Use a fork of EIP that the consumer organisation controls and call its workflow by the fork's own `uses:` path (the workflows name the upstream repository for their EIP checkout, so a fork needs those names changed), or ask the owner to grant access. |
 | Consumer organisation restricts actions | Add the EIP workflow, pinned to a tag or SHA, to the allow list. |
 
 **PR comments:** EIP posts a sticky PR comment. If it does not appear, enable **Allow GitHub Actions to create and approve pull requests** under **Actions → General → Workflow permissions** in the consumer organisation or repository.
@@ -59,9 +59,9 @@ concurrency:
 
 jobs:
   eip:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@v1.0.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.2.0
     with:
-      eip-ref: v1.0.0
+      eip-ref: <tag-commit-sha>
       policy-path: .github/eip/policy.yml
       policy-source: base
       advisory-only: true
@@ -70,7 +70,7 @@ jobs:
       eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}   # optional; only when the caller's token cannot read EIP (private or another organisation)
 ```
 
-**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer a tag or SHA in production.
+**Ref:** use the same ref in `uses: ...@<ref>` and `eip-ref:`. The example pins the full 40-character commit SHA of a release tag and keeps the tag name in a comment: use the latest release tag and its commit SHA (the tag is `v1.2.0` here). A branch picks up new EIP commits on the next run; a tag or SHA needs the caller to update it. Prefer the commit SHA in production (see [Add EIP to your repository](add-eip-to-your-repo.md)).
 
 ### Pin a release and run the prebuilt binary
 
@@ -81,15 +81,15 @@ Each EIP release carries a self-contained single-file Review Host for linux-x64:
 | `eip-review-host-linux-x64.tar.gz` | One entry, the `ReviewHost` executable. |
 | `eip-review-host-linux-x64.tar.gz.sha256` | SHA-256 of the archive. |
 
-The release workflow (`release.yml`) runs when the EIP owner pushes a version tag (for example `v1.1.1`). It builds the assets from that tag, records a build provenance attestation, creates the release as a draft with the assets attached, and then publishes it. Releases in this repository are immutable once published, so assets are attached before publishing and a published release's assets and tag cannot change. The workflow fails unless it runs from the version tag, and it fails if the release for that tag is already published: a new binary needs a new version tag. A manual run for a tag whose release is not yet published is `gh workflow run release.yml --ref <tag> -f tag=<tag>`.
+The release workflow (`release.yml`) runs when the EIP owner pushes a version tag (for example `v1.2.0`). It builds the assets from that tag, records a build provenance attestation, creates the release as a draft with the assets attached, and then publishes it. Releases in this repository are immutable once published, so assets are attached before publishing and a published release's assets and tag cannot change. The workflow fails unless it runs from the version tag, and it fails if the release for that tag is already published: a new binary needs a new version tag. A manual run for a tag whose release is not yet published is `gh workflow run release.yml --ref <tag> -f tag=<tag>`.
 
 To use the binary, set `eip-version` to the release tag and pin `eip-ref` and `uses:` to the full 40-character commit SHA of that tag (add the tag as a comment):
 
 ```yaml
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.1.1
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<tag-commit-sha>  # v1.2.0
     with:
       eip-ref: <tag-commit-sha>
-      eip-version: v1.1.1
+      eip-version: v1.2.0
 ```
 
 With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary together and the tag check still passes. With the commit SHA, a moved tag fails the check.
@@ -110,8 +110,8 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 - It posts the sticky comment, applies the risk label and uploads SARIF only when the PR head is not from a fork.
 - It moves the EIP checkout to `runner.temp/eip-repo`, outside the PR workspace, leaves a symlink at `.eip-repo`, and builds the Review Host from the moved checkout (or, with `eip-version`, extracts the verified prebuilt binary to `runner.temp/eip-host`). MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
 - The workflow outputs `policy-source-used`, `gate-passed`, `risk-tier` and `active-findings` report the policy source and the values in `run-summary.json`. The last three are empty when no run summary exists. `findings.json` and `run-summary.json` also carry the SHA-256 of the effective (merged) policy, the SHA-256 of the repository policy file as read (`repoSha256`), the policy source and the EIP version and commit, so a run can be tied to the exact policy and build.
-- Each finding in `findings.json` (schema 1.3) carries `sourcePlugin` (the producing plugin, or `null` for host and configuration findings) and `advisoryOnly` (`true` when the finding cannot affect the gate: AI plugin, `EIP-Config` or an advisory-only plugin). `results.sarif` carries `sourcePlugin` in each result's `properties`. `advisoryOnly` describes the finding's source only: a suppressed finding keeps its own value (`isSuppressed` shows suppression), and `gate.advisoryOnly: true` does not change it. Consumers use these fields to separate AI findings from deterministic ones.
-- Each finding in `findings.json` (schema 1.4) also carries `fingerprintV2` (no line number; stable when lines shift) and `status` (`new` or `existing`), and `results.sarif` has `partialFingerprints["eip/v2"]` beside `eip/v1`. The Review Host writes `baseline.json` (the v2 fingerprints of the active findings) beside the other artefacts in `EIP_OUTPUT`. When `EIP_BASELINE_PATH` names a previous `baseline.json` or `findings.json`, `status` is `existing` for a fingerprint in it and `new` otherwise, and `run-summary.json` has `Baseline` (`Provided`, `NewFindings`, `ExistingFindings`, `ResolvedCount`, `ResolvedFingerprints` capped at 100). Without a baseline every finding is `new`. The baseline path must lie outside the checkout, reach a regular file of at most 5 MB through no symbolic link, and come from the default branch run artefact; AI and `EIP-Config` findings are not part of it. The reusable workflow can publish the default-branch baseline and supply it to pull requests; see [Baseline for new findings only](#10-baseline-for-new-findings-only).
+- Each finding in `findings.json` (since schema 1.3) carries `sourcePlugin` (the producing plugin, or `null` for host and configuration findings) and `advisoryOnly` (`true` when the finding cannot affect the gate: AI plugin, `EIP-Config` or an advisory-only plugin). `results.sarif` carries `sourcePlugin` in each result's `properties`. `advisoryOnly` describes the finding's source only: a suppressed finding keeps its own value (`isSuppressed` shows suppression), and `gate.advisoryOnly: true` does not change it. Consumers use these fields to separate AI findings from deterministic ones.
+- Each finding in `findings.json` (since schema 1.4) also carries `fingerprintV2` (no line number; stable when lines shift) and `status` (`new` or `existing`), and `results.sarif` has `partialFingerprints["eip/v2"]` beside `eip/v1`. The Review Host writes `baseline.json` (the v2 fingerprints of the active findings) beside the other artefacts in `EIP_OUTPUT`. When `EIP_BASELINE_PATH` names a previous `baseline.json` or `findings.json`, `status` is `existing` for a fingerprint in it and `new` otherwise, and `run-summary.json` has `Baseline` (`Provided`, `NewFindings`, `ExistingFindings`, `ResolvedCount`, `ResolvedFingerprints` capped at 100). Without a baseline every finding is `new`. The baseline path must lie outside the checkout, reach a regular file of at most 5 MB through no symbolic link, and come from the default branch run artefact; AI and `EIP-Config` findings are not part of it. The reusable workflow can publish the default-branch baseline and supply it to pull requests; see [Baseline for new findings only](#10-baseline-for-new-findings-only).
 - `allow-head-policy-gating` is a boolean input, `false` by default. With `policy-source: head` and `advisory-only: false`, the policy file of the pull request decides the gate, so the pull request can loosen the policy it is judged by. The workflow fails early with an error unless `allow-head-policy-gating` is `true`. The input has no effect with `policy-source: base`, or with `advisory-only: true`; the advisory `head-fallback` source arises only in an advisory run. Set it only for a repository whose pull requests are trusted to edit their own policy.
 - `advisory-only` is a boolean input. With `true`, a gate failure is reported but does not fail the job; with `false`, a gate failure fails the job.
 - Every checkout in the workflow sets `persist-credentials: false`, so no token stays in a `.git/config` file for a later step to read. The one command that needs a credential, the fetch of the `eip-version` tag in the EIP checkout, receives the token through the environment of that command only.
@@ -128,7 +128,7 @@ Five inputs are read only by the bootstrap engine and are deprecated: `test-watc
 
 ## 5) Cross-organisation token
 
-When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the deprecated bootstrap engine also checks it out for scripts; with `eip-ref` empty that checkout takes the EIP default branch, so set `eip-ref` to pin it). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
+When `eip-ref` is set, the workflow checks out the EIP repo at `eip-ref` for the Review Host source or, with `eip-version`, for its scripts and default policy (the deprecated bootstrap engine also checks it out for scripts; with `eip-ref` empty that checkout takes the EIP default branch, and `eip-ref` is what selects the Review Host rather than the bootstrap engine, so set `eip-ref` for any pinned run). The `eip-repo-token` secret is optional: without it, the checkouts use the run's own token. If the EIP repo is private and in another organisation, that token cannot read it and the checkout fails with "repository not found" (exit 128).
 
 1. Create a fine-grained personal access token, or a GitHub App installation token, restricted to the EIP repo with **Contents: Read-only**.
 2. In the caller repository, add it as the secret `EIP_REPO_READ_TOKEN`.
@@ -150,7 +150,7 @@ Rotate the token regularly and keep its scope to the one repository.
 ## 7) Recommendations for broad adoption
 
 - The **reusable workflow** is the supported integration.
-- Publish stable tags (`v1`, `v1.0.0`) so consumer repositories pin versions safely.
+- Pin a release tag by its full commit SHA, with the tag as a comment, so a consumer repository changes versions only when it chooses to.
 - Start every repository in advisory mode; enable blocking per repository once the signal is trusted.
 
 ---
@@ -336,7 +336,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `eip-version` | empty | Release tag such as `v1.2.0` (exactly `v<major>.<minor>.<patch>`). Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. |
+| `eip-version` | empty | Release tag such as `v1.2.0` (exactly `v<major>.<minor>.<patch>`). Downloads the prebuilt linux-x64 Review Host of that release. Set this or `eip-ref`. The reusable workflow also accepts a pre-release tag such as `v1.2.0-rc.1`; the action accepts only the stable form. |
 | `eip-ref` | empty | Full 40-character lower-case commit SHA to build the Review Host from (the action sets up .NET). For a commit without a release; the repository's own self-test uses it. Not combined with `eip-version`. Any 40-character SHA is accepted, including a commit that only exists in the fork network of the EIP repository, so use only a SHA you have reviewed and trust. |
 | `eip-repo-token` | the run's token | Token that reads the EIP repository. Needed only when EIP is private or in another organisation. |
 | `policy-path` | `.github/eip/policy.yml` | Repository-relative policy file, no `..`, no leading or trailing `/`. |

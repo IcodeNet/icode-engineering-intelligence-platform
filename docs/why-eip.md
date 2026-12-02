@@ -81,7 +81,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 ### 5. Every run leaves evidence
 
-**What it means.** Each run writes five artefacts. The workflow uploads them with `if: always()`, so a failed run still leaves its findings.
+**What it means.** Each run writes up to six artefacts (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `baseline.json` and `run-summary.json`). The workflow uploads them with `if: always()`, so a failed run still leaves its findings.
 
 | Artefact | Content |
 |----------|---------|
@@ -93,7 +93,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`inline` or `policy`). The workflow keeps artefacts for 14 days; Azure Blob persistence keeps them longer.
 
-**Partly built.** With a baseline file, each finding is `new` or `existing` and the run summary lists resolved findings, keyed by a line-independent fingerprint (`eip/v2`). Trends across runs are reported by the [trend report](wiki/Trend-report.md). A baseline published automatically from the default branch is planned (finding lifecycle on the [roadmap](roadmap.md)).
+**Built, with the multi-repository view planned.** With a baseline file, each finding is `new` or `existing` and the run summary lists resolved findings, keyed by a line-independent fingerprint (`eip/v2`). Trends across runs are reported by the [trend report](wiki/Trend-report.md). The reusable workflow can publish the default-branch baseline and give it to pull request runs (`publish-baseline`, `use-baseline`), and the trend report records per-finding outcomes. Remaining lifecycle work is on the [roadmap](roadmap.md).
 
 **Verify it.** Read `FingerprintHelper.cs`, `ArtifactWriter.cs`, `RunSummaryWriter.cs` and `SuppressionEngine.cs`, then download the artefacts from any run.
 

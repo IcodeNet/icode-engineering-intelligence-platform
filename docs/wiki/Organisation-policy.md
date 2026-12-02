@@ -183,13 +183,13 @@ A configured organisation policy that cannot be read is never replaced by a weak
 printf 'acme-co/orders-web\nacme-co/orders-api\n' > repos.txt
 
 # Print the planned calls; nothing is called.
-tools/rollout/onboard.sh --repos repos.txt --eip-ref v1.2.3 \
+tools/rollout/onboard.sh --repos repos.txt --eip-ref v1.2.0 \
   --org-policy-repo acme-co/eip-policy \
   --org-policy-ref 0123456789abcdef0123456789abcdef01234567 \
   --dry-run
 
 # Open the pull requests.
-tools/rollout/onboard.sh --repos repos.txt --eip-ref v1.2.3 \
+tools/rollout/onboard.sh --repos repos.txt --eip-ref v1.2.0 \
   --org-policy-repo acme-co/eip-policy \
   --org-policy-ref 0123456789abcdef0123456789abcdef01234567
 ```

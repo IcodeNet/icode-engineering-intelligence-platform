@@ -17,7 +17,7 @@ The main routes are:
 
 | Artefact | Use it for |
 |----------|-----------|
-| `findings.json` | Run metadata plus a `findings` array. Each finding has `Id`, `severity`, `Rule`, `Message`, `File`, `Line`, `Category`, `Suggestion`, `Confidence`, `Fingerprint`, `fingerprintV2`, `status` (`new` or `existing`), `RuleDocUrl` and `IsSuppressed`. |
+| `findings.json` | Run metadata plus a `findings` array. Each finding has `Id`, `severity`, `Rule`, `Message`, `File`, `Line`, `Category`, `Suggestion`, `Confidence`, `Fingerprint`, `fingerprintV2`, `status` (`new` or `existing`), `RuleDocUrl`, `IsSuppressed`, `sourcePlugin` (the producing plugin, or `null`), `advisoryOnly`, and, only when present, `fix` (a patch) and the top-level `suggestions` flag. |
 | `run-summary.json` | Small digest: repository, PR number, gate result, counts by severity and rule, duration, trend block (`RiskTier`, `RiskScore`, `TopRecurringRules`, `TopFilesByFindings`). |
 | `results.sarif` | Code Scanning and any SARIF consumer. |
 | `report.md` | Human-readable summary (the sticky comment body). |
@@ -30,7 +30,7 @@ Use the finding **fingerprint** as the de-duplication key so the same finding do
 
 ## 1. GitHub issues with the GitHub CLI
 
-Open one issue per new, active finding at or above a chosen severity. Run this in a job after the EIP review job, with `issues: write` permission and `GH_TOKEN: ${{ github.token }}`.
+Open one issue per new, active finding at or above a chosen severity. The `jq` filter drops suppressed findings and findings whose `status` is `existing`, and the fingerprint check skips a finding that already has an issue. Run this in a job after the EIP review job, with `issues: write` permission and `GH_TOKEN: ${{ github.token }}`.
 
 ```bash
 #!/usr/bin/env bash
@@ -43,6 +43,7 @@ jq -c --arg min "$MIN_SEVERITY" '
   def rank: {"Info":0,"Minor":1,"Major":2,"Blocker":3}[.];
   .findings[]
   | select((.IsSuppressed // false) | not)
+  | select((.status // "new") == "new")
   | select((.severity | rank) >= ($min | rank))' findings.json |
 while read -r f; do
   fp=$(jq -r '.Fingerprint' <<<"$f")
@@ -88,7 +89,7 @@ while read -r f; do
 done
 ```
 
-To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and set `businessContext.fetchFullContext: true` in your policy (it is off in the base policy). Your `businessContext` section replaces the base section as a whole, so also set `enabled: true`.
+To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and set `businessContext.fetchFullContext: true` in your policy (it is off in the base policy). The Review Host reads an Azure DevOps credential from `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`, or from `az login`, when it runs where one exists, such as a local run; the reusable workflow and the action pass no Azure DevOps credential, so without one the host skips the full context and the other checks still run. Your `businessContext` section replaces the base section as a whole, so also set `enabled: true`.
 
 ---
 

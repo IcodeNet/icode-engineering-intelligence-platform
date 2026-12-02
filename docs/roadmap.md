@@ -36,7 +36,7 @@ What makes the output auditable and safe to rely on.
 - Path prefixes in the boundary, test expectation and risk checks match whole path segments, so `src/app` does not match `src/application`
 - Enhanced metadata (schema v1.1) and an automated test suite with a synthetic golden set
 - Policy validation (unknown sections and keys and wrong types become `EIP-Config` findings) and a JSON Schema for editor completion
-- Run stamp: the effective-policy SHA-256, policy source and EIP version and commit in `findings.json` (schema v1.2) and `run-summary.json`
+- Run stamp: the effective-policy SHA-256, policy source and EIP version and commit in `findings.json` and `run-summary.json`
 - Workflow outputs `gate-passed`, `risk-tier` and `active-findings`, with one documented way to enforce
 
 ## Phase 3: Extensibility (delivered)
@@ -57,12 +57,12 @@ Room to grow without reworking the core.
 
 Deeper signal and the data to act on it.
 
-- AI code review (Azure AI Foundry / Azure OpenAI, OpenAI, or an OpenAI-compatible server), advisory only
+- AI code review (Azure AI Foundry / Azure OpenAI, OpenAI, an OpenAI-compatible server, Anthropic or Ollama), advisory only
 - Provider-neutral AI client: `ai.provider` (`azure-openai`, `openai`, `openai-compatible`, `anthropic`, `ollama`), `ai.model`, `ai.timeoutSeconds`, an endpoint guard and the `ai.allowedHosts` allow-list for `ai.baseUrl`, and `ai.responseFormat` (`json-object` by default); the clients use the stable OpenAI SDK or the official Anthropic SDK, never follow redirects, and a host-side validator checks every AI finding against the diff (file, line, severity cap, text lengths); see [ai-providers.md](ai-providers.md)
 - AI governance: `ai.allowedProviders` and `ai.allowedModels` (exact names or a trailing `*`) beside `ai.allowedHosts`, an `ai.fallback` chain that runs only on a timeout, HTTP 429, an HTTP 5xx status or a network failure and shares the single `ai.timeoutSeconds` deadline, and `ai.maxCostPerRun` as a hard cost stop; a refusal makes no call, adds an Info `EIP-Config` finding and records a reason, and `Ai.Chain` in `run-summary.json` records each provider tried; see [ai-providers.md](ai-providers.md#governance)
 - Secret and PII redaction before AI calls, covering the diff, the pull request title and body and work-item text; cost and token budgets
 - AI evaluation harness: 15 labelled synthetic pull requests (defect, clean, prompt-injection and redaction cases), record and replay through the real parser, validator and redaction, a matcher and scorer with precision, recall, injection compliance, schema validity, cost and latency, a scorecard artefact, a redaction canary test for every provider and a `workflow_dispatch` live run under a budget; the recordings in the repository are synthetic and no live scorecard is published yet; see [ai-evaluation.md](ai-evaluation.md)
-- AI audit block in `run-summary.json` (schema 1.2): deployment, prompt hash and version, tokens, estimated cost from policy rates, truncation, redaction counts, finding counts, request attempts, response format, finish reason and the validator's drop counts; `ai.minConfidence` applied by the host
+- AI audit block in `run-summary.json`: deployment, prompt hash and version, tokens, estimated cost from policy rates, truncation, redaction counts, finding counts, request attempts, response format, finish reason and the validator's drop counts; `ai.minConfidence` applied by the host
 - Per-path AI system prompt overrides (for example a React front end and a .NET API in one repository)
 - Finding persistence in Azure Blob Storage
 - `run-summary.json` with trend aggregates, and a reusable trend report workflow that aggregates the run summaries and findings of recent runs (gate result by week, rules, files, risk tiers, suppressions, AI status and cost) into Markdown, a static HTML dashboard and JSON, and records per-finding outcomes per pull request in `outcomes.json`; see [Trend report](wiki/Trend-report.md)
@@ -89,7 +89,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 
 | Capability | What it adds |
 |-----------|--------------|
-| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Trends across runs are in the [trend report](wiki/Trend-report.md). Per-finding outcomes (fixed, suppressed or present at merge or close, with a fix rate per rule) are in the trend report. Remaining: the workflow publishes the default branch baseline automatically. |
+| **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file). Trends across runs are in the [trend report](wiki/Trend-report.md). Per-finding outcomes (fixed, suppressed or present at merge or close, with a fix rate per rule) are in the trend report. |
 | **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
 | **Leadership dashboard** | Aggregate run summaries across repositories into risk, quality and trend views. |
 | **Suggested fixes** | Partly delivered: custom rules with a `replacement` carry a patch and can post it as a suggestion on the pull request. Remaining: patches for built-in rules where the fix is exact. |

@@ -70,7 +70,7 @@ The job fails only when both switches allow it and an active finding reaches the
 
 ## EIP ref and version pinning
 
-- **Use one value in two places.** `uses: ...@<ref>` selects the workflow file; `eip-ref: <ref>` selects the Review Host that is built. Set both to the same full commit SHA or tag.
+- **Use one value in two places.** `uses: ...@<ref>` selects the workflow file; `eip-ref: <ref>` selects the Review Host that is built. Set both to the same full commit SHA (recommended; a tag name is accepted, but a moved tag moves the scripts with it).
 - **Use a full SHA.** A short SHA does not resolve in `uses:`.
 - **Do not use a branch in production.** A branch moves with every EIP commit, so two runs of the same pull request can behave differently.
 - **Check what ran.** The step `Log EIP ref and commit` prints `EIP ref (input)` and `EIP commit SHA`.
