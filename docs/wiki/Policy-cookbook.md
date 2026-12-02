@@ -32,6 +32,7 @@ Defaults that matter when you write a section:
 | `report` | `sequenceDiagram.enabled` | On: `report.md` carries the [call view of changed code](#call-view-of-changed-code) |
 | `report` | `reviewEffort.enabled` | On: the run writes the [review effort](#review-effort) estimate |
 | `report` | `walkthrough.enabled` | On: `report.md` and the comment carry the [walkthrough](#walkthrough) table |
+| `report` | `relatedPullRequests.enabled` | On: `report.md` and the comment list [related pull requests](#related-pull-requests) |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
@@ -483,6 +484,29 @@ report:
 - **What changed.** The counts by kind (source, test, config, docs, generated, binary), the files the change adds and deletes (three named, then a count) and the largest file of a row with more than one. A deleted file is not analysed, so it adds no file or line to its row; its removed lines show after its name.
 - **Paths.** A path from the pull request is shown as a code span cut to 200 characters, without backticks or format characters, and with any pipe escaped, so it cannot break the table.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the walkthrough on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the walkthrough stays on.
+
+## Related pull requests
+
+`report.md`, and so the sticky comment, carries a collapsed "Related pull requests" list: at most five pull requests merged into the base branch in the last 90 days that touched the same files or modules as the change. It is read from the local git history of the checkout, not by AI and not from an API, needs no token, fetches nothing, keeps nothing after the run, adds no finding and never affects the gate, so it is on by default.
+
+```yaml
+report:
+  relatedPullRequests:
+    enabled: false   # default true
+```
+
+```markdown
+- [#12](https://github.com/acme-co/acme-orders-web/pull/12) Split checkout and pricing · merged YYYY-MM-DD · touched 2 of these files
+- [#9](https://github.com/acme-co/acme-orders-web/pull/9) Fix rounding in checkout · merged YYYY-MM-DD · touched 1 of these files
+- [#15](https://github.com/acme-co/acme-orders-web/pull/15) Add order status · merged YYYY-MM-DD · touched 0 of these files, 1 of these modules
+```
+
+- **Source.** One `git log --first-parent` pass over the base commit of the pull request, so each entry is a commit on the base branch and the commits of the pull request itself are not read. A squash merge names its pull request with a trailing `(#n)` in the subject, and its title is the subject before it; a merge commit is named `Merge pull request #n from …`, and its title is the first line of its body. A commit in neither form, such as a rebase merge, names no pull request and is not listed. The files of a merge commit are its changes against the first parent.
+- **What relates.** The changed files that count towards the [review effort](#review-effort) estimate are compared, so documentation, config-only, generated and binary files relate no pull request. A module is the first two directory levels, as the estimate counts them; files at the repository root share no module. The pull request under review and any pull request merged more than 90 days before the run are left out, and a number is listed once.
+- **Order and cap.** Most shared files first, then most shared modules, then the most recent merge, then the higher number. At most five show; the summary line counts them.
+- **Each line.** The number links to `https://github.com/<org>/<repo>/pull/<n>`, built from the repository of the run and the number only; with no valid repository slug the number shows without a link. The title is untrusted text from an earlier pull request: format characters go, control characters and white space fold to one space, it is cut to 100 characters and escaped like every other text of the report, so it cannot form a link, HTML, a mention or a line of its own. The date is the commit date of the merge on the base branch, in UTC.
+- **Checkout depth.** A shallow checkout (`fetch-depth` other than `0`) does not hold the history, so the list is left out and one `Report.RelatedPullRequests` analysis limit says so. A history that cannot be read or is not read in time, or a log of more than 5,000 commits, also records the limit. See [Troubleshooting](Troubleshooting.md#why-does-my-report-say-analysis-was-limited).
+- **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the list on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the list stays on.
 
 ## Suppressions with expiry
 

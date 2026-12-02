@@ -117,6 +117,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithExpectedRelatedPullRequests_MatchesThem()
+    {
+        // A case with expected_related_prs.md must produce exactly that related pull requests section of report.md (and its limit lines).
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedRelatedPullRequests(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).RelatedPullRequests);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: related pull requests differ.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 2, $"Only {checkedCases} golden case(s) carry expected related pull requests.");
+        Assert.False(failures.Count > 0, "Golden related pull request mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EveryGoldenCase_NamesOnlyKnownSkills()
     {
         foreach (var name in GoldenTestRunner.DiscoverCaseNames())

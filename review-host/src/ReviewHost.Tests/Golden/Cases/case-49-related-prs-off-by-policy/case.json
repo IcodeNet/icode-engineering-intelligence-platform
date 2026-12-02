@@ -1,0 +1,125 @@
+{
+  "description": "acme-orders-web: the change and history of case 48 with report.relatedPullRequests.enabled false, so report.md lists no related pull requests.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "pullRequestNumber": 50,
+  "repository": "acme-co/acme-orders-web",
+  "changedFiles": [
+    "src/orders/checkout.ts",
+    "src/orders/pricing.ts",
+    "README.md"
+  ],
+  "unifiedDiff": [
+    "diff --git a/src/orders/checkout.ts b/src/orders/checkout.ts",
+    "index 1111111..2222222 100644",
+    "--- a/src/orders/checkout.ts",
+    "+++ b/src/orders/checkout.ts",
+    "@@ -1,2 +1,3 @@",
+    " export const a = 1;",
+    "+export const b = 2;",
+    " export const c = 3;",
+    "diff --git a/src/orders/pricing.ts b/src/orders/pricing.ts",
+    "index 3333333..4444444 100644",
+    "--- a/src/orders/pricing.ts",
+    "+++ b/src/orders/pricing.ts",
+    "@@ -1 +1,2 @@",
+    " export const p = 1;",
+    "+export const q = 2;",
+    "diff --git a/README.md b/README.md",
+    "index 5555555..6666666 100644",
+    "--- a/README.md",
+    "+++ b/README.md",
+    "@@ -1 +1,2 @@",
+    " # acme-orders-web",
+    "+More text."
+  ],
+  "gitHistory": [
+    {
+      "daysAgo": 120,
+      "subject": "Rework checkout totals (#3)",
+      "files": [
+        "src/orders/checkout.ts",
+        "src/orders/pricing.ts"
+      ]
+    },
+    {
+      "daysAgo": 80,
+      "subject": "Add pricing rules (#7)",
+      "files": [
+        "src/orders/pricing.ts"
+      ]
+    },
+    {
+      "daysAgo": 70,
+      "subject": "Merge pull request #9 from acme-co/checkout-split",
+      "body": "Split checkout and pricing\n\nMoves the shared totals.",
+      "merge": true,
+      "files": [
+        "src/orders/checkout.ts",
+        "src/orders/pricing.ts",
+        "src/orders/totals.ts"
+      ]
+    },
+    {
+      "daysAgo": 60,
+      "subject": "Fix rounding in checkout (#11)",
+      "files": [
+        "src/orders/checkout.ts"
+      ]
+    },
+    {
+      "daysAgo": 50,
+      "subject": "Tidy the README (#12)",
+      "files": [
+        "README.md",
+        "docs/guide.md"
+      ]
+    },
+    {
+      "daysAgo": 45,
+      "subject": "Add billing export (#13)",
+      "files": [
+        "src/billing/export.ts"
+      ]
+    },
+    {
+      "daysAgo": 40,
+      "subject": "Add order notes (#14)",
+      "files": [
+        "src/orders/notes.ts"
+      ]
+    },
+    {
+      "daysAgo": 30,
+      "subject": "Bump a helper without a pull request",
+      "files": [
+        "src/orders/checkout.ts"
+      ]
+    },
+    {
+      "daysAgo": 20,
+      "subject": "Handle [refunds](https://example.invalid/x) <!-- hidden --> </details> @acme-co/admins `code` | pipe‮ and a very long tail that keeps going on and on past the hundred character limit of the list (#15)",
+      "files": [
+        "src/orders/refunds.ts",
+        "src/orders/checkout.ts"
+      ]
+    },
+    {
+      "daysAgo": 10,
+      "subject": "Add order status (#16)",
+      "files": [
+        "src/orders/status.ts"
+      ]
+    },
+    {
+      "daysAgo": 5,
+      "subject": "Early commit of this change (#50)",
+      "files": [
+        "src/orders/checkout.ts",
+        "src/orders/pricing.ts"
+      ]
+    }
+  ],
+  "policyYaml": "prRisk:\n  enabled: false\nreport:\n  relatedPullRequests:\n    enabled: false\n"
+}

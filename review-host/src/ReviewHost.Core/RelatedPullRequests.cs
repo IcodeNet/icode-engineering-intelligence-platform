@@ -1,0 +1,127 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ReviewHost.Core;
+
+/// <summary>
+/// One merged pull request that touched the files or modules of the change under review: its number, its title as the merge commit gives it (untrusted text),
+/// the commit time of the merge on the base branch, and how many of the changed files and modules it touched.
+/// </summary>
+public sealed record RelatedPullRequest(int Number, string Title, DateTimeOffset MergedAt, int SharedFiles, int SharedModules);
+
+/// <summary>The related pull requests of a run, in list order, and the repository (<c>owner/name</c>) their links point to, or null for no links.</summary>
+public sealed record RelatedPullRequestList(string? Repository, IReadOnlyList<RelatedPullRequest> Items);
+
+/// <summary>
+/// Writes the collapsed "Related pull requests" section of <c>report.md</c>: at most <see cref="MaxItems"/> merged pull requests, each a link built from
+/// the repository slug and the validated number, the escaped title, the merge date and the number of shared files. No URL is taken from text.
+/// </summary>
+public static class RelatedPullRequestsMarkdown
+{
+    /// <summary>The area of the analysis limits this section records.</summary>
+    public const string LimitArea = "Report.RelatedPullRequests";
+
+    /// <summary>At most this many pull requests are listed.</summary>
+    public const int MaxItems = 5;
+
+    /// <summary>A title is cut to this many characters before it is escaped.</summary>
+    public const int TitleMax = 100;
+
+    /// <summary>Only pull requests merged in this many days before the run are listed.</summary>
+    public const int WindowDays = 90;
+
+    /// <summary>The title shown when the merge commit gives none.</summary>
+    public const string NoTitle = "(no title)";
+
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
+
+    // owner/name as GitHub allows them: an owner of letters, digits and single hyphens, a name of letters, digits, '.', '_' and '-'.
+    private static readonly Regex RepositorySlug = new(
+        @"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9._-]{1,100}$",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary>True when <paramref name="repository"/> is an <c>owner/name</c> slug that can go into a link as it is.</summary>
+    public static bool IsValidRepository(string? repository)
+    {
+        if (string.IsNullOrEmpty(repository) || !RepositorySlug.IsMatch(repository))
+            return false;
+        var name = repository[(repository.IndexOf('/') + 1)..];
+        return name != "." && name != "..";
+    }
+
+    /// <summary>The pull request URL of this repository, or null when the slug is not valid or the number is not positive.</summary>
+    public static string? PullRequestUrl(string? repository, int number)
+    {
+        if (number <= 0 || !IsValidRepository(repository))
+            return null;
+        return string.Create(CultureInfo.InvariantCulture, $"https://github.com/{repository}/pull/{number}");
+    }
+
+    /// <summary>
+    /// An untrusted title as inline text: format characters (such as a right-to-left override) go, control characters and runs of white space fold to one
+    /// space, the text is cut to <see cref="TitleMax"/> characters with an ellipsis and then escaped with <see cref="MarkdownText.Escape"/>, so it cannot
+    /// form a link, an image, HTML, a mention or a line of its own. An empty title is <see cref="NoTitle"/>.
+    /// </summary>
+    public static string TitleText(string? title)
+    {
+        var sb = new StringBuilder();
+        var space = false;
+        foreach (var c in title ?? "")
+        {
+            if (char.GetUnicodeCategory(c) == UnicodeCategory.Format)
+                continue;
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                space = sb.Length > 0;
+                continue;
+            }
+            if (space)
+                sb.Append(' ');
+            space = false;
+            sb.Append(c);
+        }
+        var flat = sb.ToString();
+        if (flat.Length > TitleMax)
+        {
+            var cut = TitleMax - 1;
+            // Never split a surrogate pair.
+            if (char.IsHighSurrogate(flat[cut - 1]))
+                cut--;
+            flat = flat[..cut].TrimEnd() + "…";
+        }
+        return flat.Length == 0 ? NoTitle : MarkdownText.Escape(flat);
+    }
+
+    /// <summary>One list line: the linked number, the title, the merge date (UTC) and the shared files, with the shared modules when no file is shared.</summary>
+    public static string Line(string? repository, RelatedPullRequest pr)
+    {
+        var number = pr.Number.ToString(CultureInfo.InvariantCulture);
+        var url = PullRequestUrl(repository, pr.Number);
+        var reference = url == null ? $"#{number}" : $"[#{number}]({url})";
+        var date = pr.MergedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var touched = string.Create(CultureInfo.InvariantCulture, $"touched {pr.SharedFiles} of these files");
+        if (pr.SharedFiles == 0)
+            touched += string.Create(CultureInfo.InvariantCulture, $", {pr.SharedModules} of these modules");
+        return $"- {reference} {TitleText(pr.Title)} · merged {date} · {touched}";
+    }
+
+    /// <summary>Appends the section, with a blank line after it, when <paramref name="related"/> has an item. Appends nothing otherwise.</summary>
+    public static void AppendSection(List<string> lines, RelatedPullRequestList? related)
+    {
+        if (related == null || related.Items.Count == 0)
+            return;
+        var items = related.Items.Take(MaxItems).ToList();
+        lines.Add("<details>");
+        lines.Add(string.Create(CultureInfo.InvariantCulture, $"<summary><strong>Related pull requests ({items.Count})</strong></summary>"));
+        lines.Add("");
+        lines.Add(string.Create(CultureInfo.InvariantCulture,
+            $"Pull requests merged into the base branch in the last {WindowDays} days that touched the same files or modules as this change, most shared files first, then most shared modules, then the most recent. Read from the git history, not by AI."));
+        lines.Add("");
+        foreach (var pr in items)
+            lines.Add(Line(related.Repository, pr));
+        lines.Add("");
+        lines.Add("</details>");
+        lines.Add("");
+    }
+}

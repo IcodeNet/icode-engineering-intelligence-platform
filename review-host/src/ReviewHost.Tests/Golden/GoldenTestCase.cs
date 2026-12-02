@@ -26,6 +26,18 @@ public sealed class GoldenCaseInput
 
     /// <summary>Optional number of findings that suppressions (inline markers or policy) must remove from the active list.</summary>
     public int? ExpectSuppressed { get; set; }
+
+    /// <summary>Optional number of the pull request under review; the related pull requests leave it out.</summary>
+    public int? PullRequestNumber { get; set; }
+
+    /// <summary>Optional repository slug (<c>owner/name</c>) that related pull request links point to.</summary>
+    public string? Repository { get; set; }
+
+    /// <summary>
+    /// Optional base-branch history, oldest first. When set, the engine builds a git repository with these commits (dated relative to
+    /// <see cref="GoldenCaseEngine.ReferenceNow"/>) and lists the related pull requests from it with the base commit at its tip.
+    /// </summary>
+    public GoldenHistoryCommit[] GitHistory { get; set; } = [];
     [System.Text.Json.Serialization.JsonConverter(typeof(UnifiedDiffConverter))]
     public string? UnifiedDiff { get; set; }
     public string PolicyYaml { get; set; } = """
@@ -35,6 +47,25 @@ public sealed class GoldenCaseInput
           warnIfDiffLinesOver: 5000
           warnIfDeletesUnderPaths: []
         """;
+}
+
+/// <summary>One commit of a golden case's synthetic base-branch history.</summary>
+public sealed class GoldenHistoryCommit
+{
+    /// <summary>Days before <see cref="GoldenCaseEngine.ReferenceNow"/> at which the commit lands on the base branch.</summary>
+    public int DaysAgo { get; set; }
+
+    /// <summary>The commit subject, for example <c>Add pricing rules (#12)</c> or <c>Merge pull request #12 from acme-co/pricing</c>.</summary>
+    public string Subject { get; set; } = "";
+
+    /// <summary>Optional commit body; for a merge commit its first line is the pull request title.</summary>
+    public string? Body { get; set; }
+
+    /// <summary>Paths the commit changes.</summary>
+    public string[] Files { get; set; } = [];
+
+    /// <summary>True for a merge commit: the files change on a side branch that is merged with <c>--no-ff</c>.</summary>
+    public bool Merge { get; set; }
 }
 
 /// <summary>
