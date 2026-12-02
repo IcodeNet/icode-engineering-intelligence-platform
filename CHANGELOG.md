@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Fixed
+
+- **Live verification fetches with the runner architecture.** `eip-live-verify.yml` ran `fetch-review-host.sh` with an environment that dropped `RUNNER_ARCH`, so the release check failed with "RUNNER_ARCH is not set". The script now sets `RUNNER_ARCH` for each fetch, and the release check verifies both architectures: it downloads `linux-x64` and `linux-arm64`, checks the checksum, build provenance and SBOM attestation of each (records `release-download-arm64` and `release-sbom-attestation-arm64` next to the existing ones), and runs `--version` for the binary of the runner's own architecture, taken from `RUNNER_ARCH` or, when that is unset, from the machine architecture. A release without arm64 assets reports the arm64 records as unavailable.
+
 ### Changed
 
 - **Bootstrap engine deprecated; `engine` input.** The reusable workflow takes an `engine` input, `reviewhost` (default) or `bootstrap`; any other value fails the run. `reviewhost` runs the Review Host and needs `eip-ref`. `bootstrap` runs the deprecated bootstrap engine with a deprecation warning, needs an empty `eip-ref` and runs only with `advisory-only: true`; a gating run is refused. The check runs in the first step of the review job, before any checkout. The bootstrap engine is planned for removal one release later. The composite action has no bootstrap engine and no `engine` input.

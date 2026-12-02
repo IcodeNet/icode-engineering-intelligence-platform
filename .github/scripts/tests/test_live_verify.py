@@ -37,7 +37,7 @@ class Env(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.env = {"GITHUB_REPOSITORY": "acme-co/acme-eip", "GITHUB_RUN_ID": "42", "GITHUB_SERVER_URL": "https://github.com",
-                    "GITHUB_SHA": "0" * 40, "EIP_LV_RESULTS": os.path.join(self.tmp.name, "results")}
+                    "GITHUB_SHA": "0" * 40, "EIP_LV_RESULTS": os.path.join(self.tmp.name, "results"), "RUNNER_ARCH": "X64"}
 
     def record(self, check_id):
         return json.loads(Path(self.env["EIP_LV_RESULTS"], check_id + ".json").read_text())
@@ -282,6 +282,148 @@ class ReleaseTests(Env):
                 mock.patch.object(lv, "version_of", lambda b: (0, "EIP Review Host 1.2.3+other")):
             self.assertEqual(lv.release_check(self.env), 1)
         self.assertEqual(self.record("release-binary-version")["result"], "fail")
+
+
+class RunnerArchTests(unittest.TestCase):
+    def test_environment_value_wins(self):
+        with mock.patch.object(lv.platform, "machine", return_value="x86_64"):
+            self.assertEqual(lv.runner_arch({"RUNNER_ARCH": "ARM64"}), "ARM64")
+
+    def test_machine_mapping_when_unset(self):
+        for machine, expected in (("x86_64", "X64"), ("AMD64", "X64"), ("aarch64", "ARM64"), ("arm64", "ARM64"), ("riscv64", "")):
+            with mock.patch.object(lv.platform, "machine", return_value=machine):
+                self.assertEqual(lv.runner_arch({}), expected, machine)
+                self.assertEqual(lv.runner_arch({"RUNNER_ARCH": " "}), expected, machine)
+
+    def test_fetch_script_environment_carries_runner_arch(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen.update(kwargs["env"])
+            return mock.Mock(returncode=0, stdout=b"done", stderr=b"")
+        with mock.patch.object(lv.subprocess, "run", fake_run):
+            self.assertEqual(lv.fetch_script({"EIP_VERSION": "v1.2.3", "RUNNER_ARCH": "ARM64"}), (0, "done"))
+        self.assertEqual(seen["RUNNER_ARCH"], "ARM64")
+        self.assertEqual(seen["EIP_VERSION"], "v1.2.3")
+
+
+class ReleaseArchitectureTests(Env):
+    """Both architectures are downloaded and verified; only the binary of the runner's own architecture runs."""
+    COMMIT = "c" * 40
+
+    def stub(self, arm64=True, arm64_fetch_fails=False, version=None):
+        import hashlib
+        self.fetches, self.attested, self.versions = [], [], []
+        names = [lv.archive_of("linux-x64"), lv.sbom_of("linux-x64")]
+        if arm64:
+            names += [lv.archive_of("linux-arm64"), lv.sbom_of("linux-arm64")]
+        sbom_bytes = json.dumps(SBOM).encode()
+
+        def archive_bytes(name):
+            return ("archive " + name).encode()
+
+        def fake_gh(args, env=None, binary=False):
+            if args[0] == "release":
+                dest = Path(args[args.index("--dir") + 1])
+                dest.mkdir(parents=True)
+                for name in names:
+                    if name.endswith(".tar.gz"):
+                        (dest / name).write_bytes(archive_bytes(name))
+                        (dest / (name + ".sha256")).write_text(hashlib.sha256(archive_bytes(name)).hexdigest())
+                    else:
+                        (dest / name).write_bytes(sbom_bytes)
+                        (dest / (name + ".sha256")).write_text(hashlib.sha256(sbom_bytes).hexdigest())
+                return ""
+            if args[0] == "attestation":
+                self.attested.append(os.path.basename(args[2]))
+                return verify_output(statement(digest=hashlib.sha256(Path(args[2]).read_bytes()).hexdigest()))
+            path = args[1]
+            if path.endswith("/releases?per_page=10"):
+                return json.dumps([{"tag_name": "v1.2.3"}])
+            if "/releases/tags/" in path:
+                return json.dumps({"html_url": "https://github.com/acme-co/acme-eip/releases/tag/v1.2.3",
+                                   "assets": [{"name": n} for n in names + [n + ".sha256" for n in names]]})
+            if "/commits/" in path:
+                return json.dumps({"sha": self.COMMIT})
+            raise lv.GhError("unexpected " + path)
+
+        def fake_fetch(values):
+            self.fetches.append(values)
+            if arm64_fetch_fails and values["RUNNER_ARCH"] == "ARM64":
+                return 1, "::error::build provenance verification failed for eip-review-host-linux-arm64.tar.gz"
+            os.makedirs(values["EIP_DEST_DIR"])
+            Path(values["EIP_DEST_DIR"], "ReviewHost").write_text("x")
+            return 0, "done"
+
+        def fake_version(binary):
+            self.versions.append(binary)
+            return 0, version or "EIP Review Host 1.2.3+" + "c" * 12
+        for patch in (mock.patch.object(lv, "run_gh", fake_gh), mock.patch.object(lv, "fetch_script", fake_fetch),
+                      mock.patch.object(lv, "version_of", fake_version)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_both_architectures_pass_and_the_script_gets_each_runner_arch(self):
+        self.stub()
+        self.assertEqual(lv.release_check(self.env), 0)
+        for cid in ("release-download", "release-download-arm64", "release-sbom-attestation",
+                    "release-sbom-attestation-arm64", "release-binary-version"):
+            self.assertEqual(self.record(cid)["result"], "pass", cid)
+        self.assertEqual([f["RUNNER_ARCH"] for f in self.fetches], ["X64", "ARM64"])
+        self.assertEqual(len({f["EIP_DEST_DIR"] for f in self.fetches}), 2)
+        self.assertEqual(self.attested, [lv.archive_of("linux-x64"), lv.archive_of("linux-arm64")])
+        self.assertIn("linux-arm64", self.record("release-download-arm64")["detail"])
+
+    def test_unset_runner_arch_falls_back_to_the_machine(self):
+        self.env.pop("RUNNER_ARCH")
+        self.stub()
+        with mock.patch.object(lv.platform, "machine", return_value="x86_64"):
+            self.assertEqual(lv.release_check(self.env), 0)
+        self.assertEqual([f["RUNNER_ARCH"] for f in self.fetches], ["X64", "ARM64"])
+
+    def test_only_the_native_binary_runs(self):
+        self.stub()
+        lv.release_check(self.env)
+        self.assertEqual(len(self.versions), 1)
+        self.assertIn("bin-linux-x64", self.versions[0])
+        self.env["RUNNER_ARCH"] = "ARM64"
+        self.tmp2 = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp2.cleanup)
+        self.env["EIP_LV_RESULTS"] = os.path.join(self.tmp2.name, "results")
+        self.stub()
+        lv.release_check(self.env)
+        self.assertEqual(len(self.versions), 1)
+        self.assertIn("bin-linux-arm64", self.versions[0])
+        self.assertIn("ARM64", self.record("release-binary-version")["detail"])
+
+    def test_unknown_runner_architecture_leaves_the_version_check_unavailable(self):
+        self.env["RUNNER_ARCH"] = "ARM"
+        self.stub()
+        self.assertEqual(lv.release_check(self.env), 0)
+        self.assertEqual(self.record("release-binary-version")["result"], "unavailable")
+        self.assertEqual(self.record("release-download-arm64")["result"], "pass")
+
+    def test_release_without_arm64_assets_marks_only_the_arm64_records_unavailable(self):
+        self.stub(arm64=False)
+        self.assertEqual(lv.release_check(self.env), 0)
+        self.assertEqual(self.record("release-download-arm64")["result"], "unavailable")
+        self.assertEqual(self.record("release-sbom-attestation-arm64")["result"], "unavailable")
+        self.assertEqual(self.record("release-download")["result"], "pass")
+        self.assertEqual(self.record("release-binary-version")["result"], "pass")
+        self.assertEqual([f["RUNNER_ARCH"] for f in self.fetches], ["X64"])
+
+    def test_arm64_failure_fails_only_the_arm64_download(self):
+        self.stub(arm64_fetch_fails=True)
+        self.assertEqual(lv.release_check(self.env), 1)
+        self.assertEqual(self.record("release-download-arm64")["result"], "fail")
+        self.assertIn("linux-arm64", self.record("release-download-arm64")["detail"])
+        self.assertEqual(self.record("release-download")["result"], "pass")
+        self.assertEqual(self.record("release-binary-version")["result"], "pass")
+
+    def test_the_summary_lists_the_arm64_rows(self):
+        ids = [check[0] for check in lv.CHECKS]
+        for cid in ("release-download-arm64", "release-sbom-attestation-arm64"):
+            self.assertIn(cid, ids)
 
 
 class CodeScanningTests(Env):
