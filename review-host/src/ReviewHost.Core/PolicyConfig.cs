@@ -295,6 +295,13 @@ public sealed record ReportReviewEffortConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>report.walkthrough</c> key: whether <c>report.md</c>, and so the pull request comment, carries the walkthrough table of the changed files by area. On by default.</summary>
+public sealed record ReportWalkthroughConfig
+{
+    /// <summary><c>report.walkthrough.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 

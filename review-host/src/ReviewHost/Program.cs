@@ -278,9 +278,13 @@ metadata = metadata with
 // optional routing.json from CODEOWNERS + changed files
 var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChangedFiles);
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
+// report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
+var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
+    ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff)
+    : null;
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

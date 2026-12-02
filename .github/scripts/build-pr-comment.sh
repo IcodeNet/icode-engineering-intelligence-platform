@@ -1,12 +1,33 @@
 #!/usr/bin/env bash
 # Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
-# severity, gate result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the collapsed risk
-# rationale (a plain-English paragraph and the triggered signals) and "What is EIP?", then report.md.
+# severity, gate result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
+# table that report.md carries between its markers, the collapsed risk rationale (a plain-English paragraph and the triggered
+# signals) and "What is EIP?", then the rest of report.md.
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 set -euo pipefail
 [[ -f report.md ]] || exit 0
 marker='<!-- REVIEW_HOST_REPORT -->'
+# report_part <block|rest>: the walkthrough section of report.md (the lines between its start and end markers), or report.md
+# without it. Only a whole-line start marker followed by a whole-line end marker makes a section; otherwise block is empty
+# and rest is report.md as it is. A trailing carriage return is ignored when the markers are matched.
+report_part() {
+  awk -v mode="$1" -v s='<!-- eip-walkthrough:start -->' -v e='<!-- eip-walkthrough:end -->' '
+    { raw[NR] = $0; key = $0; sub(/\r$/, "", key); keys[NR] = key }
+    END {
+      a = 0; b = 0
+      for (i = 1; i <= NR; i++) {
+        if (!a && keys[i] == s) a = i
+        else if (a && !b && keys[i] == e) b = i
+      }
+      if (!b) a = 0
+      for (i = 1; i <= NR; i++) {
+        inside = (a && i >= a && i <= b)
+        if (mode == "block" && inside && i != a && i != b) print raw[i]
+        else if (mode == "rest" && !inside && !(a && i == b + 1 && keys[i] == "")) print raw[i]
+      }
+    }' report.md
+}
 # Python helpers shared by the two summary steps below: escaping of untrusted text, a tolerant JSON reader and a
 # one-line cut. Output errors are replaced, so a lone surrogate in an artefact cannot stop a step.
 read -r -d '' py_common <<'PY' || true
@@ -488,6 +509,12 @@ PY
     printf '%s\n' "$summary_table" | sed '/./,$!d'
     echo ""
   fi
+  # The walkthrough of the changed files by area (report.walkthrough.enabled), written by the Review Host into report.md.
+  walkthrough_md="$(report_part block)"
+  if [[ -n "${walkthrough_md//[[:space:]]/}" ]]; then
+    printf '%s\n' "$walkthrough_md"
+    echo ""
+  fi
   echo "<details>"
   echo "<summary>Why EIP identified this PR as <strong>${risk_tier}</strong> risk</summary>"
   echo ""
@@ -516,6 +543,10 @@ PY
   echo "Findings are advisory by default. This check complements lint, unit tests, end-to-end tests, security scanners and your CI pipelines."
   echo "</details>"
   echo ""
-  cat report.md
+  if [[ -n "${walkthrough_md:-}" ]]; then
+    report_part rest
+  else
+    cat report.md
+  fi
   echo ""
 } > pr-comment.md

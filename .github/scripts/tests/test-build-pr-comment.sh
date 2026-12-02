@@ -3,7 +3,8 @@
 # run-summary.json cannot inject Markdown or HTML; the caller workflow banner follows the marker; the header line and the
 # findings table match their snapshot, the table stops at 20 rows, and a run with no active finding has no table; the
 # collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
-# older run summaries.
+# older run summaries; the walkthrough section of report.md moves to after the findings table, and only a whole-line pair
+# of markers moves anything.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -460,5 +461,92 @@ why_no_signals
 why_hostile
 why_older
 why_deletes_only
+
+# The walkthrough section that the Review Host writes into report.md shows after the findings table and before the "Why"
+# section, and the rest of report.md follows without it.
+walk_report() { # walk_report <dir> <line ending: lf|crlf>
+  local eol=$'\n'
+  [[ "$2" == crlf ]] && eol=$'\r\n'
+  {
+    printf '# EIP Review Report%s%s' "$eol" "$eol"
+    printf '**Repository:** acme-co/acme-orders-web%s%s' "$eol" "$eol"
+    printf '<!-- eip-walkthrough:start -->%s' "$eol"
+    printf '### Walkthrough%s%s' "$eol" "$eol"
+    printf '| Area | Files | Lines | What changed |%s' "$eol"
+    printf '| --- | --- | --- | --- |%s' "$eol"
+    printf '| `src/orders` | 3 | +120 / \xe2\x88\x9230 | 2 source, 1 test; adds `pricing.ts` |%s' "$eol"
+    printf '<!-- eip-walkthrough:end -->%s%s' "$eol" "$eol"
+    printf 'No findings.'
+  } > "$1/report.md"
+}
+
+walk_check() { # walk_check <name> <condition result 0|1> <detail>
+  if [[ "$2" == 0 ]]; then
+    echo "ok   - $1"
+  else
+    echo "FAIL - $1: $3"
+    failures=$((failures + 1))
+  fi
+}
+
+walk_order() {
+  local dir="${root}/walk-order"
+  mkdir -p "${dir}"
+  walk_report "${dir}" lf
+  echo '{"PrRiskMetrics":{"RiskTier":"Low","TriggeredSignals":[]}}' > "${dir}/run-summary.json"
+  echo '{"findings":[{"severity":"Minor","Rule":"Custom-x","Message":"m","File":"src/orders/pricing.ts","Line":3}]}' > "${dir}/findings.json"
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  local c="${dir}/pr-comment.md"
+  local table walk why rest
+  table="$(grep -n '^| Severity | Rule' "$c" | cut -d: -f1)"
+  walk="$(grep -n '^### Walkthrough$' "$c" | cut -d: -f1)"
+  why="$(grep -n '^<summary>Why EIP' "$c" | cut -d: -f1)"
+  rest="$(grep -n '^# EIP Review Report$' "$c" | cut -d: -f1)"
+  [[ -n "$table" && -n "$walk" && -n "$why" && -n "$rest" && "$table" -lt "$walk" && "$walk" -lt "$why" && "$why" -lt "$rest" ]]
+  walk_check walk-order "$?" "table=${table} walk=${walk} why=${why} rest=${rest}"
+  [[ "$(grep -c '^### Walkthrough$' "$c")" == 1 && "$(grep -c 'eip-walkthrough' "$c")" == 0 ]]
+  walk_check walk-once-without-markers "$?" "$(grep -n 'Walkthrough\|eip-walkthrough' "$c")"
+  local expected
+  expected="$(printf '### Walkthrough\n\n| Area | Files | Lines | What changed |\n| --- | --- | --- | --- |\n| `src/orders` | 3 | +120 / \xe2\x88\x9230 | 2 source, 1 test; adds `pricing.ts` |\n\n<details>')"
+  [[ "$(sed -n "${walk},$((walk + 6))p" "$c")" == "$expected" ]]
+  walk_check walk-snapshot "$?" "$(sed -n "${walk},$((walk + 6))p" "$c")"
+  # The rest of report.md keeps its other lines, and the blank line after the section goes with it.
+  [[ "$(sed -n "${rest},\$p" "$c")" == "$(printf '# EIP Review Report\n\n**Repository:** acme-co/acme-orders-web\n\nNo findings.')" ]]
+  walk_check walk-rest-of-report "$?" "$(sed -n "${rest},\$p" "$c")"
+}
+
+walk_crlf() {
+  local dir="${root}/walk-crlf"
+  mkdir -p "${dir}"
+  walk_report "${dir}" crlf
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  local c="${dir}/pr-comment.md" walk why
+  walk="$(grep -n '^### Walkthrough' "$c" | head -1 | cut -d: -f1)"
+  why="$(grep -n '^<summary>Why EIP' "$c" | cut -d: -f1)"
+  [[ -n "$walk" && "$walk" -lt "$why" && "$(grep -c 'eip-walkthrough' "$c")" == 0 ]]
+  walk_check walk-crlf-report "$?" "walk=${walk} why=${why}"
+}
+
+walk_untouched() { # walk_untouched <name> <report.md content>: no whole-line pair of markers moves nothing
+  local dir="${root}/walk-$1"
+  mkdir -p "${dir}"
+  printf '%s' "$2" > "${dir}/report.md"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  local c="${dir}/pr-comment.md" why tail_text
+  why="$(grep -n '^<summary>Why EIP' "$c" | cut -d: -f1)"
+  # Nothing between the run header and "Why" comes from report.md, and report.md follows "What is EIP?" byte for byte.
+  tail_text="$(awk '/^<summary>What is EIP\?<\/summary>$/{f=1} f' "$c" | sed '1,/^<\/details>$/d' | sed '1{/^$/d}')"
+  [[ -z "$(sed -n "1,${why}p" "$c" | grep -F 'Walkthrough')" && "${tail_text}" == "$2" ]]
+  walk_check "walk-$1" "$?" "$(cat "$c")"
+}
+
+walk_order
+walk_crlf
+walk_untouched no-markers $'# EIP Review Report\n\nNo findings.'
+walk_untouched start-without-end $'# EIP Review Report\n\n<!-- eip-walkthrough:start -->\n### Walkthrough\n\nNo findings.'
+walk_untouched end-before-start $'# EIP Review Report\n\n<!-- eip-walkthrough:end -->\n### Walkthrough\n<!-- eip-walkthrough:start -->\nNo findings.'
+walk_untouched marker-inside-a-row $'# EIP Review Report\n\n| `src/<!-- eip-walkthrough:start -->` | 1 |\n### Walkthrough\n| `src/<!-- eip-walkthrough:end -->` | 1 |\nNo findings.'
 
 exit "${failures}"

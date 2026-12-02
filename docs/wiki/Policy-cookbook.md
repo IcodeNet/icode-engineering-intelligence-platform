@@ -30,6 +30,7 @@ Defaults that matter when you write a section:
 | `review` | `suggestions.enabled` | Off |
 | `report` | `annotations.minSeverity` | `Minor`: Code Scanning receives [Minor and above](#code-scanning-annotations) |
 | `report` | `reviewEffort.enabled` | On: the run writes the [review effort](#review-effort) estimate |
+| `report` | `walkthrough.enabled` | On: `report.md` and the comment carry the [walkthrough](#walkthrough) table |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
 | `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
@@ -431,6 +432,28 @@ report:
 - **How it is scored.** Each signal adds points by band and the sum gives the score. The bands, the minutes formula and every property are in [Artefact schemas](../artefact-schemas.md#review-effort).
 - **Off.** `enabled: false` writes `ReviewEffort` as `null`, and the comment has no Effort part. A value that is not a boolean is reported as an Info `EIP-Config` finding and the estimate stays on.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the estimate on, because the key defaults to on.
+
+## Walkthrough
+
+`report.md` carries a "Walkthrough" table of the changed files by area, and the sticky comment shows it after the findings table. It is built from the file list and the diff, not by AI, adds no finding and never affects the gate, so it is on by default.
+
+```yaml
+report:
+  walkthrough:
+    enabled: false   # default true
+```
+
+| Area | Files | Lines | What changed |
+| --- | --- | --- | --- |
+| `src/orders` | 3 | +120 / −30 | 2 source, 1 test; adds `pricing.ts`; largest `checkout.ts` (+40 / −25) |
+| Docs and config | 3 | +15 / −3 | 1 config, 2 docs; adds `docs/guide.md`; largest `docs/guide.md` (+10 / −0) |
+| `src/legacy` | 0 | +0 / −0 | deletes `oldExport.ts` (−30) |
+
+- **Areas.** One row per module as the [review effort](#review-effort) estimate counts modules (the first two directory levels of a file that counts), so the files, lines and modules of those rows agree with the estimate. The documentation, config-only, generated and binary files that the estimate skips share one "Docs and config" row. Files at the repository root form a "Repository root" row.
+- **Order and cap.** Most changed lines first, then most files, then the name. At most 10 rows show, followed by "…and K more areas.".
+- **What changed.** The counts by kind (source, test, config, docs, generated, binary), the files the change adds and deletes (three named, then a count) and the largest file of a row with more than one. A deleted file is not analysed, so it adds no file or line to its row; its removed lines show after its name.
+- **Paths.** A path from the pull request is shown as a code span cut to 200 characters, without backticks or format characters, and with any pipe escaped, so it cannot break the table.
+- **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the walkthrough on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the walkthrough stays on.
 
 ## Suppressions with expiry
 
