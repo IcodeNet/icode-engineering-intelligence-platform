@@ -18,7 +18,7 @@ tools/rollout/onboard.sh --repos repos.txt --dry-run   # prints the resolved rel
 tools/rollout/onboard.sh --repos repos.txt
 ```
 
-`--eip-version <tag>` pins another release and `--eip-ref <sha>` pins an explicit commit. To add the workflow by hand instead, resolve the SHA of the latest release tag with `gh`:
+`--eip-version <tag>` pins another release and `--eip-ref <sha>` pins an explicit commit. A release without the `eip-review-host-linux-x64.tar.gz` asset needs `--eip-ref` alone ([the EIP pin](wiki/Organisation-policy.md#the-eip-pin)). To add the workflow by hand instead, resolve the SHA of the latest release tag with `gh`:
 
 ```bash
 EIP=IcodeNet/icode-engineering-intelligence-platform

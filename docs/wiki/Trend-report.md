@@ -16,8 +16,8 @@ The trend report shows how a repository's EIP runs change from week to week. It 
 | AI review | `Ai` block | Runs by status (`completed`, `skipped`, `failed`, `disabled`, `unrecorded`), skip and failure reasons, token totals and estimated cost per currency |
 | Baseline comparison | `Baseline` block | New, existing and resolved findings over the runs that compared against a baseline |
 | Per-finding outcomes | `findings.json` of every run of a pull request, `run-meta.json` | For each pull request, which findings were fixed, suppressed or still present when it merged or closed, and the fix and suppression rate per rule |
-| Rule health | the same as per-finding outcomes | For each rule, findings, pull requests, suppressed, fixed and present-at-merge shares, and a plain hint; see [Rule health](#rule-health) |
 | Data quality | the reader | Runs that were skipped and why, and runs read from the run summary alone |
+| Rule health | the same as per-finding outcomes | For each rule, findings, pull requests, suppressed, fixed and present-at-merge shares, and a plain hint; see [Rule health](#rule-health) |
 
 A run counts when its `run-summary.json` has a supported schema (major version 1), a timestamp and a gate result. Older schema versions are read for the fields they have. A `findings.json` that is missing, too large, unreadable or of an unsupported schema leaves the run in the report with rule and file counts taken from its run summary, and the run appears under data quality. Files that come from a run summary's own top-file list cover only the ten busiest files of each run, and the report says how many runs that affects.
 
@@ -58,20 +58,20 @@ The rule-health table says, rule by rule, what happened to the findings of merge
 | Fixed | Share of the findings that an earlier run reported and the last run does not |
 | Present at merge | Share of the findings that the last run reports unsuppressed in a pull request that merged |
 
-A finding that is still present in a pull request closed without merging counts in Findings and in no share, so the three shares can add up to less than 100%. A dash in the Hint column means no hint applies. The rows are sorted by findings, highest first, then by rule id, and the table shows at most 50 rows; when there are more rules, a note says how many.
+A finding that is still present in a pull request closed without merging counts in Findings and in no share, so the three shares can add up to less than 100%. A dash in the Hint column means no hint applies. The rows are sorted by findings, highest first, then by rule id, and the table shows at most 50 rows; when there are more rules, a note says how many. In the Markdown report the table is the last section, so that the 60,000-byte limit of the issue body cuts rule-health rows before it cuts Data quality.
 
 ### Hints
 
-A hint is text only. It never changes a policy, a severity or a gate. Thresholds are constants in `reporting/trend/outcomes.py` and are also written to `ruleHealth.thresholds` and `ruleHealth.minFindings` in the JSON file. The first rule that holds applies:
+A hint is text only. It never changes a policy, a severity or a gate. Thresholds are constants in `reporting/trend/outcomes.py` and are also written to `ruleHealth.thresholds`, `ruleHealth.minFindings` and `ruleHealth.minPullRequests` in the JSON file. The first rule that holds applies:
 
 | Hint | When | What to do |
 |------|------|------------|
-| too few findings | Fewer than 10 findings (`HEALTH_MIN_FINDINGS`) | Nothing. No other hint is given below this sample size, because a few findings say little about a rule |
+| too little data | Fewer than 10 findings (`HEALTH_MIN_FINDINGS`) or findings from fewer than 3 pull requests (`HEALTH_MIN_PULL_REQUESTS`) | Nothing. It is a note, not a judgement, and no other hint is given below this sample size: a few findings, or many findings from one or two pull requests, say little about a rule |
 | often suppressed: review the rule or its threshold | Suppressed share is 50% or more (`HEALTH_SUPPRESSED_PERCENT`) | Read a few suppressions of the rule. If they are the same false positive, tighten the rule's pattern or raise its threshold in the [policy](Policy-cookbook.md); if the code is deliberate, lower the rule's severity or disable the rule |
 | rarely acted on | Present-at-merge share is 80% or more (`HEALTH_PRESENT_PERCENT`) | People merge with the finding in place. Check whether the rule is advisory only, whether its severity is below the gate's fail threshold, or whether it is noise that nobody suppresses; then fix the cause or lower the severity |
 | effective | Fixed share is 50% or more (`HEALTH_FIXED_PERCENT`) | Keep the rule. It leads to a change in at least half of its cases. This is a proxy, not precision |
 
-The comparisons use whole counts, so exactly 50% or 80% meets a threshold. With 10 findings, 5 suppressed is "often suppressed", and 7 present at merge is no hint but 8 is "rarely acted on".
+The comparisons use whole counts, so exactly 50% or 80% meets a threshold. With 10 findings from 3 pull requests, 5 suppressed is "often suppressed", and 7 present at merge is no hint but 8 is "rarely acted on". The same 10 findings from 2 pull requests read "too little data".
 
 Example with invented rules:
 
@@ -80,16 +80,15 @@ Example with invented rules:
 | `Example-NoisyRule` | 20 | 9 | 70.0% | 10.0% | 20.0% | often suppressed: review the rule or its threshold |
 | `Example-IgnoredRule` | 15 | 7 | 0.0% | 6.7% | 86.7% | rarely acted on |
 | `Example-UsefulRule` | 12 | 6 | 8.3% | 66.7% | 25.0% | effective |
-| `Example-NewRule` | 4 | 2 | 25.0% | 50.0% | 25.0% | too few findings |
+| `Example-NewRule` | 4 | 2 | 25.0% | 50.0% | 25.0% | too little data |
 
 ### Limits
 
-- The table reflects the runs in the report window that still have artefacts. With the default artefact retention the window can be shorter than the days you asked for (see [Retention](#retention)), so a rule can have too few findings for a hint until the window fills or the retention is raised.
+- The table reflects the runs in the report window that still have artefacts, and a run that expired is missing, so the shares can move as old runs drop out. With the default artefact retention the window can be shorter than the days you asked for (see [Retention](#retention)), so a rule can show "too little data" until the window fills or the retention is raised.
 - A pull request counts only when `fetch` could record its state and its last run has a usable `findings.json`; the section above lists what was left out.
 - The fixed share is a proxy for how often a rule leads to a change. A finding also disappears when its code is removed, a pull request is split, or a policy change stops the rule from firing.
 - A suppressed share can come from a deliberate suppression in a policy or in code, from a baseline or from an inline comment; the table does not tell them apart. The suppression sources are in [Suppressions and advisory findings](#what-it-reports).
 - Rules are matched by the id in the finding. A renamed rule appears as two rules.
-- A run of a pull request in a repository that has not run for a while may be missing, so shares can move when old runs expire.
 
 ## Run it from a workflow
 

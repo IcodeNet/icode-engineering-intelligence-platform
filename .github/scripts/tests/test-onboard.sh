@@ -23,6 +23,8 @@ fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
 #   releases/latest  STUB_LATEST (default v1.2.0); STUB_API_FAIL=1 makes every EIP lookup fail with HTTP 500
 #   tag v1.2.0       a lightweight tag at commit_v120
 #   tag v1.1.0       an annotated tag: tag object tagobj_v110, which points at commit_v110
+#   tag v2.N.0       a chain of N annotated tag objects (a tag that points at a tag, and so on) that ends at a commit
+#   STUB_WARN=1      every EIP lookup also writes a warning to stderr and still succeeds
 #   any other tag    HTTP 404
 stub="${root}/gh"
 cat > "${stub}" <<'STUB'
@@ -34,11 +36,20 @@ name="${repo#acme-co/}"
 notfound() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 if [[ "${args}" == "api repos/IcodeNet/icode-engineering-intelligence-platform/"* ]]; then
   if [[ -n "${STUB_API_FAIL:-}" ]]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
+  [[ -z "${STUB_WARN:-}" ]] || echo "warning: a new release of gh is available" >&2
   case "${args}" in
     *"/releases/latest --jq .tag_name") echo "${STUB_LATEST:-v1.2.0}" ;;
     *"/git/ref/tags/v1.2.0 --jq "*) echo "commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
     *"/git/ref/tags/v1.1.0 --jq "*) echo "tag bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ;;
     *"/git/tags/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --jq "*) echo "commit cccccccccccccccccccccccccccccccccccccccc" ;;
+    # Chain objects have the SHA <N repeated 39 times><k>: the k-th tag object of a chain of N; the commit is <e repeated 39 times><N>.
+    *"/git/ref/tags/v2."[0-9]".0 --jq "*)
+      n="${args##*/git/ref/tags/v2.}"; n="${n%%.0 *}"
+      echo "tag $(printf '%39s' '' | tr ' ' "${n}")1" ;;
+    *"/git/tags/"[0-9]*" --jq "*)
+      sha="${args##*/git/tags/}"; sha="${sha%% *}"; n="${sha:0:1}"; k="${sha:39:1}"
+      if [[ "${k}" == "${n}" ]]; then echo "commit $(printf '%39s' '' | tr ' ' e)${n}"
+      else echo "tag $(printf '%39s' '' | tr ' ' "${n}")$((k + 1))"; fi ;;
     *"/git/ref/tags/v1.3.0-rc.1 --jq "*) echo "commit dddddddddddddddddddddddddddddddddddddddd" ;;
     *"/git/ref/tags/"*) notfound ;;
     *) echo "unexpected call: ${args}" >&2; exit 3 ;;
@@ -122,6 +133,21 @@ rm -rf "${STUB_FILES}"; STUB_LATEST=v1.1.0 run --repos "${root}/one.txt"
 [[ ${rc} -eq 0 ]] && grep -qF 'git/tags/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "${STUB_LOG}" && pass "an annotated tag is dereferenced through git/tags" || { fail "an annotated tag is dereferenced through git/tags"; cat "${root}/out.log" "${STUB_LOG}"; }
 assert_pin "the workflow carries the commit of an annotated tag, not the tag object" v1.1.0 "${sha_c}"
 
+# nested annotated tags: a tag object that points at another tag object is followed, up to 4 tag objects
+for hops in 2 3 4; do
+  rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-version "v2.${hops}.0"
+  [[ ${rc} -eq 0 ]] && pass "a chain of ${hops} annotated tags resolves" || { fail "a chain of ${hops} annotated tags resolves"; cat "${root}/out.log"; }
+  assert_pin "the workflow carries the commit at the end of ${hops} annotated tags" "v2.${hops}.0" "$(printf '%39s' '' | tr ' ' e)${hops}"
+  [[ "$(grep -c 'git/tags/' "${STUB_LOG}")" -eq "${hops}" ]] && pass "a chain of ${hops} annotated tags is read with ${hops} dereferences" || { fail "a chain of ${hops} annotated tags is read with ${hops} dereferences"; cat "${STUB_LOG}"; }
+done
+rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-version v2.5.0
+if [[ ${rc} -eq 1 ]] && grep -qF 'nested too deeply' "${root}/out.log" && ! grep -q 'repos/acme-co' "${STUB_LOG}" && [[ "$(grep -c 'git/tags/' "${STUB_LOG}")" -eq 4 ]]; then pass "a chain of 5 annotated tags stops the run after 4 dereferences"; else fail "a chain of 5 annotated tags stops the run after 4 dereferences"; cat "${root}/out.log" "${STUB_LOG}"; fi
+
+# a warning that gh writes to stderr never reaches a parsed value
+rm -rf "${STUB_FILES}"; STUB_WARN=1 STUB_LATEST=v1.1.0 run --repos "${root}/one.txt"
+[[ ${rc} -eq 0 ]] && pass "a gh warning on stderr does not break the pin" || { fail "a gh warning on stderr does not break the pin"; cat "${root}/out.log"; }
+assert_pin "the pin is unchanged by a gh warning on stderr" v1.1.0 "${sha_c}"
+
 # explicit tag: no releases/latest call
 rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-version v1.3.0-rc.1
 if [[ ${rc} -eq 0 ]] && ! grep -qF 'releases/latest' "${STUB_LOG}"; then pass "an explicit tag is pinned without reading the latest release"; else fail "an explicit tag is pinned without reading the latest release"; cat "${root}/out.log"; fi
@@ -156,6 +182,7 @@ fails_before_repos "an unknown tag stops the run" "cannot read the tag v9.9.9" 1
 STUB_API_FAIL=1 fails_before_repos "a failed latest-release lookup stops the run" "cannot read the latest release" 1 --repos "${root}/one.txt"
 STUB_API_FAIL=1 fails_before_repos "a failed lookup also stops a dry run" "cannot read the latest release" 1 --repos "${root}/one.txt" --dry-run
 STUB_API_FAIL=1 fails_before_repos "a failed tag lookup stops the run" "cannot read the tag v1.2.0" 1 --repos "${root}/one.txt" --eip-version v1.2.0
+if grep -qF "Server Error (HTTP 500)" "${root}/out.log"; then pass "the error message carries the stderr of gh"; else fail "the error message carries the stderr of gh"; cat "${root}/out.log"; fi
 STUB_LATEST=nightly fails_before_repos "a latest release that is not a version tag stops the run" "not a version tag" 1 --repos "${root}/one.txt"
 fails_before_repos "a short SHA is refused" "--eip-ref must be a full 40-character" 2 --repos "${root}/one.txt" --eip-ref abc123
 fails_before_repos "a tag given as --eip-ref is refused" "use --eip-version" 2 --repos "${root}/one.txt" --eip-ref v1.2.0

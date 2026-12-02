@@ -101,6 +101,7 @@ public static class RunSummaryWriter
             Baseline = baseline,
             Organisation = organisation,
             Limits = limits ?? [],
+            // Without a measured cost (tests and callers outside the host) the plugin execution time stands in; it is not the host wall clock.
             Cost = cost ?? new RunCost { HostDurationMs = Math.Max(0, metadata?.ExecutionDurationMs ?? 0) }
         };
     }
@@ -166,7 +167,7 @@ public static class RunCostBuilder
 {
     public const string JobStartedAtVariable = "EIP_JOB_STARTED_AT";
     private const string SummaryFileName = "run-summary.json";
-    private static readonly Regex Utc = new(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Utc = new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
 
     public static RunCost Build(long hostDurationMs, string? outputDir, string? jobStartedAt, DateTimeOffset now)
