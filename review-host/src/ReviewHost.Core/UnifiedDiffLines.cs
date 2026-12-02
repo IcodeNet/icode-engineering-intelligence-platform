@@ -166,6 +166,7 @@ public static class UnifiedDiffLines
     /// outside a hunk when the section before it already has its <c>+++</c> header, and ends before the next one; hunks are followed by their line counts,
     /// as in <see cref="ParseAddedLines"/>, so a content line that looks like a header does not start a section. Lines before the first section are kept.
     /// The same string is returned when no section is removed, and null when nothing but blank lines is left. A section whose path cannot be read is kept.
+    /// A C-quoted path in a header is matched by its unquoted path.
     /// </summary>
     public static string? RemoveFiles(string? diff, Func<string, bool> isExcluded)
     {
@@ -222,28 +223,27 @@ public static class UnifiedDiffLines
             {
                 current = Begin(i);
                 var rest = raw[(raw.IndexOf(' ', 5) + 1)..];
-                var split = rest.LastIndexOf(" b/", StringComparison.Ordinal);
-                if (raw.StartsWith("diff --git ", StringComparison.Ordinal) && split >= 0)
-                    current.GitHeaderPath = NormalisePath(rest[(split + 3)..]);
+                if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
+                    current.GitHeaderPath = GitHeaderNewPath(rest);
             }
             else if (raw.StartsWith("--- ", StringComparison.Ordinal))
             {
                 if (current == null || current.HasNewHeader)
                     current = Begin(i);
-                current.OldPath = ParseFileHeader(raw[4..], "a/");
+                current.OldPath = ParseFileHeader(raw[4..], "a/", unquote: true);
             }
             else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
             {
                 if (current == null || current.HasNewHeader)
                     current = Begin(i);
                 current.HasNewHeader = true;
-                current.NewPath = ParseFileHeader(raw[4..]);
+                current.NewPath = ParseFileHeader(raw[4..], unquote: true);
             }
             else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
             {
                 current ??= Begin(i);
-                var renamed = raw["rename to ".Length..].Trim();
-                if (renamed.Length > 0 && renamed[0] != '"')
+                var renamed = GitQuotedPath.Unquote(raw["rename to ".Length..].Trim());
+                if (renamed.Length > 0)
                     current.NewPath = NormalisePath(renamed);
             }
             else if (HunkHeader.Match(raw) is { Success: true } m)
@@ -293,13 +293,31 @@ public static class UnifiedDiffLines
         list.Add(new ScanLine(number, text));
     }
 
-    private static string? ParseFileHeader(string header, string stripPrefix = "b/")
+    // The new path of the rest of a "diff --git" line: the text after the last " b/", or the second of two C-quoted paths, unquoted.
+    private static string? GitHeaderNewPath(string rest)
+    {
+        if (rest.StartsWith('"'))
+        {
+            var end = GitQuotedPath.QuotedEnd(rest, 0);
+            if (end < 0 || end + 2 >= rest.Length || rest[end + 1] != ' ')
+                return null;
+            var right = GitQuotedPath.Unquote(rest[(end + 2)..]);
+            return right.StartsWith("b/", StringComparison.Ordinal) ? NormalisePath(right[2..]) : null;
+        }
+        var split = rest.LastIndexOf(" b/", StringComparison.Ordinal);
+        return split >= 0 ? NormalisePath(rest[(split + 3)..]) : null;
+    }
+
+    // With unquote, a C-quoted path is unquoted (escapes and octal bytes); otherwise only its quotes go.
+    private static string? ParseFileHeader(string header, string stripPrefix = "b/", bool unquote = false)
     {
         var path = header.Trim();
         var tab = path.IndexOf('\t');
         if (tab >= 0)
             path = path[..tab];
-        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
+        if (unquote)
+            path = GitQuotedPath.Unquote(path);
+        else if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
             path = path[1..^1];
         if (path == "/dev/null")
             return null;

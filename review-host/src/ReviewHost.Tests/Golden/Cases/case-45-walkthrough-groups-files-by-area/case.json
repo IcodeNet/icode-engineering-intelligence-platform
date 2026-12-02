@@ -1,5 +1,5 @@
 {
-  "description": "acme-orders-web: a pricing feature. The walkthrough has one row per module (the first two directory levels, as the review effort estimate counts them), sorted by changed lines: src/orders with a new pricing.ts, a changed checkout.ts and its test; src/legacy, whose only file the change deletes, sorted by the 30 lines it deletes; src/billing with one change; a CI definition under .github/workflows, shown as config; and, always last, one combined row for README.md, docs/guide.md and config/app.json. docs/diagram.png (binary) and data/seed.sql (over the size limit) are in the diff but not in the file list, as the host leaves them out before any check reads them, so the combined row names them with their reason and counts no file or line for them. The deleted file adds no file or line, and PR hygiene has no rule on, so there is no finding.",
+  "description": "acme-orders-web: a pricing feature. The walkthrough has one row per module (the first two directory levels, as the review effort estimate counts them), sorted by changed lines: src/orders with a new pricing.ts, a changed checkout.ts and its test; src/legacy, whose only file the change deletes, sorted by the 30 lines it deletes; src/billing with one change; a CI definition under .github/workflows, shown as config; and, always last, one combined row for README.md, docs/guide.md and config/app.json. The host's file filter leaves out docs/diagram.png (binary), data/seed.sql (over the size limit) and the deleted src/legacy/oldExport.ts (missing), so the combined row names the first two with their reason and counts no file or line for them; a missing path is not named. The deleted file adds no file or line, and PR hygiene has no rule on, so there is no finding.",
   "skills": [
     "PrHygiene"
   ],
@@ -12,6 +12,20 @@
     "README.md",
     "docs/guide.md",
     "config/app.json"
+  ],
+  "skippedFiles": [
+    {
+      "path": "docs/diagram.png",
+      "reason": "Binary"
+    },
+    {
+      "path": "data/seed.sql",
+      "reason": "OverSizeLimit"
+    },
+    {
+      "path": "src/legacy/oldExport.ts",
+      "reason": "Missing"
+    }
   ],
   "unifiedDiff": [
     "diff --git a/src/orders/pricing.ts b/src/orders/pricing.ts",

@@ -84,20 +84,24 @@ public static class GoldenCaseEngine
         var advisoryOnly = PolicyLoader.LoadAdvisoryOnlyPluginNames(policyPath);
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
-        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath), CallView(ctx, policyPath),
+        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath, Skipped(input)), CallView(ctx, policyPath),
             RelatedPullRequests(input, ctx, policyPath, tempPaths));
     }
+
+    // The case's skipped paths with their reasons; an unknown reason name fails the case.
+    private static IReadOnlyList<ReviewSkippedFile> Skipped(GoldenCaseInput input) =>
+        input.SkippedFiles.Select(f => new ReviewSkippedFile(f.Path, Enum.Parse<ReviewSkipReason>(f.Reason))).ToList();
 
     /// <summary>
     /// The walkthrough section as <c>report.md</c> carries it (report.walkthrough.enabled), markers included, or empty when there is none.
     /// Compared with <c>expected_walkthrough.md</c> when a case has that file.
     /// </summary>
-    public static string Walkthrough(ReviewContext ctx, string policyPath)
+    public static string Walkthrough(ReviewContext ctx, string policyPath, IReadOnlyList<ReviewSkippedFile>? skipped = null)
     {
         if (!PolicyLoader.LoadReportWalkthrough(policyPath).Enabled)
             return "";
         var lines = new List<string>();
-        WalkthroughMarkdown.AppendSection(lines, ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(ctx.ChangedFiles, ctx.UnifiedDiff));
+        WalkthroughMarkdown.AppendSection(lines, ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(ctx.ChangedFiles, ctx.UnifiedDiff, skipped));
         return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
     }
 

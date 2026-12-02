@@ -166,20 +166,25 @@ public class ChangeWalkthroughTests
     }
 
     [Fact]
-    public void BinaryAndOversizeFiles_OfTheDiff_AreNamedInTheCombinedRow_WithoutLines()
+    public void BinaryAndOversizeFiles_TheFilterSkips_AreNamedInTheCombinedRow_WithoutLines()
     {
-        // The file list is the one DiffService.FilterForReview keeps: the logo (binary) and the seed data (over the size limit) are only in the diff.
         var files = new[] { "src/orders/pricing.ts", "README.md" };
         var diff = FileDiff("src/orders/pricing.ts", 5, 1) + FileDiff("README.md", 2, 0)
             + "diff --git a/assets/logo.png b/assets/logo.png\nnew file mode 100644\nindex 0000000..1111111\nBinary files /dev/null and b/assets/logo.png differ\n"
             + FileDiff("src/orders/seed.ts", 900, 0, "new")
             + FileDiff("src/legacy/old.ts", 0, 4, "deleted");
+        var skipped = new[]
+        {
+            new ReviewSkippedFile("assets/logo.png", ReviewSkipReason.Binary),
+            new ReviewSkippedFile("src/orders/seed.ts", ReviewSkipReason.OverSizeLimit),
+            new ReviewSkippedFile("src/legacy/old.ts", ReviewSkipReason.Missing),
+        };
 
-        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff, skipped)!;
         var effort = ReviewEffortEstimator.Estimate(files, diff, null)!;
         var docs = Assert.Single(walkthrough.Areas, a => a.IsDocsAndConfig);
 
-        Assert.Equal(new[] { ("assets/logo.png", WalkthroughSkipReason.Binary), ("src/orders/seed.ts", WalkthroughSkipReason.OverSizeLimit) },
+        Assert.Equal(new[] { ("assets/logo.png", ReviewSkipReason.Binary), ("src/orders/seed.ts", ReviewSkipReason.OverSizeLimit) },
             docs.SkippedFiles.Select(f => (f.Path, f.Reason)).OrderBy(x => x.Path, StringComparer.Ordinal));
         Assert.Equal(new[] { "README.md" }, docs.Files.Select(f => f.Path));
         Assert.Equal((2, 0), (docs.Added, docs.Removed));
@@ -187,26 +192,33 @@ public class ChangeWalkthroughTests
         Assert.Equal(effort.LinesAdded, modules.Sum(a => a.Added));
         Assert.Equal(effort.Files, modules.Sum(a => a.Files.Count));
         Assert.Contains("| Docs and config | 1 | +2 / −0 | 1 doc; skips `assets/logo.png` (binary) and `src/orders/seed.ts` (over the size limit) |", Rows(walkthrough));
+        Assert.Contains("| `src/legacy` | 0 | +0 / −0 | deletes `old.ts` (−4) |", Rows(walkthrough));
     }
 
     [Fact]
     public void OnlySkippedFiles_StillGiveTheCombinedRow_AndManyAreCounted()
     {
-        var diff = string.Concat(Enumerable.Range(1, 5).Select(i => $"diff --git a/img/p{i}.png b/img/p{i}.png\nBinary files a/img/p{i}.png and b/img/p{i}.png differ\n"));
-        var row = Assert.Single(Rows(ChangeWalkthroughBuilder.Build(Array.Empty<string>(), diff)));
+        var skipped = Enumerable.Range(1, 5).Select(i => new ReviewSkippedFile($"img/p{i}.png", ReviewSkipReason.Binary)).ToList();
+        var row = Assert.Single(Rows(ChangeWalkthroughBuilder.Build(Array.Empty<string>(), "", skipped)));
         Assert.Equal("| Docs and config | 0 | +0 / −0 | skips `img/p1.png` (binary), `img/p2.png` (binary), `img/p3.png` (binary) and 2 more |", row);
     }
 
     [Fact]
-    public void ARenamedFileLeftOut_IsNamedByItsNewPath()
+    public void MissingOrUnreadablePaths_AndDiffFilesOutsideTheList_AreNotNamed()
     {
-        var diff = string.Join('\n', new[]
+        // A submodule, a symbolic link to a directory and an unreadable file are skipped for another reason than binary or size; a file that is only in
+        // the diff is never taken for a skipped one.
+        var diff = FileDiff("src/app/café.ts", 3, 0, "new") + "diff --git a/vendor/lib b/vendor/lib\nnew file mode 160000\nindex 0000000..1111111\n--- /dev/null\n+++ b/vendor/lib\n@@ -0,0 +1 @@\n+Subproject commit 1111111\n";
+        var skipped = new[]
         {
-            "diff --git a/data/old seed.sql b/data/new seed.sql", "similarity index 90%", "rename from data/old seed.sql", "rename to data/new seed.sql",
-            "--- a/data/old seed.sql", "+++ b/data/new seed.sql", "@@ -1,1 +1,2 @@", " a", "+b",
-        }) + "\n";
-        var docs = Assert.Single(ChangeWalkthroughBuilder.Build(Array.Empty<string>(), diff)!.Areas);
-        Assert.Equal(new WalkthroughSkippedFile("data/new seed.sql", WalkthroughSkipReason.OverSizeLimit), Assert.Single(docs.SkippedFiles));
+            new ReviewSkippedFile("vendor/lib", ReviewSkipReason.Missing),
+            new ReviewSkippedFile("src/shared", ReviewSkipReason.Missing),
+            new ReviewSkippedFile("src/locked.ts", ReviewSkipReason.Unreadable),
+        };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(Array.Empty<string>(), diff, skipped);
+
+        Assert.Null(walkthrough);
         Assert.True(DiffService.IsBinaryPath("assets/Logo.PNG"));
         Assert.False(DiffService.IsBinaryPath("data/seed.sql"));
     }
@@ -241,9 +253,9 @@ public class ChangeWalkthroughTests
     [InlineData("\"a/src/back\\\\slash.ts\"", "a/src/back\\slash.ts")]
     [InlineData("a/src/plain.ts", "a/src/plain.ts")]
     [InlineData("\"", "\"")]
-    public void UnquoteGitPath_ReadsCQuotedPaths(string quoted, string expected)
+    public void GitQuotedPath_ReadsCQuotedPaths(string quoted, string expected)
     {
-        Assert.Equal(expected, ChangeWalkthroughBuilder.UnquoteGitPath(quoted));
+        Assert.Equal(expected, GitQuotedPath.Unquote(quoted));
     }
 
     [Fact]

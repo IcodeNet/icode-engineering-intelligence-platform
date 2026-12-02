@@ -28,35 +28,24 @@ public enum WalkthroughFileKind
 /// <summary>One changed file of the walkthrough: its repository-relative path, kind, added and removed lines, and whether the change adds it.</summary>
 public sealed record WalkthroughFile(string Path, WalkthroughFileKind Kind, int Added, int Removed, bool IsNew);
 
-/// <summary>Why no check reads a changed file that is in the diff.</summary>
-public enum WalkthroughSkipReason
-{
-    /// <summary>A binary file by its extension.</summary>
-    Binary,
-
-    /// <summary>A file larger than <c>EIP_MAX_FILE_BYTES</c>.</summary>
-    OverSizeLimit
-}
-
-/// <summary>A changed file of the diff that the host leaves out before any check reads it: its repository-relative path and why.</summary>
-public sealed record WalkthroughSkippedFile(string Path, WalkthroughSkipReason Reason);
 
 /// <summary>
 /// One row of the walkthrough. <see cref="Name"/> is a module (the first two directory levels, as the review effort estimate counts modules), or
 /// <c>.</c> for files at the repository root; <see cref="IsDocsAndConfig"/> marks the one combined row of the files that the estimate skips.
 /// <see cref="Files"/> are the analysed files; <see cref="Deleted"/> are the files the change deletes, which no check reads, so their lines count only in the
 /// "What changed" text and the Files and Lines columns agree with the review effort estimate. <see cref="Skipped"/> are the binary files and the files over the
-/// size limit that the host leaves out before any check reads them; only the combined row has them, and they too are named only in the "What changed" text.
+/// size limit that <see cref="DiffService.FilterForReview"/> leaves out before any check reads them; only the combined row has them, and they too are named only
+/// in the "What changed" text.
 /// </summary>
 public sealed record WalkthroughArea(
     string Name,
     bool IsDocsAndConfig,
     IReadOnlyList<WalkthroughFile> Files,
     IReadOnlyList<WalkthroughFile> Deleted,
-    IReadOnlyList<WalkthroughSkippedFile>? Skipped = null)
+    IReadOnlyList<ReviewSkippedFile>? Skipped = null)
 {
     /// <summary>The skipped files, or none.</summary>
-    public IReadOnlyList<WalkthroughSkippedFile> SkippedFiles => Skipped ?? Array.Empty<WalkthroughSkippedFile>();
+    public IReadOnlyList<ReviewSkippedFile> SkippedFiles => Skipped ?? Array.Empty<ReviewSkippedFile>();
 
     /// <summary>The lines that order the row: the changed lines of the analysed files, or the removed lines of the deleted files when the row has only deletions.</summary>
     public int SortLines => Files.Count == 0 ? Deleted.Sum(f => f.Removed) : Added + Removed;
@@ -253,8 +242,8 @@ public static class WalkthroughMarkdown
         return JoinNamed(sorted.Take(MaxNamedFiles).Select(f => $"{PathSpan(Relative(area, f.Path))} ({SkipWord(f.Reason)})").ToList(), sorted.Count);
     }
 
-    private static string SkipWord(WalkthroughSkipReason reason) =>
-        reason == WalkthroughSkipReason.Binary ? "binary" : "over the size limit";
+    private static string SkipWord(ReviewSkipReason reason) =>
+        reason == ReviewSkipReason.Binary ? "binary" : "over the size limit";
 
     // A file inside a module row is named relative to the module; the root and the combined row name the whole path.
     private static string Relative(WalkthroughArea area, string path)

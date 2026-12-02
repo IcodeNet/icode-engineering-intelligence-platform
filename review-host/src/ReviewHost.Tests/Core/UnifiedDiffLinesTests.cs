@@ -351,6 +351,23 @@ public class UnifiedDiffLinesTests
 
     // --- RemoveFiles ---
 
+    [Fact]
+    public void RemoveFiles_MatchesCQuotedHeaders_ByTheirUnquotedPath()
+    {
+        var diff = Diff(
+            "diff --git \"a/dist/caf\\303\\251\\tx.js\" \"b/dist/caf\\303\\251\\tx.js\"", "--- \"a/dist/caf\\303\\251\\tx.js\"", "+++ \"b/dist/caf\\303\\251\\tx.js\"",
+            "@@ -1 +1 @@", "-a", "+b",
+            "diff --git \"a/dist/only\\tmode.js\" \"b/dist/only\\tmode.js\"", "old mode 100644", "new mode 100755",
+            "diff --git a/src/keep.ts b/src/keep.ts", "--- a/src/keep.ts", "+++ b/src/keep.ts", "@@ -1 +1 @@", "-a", "+b");
+        var seen = new List<string>();
+
+        var result = UnifiedDiffLines.RemoveFiles(diff, p => { seen.Add(p); return p.StartsWith("dist/", StringComparison.Ordinal); });
+
+        Assert.Contains("dist/café\tx.js", seen);
+        Assert.Contains("dist/only\tmode.js", seen);
+        Assert.Equal(Diff("diff --git a/src/keep.ts b/src/keep.ts", "--- a/src/keep.ts", "+++ b/src/keep.ts", "@@ -1 +1 @@", "-a", "+b"), result);
+    }
+
     private static string[] GitDiffOfTwoFiles() =>
     [
         "diff --git a/src/a.ts b/src/a.ts",
