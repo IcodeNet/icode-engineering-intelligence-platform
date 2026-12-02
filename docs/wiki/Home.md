@@ -27,6 +27,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Gateway safety](Gateway-safety.md) | Run a gateway or a self-hosted inference server safely: pin by digest, isolate the network, keep the keys apart |
 | [Organisation policy](Organisation-policy.md) | Govern many repositories from one policy file, lock keys and roll the workflow out with a script |
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
+| [Secret scan](Secret-scan.md) | Read the built-in secret patterns, their ids and severities, the limits of a regex scan and the recommended dedicated scanner through `ingest` |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
 | [Artefact schemas](../artefact-schemas.md) | Validate `findings.json`, `run-summary.json`, `routing.json` and `baseline.json` against published JSON Schemas, and read the versioning rules |
 | [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
