@@ -242,9 +242,9 @@ Branch protection should require this workflow to pass.
 A team that prefers a step to a reusable workflow can use the composite action at the repository root. It runs the verified prebuilt Review Host of a release inside the team's own job and exposes the gate result and artefact paths as outputs; the caller posts the comment and uploads SARIF.
 
 ```yaml
-      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.3.0
+      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.3.1
         with:
-          eip-version: v1.3.0
+          eip-version: v1.3.1
 ```
 
 See [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md#13-use-as-a-step) for the inputs, outputs, permissions and a complete caller example.
