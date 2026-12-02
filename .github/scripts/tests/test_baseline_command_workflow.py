@@ -79,12 +79,12 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(step["env"], expected)
         self.assertNotIn("github.event", str(JOBS["explain"]["steps"]))
 
-    def test_reply_jobs_queue_per_pull_request_without_cancelling(self):
-        expected = {"group": "eip-explain-${{ github.event.issue.number }}", "cancel-in-progress": False}
-        self.assertEqual(JOBS["explain"]["concurrency"], expected)
-        self.assertEqual(JOBS["reply-rejected"]["concurrency"], expected)
-        for name in ("check", "record"):
-            self.assertNotIn("concurrency", JOBS[name])
+    def test_no_job_level_concurrency_so_no_pending_reply_is_cancelled(self):
+        # A shared job-level group keeps one pending job and cancels the others, which would drop replies. The caller's
+        # group, keyed on the comment id, gives one reply per comment.
+        for name, job in JOBS.items():
+            self.assertNotIn("concurrency", job, name)
+        self.assertNotIn("concurrency", WORKFLOW)
 
     def test_rejected_reply_knows_the_verb(self):
         step = next(s for s in JOBS["reply-rejected"]["steps"] if "run" in s)

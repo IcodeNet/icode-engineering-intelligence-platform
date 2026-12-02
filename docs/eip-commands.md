@@ -78,7 +78,7 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 - **Links.** Every link in the reply is the EIP repository's address followed by a `docs/` path from the catalogue, which the script and a test check.
 - **Least privilege.** The reading job has `actions: read` and `pull-requests: read`; the explain reply job has `pull-requests: write` only and never `contents: write`.
 - **Pinned actions.** Every action is pinned to a full commit SHA.
-- **One reply per comment.** The caller's concurrency group is keyed on the comment id, and each accepted command gets exactly one reply. The explain and rejection reply jobs also share a group per pull request (`eip-explain-<number>`) with `cancel-in-progress: false`, so replies on one pull request post one at a time.
+- **One reply per comment.** The caller's concurrency group is keyed on the comment id, and each accepted command gets exactly one reply. The reusable workflow sets no concurrency group of its own, so no pending reply is cancelled: one reply per comment.
 
 ## Verification
 
