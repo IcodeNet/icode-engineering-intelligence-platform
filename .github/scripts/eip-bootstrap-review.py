@@ -15,6 +15,41 @@ def run(cmd):
     return subprocess.check_output(cmd, text=True)
 
 
+BASE_POLICY = Path(__file__).resolve().parents[2] / "review-host" / "policy" / "policy.yml"
+
+
+def load_secret_patterns(policy_path=BASE_POLICY):
+    """The (regex, label) pairs of `secretScan.patterns` in the base policy, so the bootstrap scan and the Review Host name the same shapes.
+
+    The file is read line by line (no YAML library is needed on the runner): inside the `secretScan:` section, each `- id: <id>`
+    starts a pattern and the next `regex: "<text>"` line is its expression. The label is the pattern id.
+    Returns an empty list when the file cannot be read.
+    """
+    try:
+        lines = Path(policy_path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    patterns = []
+    in_section = False
+    current_id = None
+    for line in lines:
+        if re.match(r"^\S", line) and not line.startswith("#"):
+            in_section = line.startswith("secretScan:")
+            current_id = None
+            continue
+        if not in_section:
+            continue
+        found = re.match(r"^\s*-\s+id:\s*(\S+)\s*$", line)
+        if found:
+            current_id = found.group(1)
+            continue
+        found = re.match(r'^\s+regex:\s*"((?:[^"\\]|\\.)*)"\s*$', line)
+        if found and current_id:
+            patterns.append((re.sub(r"\\(.)", r"\1", found.group(1)), current_id))
+            current_id = None
+    return patterns
+
+
 def main():
     changed_file_list = Path(".eip_changed_files.txt")
     changed_files = []
@@ -84,6 +119,7 @@ def main():
                     if isinstance(item, dict) and item.get("pattern"):
                         secret_pattern_overrides.append(
                             (str(item["pattern"]), str(item.get("label", "Custom secret pattern")))
+                        )
         except Exception:
             add_finding(
                 "Minor",
@@ -122,12 +158,14 @@ def main():
         diff_text = run(["git", "diff", "-U0", base_sha, head_sha])
     else:
         diff_text = run(["git", "diff", "-U0", "HEAD^1", "HEAD"])
-    secret_patterns = secret_pattern_overrides or [
-        (r"AKIA[0-9A-Z]{16}", "AWS key pattern"),
-        (r"ghp_[A-Za-z0-9]{36,}", "GitHub token pattern"),
-        (r"xox[baprs]-[A-Za-z0-9-]{10,}", "Slack token pattern"),
-        (r"-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----", "Private key marker"),
-    ]
+    secret_patterns = secret_pattern_overrides or load_secret_patterns()
+    if not secret_patterns:
+        add_finding(
+            "Minor",
+            "SECRET_PATTERN_CONFIG",
+            "The built-in secret patterns could not be read from review-host/policy/policy.yml. The secret scan did not run.",
+            suggestion="Check that the EIP checkout holds review-host/policy/policy.yml, or pass secret-regex-overrides.",
+        )
     for pattern, label in secret_patterns:
         try:
             matched = re.search(pattern, diff_text)
