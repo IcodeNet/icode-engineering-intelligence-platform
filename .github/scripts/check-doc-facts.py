@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""Check that the documentation agrees with the facts in the code.
+
+Usage: check-doc-facts.py [--root DIR]   (default: the repository root)
+
+Facts are read from the source of truth with regular expressions on well-known
+patterns, then compared with what the Markdown pages state:
+
+  1. Schema versions: `ArtifactWriter.SchemaVersion` (findings.json) and the
+     `SchemaVersion` that `RunSummaryWriter` writes (run-summary.json) against
+     every "schema 1.x" mention that belongs to those files.
+  2. Reusable workflow inputs and secrets (`workflow_call` of
+     eip-pr-review.yml) against docs/cross-repo-consumption.md: every input and
+     secret is documented, no documented one is missing from the workflow, and
+     the deprecated inputs are the ones the page calls deprecated. The `with:`
+     and `secrets:` keys of every workflow call in the docs must exist.
+  3. Composite action inputs and outputs (action.yml) against the tables of the
+     "Use as a step" section, and the `with:` keys of every action call in the docs.
+  4. AI audit reason codes (`AiAuditReasons` in AiAudit.cs) against the
+     `Ai.Reason` tables of docs/wiki/Troubleshooting.md.
+  5. Policy top-level sections (policy.schema.json) against the list in the
+     overlay section of docs/wiki/Policy-cookbook.md.
+  6. Provider names and key variables (AiClientFactory.cs) against the
+     provider tables of docs/ai-providers.md, and every `ai.provider: <name>`
+     written in the docs.
+
+A fact that cannot be extracted (a pattern no longer matches after a refactor)
+fails the run with the file and line to look at, so a check is never silently
+off. A documentation line that must keep an old or different value (a
+historical mention) carries the marker `<!-- facts: ignore -->`. CHANGELOG.md
+and PRD-Consolidated.md are not scanned. Exit code 1 on any problem. Standard
+library only.
+
+Not covered: mentions of a schema version that name no file on the same line
+are not attributed to a file, and prose such as "the first Ai property" is not
+read.
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+IGNORE_MARKER = "facts: ignore"
+EXCLUDED_DOCS = {"CHANGELOG.md", "PRD-Consolidated.md"}
+DOC_ROOTS = ["README.md", "AGENTS.md", "docs", "review-host", "reporting"]
+
+ARTIFACT_WRITER = "review-host/src/ReviewHost.Core/ArtifactWriter.cs"
+RUN_SUMMARY_WRITER = "review-host/src/ReviewHost.Core/RunSummaryWriter.cs"
+AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
+AI_FACTORY = "review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs"
+POLICY_SCHEMA = "review-host/policy/policy.schema.json"
+WORKFLOW = ".github/workflows/eip-pr-review.yml"
+ACTION = "action.yml"
+CONSUMPTION_DOC = "docs/cross-repo-consumption.md"
+TROUBLESHOOTING_DOC = "docs/wiki/Troubleshooting.md"
+COOKBOOK_DOC = "docs/wiki/Policy-cookbook.md"
+PROVIDERS_DOC = "docs/ai-providers.md"
+
+
+class Unreadable(Exception):
+    """A fact could not be extracted: names the file and, where known, the line."""
+
+
+def fail(path, line, what):
+    where = f"{path}:{line}" if line else str(path)
+    raise Unreadable(f"{where}: cannot extract {what}; the pattern in .github/scripts/check-doc-facts.py needs updating")
+
+
+def read_lines(root, rel):
+    path = Path(root) / rel
+    if not path.is_file():
+        raise Unreadable(f"{rel}: the source of a fact is missing; update .github/scripts/check-doc-facts.py")
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def version_key(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+# ---------------------------------------------------------------- sources
+
+def schema_versions(root):
+    """The schema version each artefact is written with, as {file: (version, where)}."""
+    found = {}
+    for file, rel, pattern in (
+        ("findings.json", ARTIFACT_WRITER, r'public\s+const\s+string\s+SchemaVersion\s*=\s*"(\d+\.\d+)"'),
+        ("run-summary.json", RUN_SUMMARY_WRITER, r'\bSchemaVersion\s*=\s*"(\d+\.\d+)"'),
+    ):
+        lines = read_lines(root, rel)
+        hits = [(n, m.group(1)) for n, line in enumerate(lines, 1) for m in [re.search(pattern, line)] if m]
+        if not hits:
+            fail(rel, None, f"the schema version of {file}")
+        if len({v for _, v in hits}) != 1:
+            fail(rel, hits[1][0], f"one schema version of {file} (found {sorted({v for _, v in hits})})")
+        found[file] = (hits[0][1], f"{rel}:{hits[0][0]}")
+    return found
+
+
+def yaml_block_keys(lines, rel, start_pattern, key_indent):
+    """Keys at `key_indent` below the first line that matches `start_pattern`, with their line and description.
+
+    The block ends at the first non-blank line indented less than `key_indent`.
+    Returns {key: {"line": n, "deprecated": bool}}.
+    """
+    start = next((i for i, line in enumerate(lines) if re.match(start_pattern, line)), None)
+    if start is None:
+        fail(rel, None, f"the block matching {start_pattern!r}")
+    keys, current = {}, None
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent < key_indent:
+            break
+        match = re.match(r"^ {%d}([A-Za-z0-9_-]+):\s*(?:#.*)?$" % key_indent, line)
+        if match:
+            current = match.group(1)
+            keys[current] = {"line": i + 1, "deprecated": False}
+        elif current and re.match(r"^\s+description:\s*[\"']?Deprecated", line):
+            keys[current]["deprecated"] = True
+    if not keys:
+        fail(rel, start + 1, f"any key under {start_pattern!r}")
+    return keys
+
+
+def workflow_facts(root):
+    lines = read_lines(root, WORKFLOW)
+    call = next((i for i, line in enumerate(lines) if re.match(r"^  workflow_call:\s*$", line)), None)
+    if call is None:
+        fail(WORKFLOW, None, "the workflow_call trigger")
+    sub = lines[call:]
+
+    def block(name):
+        return yaml_block_keys(sub, WORKFLOW, r"^    %s:\s*$" % name, 6)
+
+    result = {name: block(name) for name in ("inputs", "secrets")}
+    for keys in result.values():
+        for info in keys.values():
+            info["line"] += call
+    return result
+
+
+def action_facts(root):
+    lines = read_lines(root, ACTION)
+    return {name: yaml_block_keys(lines, ACTION, r"^%s:\s*$" % name, 2) for name in ("inputs", "outputs")}
+
+
+def const_strings(root, rel, class_pattern):
+    """`public/internal const string Name = "value";` of one class, as {Name: (value, line)}."""
+    lines = read_lines(root, rel)
+    start = next((i for i, line in enumerate(lines) if re.search(class_pattern, line)), None)
+    if start is None:
+        fail(rel, None, f"the class matching {class_pattern!r}")
+    found = {}
+    for i in range(start, len(lines)):
+        match = re.search(r'\bconst\s+string\s+(\w+)\s*=\s*"([^"]*)"\s*;', lines[i])
+        if match:
+            found[match.group(1)] = (match.group(2), i + 1)
+        elif i > start and re.match(r"^}", lines[i]):
+            break
+    return found
+
+
+def provider_facts(root):
+    """Providers and the variables each reads, as {provider: set(variable)}."""
+    consts = const_strings(root, AI_FACTORY, r"class\s+AiClientFactory\b")
+    lines = read_lines(root, AI_FACTORY)
+    listed = next(((n, line) for n, line in enumerate(lines, 1) if "SupportedProviders" in line and "[" in line and "=" in line), None)
+    if not listed:
+        fail(AI_FACTORY, None, "the SupportedProviders list")
+    names = re.search(r"\[(.*)\]", listed[1])
+    if not names:
+        fail(AI_FACTORY, listed[0], "the SupportedProviders entries")
+    providers = {}
+    for ident in [part.strip() for part in names.group(1).split(",") if part.strip()]:
+        if ident not in consts:
+            fail(AI_FACTORY, listed[0], f"the provider constant {ident}")
+        providers[ident] = consts[ident][0]
+    # Which key variables each provider reads is code logic, so it is named here by constant.
+    wanted = {
+        "AzureOpenAi": ["AzureEndpointVariable", "AzureKeyVariable", "AzureDeploymentVariable"],
+        "OpenAi": ["OpenAiKeyVariable"],
+        "OpenAiCompatible": ["CompatibleKeyVariable"],
+        "Anthropic": ["AnthropicKeyVariable"],
+        "Ollama": [],
+    }
+    variables = {}
+    for ident, name in providers.items():
+        if ident not in wanted:
+            raise Unreadable(
+                f"{AI_FACTORY}:{consts[ident][1]}: provider constant {ident} has no key-variable mapping in "
+                ".github/scripts/check-doc-facts.py; add it (and document the provider)")
+        variables[name] = set()
+        for const in wanted[ident]:
+            if const not in consts:
+                fail(AI_FACTORY, None, f"the key variable constant {const} of {name}")
+            variables[name].add(consts[const][0])
+    return variables
+
+
+def reason_codes(root):
+    consts = const_strings(root, AI_AUDIT, r"static\s+class\s+AiAuditReasons\b")
+    if not consts:
+        fail(AI_AUDIT, None, "the AiAuditReasons constants")
+    return {value: (name, line) for name, (value, line) in consts.items()}
+
+
+def policy_sections(root):
+    import json
+    rel = POLICY_SCHEMA
+    try:
+        data = json.loads("\n".join(read_lines(root, rel)))
+        return set(data["properties"])
+    except (ValueError, KeyError, TypeError):
+        fail(rel, None, "the top-level properties of the policy schema")
+
+
+# ---------------------------------------------------------------- docs
+
+def doc_files(root):
+    files = []
+    for entry in DOC_ROOTS:
+        path = Path(root) / entry
+        if path.is_file():
+            files.append(path)
+        elif path.is_dir():
+            files.extend(sorted(p for p in path.rglob("*.md") if "node_modules" not in p.parts))
+    return [p for p in files if p.name not in EXCLUDED_DOCS or p.parent != Path(root)]
+
+
+def rel(root, path):
+    return str(Path(path).relative_to(root))
+
+
+def split_row(line):
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    return cells
+
+
+def tables(lines):
+    """Markdown tables as (heading, header cells, [(line number, cells)]), outside code fences."""
+    found, heading, in_fence, i = [], "", False, 0
+    while i < len(lines):
+        line = lines[i]
+        if re.match(r"^\s*(```|~~~)", line):
+            in_fence = not in_fence
+        elif not in_fence:
+            h = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+            if h:
+                heading = h.group(1)
+            elif line.lstrip().startswith("|") and i + 1 < len(lines) and re.match(r"^\s*\|[\s:|-]+\|\s*$", lines[i + 1]):
+                header, rows = split_row(line), []
+                i += 2
+                while i < len(lines) and lines[i].lstrip().startswith("|"):
+                    rows.append((i + 1, split_row(lines[i])))
+                    i += 1
+                found.append((heading, header, rows))
+                continue
+        i += 1
+    return found
+
+
+def ticks(cell):
+    return re.findall(r"`([^`]+)`", cell)
+
+
+def doc_lines(root, relpath):
+    return read_lines(root, relpath)
+
+
+def mentioned(lines, name):
+    return any(f"`{name}`" in line for line in lines)
+
+
+# ---------------------------------------------------------------- checks
+
+ARTIFACT_NAME = re.compile(r"(findings\.json|run-summary\.json|baseline\.json|outcomes\.json|trend-report\.json|"
+                           r"routing\.json|results\.sarif|report\.md|policy\.ya?ml|run-meta\.json)")
+VERSION_MENTION = re.compile(r"(?:\bschema(?:\s+version)?\s+v?|\bschemaVersion[\"']?:\s*[\"'])(\d+\.\d+)")
+
+
+def check_schema_versions(root, problems):
+    truth = schema_versions(root)
+    for path in doc_files(root):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if IGNORE_MARKER in line:
+                continue
+            names = [(m.start(), m.group(1)) for m in ARTIFACT_NAME.finditer(line)]
+            for match in VERSION_MENTION.finditer(line):
+                owner = next((n for pos, n in reversed(names) if pos < match.start()), None)
+                if owner not in truth:
+                    continue
+                expected, source = truth[owner]
+                stated = match.group(1)
+                before, after = line[:match.start()].rstrip().lower(), line[match.end():].lower()
+                since = bool(re.search(r"(since|from|added in|in|and)$", before)) and re.search(r"(since|from|added in)$", before)
+                open_ended = since or re.match(r"\s*(or later|or newer|addition)", after)
+                if open_ended:
+                    if version_key(stated) > version_key(expected):
+                        problems.append(f"{rel(root, path)}:{number}: {owner} schema {stated} is newer than the {expected} that {source} writes")
+                elif stated != expected:
+                    problems.append(f"{rel(root, path)}:{number}: {owner} is documented as schema {stated}; {source} writes {expected}"
+                                    f" (mark a historical mention with <!-- {IGNORE_MARKER} -->)")
+
+
+def called_keys(lines, uses_pattern):
+    """Keys under `with:` and `secrets:` of every step or job whose `uses:` line matches, with line numbers."""
+    calls = []
+    for i, line in enumerate(lines):
+        match = re.match(r"^(\s*)(?:-\s+)?uses:\s*(\S+)", line)
+        if not (match and re.search(uses_pattern, match.group(2))):
+            continue
+        base = len(match.group(1)) + (2 if re.match(r"^\s*-\s", line) else 0)
+        section = None
+        for j in range(i + 1, len(lines)):
+            text = lines[j]
+            if not text.strip() or text.lstrip().startswith("#"):
+                continue
+            indent = len(text) - len(text.lstrip(" "))
+            if indent < base or re.match(r"^\s*-\s", text) and indent <= base:
+                break
+            head = re.match(r"^\s*(with|secrets):\s*$", text)
+            if head and indent == base:
+                section = head.group(1)
+                continue
+            key = re.match(r"^\s*([A-Za-z0-9_-]+):", text)
+            if section and key and indent == base + 2:
+                calls.append((section, key.group(1), j + 1))
+            elif indent == base and not head:
+                section = None
+    return calls
+
+
+def check_workflow(root, problems):
+    facts = workflow_facts(root)
+    doc = doc_lines(root, CONSUMPTION_DOC)
+    inputs, secrets = facts["inputs"], facts["secrets"]
+    action_start = next((n for n, line in enumerate(doc, 1) if re.match(r"^###\s+Inputs\s*$", line)), None)
+    if action_start is None:
+        fail(CONSUMPTION_DOC, None, "the '### Inputs' heading of the action section")
+    workflow_doc = doc[:action_start - 1]
+
+    documented_inputs, documented_secrets = {}, {}
+    for heading, header, rows in tables(workflow_doc):
+        first = header[0].lower() if header else ""
+        target = documented_inputs if first == "input" else documented_secrets if first == "secret" else None
+        if target is None:
+            continue
+        for number, cells in rows:
+            if IGNORE_MARKER in workflow_doc[number - 1]:
+                continue
+            for name in ticks(cells[0]):
+                target[name] = number
+
+    for kind, source, documented in (("input", inputs, documented_inputs), ("secret", secrets, documented_secrets)):
+        for name, info in source.items():
+            if not mentioned(workflow_doc, name):
+                problems.append(f"{WORKFLOW}:{info['line']}: workflow {kind} `{name}` is not documented in {CONSUMPTION_DOC}")
+        for name, number in documented.items():
+            if name not in source:
+                problems.append(f"{CONSUMPTION_DOC}:{number}: documents workflow {kind} `{name}`, which {WORKFLOW} does not define")
+
+    # Deprecated inputs: the page's deprecated section names exactly the inputs the workflow marks deprecated.
+    heading = next((n for n, line in enumerate(doc, 1) if re.match(r"^#{2,4}\s+Deprecated bootstrap engine", line)), None)
+    if heading is None:
+        fail(CONSUMPTION_DOC, None, "the 'Deprecated bootstrap engine' heading")
+    end = next((n for n in range(heading + 1, len(doc) + 1) if re.match(r"^(#{1,4}\s|---\s*$)", doc[n - 1])), len(doc) + 1)
+    section = doc[heading:end - 1]
+    named = [line for line in section if re.search(r"inputs are read only by", line)]
+    if not named:
+        fail(CONSUMPTION_DOC, heading, "the sentence '<N> inputs are read only by the bootstrap engine'")
+    in_workflow = {name for line in named for name in re.findall(r"`([^`]+)`", line) if name in inputs}
+    deprecated = {name for name, info in inputs.items() if info["deprecated"]}
+    if not deprecated:
+        fail(WORKFLOW, None, "any input whose description starts with 'Deprecated'")
+    for name in sorted(deprecated - in_workflow):
+        problems.append(f"{CONSUMPTION_DOC}:{heading}: input `{name}` is deprecated in {WORKFLOW}:{inputs[name]['line']} but the deprecated-inputs section does not name it")
+    for name in sorted(in_workflow - deprecated):
+        problems.append(f"{CONSUMPTION_DOC}:{heading}: the deprecated-inputs section names `{name}`, which {WORKFLOW} does not mark deprecated")
+
+    # Every `with:` and `secrets:` key of a workflow call in the docs exists.
+    for path in doc_files(root) + [Path(root) / "docs" / "workflow-template.yml"]:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for section, key, number in called_keys(lines, r"eip-pr-review\.yml"):
+            known = inputs if section == "with" else secrets
+            if key not in known and IGNORE_MARKER not in lines[number - 1]:
+                problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section} `{key}`, which {WORKFLOW} does not define")
+
+
+def check_action(root, problems):
+    facts = action_facts(root)
+    doc = doc_lines(root, CONSUMPTION_DOC)
+    start = next((n for n, line in enumerate(doc, 1) if re.match(r"^###\s+Inputs\s*$", line)), None)
+    if start is None:
+        fail(CONSUMPTION_DOC, None, "the '### Inputs' heading of the action section")
+    section = doc[start - 1:]
+    documented = {"inputs": {}, "outputs": {}}
+    for heading, header, rows in tables(section):
+        first = header[0].lower() if header else ""
+        kind = {"input": "inputs", "output": "outputs"}.get(first)
+        if not kind:
+            continue
+        for number, cells in rows:
+            for name in ticks(cells[0]):
+                documented[kind][name] = start + number - 1
+    for kind in ("inputs", "outputs"):
+        if not documented[kind]:
+            fail(CONSUMPTION_DOC, start, f"the action {kind} table")
+        for name, info in facts[kind].items():
+            if name not in documented[kind]:
+                problems.append(f"{ACTION}:{info['line']}: action {kind[:-1]} `{name}` is not in the {kind} table of {CONSUMPTION_DOC}")
+        for name, number in documented[kind].items():
+            if name not in facts[kind]:
+                problems.append(f"{CONSUMPTION_DOC}:{number}: documents action {kind[:-1]} `{name}`, which {ACTION} does not define")
+    for path in doc_files(root):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for section_name, key, number in called_keys(lines, r"icode-engineering-intelligence-platform@|^\./?$"):
+            if section_name == "with" and key not in facts["inputs"] and IGNORE_MARKER not in lines[number - 1]:
+                problems.append(f"{rel(root, path)}:{number}: the call of the action passes `{key}`, which {ACTION} does not define")
+
+
+def check_reasons(root, problems):
+    codes = reason_codes(root)
+    doc = doc_lines(root, TROUBLESHOOTING_DOC)
+    documented = {}
+    for heading, header, rows in tables(doc):
+        if header and header[0].replace("`", "") == "Ai.Reason":
+            for number, cells in rows:
+                for name in ticks(cells[0]):
+                    documented[name] = number
+    if not documented:
+        fail(TROUBLESHOOTING_DOC, None, "the Ai.Reason tables")
+    for value, (name, line) in codes.items():
+        if value == "completed":  # the outcome of the provider that answered, not an Ai.Reason
+            continue
+        if not mentioned(doc, value):
+            problems.append(f"{AI_AUDIT}:{line}: reason code `{value}` ({name}) is not documented in {TROUBLESHOOTING_DOC}")
+    for name, number in documented.items():
+        if name not in codes and not re.fullmatch(r"http-(<status>|\d+|30x)(, for example.*)?", name) and not name.startswith("http-"):
+            problems.append(f"{TROUBLESHOOTING_DOC}:{number}: documents reason `{name}`, which is not a constant of AiAuditReasons in {AI_AUDIT}")
+
+
+def check_policy_sections(root, problems):
+    schema = policy_sections(root) - {"schemaVersion"}
+    doc = doc_lines(root, COOKBOOK_DOC)
+    found = next(((n, line) for n, line in enumerate(doc, 1) if re.match(r"^- The sections are ", line)), None)
+    if not found:
+        fail(COOKBOOK_DOC, None, "the line that starts '- The sections are' in the overlay section")
+    listed = set(ticks(found[1]))
+    if not listed:
+        fail(COOKBOOK_DOC, found[0], "the policy sections in backticks")
+    for name in sorted(schema - listed):
+        problems.append(f"{COOKBOOK_DOC}:{found[0]}: the list of sections lacks `{name}`, a top-level property of {POLICY_SCHEMA}")
+    for name in sorted(listed - schema):
+        problems.append(f"{COOKBOOK_DOC}:{found[0]}: the list of sections names `{name}`, which {POLICY_SCHEMA} does not define")
+
+
+def check_providers(root, problems):
+    providers = provider_facts(root)
+    doc = doc_lines(root, PROVIDERS_DOC)
+    endpoint_rows, secret_rows = {}, {}
+    for heading, header, rows in tables(doc):
+        first = header[0].replace("`", "") if header else ""
+        if first == "ai.provider":
+            for number, cells in rows:
+                names = ticks(cells[0])
+                if names:
+                    endpoint_rows[names[0]] = (number, cells)
+        elif first == "Provider" and len(header) > 2 and "environment" in header[2].lower():
+            for number, cells in rows:
+                names = ticks(cells[0])
+                if names:
+                    secret_rows[names[0]] = (number, cells)
+    if not endpoint_rows:
+        fail(PROVIDERS_DOC, None, "the ai.provider table")
+    if not secret_rows:
+        fail(PROVIDERS_DOC, None, "the Provider / Workflow secret / Environment variable table")
+    for table, label in ((endpoint_rows, "ai.provider table"), (secret_rows, "environment variable table")):
+        for name in providers:
+            if name not in table:
+                problems.append(f"{PROVIDERS_DOC}: provider `{name}` from {AI_FACTORY} is missing from the {label}")
+        for name, (number, _) in table.items():
+            if name not in providers:
+                problems.append(f"{PROVIDERS_DOC}:{number}: the {label} lists provider `{name}`, which {AI_FACTORY} does not support")
+    for name, (number, cells) in secret_rows.items():
+        if name in providers:
+            stated = set(ticks(cells[2]))
+            if stated != providers[name]:
+                problems.append(f"{PROVIDERS_DOC}:{number}: `{name}` reads {sorted(providers[name]) or 'no variable'} in {AI_FACTORY} but the page lists {sorted(stated) or 'none'}")
+    for name, (number, cells) in endpoint_rows.items():
+        if name in providers:
+            key_cell = set(re.findall(r"`([A-Z][A-Z0-9_]+_(?:KEY))`", cells[2]))
+            expected = {v for v in providers[name] if v.endswith("_KEY")}
+            if key_cell != expected:
+                problems.append(f"{PROVIDERS_DOC}:{number}: the key variable of `{name}` is {sorted(key_cell) or 'none'}; {AI_FACTORY} reads {sorted(expected) or 'none'}")
+    for path in doc_files(root):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if IGNORE_MARKER in line:
+                continue
+            for match in re.finditer(r"\bai\.provider:\s*[\"']?([a-z][a-z-]*)", line):
+                if match.group(1) not in providers:
+                    problems.append(f"{rel(root, path)}:{number}: `ai.provider: {match.group(1)}` is not a provider of {AI_FACTORY} ({', '.join(providers)})")
+
+
+CHECKS = (check_schema_versions, check_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+
+
+def run(root):
+    problems = []
+    for check in CHECKS:
+        try:
+            check(root, problems)
+        except Unreadable as error:
+            problems.append(str(error))
+    return problems
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
+    args = parser.parse_args(argv)
+    problems = run(Path(args.root))
+    for problem in problems:
+        print(problem)
+    print(f"Checked {len(CHECKS)} fact group(s) against the documentation: {len(problems)} problem(s).")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

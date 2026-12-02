@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback` and `review`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `incidentFeedback` and `review`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
