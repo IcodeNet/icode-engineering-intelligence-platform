@@ -30,7 +30,7 @@ The `Upload SARIF to Code Scanning` step runs only when `eip-ref` is set and the
 | `Resource not accessible by integration` | The caller does not grant `security-events: write`, or the token is read-only. |
 | Code Scanning is not enabled | Enable Code Scanning for the repository. Private repositories need the GitHub feature that provides it for your plan. |
 | Warnings about `actions:read` | Harmless. The upload needs only `security-events: write`, and the step does not wait for processing. |
-| No annotations on the diff | Check the **Security** tab for the `eip-review` category, then check that the changed lines have findings in `results.sarif`. |
+| No annotations on the diff | Check the **Security** tab for the `eip-review` category, then check that the changed lines have findings in `results.sarif`. Code Scanning receives findings of Minor and above that name a file; Info findings and pull request level signals stay in the comment and `report.md` (`report.annotations.minSeverity`, see [Code Scanning annotations](Policy-cookbook.md#code-scanning-annotations)). The run property `eip/annotationBudget` in `results.sarif` gives the minimum and the number of findings held back. |
 
 The SARIF file is always available as the `eip-sarif` artefact, so you can inspect it or upload it by another route.
 

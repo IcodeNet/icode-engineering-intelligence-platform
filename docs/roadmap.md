@@ -30,7 +30,7 @@ What makes the output auditable and safe to rely on.
 - Organisation policy: a third layer between the base and the repository, read from a pinned repository commit, merged key by key, with `locked:` keys that a repository cannot change and a `lockViolation` mode (`warn` or `block`); recorded in `run-summary.json`
 - Rollout kit: `tools/rollout/onboard.sh` opens the two-file onboarding pull request across a repository list (with a dry run), and a ruleset recipe requires the EIP check
 - Policy read from the pull request base commit by default (`policy-source`), so a pull request cannot change the policy it is judged by
-- SARIF 2.1.0 output with inline Code Scanning annotations
+- SARIF 2.1.0 output with inline Code Scanning annotations, limited by an annotation budget: Minor and above that name a file by default, set with `report.annotations.minSeverity`, so Info findings and pull request level signals stay in the comment and the report
 - Suppression engine (inline `eip-ignore` by line and `eip-ignore-file` by file, both behind the `inlineSuppressions.enabled` switch, and policy-level with expiry); `SecretScan` reports true file line numbers from the diff hunks
 - Stable fingerprints for de-duplication and analytics, plus a line-independent fingerprint v2 (`eip/v2` in SARIF)
 - Finding lifecycle, partly: each finding is `new` or `existing` against a baseline file (`EIP_BASELINE_PATH`), `run-summary.json` lists resolved findings, and `gate.newFindingsOnly` gates on new findings only. The reusable workflow publishes a default-branch baseline artefact (`publish-baseline`) and supplies it to pull request runs (`use-baseline`).

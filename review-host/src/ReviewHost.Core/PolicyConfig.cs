@@ -248,6 +248,19 @@ public sealed record ReviewSuggestionsConfig
     public bool Enabled { get; init; }
 }
 
+/// <summary>
+/// The <c>report.annotations</c> key: the annotation budget. Code Scanning receives the findings at or above <see cref="MinSeverity"/> that name a file
+/// (<see cref="AnnotationBudget"/>); the rest stay in <c>findings.json</c>, <c>report.md</c> and the pull request comment. The default is Minor.
+/// </summary>
+public sealed record ReportAnnotationsConfig
+{
+    /// <summary>The lowest severity that is annotated (<c>report.annotations.minSeverity</c>). Info, Minor, Major or Blocker; Minor when absent or not recognised.</summary>
+    public Severity MinSeverity { get; init; } = AnnotationBudget.DefaultMinSeverity;
+
+    /// <summary>Problems found while reading the key.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 

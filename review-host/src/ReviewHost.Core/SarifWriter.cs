@@ -13,45 +13,58 @@ public static class SarifWriter
     private const string SchemaUri = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json";
 
     /// <summary>
-    /// Write a SARIF 2.1.0 JSON file from EIP findings.
+    /// Write a SARIF 2.1.0 JSON file from EIP findings. Every finding that is passed is written; <see cref="ArtifactWriter"/> applies the
+    /// annotation budget (<see cref="AnnotationBudget"/>) first. When <paramref name="budget"/> is given, the run carries its minimum severity and the
+    /// number of held-back findings as the run property <c>eip/annotationBudget</c>.
     /// </summary>
-    public static void Write(string outputPath, IReadOnlyList<Finding> findings, string toolVersion)
+    public static void Write(string outputPath, IReadOnlyList<Finding> findings, string toolVersion, AnnotationSelection? budget = null)
     {
         var rules = BuildRuleDescriptors(findings);
         var results = findings.Select(f => BuildResult(f, rules)).ToList();
+
+        var run = new Dictionary<string, object>
+        {
+            // Columns count UTF-16 code units, the unit that FindingFix.FinalLineLength and the fix regions use.
+            ["columnKind"] = "utf16CodeUnits",
+            ["tool"] = new
+            {
+                driver = new
+                {
+                    name = "EIP",
+                    version = toolVersion,
+                    informationUri = "https://github.com/IcodeNet/icode-engineering-intelligence-platform",
+                    rules = rules.Values.OrderBy(r => r.Index).Select(r => new
+                    {
+                        id = r.RuleId,
+                        shortDescription = new { text = r.ShortDescription },
+                        defaultConfiguration = new { level = r.DefaultLevel },
+                        // GitHub Code Scanning requires helpUri to be a string (URI); omit null.
+                        helpUri = string.IsNullOrEmpty(r.HelpUri)
+                            ? "https://github.com/IcodeNet/icode-engineering-intelligence-platform"
+                            : r.HelpUri
+                    }).ToList()
+                }
+            },
+            ["results"] = results
+        };
+
+        if (budget != null)
+        {
+            run["properties"] = new Dictionary<string, object>
+            {
+                ["eip/annotationBudget"] = new Dictionary<string, object>
+                {
+                    ["minSeverity"] = budget.MinSeverity.ToString(),
+                    ["heldBack"] = budget.HeldBack
+                }
+            };
+        }
 
         var sarif = new
         {
             @__dollar__schema = SchemaUri,
             version = "2.1.0",
-            runs = new object[]
-            {
-                new
-                {
-                    // Columns count UTF-16 code units, the unit that FindingFix.FinalLineLength and the fix regions use.
-                    columnKind = "utf16CodeUnits",
-                    tool = new
-                    {
-                        driver = new
-                        {
-                            name = "EIP",
-                            version = toolVersion,
-                            informationUri = "https://github.com/IcodeNet/icode-engineering-intelligence-platform",
-                            rules = rules.Values.OrderBy(r => r.Index).Select(r => new
-                            {
-                                id = r.RuleId,
-                                shortDescription = new { text = r.ShortDescription },
-                                defaultConfiguration = new { level = r.DefaultLevel },
-                                // GitHub Code Scanning requires helpUri to be a string (URI); omit null.
-                                helpUri = string.IsNullOrEmpty(r.HelpUri)
-                                    ? "https://github.com/IcodeNet/icode-engineering-intelligence-platform"
-                                    : r.HelpUri
-                            }).ToList()
-                        }
-                    },
-                    results
-                }
-            }
+            runs = new object[] { run }
         };
 
         var json = JsonSerializer.Serialize(sarif, new JsonSerializerOptions { WriteIndented = true });

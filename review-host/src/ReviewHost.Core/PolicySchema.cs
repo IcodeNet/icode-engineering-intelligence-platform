@@ -98,7 +98,8 @@ public static class PolicySchema
             B("enabled"), B("workItemLinkCheckEnabled"), B("workItemRequireRef"), S("workItemBaseUrl"),
             B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
-        Obj("review", Obj("suggestions", B("enabled"))));
+        Obj("review", Obj("suggestions", B("enabled"))),
+        Obj("report", Obj("annotations", S("minSeverity"))));
 
     /// <summary>
     /// Keys that no check reads. The validator reports each with <c>has no effect</c> instead of <c>unknown key</c>,

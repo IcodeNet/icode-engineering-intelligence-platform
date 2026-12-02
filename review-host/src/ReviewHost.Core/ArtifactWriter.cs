@@ -17,7 +17,8 @@ public static class ArtifactWriter
         ArtifactMetadata? metadata = null,
         RoutingResult? routing = null,
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
-        IReadOnlyList<AnalysisLimit>? limits = null)
+        IReadOnlyList<AnalysisLimit>? limits = null,
+        Severity minAnnotationSeverity = AnnotationBudget.DefaultMinSeverity)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -25,9 +26,13 @@ public static class ArtifactWriter
         var reportPath = Path.Combine(outputDir, "report.md");
         var sarifPath = Path.Combine(outputDir, "results.sarif");
 
+        // The annotation budget: results.sarif (Code Scanning) carries the findings at or above minAnnotationSeverity that name a file;
+        // findings.json and report.md carry every finding, and report.md says how many were held back.
+        var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
+
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits);
-        SarifWriter.Write(sarifPath, findings, EipVersion.Current);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations);
+        SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
     }
@@ -124,7 +129,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -172,6 +177,7 @@ public static class ArtifactWriter
         }
 
         AppendAnalysisLimits(lines, limits);
+        AppendAnnotationNote(lines, annotations);
 
         if (findings.Count == 0)
         {
@@ -219,6 +225,21 @@ public static class ArtifactWriter
         {
             lines.Add($"- **{MarkdownText.Escape(limit.Area)}** ({MarkdownText.Escape(limit.Kind)}): {MarkdownText.Escape(limit.Detail)}");
         }
+        lines.Add("");
+    }
+
+    /// <summary>
+    /// One line that says how many findings are in the report only, because Code Scanning annotations start at <c>report.annotations.minSeverity</c> and need a file.
+    /// It is written only when at least one finding was held back, so a run with nothing held back has the report it always had.
+    /// </summary>
+    internal static void AppendAnnotationNote(List<string> lines, AnnotationSelection annotations)
+    {
+        if (annotations.HeldBack <= 0)
+            return;
+
+        var count = annotations.HeldBack;
+        var subject = count == 1 ? "1 lower-severity finding is" : $"{count} lower-severity findings are";
+        lines.Add($"{subject} in this report only: Code Scanning annotations cover findings of {annotations.MinSeverity} or above that name a file (`report.annotations.minSeverity`).");
         lines.Add("");
     }
 

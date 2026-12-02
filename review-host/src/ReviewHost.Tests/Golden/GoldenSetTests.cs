@@ -148,7 +148,8 @@ public class GoldenSetTests : IDisposable
         var findings = GoldenCaseEngine.Run(loaded.Input, _tempFiles).Findings;
         var outDir = Path.Combine(Path.GetTempPath(), $"eip-golden-out-{Guid.NewGuid():N}");
         _tempFiles.Add(outDir);
-        ReviewHost.Core.ArtifactWriter.Write(outDir, findings);
+        // The patch check covers every finding of the case, the Info one included, so the annotation budget is set to Info.
+        ReviewHost.Core.ArtifactWriter.Write(outDir, findings, minAnnotationSeverity: ReviewHost.Contracts.Severity.Info);
 
         using var findingsDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "findings.json")));
         using var sarifDoc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "results.sarif")));

@@ -329,6 +329,25 @@
         }
       },
       "additionalProperties": false
+    },
+    "report": {
+      "description": "How the run reports findings outside the pull request comment.",
+      "type": "object",
+      "properties": {
+        "annotations": {
+          "description": "The annotation budget: which findings go to Code Scanning (results.sarif) and so show as annotations on the diff. Findings that are not annotated stay in findings.json, report.md and the pull request comment, and the gate still counts them.",
+          "type": "object",
+          "properties": {
+            "minSeverity": {
+              "description": "The lowest severity that is annotated: Info, Minor, Major or Blocker. Default Minor. The host reads the name in any case; an editor accepts the capitalised names. A finding with no file (a pull request level signal such as the PR risk score) is never annotated. Info restores the annotation of Info findings that name a file. A value that is not a severity name is reported as an EIP-Config finding and uses Minor.",
+              "type": "string",
+              "enum": ["Info", "Minor", "Major", "Blocker"]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false
