@@ -139,6 +139,20 @@ on:
 - **Policy in a queue.** The `base_sha` of a merge group is its parent commit. For a group queued behind another group it is that group's head, so a policy edit from an earlier queued pull request applies to the groups behind it.
 - **Coverage.** Covered by structure tests; no live merge queue run is part of CI.
 
+### Fork pull requests
+
+A pull request from a fork has a read-only token, so the review job skips the comment, label, SARIF upload and reviewer steps. To post the sticky comment for fork pull requests, add a second caller workflow that triggers on `workflow_run` and calls `eip-publish-fork-comment.yml`.
+
+| Input or secret | Default | Effect |
+|-----------------|---------|--------|
+| `eip-ref` | none (required) | EIP ref that supplies the publisher script; use the pin of the review workflow |
+| `artifact-prefix` | `eip` | The `artifact-prefix` of the review workflow: the report and run summary are read from `<prefix>-report` and `<prefix>-run-summary` |
+| `eip-repo-token` (secret) | none | Read access to a private EIP repository, as for the review workflow |
+
+- **Permissions.** The caller grants `actions: read` and `pull-requests: write` and nothing else; the called workflow requests the same two. There is no contents write, no checks and no secret.
+- **Trust boundary.** The artefacts of a fork run are attacker-controlled. The publisher reads only `report.md` and `run-summary.json`, in memory, under size caps; takes the pull request from the trusted event and the API, never from an artefact; neutralises HTML, mentions and images in the report and quotes it under a fixed header; and updates only a marker comment of `github-actions[bot]`. It never gates, and its text is no stronger than the required check, which a fork can change unless the caller workflow is protected (see section 4). `pull_request_target` is not supported.
+- **Template and details.** See [Fork pull requests](wiki/Fork-pull-requests.md) for the caller template, what a fork author controls and what the publisher refuses.
+
 ### Self-hosted runners
 
 | Input | Default | Effect |
@@ -167,7 +181,7 @@ jobs:
 - It checks out the PR merge ref (`refs/pull/<n>/merge`) in the caller's context.
 - It computes changed files from the PR base and head SHAs.
 - It uploads artefacts in the caller repository.
-- It posts the sticky comment, applies the risk label and uploads SARIF only when the PR head is not from a fork.
+- It posts the sticky comment, applies the risk label and uploads SARIF only when the PR head is not from a fork. The comment for a fork pull request comes from the separate [fork comment publisher](#fork-pull-requests).
 - It moves the EIP checkout to `runner.temp/eip-repo`, outside the PR workspace, leaves a symlink at `.eip-repo`, and builds the Review Host from the moved checkout (or, with `eip-version`, extracts the verified prebuilt binary to `runner.temp/eip-host`). MSBuild, NuGet and the .NET SDK search parent directories for `Directory.Build.props`, `Directory.Build.targets`, `nuget.config` and `global.json`; building outside the workspace stops a PR from injecting those files into the EIP build.
 - The workflow outputs `policy-source-used`, `gate-passed`, `risk-tier` and `active-findings` report the policy source and the values in `run-summary.json`. The last three are empty when no run summary exists. `findings.json` and `run-summary.json` also carry the SHA-256 of the effective (merged) policy, the SHA-256 of the repository policy file as read (`repoSha256`), the policy source and the EIP version and commit, so a run can be tied to the exact policy and build.
 - Each finding in `findings.json` (since schema 1.3) carries `sourcePlugin` (the producing plugin, or `null` for host and configuration findings) and `advisoryOnly` (`true` when the finding cannot affect the gate: AI plugin, `EIP-Config` or an advisory-only plugin). `results.sarif` carries `sourcePlugin` in each result's `properties`. `advisoryOnly` describes the finding's source only: a suppressed finding keeps its own value (`isSuppressed` shows suppression), and `gate.advisoryOnly: true` does not change it. Consumers use these fields to separate AI findings from deterministic ones.

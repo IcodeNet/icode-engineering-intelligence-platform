@@ -123,7 +123,7 @@ EIP is MIT licensed ([LICENSE](../LICENSE)). There is no per-seat or per-reposit
 - Every third-party action is pinned to a full commit SHA.
 - The workflow requests four permissions and no more: `contents: read`, `pull-requests: write`, `issues: write`, `security-events: write`.
 - The EIP checkout is moved outside the pull request workspace before the build, so a pull request cannot inject build settings such as a `Directory.Build.props` file.
-- The comment, label, SARIF upload and reviewer steps skip pull requests from forks.
+- The comment, label, SARIF upload and reviewer steps skip pull requests from forks. An optional `workflow_run` publisher posts the comment for them with a minimal token, reading two artefact files as escaped data ([Fork pull requests](wiki/Fork-pull-requests.md)).
 
 **Verify it.** Read the `Move EIP outside the PR workspace` step and the `if:` conditions in `eip-pr-review.yml`.
 
