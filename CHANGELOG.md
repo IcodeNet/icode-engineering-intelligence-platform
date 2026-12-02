@@ -41,6 +41,8 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 - Complexity finding messages and anchors differ from earlier versions (the id, the text, and a line at the function instead of the file), and a finding's fingerprint is made from its message. With `gate.newFindingsOnly`, expect a one-time baseline reset: old baseline entries stop matching and the findings that remain appear as new. Publish the baseline again from the default branch after the upgrade (see [Baseline for new findings only](docs/cross-repo-consumption.md#10-baseline-for-new-findings-only)).
 - `run-summary.json` (schema 1.4) has `AnalysedFileCount`: the changed files that the checks analysed. `ChangedFileCount` counts every changed file that the host reads, `paths.exclude` not applied, and the difference is the number of excluded files. The final line of the run prints both (`12 changed file(s), 9 analysed (3 excluded by paths.exclude)`).
 - The test expectation check recognises `TestOrder.java`, `OrderTestCase.java`, Cypress `*.cy.ts` and `*.cy.js` files and JavaScript or TypeScript files under a `__tests__` folder, and does not take an interface such as `ITest.cs` for a test.
+- The `slack-token` pattern also matches app-level `xapp-` tokens and `xoxe-` tokens (the `xoxe.xoxb-` and `xoxe.xoxp-` forms match through their `xoxb-` and `xoxp-` part), and `openai-api-key` also matches `sk-svcacct-` and `sk-admin-` keys. The `jwt` pattern starts only where `eyJ` does not follow a base64url character, so it is linear on a degenerate line such as `eyJeyJeyJ...` (a 1 MB line takes milliseconds); a token glued to a preceding letter or digit is not matched. [Secret scan](docs/wiki/Secret-scan.md) names the documentation example keys (the AWS example access key id and the Azurite development key) as reported findings, shows how to suppress or exclude them, lists the shapes the pack does not cover, and says that an invalid custom regular expression fails the `SecretScan` plugin on every run in which the section is enabled.
+- The bootstrap review (`eip-ref` empty) reads its secret patterns from `review-host/policy/policy.yml`, so it scans for the same 13 shapes as the Review Host, and raises a `Minor` `SECRET_PATTERN_CONFIG` finding when it cannot read them. [Policy cookbook](docs/wiki/Policy-cookbook.md#secret-scan) says that its secret scan example is partial.
 
 ### Security
 
@@ -49,6 +51,8 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 ### Fixed
 
 - The time limit of the hotspot git call stops the call: the output is read on another thread while the caller waits with the timeout, and git is stopped with its child processes when the time is up, so a git call that never finishes cannot hold the PR risk run.
+- A secret pattern that runs past its one-second match timeout is recorded once per pattern as an analysis limit (area `SecretScan`, kind `timeout`, with the number of lines), listed in `report.md` and `Limits` of `run-summary.json`, instead of being skipped with no trace. It is not a finding per line and does not gate.
+- `.github/scripts/eip-bootstrap-review.py` is valid Python: a missing parenthesis in the secret-regex-overrides reader made the whole script fail to parse, so the bootstrap review could not run.
 
 ## [1.2.0]
 

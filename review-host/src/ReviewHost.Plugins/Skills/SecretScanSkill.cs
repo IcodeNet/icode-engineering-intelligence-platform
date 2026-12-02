@@ -53,7 +53,24 @@ public sealed class SecretScanSkill : IReviewSkill
             }
         }
 
+        RecordTimeouts(matchers, context.Limits);
         return findings;
+    }
+
+    /// <summary>
+    /// A pattern that ran past its match timeout was skipped for those lines. One analysis limit per pattern says how many lines, so the report shows that a secret on them could be missed;
+    /// no finding is raised per line. The detail names the pattern id and never a line's text.
+    /// </summary>
+    private static void RecordTimeouts(IReadOnlyList<Matcher> matchers, AnalysisLimits limits)
+    {
+        foreach (var matcher in matchers.Where(m => m.Timeouts > 0))
+        {
+            limits.Record(
+                "SecretScan",
+                AnalysisLimitKinds.Timeout,
+                $"Pattern '{matcher.Pattern.Id}' ran past its match timeout on {matcher.Timeouts} line(s) and was skipped for them, so a secret on those lines is not reported.",
+                matcher.Timeouts);
+        }
     }
 
     /// <summary>
@@ -71,14 +88,8 @@ public sealed class SecretScanSkill : IReviewSkill
             {
                 foreach (var matcher in matchers)
                 {
-                    try
-                    {
-                        if (matcher.Regex.IsMatch(line.Text))
-                        {
-                            findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, line.Number));
-                        }
-                    }
-                    catch (RegexMatchTimeoutException) { }
+                    if (matcher.IsMatch(line.Text))
+                        findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, line.Number));
                 }
             }
         }
@@ -107,23 +118,35 @@ public sealed class SecretScanSkill : IReviewSkill
             lineNum++;
             foreach (var matcher in matchers)
             {
-                try
-                {
-                    if (matcher.Regex.IsMatch(line))
-                    {
-                        findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, lineNum));
-                    }
-                }
-                catch (RegexMatchTimeoutException) { }
+                if (matcher.IsMatch(line))
+                    findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, lineNum));
             }
         }
     }
 
-    private sealed record Matcher(SecretPattern Pattern, Regex Regex);
+    /// <summary>One compiled pattern. It counts the lines on which the match timeout stopped it; one scan owns its matchers, so the count needs no lock.</summary>
+    private sealed class Matcher(SecretPattern pattern, Regex regex)
+    {
+        public SecretPattern Pattern { get; } = pattern;
+        public int Timeouts { get; private set; }
+
+        public bool IsMatch(string text)
+        {
+            try
+            {
+                return regex.IsMatch(text);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                Timeouts++;
+                return false;
+            }
+        }
+    }
 
     /// <summary>
     /// Builds each pattern once per run, culture-invariant and with <see cref="SecretScanLimits.MatchTimeout"/>, so that the scan does not rebuild a pattern per line
-    /// (the static <c>Regex</c> cache holds 15 patterns) and a pattern that runs long is skipped for the line instead of stalling the run.
+    /// (the static <c>Regex</c> cache holds 15 patterns) and a pattern that runs long is skipped for the line, and recorded once per pattern as an analysis limit, instead of stalling the run.
     /// </summary>
     private static IReadOnlyList<Matcher> Compile(SecretScanConfig config) =>
         config.Patterns
