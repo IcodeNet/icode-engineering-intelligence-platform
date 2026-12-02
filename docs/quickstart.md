@@ -125,7 +125,7 @@ gh run download <run-id> -n eip-run-summary
 jq '{active: .ActiveFindings, suppressed: .SuppressedFindings, rules: .CountsByRule}' run-summary.json
 ```
 
-Each finding in the comment names a rule, a severity and a file and line. Fork pull requests get no comment, label or SARIF upload; read `report.md` in the job summary or the artefact instead.
+Each finding in the comment names a rule, a severity and a file and line. Fork pull requests get no comment, label or SARIF upload; read `report.md` in the job summary or the artefact instead, or add the [fork comment publisher](wiki/Fork-pull-requests.md).
 
 ## If something goes wrong
 

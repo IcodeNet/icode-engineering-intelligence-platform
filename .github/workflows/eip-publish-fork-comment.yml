@@ -1,0 +1,73 @@
+name: EIP Publish Fork Comment (Reusable)
+
+# Posts the sticky EIP comment for a pull request from a fork. A fork pull request run has a read-only token, so the review
+# job cannot comment. This workflow is called from a `workflow_run` workflow of the base repository after that review run
+# completes. It runs with the base repository's token and treats every byte from the fork as data:
+#   - it never checks out the pull request, never runs the Review Host and never executes anything from the fork;
+#   - it downloads only the report and run-summary artefacts of the triggering run, size-capped, and reads exactly
+#     report.md and run-summary.json from them in memory;
+#   - the pull request number comes from the GitHub API for the trusted head commit, never from an artefact;
+#   - it reports no check and never gates: the gate is the review job's check.
+# See docs/wiki/Fork-pull-requests.md.
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP repo ref (a commit SHA, tag or branch) that supplies the publisher script. The commit SHA of a release tag is the recommended pin. Use the same value as the eip-ref of the review workflow."
+        required: true
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix of the review workflow whose run triggers this one (default eip). The report and run summary are read from <artifact-prefix>-report and <artifact-prefix>-run-summary."
+        required: false
+        default: eip
+        type: string
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read. When absent, the checkout uses the run's own token.
+        required: false
+
+permissions:
+  actions: read          # list and download the artefacts of the triggering run
+  pull-requests: write   # the sticky comment (the issue comments of a pull request)
+
+jobs:
+  publish:
+    name: EIP publish fork comment
+    # Only for a pull_request run from a fork. A pull request of this repository gets its comment from the review job.
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+
+    steps:
+      # The EIP repository at a pinned ref, only for the publisher script. This is not the pull request: nothing of the fork is checked out.
+      - name: Checkout the EIP publisher script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Publish the sticky comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_REPOSITORY_ID: ${{ github.repository_id }}
+          EIP_RUN_ID: ${{ github.event.workflow_run.id }}
+          EIP_RUN_EVENT: ${{ github.event.workflow_run.event }}
+          EIP_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EIP_HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          EIP_HEAD_REPO_FULL_NAME: ${{ github.event.workflow_run.head_repository.full_name }}
+          EIP_HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          EIP_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_WORK_DIR: ${{ runner.temp }}/eip-fork-comment
+        run: python3 -I .eip-repo/.github/scripts/publish-fork-comment.py
