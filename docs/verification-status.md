@@ -67,18 +67,18 @@ Inputs: `checks` (`all`, `release`, `reports`, `code-scanning` or `pr-artefacts`
 |-------|-------------|----------------|
 | `release` | `contents`, `attestations` read | `fetch-review-host.sh` against the release (download, checksum, build provenance bound to the tag and its commit, extraction); the SBOM asset, its checksum and its attestation, with the attested predicate compared to the asset and the subject digest to the archive; `--version` of the extracted binary |
 | `reports` | `contents`, `actions`, `pull-requests` read | the trend report and delivery metrics scripts against this repository's run artefacts and pull requests, in a temporary directory; `trend-report.json`, `outcomes.json` and `delivery.json` parse with a 1.x schema version |
-| `code-scanning` | `contents`, `security-events` read | Code Scanning holds an analysis by the tool `EIP`, on the default branch or, when the upload happens on pull requests only, on a pull request ref |
-| `pr-artefacts` | `contents`, `actions`, `pull-requests` read | the `setup-status` artefact of the latest successful self-test pull request run has the seven rows; the sticky comment of that pull request has the caller workflow banner exactly when the pull request changes `.github/workflows/` or `.github/eip/` |
+| `code-scanning` | `contents`, `security-events` read | Code Scanning holds an analysis by the tool `EIP` (the query filters by `tool_name=EIP`), on the default branch or, as EIP uploads on pull requests, on a pull request ref |
+| `pr-artefacts` | `contents`, `actions`, `pull-requests` read | the `setup-status` artefact of the latest successful self-test pull request run has the seven rows; the sticky comment of that pull request has the caller workflow banner exactly when a file of the pull request, or the previous name of a renamed file, is under `.github/workflows/` or `.github/eip/` or is `.github/eip-self-test/policy.yml`; the check compares only when the run's head commit is the pull request head and the comment names the run, otherwise it reports `unavailable` |
 
 The summary job writes a table (capability, result, run URL) to the job summary and uploads `live-verify.json` as the `eip-live-verify` artefact. A result is one of:
 
 - `pass`: the live check ran and asserted what it says.
 - `fail`: the live check ran and an assertion did not hold, or a job did not write its result.
-- `unavailable`: the repository has nothing to check yet (no release with assets, no run that kept its artefacts, Code Scanning off). The row stays "not verified".
+- `unavailable`: the repository has nothing to check yet (no release with assets, no run that kept its artefacts, Code Scanning off or unreadable with a 403 or 404). Any other API error, such as a 5xx or a rate limit, is a `fail`. The row stays "not verified".
 - `skipped`: the group was not selected.
 - `needs-owner-sandbox`: the capability needs write access, a secret, a fork or a sandbox repository, so the workflow lists it and never runs it. These are the composite action in release mode, baseline publish and use, fix suggestions, outcome recording, the private organisation policy and the rollout kit, the fork comment, the merge queue, shallow checkout on private repositories, self-hosted runners, the AI providers and review quality, Azure DevOps, the issues and work items workflow and GitHub Enterprise Server.
 
-To record a result, open `live-verify.json` (or the table), and for each `pass` row change the matching row of the table above to say that the check ran live, with the date and the run URL (`ledgerRow` names the row). Leave the row as it is for `fail`, `unavailable` and `needs-owner-sandbox`. The structure of the workflow and the helper script are covered by `test_live_verify_workflow.py` and `test_live_verify.py`; the workflow itself has run live only once it is on the default branch, because `workflow_dispatch` runs the version on the default branch.
+To record a result, open `live-verify.json` (or the table), and for each `pass` row change the matching row of the table above to say that the check ran live, with the date and the run URL (`ledgerRow` names the row). Leave the row as it is for `fail`, `unavailable` and `needs-owner-sandbox`. The structure of the workflow and the helper script are covered by `test_live_verify_workflow.py` and `test_live_verify.py`; `workflow_dispatch` needs the workflow file on the default branch, so the live run is always of the default branch version.
 
 ## What the levels do not cover
 

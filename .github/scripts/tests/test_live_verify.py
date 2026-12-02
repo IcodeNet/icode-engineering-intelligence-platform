@@ -27,6 +27,11 @@ def verify_output(*statements):
     return json.dumps([{"verificationResult": {"statement": s}} for s in statements])
 
 
+def subprocess_timeout(*args, **kwargs):
+    import subprocess
+    raise subprocess.TimeoutExpired("bash", 1)
+
+
 class Env(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -125,6 +130,95 @@ class ReleaseTests(Env):
         self.assertEqual(self.run_release(replies, tag="v1.2.3"), 1)
         self.assertEqual(self.record("release-download")["result"], "fail")
 
+    def stub_release(self, **flags):
+        import hashlib
+        commit = "c" * 40
+        archive, sbom_bytes = b"archive-bytes", json.dumps(SBOM).encode()
+        archive_sha = hashlib.sha256(archive).hexdigest()
+        sbom_sha = "0" * 64 if flags.get("bad_sbom_sum") else hashlib.sha256(sbom_bytes).hexdigest()
+
+        def fake_gh(args, env=None, binary=False):
+            if args[0] == "release":
+                if flags.get("download_error"):
+                    raise lv.GhError("HTTP 500: boom")
+                dest = Path(args[args.index("--dir") + 1])
+                dest.mkdir(parents=True)
+                (dest / lv.ARCHIVE).write_bytes(archive)
+                (dest / (lv.ARCHIVE + ".sha256")).write_text(archive_sha)
+                (dest / lv.SBOM).write_bytes(sbom_bytes)
+                (dest / (lv.SBOM + ".sha256")).write_text(sbom_sha)
+                return ""
+            if args[0] == "attestation":
+                if flags.get("attest_error"):
+                    raise lv.GhError("verification failed")
+                return flags.get("attest_output") or verify_output(statement(digest=archive_sha))
+            path = args[1]
+            if path.endswith("/releases?per_page=10"):
+                return json.dumps([{"tag_name": "v1.2.3"}])
+            if "/releases/tags/" in path:
+                return json.dumps({"html_url": "https://github.com/acme-co/acme-eip/releases/tag/v1.2.3",
+                                   "assets": [{"name": n} for n in (lv.ARCHIVE, lv.ARCHIVE + ".sha256", lv.SBOM, lv.SBOM + ".sha256")]})
+            if "/commits/" in path:
+                return json.dumps({"sha": commit})
+            raise lv.GhError("unexpected " + path)
+
+        def fake_fetch(values):
+            if flags.get("fetch_fails"):
+                return 1, "::error::build provenance verification failed"
+            os.makedirs(values["EIP_DEST_DIR"])
+            Path(values["EIP_DEST_DIR"], "ReviewHost").write_text("x")
+            return 0, "done"
+        patches = [mock.patch.object(lv, "run_gh", fake_gh), mock.patch.object(lv, "fetch_script", fake_fetch),
+                   mock.patch.object(lv, "version_of", lambda b: (0, "EIP Review Host 1.2.3+" + "c" * 12))]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_attestation_error_and_unknown_shape_fail(self):
+        self.stub_release(attest_error=True)
+        self.assertEqual(lv.release_check(self.env), 1)
+        self.assertEqual(self.record("release-sbom-attestation")["result"], "fail")
+        self.assertEqual(self.record("release-download")["result"], "pass")
+
+    def test_unknown_attestation_shape_fails(self):
+        for output in ('{"unexpected": true}', "[]", "[1, 2]", "not json", '[{"verificationResult": {"statement": {"subject": "x", "predicateType": "https://cyclonedx.org/bom"}}}]'):
+            self.stub_release(attest_output=output)
+            self.assertEqual(lv.release_check(self.env), 1, output)
+            self.assertEqual(self.record("release-sbom-attestation")["result"], "fail", output)
+
+    def test_sbom_checksum_mismatch_fails(self):
+        self.stub_release(bad_sbom_sum=True)
+        self.assertEqual(lv.release_check(self.env), 1)
+        self.assertIn("checksum", self.record("release-sbom-attestation")["detail"])
+
+    def test_download_error_fails_all(self):
+        self.stub_release(download_error=True)
+        self.assertEqual(lv.release_check(self.env), 1)
+        for cid in ("release-download", "release-sbom-attestation", "release-binary-version"):
+            self.assertEqual(self.record(cid)["result"], "fail", cid)
+
+    def test_fetch_script_failure_fails_download_and_skips_version(self):
+        self.stub_release(fetch_fails=True)
+        self.assertEqual(lv.release_check(self.env), 1)
+        self.assertEqual(self.record("release-download")["result"], "fail")
+        self.assertEqual(self.record("release-binary-version")["result"], "unavailable")
+
+    def test_unexpected_exception_becomes_a_fail_record(self):
+        self.stub_release()
+        with mock.patch.object(lv, "fetch_script", side_effect=subprocess_timeout):
+            self.assertEqual(lv.release_check(self.env), 1)
+        self.assertEqual(self.record("release-download")["result"], "fail")
+        with mock.patch.object(lv, "gh_json", return_value=["not", "an", "object"]):
+            self.env["EIP_LV_TAG"] = "v1.2.3"
+            os.remove(os.path.join(self.env["EIP_LV_RESULTS"], "release-download.json"))
+            self.assertEqual(lv.release_check(self.env), 1)
+
+    def test_server_error_reading_the_release_fails(self):
+        self.env["EIP_LV_TAG"] = "v1.2.3"
+        with mock.patch.object(lv, "run_gh", side_effect=lv.GhError("HTTP 503: unavailable")):
+            self.assertEqual(lv.release_check(self.env), 1)
+        self.assertEqual(self.record("release-download")["result"], "fail")
+
     def test_full_pass_with_stubbed_download_script_and_binary(self):
         commit = "c" * 40
         archive = b"archive-bytes"
@@ -176,12 +270,29 @@ class ReleaseTests(Env):
 
 class CodeScanningTests(Env):
     def run_check(self, analyses):
+        self.requests = []
+
         def fake_gh(args, env=None, binary=False):
+            self.requests.append(args[1])
             if isinstance(analyses, lv.GhError) and "code-scanning" in args[1]:
                 raise analyses
             return json.dumps({"default_branch": "master"} if args[1].endswith("acme-eip") else analyses)
         with mock.patch.object(lv, "run_gh", fake_gh):
             return lv.code_scanning_check(self.env)
+
+    def test_the_request_filters_by_tool_name(self):
+        self.run_check([])
+        query = next(r for r in self.requests if "code-scanning/analyses" in r)
+        self.assertIn("tool_name=EIP", query)
+
+    def test_server_error_fails_and_403_404_are_unavailable(self):
+        self.assertEqual(self.run_check(lv.GhError("HTTP 502: Bad Gateway")), 1)
+        self.assertEqual(self.record("code-scanning-upload")["result"], "fail")
+        self.assertEqual(self.run_check(lv.GhError("HTTP 404: Not Found")), 0)
+        self.assertEqual(self.record("code-scanning-upload")["result"], "unavailable")
+
+    def test_non_list_reply_fails(self):
+        self.assertEqual(self.run_check({"message": "x"}), 1)
 
     def test_found_on_default_branch(self):
         rows = [{"tool": {"name": "EIP"}, "ref": "refs/heads/master", "created_at": "2026-12-01T00:00:00Z", "category": "eip-review", "results_count": 3}]
@@ -199,7 +310,7 @@ class CodeScanningTests(Env):
         self.assertEqual(self.record("code-scanning-upload")["result"], "fail")
 
     def test_unreadable_is_unavailable(self):
-        self.assertEqual(self.run_check(lv.GhError("HTTP 403")), 0)
+        self.assertEqual(self.run_check(lv.GhError("HTTP 403: forbidden")), 0)
         self.assertEqual(self.record("code-scanning-upload")["result"], "unavailable")
 
 
@@ -213,21 +324,25 @@ def zip_of(name, content):
 class PrArtefactTests(Env):
     ROWS = [{"id": r, "status": "ok"} for r in sorted(lv.SETUP_STATUS_ROWS)]
 
-    def run_check(self, files, comment_body, rows=None, expired=False):
-        run = {"id": 7, "conclusion": "success", "head_repository": {"full_name": "acme-co/acme-eip"},
+    def run_check(self, files, comment_body, rows=None, expired=False, head_sha="d" * 40, pr_head="d" * 40, comment_run=7, artefact=None, fail_on=None):
+        run = {"id": 7, "head_sha": head_sha, "conclusion": "success", "head_repository": {"full_name": "acme-co/acme-eip"},
                "html_url": "https://github.com/acme-co/acme-eip/actions/runs/7", "pull_requests": [{"number": 5}]}
         doc = {"schemaVersion": "1.0", "rows": rows or self.ROWS}
 
         def fake_gh(args, env=None, binary=False):
             path = args[1]
+            if fail_on and fail_on in path:
+                raise lv.GhError("HTTP 500: boom")
             if "/workflows/" in path:
                 return json.dumps({"workflow_runs": [run]})
             if path.endswith("/artifacts?per_page=100"):
-                return json.dumps({"artifacts": [{"id": 9, "name": "eip-self-test-setup-status", "expired": expired}]})
+                return json.dumps({"artifacts": [{"id": 9, "name": "eip-self-test-setup-status", "expired": expired, "size_in_bytes": 100}]})
             if path.endswith("/zip"):
-                return zip_of("setup-status.json", json.dumps(doc))
+                return artefact if artefact is not None else zip_of("setup-status.json", json.dumps(doc))
+            if path.endswith("/pulls/5"):
+                return json.dumps({"head": {"sha": pr_head}})
             if "/issues/5/comments" in path:
-                return json.dumps([{"body": lv.COMMENT_MARKER + "\n" + comment_body, "user": {"login": "github-actions[bot]"}}])
+                return json.dumps([{"body": lv.COMMENT_MARKER + "\n[run](https://github.com/acme-co/acme-eip/actions/runs/{})\n".format(comment_run) + comment_body, "user": {"login": "github-actions[bot]"}}])
             if "/pulls/5/files" in path:
                 return json.dumps([{"filename": f} for f in files])
             raise lv.GhError("unexpected " + path)
@@ -250,6 +365,34 @@ class PrArtefactTests(Env):
         self.assertEqual(self.run_check(["docs/a.md"], "x", rows=[{"id": "code-scanning", "status": "ok"}]), 1)
         self.assertEqual(self.record("setup-status-artefact")["result"], "fail")
 
+    def test_comment_of_another_run_or_head_is_unavailable(self):
+        self.assertEqual(self.run_check(["docs/a.md"], "x", comment_run=8), 0)
+        self.assertEqual(self.record("caller-banner-comment")["result"], "unavailable")
+        self.assertEqual(self.run_check(["docs/a.md"], "x", pr_head="e" * 40), 0)
+        self.assertEqual(self.record("caller-banner-comment")["result"], "unavailable")
+
+    def test_gh_error_after_the_first_call_is_a_recorded_failure(self):
+        self.assertEqual(self.run_check(["docs/a.md"], "x", fail_on="/artifacts?"), 1)
+        self.assertEqual(self.record("setup-status-artefact")["result"], "fail")
+        self.assertEqual(self.run_check(["docs/a.md"], "x", fail_on="/comments"), 1)
+        self.assertEqual(self.record("caller-banner-comment")["result"], "fail")
+
+    def test_unsafe_zips_fail(self):
+        good = json.dumps({"schemaVersion": "1.0", "rows": self.ROWS})
+        dup = io.BytesIO()
+        with zipfile.ZipFile(dup, "w") as archive:
+            archive.writestr("setup-status.json", good)
+            archive.writestr("setup-status.json", good)
+        big = zip_of("setup-status.json", "x" * (lv.MAX_ZIP_MEMBER + 10))
+        for label, body in (("not a zip", b"nope"), ("missing member", zip_of("other.json", good)), ("duplicate", dup.getvalue()),
+                            ("member over cap", big), ("over download cap", b"x" * (lv.ZIP_CAP + 1))):
+            self.assertEqual(self.run_check(["docs/a.md"], "x", artefact=body), 1, label)
+            self.assertEqual(self.record("setup-status-artefact")["result"], "fail", label)
+
+    def test_mixed_row_ids_fail_without_a_traceback(self):
+        self.assertEqual(self.run_check(["docs/a.md"], "x", rows=[{"id": 1, "status": "ok"}, {"id": "a", "status": "ok"}]), 1)
+        self.assertEqual(self.record("setup-status-artefact")["result"], "fail")
+
     def test_expired_artefact_is_unavailable(self):
         self.assertEqual(self.run_check(["docs/a.md"], "x", expired=True), 0)
         self.assertEqual(self.record("setup-status-artefact")["result"], "unavailable")
@@ -269,8 +412,61 @@ class ReportsTests(Env):
             self.assertFalse(lv.trend_record(self.env, out, "eip-self-test", 28, ""))
             self.assertEqual(self.record("trend-report-scripts")["result"], "fail")
 
+    def run_reports(self, scripts):
+        """scripts: a function (args) -> (code, last) that may create the output files, standing in for run_script."""
+        with mock.patch.object(lv, "run_script", side_effect=scripts):
+            return lv.reports_check(self.env)
+
+    def test_end_to_end_pass(self):
+        def scripts(args, env_values=None):
+            command = args[1]
+            path = lambda flag: args[args.index(flag) + 1]
+            if command == "fetch":
+                os.makedirs(path("--dest"))
+            elif command == "fetch-prs":
+                Path(path("--dest")).write_text("{}")
+            elif command == "build" and "--prs" not in args:
+                os.makedirs(path("--out"))
+                Path(path("--out"), "trend-report.json").write_text(json.dumps({"schemaVersion": "1.2", "runs": {"analysed": 3}}))
+                Path(path("--out"), "outcomes.json").write_text(json.dumps({"schemaVersion": "1.0"}))
+            else:
+                os.makedirs(path("--out"))
+                Path(path("--out"), "delivery.json").write_text(json.dumps({"schemaVersion": "1.0", "pullRequests": {"analysed": 2}}))
+            return 0, "ok"
+        self.assertEqual(self.run_reports(scripts), 0)
+        self.assertEqual(self.record("trend-report-scripts")["result"], "pass")
+        self.assertEqual(self.record("delivery-metrics-scripts")["result"], "pass")
+
+    def test_fetch_failure_fails_both(self):
+        self.assertEqual(self.run_reports(lambda args, env_values=None: (1, "gh failed")), 1)
+        self.assertEqual(self.record("trend-report-scripts")["result"], "fail")
+        self.assertEqual(self.record("delivery-metrics-scripts")["result"], "fail")
+        self.assertIn("pull request fetch", self.record("delivery-metrics-scripts")["detail"])
+
+    def test_build_failure_and_missing_runs_directory(self):
+        def scripts(args, env_values=None):
+            command = args[1]
+            if command == "fetch":
+                return 0, "ok"  # no runs directory created
+            if command == "fetch-prs":
+                Path(args[args.index("--dest") + 1]).write_text("{}")
+                return 0, "ok"
+            return 1, "build failed"
+        self.assertEqual(self.run_reports(scripts), 1)
+        self.assertIn("build failed", self.record("trend-report-scripts")["detail"])
+        self.assertIn("not fetched", self.record("delivery-metrics-scripts")["detail"])
+
+    def test_invalid_window_is_recorded_with_its_reason(self):
+        self.env["EIP_LV_DAYS"] = "200"
+        self.assertEqual(lv.reports_check(self.env), 1)
+        self.assertIn("days must be", self.record("trend-report-scripts")["detail"])
+
+    def test_timeout_is_recorded(self):
+        self.assertEqual(self.run_reports(subprocess_timeout), 1)
+        self.assertEqual(self.record("trend-report-scripts")["result"], "fail")
+
     def test_window_validation(self):
-        for env in ({"EIP_LV_PREFIX": "a b"}, {"EIP_LV_DAYS": "0"}, {"EIP_LV_DAYS": "91"}, {"EIP_LV_DAYS": "x"}, {"EIP_LV_PREFIX": "../x"}):
+        for env in ({"EIP_LV_PREFIX": "--help"}, {"EIP_LV_PREFIX": "-x"}, {"EIP_LV_PREFIX": "a b"}, {"EIP_LV_DAYS": "0"}, {"EIP_LV_DAYS": "91"}, {"EIP_LV_DAYS": "x"}, {"EIP_LV_PREFIX": "../x"}):
             with self.assertRaises(SystemExit):
                 lv.window(env)
         self.assertEqual(lv.window({}), ("eip-self-test", 28))
@@ -305,6 +501,15 @@ class SummaryTests(Env):
         lv.write_record(self.env, "release-download", "fail", "bad")
         self.assertEqual(lv.summary_command(self.env), 1)
 
+    def test_evidence_url_is_revalidated(self):
+        lv.write_record(self.env, "release-download", "pass", "ok", "https://github.com/acme-co/acme-eip/releases/tag/v1")
+        path = os.path.join(self.env["EIP_LV_RESULTS"], "release-download.json")
+        record = json.loads(Path(path).read_text())
+        record["evidenceUrl"] = "https://evil.example/x"
+        Path(path).write_text(json.dumps(record))
+        by_id = {r["id"]: r for r in lv.build_summary(self.env)["results"]}
+        self.assertEqual(by_id["release-download"]["evidenceUrl"], "")
+
     def test_invalid_checks_value_is_refused(self):
         self.env["EIP_LV_CHECKS"] = "everything"
         with self.assertRaises(SystemExit):
@@ -313,7 +518,7 @@ class SummaryTests(Env):
     def test_every_check_row_names_a_ledger_row_of_the_status_page(self):
         page = (ROOT / "docs/verification-status.md").read_text()
         for check in lv.CHECKS:
-            self.assertIn("| " + check[3].replace("(`merge_group`)", "(`merge_group`)"), page, check[0])
+            self.assertIn("| " + check[3], page, check[0])
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ ROOT = HERE.parent.parent
 
 TAG_PATTERN = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\Z")
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
-PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 SHA40 = re.compile(r"^[0-9a-f]{40}\Z")
 SEMVER_1X = re.compile(r"^1\.[0-9]+\Z")
 
@@ -54,6 +54,7 @@ SELF_TEST_POLICY = ".github/eip-self-test/policy.yml"
 SARIF_TOOL = "EIP"
 MAX_PAGES = 30
 MAX_ZIP_MEMBER = 1_000_000
+ZIP_CAP = 2 * 1024 * 1024
 
 PASS, FAIL, UNAVAILABLE, SKIPPED, SANDBOX = "pass", "fail", "unavailable", "skipped", "needs-owner-sandbox"
 RESULTS = (PASS, FAIL, UNAVAILABLE, SKIPPED, SANDBOX)
@@ -154,7 +155,17 @@ def notice(level, text):
 # ---------------------------------------------------------------- gh
 
 class GhError(Exception):
-    pass
+    """A gh failure. status is the HTTP status when the message names one (for example "HTTP 404"), otherwise 0."""
+
+    def __init__(self, message=""):
+        super().__init__(message)
+        found = re.search(r"\bHTTP (\d{3})\b", str(message))
+        self.status = int(found.group(1)) if found else 0
+
+    @property
+    def absent(self):
+        """True for 403 and 404: the thing is not there, or not readable (feature off)."""
+        return self.status in (403, 404)
 
 
 def run_gh(args, env=None, binary=False):
@@ -193,6 +204,26 @@ def gh_pages(path):
         if len(data) < 100:
             break
     return items
+
+
+def guarded(ids):
+    """Wrap a check so that an unexpected exception becomes a recorded failure with its reason instead of a traceback."""
+    def wrap(function):
+        def run(env):
+            try:
+                return function(env)
+            except SystemExit as error:
+                reason = str(error.code) if error.code not in (None, 0) else "invalid input"
+            except Exception as error:  # noqa: BLE001 - every failure must end as a record
+                reason = "{}: {}".format(type(error).__name__, error)
+            existing = os.path.join(results_dir(env), "{}.json")
+            for check_id in ids:
+                if not os.path.exists(existing.format(check_id)):
+                    write_record(env, check_id, FAIL, "the check stopped: " + reason)
+            return 1
+        run.__name__ = function.__name__
+        return run
+    return wrap
 
 
 def repository(env):
@@ -251,7 +282,7 @@ def compare_sbom(verify_output, sbom_bytes, archive_sha256):
     if not typed:
         return False, "no attestation of predicate type {} was returned".format(SBOM_PREDICATE_TYPE)
     for statement in typed:
-        digests = [str((s.get("digest") or {}).get("sha256", "")).lower() for s in statement.get("subject", []) if isinstance(s, dict)]
+        digests = [str((s.get("digest") or {}).get("sha256", "")).lower() for s in (statement.get("subject") if isinstance(statement.get("subject"), list) else []) if isinstance(s, dict)]
         if archive_sha256 in digests and canonical(statement.get("predicate")) == canonical(sbom):
             components = len(sbom.get("components", [])) if isinstance(sbom, dict) else 0
             return True, "the attested predicate equals the SBOM asset ({} components) and names the archive digest".format(components)
@@ -302,6 +333,7 @@ def release_mark_all(env, ids, result, detail, url=""):
         write_record(env, check_id, result, detail, url)
 
 
+@guarded(["release-download", "release-sbom-attestation", "release-binary-version"])
 def release_check(env):
     repo = repository(env)
     ids = [c[0] for c in CHECKS if c[1] == "release"]
@@ -323,15 +355,20 @@ def release_check(env):
     try:
         release = gh_json(["api", "repos/{}/releases/tags/{}".format(repo, tag)])
     except GhError as error:
-        release_mark_all(env, ids, FAIL if explicit else UNAVAILABLE, "release {} could not be read: {}".format(tag, error))
-        return 1 if explicit else 0
-    url = github_url(release.get("html_url", "")) if isinstance(release, dict) else ""
+        missing = error.status == 404 and not explicit
+        release_mark_all(env, ids, UNAVAILABLE if missing else FAIL, "release {} could not be read: {}".format(tag, error))
+        return 0 if missing else 1
+    if not isinstance(release, dict):
+        release_mark_all(env, ids, FAIL, "the release reply for {} is not an object".format(tag))
+        return 1
+    url = github_url(release.get("html_url", ""))
     assets = {a.get("name") for a in release.get("assets", []) if isinstance(a, dict)}
     if ARCHIVE not in assets or ARCHIVE + ".sha256" not in assets:
         release_mark_all(env, ids, UNAVAILABLE, "release {} has no binary assets ({} and its checksum)".format(tag, ARCHIVE), url)
         return 0
     try:
-        commit = str(gh_json(["api", "repos/{}/commits/{}".format(repo, tag)]).get("sha", "")).lower()
+        commit_doc = gh_json(["api", "repos/{}/commits/{}".format(repo, tag)])
+        commit = str(commit_doc.get("sha", "")).lower() if isinstance(commit_doc, dict) else ""
     except GhError as error:
         release_mark_all(env, ids, FAIL, "the commit of {} could not be read: {}".format(tag, error), url)
         return 1
@@ -357,11 +394,17 @@ def release_check(env):
             return 1
 
         archive_path = os.path.join(download, ARCHIVE)
+        if not os.path.isfile(archive_path):
+            release_mark_all(env, ids, FAIL, "the download of {} did not produce {}".format(tag, ARCHIVE), url)
+            return 1
         archive_sha = sha256_of(archive_path)
 
         # 1. fetch-review-host.sh: the script adopters run (download, checksum, provenance, archive shape, extraction).
-        code, last = fetch_script({"EIP_VERSION": tag, "EIP_REPOSITORY": repo, "EIP_EXPECTED_COMMIT": commit,
-                                   "EIP_DEST_DIR": binary_dir})
+        try:
+            code, last = fetch_script({"EIP_VERSION": tag, "EIP_REPOSITORY": repo, "EIP_EXPECTED_COMMIT": commit,
+                                       "EIP_DEST_DIR": binary_dir})
+        except (OSError, subprocess.SubprocessError) as error:
+            code, last = 1, "the script could not run: " + type(error).__name__
         if code == 0:
             write_record(env, "release-download", PASS,
                          "{}: fetch-review-host.sh downloaded the archive, matched sha256 {}, verified the build provenance "
@@ -444,6 +487,7 @@ def window(env):
     return prefix, int(days_text)
 
 
+@guarded(["trend-report-scripts", "delivery-metrics-scripts"])
 def reports_check(env):
     repo = repository(env)
     prefix, days = window(env)
@@ -529,19 +573,28 @@ def delivery_record(env, out, days, evidence):
 
 # ---------------------------------------------------------------- Code Scanning
 
+@guarded(["code-scanning-upload"])
 def code_scanning_check(env):
     repo = repository(env)
     try:
-        default = str(gh_json(["api", "repos/" + repo]).get("default_branch", ""))
-        analyses = gh_json(["api", "repos/{}/code-scanning/analyses?per_page=100&sort=created&direction=desc".format(repo)])
+        repo_doc = gh_json(["api", "repos/" + repo])
+        default = str(repo_doc.get("default_branch", "")) if isinstance(repo_doc, dict) else ""
+        analyses = gh_json(["api", "repos/{}/code-scanning/analyses?tool_name={}&per_page=100&sort=created&direction=desc".format(
+            repo, SARIF_TOOL)])
     except GhError as error:
-        write_record(env, "code-scanning-upload", UNAVAILABLE,
-                     "the analyses could not be read ({}); Code Scanning may be off or the token lacks security-events: read".format(error))
-        return 0
-    mine = [a for a in analyses if isinstance(a, dict) and (a.get("tool") or {}).get("name") == SARIF_TOOL] if isinstance(analyses, list) else []
+        if error.absent:
+            write_record(env, "code-scanning-upload", UNAVAILABLE,
+                         "the analyses could not be read ({}); Code Scanning may be off or the token lacks security-events: read".format(error))
+            return 0
+        write_record(env, "code-scanning-upload", FAIL, "the analyses could not be read: {}".format(error))
+        return 1
+    if not isinstance(analyses, list):
+        write_record(env, "code-scanning-upload", FAIL, "the analyses reply is not a list")
+        return 1
+    mine = [a for a in analyses if isinstance(a, dict) and isinstance(a.get("tool"), dict) and a["tool"].get("name") == SARIF_TOOL]
     if not mine:
         write_record(env, "code-scanning-upload", FAIL,
-                     "Code Scanning is readable but holds no analysis by the tool {} among the latest 100".format(SARIF_TOOL))
+                     "Code Scanning is readable but holds no analysis by the tool {}".format(SARIF_TOOL))
         return 1
     on_default = [a for a in mine if a.get("ref") == "refs/heads/" + default]
     latest = (on_default or mine)[0]
@@ -557,7 +610,12 @@ def code_scanning_check(env):
 # ---------------------------------------------------------------- pull request artefacts
 
 def read_zip_member(data, name):
+    if len(data) > ZIP_CAP:
+        raise ValueError("the artefact is over the size cap")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = [i.filename for i in archive.infolist()]
+        if len(names) != len(set(names)):
+            raise ValueError("the artefact has duplicate entry names")
         info = next((i for i in archive.infolist() if i.filename == name), None)
         if info is None or info.file_size > MAX_ZIP_MEMBER:
             raise ValueError("the artefact has no usable " + name)
@@ -569,6 +627,7 @@ def banner_expected(files):
     return any(CALLER_PATH_PATTERN.match(f) or f == SELF_TEST_POLICY for f in files)
 
 
+@guarded(["setup-status-artefact", "caller-banner-comment"])
 def pr_artefacts_check(env):
     repo = repository(env)
     ids = ("setup-status-artefact", "caller-banner-comment")
@@ -589,10 +648,18 @@ def pr_artefacts_check(env):
             continue
         evidence = github_url(run.get("html_url", ""))
         if not status_done:
-            status_done, ok = setup_status_for(env, repo, run_id, evidence)
+            try:
+                status_done, ok = setup_status_for(env, repo, run_id, evidence)
+            except (GhError, ValueError, KeyError, TypeError, AttributeError) as error:
+                write_record(env, "setup-status-artefact", FAIL, "run {}: {}".format(run_id, error), evidence)
+                status_done, ok = True, False
             failed |= status_done and not ok
         if not banner_done:
-            banner_done, ok = banner_for(env, repo, run, evidence)
+            try:
+                banner_done, ok = banner_for(env, repo, run, evidence)
+            except (GhError, ValueError, KeyError, TypeError, AttributeError) as error:
+                write_record(env, "caller-banner-comment", FAIL, "run {}: {}".format(run_id, error), evidence)
+                banner_done, ok = True, False
             failed |= banner_done and not ok
         if status_done and banner_done:
             break
@@ -613,17 +680,23 @@ def setup_status_for(env, repo, run_id, evidence):
         if isinstance(listing, dict) else None
     if not found or not isinstance(found.get("id"), int):
         return False, True
+    size = found.get("size_in_bytes")
+    if isinstance(size, int) and size > ZIP_CAP:
+        write_record(env, "setup-status-artefact", FAIL, "run {}: the artefact is {} bytes, over the {} byte cap".format(run_id, size, ZIP_CAP), evidence)
+        return True, False
     try:
         body = run_gh(["api", "repos/{}/actions/artifacts/{}/zip".format(repo, found["id"])], binary=True)
+        if len(body) > ZIP_CAP:
+            raise ValueError("the downloaded artefact is over the {} byte cap".format(ZIP_CAP))
         doc = json.loads(read_zip_member(body, "setup-status.json"))
         rows = {r["id"]: r["status"] for r in doc["rows"]}
         version = str(doc["schemaVersion"])
-    except (GhError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+    except (GhError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
         write_record(env, "setup-status-artefact", FAIL, "the artefact of run {} could not be read: {}".format(run_id, error), evidence)
         return True, False
     if not SEMVER_1X.match(version) or set(rows) != SETUP_STATUS_ROWS or not set(rows.values()) <= SETUP_STATUS_STATES:
         write_record(env, "setup-status-artefact", FAIL,
-                     "run {}: unexpected setup-status.json (schema {}, rows {})".format(run_id, version, sorted(rows)), evidence)
+                     "run {}: unexpected setup-status.json (schema {}, rows {})".format(run_id, version, sorted(str(k) for k in rows)), evidence)
         return True, False
     write_record(env, "setup-status-artefact", PASS,
                  "run {}: setup-status.json schema {} has the seven rows ({})".format(
@@ -637,10 +710,16 @@ def banner_for(env, repo, run, evidence):
     number = next((p.get("number") for p in pulls if isinstance(p, dict) and isinstance(p.get("number"), int)), None)
     if number is None:
         return False, True
+    # The sticky comment and the file list describe the pull request as it is now, so the run must be the one that produced the
+    # comment: its head commit is the pull request head and the comment names its run.
+    pull = gh_json(["api", "repos/{}/pulls/{}".format(repo, number)])
+    head = str(((pull.get("head") or {}).get("sha", ""))).lower() if isinstance(pull, dict) else ""
+    if not SHA40.match(head) or str(run.get("head_sha", "")).lower() != head:
+        return False, True
     comments = gh_pages("repos/{}/issues/{}/comments".format(repo, number))
     sticky = next((c for c in comments if isinstance(c, dict) and COMMENT_MARKER in str(c.get("body", ""))
                    and (c.get("user") or {}).get("login") == "github-actions[bot]"), None)
-    if sticky is None:
+    if sticky is None or "/actions/runs/{}".format(run.get("id")) not in str(sticky.get("body", "")):
         return False, True
     files = []
     for item in gh_pages("repos/{}/pulls/{}/files".format(repo, number)):
@@ -651,7 +730,7 @@ def banner_for(env, repo, run, evidence):
     ok = expected == present
     write_record(env, "caller-banner-comment", PASS if ok else FAIL,
                  "pull request {}: the changed files {} a caller workflow change and the sticky comment {} the banner".format(
-                     number, "contain" if expected else "do not contain", "has" if present else "has no"),
+                     number, "contain" if expected else "do not contain", "has" if present else "does not have"),
                  evidence)
     return True, ok
 
@@ -686,7 +765,7 @@ def build_summary(env, records=None):
         else:
             record = records.get(check_id) or {"result": FAIL, "detail": "no result was recorded; the job failed before it wrote one", "evidenceUrl": ""}
         results.append({"id": check_id, "group": group, "capability": capability, "ledgerRow": ledger, "result": record["result"],
-                        "detail": clean(record.get("detail", ""), 400), "evidenceUrl": record.get("evidenceUrl", ""), "runUrl": url})
+                        "detail": clean(record.get("detail", ""), 400), "evidenceUrl": github_url(record.get("evidenceUrl", "")), "runUrl": url})
     for check_id, capability, ledger, reason in SANDBOX_ROWS:
         results.append({"id": check_id, "group": "sandbox", "capability": capability, "ledgerRow": ledger, "result": SANDBOX,
                         "detail": reason, "evidenceUrl": "", "runUrl": ""})
