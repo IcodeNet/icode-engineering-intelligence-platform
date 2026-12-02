@@ -171,8 +171,8 @@ def rule_health_html(health, outcomes_seen):
                          html.escape(r["hintText"]) or "&ndash;"] for r in health["rows"]],
                        numeric=(1, 2, 3, 4, 5), text=(0,)))
     parts.append("<p>Findings are those of merged and closed pull requests. The shares are of those findings. A hint "
-                 "needs at least {} findings of a rule; a rule with fewer reads &ldquo;too few findings&rdquo;.</p>"
-                 .format(health["minFindings"]))
+                 "needs at least {} findings of a rule from at least {} pull requests; a rule with less reads "
+                 "&ldquo;too little data&rdquo;.</p>".format(health["minFindings"], health["minPullRequests"]))
     if health["truncated"]:
         parts.append("<p>Showing the {} rules with the most findings of {}.</p>".format(
             len(health["rows"]), health["distinct"]))

@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from test_trend_report import (FIXTURES, NOW, ROOT, SAMPLES, TREND, aggregate, finding, pr_run, render_html,
                                render_markdown, when)
@@ -27,6 +28,13 @@ def seed(base, branch, rule, fixed=0, suppressed=0, present=0, state="merged", t
     last += [finding(rule, "{}-{}".format(rule, n)) for n in keep[1]]
     pr_run(base, str(start), "feature/" + branch, first, "2026-11-10T09:00:00Z", state)
     pr_run(base, str(start + 1), "feature/" + branch, last, "2026-11-11T09:00:00Z", state)
+
+
+def spread(case, rule, prs, fixed=0, suppressed=0, present=0, **kwargs):
+    """Add one rule's counts across `prs` pull requests, as evenly as the counts allow."""
+    for index in range(prs):
+        share = [n // prs + (1 if index < n % prs else 0) for n in (fixed, suppressed, present)]
+        case.add("{}-{}".format(rule, index), rule, fixed=share[0], suppressed=share[1], present=share[2], **kwargs)
 
 
 def health(base):
@@ -111,16 +119,27 @@ class AggregationTests(RuleHealthTestCase):
 
 
 class HintTests(unittest.TestCase):
-    def hint(self, findings, fixed=0, suppressed=0, present=0):
-        return outcomes.health_hint(findings, fixed, suppressed, present)
+    def hint(self, findings, fixed=0, suppressed=0, present=0, prs=3):
+        return outcomes.health_hint(findings, prs, fixed, suppressed, present)
 
     def test_sample_size_gate(self):
         self.assertEqual(outcomes.HEALTH_MIN_FINDINGS, 10)
-        self.assertEqual(self.hint(9, suppressed=9), "too-few-findings")
-        self.assertEqual(self.hint(9, present=9), "too-few-findings")
-        self.assertEqual(self.hint(9, fixed=9), "too-few-findings")
+        self.assertEqual(self.hint(9, suppressed=9), "too-little-data")
+        self.assertEqual(self.hint(9, present=9), "too-little-data")
+        self.assertEqual(self.hint(9, fixed=9), "too-little-data")
         self.assertEqual(self.hint(10, suppressed=10), "often-suppressed")
-        self.assertEqual(self.hint(1), "too-few-findings")
+        self.assertEqual(self.hint(1), "too-little-data")
+
+    def test_pull_request_gate(self):
+        self.assertEqual(outcomes.HEALTH_MIN_PULL_REQUESTS, 3)
+        self.assertEqual(self.hint(10, suppressed=10, prs=1), "too-little-data")
+        self.assertEqual(self.hint(50, fixed=50, prs=2), "too-little-data")
+        self.assertEqual(self.hint(10, suppressed=10, prs=3), "often-suppressed")
+        self.assertEqual(self.hint(10, present=10, prs=3), "rarely-acted-on")
+        self.assertEqual(self.hint(10, fixed=10, prs=4), "effective")
+        self.assertEqual(self.hint(9, fixed=9, prs=3), "too-little-data")
+        self.assertIsNone(self.hint(10, prs=3))
+        self.assertEqual(self.hint(10, prs=2), "too-little-data")
 
     def test_suppressed_boundary(self):
         self.assertEqual(self.hint(10, suppressed=5, present=5), "often-suppressed")
@@ -149,16 +168,17 @@ class HintTests(unittest.TestCase):
         self.assertEqual(outcomes.HEALTH_HINTS["often-suppressed"], "often suppressed: review the rule or its threshold")
         self.assertEqual(outcomes.HEALTH_HINTS["rarely-acted-on"], "rarely acted on")
         self.assertEqual(outcomes.HEALTH_HINTS["effective"], "effective")
-        self.assertEqual(outcomes.HEALTH_HINTS["too-few-findings"], "too few findings")
+        self.assertEqual(outcomes.HEALTH_HINTS["too-little-data"], "too little data")
 
 
 class HintOnDataTests(RuleHealthTestCase):
     def test_hints_in_the_report(self):
-        self.add("a", "Noisy", fixed=1, suppressed=6, present=3)
-        self.add("b", "Ignored", present=9, fixed=1)
-        self.add("c", "Useful", fixed=6, present=4)
-        self.add("d", "Middling", fixed=3, suppressed=2, present=5)
-        self.add("e", "Small", suppressed=9)
+        spread(self, "Noisy", 3, fixed=1, suppressed=6, present=3)
+        spread(self, "Ignored", 3, present=9, fixed=1)
+        spread(self, "Useful", 3, fixed=6, present=4)
+        spread(self, "Middling", 3, fixed=3, suppressed=2, present=5)
+        spread(self, "Small", 3, suppressed=9)
+        spread(self, "Narrow", 2, suppressed=12)
         rows = self.rows()
         self.assertEqual(rows["Noisy"]["hint"], "often-suppressed")
         self.assertEqual(rows["Noisy"]["hintText"], "often suppressed: review the rule or its threshold")
@@ -166,11 +186,13 @@ class HintOnDataTests(RuleHealthTestCase):
         self.assertEqual(rows["Useful"]["hint"], "effective")
         self.assertIsNone(rows["Middling"]["hint"])
         self.assertEqual(rows["Middling"]["hintText"], "")
-        self.assertEqual(rows["Small"]["hintText"], "too few findings")
+        self.assertEqual(rows["Small"]["hintText"], "too little data")
+        self.assertEqual((rows["Narrow"]["findings"], rows["Narrow"]["pullRequests"], rows["Narrow"]["hint"]),
+                         (12, 2, "too-little-data"))
         markdown = render_markdown.render(aggregate.aggregate(self.base, when(NOW), days=None))
-        self.assertIn("| `Noisy` | 10 | 1 | 60.0% | 10.0% | 30.0% | often suppressed: review the rule or its threshold |",
+        self.assertIn("| `Noisy` | 10 | 3 | 60.0% | 10.0% | 30.0% | often suppressed: review the rule or its threshold |",
                       markdown)
-        self.assertIn("| `Middling` | 10 | 1 | 20.0% | 30.0% | 50.0% | – |", markdown)
+        self.assertIn("| `Middling` | 10 | 3 | 20.0% | 30.0% | 50.0% | – |", markdown)
 
 
 class EscapingTests(RuleHealthTestCase):
@@ -205,6 +227,23 @@ class EscapingTests(RuleHealthTestCase):
         self.assertIn("No rule has findings in a merged or closed pull request yet", render_markdown.render(report))
 
 
+class IssueBodyTruncationTests(unittest.TestCase):
+    def test_rule_health_is_last_so_the_size_cut_keeps_data_quality(self):
+        report = aggregate.aggregate(str(FIXTURES), when(NOW), days=42)
+        full = render_markdown.render(report)
+        self.assertIn("## Data quality", full)
+        self.assertLess(full.index("## Data quality"), full.index("## Rule health"))
+        limit = full.index("## Rule health") + 200
+        with mock.patch.object(render_markdown, "MAX_BODY_BYTES", limit):
+            cut = render_markdown.render(report)
+        self.assertLessEqual(len(cut.encode("utf-8")), limit)
+        data_quality = full[full.index("## Data quality"):full.index("## Rule health")]
+        self.assertIn(data_quality, cut)
+        self.assertIn("## Rule health", cut)
+        self.assertLess(len(cut), len(full))
+        self.assertNotIn(report["ruleHealth"]["rows"][-1]["rule"], cut.split("## Rule health", 1)[1])
+
+
 class SchemaAndSampleTests(unittest.TestCase):
     def test_report_schema_is_1_2_and_the_section_is_registered(self):
         self.assertEqual(aggregate.REPORT_SCHEMA_VERSION, "1.2")
@@ -212,7 +251,7 @@ class SchemaAndSampleTests(unittest.TestCase):
         report = aggregate.aggregate(str(FIXTURES), when(NOW), days=42)
         self.assertEqual(report["schemaVersion"], "1.2")
         self.assertEqual(set(report["ruleHealth"]),
-                         {"minFindings", "thresholds", "distinct", "maxRows", "truncated", "rows"})
+                         {"minFindings", "minPullRequests", "thresholds", "distinct", "maxRows", "truncated", "rows"})
         self.assertEqual(set(report["ruleHealth"]["rows"][0]),
                          {"rule", "findings", "pullRequests", "suppressedShare", "fixedShare", "presentAtMergeShare",
                           "hint", "hintText"})

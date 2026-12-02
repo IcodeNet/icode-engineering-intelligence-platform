@@ -155,19 +155,6 @@ Pull requests matched by the line-dependent fingerprint: 1. Pull requests with a
 | --- | --- |
 | the last run of the pull request has no usable findings.json (missing, over the limit, a plugin failed or timed out, or its counts disagree with the run summary) | 1 |
 
-## Rule health
-
-| Rule | Findings | Pull requests | Suppressed | Fixed | Present at merge | Hint |
-| --- | --- | --- | --- | --- | --- | --- |
-| `TestExpectation` | 6 | 3 | 16.7% | 33.3% | 50.0% | too few findings |
-| `ArchitectureBoundary` | 3 | 2 | 0.0% | 33.3% | 0.0% | too few findings |
-| `SecretScan` | 2 | 2 | 50.0% | 50.0% | 0.0% | too few findings |
-| `AI-General` | 1 | 1 | 0.0% | 0.0% | 0.0% | too few findings |
-| `Custom-no-console-log` | 1 | 1 | 0.0% | 0.0% | 100.0% | too few findings |
-| `PrRisk` | 1 | 1 | 0.0% | 100.0% | 0.0% | too few findings |
-
-Findings are those of merged and closed pull requests. The shares are of those findings. A hint needs at least 10 findings of a rule; a rule with fewer reads "too few findings".
-
 ## Data quality
 
 | Reason | Effect | Runs |
@@ -179,3 +166,16 @@ Findings are those of merged and closed pull requests. The shares are of those f
 | run is outside the reporting window | skipped | 1 |
 | no findings.json; rule and file counts come from the run summary | summary only | 2 |
 | findings.json is not a readable JSON object | summary only | 1 |
+
+## Rule health
+
+| Rule | Findings | Pull requests | Suppressed | Fixed | Present at merge | Hint |
+| --- | --- | --- | --- | --- | --- | --- |
+| `TestExpectation` | 6 | 3 | 16.7% | 33.3% | 50.0% | too little data |
+| `ArchitectureBoundary` | 3 | 2 | 0.0% | 33.3% | 0.0% | too little data |
+| `SecretScan` | 2 | 2 | 50.0% | 50.0% | 0.0% | too little data |
+| `AI-General` | 1 | 1 | 0.0% | 0.0% | 0.0% | too little data |
+| `Custom-no-console-log` | 1 | 1 | 0.0% | 0.0% | 100.0% | too little data |
+| `PrRisk` | 1 | 1 | 0.0% | 100.0% | 0.0% | too little data |
+
+Findings are those of merged and closed pull requests. The shares are of those findings. A hint needs at least 10 findings of a rule from at least 3 pull requests; a rule with less reads "too little data".

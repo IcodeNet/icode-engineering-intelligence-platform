@@ -108,6 +108,17 @@ Entries from the same area are not repeated: an identical entry is listed once. 
 
 A dimension that did not run shows twice by design: as a `PrRisk.<Dimension>` limit and as a `PrRisk-DimensionSkipped` finding. A shallow checkout always shows a `PrRisk.HotspotChurn` limit, because the history is cut; set `fetch-depth: 0` to remove it.
 
+## Performance
+
+The workflow `.github/workflows/eip-perf.yml` (EIP performance) measures the Review Host on a repository that it generates: 20,000 files in TypeScript, C#, Python and Java, with imports between them, a short history, and a pull request that changes 600 of them. It builds the host from source in locked mode, runs it with the environment of the reusable workflow and the base policy, and fails when the host takes longer than the budget. It runs weekly, on demand, and on pull requests that change `review-host/src/**`, `review-host/policy/**` or the files under `.github/scripts/perf/`.
+
+- **The budget.** Two times are compared with it: the wall time of the host process (including .NET start-up) and `Cost.HostDurationMs` of `run-summary.json`. The default is 30 seconds on `ubuntu-latest`. A run of the 20,000-file repository takes about 5 seconds there, so the budget leaves room for a slower runner and fails a change that makes the host several times slower; 30 seconds is also the default `gate.pluginTimeoutSeconds`, the longest a plugin may run. The job also fails when a time limit stopped work (a `timeout` entry in `Limits`) or a plugin did not succeed, because its timing is that of a run that did less than it should. The budget is not a promise for your repository: a self-hosted runner, a slow disk or a larger change takes longer.
+- **What the job summary shows.** The two times, the changed files and the files analysed, the slowest plugins, the summary of each PR risk dimension and the `Limits` array of the run. A limit that the run records (a scan that reached 20,000 source files or its 10 second budget, for example) is a measurement, not a failure.
+- **Run it by hand.** From the Actions tab, run `EIP performance` and set `files`, `changed` and `budget-seconds`. To generate the repository on your machine, run `python3 .github/scripts/perf/make-synthetic-repo.py <empty-dir> --files 20000 --changed 600`. It prints the base and head commits and a tree hash; the same arguments and `--seed` give the same tree. Run the host with `EIP_BASE_SHA` and `EIP_HEAD_SHA` set to those commits and `GITHUB_WORKSPACE` set to the directory, then compare `Cost.HostDurationMs` with your own budget.
+- **What it does not measure.** The time before the job starts, the checkout of your repository, the build of the host, AI review and calls to other services. A budget failure with no limit in the run points at a plugin: the summary lists the slowest ones.
+
+See [Why does my report say analysis was limited?](#why-does-my-report-say-analysis-was-limited) for what each limit means.
+
 ## The gate does not fail the job
 
 The job fails only when both switches allow it and an active finding reaches the threshold:

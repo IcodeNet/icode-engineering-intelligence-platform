@@ -77,30 +77,36 @@ fi
 # Resolves what the workflow is pinned to: eip_sha (always a commit SHA) and eip_tag (a release tag, or empty with --eip-ref alone).
 # Lookups only read. A failed lookup stops the script; there is no fallback to a branch or a moving ref.
 lookup_failed() { echo "error: $*" >&2; exit 1; }
+# stdout is the parsed value; stderr goes to a file so a warning from gh never reaches a parsed value and only the error message.
+lookup_err="$(mktemp)"
+trap 'rm -f "${lookup_err}"' EXIT
+max_tag_derefs=4 # an annotated tag may point at another annotated tag; at most this many tag objects are followed
 
 resolve_tag_commit() { # resolve_tag_commit <tag> -> prints the commit SHA the tag points at
-  local tag="$1" out type sha hops
-  out="$("${gh_bin}" api "repos/${eip_repo}/git/ref/tags/${tag}" --jq '.object.type + " " + .object.sha' 2>&1)" \
-    || lookup_failed "cannot read the tag ${tag} of ${eip_repo}: ${out}"
-  for hops in 1 2 3 4; do
+  local tag="$1" out type sha derefs=0
+  out="$("${gh_bin}" api "repos/${eip_repo}/git/ref/tags/${tag}" --jq '.object.type + " " + .object.sha' 2>"${lookup_err}")" \
+    || lookup_failed "cannot read the tag ${tag} of ${eip_repo}: $(<"${lookup_err}")"
+  while :; do
     type="${out%% *}"; sha="${out#* }"
     [[ "${sha}" =~ ${eip_sha_pattern} ]] || lookup_failed "the lookup of ${tag} returned '${out}', not an object SHA"
     case "${type}" in
       commit) printf '%s\n' "${sha}"; return 0 ;;
-      tag) out="$("${gh_bin}" api "repos/${eip_repo}/git/tags/${sha}" --jq '.object.type + " " + .object.sha' 2>&1)" \
-             || lookup_failed "cannot read the annotated tag object ${sha} of ${tag}: ${out}" ;;
+      tag)
+        (( derefs < max_tag_derefs )) || lookup_failed "the tag ${tag} is nested too deeply to resolve to a commit (more than ${max_tag_derefs} annotated tags)"
+        derefs=$((derefs + 1))
+        out="$("${gh_bin}" api "repos/${eip_repo}/git/tags/${sha}" --jq '.object.type + " " + .object.sha' 2>"${lookup_err}")" \
+          || lookup_failed "cannot read the annotated tag object ${sha} of ${tag}: $(<"${lookup_err}")" ;;
       *) lookup_failed "the tag ${tag} points at a ${type}, not a commit" ;;
     esac
   done
-  lookup_failed "the tag ${tag} is nested too deeply to resolve to a commit"
 }
 
 resolve_pin() {
   eip_tag="${eip_version}" eip_sha="${eip_ref}"
   if [[ -z "${eip_tag}" && -n "${eip_sha}" ]]; then return 0; fi
   if [[ -z "${eip_tag}" ]]; then
-    eip_tag="$("${gh_bin}" api "repos/${eip_repo}/releases/latest" --jq .tag_name 2>&1)" \
-      || lookup_failed "cannot read the latest release of ${eip_repo}: ${eip_tag}. Pass --eip-version <tag> to pin a tag."
+    eip_tag="$("${gh_bin}" api "repos/${eip_repo}/releases/latest" --jq .tag_name 2>"${lookup_err}")" \
+      || lookup_failed "cannot read the latest release of ${eip_repo}: $(<"${lookup_err}"). Pass --eip-version <tag> to pin a tag."
     [[ "${eip_tag}" =~ ${eip_tag_pattern} ]] \
       || lookup_failed "the latest release tag of ${eip_repo} is '${eip_tag}', not a version tag such as v1.2.3. Pass --eip-version <tag> to pin a tag."
   fi
