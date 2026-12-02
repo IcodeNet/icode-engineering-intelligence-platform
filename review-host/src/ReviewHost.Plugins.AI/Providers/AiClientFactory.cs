@@ -84,8 +84,12 @@ public static class AiClientFactory
     /// </summary>
     public static IAiChatClient Create(AiProviderConfig config) => Create(config, null);
 
-    /// <summary>As <see cref="Create(AiProviderConfig)"/>; a test passes <paramref name="handler"/> to stand in for the network.</summary>
-    internal static IAiChatClient Create(AiProviderConfig config, HttpMessageHandler? handler)
+    /// <summary>
+    /// As <see cref="Create(AiProviderConfig)"/>; a test passes <paramref name="handler"/> to stand in for the network. A test passes
+    /// <paramref name="observeBeforeFilter"/> to see each request of the <c>anthropic</c> and <c>ollama</c> clients as the SDK built it, before the
+    /// header filter removes headers; the other providers have no filter and ignore it.
+    /// </summary>
+    internal static IAiChatClient Create(AiProviderConfig config, HttpMessageHandler? handler, Action<HttpRequestMessage>? observeBeforeFilter = null)
     {
         var provider = NormaliseProvider(config.Provider);
         switch (provider)
@@ -96,9 +100,9 @@ public static class AiClientFactory
             case OpenAiCompatible:
                 return new MeaiAiChatClient(provider, BuildOpenAiCompatible(provider, config, handler), config.Timeout);
             case Anthropic:
-                return new MeaiAiChatClient(Anthropic, BuildAnthropic(config, handler), config.Timeout, hasJsonObjectMode: false);
+                return new MeaiAiChatClient(Anthropic, BuildAnthropic(config, handler, observeBeforeFilter), config.Timeout, hasJsonObjectMode: false);
             case Ollama:
-                return new MeaiAiChatClient(Ollama, BuildOllama(config, handler), config.Timeout);
+                return new MeaiAiChatClient(Ollama, BuildOllama(config, handler, observeBeforeFilter), config.Timeout);
             default:
                 throw new AiConfigurationException(UnsupportedProviderMessage());
         }
@@ -277,7 +281,7 @@ public static class AiClientFactory
     /// <c>AiAnthropicEnvironmentTests</c> checks both on the wire). <see cref="AnthropicHeaderFilter"/> removes any other header, such as one injected
     /// through <c>ANTHROPIC_CUSTOM_HEADERS</c>.
     /// </summary>
-    private static IChatClient BuildAnthropic(AiProviderConfig config, HttpMessageHandler? handler)
+    private static IChatClient BuildAnthropic(AiProviderConfig config, HttpMessageHandler? handler, Action<HttpRequestMessage>? observeBeforeFilter = null)
     {
         if (ModelProblem(config.Model) is { } modelProblem)
             throw new AiConfigurationException($"ai.model: {modelProblem}");
@@ -291,7 +295,7 @@ public static class AiClientFactory
         {
             ApiKey = apiKey.Trim(),
             BaseUrl = baseUrl.ToString(),
-            HttpClient = CreateAnthropicHttpClient(handler),
+            HttpClient = CreateAnthropicHttpClient(handler, observeBeforeFilter),
             MaxRetries = MaxSdkRetries,
             Timeout = (config.Timeout > TimeSpan.Zero ? config.Timeout : MeaiAiChatClient.FallbackTimeout) + NetworkTimeoutMargin
         };
@@ -329,7 +333,7 @@ public static class AiClientFactory
     /// The client for <c>ollama</c>: the OpenAI SDK against <see cref="ResolveOllamaBaseUrl"/>. The server needs no key, so no key variable is read (not even <c>EIP_AI_API_KEY</c>) and
     /// <see cref="OllamaHeaderFilter"/> removes every header that is not an ordinary request header, among them the <c>Authorization</c> header that the SDK adds for its placeholder credential: no bearer value of any kind leaves the process.
     /// </summary>
-    private static IChatClient BuildOllama(AiProviderConfig config, HttpMessageHandler? handler)
+    private static IChatClient BuildOllama(AiProviderConfig config, HttpMessageHandler? handler, Action<HttpRequestMessage>? observeBeforeFilter = null)
     {
         if (ModelProblem(config.Model) is { } modelProblem)
             throw new AiConfigurationException($"ai.model: {modelProblem}");
@@ -337,7 +341,7 @@ public static class AiClientFactory
         var options = BuildClientOptions(
             ResolveOllamaBaseUrl(config.BaseUrl, config.AllowPrivateNetwork, config.AllowedHosts),
             config.Timeout,
-            new OllamaHeaderFilter(handler ?? CreateHandler()));
+            Observed(new OllamaHeaderFilter(handler ?? CreateHandler()), observeBeforeFilter));
         var client = new OpenAIClient(new ApiKeyCredential(NoKeyPlaceholder), options);
         return client.GetChatClient(config.Model).AsIChatClient();
     }
@@ -451,8 +455,12 @@ public static class AiClientFactory
         new(CreateHttpClient(handler));
 
     /// <summary>The HTTP client of the Anthropic client: <see cref="CreateHttpClient"/> behind <see cref="AnthropicHeaderFilter"/>.</summary>
-    internal static HttpClient CreateAnthropicHttpClient(HttpMessageHandler? handler) =>
-        new(new AnthropicHeaderFilter(handler ?? CreateHandler())) { Timeout = Timeout.InfiniteTimeSpan };
+    internal static HttpClient CreateAnthropicHttpClient(HttpMessageHandler? handler, Action<HttpRequestMessage>? observeBeforeFilter = null) =>
+        new(Observed(new AnthropicHeaderFilter(handler ?? CreateHandler()), observeBeforeFilter)) { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary><paramref name="filter"/> itself, or, when a test passes <paramref name="observe"/>, a handler in front of it that shows the request before the filter runs.</summary>
+    private static HttpMessageHandler Observed(DelegatingHandler filter, Action<HttpRequestMessage>? observe) =>
+        observe == null ? filter : new RequestObserver(observe, filter);
 
     /// <summary>The HTTP client of a provider SDK: over <paramref name="handler"/> (<see cref="CreateHandler"/> when null) and with no timeout of its own.</summary>
     internal static HttpClient CreateHttpClient(HttpMessageHandler? handler) =>

@@ -56,9 +56,11 @@ public sealed class AiAnthropicEnvironmentTests : IDisposable
     public void TheEnvironmentOfTheRunner_NeverChangesTheHostTheCredentialOrTheHeaders()
     {
         var server = new RecordingServer();
+        var setBySdk = new List<string>();
         var client = AiClientFactory.Create(
             new AiProviderConfig("anthropic", "claude-test", TimeSpan.FromSeconds(30), ApiKey: Key),
-            server);
+            server,
+            r => setBySdk.AddRange(r.Headers.Select(h => h.Key)));
 
         client.Complete(new AiChatRequest("claude-test", "system text", "user text", 100, TimeSpan.FromSeconds(30)));
 
@@ -74,6 +76,13 @@ public sealed class AiAnthropicEnvironmentTests : IDisposable
         Assert.Contains(headers, h => string.Equals(h.Key, "x-api-key", StringComparison.OrdinalIgnoreCase) || string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(headers, h => string.Equals(h.Key, "anthropic-version", StringComparison.OrdinalIgnoreCase));
         Assert.All(headers, h => Assert.True(AnthropicHeaderFilter.IsKept(h.Key), $"Header '{h.Key}' is not on the allow-list."));
+
+        // The headers the SDK sets are recorded in front of the filter, so a header that a client update adds fails here instead of being dropped unseen.
+        // The only header the filter is expected to remove is the one the environment injects.
+        Assert.Contains(setBySdk, name => string.Equals(name, "x-api-key", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase));
+        Assert.All(setBySdk, name => Assert.True(
+            AnthropicHeaderFilter.IsKept(name) || string.Equals(name, InjectedHeader, StringComparison.OrdinalIgnoreCase),
+            $"The SDK sets header '{name}', which is not on the allow-list."));
     }
 
     [Fact]

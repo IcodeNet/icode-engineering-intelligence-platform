@@ -346,8 +346,19 @@ public class AiOllamaTests
     public void Complete_TheRequestOfTheSdk_CarriesOnlyOrdinaryHeaders_AndTheJsonContentType()
     {
         var server = new FakeOllama().Then(Ok(ValidReply));
+        var setBySdk = new List<string>();
 
-        AiClientFactory.Create(Config(), server).Complete(Request());
+        AiClientFactory.Create(Config(), server, r => setBySdk.AddRange(r.Headers.Select(h => h.Key))).Complete(Request());
+
+        // The headers the SDK sets are recorded in front of the filter. Each is on the allow-list, apart from the bearer header of the placeholder credential and
+        // the X-Stainless-* telemetry headers (language, runtime, operating system), which the filter removes on purpose. A header that a client update adds fails
+        // here, so the allow-list is reviewed instead of dropping it unseen.
+        static bool RemovedOnPurpose(string name) =>
+            string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase) || name.StartsWith("X-Stainless-", StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(setBySdk, name => string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase));
+        Assert.All(setBySdk, name => Assert.True(
+            OllamaHeaderFilter.IsKept(name) || RemovedOnPurpose(name),
+            $"The SDK sets header '{name}', which is not on the allow-list."));
 
         var request = Assert.Single(server.Requests);
         Assert.All(request.Headers, h => Assert.True(OllamaHeaderFilter.IsKept(h.Key), $"Header '{h.Key}' is not on the allow-list."));
