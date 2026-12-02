@@ -5,7 +5,7 @@ Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.4 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.5 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.6 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 
@@ -70,6 +70,20 @@ jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 | `excluded` | Files were left out on purpose by the policy (`paths.exclude`). |
 
 A consumer reads a `Kind` it does not know as unknown. The array holds at most 50 entries, the last one included, sorted by `Area`, `Kind` and `Detail`; when more than 50 distinct entries were recorded, the first 49 in that order are listed and the last entry (`Area` is `Limits`) says how many were not listed. `report.md`, the pull request comment and the job summary list the same entries under "Analysis limits", and show nothing when the array is empty. See [Why does my report say analysis was limited?](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited).
+
+
+## Run cost
+
+`run-summary.json` has a `Cost` object (since 1.6) that is always written. It records what the run cost in time and bytes, so a trend or a dashboard can show how long the review takes and how large its artefacts are.
+
+| Property | Meaning |
+|----------|---------|
+| `HostDurationMs` | The Review Host's own wall clock in milliseconds, from the start of the run to the end of the artefact writing (before `run-summary.json` is written). It is not the job duration: it leaves out the steps before and after the host (checkout, build, upload, comment). The time of each plugin is `PluginOutcomes[].DurationMs`. |
+| `JobStartedAt` | When the job started, as an ISO 8601 UTC string such as `2030-01-01T09:58:00Z`. The first step of the reusable workflow sets `EIP_JOB_STARTED_AT` and the host reads it. `null` when the variable is unset (a host run outside the workflow, the composite action), is not a UTC timestamp ending in `Z`, or is more than a minute in the future. The time before the first step (runner start-up and the wait for a runner) is not included. |
+| `JobElapsedMsAtHostEnd` | Milliseconds from `JobStartedAt` to the end of the host's artefact writing; `null` when `JobStartedAt` is `null`. The job duration is longer, because the steps after the host still run. |
+| `ArtefactBytes` | Total size in bytes of the files in the host's output directory when the host built the summary, `run-summary.json` itself not counted. It is known before the upload. The size of the uploaded artefacts can differ: the upload compresses, and the workflow copies files and adds others. |
+
+A reader that needs the whole job duration takes it from the workflow run (the GitHub API reports the start and end of the run and of each job). A reader of version 1.5 or earlier finds no `Cost` and treats it as absent.
 
 ## Validating an artefact
 

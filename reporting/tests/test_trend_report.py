@@ -24,6 +24,7 @@ TREND = ROOT / "reporting" / "trend"
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs"
 SAMPLES = ROOT / "docs" / "samples"
 FIXTURES_SCHEMA_1_4 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-4"
+FIXTURES_SCHEMA_1_6 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-6"
 WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-report.yml"
 ISSUE_WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-issue.yml"
 NOW = "2026-11-23T09:00:00Z"
@@ -162,6 +163,21 @@ class RunSummarySchema14Tests(unittest.TestCase):
         self.assertEqual(report["gate"]["passed"], 1)
         self.assertEqual(report["rules"]["top"][0]["rule"], "WorkItemLinkage")
         self.assertEqual(report["riskTiers"][0]["tier"], "Low")
+
+
+class RunSummarySchema16Tests(unittest.TestCase):
+    """A run-summary 1.6 (with the Cost block) is read like an earlier 1.x summary: the trend report checks the major only."""
+
+    def test_run_summary_1_6_is_analysed(self):
+        report = aggregate.aggregate(str(FIXTURES_SCHEMA_1_6), when(NOW), days=None)
+        self.assertEqual(report["runs"]["analysed"], 1)
+        self.assertEqual(report["gate"]["passed"], 1)
+        self.assertEqual(report["rules"]["top"][0]["rule"], "WorkItemLinkage")
+
+    def test_a_later_minor_version_is_read_and_a_later_major_is_not(self):
+        self.assertEqual(aggregate.schema_major("1.6"), aggregate.SUPPORTED_MAJOR)
+        self.assertEqual(aggregate.schema_major("1.99"), aggregate.SUPPORTED_MAJOR)
+        self.assertNotEqual(aggregate.schema_major("2.0"), aggregate.SUPPORTED_MAJOR)
 
 
 class OutcomeTests(unittest.TestCase):

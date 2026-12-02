@@ -74,7 +74,7 @@ Deeper signal and the data to act on it.
 - A default repo-health report generator that needs only Python 3, with a workflow template that needs no pnpm and a synthetic sample report
 - PR title, body and full Azure DevOps work-item context
 - Prebuilt Review Host: each release carries a self-contained linux-x64 binary with a checksum, build provenance and an attested CycloneDX SBOM, and callers select it with `eip-version` to skip the build
-- Analysis limits: a cap that was reached, a part that was skipped, a time limit that stopped work, an input that was cut and the files `paths.exclude` removed are listed in an "Analysis limits" section of `report.md` (so also in the pull request comment and the job summary) and in the `Limits` array of `run-summary.json` (schema 1.5); see [Troubleshooting](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited)
+- Analysis limits: a cap that was reached, a part that was skipped, a time limit that stopped work, an input that was cut and the files `paths.exclude` removed are listed in an "Analysis limits" section of `report.md` (so also in the pull request comment and the job summary) and in the `Limits` array of `run-summary.json` (since schema 1.5); see [Troubleshooting](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited)
 - Composite action at the repository root (`uses: IcodeNet/icode-engineering-intelligence-platform@<ref>`): runs the verified prebuilt Review Host as a step and exposes the gate result and artefact paths as outputs; see [Use as a step](cross-repo-consumption.md#13-use-as-a-step). Listing it on GitHub Marketplace is a repository setting
 
 ---

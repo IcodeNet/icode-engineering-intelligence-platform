@@ -101,7 +101,8 @@ public class ArtefactSchemaTests : IDisposable
             Applied = true, Source = "acme-co/eip-policy@abc123:policy.yml", Sha256 = "dd44", LockViolation = "warn",
             LockPresets = new[] { "security" }, Locked = new[] { "gate" }, LockViolations = new[] { "gate.advisoryOnly" }
         };
-        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits));
+        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits,
+            new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 }));
     }
 
     private void WriteMinimal()
@@ -221,6 +222,47 @@ public class ArtefactSchemaTests : IDisposable
         Assert.Equal(JsonValueKind.Null, rich.RootElement.GetProperty("Limits")[1].GetProperty("Count").ValueKind);
         Assert.Equal(JsonValueKind.Array, minimal.RootElement.GetProperty("Limits").ValueKind);
         Assert.Equal(0, minimal.RootElement.GetProperty("Limits").GetArrayLength());
+    }
+
+    [Fact]
+    public void RunSummary_CostBlock_IsWrittenOnEveryRun_AndTheJobFieldsAreNullWithoutAJobStart()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var cost = rich.RootElement.GetProperty("Cost");
+        Assert.Equal(2300, cost.GetProperty("HostDurationMs").GetInt64());
+        Assert.Equal("2030-01-01T09:58:00Z", cost.GetProperty("JobStartedAt").GetString());
+        Assert.Equal(125000, cost.GetProperty("JobElapsedMsAtHostEnd").GetInt64());
+        Assert.Equal(48213, cost.GetProperty("ArtefactBytes").GetInt64());
+        var bare = minimal.RootElement.GetProperty("Cost");
+        Assert.Equal(JsonValueKind.Null, bare.GetProperty("JobStartedAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, bare.GetProperty("JobElapsedMsAtHostEnd").ValueKind);
+        Assert.Equal(0, bare.GetProperty("HostDurationMs").GetInt64());
+    }
+
+    [Fact]
+    public void Validator_RejectsACostWithATextDuration_ATextArtefactSize_OrAJobStartThatIsNotUtc()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        var wrongDuration = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        wrongDuration["Cost"]!.AsObject()["HostDurationMs"] = "fast";
+        using (var doc = JsonDocument.Parse(wrongDuration.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Cost.HostDurationMs", StringComparison.Ordinal));
+
+        var text = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        text["Cost"]!.AsObject()["ArtefactBytes"] = "big";
+        using (var doc = JsonDocument.Parse(text.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Cost.ArtefactBytes", StringComparison.Ordinal));
+
+        var offset = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        offset["Cost"]!.AsObject()["JobStartedAt"] = "2030-01-01T09:58:00+02:00";
+        using (var doc = JsonDocument.Parse(offset.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Cost.JobStartedAt", StringComparison.Ordinal));
     }
 
     [Fact]
