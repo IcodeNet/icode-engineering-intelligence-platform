@@ -1,5 +1,5 @@
 {
-  "description": "acme-orders-web: a change to src/orders/checkout.ts and src/orders/pricing.ts with a synthetic base-branch history. Related pull requests are ranked by shared files, then shared modules, then the most recent; at most five show. A commit older than 90 days, a commit without a pull request number, the pull request under review, a documentation-only pull request and one in another module are left out. A merge commit's title comes from its body; a hostile title is cut and escaped, and its URLs, www. prefix and issue reference are broken with a word joiner so they do not link.",
+  "description": "acme-orders-web: a change to src/orders/checkout.ts and src/orders/pricing.ts with a synthetic base-branch history. Related pull requests are ranked by shared files, then shared modules, then the most recent; at most five show. A commit older than 90 days, a commit without a pull request number, the pull request under review, a documentation-only pull request and one in another module are left out. A merge commit's title comes from its body; a hostile title is cut and escaped, and the URLs, www. prefixes, e-mail addresses and issue references of titles are broken so they do not link.",
   "skills": [
     "PrHygiene"
   ],
@@ -45,7 +45,7 @@
     },
     {
       "daysAgo": 80,
-      "subject": "Add pricing rules (#7)",
+      "subject": "Add pricing rules, ask a@b.example, mailto:c@d.example or GH-4 (#7)",
       "files": [
         "src/orders/pricing.ts"
       ]

@@ -91,6 +91,9 @@ jobs:
       - name: Install test dependency (PyYAML, for the bootstrap pattern equality test)
         run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user --break-system-packages "pyyaml==6.0.2"
 
+      - name: Install test dependency (cmark-gfm, for the related pull request rendering test)
+        run: python3 -c "import cmarkgfm" 2>/dev/null || python3 -m pip install --user --break-system-packages "cmarkgfm==2025.10.22"
+
       - name: Test fetch-review-host.sh (checksum failures fail closed)
         run: bash .github/scripts/tests/test-fetch-review-host.sh
 

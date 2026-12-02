@@ -93,23 +93,34 @@ public static class RelatedPullRequestsMarkdown
         return flat.Length == 0 ? NoTitle : BreakAutolinks(MarkdownText.Escape(flat));
     }
 
-    /// <summary>The word joiner (U+2060): invisible, and it stops GitHub from turning the text around it into a link or an issue reference.</summary>
+    /// <summary>The word joiner (U+2060): invisible; placed before an <c>&amp;#64;</c> it stops an e-mail address from becoming a link.</summary>
     public const char WordJoiner = '\u2060';
 
     private static readonly Regex SchemeSeparator = new("://", RegexOptions.CultureInvariant, MatchTimeout);
-    private static readonly Regex WwwPrefix = new(@"(?<![A-Za-z0-9])(www\.)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
+    private static readonly Regex WwwPrefix = new(@"(?<![A-Za-z0-9])(www)\.", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
+    private static readonly Regex MailScheme = new(@"(?<![A-Za-z0-9])(mailto|xmpp):", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
     private static readonly Regex IssueReference = new(@"(?<=\\)#(?=[0-9])", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex GhReference = new(@"(?<![A-Za-z0-9])(GH)-(?=[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
 
     /// <summary>
-    /// Breaks what GitHub would auto-link in escaped text: a word joiner goes after every <c>://</c> (so <c>https://</c>, <c>http://</c> and any other
-    /// scheme are not links), after a <c>www.</c> that starts a word (any case), and between an escaped <c>\#</c> and a digit (so the text cannot reference an
-    /// issue or pull request; every <c>#</c> of the title is escaped, and the <c>&amp;#64;</c> entity of an escaped <c>@</c> is left whole). The text looks the same.
+    /// Breaks, in text that <see cref="MarkdownText.Escape"/> has escaped, everything GitHub would turn into a link or a reference. The text reads the same:
+    /// <list type="bullet">
+    /// <item>the colon of every <c>scheme://</c> is escaped (<c>https\://</c>), so no scheme forms a URL autolink;</item>
+    /// <item>the dot of a <c>www.</c> that starts a word (any case) is escaped (<c>www\.</c>);</item>
+    /// <item>the colon of a <c>mailto:</c> or <c>xmpp:</c> that starts a word is escaped, and a word joiner goes before every <c>&amp;#64;</c> (the escaped
+    /// <c>@</c>), so an e-mail address is not linked;</item>
+    /// <item>a word joiner goes between an escaped <c>\#</c> and a digit, and the hyphen of <c>GH-</c> before a digit is escaped, so the text cannot
+    /// reference an issue or pull request.</item>
+    /// </list>
     /// </summary>
     public static string BreakAutolinks(string escaped)
     {
-        var text = SchemeSeparator.Replace(escaped, "://" + WordJoiner);
-        text = WwwPrefix.Replace(text, m => m.Groups[1].Value + WordJoiner);
-        return IssueReference.Replace(text, "#" + WordJoiner);
+        var text = SchemeSeparator.Replace(escaped, "\\://");
+        text = WwwPrefix.Replace(text, m => m.Groups[1].Value + "\\.");
+        text = MailScheme.Replace(text, m => m.Groups[1].Value + "\\:");
+        text = text.Replace("&#64;", WordJoiner + "&#64;", StringComparison.Ordinal);
+        text = IssueReference.Replace(text, "#" + WordJoiner);
+        return GhReference.Replace(text, m => m.Groups[1].Value + "\\-");
     }
 
     /// <summary>One list line: the linked number, the title, the merge date (UTC) and the shared files, with the shared modules when no file is shared.</summary>

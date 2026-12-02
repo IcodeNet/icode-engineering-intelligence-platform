@@ -353,19 +353,23 @@ public class RelatedPullRequestsMarkdownTests
     }
 
     [Theory]
-    [InlineData("[click](https://example.invalid/steal)", "\\[click\\]\\(https://\u2060example.invalid/steal\\)")]
-    [InlineData("![x](https://example.invalid/i.png)", "\\!\\[x\\]\\(https://\u2060example.invalid/i.png\\)")]
-    [InlineData("see https://example.invalid/a and HTTP://example.invalid/b", "see https://\u2060example.invalid/a and HTTP://\u2060example.invalid/b")]
-    [InlineData("ftp://example.invalid", "ftp://\u2060example.invalid")]
-    [InlineData("www.example.invalid and WwW.example.invalid", "www.\u2060example.invalid and WwW.\u2060example.invalid")]
-    [InlineData("go to (www.example.invalid)", "go to \\(www.\u2060example.invalid\\)")]
+    [InlineData("[click](https://example.invalid/steal)", "\\[click\\]\\(https\\://example.invalid/steal\\)")]
+    [InlineData("![x](https://example.invalid/i.png)", "\\!\\[x\\]\\(https\\://example.invalid/i.png\\)")]
+    [InlineData("see https://example.invalid/a and HTTPS://example.invalid/b", "see https\\://example.invalid/a and HTTPS\\://example.invalid/b")]
+    [InlineData("ftp://example.invalid", "ftp\\://example.invalid")]
+    [InlineData("www.example.invalid and WwW.example.invalid", "www\\.example.invalid and WwW\\.example.invalid")]
+    [InlineData("go to (www.example.invalid)", "go to \\(www\\.example.invalid\\)")]
     [InlineData("awww.example.invalid stays", "awww.example.invalid stays")]
+    [InlineData("mail a@b.example", "mail a\u2060&#64;b.example")]
+    [InlineData("mailto:a@b.example and MAILTO:c@d.example", "mailto\\:a\u2060&#64;b.example and MAILTO\\:c\u2060&#64;d.example")]
+    [InlineData("xmpp:a@b.example", "xmpp\\:a\u2060&#64;b.example")]
     [InlineData("fixes #12 and #3x, not #x", "fixes \\#\u206012 and \\#\u20603x, not \\#x")]
     [InlineData("acme-co/acme-orders-web#12", "acme-co/acme-orders-web\\#\u206012")]
-    [InlineData("@64 and @acme #7", "&#64;64 and &#64;acme \\#\u20607")]
+    [InlineData("see GH-5 and gh-7, not GH-x or AGH-5", "see GH\\-5 and gh\\-7, not GH-x or AGH-5")]
+    [InlineData("@64 and @acme #7", "\u2060&#64;64 and \u2060&#64;acme \\#\u20607")]
     [InlineData("</details><script>x</script>", "&lt;/details&gt;&lt;script&gt;x&lt;/script&gt;")]
     [InlineData("<!-- hide the rest", "&lt;\\!-- hide the rest")]
-    [InlineData("ping @acme-co/admins", "ping &#64;acme-co/admins")]
+    [InlineData("ping @acme-co/admins", "ping \u2060&#64;acme-co/admins")]
     [InlineData("a `code` | b", "a \\`code\\` \\| b")]
     [InlineData("line one\nline two\r\n- [ ] item", "line one line two - \\[ \\] item")]
     [InlineData("rtl‮evil​", "rtlevil")]
@@ -491,5 +495,67 @@ public class RelatedPullRequestsPolicyTests : IDisposable
         Assert.True(PolicyLoader.LoadReportRelatedPullRequests(path).Enabled);
         Assert.Equal("report.relatedPullRequests.enabled: 'maybe' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
         Assert.Empty(ReviewHost.PolicyDiagnostics.StructureWarnings(Write("report:\n  relatedPullRequests:\n    enabled: false\n")));
+    }
+}
+
+/// <summary>
+/// The list lines of hostile titles, shared with <c>.github/scripts/tests/test_related_pr_rendering.py</c>, which renders them with cmark-gfm (the
+/// parser GitHub uses) and checks that the only link of a line is the built pull request link. This test keeps the fixture equal to what the code writes;
+/// set <c>EIP_WRITE_FIXTURES=1</c> to rewrite it.
+/// </summary>
+public class RelatedPullRequestsRenderingFixtureTests
+{
+    internal const string Repo = "acme-co/acme-orders-web";
+
+    internal static readonly string[] Titles =
+    [
+        "Plain title",
+        "see https://example.invalid/a and HTTPS://example.invalid/b",
+        "ftp://example.invalid/file and Http://example.invalid",
+        "go to (www.example.invalid) or [WWW.example.invalid]",
+        "a@b.com wrote it",
+        "mailto:a@b.com and MAILTO:c@d.example",
+        "xmpp:a@b.example",
+        "[click](https://example.invalid/steal) ![x](https://example.invalid/i.png) <https://example.invalid/auto>",
+        "<a href=\"https://example.invalid\">x</a> </details> <!-- hide",
+        "fixes #12, GH-5 and acme-co/acme-orders-web#7, mentions @acme-co/admins",
+        new string('a', 85) + " https://evil.invalid/steal/more",
+        new string('a', 88) + " www.evil.invalid/more",
+        new string('a', 90) + " a@evil.invalid",
+    ];
+
+    internal static string FixturePath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, ".github", "scripts", "tests")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        return Path.Combine(dir!.FullName, ".github", "scripts", "tests", "fixtures", "related-pr-lines.json");
+    }
+
+    internal static string Render()
+    {
+        var merged = new DateTimeOffset(2030, 5, 1, 0, 0, 0, TimeSpan.Zero);
+        var items = Titles.Select((title, i) => new
+        {
+            title,
+            url = RelatedPullRequestsMarkdown.PullRequestUrl(Repo, i + 1),
+            line = RelatedPullRequestsMarkdown.Line(Repo, new RelatedPullRequest(i + 1, title, merged, 1, 1))
+        });
+        return System.Text.Json.JsonSerializer.Serialize(items, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n") + "\n";
+    }
+
+    [Fact]
+    public void TheRenderingFixture_MatchesTheCode()
+    {
+        var path = FixturePath();
+        var actual = Render();
+        if (Environment.GetEnvironmentVariable("EIP_WRITE_FIXTURES") == "1")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, actual);
+        }
+        Assert.True(File.Exists(path), $"{path} is missing; run the tests with EIP_WRITE_FIXTURES=1 to write it.");
+        Assert.Equal(actual, File.ReadAllText(path).Replace("\r\n", "\n"));
     }
 }
