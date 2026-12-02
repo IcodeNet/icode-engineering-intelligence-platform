@@ -23,13 +23,12 @@ def workflow_on():
 
 
 def evaluate(expression, value):
-    """Evaluate the runs-on expression the way Actions does: `a && b || c` yields b when a and b are truthy."""
+    """Evaluate the runs-on expression the way Actions does: `a && b || c` yields b when a and b are truthy (an array is always truthy)."""
     match = re.fullmatch(r"\$\{\{ startsWith\(inputs\.runs-on, '(.)'\) && fromJSON\(inputs\.runs-on\) \|\| inputs\.runs-on \}\}", expression)
     assert match, expression
     if value.startswith(match.group(1)):
-        parsed = json.loads(value)
-        if parsed:  # an empty array is falsy in an expression, so '[]' falls back to the string, which is not a runner
-            return parsed
+        # Arrays are truthy in Actions expressions, even an empty one: '[]' yields runs-on: [] and the job fails to start.
+        return json.loads(value)
     return value
 
 
@@ -80,8 +79,8 @@ class RunsOnWorkflowTests(unittest.TestCase):
             self.assertIn("::error::", run)
             self.assertIn("exit 1", run)
 
-    def test_expression_for_an_empty_array_is_not_a_runner(self):
-        self.assertEqual(evaluate(EXPRESSION, "[]"), "[]")
+    def test_expression_for_an_empty_array_yields_an_empty_runner_list(self):
+        self.assertEqual(evaluate(EXPRESSION, "[]"), [])
 
     def test_runner_check_behaviour(self):
         import subprocess

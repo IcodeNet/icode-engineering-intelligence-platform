@@ -39,18 +39,11 @@ public static class PolicyExplainer
 
         var orgSetting = arguments.OrgPolicyPath != null ? Path.GetFullPath(arguments.OrgPolicyPath, cwd) : getVariable("EIP_ORG_POLICY_PATH");
 
-        // The base policy of a run is EIP_BASE_POLICY_PATH, else policy/policy.yml two directories above the working directory. A built host also ships its own copy next to it.
+        // The base policy of a run is EIP_BASE_POLICY_PATH, else policy/policy.yml two directories above the working directory.
         var baseSetting = NonBlank(getVariable("EIP_BASE_POLICY_PATH"));
-        if (baseSetting == null && !File.Exists(PolicyComposer.DefaultBasePolicyPath()))
-        {
-            var bundled = Path.Combine(AppContext.BaseDirectory, "policy", "policy.yml");
-            if (File.Exists(bundled))
-                baseSetting = bundled;
-        }
 
         var policySource = NonBlank(getVariable("EIP_POLICY_SOURCE"));
         var advisoryRun = RepositoryPolicyGuard.ParseAdvisoryOnly(getVariable("EIP_ADVISORY_ONLY"));
-        var progress = new List<string>();
         PolicyComposition? composition = null;
         try
         {
@@ -64,7 +57,7 @@ public static class PolicyExplainer
                 OverlaySetting = getVariable("EIP_POLICY_OVERLAY"),
                 OrgPolicyPath = orgSetting,
                 OrgPolicySource = getVariable("EIP_ORG_POLICY_SOURCE"),
-                Log = progress.Add
+                Log = _ => { } // the merge progress lines belong to a review run; the explanation does not print them
             });
             output.Write(Describe(composition, policySource, advisoryRun, out var exitCode));
             return exitCode;

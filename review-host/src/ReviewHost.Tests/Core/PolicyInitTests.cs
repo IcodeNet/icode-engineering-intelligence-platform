@@ -320,6 +320,20 @@ public class PolicyInitTests : IDisposable
     }
 
     [SymlinkFact]
+    public void Init_RefusesADanglingSymbolicLinkAsTheTarget_AndCreatesNothingThroughIt()
+    {
+        var missing = Path.Combine(_outside, "not-there.yml");
+        File.CreateSymbolicLink(Path.Combine(_cwd, "policy.yml"), missing);
+
+        var (exit, _, error) = Run("--init-policy", "--output", "policy.yml", "--force");
+
+        Assert.Equal(PolicyCommands.ExitRefused, exit);
+        Assert.Contains("symbolic link", error);
+        Assert.False(File.Exists(missing));
+        Assert.Empty(Directory.GetFileSystemEntries(_outside));
+    }
+
+    [SymlinkFact]
     public void Init_RefusesAPathUnderASymbolicLink_AndWritesNothingThroughIt()
     {
         Directory.CreateSymbolicLink(Path.Combine(_cwd, ".github"), _outside);

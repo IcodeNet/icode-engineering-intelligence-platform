@@ -46,6 +46,9 @@ public sealed class AnalysisLimits
     /// <summary>The most entries a snapshot lists, the overflow entry included.</summary>
     public const int MaxEntries = 50;
 
+    /// <summary>The most distinct entries the collector stores. A further new entry is counted without being stored, so a plugin that records one entry per file cannot grow the memory of a run without bound.</summary>
+    public const int MaxStoredEntries = 10_000;
+
     /// <summary>The longest <see cref="AnalysisLimit.Area"/>, in characters.</summary>
     public const int MaxAreaLength = 64;
 
@@ -54,14 +57,15 @@ public sealed class AnalysisLimits
 
     private readonly object _gate = new();
     private readonly HashSet<AnalysisLimit> _entries = new();
+    private int _uncounted;
 
-    /// <summary>The number of distinct entries recorded, the ones a snapshot does not list included.</summary>
+    /// <summary>The number of distinct entries recorded, the ones a snapshot does not list and the ones beyond <see cref="MaxStoredEntries"/> (counted, not stored; a repeat of such an entry is counted again) included.</summary>
     public int Count
     {
         get
         {
             lock (_gate)
-                return _entries.Count;
+                return _entries.Count + _uncounted;
         }
     }
 
@@ -82,20 +86,27 @@ public sealed class AnalysisLimits
             count is < 0 ? null : count);
         lock (_gate)
         {
-            _entries.Add(entry);
+            if (_entries.Count >= MaxStoredEntries && !_entries.Contains(entry))
+                _uncounted++;
+            else
+                _entries.Add(entry);
         }
     }
 
     /// <summary>
     /// The entries in a fixed order (area, kind, detail, count), so that the output does not depend on which plugin finished first,
-    /// and, when more than <see cref="MaxEntries"/> distinct entries were recorded, the first ones of that order followed by one last entry in the
+    /// and, when more than <see cref="MaxEntries"/> distinct entries were recorded (the ones beyond <see cref="MaxStoredEntries"/> are only counted), the first ones of that order followed by one last entry in the
     /// area <c>Limits</c> that says how many were left out, so that the list holds <see cref="MaxEntries"/> entries and the same ones survive on every run.
     /// </summary>
     public IReadOnlyList<AnalysisLimit> Snapshot()
     {
         List<AnalysisLimit> copy;
+        int beyond;
         lock (_gate)
+        {
             copy = new List<AnalysisLimit>(_entries);
+            beyond = _uncounted;
+        }
 
         var ordered = copy
             .OrderBy(e => e.Area, StringComparer.Ordinal)
@@ -103,11 +114,11 @@ public sealed class AnalysisLimits
             .ThenBy(e => e.Detail, StringComparer.Ordinal)
             .ThenBy(e => e.Count ?? -1)
             .ToList();
-        if (ordered.Count > MaxEntries)
+        if (ordered.Count + beyond > MaxEntries)
         {
             var kept = MaxEntries - 1;
-            var dropped = ordered.Count - kept;
-            ordered.RemoveRange(kept, dropped);
+            var dropped = ordered.Count + beyond - kept;
+            ordered.RemoveRange(kept, ordered.Count - kept);
             ordered.Add(new AnalysisLimit("Limits", AnalysisLimitKinds.Cap, $"{dropped} further limit(s) are not listed (at most {MaxEntries} entries are listed, this one included).", dropped));
         }
         return ordered;

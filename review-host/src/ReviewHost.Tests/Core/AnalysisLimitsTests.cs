@@ -184,6 +184,25 @@ public class AnalysisLimitsTests : IDisposable
     }
 
     [Fact]
+    public void BeyondTheStorageCeiling_NewEntriesAreCountedButNotStored()
+    {
+        var limits = new AnalysisLimits();
+        for (var i = 0; i < AnalysisLimits.MaxStoredEntries + 25; i++)
+            limits.Record("Area", AnalysisLimitKinds.Skip, $"Detail {i:00000}");
+
+        // An entry that is already stored is not counted again.
+        limits.Record("Area", AnalysisLimitKinds.Skip, "Detail 00000");
+
+        Assert.Equal(AnalysisLimits.MaxStoredEntries + 25, limits.Count);
+        var snapshot = limits.Snapshot();
+        Assert.Equal(AnalysisLimits.MaxEntries, snapshot.Count);
+        var last = snapshot[^1];
+        Assert.Equal("Limits", last.Area);
+        Assert.Equal(AnalysisLimits.MaxStoredEntries + 25 - (AnalysisLimits.MaxEntries - 1), last.Count);
+        Assert.Equal("Detail 00000", snapshot[0].Detail);
+    }
+
+    [Fact]
     public void WhichEntriesSurviveTheMaximum_DoesNotDependOnTheRecordingOrder()
     {
         var details = Enumerable.Range(0, AnalysisLimits.MaxEntries + 20).Select(i => $"Detail {i:000}").ToArray();
