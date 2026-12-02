@@ -243,6 +243,79 @@
       "tier": "High"
     }
   ],
+  "ruleHealth": {
+    "distinct": 6,
+    "maxRows": 50,
+    "minFindings": 10,
+    "rows": [
+      {
+        "findings": 6,
+        "fixedShare": 33.3,
+        "hint": "too-few-findings",
+        "hintText": "too few findings",
+        "presentAtMergeShare": 50.0,
+        "pullRequests": 3,
+        "rule": "TestExpectation",
+        "suppressedShare": 16.7
+      },
+      {
+        "findings": 3,
+        "fixedShare": 33.3,
+        "hint": "too-few-findings",
+        "hintText": "too few findings",
+        "presentAtMergeShare": 0.0,
+        "pullRequests": 2,
+        "rule": "ArchitectureBoundary",
+        "suppressedShare": 0.0
+      },
+      {
+        "findings": 2,
+        "fixedShare": 50.0,
+        "hint": "too-few-findings",
+        "hintText": "too few findings",
+        "presentAtMergeShare": 0.0,
+        "pullRequests": 2,
+        "rule": "SecretScan",
+        "suppressedShare": 50.0
+      },
+      {
+        "findings": 1,
+        "fixedShare": 0.0,
+        "hint": "too-few-findings",
+        "hintText": "too few findings",
+        "presentAtMergeShare": 0.0,
+        "pullRequests": 1,
+        "rule": "AI-General",
+        "suppressedShare": 0.0
+      },
+      {
+        "findings": 1,
+        "fixedShare": 0.0,
+        "hint": "too-few-findings",
+        "hintText": "too few findings",
+        "presentAtMergeShare": 100.0,
+        "pullRequests": 1,
+        "rule": "Custom-no-console-log",
+        "suppressedShare": 0.0
+      },
+      {
+        "findings": 1,
+        "fixedShare": 100.0,
+        "hint": "too-few-findings",
+        "hintText": "too few findings",
+        "presentAtMergeShare": 0.0,
+        "pullRequests": 1,
+        "rule": "PrRisk",
+        "suppressedShare": 0.0
+      }
+    ],
+    "thresholds": {
+      "fixedPercent": 50,
+      "presentAtMergePercent": 80,
+      "suppressedPercent": 50
+    },
+    "truncated": false
+  },
   "rules": {
     "distinct": 7,
     "top": [
@@ -323,7 +396,7 @@
       }
     ]
   },
-  "schemaVersion": "1.1",
+  "schemaVersion": "1.2",
   "severities": [
     {
       "findings": 3,

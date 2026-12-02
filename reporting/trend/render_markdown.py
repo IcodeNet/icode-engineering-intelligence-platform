@@ -98,6 +98,28 @@ def outcomes_lines(out):
     return lines
 
 
+def rule_health_lines(health, outcomes_seen):
+    """Markdown lines for the rule-health section."""
+    lines = ["## Rule health", ""]
+    if not health["rows"]:
+        lines += ["No rule has findings in a merged or closed pull request yet, so there is nothing to rate."
+                  if outcomes_seen else
+                  "No pull request data was found, so there is nothing to rate.", ""]
+        return lines
+    lines += table(["Rule", "Findings", "Pull requests", "Suppressed", "Fixed", "Present at merge", "Hint"],
+                   [[code(r["rule"]), r["findings"], r["pullRequests"], pct(r["suppressedShare"]), pct(r["fixedShare"]),
+                     pct(r["presentAtMergeShare"]), r["hintText"] or "–"] for r in health["rows"]])
+    lines.append("")
+    lines.append("Findings are those of merged and closed pull requests. The shares are of those findings. A hint "
+                 "needs at least {} findings of a rule; a rule with fewer reads \"too few findings\".".format(
+                     health["minFindings"]))
+    if health["truncated"]:
+        lines.append("")
+        lines.append("Showing the {} rules with the most findings of {}.".format(len(health["rows"]), health["distinct"]))
+    lines.append("")
+    return lines
+
+
 def render(report, title="EIP trend report", repository=None):
     """Return the Markdown report for the aggregate data."""
     runs = report["runs"]
@@ -207,6 +229,7 @@ def render(report, title="EIP trend report", repository=None):
             lines.append("")
 
         lines += outcomes_lines(report["outcomes"])
+        lines += rule_health_lines(report["ruleHealth"], report["outcomes"]["pullRequests"]["seen"] > 0)
 
     if runs["skipped"] or runs["summaryOnly"]:
         lines += ["## Data quality", ""]

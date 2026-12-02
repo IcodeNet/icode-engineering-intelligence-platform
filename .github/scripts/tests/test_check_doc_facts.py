@@ -19,7 +19,7 @@ SPEC.loader.exec_module(facts)
 
 COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
-          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.BASELINE_STORE, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
+          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
 
 class Tree:
@@ -203,6 +203,13 @@ class FactsGuardTests(unittest.TestCase):
         tree.edit(facts.BASELINE_STORE, 'SchemaVersion = "1.0"', 'SchemaVersion = "1.1"')
         files = sorted(p.split(":")[0] for p in tree.problems() if p.startswith("schemas/"))
         self.assertEqual(files, ["schemas/baseline.schema.json", "schemas/run-summary.schema.json"])
+
+    def test_trend_report_schema_version_follows_the_aggregator(self):
+        tree = Tree(self)
+        tree.edit(facts.TREND_AGGREGATE, 'REPORT_SCHEMA_VERSION = "1.2"', 'REPORT_SCHEMA_VERSION = "1.3"')
+        problems = tree.problems()
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), ["docs/artefact-schemas.md", "docs/wiki/Trend-report.md"], problems)
+        self.assertRegex(problems[0], r"trend-report\.json is documented as schema 1\.2; .*aggregate\.py:\d+ writes 1\.3")
 
     def test_schema_id_must_name_its_path(self):
         tree = Tree(self)
