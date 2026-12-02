@@ -118,6 +118,8 @@ if findings is not None:
         if fid.startswith("PrRisk-") and line and "Function `" in message:
             ast.append(fid)
     if not ast:
+        for finding in findings.get("findings", []):
+            print("finding:", finding.get("Id"), finding.get("File"), finding.get("Line"), (finding.get("Message") or "")[:160])
         errors.append("no AST finding (PrRisk-* with a line and a named function): the tree-sitter libraries may not load from the single-file binary")
     else:
         print(f"AST findings: {', '.join(sorted(set(ast)))}")
