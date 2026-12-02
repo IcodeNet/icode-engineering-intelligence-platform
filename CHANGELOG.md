@@ -25,11 +25,11 @@ This section becomes 1.2.0.
 - **Version stamping.** The tag names the version the binary reports: `ReviewHost --version`, the run banner, `findings.json` `eip.version` and `run-summary.json` `Eip.Version` carry `<version>+<commit>`, and `results.sarif` `tool.driver.version` carries the version. A build from source reports `0.0.0-dev+<commit>`. See [Releasing](docs/releasing.md).
 - **Pre-release tags.** A tag with a suffix (`v1.2.0-rc.1`) is published as a pre-release, and the release notes are the tag's section of this file.
 - **Release dry run.** A workflow builds, packs, extracts and runs the release binary on a synthetic repository for every pull request that touches the release build; the release workflow runs the same check before it attests the archive.
-- **Documentation.** A provider chooser, a gateway safety page and a relative-link check for the Markdown files (`.github/scripts/check-doc-links.py`).
+- **Documentation.** A provider chooser, a gateway safety page and a relative-link check for the Markdown files (`.github/scripts/check-doc-links.py`) and a [security policy](SECURITY.md) with private vulnerability reporting.
 
 ### Changed
 
-- The bootstrap engine (an empty `eip-ref`) is deprecated and prints a warning that it lacks the Review Host features. The inputs `test-watch-paths`, `test-file-regex`, `architecture-scan-prefixes`, `architecture-forbidden-text` and `secret-regex-overrides` are read only by that engine and are deprecated; no example sets them. See [Deprecated bootstrap engine](docs/cross-repo-consumption.md#deprecated-bootstrap-engine-and-its-inputs).
+- The bootstrap engine (an empty `eip-ref`) is deprecated and prints one warning that it is not pinned and lacks the Review Host features. The inputs `test-watch-paths`, `test-file-regex`, `architecture-scan-prefixes`, `architecture-forbidden-text` and `secret-regex-overrides` are read only by that engine and are deprecated; no example sets them. See [Deprecated bootstrap engine](docs/cross-repo-consumption.md#deprecated-bootstrap-engine-and-its-inputs).
 - `findings.json` has `schemaVersion` 1.4: each finding also has `fingerprintV2` and `status`, and a finding has a `fix` object only when it has a fix. `run-summary.json` has `schemaVersion` 1.3 with the additive `Ai`, `Baseline` and `Organisation` blocks.
 - AI findings are capped at `Major`. A governance key that cannot be read skips AI review instead of being ignored.
 - `results.sarif` sets `run.columnKind` to `utf16CodeUnits`, so every column counts UTF-16 code units.
@@ -43,7 +43,7 @@ This section becomes 1.2.0.
 
 ### Security
 
-- Every `actions/checkout` step in the reusable workflows and the composite action sets `persist-credentials: false`, so no token stays in the checkout's git configuration. The fetch of the `eip-version` tag receives the token through the environment of that one command.
+- Every `actions/checkout` step in the reusable workflows and the composite action sets `persist-credentials: false`, so no token stays in the checkout's git configuration. The fetch of the `eip-version` tag receives the token through the environment of that one command, masked first and scoped to the server URL of the run, so it also works on GitHub Enterprise Server.
 - The workflow input `allow-head-policy-gating` (and the action input of the same name) is `false` by default. `policy-source: head` together with `advisory-only: false` fails early unless it is `true`, because the pull request's own policy then decides the gate. See [Cross-repo consumption](docs/cross-repo-consumption.md#4-how-the-reusable-workflow-stays-safe-across-repositories).
 - Policy YAML is bounded: a layer over 50,000 nodes or 64 levels once aliases are expanded, or one with an alias inside its own anchor, is refused.
 - The AI client never follows redirects, guards the endpoint against private and link-local hosts unless `ai.allowPrivateNetwork` is set, and restricts the endpoint host with `ai.allowedHosts`.
