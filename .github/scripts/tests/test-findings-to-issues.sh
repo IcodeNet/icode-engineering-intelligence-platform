@@ -191,6 +191,20 @@ echo '[1, 2]' > "${root}/page-1.json"
 run --repo acme-co/acme-orders-web --findings "${root}/findings.json"
 t "an entry that is not an issue prints a message, exits 1 and creates nothing" [ ${rc} -eq 1 ] '&&' [ "$(posts)" = "0" ] '&&' grep -q 'not an issue' "${root}/out.log"
 
+# The fingerprint is at most 128 characters: 128 is created, 129 is skipped with a warning, and a 128-character marker in an existing issue dedupes.
+reset
+fp128="$(printf 'a%.0s' $(seq 1 128))"
+fp129="${fp128}a"
+jq -n --arg a "${fp128}" --arg b "${fp129}" '{findings: [
+  {severity: "Major", Rule: "Edge", Message: "128", File: "src/A.cs", Line: 1, Fingerprint: $a, status: "new"},
+  {severity: "Major", Rule: "TooLong", Message: "129", File: "src/B.cs", Line: 1, Fingerprint: $b, status: "new"}]}' > "${root}/fplen.json"
+run --repo acme-co/acme-orders-web --findings "${root}/fplen.json"
+t "a 128-character fingerprint is created and a 129-character one is skipped with a warning" [ ${rc} -eq 0 ] '&&' [ "$(posts)" = "1" ] '&&' grep -q "eip-fingerprint: ${fp128} -->" "${root}/payloads.log" '&&' grep -q 'without a usable fingerprint skipped: TooLong' "${root}/out.log"
+reset
+jq -n --arg a "${fp128}" '[{number: 1, body: ("<!-- eip-fingerprint: " + $a + " -->")}]' > "${root}/page-1.json"
+run --repo acme-co/acme-orders-web --findings "${root}/fplen.json"
+t "an existing issue with a 128-character marker suppresses the finding" [ ${rc} -eq 0 ] '&&' [ "$(posts)" = "0" ]
+
 # Usage errors and a malformed findings file: exit 2 and no gh call.
 reset
 bad_cases=(

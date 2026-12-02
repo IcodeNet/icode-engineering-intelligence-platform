@@ -462,3 +462,31 @@ With `advisory-only: "true"`, the step succeeds even when the Review Host crashe
 - **Checkout.** The caller checks out the pull request merge ref with `fetch-depth: 0` and `persist-credentials: false`, as the workflow does. The full history holds the base commit, so the action needs no credential to read the policy from it. The action runs on `pull_request` events and stops with an error elsewhere.
 - **Not in the action.** Reviewer routing from CODEOWNERS, risk labels on the pull request, the organisation policy layer, baseline download and publishing, and the deprecated bootstrap engine belong to the reusable workflow. The action accepts a baseline or scanner results that the caller has already placed on the runner (`baseline-path`, `ingest-dir`).
 - **Marketplace.** Listing an action on GitHub Marketplace is a repository setting that the owner of the repository controls. Until it is set, the action is used by repository reference as shown above.
+
+---
+
+## 14) Findings to issues and work items
+
+`.github/workflows/eip-findings-to-workitems.yml` is an opt-in reusable workflow that opens GitHub issues or Azure Boards work items for the new findings of a review run. The caller runs it as a job with `needs:` on the review job, in the same workflow run; it reads the `<artifact-prefix>-findings` artefact of that run. It is never part of the merge path: do not require it in a ruleset, and its failure does not change the EIP gate. The pattern, the examples and the safety rules are in [Integrations](integrations.md#findings-to-issues-and-work-items-the-reusable-workflow).
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `eip-ref` | none (required) | Full 40-character commit SHA of the EIP repository that supplies the scripts; use the `eip-ref` of the review call. Only `tools/integrations` and `.github/scripts` are checked out, without credentials. |
+| `target` | none (required) | `issues` (GitHub issues of the calling repository) or `boards` (Azure Boards work items). Any other value runs no job. |
+| `artifact-prefix` | `eip` | The `artifact-prefix` of the review call in the same run. A missing `<artifact-prefix>-findings` artefact is a warning, and nothing is created. |
+| `min-severity` | `Major` | Lowest severity that is created: `Info`, `Minor`, `Major` or `Blocker`. |
+| `max-issues` | `20` | Most issues created in one run (target `issues`). |
+| `label` | `eip` | Label of the issues and of the de-duplication search (target `issues`). |
+| `trusted-author` | `github-actions[bot]` | Only issues created by this login count for the de-duplication search (target `issues`). An empty value counts any author. |
+| `dry-run` | `false` | Print what would be created and call no tracker API. |
+| `azure-devops-org-url` | empty | Organisation URL such as `https://dev.azure.com/acme-co` (target `boards`; required unless `dry-run` is true). |
+| `azure-devops-project` | empty | Project name (target `boards`; required unless `dry-run` is true). |
+| `work-item-type` | `Bug` | Work item type (target `boards`). |
+
+| Secret | Purpose | Required |
+|--------|---------|----------|
+| `azure-devops-pat` | Azure DevOps token with the scope **Work Items: Read & write**, for target `boards`. It is read by the single step that runs `findings-to-boards.sh`. Use a token other than the read-only one of the review. | No (needed for `boards` unless `dry-run` is true) |
+
+- **Permissions.** The calling job grants `contents: read` and `issues: write`, also for `boards`, because a called workflow cannot request more than its caller grants. The `issues` job holds both; the `boards` job holds `contents: read` only. No `actions: read` is needed: the download reads the current run.
+- **Skips.** A pull request from a fork and a merge queue run are skipped. Both jobs continue on error and run one at a time per repository.
+- **Not covered.** The workflow reads one run. For findings from another run, download the artefact and call the script yourself (see [Integrations](integrations.md#1-github-issues-with-findings-to-issuessh)).

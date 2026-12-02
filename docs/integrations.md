@@ -1,6 +1,6 @@
 # EIP integrations
 
-Every EIP run writes structured artefacts (`findings.json`, `run-summary.json`, `results.sarif`, `report.md`). Integrations read those artefacts and turn findings into work a team already tracks. None of them sit in the critical merge path: if an integration fails, the review and the gate are unaffected.
+Every EIP run writes structured artefacts (`findings.json`, `run-summary.json`, `results.sarif`, `report.md`). Integrations read those artefacts and turn findings into work a team already tracks. None of them sit in the critical merge path: if an integration fails, the review and the gate are unaffected. The issue and Azure Boards routes ship as an opt-in reusable workflow (next section) that keeps that promise by construction.
 
 The main routes are:
 
@@ -30,6 +30,69 @@ Use the finding **fingerprint** as the de-duplication key so the same finding do
 
 ---
 
+## Findings to issues and work items: the reusable workflow
+
+`.github/workflows/eip-findings-to-workitems.yml` is an opt-in reusable workflow that runs [`findings-to-issues.sh`](#1-github-issues-with-findings-to-issuessh) or [`findings-to-boards.sh`](#2-azure-boards-work-items-with-the-azure-devops-cli) after the review. The caller runs it as a job with `needs:` on the review job, in the same workflow run: it downloads the `<artifact-prefix>-findings` artefact of that run, checks out the EIP scripts at `eip-ref`, and opens one issue or work item per new finding.
+
+GitHub issues, with the review job and a job that calls the workflow (`<sha>` is the full commit SHA of the EIP release, used for the review call, for `eip-ref` and for this call):
+
+```yaml
+jobs:
+  eip:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<sha> # v<version>
+    with:
+      eip-ref: <sha>
+      artifact-prefix: eip
+    secrets: inherit
+
+  findings-to-issues:
+    needs: eip
+    if: ${{ !cancelled() && vars.EIP_CREATE_ISSUES == 'true' }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-findings-to-workitems.yml@<sha> # v<version>
+    permissions:
+      contents: read
+      issues: write
+    with:
+      eip-ref: <sha>
+      target: issues
+      artifact-prefix: eip
+      min-severity: Major
+```
+
+Azure Boards, with a token that has the scope **Work Items: Read & write** (not the read-only token of the review):
+
+```yaml
+  findings-to-boards:
+    needs: eip
+    if: ${{ !cancelled() && vars.EIP_CREATE_WORK_ITEMS == 'true' }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-findings-to-workitems.yml@<sha> # v<version>
+    permissions:
+      contents: read
+      issues: write
+    with:
+      eip-ref: <sha>
+      target: boards
+      azure-devops-org-url: https://dev.azure.com/acme-co
+      azure-devops-project: acme-orders
+      work-item-type: Bug
+    secrets:
+      azure-devops-pat: ${{ secrets.AZURE_DEVOPS_WORK_ITEMS_PAT }}
+```
+
+- **Opt in.** Nothing runs unless the caller adds the job. A repository variable in `if:` (as above) turns it on and off without a code change. `!cancelled()` lets the job run after a review job whose gate failed, so findings still reach the tracker.
+- **Same run only.** The job reads the artefact of the run it belongs to; the workflow has no run id input and uses no token to read another run. To use findings from another run, download them yourself (`gh run download <run-id> --name eip-findings`) and run the script as below.
+- **Never in the merge path.** Do not add this job to a ruleset or mark it as a required check: the review job and the EIP check are the gate, and they do not depend on this job. The jobs of the workflow continue on error, so a failure here (a tracker outage, a bad token) leaves the run and the gate as they are. A missing artefact is a warning, not a failure.
+- **Skips.** A pull request from a fork (its token is read-only) and a merge queue run are skipped. Dependabot pull requests get a read-only token too: leave the job out for them with `github.actor != 'dependabot[bot]'` in the caller's `if:`.
+- **Permissions.** The workflow needs `contents: read` (checkout of the scripts) and `issues: write` (the `issues` job only). The caller must grant `issues: write` on the calling job also for `target: boards`, because a called workflow cannot request more than its caller grants; the `boards` job itself holds `contents: read` only. The artefact download needs no `actions: read`: it reads the current run.
+- **Token.** The `issues` job uses the workflow token (`github.token`) and holds no secret. The `azure-devops-pat` secret is read by the single step that runs `findings-to-boards.sh`; no other step sees it. Without it, a boards run that is not a dry run fails with a message.
+- **De-duplication and serialisation.** The scripts de-duplicate by fingerprint. The workflow also runs one job per target and repository at a time, so two pushes in quick succession cannot both open the same issue. `trusted-author` defaults to `github-actions[bot]`, so only markers in issues that the workflow token opened count.
+- **Pinning.** `eip-ref` must be a full 40-character commit SHA. The workflow checks out only `tools/integrations` and `.github/scripts` of that commit, without credentials, and never checks out the pull request.
+- **Dry run.** `dry-run: true` prints what would be created and calls no tracker API (for boards, no credential is needed).
+
+The inputs and the secret are listed in [Cross-repo consumption](cross-repo-consumption.md#14-findings-to-issues-and-work-items).
+
+---
+
 ## 1. GitHub issues with `findings-to-issues.sh`
 
 `tools/integrations/findings-to-issues.sh` opens one issue per finding that is new (`status` is `new`; an absent status counts as new), not suppressed and at or above `--min-severity` (`Info`, `Minor`, `Major` or `Blocker`, default `Major`). It reads `findings.json` with `jq` and talks to GitHub through `gh api`; it never evaluates finding text.
@@ -41,37 +104,21 @@ bash tools/integrations/findings-to-issues.sh --repo acme-co/acme-orders-web \
 
 - **De-duplication.** Each issue body ends with the marker `<!-- eip-fingerprint: <FingerprintV2> -->` (`Fingerprint` when a finding has no `FingerprintV2`) and carries the label `eip` (`--label`). Before the first create the script reads the open and closed issues with that label (`gh api repos/<repo>/issues?labels=eip&state=all`, 100 per page, at most `--max-pages` pages, default 10) and skips every finding whose marker it finds, so a second run, or the next push, creates nothing. A fingerprint that appears twice in the file is created once. A search that fails stops the run before any issue is created; a search that reaches the page cap warns that older issues were not checked and that a duplicate is possible (more than 1,000 labelled issues). `--trusted-author <login>` counts only markers in issues that this login created (for the token of a workflow, `github-actions[bot]`), so a marker in an issue opened by someone else cannot suppress a finding; the default counts any author. Apply the label by hand or by the script only, and give no issue template a preset `eip` label: a template applies its label to every issue it opens.
 - **Cap.** At most `--max-issues` issues are created per run (default 20); the run warns how many more findings qualify. An author of a pull request in the same repository controls the findings, so such an author can cause up to `--max-issues` new issues per run; lower the cap or run the step only for trusted authors where that matters.
-- **Escaping.** The text of a finding is untrusted. Control characters, line and paragraph separators and bidirectional controls become a space, and every `&` is escaped first, then `<`, `>`, `@`, `[`, `]` and `#` before a digit become character references. A reference written in a finding (`@&#111;name`) stays literal text, and no @-mention, markdown link or image, HTML tag or issue cross-reference is created. A title is escaped like a body (at most 250 characters), and a body stays under 60,000 characters: a longer message is cut with a note. The fingerprint, the only value written unescaped, must match `[A-Za-z0-9_-]+` or the finding is skipped with a warning.
+- **Escaping.** The text of a finding is untrusted. Control characters, line and paragraph separators and bidirectional controls become a space, and every `&` is escaped first, then `<`, `>`, `@`, `[`, `]` and `#` before a digit become character references. A reference written in a finding (`@&#111;name`) stays literal text, and no @-mention, markdown link or image, HTML tag or issue cross-reference is created. A title is escaped like a body (at most 250 characters), and a body stays under 60,000 characters: a longer message is cut with a note. The fingerprint, the only value written unescaped, must match `[A-Za-z0-9_-]{1,128}` or the finding is skipped with a warning.
 - **Arguments.** `--repo` is required and must look like `owner/name`. `--pr-url` adds a pull request link to each body. `--dry-run` prints the issues that would be created and makes no `gh` call, so it does not look for existing issues.
 - **Exit codes.** 0 done (including nothing to do), 1 a `gh` call failed, 2 a usage error or a findings file that is not a `findings.json`. A finding with a missing or unknown severity is counted and reported.
 - **Token.** Least privilege is the `issues: write` permission of the repository: in a workflow set `permissions: issues: write` and `GH_TOKEN: ${{ github.token }}`. The script needs no other permission. A fork pull request gets a read-only token, so run it on pushes, on `workflow_run` or on pull requests from the same repository.
 
-```yaml
-  issues:
-    needs: eip
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          repository: IcodeNet/icode-engineering-intelligence-platform
-          ref: <eip-ref>                # the same full commit SHA as the workflow call
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: eip-findings            # artefact-prefix of the EIP call
-      - name: Open issues for new findings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}
-        run: |
-          bash tools/integrations/findings-to-issues.sh --repo "$REPO" \
-            --findings findings.json --min-severity Major --pr-url "$PR_URL"
+To call it from a workflow, use the [reusable workflow](#findings-to-issues-and-work-items-the-reusable-workflow). To run it yourself, with the artefact of a run (any run, including another one) and a checkout of this repository at a pinned commit:
+
+```bash
+gh run download <run-id> --repo acme-co/acme-orders-web --name eip-findings
+GH_TOKEN="$(gh auth token)" bash tools/integrations/findings-to-issues.sh --repo acme-co/acme-orders-web \
+  --findings findings.json --min-severity Major --trusted-author 'github-actions[bot]' \
+  --pr-url https://github.com/acme-co/acme-orders-web/pull/<number>
 ```
+
+Pass `--trusted-author 'github-actions[bot]'` whenever the issues are opened with the workflow token, so that a marker in an issue opened by someone else cannot suppress a finding.
 
 Other useful `gh` calls:
 
@@ -86,32 +133,19 @@ Other useful `gh` calls:
 
 Requires the Azure CLI with the `azure-devops` extension (`az extension add --name azure-devops`) and a credential: `AZURE_DEVOPS_EXT_PAT` set from a secret (scope **Work Items: Read & write**), or `az login` with a federated identity.
 
-`.github/scripts/create-ado-work-items.sh` in this repository opens one work item per finding that is new (`status` is `new`), not suppressed and at or above `--min-severity` (default `Major`). Each work item carries the tags `eip` and `eip-fp-<FingerprintV2>` (the fingerprint without a line number, so a finding that moves to another line keeps its tag; `Fingerprint` when a file has no `FingerprintV2`); a finding whose tag is already on a work item is skipped, so a second run creates nothing. A finding with a missing or unknown severity is counted and reported, and control characters in its text are replaced by a space. `az boards query` prints an empty string or `None` when nothing matches; the script treats both as no existing work item. It is an optional step of your own workflow, after the EIP job: EIP's workflows do not run it and need no permission for it. `--dry-run` prints what it would create and calls no `az` command (it does not look for existing work items).
+`.github/scripts/create-ado-work-items.sh` in this repository opens one work item per finding that is new (`status` is `new`), not suppressed and at or above `--min-severity` (default `Major`). Each work item carries the tags `eip` and `eip-fp-<FingerprintV2>` (the fingerprint without a line number, so a finding that moves to another line keeps its tag; `Fingerprint` when a file has no `FingerprintV2`); a finding whose tag is already on a work item is skipped, so a second run creates nothing. A finding with a missing or unknown severity is counted and reported, and control characters in its text are replaced by a space. `az boards query` prints an empty string or `None` when nothing matches; the script treats both as no existing work item. It is an optional job after the EIP job (the reusable workflow above, or your own step): EIP's review workflows do not run it and need no permission for it. `--dry-run` prints what it would create and calls no `az` command (it does not look for existing work items).
 
-```yaml
-  work-items:
-    needs: eip
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: eip-findings            # artefact-prefix of the EIP call
-      - name: Open work items for new findings
-        env:
-          AZURE_DEVOPS_EXT_PAT: ${{ secrets.AZURE_DEVOPS_WORK_ITEMS_PAT }}
-          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}
-        run: |
-          az extension add --name azure-devops
-          curl -fsSL "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/<eip-ref>/.github/scripts/create-ado-work-items.sh" -o create-ado-work-items.sh
-          bash create-ado-work-items.sh --findings findings.json --min-severity Major \
-            --org-url "https://dev.azure.com/<your-org>" --project "<your-project>" \
-            --pr-url "$PR_URL"
+To call it from a workflow, use the [reusable workflow](#findings-to-issues-and-work-items-the-reusable-workflow). To run it yourself, from a checkout of this repository:
+
+```bash
+az extension add --name azure-devops
+export AZURE_DEVOPS_EXT_PAT=<token with Work Items: Read & write>
+bash tools/integrations/findings-to-boards.sh --findings findings.json --min-severity Major \
+  --org-url "https://dev.azure.com/acme-co" --project "acme-orders" --pr-url "<pull request URL>"
 ```
 
-Pin `<eip-ref>` to the same full commit SHA as the workflow call (and compare the script's hash with the one in that commit), and use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it locally with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
+
+Use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
 
 To link a work item back to the PR, add the PR URL to the description, or use `az boards work-item relation add` with a hyperlink relation. In the other direction, EIP already reads work items: put `AB#<id>` in the PR title or body and set `businessContext.fetchFullContext: true` in your policy (it is off in the base policy). The Review Host reads an Azure DevOps credential from `EIP_AZURE_DEVOPS_PAT` or `AZURE_DEVOPS_PAT`, or from `az login`. The reusable workflow maps its optional `azure-devops-pat` secret (scope Work Items: Read) to `EIP_AZURE_DEVOPS_PAT` on pull request runs; the action takes the variable from the `env:` of your step. Without a credential the host adds one Info `EIP-Config` note, skips the full context and runs the other checks. See [Azure DevOps token](cross-repo-consumption.md#9-optional-secrets-ai-and-persistence). Your `businessContext` section replaces the base section as a whole, so also set `enabled: true`.
 
@@ -124,37 +158,12 @@ EIP ships reusable workflows that hook into each run:
 - **`eip-pr-review.yml`**: the review itself; uploads all artefacts.
 - **`eip-record-pr-outcome.yml`**: on PR close, combines the last run summary with the merge result into `eip-outcome.json` (see [tracking-dismiss-accept-rate.md](tracking-dismiss-accept-rate.md)).
 - **`eip-trend-report.yml`**: scheduled trend report (below).
+- **`eip-findings-to-workitems.yml`**: opt-in issues or Azure Boards work items from the findings of the same run (above).
 - **`eip-delivery-metrics.yml`**: scheduled delivery metrics from pull requests and run summaries (see [Delivery metrics](wiki/Delivery-metrics.md)).
 
-A caller can add its own job after the EIP job:
+A caller adds its own job after the EIP job with `needs:`. For issues and Azure Boards, call the [reusable workflow](#findings-to-issues-and-work-items-the-reusable-workflow); for anything else, download the artefacts of the run with `actions/download-artifact` and act on them.
 
-```yaml
-jobs:
-  eip:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<ref>
-    with:
-      eip-ref: <ref>
-      artifact-prefix: eip
-    secrets: inherit
-
-  findings-to-issues:
-    needs: eip
-    if: ${{ always() && vars.EIP_CREATE_ISSUES == 'true' }}
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: eip-findings
-      - name: Create issues for new findings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: bash ./scripts/findings-to-issues.sh   # the script from section 1
-```
-
-Keep integration jobs opt-in (a repository variable such as `EIP_CREATE_ISSUES`) and never make the review job depend on them.
+Keep integration jobs opt-in (a repository variable such as `EIP_CREATE_ISSUES`), never make the review job depend on them and never require them in a ruleset.
 
 ---
 
