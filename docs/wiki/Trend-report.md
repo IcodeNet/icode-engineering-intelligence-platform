@@ -2,7 +2,7 @@
 
 The trend report shows how a repository's EIP runs change from week to week. It reads the run summaries and findings that the review workflow uploads, aggregates them and writes a Markdown report, a static HTML dashboard, a JSON file and a per-finding outcomes file. It informs people and never blocks a pull request.
 
-[Wiki home](Home.md)
+[Wiki home](Home.md) | [Delivery metrics](Delivery-metrics.md)
 
 ## What it reports
 
@@ -110,7 +110,7 @@ The report workflow writes the Markdown report to the job summary and uploads th
 | `eip-trend-issue.yml` | `issues: write` | Opens or edits the issue |
 | `eip-trend-issue.yml` | `actions: read` | Reads the report artefact |
 
-The report workflow holds no write scope, so a repository that does not want issues grants nothing more.
+The report workflow holds no write scope, so a repository that does not want issues grants nothing more. Pull request flow (lead time, time to first review, size, merge rate) needs `pull-requests: read` and lives in a separate workflow, [Delivery metrics](Delivery-metrics.md), so this one keeps its two permissions.
 
 The merged, closed or open state of a pull request comes from a best-effort lookup (`GET /repos/<org>/<repo>/commits/<sha>/pulls`) that runs with the job's token. It is expected to work on public repositories. On a private repository the default `contents: read` token may be refused. The endpoint also lists only open pull requests for a commit that is not on the default branch, so squash or rebase merged pull requests, pull requests closed without merging and pull requests from forks can come back with no state. In every such case `fetch` logs a warning, the state is recorded as unknown, the report counts those pull requests, and their findings are shown as open or unknown and stay out of every rate. The rest of the report is unaffected. The lookup has not been exercised against a live repository; the tests use a stand-in for the API, so expect "unknown" to appear and read a rate that rests on few settled pull requests with care.
 

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "1.0",
+  "deployments": [
+    {
+      "id": "d1",
+      "deployedAt": "2026-10-14T10:00:00Z",
+      "environment": "production",
+      "status": "success"
+    },
+    {
+      "id": "d2",
+      "deployedAt": "2026-10-22T10:00:00Z",
+      "environment": "production",
+      "status": "success"
+    },
+    {
+      "id": "d3",
+      "deployedAt": "2026-10-30T10:00:00Z",
+      "environment": "production",
+      "status": "failure"
+    },
+    {
+      "id": "d4",
+      "deployedAt": "2026-11-05T18:00:00Z",
+      "environment": "production",
+      "status": "success"
+    },
+    {
+      "id": "d5",
+      "deployedAt": "2026-11-06T10:00:00Z",
+      "environment": "production",
+      "status": "success"
+    },
+    {
+      "id": "d6",
+      "deployedAt": "2026-11-12T10:00:00Z",
+      "environment": "production",
+      "status": "success"
+    },
+    {
+      "id": "d7",
+      "deployedAt": "2026-11-13T10:00:00Z",
+      "environment": "production",
+      "status": "success"
+    },
+    {
+      "id": "s1",
+      "deployedAt": "2026-11-10T10:00:00Z",
+      "environment": "staging",
+      "status": "success"
+    }
+  ]
+}

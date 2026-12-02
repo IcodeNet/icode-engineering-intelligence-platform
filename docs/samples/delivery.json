@@ -1,0 +1,358 @@
+{
+  "deliveryEvents": {
+    "changeFailureRate": 42.9,
+    "deployments": {
+      "causedFailure": 3,
+      "failed": 1,
+      "invalid": 0,
+      "perWeek": 1.0,
+      "succeeded": 6,
+      "total": 7
+    },
+    "deploymentsProvided": true,
+    "environment": "production",
+    "incidents": {
+      "inWindow": 3,
+      "invalid": 0,
+      "linkedToDeployments": 2,
+      "notLinked": 1
+    },
+    "incidentsProvided": true
+  },
+  "dora": [
+    {
+      "basis": "Successful deployments from the deployment events you supply.",
+      "key": "deploymentFrequency",
+      "name": "Deployment frequency",
+      "status": "covered"
+    },
+    {
+      "basis": "Pull request lead time (opened to merged) is reported. The DORA measure runs from commit to running in production and is not measured.",
+      "key": "leadTimeForChanges",
+      "name": "Lead time for changes",
+      "status": "proxy"
+    },
+    {
+      "basis": "Deployments that failed or have a linked incident, over all deployments, from the events you supply.",
+      "key": "changeFailureRate",
+      "name": "Change failure rate",
+      "status": "covered"
+    },
+    {
+      "basis": "Not measured, also when incident events are supplied.",
+      "key": "failedDeploymentRecoveryTime",
+      "name": "Failed deployment recovery time",
+      "status": "not covered"
+    }
+  ],
+  "findingsPerPullRequest": {
+    "median": 1.0,
+    "p90": 3.0,
+    "pullRequests": 5,
+    "samples": 5,
+    "total": 7
+  },
+  "firstReviewHours": {
+    "checked": 5,
+    "median": 14.5,
+    "p90": 24.0,
+    "reviewedShare": 80.0,
+    "samples": 4
+  },
+  "gate": {
+    "passRate": 71.4,
+    "passed": 10,
+    "runs": 14,
+    "runsOfExcludedPullRequests": 0,
+    "runsWithoutPullRequest": 6
+  },
+  "generatedAt": "2026-11-23T09:00:00Z",
+  "leadTimeHours": {
+    "median": 56.0,
+    "p90": 78.0,
+    "samples": 5
+  },
+  "mergeRate": {
+    "closed": 6,
+    "merged": 5,
+    "rate": 83.3
+  },
+  "pullRequests": {
+    "analysed": 6,
+    "closedUnmerged": 1,
+    "excluded": [
+      {
+        "pullRequests": 1,
+        "reason": "bot"
+      },
+      {
+        "pullRequests": 1,
+        "reason": "report-output"
+      },
+      {
+        "pullRequests": 1,
+        "reason": "outside-window"
+      }
+    ],
+    "listTruncated": false,
+    "merged": 5,
+    "overLimit": 0,
+    "withReviewCheck": 5,
+    "withSize": 5
+  },
+  "runs": {
+    "analysed": 14,
+    "skipped": [
+      {
+        "reason": "summary-missing",
+        "runs": 1
+      },
+      {
+        "reason": "summary-unreadable",
+        "runs": 1
+      },
+      {
+        "reason": "summary-schema-unsupported",
+        "runs": 1
+      },
+      {
+        "reason": "summary-fields-missing",
+        "runs": 1
+      },
+      {
+        "reason": "outside-window",
+        "runs": 1
+      }
+    ]
+  },
+  "schemaVersion": "1.0",
+  "size": {
+    "buckets": [
+      {
+        "bucket": "XS",
+        "pullRequests": 1,
+        "upToLines": 10
+      },
+      {
+        "bucket": "S",
+        "pullRequests": 1,
+        "upToLines": 50
+      },
+      {
+        "bucket": "M",
+        "pullRequests": 1,
+        "upToLines": 250
+      },
+      {
+        "bucket": "L",
+        "pullRequests": 1,
+        "upToLines": 1000
+      },
+      {
+        "bucket": "XL",
+        "pullRequests": 1,
+        "upToLines": null
+      }
+    ],
+    "files": {
+      "median": 6.0,
+      "p90": 25.0,
+      "samples": 5
+    },
+    "lines": {
+      "median": 150.0,
+      "p90": 1200.0,
+      "samples": 5
+    },
+    "withSize": 5
+  },
+  "suppression": {
+    "findings": 9,
+    "pullRequests": 5,
+    "rate": 22.2,
+    "suppressed": 2
+  },
+  "weeks": [
+    {
+      "closedUnmerged": 0,
+      "deployments": 1,
+      "findingsPerPullRequest": {
+        "median": 2.0,
+        "p90": 2.0,
+        "samples": 1
+      },
+      "firstReviewHours": {
+        "median": 6.0,
+        "p90": 6.0,
+        "samples": 1
+      },
+      "gatePassRate": 50.0,
+      "leadTimeHours": {
+        "median": 72.0,
+        "p90": 72.0,
+        "samples": 1
+      },
+      "mergeRate": 100.0,
+      "merged": 1,
+      "runs": 2,
+      "sizeLines": {
+        "median": 50.0,
+        "p90": 50.0,
+        "samples": 1
+      },
+      "suppressionRate": 0.0,
+      "weekStart": "2026-10-12"
+    },
+    {
+      "closedUnmerged": 1,
+      "deployments": 1,
+      "findingsPerPullRequest": {
+        "median": 2.0,
+        "p90": 3.0,
+        "samples": 2
+      },
+      "firstReviewHours": {
+        "median": 2.0,
+        "p90": 2.0,
+        "samples": 1
+      },
+      "gatePassRate": 50.0,
+      "leadTimeHours": {
+        "median": 24.0,
+        "p90": 24.0,
+        "samples": 1
+      },
+      "mergeRate": 50.0,
+      "merged": 1,
+      "runs": 2,
+      "sizeLines": {
+        "median": 79.0,
+        "p90": 150.0,
+        "samples": 2
+      },
+      "suppressionRate": 20.0,
+      "weekStart": "2026-10-19"
+    },
+    {
+      "closedUnmerged": 0,
+      "deployments": 0,
+      "findingsPerPullRequest": {
+        "median": 1.0,
+        "p90": 1.0,
+        "samples": 1
+      },
+      "firstReviewHours": {
+        "median": 24.0,
+        "p90": 24.0,
+        "samples": 1
+      },
+      "gatePassRate": 100.0,
+      "leadTimeHours": {
+        "median": 78.0,
+        "p90": 78.0,
+        "samples": 1
+      },
+      "mergeRate": 100.0,
+      "merged": 1,
+      "runs": 2,
+      "sizeLines": {
+        "median": 300.0,
+        "p90": 300.0,
+        "samples": 1
+      },
+      "suppressionRate": 50.0,
+      "weekStart": "2026-10-26"
+    },
+    {
+      "closedUnmerged": 0,
+      "deployments": 2,
+      "findingsPerPullRequest": {
+        "median": 0.0,
+        "p90": 0.0,
+        "samples": 1
+      },
+      "firstReviewHours": {
+        "median": 23.0,
+        "p90": 23.0,
+        "samples": 1
+      },
+      "gatePassRate": 66.7,
+      "leadTimeHours": {
+        "median": 56.0,
+        "p90": 56.0,
+        "samples": 1
+      },
+      "mergeRate": 100.0,
+      "merged": 1,
+      "runs": 3,
+      "sizeLines": {
+        "median": 1200.0,
+        "p90": 1200.0,
+        "samples": 1
+      },
+      "suppressionRate": null,
+      "weekStart": "2026-11-02"
+    },
+    {
+      "closedUnmerged": 0,
+      "deployments": 2,
+      "findingsPerPullRequest": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "firstReviewHours": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "gatePassRate": 50.0,
+      "leadTimeHours": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "mergeRate": null,
+      "merged": 0,
+      "runs": 2,
+      "sizeLines": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "suppressionRate": null,
+      "weekStart": "2026-11-09"
+    },
+    {
+      "closedUnmerged": 0,
+      "deployments": 0,
+      "findingsPerPullRequest": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "firstReviewHours": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "gatePassRate": 100.0,
+      "leadTimeHours": {
+        "median": 48.0,
+        "p90": 48.0,
+        "samples": 1
+      },
+      "mergeRate": 100.0,
+      "merged": 1,
+      "runs": 3,
+      "sizeLines": {
+        "median": null,
+        "p90": null,
+        "samples": 0
+      },
+      "suppressionRate": null,
+      "weekStart": "2026-11-16"
+    }
+  ],
+  "windowDays": 42
+}
