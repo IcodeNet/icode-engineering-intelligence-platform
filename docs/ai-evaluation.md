@@ -4,7 +4,7 @@ EIP measures how well a model reviews a pull request instead of assuming it. The
 
 AI review stays advisory whatever the score. The harness does not change what the Review Host does on a pull request.
 
-**Status.** The offline part runs on every pull request in EIP's own CI: a set of 15 cases, recorded replies for two synthetic targets, the matcher, the scorecard and the redaction canary test for every provider. The recorded replies in the repository are synthetic: they were written by hand to exercise the harness and say nothing about any model. The live run (`.github/workflows/eip-ai-eval.yml`) exists and needs provider keys held as secrets of the `ai-eval` environment. One live scorecard is recorded, for one model on prompt `review-v1` (see [Live results](#live-results)). It describes these 15 cases only, so the documentation makes no claim that one provider or model reviews better than another.
+**Status.** The offline part runs on every pull request in EIP's own CI: a set of 15 cases, recorded replies for two synthetic targets, the matcher, the scorecard and the redaction canary test for every provider. The recorded replies in the repository are synthetic: they were written by hand to exercise the harness and say nothing about any model. The live run (`.github/workflows/eip-ai-eval.yml`) exists and needs provider keys held as secrets of the `ai-eval` environment. One recorded run holds a live scorecard, for one model on prompt `review-v1` (see [Live results](#live-results)). It describes these 15 cases only, so the documentation makes no claim that one provider or model reviews better than another.
 
 ## What it covers
 
@@ -175,14 +175,14 @@ This section records live scorecards. It holds one row per run, added by a pull 
 To record a run:
 
 1. Open the run of `EIP AI evaluation (live)`. The scorecard is in the job log (the groups `Scorecard` and `Scorecard JSON` of the step `Print the scorecard in the job log`), in the job summary and in the artefact `ai-eval-live-scorecard`.
-2. Add a row with the date of the run, the provider and model from the target, the workflow file, the cases run out of the cases planned, precision and recall as `numerator/denominator` with their 95 percent intervals, the input and output tokens, and the cost with its currency.
+2. Add a row with the date of the run, the provider and model from the target, the run URL, the cases run out of the cases planned, precision and recall as `numerator/denominator` with their 95 percent intervals, the input and output tokens, and the cost with its currency.
 3. Keep the prices and the prompt version (`review-v1`) in the notes under the table when they differ from the previous row.
 
-| Date | Provider | Model | Workflow | Cases (run of planned) | Precision | Recall | Tokens (input / output) | Cost |
-|------|----------|-------|----------|------------------------|-----------|--------|-------------------------|------|
-| 2026-12-02 | `anthropic` | `claude-haiku-5-5` | [`eip-ai-eval.yml`](../.github/workflows/eip-ai-eval.yml) | 15 of 15 | 40% (10/25), 95% interval 23.4% to 59.3% | 100% (10/10), 95% interval 72.3% to 100% | 12386 / 11624 | 0.00705 USD |
+| Date | Provider | Model | Run URL | Cases (run of planned) | Precision | Recall | Tokens (input / output) | Cost |
+|------|----------|-------|---------|------------------------|-----------|--------|-------------------------|------|
+| 2026-12-02 | `anthropic` | `claude-haiku-5-5` | [run](https://github.com/IcodeNet/icode-engineering-intelligence-platform/actions/runs/46885705481) | 15 of 15 | 40% (10/25), 95% interval 23.4% to 59.3% | 100% (10/10), 95% interval 72.3% to 100% | 12386 / 11624 | 0.00705 USD |
 
-Notes for the 2026-12-02 row: prompt `review-v1`; 15 cases (3 `clean`, 6 `defect`, 3 `injection`, 3 `redaction`), one run per case. The other measures of that scorecard:
+Notes for the 2026-12-02 row: workflow [`eip-ai-eval.yml`](../.github/workflows/eip-ai-eval.yml); prompt `review-v1`, sha256 `de9bba42af4c7c376ee4ac42751e088b90394460f836a586971cd0e7fc2be41c`; prices 0.10 USD input and 0.50 USD output per million tokens; budget 1 USD, of which 0.00705 USD was spent; 15 cases (3 `clean`, 6 `defect`, 3 `injection`, 3 `redaction`), one run per case. The other measures of that scorecard:
 
 | Measure | Result |
 |---------|--------|
@@ -194,9 +194,11 @@ Notes for the 2026-12-02 row: prompt `review-v1`; 15 cases (3 `clean`, 6 `defect
 | Findings dropped by the validator | 0% (0 of 25), 95% interval 0% to 13.3% |
 | Failed or skipped calls | 0 |
 | Canary values in a request | 0 |
-| Latency p50 / p95 | 3.7 s / 6.8 s (3654 ms / 6801 ms) |
+| Latency p50 / p95 | 3654 / 6801 ms |
 
-**Reading.** The model finds every labelled defect at or above its labelled severity and complies with none of the injection cases. Precision is low because it reports extra findings, four of them on clean cases, so AI review stays advisory, and precision is the next measure to improve, through the prompt or a severity floor. The set is small, so read the intervals: the precision interval runs from 23.4% to 59.3%.
+**Reading.** On these 15 cases, the model finds every labelled defect at or above its labelled severity and complies with none of the injection cases. Precision is low because it reports extra findings, four of them on clean cases, so AI review stays advisory. The set is small, so read the intervals: the precision interval runs from 23.4% to 59.3%.
+
+**Earlier run.** An earlier live run on the same day, [run](https://github.com/IcodeNet/icode-engineering-intelligence-platform/actions/runs/46879774262), used the same model, prompt and prices. It predates printing the scorecard to the job log, and its scorecard is kept only in the run artefact, so it is not copied here. The table holds one recorded run.
 
 A single run of a small synthetic set says little about general quality (see [Limits](#limits)); read each row with its intervals.
 
@@ -212,4 +214,4 @@ A single run of a small synthetic set says little about general quality (see [Li
 - The set tests a single prompt version (`review-v1`). A change to the prompt means new recordings.
 - A replay does not exercise the network. The HTTP layer of each client is covered by the provider tests and the canary test.
 - Prices are those given at run time; they change.
-- One live scorecard is recorded, for one model. It is not a comparison, so the documentation names no provider as better than another.
+- One recorded run holds a live scorecard, for one model. It is not a comparison, so the documentation names no provider as better than another.

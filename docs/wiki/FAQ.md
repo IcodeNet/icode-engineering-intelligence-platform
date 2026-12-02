@@ -12,7 +12,7 @@ No. Findings from the AI plugins (`AICodeReview`, `ReasoningStub`) are excluded 
 
 ## Which model provider should I use?
 
-EIP builds five: `azure-openai`, `openai`, `openai-compatible`, `anthropic` and `ollama`. One live scorecard is recorded, for one model, so EIP does not rank them on review quality. Choose on where the redacted diff goes, what it costs, whether it can stay local and what your organisation allows. See [Choose your model provider](Choose-your-model-provider.md).
+EIP builds five: `azure-openai`, `openai`, `openai-compatible`, `anthropic` and `ollama`. One recorded run holds a live scorecard, for one model, so EIP does not rank them on review quality. Choose on where the redacted diff goes, what it costs, whether it can stay local and what your organisation allows. See [Choose your model provider](Choose-your-model-provider.md).
 
 ## Can I run AI review without sending code to a third party?
 

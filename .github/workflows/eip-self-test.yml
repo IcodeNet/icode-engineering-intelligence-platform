@@ -139,7 +139,10 @@ jobs:
           hotspot = dimensions.get("HotspotChurn")
           assert hotspot is not None, sorted(dimensions)
           print("HotspotChurn:", hotspot["Summary"])
-          assert "shallow" in hotspot["Summary"], hotspot["Summary"]
+          s = hotspot["Summary"]
+          # A pull request that changes only documentation skips every file before
+          # the history is read, so the summary says so instead of "shallow".
+          assert "shallow" in s or "skipped as documentation" in s, s
           print("a one-commit checkout ran the review and hotspot churn reported the shallow history")
           PY
 

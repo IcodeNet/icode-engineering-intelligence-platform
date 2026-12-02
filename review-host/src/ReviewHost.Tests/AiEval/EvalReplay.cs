@@ -8,7 +8,7 @@ namespace ReviewHost.Tests.AiEval;
 /// </summary>
 internal static class EvalReplay
 {
-    public const string SyntheticNote = "Replay of recorded replies. Recordings marked synthetic were written by hand to exercise the harness and measure no model; no live scorecard is published yet.";
+    public const string SyntheticNote = "Replay of recorded replies. Recordings marked synthetic were written by hand to exercise the harness and measure no model. Replay numbers say nothing about any model; live results are in docs/ai-evaluation.md.";
 
     public static EvalScorecard Run(IReadOnlyList<EvalCase> cases, IReadOnlyList<LoadedRecording> recordings)
     {

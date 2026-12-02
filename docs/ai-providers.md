@@ -406,7 +406,7 @@ Every `run-summary.json` (schema 1.2 or later) carries an `Ai` block, so each ru
 
 ## Measured quality
 
-EIP has a labelled synthetic evaluation set for AI review, with a matcher, a scorecard and a redaction canary test that covers every provider in the table above. The set runs offline in CI. A live run scores a provider and model on your keys under a budget. One live scorecard is recorded, for one model ([Live results](ai-evaluation.md#live-results)); it is not a comparison, so this page makes no claim that one provider or model reviews better than another. See [AI evaluation](ai-evaluation.md).
+EIP has a labelled synthetic evaluation set for AI review, with a matcher, a scorecard and a redaction canary test that covers every provider in the table above. The set runs offline in CI. A live run scores a provider and model on your keys under a budget. One recorded run holds a live scorecard, for one model ([Live results](ai-evaluation.md#live-results)); it is not a comparison, so this page makes no claim that one provider or model reviews better than another. See [AI evaluation](ai-evaluation.md).
 
 ## Data handling
 
