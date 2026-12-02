@@ -25,6 +25,8 @@ public sealed record ReviewContext
     /// Policy text that is sent to a model as maintainer guidance (<c>ai.pathNotes</c>) is used only when the pull request does not control the policy.
     /// </summary>
     public string? PolicySource { get; init; }
+    /// <summary>The repository policy file of the run (the repository layer before the base and organisation layers are merged), or null or empty when there is none.</summary>
+    public string? RepositoryPolicyPath { get; init; }
     /// <summary>PR title when running in CI (from EIP_PR_TITLE).</summary>
     public string? PrTitle { get; init; }
     /// <summary>PR body/description when running in CI (from EIP_PR_BODY).</summary>

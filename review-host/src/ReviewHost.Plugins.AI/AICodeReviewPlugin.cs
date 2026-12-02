@@ -586,16 +586,16 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
     /// <summary>
     /// Builds the reviewer-guidance part of the user message from the <c>ai.pathNotes</c> entries whose glob matches a changed file (<see cref="AiPathNotes.Select"/>, with its limits).
-    /// The notes are used only when the policy comes from the base commit or the runner (<see cref="AiPathNotes.IsTrusted"/>), so the block holds maintainer text only:
+    /// The notes are used only when the repository policy cannot come from the pull request (<see cref="AiPathNotes.IsTrusted(string?, string?, string)"/>), so the block holds maintainer text only:
     /// <c>Note N (path &lt;glob&gt;)</c> and the note, between the delimiter tags. The changed files each note matches come after the block, in a section marked as pull request data;
-    /// each name is reduced to <see cref="AiPathNotes.SafeFileName"/> and at most <see cref="MaxFilesPerNote"/> are listed per note. Notes and file names pass through
+    /// each raw name is put on one line and redacted, then reduced to <see cref="AiPathNotes.SafeFileName"/>, and at most <see cref="MaxFilesPerNote"/> are listed per note. Notes and file names pass through
     /// <see cref="SecretRedactionService"/> with the same patterns and time budget as the rest of the prompt, counted under <see cref="AiRedactionSource.PathNotes"/>.
     /// The hash material is the unredacted glob and text of each chosen note, so it depends on the policy only. With no note used the result is empty and the user message
     /// is the one of <see cref="PromptVersion"/>.
     /// </summary>
     internal static PathNotesSection BuildPathNotesSection(AIConfig aiConfig, ReviewContext context, IReadOnlyList<SecretPattern> secretPatterns, AiRedactionTally? tally = null, RedactionBudget? budget = null)
     {
-        if (aiConfig.PathNotes.Count == 0 || !AiPathNotes.IsTrusted(context.PolicySource))
+        if (aiConfig.PathNotes.Count == 0 || !AiPathNotes.IsTrusted(context.PolicySource, context.RepositoryPolicyPath, context.RepoRoot))
             return new PathNotesSection("", null, 0);
         var selection = AiPathNotes.Select(aiConfig.PathNotes, context.ChangedFiles);
         if (selection.Selected.Count == 0)
@@ -615,13 +615,14 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         {
             var match = selection.Selected[i];
             var number = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var glob = AiPathNotes.NeutraliseDelimiters(Redact(OneLine(match.Note.Path)));
+            var glob = AiPathNotes.NeutraliseDelimiters(Redact(AiPathNotes.OneLine(match.Note.Path)));
             var note = AiPathNotes.NeutraliseDelimiters(Redact(match.Note.Note.Replace("\r\n", "\n")));
             if (i > 0)
                 notes.Append("\n\n");
             notes.Append("Note ").Append(number).Append(" (path ").Append(glob).Append(")\n  ").Append(note.Replace("\n", "\n  "));
 
-            var shown = match.Files.Take(MaxFilesPerNote).Select(f => AiPathNotes.SafeFileName(Redact(AiPathNotes.SafeFileName(f))));
+            // Redact the raw name first, so that a secret pattern with '=', ':' or a space still matches; then reduce it to safe characters.
+            var shown = match.Files.Take(MaxFilesPerNote).Select(f => AiPathNotes.SafeFileName(Redact(AiPathNotes.OneLine(f))));
             files.Append("- Note ").Append(number).Append(": ").Append(string.Join(", ", shown));
             if (match.Files.Count > MaxFilesPerNote)
                 files.Append(" and ").Append((match.Files.Count - MaxFilesPerNote).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" more");
@@ -633,8 +634,6 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
         Console.WriteLine($"AICodeReview: {selection.Selected.Count} reviewer note(s) from ai.pathNotes match the changed files.");
         return new PathNotesSection(UserNotesHead + notes + UserNotesTail + UserNotesFilesHead + files + "\n", hash.ToString(), selection.Selected.Count);
     }
-
-    private static string OneLine(string text) => text.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
 
     public static IReadOnlyList<Finding> ParseFindings(string json)
     {
