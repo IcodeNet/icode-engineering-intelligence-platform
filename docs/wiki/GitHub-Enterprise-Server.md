@@ -10,7 +10,7 @@ EIP has not been run on a GitHub Enterprise Server (GHES) instance. This page sa
 - `actions/checkout` reads the server from the run (`github.server_url`), so the checkout of `eip-repository` for `eip-ref` goes to your instance.
 - The scripts that call `gh` (`fetch-review-host.sh`, `resolve-release.sh`) read `GITHUB_SERVER_URL`, which GitHub Actions sets on every runner. When it names a host other than `github.com` and `GH_HOST` is unset, they export `GH_HOST` for that host. They also copy `GH_TOKEN` to `GH_ENTERPRISE_TOKEN` when that is unset, because the GitHub CLI reads the token of an enterprise host from that variable. A `GH_HOST` or `GH_ENTERPRISE_TOKEN` that the job sets is kept. Without this, `gh release download` and `gh api` would address github.com.
 - The git fetch of the release tag sends its credential to `github.server_url`, not to a fixed host.
-- Verification of a prebuilt binary never falls back to a skip. When the attestation cannot be verified the run stops, and the error says which signer repository was required and, on a server other than github.com, that the lookup went to that server.
+- Verification of a prebuilt binary never falls back to a skip, and the download step fixes `EIP_VERIFY_ATTESTATION` to `true` in its own environment. When the attestation cannot be verified the run stops, and the error says which signer repository was required and, on a server other than github.com, that the lookup went to that server.
 
 ## Status
 
@@ -18,7 +18,7 @@ EIP has not been run on a GitHub Enterprise Server (GHES) instance. This page sa
 |--------------------|--------|
 | Build from source from a mirror (`eip-repository`, `eip-ref`, `eip-version` empty) | Designed to work. The workflow structure, the input checks and the scripts are tested in CI; no run on a GHES instance has happened. |
 | Download of a prebuilt binary from a mirror (`gh release download` against the instance) | Tested with a stub `gh` that records `GH_HOST` and `--repo`. Not run against a real instance. |
-| Build provenance of a prebuilt binary | Not verified. See the next section. The run stops when verification fails. |
+| Build provenance of a prebuilt binary | Not available: `gh` 2.89.0 refuses GHES for attestation verification, so the run stops. See the next section. |
 | Sticky comment, risk label, reviewer requests | Not verified. They use the run's token against the API of the instance. |
 | SARIF upload to Code Scanning | Not verified. The step continues on error when Code Scanning is unavailable, and the review itself is not affected. |
 | Third-party actions the workflow uses (checkout, artefact upload and download, .NET setup, SARIF upload) | Not verified. The workflow pins them by commit SHA. On GHES they must be available on the instance at those SHAs, for example in a synchronised copy of the actions. Whether your GHES version supports the artefact actions at the pinned versions is not confirmed. |
@@ -26,18 +26,16 @@ EIP has not been run on a GitHub Enterprise Server (GHES) instance. This page sa
 
 ## Build provenance on GHES
 
-The prebuilt binary is verified with `gh attestation verify`, against the attestation of the archive's digest. Two facts decide whether that can work on your instance:
+The prebuilt binary is verified with `gh attestation verify`. The GitHub CLI at version 2.89.0 refuses an enterprise host before any lookup: with `GH_HOST` set to a GHES host, `gh attestation verify` exits with "An unsupported host was detected. Note that gh attestation does not currently support GHES". The run therefore stops at the verification step, and does not skip it. Other CLI versions have not been checked here; a version that supports GHES would still need the instance to hold the attestations.
 
-- **Where the attestation lives.** The upstream release is attested on github.com. A mirror on GHES does not carry that attestation. With `GH_HOST` pointed at the instance, the lookup goes to the instance, which holds attestations only if it offers artefact attestations and the release was built there.
-- **Whether the instance offers attestations.** Whether your GHES version offers artefact attestations, and whether `gh attestation verify` can verify against its trust material, is not confirmed here. Check the documentation of your GHES version.
+The scripts do not download from the instance and verify against github.com in the same run: the `gh` host is one value for the whole script, and that combination is not supported.
 
-The scripts do not download from the instance and verify against github.com in the same run. That combination is not supported, because the `gh` host is one value for the whole script.
+On GHES, build from source:
 
-Choose one of these:
+1. Mirror the repository with its full git history and review the commit you want.
+2. Set `eip-repository` to the mirror, `eip-ref` to the full commit SHA (required for any repository other than upstream) and leave `eip-version` empty.
 
-1. **Build from source (recommended on GHES).** Mirror the repository with its full git history, review the commit you want, and set `eip-repository` to the mirror, `eip-ref` to the full commit SHA and leave `eip-version` empty. No attestation applies; the reviewed commit is the trust. This is the path with the fewest unknowns.
-2. **A fork that builds and attests its own releases on the instance.** Set `eip-repository` and `eip-signer-repository` to the fork. This works only if the instance offers attestations and the fork's release workflow produced them. The check proves that your fork built the archive.
-3. **Do not use the prebuilt binary** if neither fits. There is no input that skips verification.
+No attestation applies to a source build; the reviewed commit is the trust. The prebuilt binary path is not available on GHES, and there is no input that skips verification.
 
 A caller for the recommended path:
 
@@ -78,4 +76,4 @@ The outcome, trend, delivery metrics, work item and fork comment workflows check
 | `eip-repository must look like owner/name` | The value is not `owner/name`. | Use letters, digits, `.`, `_` and `-` on both sides of one `/`. |
 | `could not download ... from release` | The release or its assets are missing in `eip-repository`, or the token cannot read it. | Check the release on the instance and `eip-repo-token`. |
 | `build provenance verification failed ... release workflow of <signer>` | No matching attestation was found for the signer, or the attestation service is not available. | See [Build provenance on GHES](#build-provenance-on-ghes). Build from source, or name the fork that built the release in `eip-signer-repository`. |
-| `GITHUB_SERVER_URL is not a plain http(s) server address` | The base URL of the instance carries a path or other characters that a host name does not. | Check the base URL that the instance is configured with; the scripts accept `http(s)://host` with an optional port. |
+| `GITHUB_SERVER_URL is not a plain http(s) server address without a port` | The base URL of the instance carries a path or other characters that a host name does not. | Check the base URL that the instance is configured with; the scripts accept `http(s)://host`, without a port, a path or credentials. |

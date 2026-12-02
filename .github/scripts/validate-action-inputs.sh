@@ -30,7 +30,7 @@ policy_source="${POLICY_SOURCE-}"
 prefix="${ARTIFACT_PREFIX-}"
 
 # The repository that supplies EIP and the repository that must have signed its release.
-repo_pattern='^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$'
+repo_pattern='^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$'
 for pair in "eip-repository:${EIP_REPOSITORY_INPUT-}" "eip-signer-repository:${EIP_SIGNER_REPOSITORY_INPUT-}"; do
   value="${pair#*:}"
   [[ "${value}" =~ ${repo_pattern} && "${value}" != */. && "${value}" != */.. ]] || fail "${pair%%:*} must look like owner/name (letters, digits, '.', '_' and '-')"

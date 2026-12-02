@@ -171,19 +171,26 @@ want_call() { # want_call <label> <fragment> <file>
   if grep -q -- "$2" "$3"; then echo "ok   - $1"; else echo "FAIL - $1 (missing: $2)"; cat "$3"; failures=$((failures + 1)); fi
 }
 
+# exact_calls <label> <repository the release comes from> <repository that must have signed it>: the recorded gh calls, with the temporary directory
+# normalised, equal the expected lines, argument for argument (the order and every flag).
+exact_calls() {
+  local label="$1" from="$2" signer_repo="$3" expected actual
+  expected="release download v1.2.3 --repo ${from} --pattern ${asset} --pattern ${asset}.sha256 --dir WORK
+attestation verify --help
+attestation verify WORK/${asset} --repo ${signer_repo} --signer-workflow ${signer_repo}/.github/workflows/release.yml --source-ref refs/tags/v1.2.3 --source-digest ${sha40} --deny-self-hosted-runners"
+  actual="$(sed -E 's#(--dir |verify )[^ ]*/(tmp\.[A-Za-z0-9]+)#\1WORK#; s#verify /[^ ]*/('"${asset}"')#verify WORK/\1#' "${root}/gh-calls.txt")"
+  if [[ "${actual}" == "${expected}" ]]; then echo "ok   - ${label}"; else echo "FAIL - ${label}"; echo "expected:"; echo "${expected}"; echo "actual:"; echo "${actual}"; failures=$((failures + 1)); fi
+}
+
 # (a) a mirror that re-hosts the upstream assets: the download is from the mirror, the attestation is the upstream one
 if run_dl "${root}/dest-mirror" EIP_REPOSITORY=acme-co/eip-mirror; then
-  want_call "mirror: the release is downloaded from the mirror" "release download v1.2.3 --repo acme-co/eip-mirror" "${root}/gh-calls.txt"
-  want_call "mirror: --repo of the attestation is upstream" "attestation verify .* --repo ${upstream}" "${root}/gh-calls.txt"
-  want_call "mirror: the signer workflow is the upstream release workflow" "--signer-workflow ${upstream}/.github/workflows/release.yml" "${root}/gh-calls.txt"
+  exact_calls "mirror: download from the mirror, upstream --repo and --signer-workflow, tag, commit and hosted runners" acme-co/eip-mirror "${upstream}"
   [[ "$("${root}/dest-mirror/ReviewHost")" == "fake-review-host" ]] && echo "ok   - mirror: the binary extracts" || { echo "FAIL - mirror: no binary"; failures=$((failures + 1)); }
 else echo "FAIL - mirror run"; cat "${root}/out.log"; failures=$((failures + 1)); fi
 
 # (b) a fork that builds its own releases: the signer is the fork
 if run_dl "${root}/dest-fork" EIP_REPOSITORY=acme-co/eip-fork EIP_SIGNER_REPOSITORY=acme-co/eip-fork; then
-  want_call "fork: the release is downloaded from the fork" "release download v1.2.3 --repo acme-co/eip-fork" "${root}/gh-calls.txt"
-  want_call "fork: --repo of the attestation is the fork" "attestation verify .* --repo acme-co/eip-fork " "${root}/gh-calls.txt"
-  want_call "fork: the signer workflow is the fork's release workflow" "--signer-workflow acme-co/eip-fork/.github/workflows/release.yml" "${root}/gh-calls.txt"
+  exact_calls "fork: download from the fork, the fork as --repo and signer workflow, tag, commit and hosted runners" acme-co/eip-fork acme-co/eip-fork
 else echo "FAIL - fork run"; cat "${root}/out.log"; failures=$((failures + 1)); fi
 
 # a failed verification stops the run and names the signer; it is never skipped
@@ -206,8 +213,26 @@ done
 # the server URL: GH_HOST is set for a server other than github.com and for none other
 run_dl "${root}/dest-ghes" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com
 want_call "GHES: gh is pointed at the server of the job" "GH_HOST=ghes.example.com GH_ENTERPRISE_TOKEN=tok" "${root}/gh-env.txt"
-run_dl "${root}/dest-ghes2" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com:8443/
-want_call "GHES: a port and a trailing slash are accepted" "GH_HOST=ghes.example.com GH_ENTERPRISE_TOKEN=tok" "${root}/gh-env.txt"
+run_dl "${root}/dest-ghes2" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com/
+want_call "GHES: a trailing slash is accepted" "GH_HOST=ghes.example.com GH_ENTERPRISE_TOKEN=tok" "${root}/gh-env.txt"
+run_dl "${root}/dest-ghes-case" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://GHES.Example.COM
+want_call "GHES: the host is lower-cased" "GH_HOST=ghes.example.com GH_ENTERPRISE_TOKEN=tok" "${root}/gh-env.txt"
+run_dl "${root}/dest-gh-case" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://GitHub.com
+want_call "GitHub.com in any case leaves GH_HOST unset and the token on GH_TOKEN" "GH_HOST= GH_ENTERPRISE_TOKEN= GH_TOKEN=tok" "${root}/gh-env.txt"
+for bad_url in "https://ghes.example.com:8443" "https://ghes.example.com:8443/" "https://user@ghes.example.com" "https://ghes.example.com/path" "https://a..b" "https://-a.example.com" "https://a.example.com." "ftp://ghes.example.com" "https://[::1]" "https://ghes.example.com?x=1"; do
+  if run_dl "${root}/dest-badurl2" EIP_REPOSITORY=acme-co/eip-mirror "GITHUB_SERVER_URL=${bad_url}"; then echo "FAIL - server URL '${bad_url}' accepted"; failures=$((failures + 1))
+  else grep -q "GITHUB_SERVER_URL is not a plain http(s) server address" "${root}/out.log" && echo "ok   - server URL '${bad_url}' is refused" || { echo "FAIL - server URL '${bad_url}' refused without the right message"; failures=$((failures + 1)); }; fi
+done
+for bad_host in "a..b" "ghes.example.com:8443" "evil host" 'x;id' "-a"; do
+  if run_dl "${root}/dest-badhost" EIP_REPOSITORY=acme-co/eip-mirror "GH_HOST=${bad_host}"; then echo "FAIL - GH_HOST '${bad_host}' accepted"; failures=$((failures + 1))
+  elif grep -q "GH_HOST is not a plain host name" "${root}/out.log" && ! grep -qF -- "${bad_host}" "${root}/out.log"; then echo "ok   - GH_HOST '${bad_host}' is refused and not echoed"
+  else echo "FAIL - GH_HOST '${bad_host}'"; cat "${root}/out.log"; failures=$((failures + 1)); fi
+done
+# length caps: an owner of at most 39 characters and a name of at most 100
+long_owner="$(printf 'a%.0s' $(seq 1 40))"; long_name="$(printf 'b%.0s' $(seq 1 101))"
+run_dl "${root}/dest-cap1" "EIP_REPOSITORY=${long_owner}/eip" && { echo "FAIL - a 40-character owner accepted"; failures=$((failures + 1)); } || echo "ok   - a 40-character owner is refused"
+run_dl "${root}/dest-cap2" "EIP_REPOSITORY=acme-co/${long_name}" && { echo "FAIL - a 101-character name accepted"; failures=$((failures + 1)); } || echo "ok   - a 101-character name is refused"
+run_dl "${root}/dest-cap3" "EIP_REPOSITORY=${long_owner%a}/${long_name%b}" && echo "ok   - 39 and 100 characters are accepted" || { echo "FAIL - the longest names are refused"; failures=$((failures + 1)); }
 run_dl "${root}/dest-ghes3" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com GH_HOST=other.example.com GH_ENTERPRISE_TOKEN=ent
 want_call "GHES: a GH_HOST and a token that the caller sets are kept" "GH_HOST=other.example.com GH_ENTERPRISE_TOKEN=ent" "${root}/gh-env.txt"
 run_dl "${root}/dest-gh" EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://github.com

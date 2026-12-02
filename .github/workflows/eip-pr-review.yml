@@ -267,17 +267,24 @@ jobs:
         env:
           EIP_REPOSITORY: ${{ inputs.eip-repository }}
           EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_UPSTREAM: IcodeNet/icode-engineering-intelligence-platform
         run: |
           set -euo pipefail
           check() {
             local name="$1" value="$2"
-            if [[ ! "${value}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ || "${value}" == */. || "${value}" == */.. ]]; then
+            if [[ ! "${value}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$ || "${value}" == */. || "${value}" == */.. ]]; then
               echo "::error title=${name} is not owner/name::${name} must look like owner/name (letters, digits, '.', '_' and '-')"
               exit 1
             fi
           }
           check eip-repository "${EIP_REPOSITORY}"
           check eip-signer-repository "${EIP_SIGNER_REPOSITORY}"
+          # Code from a repository other than upstream runs with the job's token: it is pinned to one commit, not to a tag or branch that can move.
+          if [[ "${EIP_REPOSITORY}" != "${EIP_UPSTREAM}" && ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=eip-ref must be a commit SHA::with an eip-repository other than the upstream repository, eip-ref must be a full 40-character lower-case commit SHA"
+            exit 1
+          fi
 
       - name: Validate artifact-retention-days
         shell: bash
@@ -615,6 +622,9 @@ jobs:
           EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
           EIP_DEST_DIR: ${{ runner.temp }}/eip-host
           GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          # Pinned: the script's test hooks must not be reachable from the job environment or GITHUB_ENV.
+          EIP_VERIFY_ATTESTATION: "true"
+          EIP_LOCAL_ASSET_DIR: ""
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-review-host.sh
         run: bash "${EIP_SCRIPT}"
 
@@ -1298,17 +1308,24 @@ jobs:
         env:
           EIP_REPOSITORY: ${{ inputs.eip-repository }}
           EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_UPSTREAM: IcodeNet/icode-engineering-intelligence-platform
         run: |
           set -euo pipefail
           check() {
             local name="$1" value="$2"
-            if [[ ! "${value}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ || "${value}" == */. || "${value}" == */.. ]]; then
+            if [[ ! "${value}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$ || "${value}" == */. || "${value}" == */.. ]]; then
               echo "::error title=${name} is not owner/name::${name} must look like owner/name (letters, digits, '.', '_' and '-')"
               exit 1
             fi
           }
           check eip-repository "${EIP_REPOSITORY}"
           check eip-signer-repository "${EIP_SIGNER_REPOSITORY}"
+          # Code from a repository other than upstream runs with the job's token: it is pinned to one commit, not to a tag or branch that can move.
+          if [[ "${EIP_REPOSITORY}" != "${EIP_UPSTREAM}" && ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=eip-ref must be a commit SHA::with an eip-repository other than the upstream repository, eip-ref must be a full 40-character lower-case commit SHA"
+            exit 1
+          fi
 
       - name: Validate baseline-retention-days
         shell: bash
@@ -1414,6 +1431,9 @@ jobs:
           EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
           EIP_DEST_DIR: ${{ runner.temp }}/eip-host
           GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          # Pinned: the script's test hooks must not be reachable from the job environment or GITHUB_ENV.
+          EIP_VERIFY_ATTESTATION: "true"
+          EIP_LOCAL_ASSET_DIR: ""
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-review-host.sh
         run: bash "${EIP_SCRIPT}"
 

@@ -14,16 +14,29 @@
 EIP_GH_HOST_NON_DEFAULT=false
 eip_gh_host_setup() {
   local url="${GITHUB_SERVER_URL:-}" host=""
+  local host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$'
   if [[ -n "${GH_HOST:-}" ]]; then
-    [[ "${GH_HOST}" != "github.com" ]] && EIP_GH_HOST_NON_DEFAULT=true
+    host="${GH_HOST,,}"
+    # A host that the job sets is kept as it is, but only a plain host name is ever printed.
+    if [[ ! "${host}" =~ ${host_re} ]]; then
+      echo "::error::GH_HOST is not a plain host name"
+      return 1
+    fi
+    [[ "${host}" != "github.com" ]] && EIP_GH_HOST_NON_DEFAULT=true
     return 0
   fi
   [[ -n "${url}" ]] || return 0
-  if [[ ! "${url}" =~ ^https?://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?/?$ ]]; then
-    echo "::error::GITHUB_SERVER_URL is not a plain http(s) server address, so the GitHub CLI cannot be pointed at it"
+  # Userinfo, a path, a query, a port and other characters are refused: gh takes a host name only, and a port would be dropped
+  # so that the token went to the default port of that host.
+  if [[ ! "${url,,}" =~ ^https?://([^/:@?#]+)/?$ ]]; then
+    echo "::error::GITHUB_SERVER_URL is not a plain http(s) server address without a port, so the GitHub CLI cannot be pointed at it"
     return 1
   fi
   host="${BASH_REMATCH[1]}"
+  if [[ ! "${host}" =~ ${host_re} ]]; then
+    echo "::error::GITHUB_SERVER_URL is not a plain http(s) server address without a port, so the GitHub CLI cannot be pointed at it"
+    return 1
+  fi
   [[ "${host}" != "github.com" ]] || return 0
   export GH_HOST="${host}"
   EIP_GH_HOST_NON_DEFAULT=true

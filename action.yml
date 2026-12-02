@@ -182,6 +182,9 @@ runs:
         EIP_REPOSITORY: ${{ inputs.eip-repository }}
         EIP_SIGNER_REPOSITORY: ${{ inputs.eip-signer-repository }}
         EIP_EXPECTED_COMMIT: ${{ steps.release.outputs.commit }}
+        # Pinned: a composite step inherits the job environment, which must not be able to switch verification off or read a local directory.
+        EIP_VERIFY_ATTESTATION: "true"
+        EIP_LOCAL_ASSET_DIR: ""
         EIP_DEST_DIR: ${{ runner.temp }}/eip-host
         GH_TOKEN: ${{ inputs.eip-repo-token }}
         EIP_ACTION_PATH: ${{ github.action_path }}

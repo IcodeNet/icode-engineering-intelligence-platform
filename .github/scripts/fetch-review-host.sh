@@ -40,7 +40,7 @@ upstream="IcodeNet/icode-engineering-intelligence-platform"
 signer="${EIP_SIGNER_REPOSITORY:-${upstream}}"
 
 # <owner>/<name> as GitHub allows it; the value is never echoed, so a malformed one cannot inject a workflow command.
-repo_pattern='^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$'
+repo_pattern='^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$'
 check_repo() { # check_repo <variable name> <value>
   if [[ ! "$2" =~ ${repo_pattern} || "$2" == */. || "$2" == */.. ]]; then
     echo "::error::$1 must look like owner/name (letters, digits, '.', '_' and '-')"
@@ -49,7 +49,7 @@ check_repo() { # check_repo <variable name> <value>
 }
 
 if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-  echo "::error::eip-version must look like v1.2.3 or v1.2.3-rc.1, got '${version}'"
+  echo "::error::eip-version must look like v1.2.3 or v1.2.3-rc.1"
   exit 1
 fi
 
@@ -114,7 +114,7 @@ if [[ "${verify_attestation}" == "true" ]]; then
     || {
       echo "::error::build provenance verification failed for ${asset}: it must have been built and attested by the release workflow of ${signer}"
       if [[ "${EIP_GH_HOST_NON_DEFAULT:-false}" == "true" ]]; then
-        echo "::error::the GitHub CLI is pointed at ${GH_HOST:-a server other than github.com}, so the attestation was looked up there. Attestation verification needs the attestation service of the server that holds the attestations; if that server does not offer it, the run stops here and does not skip the check. See docs/wiki/GitHub-Enterprise-Server.md"
+        echo "::error::the GitHub CLI is pointed at a server other than github.com, so the attestation was looked up there. Attestation verification needs the attestation service of the server that holds the attestations; if that server does not offer it, the run stops here and does not skip the check. See docs/wiki/GitHub-Enterprise-Server.md"
       fi
       exit 1
     }

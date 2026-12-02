@@ -58,6 +58,9 @@ x"; do
   bad "eip-repository '${value//$'\n'/\\n}' is refused" EIP_REPOSITORY_INPUT="${value}"
   bad "eip-signer-repository '${value//$'\n'/\\n}' is refused" EIP_SIGNER_REPOSITORY_INPUT="${value}"
 done
+bad "an owner longer than 39 characters" EIP_REPOSITORY_INPUT="$(printf 'a%.0s' $(seq 1 40))/eip"
+bad "a name longer than 100 characters" EIP_SIGNER_REPOSITORY_INPUT="acme-co/$(printf 'b%.0s' $(seq 1 101))"
+ok "an owner of 39 and a name of 100 characters" EIP_REPOSITORY_INPUT="$(printf 'a%.0s' $(seq 1 39))/$(printf 'b%.0s' $(seq 1 100))"
 run EIP_REPOSITORY_INPUT='acme-co/eip;id'
 if grep -q 'eip;id' "${root}/out.log"; then echo "FAIL - the refused value is echoed"; failures=$((failures + 1)); else echo "ok   - the refused value is not echoed"; fi
 ok "merge_group event without a pull request number" PR_NUMBER= EVENT_NAME=merge_group

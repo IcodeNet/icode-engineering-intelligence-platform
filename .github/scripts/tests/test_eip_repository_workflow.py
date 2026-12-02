@@ -8,6 +8,7 @@ and attestation verification cannot be switched off from either entry point.
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -34,9 +35,9 @@ def all_steps():
             yield job, step
 
 
-def run_validation(job, repository, signer):
+def run_validation(job, repository, signer, ref="0" * 40):
     step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == STEP_NAME)
-    env = {"PATH": os.environ["PATH"], "EIP_REPOSITORY": repository, "EIP_SIGNER_REPOSITORY": signer}
+    env = {"PATH": os.environ["PATH"], "EIP_REPOSITORY": repository, "EIP_SIGNER_REPOSITORY": signer, "EIP_REF": ref, "EIP_UPSTREAM": UPSTREAM}
     return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
 
 
@@ -67,7 +68,7 @@ class WorkflowStructureTests(unittest.TestCase):
         for number, line in enumerate(WORKFLOW_TEXT.splitlines(), 1):
             if UPSTREAM not in line:
                 continue
-            self.assertTrue(line.strip().startswith(("default:", 'echo "::error title=eip-ref is empty')), f"line {number}: {line.strip()[:80]}")
+            self.assertTrue(line.strip().startswith(("default:", "EIP_UPSTREAM:", 'echo "::error title=eip-ref is empty')), f"line {number}: {line.strip()[:80]}")
 
     def test_every_checkout_of_eip_names_the_input(self):
         checkouts = [(job, s) for job, s in all_steps() if "EIP" in s.get("name", "") and str(s.get("uses", "")).startswith("actions/checkout")]
@@ -82,14 +83,15 @@ class WorkflowStructureTests(unittest.TestCase):
         for job, step in steps:
             self.assertEqual(step["env"]["EIP_REPOSITORY"], "${{ inputs.eip-repository }}", job)
             self.assertEqual(step["env"]["EIP_SIGNER_REPOSITORY"], "${{ inputs.eip-signer-repository }}", job)
-            self.assertNotIn("EIP_VERIFY_ATTESTATION", step["env"], job)
+            self.assertEqual(step["env"]["EIP_VERIFY_ATTESTATION"], "true", job)
+            self.assertEqual(step["env"]["EIP_LOCAL_ASSET_DIR"], "", job)
 
     def test_inputs_never_appear_in_a_run_body(self):
         for job, step in all_steps():
             run = step.get("run", "")
             self.assertNotIn("inputs.eip-repository", run, step.get("name"))
             self.assertNotIn("inputs.eip-signer-repository", run, step.get("name"))
-        self.assertNotIn("EIP_VERIFY_ATTESTATION", WORKFLOW_TEXT)
+        self.assertEqual(WORKFLOW_TEXT.count('EIP_VERIFY_ATTESTATION: "true"'), WORKFLOW_TEXT.count("EIP_VERIFY_ATTESTATION"), "the only use of the switch is the pin")
 
     def test_inputs_are_used_only_in_with_and_env(self):
         for job, step in all_steps():
@@ -107,7 +109,8 @@ class WorkflowStructureTests(unittest.TestCase):
                 self.assertNotIn("uses", earlier, f"{job}: {earlier.get('name')}")
             step = steps[index]
             self.assertNotIn("${{", step["run"])
-            self.assertEqual(step["env"], {"EIP_REPOSITORY": "${{ inputs.eip-repository }}", "EIP_SIGNER_REPOSITORY": "${{ inputs.eip-signer-repository }}"})
+            self.assertEqual(step["env"], {"EIP_REPOSITORY": "${{ inputs.eip-repository }}", "EIP_SIGNER_REPOSITORY": "${{ inputs.eip-signer-repository }}",
+                                           "EIP_REF": "${{ inputs.eip-ref }}", "EIP_UPSTREAM": UPSTREAM})
 
 
 class WorkflowValidationTests(unittest.TestCase):
@@ -130,6 +133,94 @@ class WorkflowValidationTests(unittest.TestCase):
                         self.assertNotIn(token, result.stdout, f"{job} {name} {value!r} is echoed")
 
 
+    def test_a_mirror_or_fork_needs_a_full_commit_sha_as_eip_ref(self):
+        for job in JOBS:
+            for ref in ("", "main", "v1.3.0", "abc1234", "A" * 40, "a" * 41, "a" * 39):
+                result = run_validation(job, "acme-co/eip-mirror", UPSTREAM, ref)
+                self.assertEqual(result.returncode, 1, f"{job} {ref!r}")
+                self.assertIn("eip-ref must be a full 40-character", result.stdout)
+            self.assertEqual(run_validation(job, "acme-co/eip-mirror", UPSTREAM, "a" * 40).returncode, 0)
+            # The upstream repository keeps accepting any ref, including an empty one.
+            for ref in ("", "main", "v1.3.0"):
+                self.assertEqual(run_validation(job, UPSTREAM, UPSTREAM, ref).returncode, 0, ref)
+
+    def test_names_are_length_capped(self):
+        for job in JOBS:
+            self.assertEqual(run_validation(job, "a" * 39 + "/" + "b" * 100, UPSTREAM).returncode, 0)
+            self.assertEqual(run_validation(job, "a" * 40 + "/eip", UPSTREAM).returncode, 1)
+            self.assertEqual(run_validation(job, "acme-co/" + "b" * 101, UPSTREAM).returncode, 1)
+
+
+def stub_gh_bin(directory):
+    """A gh that logs its arguments, serves release downloads from $STUB_ASSETS and fails every attestation verification."""
+    path = Path(directory) / "bin"
+    path.mkdir()
+    (path / "gh").write_text('#!/bin/sh\necho "$@" >> "$STUB_LOG"\n[ "$3" = "--help" ] && exit 0\n'
+                            'if [ "$1 $2" = "release download" ]; then\n  for a in "$@"; do [ "$p" = "--dir" ] && d="$a"; p="$a"; done\n  cp "$STUB_ASSETS"/* "$d"/ && exit 0\nfi\nexit 1\n')
+    (path / "gh").chmod(0o755)
+    return path
+
+
+def make_archive(directory):
+    src = Path(directory) / "src"
+    src.mkdir()
+    (src / "ReviewHost").write_text("#!/bin/sh\necho hi\n")
+    (src / "ReviewHost").chmod(0o755)
+    archive = Path(directory) / "assets" / "eip-review-host-linux-x64.tar.gz"
+    archive.parent.mkdir()
+    subprocess.run(["tar", "-czf", str(archive), "-C", str(src), "ReviewHost"], check=True)
+    digest = subprocess.run(["sha256sum", archive.name], cwd=archive.parent, capture_output=True, text=True, check=True).stdout
+    Path(str(archive) + ".sha256").write_text(digest)
+    return archive.parent
+
+
+def resolve_templates(env, values):
+    return {key: re.sub(r"\$\{\{\s*([^}]+?)\s*\}\}", lambda m: values.get(m.group(1), ""), str(value)) for key, value in env.items()}
+
+
+class InheritedEnvironmentTests(unittest.TestCase):
+    """A composite action step and a workflow step inherit the job environment; the step's own env wins. A caller-style
+    EIP_VERIFY_ATTESTATION=false or EIP_LOCAL_ASSET_DIR must have no effect on the download step."""
+
+    def download_steps(self):
+        steps = [("workflow " + job, step) for job, step in all_steps() if step.get("name") == "Download and verify prebuilt Review Host"]
+        steps.append(("action", next(s for s in ACTION["runs"]["steps"] if s.get("name") == "Download and verify prebuilt Review Host")))
+        return steps
+
+    def test_inherited_switches_do_not_skip_verification(self):
+        values = {"inputs.eip-version": "v1.2.3", "inputs.eip-repository": "acme-co/eip-mirror", "inputs.eip-signer-repository": UPSTREAM,
+                  "inputs.eip-repo-token": "tok", "secrets.eip-repo-token || github.token": "tok", "github.token": "tok",
+                  "steps.release.outputs.commit": "a" * 40, "steps.tagcheck.outputs.tag-sha": "a" * 40, "runner.temp": "", "github.action_path": str(ROOT)}
+        for label, step in self.download_steps():
+            with tempfile.TemporaryDirectory() as tmp:
+                assets = make_archive(tmp)
+                bin_dir = stub_gh_bin(tmp)
+                log = Path(tmp) / "gh.log"
+                step_env = resolve_templates(step["env"], {**values, "runner.temp": tmp})
+                # The workflow runs the script from its EIP checkout, the action from its own ref; here both are this repository.
+                script = str(ROOT / ".github/scripts/fetch-review-host.sh")
+                # What the job hands the step: the caller's job env, then the step's own env on top.
+                inherited = {"EIP_VERIFY_ATTESTATION": "false", "EIP_LOCAL_ASSET_DIR": str(assets)}
+                env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB_LOG": str(log), "STUB_ASSETS": str(assets), "RUNNER_ARCH": "X64", **inherited, **step_env}
+                done = subprocess.run(["bash", script], env=env, capture_output=True, text=True)
+                self.assertNotEqual(done.returncode, 0, f"{label}: verification was skipped\n{done.stdout}")
+                self.assertFalse((Path(tmp) / "eip-host" / "ReviewHost").exists(), label)
+                calls = log.read_text() if log.exists() else ""
+                self.assertIn("release download v1.2.3 --repo acme-co/eip-mirror", calls, label)
+                self.assertIn(f"attestation verify", calls, label)
+                self.assertIn(f"--signer-workflow {UPSTREAM}/.github/workflows/release.yml", calls, label)
+
+    def test_without_the_pin_the_inherited_switches_would_skip(self):
+        # The control for the test above: the same inherited environment without the pinned values skips the check.
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = make_archive(tmp)
+            bin_dir = stub_gh_bin(tmp)
+            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB_LOG": str(Path(tmp) / "gh.log"), "RUNNER_ARCH": "X64", "EIP_VERSION": "v1.2.3",
+                   "EIP_DEST_DIR": str(Path(tmp) / "dest"), "EIP_VERIFY_ATTESTATION": "false", "EIP_LOCAL_ASSET_DIR": str(assets)}
+            done = subprocess.run(["bash", str(ROOT / ".github/scripts/fetch-review-host.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout)
+
+
 class ActionStructureTests(unittest.TestCase):
     def steps(self):
         return ACTION["runs"]["steps"]
@@ -149,7 +240,9 @@ class ActionStructureTests(unittest.TestCase):
         fetch = next(s for s in self.steps() if s.get("name") == "Download and verify prebuilt Review Host")
         self.assertEqual(fetch["env"]["EIP_REPOSITORY"], "${{ inputs.eip-repository }}")
         self.assertEqual(fetch["env"]["EIP_SIGNER_REPOSITORY"], "${{ inputs.eip-signer-repository }}")
-        self.assertNotIn("EIP_VERIFY_ATTESTATION", ACTION_TEXT)
+        self.assertEqual(fetch["env"]["EIP_VERIFY_ATTESTATION"], "true")
+        self.assertEqual(fetch["env"]["EIP_LOCAL_ASSET_DIR"], "")
+        self.assertEqual(ACTION_TEXT.count('EIP_VERIFY_ATTESTATION: "true"'), ACTION_TEXT.count("EIP_VERIFY_ATTESTATION"))
 
     def test_inputs_never_appear_in_a_run_body_and_are_validated_by_the_script(self):
         for step in self.steps():

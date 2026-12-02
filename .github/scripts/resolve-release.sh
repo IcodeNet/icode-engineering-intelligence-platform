@@ -19,7 +19,7 @@ dest="${EIP_POLICY_DEST:?EIP_POLICY_DEST is required}"
 out="${GITHUB_OUTPUT:-/dev/null}"
 max_bytes=262144
 
-if [[ ! "${repo}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ || "${repo}" == */. || "${repo}" == */.. ]]; then
+if [[ ! "${repo}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$ || "${repo}" == */. || "${repo}" == */.. ]]; then
   echo "::error::EIP_REPOSITORY must look like owner/name (letters, digits, '.', '_' and '-')"
   exit 1
 fi
@@ -28,7 +28,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/eip-gh-host.sh"
 eip_gh_host_setup || exit 1
 
 if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-  echo "::error::eip-version must look like v1.2.3, got '${version}'"
+  echo "::error::eip-version must look like v1.2.3"
   exit 1
 fi
 
