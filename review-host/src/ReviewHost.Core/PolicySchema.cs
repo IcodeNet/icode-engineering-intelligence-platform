@@ -50,7 +50,7 @@ public static class PolicySchema
             S("matchMode"),
             Items("forbiddenDependencies", S("fromPathPrefix"), S("fromPrefix"), S("from"), S("toPrefix"), S("forbiddenTextPattern"), S("to"))),
         Obj("paths", L("exclude")),
-        Obj("secretScan", B("enabled"), S("severity"), Items("patterns", S("id"), S("regex")), L("excludePaths")),
+        Obj("secretScan", B("enabled"), S("severity"), Items("patterns", S("id"), S("regex"), S("severity"), S("description")), L("excludePaths")),
         Obj("customRules",
             B("enabled"),
             Items("rules", S("id"), S("pattern"), L("include"), L("exclude"), S("severity"), S("message"), S("suggestion"), S("replacement"), B("addedLinesOnly"))),

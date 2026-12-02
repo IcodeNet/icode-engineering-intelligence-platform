@@ -12,6 +12,7 @@ The inspection engine and its place in the PR workflow.
 - Diff- and changed-file-scoped review context
 - Parallel plugin runtime with failure isolation and timeouts
 - Architecture boundary, secret scan, test expectation and PR risk plugins
+- Secret pattern pack: 13 named provider patterns with their own severity and description, and a dedicated scanner through `ingest` as the recommended control ([Secret scan](wiki/Secret-scan.md))
 - Reusable GitHub Actions workflow on the merge ref, artefact upload and a single sticky PR comment
 - Hardening: size limits, binary skip, pinned actions, fork safety (including a `workflow_run` publisher for the fork pull request comment, [Fork pull requests](wiki/Fork-pull-requests.md)), artefacts on failure
 - Onboarding docs and a workflow template so any company's repository can adopt EIP

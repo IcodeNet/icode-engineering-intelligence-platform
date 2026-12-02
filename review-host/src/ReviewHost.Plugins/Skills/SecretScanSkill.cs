@@ -26,6 +26,7 @@ public sealed class SecretScanSkill : IReviewSkill
             return [];
 
         var findings = new List<Finding>();
+        var matchers = Compile(config);
         var repoRoot = context.RepoRoot.TrimEnd(Path.DirectorySeparatorChar, '/');
 
         // The secret scan reads the whole change: paths.exclude does not apply to it, because a secret in a generated file leaks all the same.
@@ -37,7 +38,7 @@ public sealed class SecretScanSkill : IReviewSkill
                 ? fullDiff
                 : UnifiedDiffLines.RemoveFiles(fullDiff, p => PathExclusion.IsExcluded(config.ExcludePaths, p));
             if (!string.IsNullOrEmpty(diff))
-                ScanDiff(diff, config, findings, repoRoot, context.ReadSkips);
+                ScanDiff(diff, config, matchers, findings, repoRoot, context.ReadSkips);
         }
         else
         {
@@ -48,7 +49,7 @@ public sealed class SecretScanSkill : IReviewSkill
                 var read = SafeFileReader.ReadText(repoRoot, file);
                 context.ReadSkips.Record(read.Status, file);
                 if (read.Status == SafeReadStatus.Ok)
-                    ScanContent(read.Text, file, config, findings);
+                    ScanContent(read.Text, file, config, matchers, findings);
             }
         }
 
@@ -61,20 +62,20 @@ public sealed class SecretScanSkill : IReviewSkill
     /// (see <see cref="AddedLines.UnparsedFiles"/>) is scanned whole through <see cref="SafeFileReader"/>, so a secret is never
     /// dropped without a finding; a result already found on the parsed lines is not added twice.
     /// </summary>
-    private static void ScanDiff(string diff, SecretScanConfig config, List<Finding> findings, string repoRoot, SafeReadSkips skips)
+    private static void ScanDiff(string diff, SecretScanConfig config, IReadOnlyList<Matcher> matchers, List<Finding> findings, string repoRoot, SafeReadSkips skips)
     {
         var added = UnifiedDiffLines.ParseAddedLines(diff);
         foreach (var file in added.Order)
         {
             foreach (var line in added.ByFile[file])
             {
-                foreach (var pattern in config.Patterns)
+                foreach (var matcher in matchers)
                 {
                     try
                     {
-                        if (Regex.IsMatch(line.Text, pattern.Regex))
+                        if (matcher.Regex.IsMatch(line.Text))
                         {
-                            findings.Add(CreateFinding(config.Severity, pattern.Id, file, line.Number));
+                            findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, line.Number));
                         }
                     }
                     catch (RegexMatchTimeoutException) { }
@@ -89,7 +90,7 @@ public sealed class SecretScanSkill : IReviewSkill
             if (read.Status != SafeReadStatus.Ok)
                 continue;
             var whole = new List<Finding>();
-            ScanContent(read.Text, file, config, whole);
+            ScanContent(read.Text, file, config, matchers, whole);
             foreach (var f in whole)
             {
                 if (!findings.Any(e => e.Id == f.Id && e.File == f.File && e.Line == f.Line))
@@ -98,19 +99,19 @@ public sealed class SecretScanSkill : IReviewSkill
         }
     }
 
-    private static void ScanContent(string content, string file, SecretScanConfig config, List<Finding> findings)
+    private static void ScanContent(string content, string file, SecretScanConfig config, IReadOnlyList<Matcher> matchers, List<Finding> findings)
     {
         var lineNum = 0;
         foreach (var line in content.Split('\n'))
         {
             lineNum++;
-            foreach (var pattern in config.Patterns)
+            foreach (var matcher in matchers)
             {
                 try
                 {
-                    if (Regex.IsMatch(line, pattern.Regex))
+                    if (matcher.Regex.IsMatch(line))
                     {
-                        findings.Add(CreateFinding(config.Severity, pattern.Id, file, lineNum));
+                        findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, lineNum));
                     }
                 }
                 catch (RegexMatchTimeoutException) { }
@@ -118,6 +119,18 @@ public sealed class SecretScanSkill : IReviewSkill
         }
     }
 
+    private sealed record Matcher(SecretPattern Pattern, Regex Regex);
+
+    /// <summary>
+    /// Builds each pattern once per run, culture-invariant and with <see cref="SecretScanLimits.MatchTimeout"/>, so that the scan does not rebuild a pattern per line
+    /// (the static <c>Regex</c> cache holds 15 patterns) and a pattern that runs long is skipped for the line instead of stalling the run.
+    /// </summary>
+    private static IReadOnlyList<Matcher> Compile(SecretScanConfig config) =>
+        config.Patterns
+            .Select(p => new Matcher(p, new Regex(p.Regex, RegexOptions.CultureInvariant, SecretScanLimits.MatchTimeout)))
+            .ToList();
+
+    // The message names the pattern and never the matched text: a finding carries no part of the secret into findings.json, report.md, results.sarif or a log.
     private static Finding CreateFinding(Severity severity, string patternId, string file, int line)
     {
         return new Finding

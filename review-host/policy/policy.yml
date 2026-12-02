@@ -31,19 +31,66 @@ paths:
     - "**/*.snap"
     - "**/*.min.js"
 
+# Secret scan. Each pattern is a fixed prefix with a length and a character set, so a match is a credential shape and not a high-entropy guess.
+# A pattern's severity overrides the section severity; description says what the pattern matches and is not written to any artefact.
+# A finding names the pattern id (SecretScan-<id>) and never the matched text. The same patterns redact text before any AI call.
 secretScan:
   enabled: true
   severity: Blocker
   # excludePaths: []   # globs the secret scan skips (the dialect of paths.exclude); none by default
   patterns:
     - id: aws-access-key
-      regex: "AKIA[0-9A-Z]{16}"
+      description: "AWS access key id, long-term (AKIA) or temporary (ASIA): the prefix and 16 upper-case letters or digits."
+      severity: Blocker
+      regex: "(AKIA|ASIA)[0-9A-Z]{16}"
     - id: github-pat
+      description: "GitHub classic personal access token: ghp_ and at least 36 letters or digits."
+      severity: Blocker
       regex: "ghp_[A-Za-z0-9]{36,}"
+    - id: github-token
+      description: "GitHub OAuth (gho_), user-to-server (ghu_), server-to-server (ghs_) or refresh (ghr_) token: the prefix and 36 to 255 letters or digits."
+      severity: Blocker
+      regex: "gh[ousr]_[A-Za-z0-9]{36,255}"
+    - id: github-fine-grained-pat
+      description: "GitHub fine-grained personal access token: github_pat_ and 60 to 255 letters, digits or underscores."
+      severity: Blocker
+      regex: "github_pat_[A-Za-z0-9_]{60,255}"
     - id: slack-token
+      description: "Slack token (xoxb-, xoxa-, xoxp-, xoxr-, xoxs-): the prefix and at least 10 letters, digits or hyphens."
+      severity: Blocker
       regex: "xox[baprs]-[A-Za-z0-9-]{10,}"
+    - id: stripe-secret-key
+      description: "Stripe live secret key (sk_live_) or restricted key (rk_live_): the prefix and 24 to 99 letters or digits."
+      severity: Blocker
+      regex: "[sr]k_live_[A-Za-z0-9]{24,99}"
+    - id: google-api-key
+      description: "Google API key: AIza and 35 letters, digits, hyphens or underscores."
+      severity: Blocker
+      regex: "AIza[0-9A-Za-z_-]{35}"
     - id: private-key
-      regex: "-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----"
+      description: "PEM private key header: RSA, DSA, EC, OpenSSH, encrypted or PGP private key, or a plain PKCS#8 private key."
+      severity: Blocker
+      regex: "-----BEGIN ((RSA|DSA|EC|OPENSSH|ENCRYPTED|PGP) )?PRIVATE KEY( BLOCK)?-----"
+    - id: jwt
+      description: "JSON Web Token: three base64url segments, the header and the payload each starting eyJ. Minor, because many are short-lived or test tokens."
+      severity: Minor
+      regex: "eyJ[A-Za-z0-9_-]{10,2048}[.]eyJ[A-Za-z0-9_-]{10,8192}[.][A-Za-z0-9_-]{10,2048}"
+    - id: npm-token
+      description: "npm access token: npm_ and 36 letters or digits."
+      severity: Blocker
+      regex: "npm_[A-Za-z0-9]{36}"
+    - id: azure-storage-account-key
+      description: "Azure storage account key in a connection string: AccountKey= and 86 base64 characters followed by two equals signs."
+      severity: Blocker
+      regex: "AccountKey=[A-Za-z0-9+/]{86}=="
+    - id: openai-api-key
+      description: "OpenAI API key: sk- and 32 to 64 letters or digits, or sk-proj- and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word."
+      severity: Blocker
+      regex: "(?<![A-Za-z0-9_-])sk-(proj-[A-Za-z0-9_-]{40,200}|[A-Za-z0-9]{32,64})"
+    - id: anthropic-api-key
+      description: "Anthropic API key: sk-ant- and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word."
+      severity: Blocker
+      regex: "(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{40,200}"
 
 testExpectation:
   enabled: false
