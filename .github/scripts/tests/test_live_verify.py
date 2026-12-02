@@ -371,6 +371,8 @@ class ReleaseArchitectureTests(Env):
             self.assertEqual(self.record(cid)["result"], "pass", cid)
         self.assertEqual([f["RUNNER_ARCH"] for f in self.fetches], ["X64", "ARM64"])
         self.assertEqual(len({f["EIP_DEST_DIR"] for f in self.fetches}), 2)
+        # The repository verifies its own releases, so it is the signer for both architectures.
+        self.assertEqual([f["EIP_SIGNER_REPOSITORY"] for f in self.fetches], [f["EIP_REPOSITORY"] for f in self.fetches])
         self.assertEqual(self.attested, [lv.archive_of("linux-x64"), lv.archive_of("linux-arm64")])
         self.assertIn("linux-arm64", self.record("release-download-arm64")["detail"])
 

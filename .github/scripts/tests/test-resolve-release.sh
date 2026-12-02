@@ -14,6 +14,7 @@ mkdir -p "${root}/bin"
 cat > "${root}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 for arg in "$@"; do [[ "${arg}" == repos/* ]] && endpoint="${arg}"; done
+echo "${endpoint} GH_HOST=${GH_HOST:-}" >> "${STUB_LOG:-/dev/null}"
 case "${endpoint}" in
   */commits/refs/tags/*) [[ "${STUB_TAG_FAIL:-}" == "1" ]] && { echo "HTTP 404" >&2; exit 1; }; echo "${STUB_COMMIT}" ;;
   */contents/review-host/policy/policy.yml\?ref=*) [[ "${STUB_POLICY_FAIL:-}" == "1" ]] && { echo "HTTP 404" >&2; exit 1; }; if [[ -n "${STUB_POLICY_FILE:-}" ]]; then cat "${STUB_POLICY_FILE}"; else printf '%s' "${STUB_POLICY}"; fi ;;
@@ -45,6 +46,16 @@ fails "an empty policy fails" STUB_POLICY=
 head -c 300000 /dev/zero | tr '\0' 'a' > "${root}/big.yml"
 fails "an oversize policy fails" STUB_POLICY_FILE="${root}/big.yml"
 fails "a malformed tag fails" 'EIP_VERSION=v1.2'
+
+fails "a repository that is not owner/name fails" 'EIP_REPOSITORY=acme-co/eip;id'
+fails "a repository with .. fails" 'EIP_REPOSITORY=acme-co/..'
+run EIP_REPOSITORY=acme-co/eip-mirror STUB_LOG="${root}/calls.log"
+[[ ${rc} -eq 0 ]] && grep -q '^repos/acme-co/eip-mirror/commits/refs/tags/v1.2.0 GH_HOST=$' "${root}/calls.log" && grep -q '^repos/acme-co/eip-mirror/contents/review-host/policy/policy.yml?ref=' "${root}/calls.log"
+check "a mirror: the tag and the policy are read from the mirror, with GH_HOST unset on github.com" $?
+run EIP_REPOSITORY=acme-co/eip-mirror GITHUB_SERVER_URL=https://ghes.example.com STUB_LOG="${root}/calls2.log"
+[[ ${rc} -eq 0 ]] && grep -q 'GH_HOST=ghes.example.com$' "${root}/calls2.log" && ! grep -q 'GH_HOST=$' "${root}/calls2.log"
+check "a server other than github.com: gh is pointed at it" $?
+fails "a malformed server URL fails" GITHUB_SERVER_URL='https://x.example.com/evil path'
 
 if [[ ${failures} -ne 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all passed"

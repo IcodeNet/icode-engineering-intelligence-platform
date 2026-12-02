@@ -6,6 +6,7 @@
 # Environment (the action inputs, then the pull request context):
 #   EIP_VERSION       release tag such as v1.2.0 or v1.2.0-rc.1 (release mode); exactly one of EIP_VERSION and EIP_REF is set
 #   EIP_REF           full 40-character lower-case commit SHA to build from source (source mode)
+#   EIP_REPOSITORY_INPUT, EIP_SIGNER_REPOSITORY_INPUT   <owner>/<name> of the repository that supplies EIP and of the signer of its release
 #   POLICY_PATH       repository-relative path, no '..', no leading or trailing '/'
 #   POLICY_SOURCE     base or head
 #   ADVISORY_ONLY, UPLOAD_ARTIFACTS, BUILD_COMMENT   true or false
@@ -27,6 +28,13 @@ ref="${EIP_REF-}"
 policy_path="${POLICY_PATH-}"
 policy_source="${POLICY_SOURCE-}"
 prefix="${ARTIFACT_PREFIX-}"
+
+# The repository that supplies EIP and the repository that must have signed its release.
+repo_pattern='^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$'
+for pair in "eip-repository:${EIP_REPOSITORY_INPUT-}" "eip-signer-repository:${EIP_SIGNER_REPOSITORY_INPUT-}"; do
+  value="${pair#*:}"
+  [[ "${value}" =~ ${repo_pattern} && "${value}" != */. && "${value}" != */.. ]] || fail "${pair%%:*} must look like owner/name (letters, digits, '.', '_' and '-')"
+done
 
 # Release or source mode.
 if [[ -n "${version}" && -n "${ref}" ]]; then
