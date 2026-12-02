@@ -9,6 +9,13 @@ using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
 
+// `--version` prints the build version and exits before anything reads the environment.
+if (args.Length == 1 && (args[0] == "--version" || args[0] == "-v"))
+{
+    Console.WriteLine($"EIP Review Host {EipVersion.Informational}");
+    return 0;
+}
+
 var executionTimer = Stopwatch.StartNew();
 
 var repoRoot = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
@@ -376,5 +383,5 @@ if (configWarnings.Count > 0)
 var suppressedCount = findings.Count(f => f.IsSuppressed);
 var suppressedNote = suppressedCount > 0 ? $"; {suppressedCount} suppressed" : "";
 var routingNote = routing.SuggestedReviewers.Count > 0 ? $"; routing.json ({routing.SuggestedReviewers.Count} suggested reviewer(s))" : "";
-Console.WriteLine($"EIP Review Host ({EipVersion.Current}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {context.ChangedFiles.Count} changed file(s); {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
+Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {context.ChangedFiles.Count} changed file(s); {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
 return 0;

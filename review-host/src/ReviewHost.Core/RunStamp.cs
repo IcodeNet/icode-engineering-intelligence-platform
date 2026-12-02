@@ -22,7 +22,7 @@ public static class RunStampBuilder
     /// <summary>
     /// Hashes the effective policy file (null when it is missing or unreadable), and records the policy source
     /// (<c>base</c>, <c>head</c> or <c>head-fallback</c>; null when the workflow does not say), the informational version of
-    /// <paramref name="assembly"/> (<see cref="EipVersion.Current"/> when the assembly has none) and the EIP commit
+    /// <paramref name="assembly"/> (<see cref="EipVersion.Informational"/> when the assembly has none) and the EIP commit
     /// (<paramref name="commit"/>, else <paramref name="eipRef"/>; null when neither is set). <paramref name="repositoryPolicyPath"/>
     /// is the repository policy file as read; its hash is <c>RepoSha256</c> (null when missing or unreadable).
     /// </summary>
@@ -31,7 +31,7 @@ public static class RunStampBuilder
         var version = (assembly ?? typeof(EipVersion).Assembly).GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         return new RunStamp(
             new PolicyStamp(HashFile(effectivePolicyPath), NullIfBlank(policySource), HashFile(repositoryPolicyPath)),
-            new EipStamp(NullIfBlank(version) ?? EipVersion.Current, NullIfBlank(commit) ?? NullIfBlank(eipRef)));
+            new EipStamp(NullIfBlank(version) ?? EipVersion.Informational, NullIfBlank(commit) ?? NullIfBlank(eipRef)));
     }
 
     private static string? HashFile(string? path)

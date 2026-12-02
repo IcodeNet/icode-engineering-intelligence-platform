@@ -1,0 +1,65 @@
+# Releasing
+
+How a release of the Review Host is built, checked and published. A release is a version tag; the release workflow does the rest. Releases are immutable once published, so every check that can run before the tag runs in pull requests.
+
+## What a release contains
+
+- `eip-review-host-linux-x64.tar.gz`: one entry, the self-contained single-file `ReviewHost` executable (the tree-sitter native libraries are bundled in it).
+- `eip-review-host-linux-x64.tar.gz.sha256`: the SHA-256 checksum of the archive.
+- A build provenance attestation for the archive, bound to the tag.
+- Release notes: the tag's section of `CHANGELOG.md` when it has one, else generated notes.
+
+A tag with a suffix after the version (`v1.2.0-rc.1`) is published as a pre-release. A tag without one is a full release.
+
+## Versions
+
+The tag names the version, and the binary reports it.
+
+| Where | Value for the tag `v1.2.0` |
+|-------|----------------------------|
+| `ReviewHost --version` | `EIP Review Host 1.2.0+<first 12 characters of the tag commit>` |
+| Run banner | `EIP Review Host (1.2.0+<commit>): wrote findings.json, ...` |
+| `results.sarif`, `runs[0].tool.driver.version` | `1.2.0` |
+| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.2.0+<commit>` |
+
+`EipVersion` (in `ReviewHost.Core`) reads the informational version of its assembly: `Current` is the version without the `+<commit>` metadata, `Build` is the metadata and `Informational` is the whole string. A build without a version reports `0.0.0-dev`. A build from source in the reusable workflow or the composite action (`eip-ref`) reports `0.0.0-dev+<first 12 characters of the EIP commit>`. `review-host/Directory.Build.props` sets the default `Version`, and `.github/scripts/build-release.sh` passes `-p:Version` and `-p:InformationalVersion` for a release.
+
+## Checks before a tag
+
+- The `EIP CI` workflow runs the .NET tests (including `EipVersionTests`, which compares the SARIF driver version with `EipVersion.Current`), the shell tests for `build-release.sh`, `extract-release-notes.sh` and `check-release-binary.sh`, and a structure test for `release.yml` and the dry run (trigger, permissions, step order, pre-release and notes logic).
+- The release workflow itself runs the same fixture check (`check-release-binary.sh`) on the built archive before it attests and publishes, so a binary that fails to start, reports the wrong version or loses its AST analysis is never released.
+- The `EIP release dry run` workflow runs on a pull request that touches the release build, the Review Host source or the scripts it uses, and on request (`workflow_dispatch`). It builds the single-file linux-x64 binary with `build-release.sh` and the dummy version `1.2.0-dryrun`, extracts it with `fetch-review-host.sh` (checksum and archive shape, no attestation), runs `--version`, and reviews a small synthetic repository with `check-release-binary.sh`. The check requires the version in the banner, in `results.sarif` and in the run stamp, and an AST finding (a `PrRisk-*` finding with a line that names a function), which exists only when the tree-sitter libraries load from the single-file binary. The dry run uploads nothing, attests nothing and creates no release.
+
+## Changelog
+
+`CHANGELOG.md` lists changes by release. For the tag `vX.Y.Z` the release workflow picks the notes in this order:
+
+1. The section whose heading starts with the version (`## [X.Y.Z]`, `## [X.Y.Z] - <date>`, `## X.Y.Z` or `## vX.Y.Z`), up to the next level-two heading.
+2. The `## [Unreleased]` section, only when it says it becomes that version (a sentence such as `This section becomes X.Y.Z.`, which is left out of the notes).
+3. Generated notes, when the changelog is missing or neither section applies.
+
+A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit replaces the `[Unreleased]` heading with the dated `## [X.Y.Z]` heading (and drops the "becomes" sentence). The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
+
+## Owner steps
+
+These steps need repository settings or a tag push, which only the owner can do.
+
+1. **Tag ruleset.** Create a ruleset for the tag pattern `v*` that restricts creation, update and deletion, with the repository admin role on the bypass list. A pushed version tag then cannot be moved or deleted.
+2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, and push a tag with a suffix on it:
+
+   ```bash
+   gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/refs \
+     -f ref=refs/tags/v<x.y.z>-rc.1 -f sha=<commit sha>
+   ```
+
+   The `EIP release` workflow builds, attests, attaches the assets to a draft and publishes it as a pre-release. Check that the release lists both assets and that the attestation verifies:
+
+   ```bash
+   gh release view v<x.y.z>-rc.1 --repo IcodeNet/icode-engineering-intelligence-platform --json assets,isDraft,isPrerelease
+   gh attestation verify eip-review-host-linux-x64.tar.gz --repo IcodeNet/icode-engineering-intelligence-platform \
+     --signer-workflow IcodeNet/icode-engineering-intelligence-platform/.github/workflows/release.yml \
+     --source-ref refs/tags/v<x.y.z>-rc.1
+   ```
+3. **Release.** Push `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
+
+A failed run before the publish step leaves at most a draft release. Run the workflow again for the same tag (`gh workflow run release.yml --ref <tag> -f tag=<tag>`); it reuses the draft and replaces its assets.
