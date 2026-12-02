@@ -150,7 +150,7 @@ A pull request from a fork has a read-only token, so the review job skips the co
 | `eip-repo-token` (secret) | none | Read access to a private EIP repository, as for the review workflow |
 
 - **Permissions.** The caller grants `actions: read` and `pull-requests: write` and nothing else; the called workflow requests the same two. There is no contents write, no checks and no secret.
-- **Trust boundary.** The artefacts of a fork run are attacker-controlled. The publisher reads only `report.md` and `run-summary.json`, in memory, under size caps; takes the pull request from the trusted event and the API, never from an artefact; escapes the report; and updates only a marker comment of `github-actions[bot]`. It never gates. `pull_request_target` is not supported.
+- **Trust boundary.** The artefacts of a fork run are attacker-controlled. The publisher reads only `report.md` and `run-summary.json`, in memory, under size caps; takes the pull request from the trusted event and the API, never from an artefact; neutralises HTML, mentions and images in the report and quotes it under a fixed header; and updates only a marker comment of `github-actions[bot]`. It never gates, and its text is no stronger than the required check, which a fork can change unless the caller workflow is protected (see section 4). `pull_request_target` is not supported.
 - **Template and details.** See [Fork pull requests](wiki/Fork-pull-requests.md) for the caller template, what a fork author controls and what the publisher refuses.
 
 ### Self-hosted runners

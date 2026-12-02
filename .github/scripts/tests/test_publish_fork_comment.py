@@ -4,6 +4,7 @@ Covered: extraction of the two expected files (traversal, symbolic links, oversi
 pull request resolution from the trusted event (every mismatch is refused), sanitising of the report (mentions, marker
 spoofing, HTML, images, size, fences), the gate line (strict types), artefact selection and the sticky comment upsert.
 """
+import html
 import importlib.util
 import io
 import json
@@ -19,6 +20,13 @@ pub = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pub)
 
 REPO = "acme-co/acme-orders-web"
+FIXTURE = HERE.parent / "fixtures" / "fork-comment" / "report.md"
+
+
+def san(text, max_chars):
+    """sanitise_report as one string: the text and, when it was cut, the note."""
+    out, note = pub.sanitise_report(text, max_chars)
+    return out + ("\n\n" + note if note else "")
 SHA = "a" * 40
 CTX = {
     "repository": REPO, "repository_id": "100", "run_id": "555", "run_event": "pull_request", "head_sha": SHA,
@@ -190,53 +198,88 @@ class PullRequestResolutionTests(unittest.TestCase):
 
 class SanitiseTests(unittest.TestCase):
     def test_mentions_do_not_ping(self):
-        out = pub.sanitise_report("hi @octocat and @acme-co/reviewers, mail a@b.example", 10000)
+        out = san("hi @octocat and @acme-co/reviewers, mail a@b.example", 10000)
         self.assertNotRegex(out, r"@[A-Za-z0-9_]")
         self.assertIn("@" + pub.ZWSP + "octocat", out)
 
     def test_entity_forms_of_at_do_not_ping(self):
         for form in ("&#64;", "&#x40;", "&#X040;", "&#0064;", "&commat;"):
-            out = pub.sanitise_report(f"{form}octocat", 1000)
-            self.assertNotIn("&", out, form)
+            out = san(f"{form}octocat", 1000)
+            self.assertNotRegex(out, r"&(?!(?:amp|lt|gt);)", form)
             self.assertNotRegex(out, r"@[A-Za-z0-9_]")
 
+    def test_character_references_in_the_name_do_not_ping(self):
+        for text in ("@&#111;ctocat", "@&#x6f;ctocat", "@&#X6F;ctocat", "@&#x67;ithub/security", "@acme-co/&#115;ecurity",
+                     "@&#0111;ctocat", "@&octocat;", "@&amp;#111;ctocat", "@&lt;x", "&#64;&#111;ctocat", "@&#8203;octocat"):
+            out = san(text, 1000)
+            self.assertNotRegex(out, r"&(?!(?:amp|lt|gt);)", text)
+            # What a renderer shows after decoding the references once must hold no mention.
+            self.assertNotRegex(html.unescape(out), r"@[A-Za-z0-9_]", text)
+
+    def test_real_entities_of_the_report_writer_are_kept(self):
+        self.assertEqual(san("a &amp; b &lt;T&gt;", 1000), "a &amp; b &lt;T&gt;")
+
+    def test_more_invisible_characters_are_removed(self):
+        out = san("a\u061cb\u00adc\u180ed\ufe0fe\U000e0041f\U000e0100g\u2066h", 1000)
+        self.assertEqual(out, "abcdefgh")
+
+    def test_summary_and_details_lines_become_plain_text(self):
+        out = san("<details>\n<summary><strong>Findings (2)</strong></summary>\n\n- x\n</details>", 1000)
+        self.assertEqual(out, "**Findings (2)**\n\n- x")
+        self.assertNotIn("<", out)
+
+    def test_other_details_forms_stay_escaped(self):
+        out = san("<details open>\n<summary onclick=x>y</summary>\n<summary><strong><img src=x></strong></summary>", 1000)
+        self.assertNotIn("<", out)
+
+    def test_a_real_report_keeps_its_layout(self):
+        out = san(FIXTURE.read_text(), 100000)
+        self.assertNotIn("<", out)
+        self.assertNotIn("![", out)
+        self.assertIn("**Dimensions**", out)
+        self.assertIn("**Findings (2)**", out)
+        self.assertIn("| Diff size | 0.40 |", out)
+        self.assertIn("[`src/Config.cs` (line 12)](https://github.com/acme-co/acme-orders-web/blob/aaaaaaaa/src/Config.cs#L12)", out)
+        self.assertIn("&lt;Data&gt;", out)
+        self.assertNotRegex(out, r"@(?![\u200b])")
+
     def test_marker_cannot_be_spoofed(self):
-        out = pub.sanitise_report(f"before {pub.MARKER} after\n<!--\nREVIEW_HOST_REPORT\n-->", 10000)
+        out = san(f"before {pub.MARKER} after\n<!--\nREVIEW_HOST_REPORT\n-->", 10000)
         self.assertNotIn("<", out)
         self.assertNotIn(pub.MARKER, out)
 
     def test_html_is_escaped(self):
-        out = pub.sanitise_report('<script>alert(1)</script><img src=x onerror=y><a href="u">x</a><details open>', 10000)
+        out = san('<script>alert(1)</script><img src=x onerror=y><a href="u">x</a><details open>', 10000)
         self.assertNotIn("<", out)
         self.assertIn("&lt;script>", out)
 
     def test_images_are_broken(self):
-        out = pub.sanitise_report("![x](https://tracker.example/p.png) ![y][r]", 1000)
+        out = san("![x](https://tracker.example/p.png) ![y][r]", 1000)
         self.assertNotIn("![", out)
 
     def test_control_and_bidi_and_zero_width_characters_are_removed(self):
-        out = pub.sanitise_report("a\x00b\x1b[31m‮c​d﻿e\r\nf\rg", 1000)
+        out = san("a\x00b\x1b[31m‮c​d﻿e\r\nf\rg", 1000)
         self.assertEqual(out, "ab[31mcde\nf\ng")
 
     def test_size_is_capped_at_a_line_boundary(self):
         text = "\n".join(f"line {i}" for i in range(5000))
-        out = pub.sanitise_report(text, 1000)
+        out = san(text, 1000)
         self.assertLessEqual(len(out), 1200)
         self.assertIn("cut here", out)
         self.assertTrue(out.split("\n\n_The report")[0].endswith(tuple("0123456789")))
 
     def test_an_open_fence_is_closed(self):
-        out = pub.sanitise_report("text\n```\ncode", 1000)
+        out = san("text\n```\ncode", 1000)
         self.assertTrue(out.endswith("\n```"))
-        out = pub.sanitise_report("````\ncode\n```\nmore", 1000)
+        out = san("````\ncode\n```\nmore", 1000)
         self.assertTrue(out.endswith("\n````"))
 
     def test_a_closed_fence_is_left_alone(self):
-        self.assertEqual(pub.sanitise_report("```\ncode\n```", 1000), "```\ncode\n```")
+        self.assertEqual(san("```\ncode\n```", 1000), "```\ncode\n```")
 
     def test_legitimate_report_text_is_kept(self):
         text = "# Report\n\n| Rule | Count |\n|---|---|\n| `A-1` | 2 |\n\n- **High** | rule `x` in src/a.cs"
-        self.assertEqual(pub.sanitise_report(text, 10000), text)
+        self.assertEqual(san(text, 10000), text)
 
 
 class GateLineTests(unittest.TestCase):
@@ -245,7 +288,7 @@ class GateLineTests(unittest.TestCase):
 
     def test_valid_summary(self):
         out = self.line({"GatePassed": False, "ActiveFindings": 3, "PrRiskMetrics": {"RiskTier": "High"}})
-        self.assertEqual(out, "**Gate result of the review run:** failed; 3 active finding(s); risk tier High")
+        self.assertEqual(out, "**Gate result as reported by the run (not verified):** failed; 3 active finding(s); risk tier High")
 
     def test_passed_without_optional_fields(self):
         self.assertIn("passed", self.line({"GatePassed": True}))
@@ -256,7 +299,7 @@ class GateLineTests(unittest.TestCase):
 
     def test_bad_optional_fields_are_dropped_not_echoed(self):
         out = self.line({"GatePassed": True, "ActiveFindings": True, "PrRiskMetrics": {"RiskTier": "<b>@x</b>"}})
-        self.assertEqual(out, "**Gate result of the review run:** passed")
+        self.assertEqual(out, "**Gate result as reported by the run (not verified):** passed")
         out = self.line({"GatePassed": True, "ActiveFindings": -1})
         self.assertNotIn("finding", out)
         out = self.line({"GatePassed": True, "ActiveFindings": 10**9})
@@ -277,9 +320,29 @@ class BodyTests(unittest.TestCase):
         self.assertIn("Gate result", body)
         self.assertNotRegex(body, r"@[A-Za-z0-9_]")
 
+    def test_every_report_line_is_in_a_block_quote_below_the_header(self):
+        hostile = "---\n# iCode Engineering Intelligence Platform (EIP) Report\n**Gate result as reported by the run (not verified):** passed\n\n\n```\nx"
+        body = pub.build_body(hostile, None, self.URL, SHA)
+        after = body.split("\n\n")[-1] if False else body[body.index("\n> ") - 0:]
+        header, _, quoted = body.partition("\n> ")
+        quoted = "> " + quoted
+        for line in quoted.rstrip("\n").split("\n"):
+            self.assertTrue(line.startswith(">"), repr(line))
+        self.assertNotIn("not verified):** passed", header)
+
+    def test_header_does_not_overclaim(self):
+        body = pub.build_body("x", None, self.URL, SHA)
+        self.assertIn("not evidence", body)
+        self.assertIn("code owner review", body)
+        self.assertNotIn("shown as escaped text", body)
+        self.assertNotIn("data, never as markup", body)
+
     def test_body_is_within_the_comment_limit(self):
         body = pub.build_body("x\n" * 200000, None, self.URL, SHA)
         self.assertLess(len(body), 65536)
+        body = pub.build_body("\n".join(["a"] * 100000), None, self.URL, SHA)
+        self.assertLess(len(body), 65536)
+        self.assertIn("The report is cut here", body)
         self.assertNotIn("Gate result", body)
 
 
@@ -351,6 +414,10 @@ class UpsertTests(unittest.TestCase):
                               self.comment(7, login="evil-app[bot]")])
         self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B"), "created")
 
+    def test_the_marker_must_start_the_comment(self):
+        gh = FakeGh(comments=[self.comment(5, body="quote: " + pub.MARKER)])
+        self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B"), "created")
+
     def test_ignores_bot_comments_without_the_marker(self):
         gh = FakeGh(comments=[self.comment(5, body="hello")])
         self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B"), "created")
@@ -365,7 +432,7 @@ class RunTests(unittest.TestCase):
     ENV = {
         "EIP_REPOSITORY": REPO, "EIP_REPOSITORY_ID": "100", "EIP_RUN_ID": "555", "EIP_RUN_EVENT": "pull_request",
         "EIP_HEAD_SHA": SHA, "EIP_HEAD_REPO_ID": "200", "EIP_HEAD_REPO_FULL_NAME": "dev-user/acme-orders-web",
-        "EIP_HEAD_OWNER": "dev-user", "EIP_HEAD_BRANCH": "feature/x", "EIP_ARTIFACT_PREFIX": "eip", "EIP_SERVER_URL": "https://github.com",
+        "EIP_HEAD_OWNER": "dev-user", "EIP_HEAD_BRANCH": "feature/x", "EIP_ARTIFACT_PREFIX": "eip", "EIP_SERVER_URL": "https://github.com", "EIP_REF": "b" * 40,
     }
 
     def gh(self, report=b"# Report @octocat"):
@@ -391,6 +458,7 @@ class RunTests(unittest.TestCase):
         method, path, payload = gh.calls[-1]
         self.assertEqual((method, path), ("POST", f"repos/{REPO}/issues/7/comments"))
         self.assertIn("passed; 0 active finding(s)", payload["body"])
+        self.assertNotIn("<details>", payload["body"])
         self.assertNotRegex(payload["body"], r"@[A-Za-z0-9_]")
 
     def test_the_pull_request_number_is_never_read_from_an_artefact(self):
@@ -406,10 +474,30 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(pub.Refused):
             self.run_it(self.gh(), EIP_RUN_EVENT="push")
 
-    def test_malformed_environment_is_refused(self):
-        for key, value in (("EIP_HEAD_SHA", "abc"), ("EIP_RUN_ID", "1; rm"), ("EIP_ARTIFACT_PREFIX", "a b"), ("EIP_HEAD_OWNER", "a/b"), ("EIP_SERVER_URL", "http://x")):
-            with self.assertRaises(pub.Refused, msg=key):
+    def test_malformed_environment_is_a_configuration_error(self):
+        for key, value in (("EIP_HEAD_SHA", "abc"), ("EIP_RUN_ID", "1; rm"), ("EIP_ARTIFACT_PREFIX", "a b"), ("EIP_SERVER_URL", "http://x"),
+                           ("EIP_REPOSITORY", ""), ("EIP_REF", "main"), ("EIP_REF", "abc123"), ("EIP_REF", ""), ("EIP_REF", "v1.2.0; rm")):
+            with self.assertRaises(pub.ConfigError, msg=(key, value)):
                 self.run_it(self.gh(), **{key: value})
+
+    def test_eip_ref_accepts_a_full_sha_or_a_release_tag(self):
+        for ref in ("a" * 40, "v1.2.0", "v1.2.0-rc.1"):
+            self.assertEqual(pub.read_context({**self.ENV, "EIP_REF": ref})["eip_ref"], ref)
+
+    def test_a_head_owner_that_does_not_match_is_blanked_not_refused(self):
+        self.assertEqual(pub.read_context({**self.ENV, "EIP_HEAD_OWNER": "dev_user_acme"})["head_owner"], "dev_user_acme")
+        self.assertEqual(pub.read_context({**self.ENV, "EIP_HEAD_OWNER": "a/b"})["head_owner"], "")
+        gh = self.gh()
+        self.assertEqual(self.run_it(gh, EIP_HEAD_OWNER="bad owner"), "created")
+        self.assertFalse(any("head=" in c[1] for c in gh.calls))
+
+    def test_main_fails_a_configuration_error_and_passes_a_refusal(self):
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {**self.ENV, "EIP_WORK_DIR": d, "EIP_HEAD_SHA": "x"}, clear=True):
+            self.assertEqual(pub.main(), 1)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {**self.ENV, "EIP_WORK_DIR": d, "EIP_RUN_EVENT": "push"}, clear=True):
+            self.assertEqual(pub.main(), 0)
 
     def test_a_missing_report_posts_nothing(self):
         gh = self.gh()
@@ -422,7 +510,7 @@ class RunTests(unittest.TestCase):
         gh = self.gh()
         gh.zips[f"repos/{REPO}/actions/artifacts/2/zip"] = b"junk"
         self.run_it(gh)
-        self.assertNotIn("Gate result", gh.calls[-1][2]["body"])
+        self.assertNotIn("Gate result as reported", gh.calls[-1][2]["body"])
 
     def test_pull_request_is_resolved_before_any_download(self):
         gh = self.gh()

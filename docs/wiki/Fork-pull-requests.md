@@ -11,11 +11,11 @@ A pull request from a fork runs with a read-only token and no secrets, so the re
 3. It finds the pull request from the trusted event, not from the artefacts.
 4. It downloads the `<artifact-prefix>-report` and `<artifact-prefix>-run-summary` artefacts of that run, reads `report.md` and `run-summary.json` from them in memory, escapes the report and posts or updates the one sticky comment.
 
-It reports no check and never gates. The gate is the check of the review job.
+It reports no check and never gates.
 
 ## Caller template
 
-Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Replace `EIP_REF` as in the [workflow template](../workflow-template.yml): use the same pinned `EIP_REF` for `uses:` and `eip-ref`, and the same `artifact-prefix` as the review workflow.
+Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref` (the script refuses an `eip-ref` that is neither a 40-character SHA nor a `v*` tag), and use the same `artifact-prefix` as the review workflow.
 
 ```yaml
 name: EIP Fork Comment
@@ -36,9 +36,9 @@ concurrency:
 jobs:
   publish:
     name: EIP publish fork comment
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-publish-fork-comment.yml@EIP_REF
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-publish-fork-comment.yml@0123456789abcdef0123456789abcdef01234567 # v1.2.0
     with:
-      eip-ref: EIP_REF
+      eip-ref: 0123456789abcdef0123456789abcdef01234567
       artifact-prefix: eip
     # Only when EIP is private or in another organisation that this repository's token cannot read:
     # secrets:
@@ -63,28 +63,40 @@ A `workflow_run` workflow runs from the default branch of your repository, so it
 | Zip content | The zip holds anything other than the one expected file: another name, a second entry, a directory, a path separator or `..`, an absolute path, a symbolic link or other special file, an encrypted entry, or a file over the cap (512 KB for the report, 256 KB for the summary). Nothing is extracted to disk and there is no `unzip` |
 | Existing comments | Only a comment written by `github-actions[bot]` that carries the sticky marker is updated. A comment of a person or another app that copies the marker is ignored |
 
-**What the publisher does to the report.** The text is shown as data, never as markup:
+**What the publisher does to the report.** It neutralises the active parts and leaves the rest as it is:
 
-- control, bidirectional and zero-width characters are removed;
-- every `<` becomes `&lt;`, so no tag, HTML comment or script survives, and the sticky marker cannot be spoofed or split;
-- every `@name` and every entity form of `@` gets a zero-width space after the `@`, so nobody is notified;
+- control, bidirectional, zero-width, variation-selector and tag characters are removed;
+- every `<` becomes `&lt;` (the `<details>` and `<summary>` lines of the report writer become plain text), so no tag, HTML comment or script survives, and the sticky marker cannot be spoofed or split;
+- every `&` that does not start `&amp;`, `&lt;` or `&gt;` is escaped, so a character reference cannot spell out a mention, and every `@name` gets a zero-width space after the `@`, so nobody is notified;
 - Markdown images are broken, so the fork cannot make GitHub load an image;
-- the text is cut to fit the comment limit, and an open code fence is closed.
+- the text is cut to fit the comment limit and an open code fence is closed;
+- every line sits in one block quote below the trusted header, so the fork's text cannot imitate the header.
 
-`run-summary.json` supplies one line only, the gate result, from `GatePassed` (a boolean), `ActiveFindings` (an integer from 0 to 1,000,000) and `PrRiskMetrics.RiskTier` (`Low`, `Medium` or `High`). A value of another type or outside the list is dropped, and no text of the file is copied into the comment.
+Not neutralised: headings, bold, tables, task lists, alerts and links render as written, and issue references (`#123`, `owner/repo#1`) still link. Treat a link in the comment as you treat a link in any comment from the pull request's author.
+
+`run-summary.json` supplies one line only, the gate result as the run reported it, from `GatePassed` (a boolean), `ActiveFindings` (an integer from 0 to 1,000,000) and `PrRiskMetrics.RiskTier` (`Low`, `Medium` or `High`). A value of another type or outside the list is dropped, and no text of the file is copied into the comment. The line says it is reported by the run and not verified.
 
 **What the publisher does not do.**
 
 - It does not check out or run anything from the fork, does not run the Review Host and does not read any other artefact.
 - It does not decide a gate or report a check.
-- It cannot prove that the report is true. The fork's own workflow produced it, so a fork author can make it say "passed". The comment says so, and the required EIP check, which runs the review from the policy on the base commit, is the gate. Treat the comment as a convenience for reviewers, not as evidence.
+- It cannot prove that the report is true. The fork's own workflow produced it, so its author can make it say "passed", and the comment says so.
 - It does not delete comments.
+
+## The required check and the fork's workflow file
+
+A pull request run uses the caller workflow file of the pull request, so a fork can change the job that produces the EIP check: a body of `exit 0` under the same job name turns a required status check green. The comment is therefore no stronger than that check, and the check is trustworthy only when the caller workflow is protected:
+
+- `CODEOWNERS` with required code owner review on `.github/workflows/` and `.github/eip/`, or an organisation ruleset with required workflows.
+
+This holds for every pull request, not only for forks; see [Caution: a pull request can change the caller workflow](Adoption-2-Enforce.md#caution-a-pull-request-can-change-the-caller-workflow) and [How the reusable workflow stays safe across repositories](../cross-repo-consumption.md#4-how-the-reusable-workflow-stays-safe-across-repositories). The fork's workflow can also use the name that `workflows:` lists to start the publisher with artefacts of its choosing, which is why the publisher trusts nothing in them.
 
 ## Limits
 
 - The comment appears after the review run completes, as the `workflow_run` workflow starts later than the review.
 - A fork that renames or edits its review workflow so that it no longer matches `workflows:` gets no comment.
 - Bare URLs and Markdown links in the report stay clickable, as in every EIP comment.
+- After a re-run of the review run, the artefact listing can hold more than one artefact of the same name. The publisher refuses that and posts nothing. This path has not been checked live.
 
 ## Verification
 

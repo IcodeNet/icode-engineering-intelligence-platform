@@ -42,6 +42,9 @@ class ForkCommentWorkflowTests(unittest.TestCase):
         for u in uses:
             self.assertRegex(u, PIN, u)
 
+    def test_checkout_pin_has_a_version_comment(self):
+        self.assertRegex(TEXT, r"uses: actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+\n")
+
     def test_the_only_checkout_is_the_eip_repository_at_the_input_ref(self):
         checkouts = [s for s in STEPS if s.get("uses", "").startswith("actions/checkout@")]
         self.assertEqual(len(checkouts), 1)
@@ -69,7 +72,7 @@ class ForkCommentWorkflowTests(unittest.TestCase):
         step = next(s for s in STEPS if "run" in s)
         env = step["env"]
         for key in ("EIP_RUN_ID", "EIP_RUN_EVENT", "EIP_HEAD_SHA", "EIP_HEAD_REPO_ID", "EIP_HEAD_REPO_FULL_NAME", "EIP_HEAD_OWNER",
-                    "EIP_HEAD_BRANCH", "EIP_ARTIFACT_PREFIX", "EIP_REPOSITORY", "EIP_REPOSITORY_ID", "EIP_WORK_DIR", "GH_TOKEN"):
+                    "EIP_HEAD_BRANCH", "EIP_REF", "EIP_ARTIFACT_PREFIX", "EIP_REPOSITORY", "EIP_REPOSITORY_ID", "EIP_WORK_DIR", "GH_TOKEN"):
             self.assertIn(key, env)
         self.assertEqual(env["GH_TOKEN"], "${{ github.token }}")
 
@@ -102,6 +105,40 @@ class ForkCommentWorkflowTests(unittest.TestCase):
             self.assertIn(member, script)
         self.assertIn('MARKER = "<!-- REVIEW_HOST_REPORT -->"', script)
         self.assertIn('const marker = "<!-- REVIEW_HOST_REPORT -->";', review)
+
+
+class CallerTemplateTests(unittest.TestCase):
+    """The caller template of the wiki page parses and keeps the trust boundary."""
+
+    @classmethod
+    def setUpClass(cls):
+        page = (ROOT / "docs/wiki/Fork-pull-requests.md").read_text()
+        blocks = re.findall(r"```yaml\n(.*?)```", page, re.S)
+        cls.template_text = next(b for b in blocks if "workflow_run" in b)
+        cls.template = yaml.safe_load(cls.template_text)
+
+    def test_trigger_is_workflow_run_completed(self):
+        trigger = self.template.get("on", self.template.get(True))
+        self.assertEqual(list(trigger), ["workflow_run"])
+        self.assertEqual(trigger["workflow_run"]["types"], ["completed"])
+        self.assertTrue(trigger["workflow_run"]["workflows"])
+
+    def test_permissions_are_exactly_the_two(self):
+        self.assertEqual(self.template["permissions"], EXPECTED_PERMISSIONS)
+
+    def test_uses_and_eip_ref_are_the_same_full_sha_with_a_version_comment(self):
+        job = self.template["jobs"]["publish"]
+        uses, ref = job["uses"], job["with"]["eip-ref"]
+        self.assertTrue(uses.startswith("IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-publish-fork-comment.yml@"))
+        self.assertEqual(uses.split("@")[1], ref)
+        self.assertRegex(ref, r"^[0-9a-f]{40}$")
+        self.assertRegex(self.template_text, r"eip-publish-fork-comment\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+")
+
+    def test_inputs_exist_in_the_reusable_workflow(self):
+        job = self.template["jobs"]["publish"]
+        declared = on()["workflow_call"]["inputs"]
+        for key in job["with"]:
+            self.assertIn(key, declared)
 
 
 if __name__ == "__main__":

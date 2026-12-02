@@ -36,11 +36,16 @@ BODY_CAP = 60000                   # characters of the comment (GitHub allows 65
 MAX_COMMENT_PAGES = 30
 REPORT_NAME = "report.md"
 SUMMARY_NAME = "run-summary.json"
-ZWSP = "​"
+ZWSP = "\u200b"
+CUT_NOTE = "_The report is cut here. The full report is in the artefact of the run._"
 
 
 class Refused(Exception):
-    """The input is not acceptable. Nothing is posted; the run ends cleanly with a warning."""
+    """The input from the fork is not acceptable. Nothing is posted; the run ends cleanly with a warning."""
+
+
+class ConfigError(Exception):
+    """A trusted value (event field or workflow input) is missing or malformed: a wiring fault, so the run fails."""
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -102,33 +107,57 @@ def _safe_repr(text):
 
 # Control characters except tab and newline, C1 controls, bidirectional overrides and isolates, zero-width characters, the
 # byte order mark and the Unicode line and paragraph separators.
-_UNSAFE_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f​-‏ -‮⁠-⁩﻿]")
+# Also the Arabic letter mark, the soft hyphen, the Mongolian vowel separator, the variation selectors and the tag block.
+_UNSAFE_CHARS = re.compile(
+    "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u0080-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069"
+    "\\ufe00-\\ufe0f\\ufeff\\U000e0000-\\U000e007f\\U000e0100-\\U000e01ef]"
+)
+_BARE_AMP = re.compile(r"&(?!(?:amp|lt|gt);)")
+_DETAILS_LINE = re.compile(r"^(?:<details>|</details>)$")
+_SUMMARY_LINE = re.compile(r"^<summary><strong>(.*)</strong></summary>$")
 _AT_ENTITY = re.compile(r"&(?:#0*64|#[xX]0*40|commat);")
 _AT_NAME = re.compile(r"@(?=[A-Za-z0-9_])")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
 def sanitise_report(text, max_chars):
-    """Make untrusted report text safe to post: data, not markup.
+    """Neutralise the active parts of untrusted report text. Formatting and links still render.
 
-    - control, bidirectional and zero-width characters are removed;
-    - every `<` becomes `&lt;`, so no tag, comment, script or marker survives as HTML;
-    - every `@` that starts a name (and the entity forms of `@`) gets a zero-width space after it, so nobody is notified;
+    - control, bidirectional, zero-width, variation-selector and tag characters are removed;
+    - `&#64;` and the other entity forms of `@` become `@` plus a zero-width space, and every other `&` that does not start
+      `&amp;`, `&lt;` or `&gt;` becomes `&amp;`, so no character reference (such as the `&#111;` in `@&#111;ctocat`) is decoded;
+    - the lines `<details>` and `</details>` are dropped and `<summary><strong>X</strong></summary>` becomes `**X**`, the
+      only HTML that the report writer emits; every other `<` becomes `&lt;`, so no tag, comment, script or marker survives;
+    - every `@` that starts a name gets a zero-width space after it, so nobody is notified;
     - Markdown images are broken (`![` becomes `!\\[`), so the fork cannot make GitHub load an image;
     - the text is cut at a line boundary to `max_chars`, and an open code fence is closed.
     """
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = _UNSAFE_CHARS.sub("", text)
-    text = text.replace("<", "&lt;")
     text = _AT_ENTITY.sub("@" + ZWSP, text)
+    text = _BARE_AMP.sub("&amp;", text)
+    text = "\n".join(_plain_line(line) for line in text.split("\n") if not _DETAILS_LINE.match(line))
+    text = text.replace("<", "&lt;")
     text = _AT_NAME.sub("@" + ZWSP, text)
     text = text.replace("![", "!\\[")
     note = ""
     if len(text) > max_chars:
         cut = text.rfind("\n", 0, max_chars)
         text = text[: cut if cut > 0 else max_chars]
-        note = "\n\n_The report is cut here. The full report is in the artefact of the run._"
-    return _close_fence(text.rstrip("\n")) + note
+        note = CUT_NOTE
+    return _close_fence(text.rstrip("\n")), note
+
+
+def _plain_line(line):
+    match = _SUMMARY_LINE.match(line)
+    if match and "<" not in match.group(1):
+        return "**" + match.group(1) + "**"
+    return line
+
+
+def quote_block(text):
+    """Put every line in a block quote, so the fork's text cannot break out below the trusted header."""
+    return "\n".join(("> " + line) if line else ">" for line in text.split("\n"))
 
 
 def _close_fence(text):
@@ -172,27 +201,38 @@ def gate_line(summary_bytes):
     tier = metrics.get("RiskTier") if isinstance(metrics, dict) else None
     if isinstance(tier, str) and tier in ("Low", "Medium", "High"):
         parts.append(f"risk tier {tier}")
-    return "**Gate result of the review run:** " + "; ".join(parts)
+    return "**Gate result as reported by the run (not verified):** " + "; ".join(parts)
+
+
+DOC_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/wiki/Fork-pull-requests.md"
 
 
 def build_body(report_text, summary_bytes, run_url, head_sha):
-    """The comment body: the sticky marker once, a fixed header, the gate line, then the sanitised report."""
+    """The comment body: the sticky marker once, a fixed header, the reported gate line, then the report in a block quote."""
     lines = [
         MARKER,
         "# iCode Engineering Intelligence Platform (EIP) Report",
         "",
         f"**Fork pull request.** Published by a separate workflow from the review run [`{run_url.rsplit('/', 1)[-1]}`]({run_url}) "
-        f"for commit `{head_sha[:12]}`. The text below was produced by the pull request's own workflow run and is shown as "
-        "escaped text. The required EIP check is the gate; this comment never gates.",
+        f"for commit `{head_sha[:12]}`. The quoted report and the gate result below come from files that the pull request's "
+        "own workflow run uploaded, so its author controls them and they are not evidence. HTML, mentions and images are "
+        "neutralised; formatting and links still render. This comment never gates. The required EIP check is trustworthy only "
+        "when the caller workflow is protected (code owner review on `.github/workflows/` and `.github/eip/`, or an organisation "
+        f"ruleset with required workflows); see [Fork pull requests]({DOC_URL}).",
         "",
     ]
     gate = gate_line(summary_bytes)
     if gate:
         lines += [gate, ""]
     header = "\n".join(lines) + "\n"
-    report = sanitise_report(report_text, BODY_CAP - len(header) - 200)
-    body = header + report + "\n"
-    if body.count(MARKER) != 1 or not body.startswith(MARKER) or len(body) > BODY_CAP:
+    budget = BODY_CAP - len(header) - 400
+    for _ in range(6):
+        text, note = sanitise_report(report_text, budget)
+        body = header + quote_block(text) + ("\n\n" + note if note else "") + "\n"
+        if len(body) <= BODY_CAP:
+            break
+        budget -= len(body) - BODY_CAP + 200
+    if not body.startswith(MARKER) or body.count(MARKER) != 1 or len(body) > BODY_CAP:
         raise Refused("the comment body failed its own checks")
     return body
 
@@ -326,7 +366,7 @@ def upsert_comment(gh, repo, number, body):
         comments = gh.api(f"repos/{repo}/issues/{number}/comments?per_page=100&page={page}") or []
         for comment in comments:
             user = comment.get("user") or {}
-            if user.get("login") == BOT_LOGIN and user.get("type") == "Bot" and MARKER in (comment.get("body") or ""):
+            if user.get("login") == BOT_LOGIN and user.get("type") == "Bot" and (comment.get("body") or "").startswith(MARKER):
                 own.append(comment)
         if len(comments) < 100:
             break
@@ -351,8 +391,9 @@ _PATTERNS = {
     "head_sha": r"[0-9a-f]{40}",
     "artifact_prefix": r"[A-Za-z0-9._-]{1,64}",
     "server_url": r"https://[A-Za-z0-9.-]{1,100}",
-    "head_owner": r"[A-Za-z0-9-]{1,39}",
 }
+_OWNER = r"[A-Za-z0-9_-]{1,60}"
+_REF = r"[0-9a-f]{40}|v[0-9A-Za-z][0-9A-Za-z.+-]{0,59}"
 _ENV = {
     "repository": "EIP_REPOSITORY",
     "repository_id": "EIP_REPOSITORY_ID",
@@ -365,6 +406,7 @@ _ENV = {
     "head_branch": "EIP_HEAD_BRANCH",
     "artifact_prefix": "EIP_ARTIFACT_PREFIX",
     "server_url": "EIP_SERVER_URL",
+    "eip_ref": "EIP_REF",
 }
 
 
@@ -372,7 +414,11 @@ def read_context(environ):
     ctx = {key: environ.get(var, "") for key, var in _ENV.items()}
     for key, pattern in _PATTERNS.items():
         if not re.fullmatch(pattern, ctx[key]):
-            raise Refused(f"{_ENV[key]} is missing or malformed")
+            raise ConfigError(f"{_ENV[key]} is missing or malformed")
+    if not re.fullmatch(_REF, ctx["eip_ref"]):
+        raise ConfigError("EIP_REF must be a full 40-character commit SHA or a v* release tag")
+    if not re.fullmatch(_OWNER, ctx["head_owner"]):
+        ctx["head_owner"] = ""
     if len(ctx["head_branch"]) > 250 or "\n" in ctx["head_branch"] or "\r" in ctx["head_branch"]:
         ctx["head_branch"] = ""
     return ctx
@@ -416,7 +462,7 @@ def main():
     except Refused as err:
         print(f"::warning title=EIP fork comment not posted::{err}")
         return 0
-    except Exception as err:  # an API or I/O failure: fail the job so it is visible
+    except Exception as err:  # a configuration, API or I/O failure: fail the job so it is visible
         print(f"::error::{err.__class__.__name__}: {err}")
         return 1
     return 0

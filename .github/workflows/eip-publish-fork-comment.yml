@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       eip-ref:
-        description: "EIP repo ref (a commit SHA, tag or branch) that supplies the publisher script. The commit SHA of a release tag is the recommended pin. Use the same value as the eip-ref of the review workflow."
+        description: "EIP repo ref (a commit SHA, tag or branch) that supplies the publisher script. Pin the full commit SHA of a release tag; the script accepts a 40-character SHA or a v* tag and refuses anything else. Use the same value as the eip-ref of the review workflow."
         required: true
         type: string
       artifact-prefix:
@@ -45,7 +45,7 @@ jobs:
     steps:
       # The EIP repository at a pinned ref, only for the publisher script. This is not the pull request: nothing of the fork is checked out.
       - name: Checkout the EIP publisher script
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}
@@ -67,6 +67,7 @@ jobs:
           EIP_HEAD_REPO_FULL_NAME: ${{ github.event.workflow_run.head_repository.full_name }}
           EIP_HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
           EIP_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EIP_REF: ${{ inputs.eip-ref }}
           EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           EIP_SERVER_URL: ${{ github.server_url }}
           EIP_WORK_DIR: ${{ runner.temp }}/eip-fork-comment
