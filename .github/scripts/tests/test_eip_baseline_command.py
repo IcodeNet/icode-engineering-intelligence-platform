@@ -207,7 +207,7 @@ class CheckModeTests(unittest.TestCase):
     def test_fork_reply_is_the_fixed_message(self):
         gh = FakeGh()
         body = cmd.run_reply(gh, {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "fork-pr", "EIP_FINGERPRINT": FP})
-        self.assertEqual(body, "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository or after merge.")
+        self.assertEqual(body, "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository, or add the entry to the decisions file in a pull request.")
 
     def test_artefacts_are_looked_up_through_the_runs_of_the_head_commit(self):
         gh = check_gh()

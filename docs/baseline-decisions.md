@@ -82,7 +82,7 @@ The workflow acts only when all of these hold:
 - the pull request comes from a branch of this repository, not from a fork;
 - the id is the v2 fingerprint of a finding in the `findings.json` artefact of a run on the pull request's current head commit.
 
-The id check means something only for a pull request from a branch of this repository. On a fork pull request, the review run's artefacts come from a workflow run whose files the fork controls, so the fork could plant any fingerprint or rule name. A command on a fork pull request is therefore refused with the reply "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository or after merge." Even on a pull request of this repository, the artefact shows what that run reported, not what is in the code: the decisions pull request is the review step.
+The id check means something only for a pull request from a branch of this repository. On a fork pull request, the review run's artefacts come from a workflow run whose files the fork controls, so the fork could plant any fingerprint or rule name. A command on a fork pull request is therefore refused with the reply "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository, or add the entry to the decisions file in a pull request." Even on a pull request of this repository, the artefact shows what that run reported, not what is in the code: the decisions pull request is the review step.
 
 ## Trust boundary
 

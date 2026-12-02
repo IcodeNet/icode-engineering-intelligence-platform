@@ -89,7 +89,7 @@ DOC_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/b
 
 REJECTIONS = {
     "not-open": "the pull request is not open",
-    "fork-pr": "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository or after merge.",
+    "fork-pr": "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository, or add the entry to the decisions file in a pull request.",
     "no-artefact": "no findings artefact exists for the pull request's head commit (the review may not have run yet, or its artefacts expired)",
     "unknown-id": "the finding id is not in the findings of the pull request's head commit",
     "no-reason": "`/eip dismiss` needs a reason after the finding id",
