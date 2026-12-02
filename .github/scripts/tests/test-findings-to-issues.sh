@@ -62,7 +62,7 @@ t() {
   local name="$1" ok=0 a seg=(); shift
   for a in "$@" '&&'; do
     if [[ "${a}" == '&&' ]]; then
-      if [[ "${seg[0]}" == '!' ]]; then ! "${seg[@]:1}" || ok=1; else "${seg[@]}" || ok=1; fi
+      if [[ "${seg[0]}" == '!' ]]; then ! "${seg[@]:1}" > /dev/null || ok=1; else "${seg[@]}" > /dev/null || ok=1; fi
       seg=()
     else
       seg+=("${a}")
@@ -122,7 +122,7 @@ reset
 jq -n '[range(0;100) | {number: ., body: "x"}]' > "${root}/page-1.json"
 jq -n '[range(0;100) | {number: ., body: "x"}]' > "${root}/page-2.json"
 run --repo acme-co/acme-orders-web --findings "${root}/findings.json" --max-pages 2
-t "the page cap stops the search with a warning" ! grep -q 'page=3' "${root}/gh-calls.log" '&&' grep -q 'read 2 page(s)' "${root}/out.log"
+t "the page cap stops the search with a warning" ! grep -q 'page=3' "${root}/gh-calls.log" '&&' grep -q 'read 2 page(s)' "${root}/out.log" '&&' grep -q 'duplicate issue is possible' "${root}/out.log"
 
 # Cap per run.
 reset
@@ -157,12 +157,66 @@ reset
 GH_STUB_FAIL=create run --repo acme-co/acme-orders-web --findings "${root}/findings.json"
 t "a failed create exits 1 and counts" [ ${rc} -eq 1 ] '&&' grep -q '3 failed' "${root}/out.log"
 
+# Titles, long messages, bidi controls and trusted authors.
+reset
+long="$(head -c 70000 /dev/zero | tr '\0' 'x')"
+tl="$(head -c 400 /dev/zero | tr '\0' 'T')"
+jq -n --arg long "${long}" --arg tl "${tl}" '{findings: [
+  {severity: "Major", Rule: "Long", Message: $long, File: "src/A.cs", Line: 1, Fingerprint: "long0001", status: "new"},
+  {severity: "Major", Rule: "Amp", Message: ($long | gsub("x"; "&")), File: "src/B.cs", Line: 1, Fingerprint: "long0002", status: "new"},
+  {severity: "Major", Rule: "Multi\nLine", Message: "m", File: "src/@C.cs\u2028x\u202ey", Line: 1, Fingerprint: "title001", status: "new"},
+  {severity: "Major", Rule: $tl, Message: "m![img](http://example.test/i.png)", File: "src/D.cs", Line: 1, Fingerprint: "title002", status: "new"}]}' > "${root}/long.json"
+run --repo acme-co/acme-orders-web --findings "${root}/long.json"
+t "a long message keeps every body under 60,000 characters and says it was cut" [ ${rc} -eq 0 ] '&&' [ "$(jq -s '[.[] | select(.title | startswith("EIP: Long") or startswith("EIP: Amp")) | .body | length] | max' "${root}/payloads.log")" -lt 60000 ] '&&' jq -e -s '.[0].body | contains("[message cut]")' "${root}/payloads.log"
+t "a title has no newline, is at most 256 characters and is escaped" jq -e -s 'all(.[]; (.title | length) <= 256 and (.title | test("[\n\r\u2028\u2029\u202e]") | not)) and ([.[] | select(.title | contains("Multi"))][0].title | contains("&#64;C.cs") and contains("Multi Line"))' "${root}/payloads.log"
+t "a title over 250 characters is cut" jq -e -s '[.[] | select(.title | startswith("EIP: TTT"))][0].title | length == 250' "${root}/payloads.log"
+t "a bidi control is removed from the body" bash -c "! grep -q \$'\xe2\x80\xae' '${root}/payloads.log'"
+t "an image is neutralised" jq -e -s '[.[] | select(.title | startswith("EIP: TTT"))][0].body | contains("&#91;img&#93;") and (contains("![") | not)' "${root}/payloads.log"
+
+reset
+cat > "${root}/page-1.json" <<'JSON'
+[{"number": 1, "user": {"login": "someone-else"}, "body": "<!-- eip-fingerprint: bbbb2222 -->"},
+ {"number": 2, "user": {"login": "Github-Actions[bot]"}, "body": "<!-- eip-fingerprint: v2aaaa -->"}]
+JSON
+run --repo acme-co/acme-orders-web --findings "${root}/findings.json" --trusted-author 'github-actions[bot]'
+t "trusted author: a marker from another author does not suppress, one from the author does" [ ${rc} -eq 0 ] '&&' [ "$(posts)" = "2" ] '&&' grep -q 'bbbb2222' "${root}/payloads.log" '&&' ! grep -q 'v2aaaa' "${root}/payloads.log"
+reset
+cat > "${root}/page-1.json" <<'JSON'
+[{"number": 1, "user": {"login": "someone-else"}, "body": "<!-- eip-fingerprint: bbbb2222 -->"}]
+JSON
+run --repo acme-co/acme-orders-web --findings "${root}/findings.json"
+t "no trusted author: any author's marker counts" [ "$(posts)" = "2" ]
+reset
+echo '[1, 2]' > "${root}/page-1.json"
+run --repo acme-co/acme-orders-web --findings "${root}/findings.json"
+t "an entry that is not an issue prints a message, exits 1 and creates nothing" [ ${rc} -eq 1 ] '&&' [ "$(posts)" = "0" ] '&&' grep -q 'not an issue' "${root}/out.log"
+
 # Usage errors and a malformed findings file: exit 2 and no gh call.
 reset
-for bad in "" "--repo acme-co" "--repo ../etc/passwd" "--repo acme-co/acme-orders-web/extra" "--repo 'a b/c'" \
-  "--repo acme-co/x --min-severity High" "--repo acme-co/x --max-issues many" "--repo acme-co/x --label a/b" "--repo acme-co/x --bogus"; do
-  eval "run ${bad} --findings '${root}/findings.json'"
-  t "usage error exits 2: ${bad:-no repo}" [ ${rc} -eq 2 ]
+bad_cases=(
+  "no repo|"
+  "repo without name|--repo acme-co"
+  "repo with dots|--repo ../etc/passwd"
+  "repo with extra part|--repo acme-co/acme-orders-web/extra"
+  "repo with space|--repo a b/c"
+  "unknown severity|--repo acme-co/x --min-severity High"
+  "cap not a number|--repo acme-co/x --max-issues many"
+  "label with slash|--repo acme-co/x --label a/b"
+  "label with ampersand|--repo acme-co/x --label a&state=open"
+  "label with hash|--repo acme-co/x --label a#b"
+  "label with space|--repo acme-co/x --label a b"
+  "label with percent|--repo acme-co/x --label a%20b"
+  "author with slash|--repo acme-co/x --trusted-author a/b"
+  "unknown option|--repo acme-co/x --bogus"
+)
+for case in "${bad_cases[@]}"; do
+  IFS='|' read -r -a parts <<< "${case}"
+  IFS=' ' read -r -a args <<< "${parts[1]:-}"
+  # "repo with space" keeps the space inside one argument.
+  [[ "${parts[0]}" == "repo with space" ]] && args=(--repo "a b/c")
+  [[ "${parts[0]}" == "label with space" ]] && args=(--repo acme-co/x --label "a b")
+  run "${args[@]}" --findings "${root}/findings.json"
+  t "usage error exits 2: ${parts[0]}" [ ${rc} -eq 2 ]
 done
 echo '{ not json' > "${root}/bad.json"
 run --repo acme-co/acme-orders-web --findings "${root}/bad.json"

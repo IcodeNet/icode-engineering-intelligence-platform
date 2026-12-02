@@ -11,6 +11,7 @@
 #   --max-issues <n>        most issues created in one run (default 20); the rest is reported in a warning
 #   --max-pages <n>         most pages of 100 issues read for the dedupe search (default 10)
 #   --pr-url <url>          pull request URL to mention in each issue body
+#   --trusted-author <login> only issues created by this login count for the dedupe search (default: any author)
 #   --dry-run               print each issue that would be created and make no gh call (no dedupe search either)
 #   -h, --help              this text
 #
@@ -22,9 +23,11 @@
 # creates nothing. A fingerprint that appears twice in the file is created once. A search that fails stops the run before
 # any issue is created, so a failure never produces duplicates. Pull requests in the search result are ignored.
 #
-# Escaping: the text of a finding is untrusted. Control characters become a space, and `&`, `<`, `>`, `@`, `[`, `]` and `#`
+# Escaping: the text of a finding is untrusted. Control characters, line and paragraph separators and bidirectional
+# controls become a space, a title is escaped like a body, a body is kept under 60,000 characters (a long message is cut
+# with a note), and `&`, `<`, `>`, `@`, `[`, `]` and `#`
 # before a digit become character references, with every `&` escaped first, so a reference written in the finding stays
-# literal text and no @-mention, link, HTML or issue cross-reference is created.
+# literal text and no @-mention, markdown link or image, HTML tag or issue cross-reference is created.
 #
 # Authentication is whatever `gh` uses (GH_TOKEN or `gh auth login`). The token needs only the issues: write permission
 # of the repository; in GitHub Actions set `permissions: issues: write` and `GH_TOKEN: ${{ github.token }}`. The
@@ -41,6 +44,7 @@ label="eip"
 max_issues=20
 max_pages=10
 pr_url=""
+trusted_author=""
 dry_run=false
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -56,6 +60,7 @@ while [[ $# -gt 0 ]]; do
     --max-issues) need "$@"; max_issues="$2"; shift 2 ;;
     --max-pages) need "$@"; max_pages="$2"; shift 2 ;;
     --pr-url) need "$@"; pr_url="$2"; shift 2 ;;
+    --trusted-author) need "$@"; trusted_author="$2"; shift 2 ;;
     --dry-run) dry_run=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -72,6 +77,7 @@ esac
 [[ "${label}" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,49}$ ]] || die "--label must be 1 to 50 letters, digits, '.', '_', ':' or '-'"
 [[ "${max_issues}" =~ ^[0-9]+$ ]] || die "--max-issues must be a whole number"
 [[ "${max_pages}" =~ ^[1-9][0-9]*$ ]] || die "--max-pages must be a whole number of at least 1"
+[[ -z "${trusted_author}" || "${trusted_author}" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$ ]] || die "--trusted-author must be a GitHub login"
 command -v jq > /dev/null || die "jq is required"
 [[ -f "${findings}" ]] || die "findings file not found: ${findings}"
 jq -e '.findings | type == "array"' "${findings}" > /dev/null 2>&1 || die "${findings} is not a findings.json (no findings array)"
@@ -104,11 +110,16 @@ if [[ "${dry_run}" != true && -n "${candidates}" ]]; then
       echo "::error::the issue search of ${repo} returned something other than a list; no issue was created."
       exit 1
     fi
-    known+="$(jq -r '.[] | select(has("pull_request") | not) | (.body // "")
-      | scan("<!-- eip-fingerprint: ([A-Za-z0-9_-]+) -->") | .[0]' <<< "${response}")"$'\n'
+    if ! ids="$(jq -r --arg a "${trusted_author}" '.[] | select(has("pull_request") | not)
+      | select($a == "" or ((.user.login // "") | ascii_downcase) == ($a | ascii_downcase))
+      | (.body // "") | scan("<!-- eip-fingerprint: ([A-Za-z0-9_-]+) -->") | .[0]' <<< "${response}")"; then
+      echo "::error::the issue search of ${repo} holds an entry that is not an issue; no issue was created."
+      exit 1
+    fi
+    known+="${ids}"$'\n'
     [[ "$(jq 'length' <<< "${response}")" -ge 100 ]] || break
     if [[ ${page} -eq ${max_pages} ]]; then
-      echo "::warning::the dedupe search read ${max_pages} page(s) of 100 issues and stopped; older issues were not checked."
+      echo "::warning::the dedupe search read ${max_pages} page(s) of 100 issues and stopped; older issues were not checked, so a duplicate issue is possible."
     fi
   done
 fi
@@ -141,16 +152,17 @@ while IFS= read -r finding; do
   fi
 
   payload="$(jq -c --arg pr "${pr_url}" --arg fp "${fp}" --arg label "${label}" '
-    def plain: tostring | gsub("[\u0001-\u001f\u007f]"; " ");
+    def plain: tostring | gsub("[\u0001-\u001f\u007f\u0085\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; " ");
     def esc: plain | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
       | gsub("#(?<d>[0-9])"; "&#35;\(.d)") | gsub("@"; "&#64;") | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;");
+    def cut($n): if length > $n then .[0:$n] | sub("&[#A-Za-z0-9]*$"; "") else . end;
     {
-      title: ("EIP: \((.Rule // "finding") | plain) in \(if (.File // "") == "" then "PR" else (.File | plain) end)" | .[0:250]),
-      body: (((.Message // "") | esc)
-        + "\n\nSeverity: " + ((.severity // "") | esc)
-        + "\nSuggestion: " + ((.Suggestion // "n/a") | esc)
-        + "\nFile: " + ((.File // "-") | esc) + " line " + ((.Line // "-") | esc)
-        + (if $pr == "" then "" else "\nPR: " + ($pr | esc) end)
+      title: (("EIP: \((.Rule // "finding") | plain) in \(if (.File // "") == "" then "PR" else (.File | plain) end)" | esc) | cut(250)),
+      body: ((((.Message // "") | esc) as $m | if ($m | length) > 50000 then ($m | cut(50000)) + " [message cut]" else $m end)
+        + "\n\nSeverity: " + ((.severity // "") | esc | cut(100))
+        + "\nSuggestion: " + ((.Suggestion // "n/a") | esc | cut(5000))
+        + "\nFile: " + ((.File // "-") | esc | cut(1000)) + " line " + ((.Line // "-") | esc | cut(20))
+        + (if $pr == "" then "" else "\nPR: " + ($pr | esc | cut(1000)) end)
         + "\n\n<!-- eip-fingerprint: " + $fp + " -->"),
       labels: [$label]
     }' <<< "${finding}")" || die "could not build an issue from a finding"

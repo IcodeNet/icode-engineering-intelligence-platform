@@ -39,9 +39,9 @@ bash tools/integrations/findings-to-issues.sh --repo acme-co/acme-orders-web \
   --findings findings.json --min-severity Major --dry-run
 ```
 
-- **De-duplication.** Each issue body ends with the marker `<!-- eip-fingerprint: <FingerprintV2> -->` (`Fingerprint` when a finding has no `FingerprintV2`) and carries the label `eip` (`--label`). Before the first create the script reads the open and closed issues with that label (`gh api repos/<repo>/issues?labels=eip&state=all`, 100 per page, at most `--max-pages` pages, default 10) and skips every finding whose marker it finds, so a second run, or the next push, creates nothing. A fingerprint that appears twice in the file is created once. A search that fails stops the run before any issue is created; a search that reaches the page cap warns that older issues were not checked.
-- **Cap.** At most `--max-issues` issues are created per run (default 20); the run warns how many more findings qualify.
-- **Escaping.** The text of a finding is untrusted. Control characters become a space and every `&` is escaped first, then `<`, `>`, `@`, `[`, `]` and `#` before a digit become character references. A reference written in a finding (`@&#111;name`) stays literal text, and no @-mention, link, HTML tag or issue cross-reference is created. The fingerprint, the only value written unescaped, must match `[A-Za-z0-9_-]+` or the finding is skipped with a warning.
+- **De-duplication.** Each issue body ends with the marker `<!-- eip-fingerprint: <FingerprintV2> -->` (`Fingerprint` when a finding has no `FingerprintV2`) and carries the label `eip` (`--label`). Before the first create the script reads the open and closed issues with that label (`gh api repos/<repo>/issues?labels=eip&state=all`, 100 per page, at most `--max-pages` pages, default 10) and skips every finding whose marker it finds, so a second run, or the next push, creates nothing. A fingerprint that appears twice in the file is created once. A search that fails stops the run before any issue is created; a search that reaches the page cap warns that older issues were not checked and that a duplicate is possible (more than 1,000 labelled issues). `--trusted-author <login>` counts only markers in issues that this login created (for the token of a workflow, `github-actions[bot]`), so a marker in an issue opened by someone else cannot suppress a finding; the default counts any author. Apply the label by hand or by the script only, and give no issue template a preset `eip` label: a template applies its label to every issue it opens.
+- **Cap.** At most `--max-issues` issues are created per run (default 20); the run warns how many more findings qualify. An author of a pull request in the same repository controls the findings, so such an author can cause up to `--max-issues` new issues per run; lower the cap or run the step only for trusted authors where that matters.
+- **Escaping.** The text of a finding is untrusted. Control characters, line and paragraph separators and bidirectional controls become a space, and every `&` is escaped first, then `<`, `>`, `@`, `[`, `]` and `#` before a digit become character references. A reference written in a finding (`@&#111;name`) stays literal text, and no @-mention, markdown link or image, HTML tag or issue cross-reference is created. A title is escaped like a body (at most 250 characters), and a body stays under 60,000 characters: a longer message is cut with a note. The fingerprint, the only value written unescaped, must match `[A-Za-z0-9_-]+` or the finding is skipped with a warning.
 - **Arguments.** `--repo` is required and must look like `owner/name`. `--pr-url` adds a pull request link to each body. `--dry-run` prints the issues that would be created and makes no `gh` call, so it does not look for existing issues.
 - **Exit codes.** 0 done (including nothing to do), 1 a `gh` call failed, 2 a usage error or a findings file that is not a `findings.json`. A finding with a missing or unknown severity is counted and reported.
 - **Token.** Least privilege is the `issues: write` permission of the repository: in a workflow set `permissions: issues: write` and `GH_TOKEN: ${{ github.token }}`. The script needs no other permission. A fork pull request gets a read-only token, so run it on pushes, on `workflow_run` or on pull requests from the same repository.
@@ -55,7 +55,7 @@ bash tools/integrations/findings-to-issues.sh --repo acme-co/acme-orders-web \
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: <eip-ref>                # the same full commit SHA as the workflow call
@@ -66,10 +66,11 @@ bash tools/integrations/findings-to-issues.sh --repo acme-co/acme-orders-web \
       - name: Open issues for new findings
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}
         run: |
-          bash tools/integrations/findings-to-issues.sh --repo "${{ github.repository }}" \
-            --findings findings.json --min-severity Major \
-            --pr-url "${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+          bash tools/integrations/findings-to-issues.sh --repo "$REPO" \
+            --findings findings.json --min-severity Major --pr-url "$PR_URL"
 ```
 
 Other useful `gh` calls:
@@ -101,12 +102,13 @@ Requires the Azure CLI with the `azure-devops` extension (`az extension add --na
       - name: Open work items for new findings
         env:
           AZURE_DEVOPS_EXT_PAT: ${{ secrets.AZURE_DEVOPS_WORK_ITEMS_PAT }}
+          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}
         run: |
           az extension add --name azure-devops
           curl -fsSL "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/<eip-ref>/.github/scripts/create-ado-work-items.sh" -o create-ado-work-items.sh
           bash create-ado-work-items.sh --findings findings.json --min-severity Major \
             --org-url "https://dev.azure.com/<your-org>" --project "<your-project>" \
-            --pr-url "${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+            --pr-url "$PR_URL"
 ```
 
 Pin `<eip-ref>` to the same full commit SHA as the workflow call (and compare the script's hash with the one in that commit), and use a different token from the read-only `azure-devops-pat` of the review: the review token needs only Work Items: Read. Run it locally with `--dry-run` first. Exit code 1 means an `az` command failed for at least one finding; 2 means a usage error or an unreadable findings file.
