@@ -878,6 +878,7 @@ jobs:
       - name: Detect a change to the caller workflow
         id: caller
         if: always()
+        timeout-minutes: 2
         continue-on-error: true
         shell: bash
         env:

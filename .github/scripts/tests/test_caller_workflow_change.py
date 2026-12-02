@@ -159,7 +159,7 @@ class RunScript(unittest.TestCase):
             result, values, banner = self.run_script(Path(d), {"EIP_WORKFLOW_REF": CALLER})
             self.assertEqual(result.returncode, 0)
             self.assertEqual(values["caller-workflow-changed"], "")
-            self.assertFalse(banner.exists())
+            self.assertIn("could not check whether this pull request changes the workflow that runs EIP", banner.read_text())
 
     def test_non_hex_shas_are_not_passed_to_git(self):
         with tempfile.TemporaryDirectory() as d:
@@ -192,6 +192,37 @@ class RunScript(unittest.TestCase):
             self.assertEqual(values["caller-workflow-changed"], "true", result.stdout + result.stderr)
             self.assertIn(".github/workflows/eip.yml", banner.read_text())
 
+    def test_file_named_like_the_base_commit_is_not_read_as_a_revision(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            self.git(repo, "init", "-q")
+            (repo / "README.md").write_text("x\n")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "base")
+            base = self.rev(repo)
+            (repo / base).write_text("a file named like the base commit\n")
+            (repo / "README.md").write_text("y\n")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "head")
+            head = self.rev(repo)
+            _, values, banner = self.run_script(repo, {"EIP_WORKFLOW_REF": CALLER, "EIP_BASE_SHA": base, "EIP_HEAD_SHA": head})
+            self.assertEqual(values["caller-workflow-changed"], "false")
+            self.assertFalse(banner.exists())
+
+    def test_a_stuck_git_command_times_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "bin"
+            fake.mkdir()
+            (fake / "git").write_text("#!/bin/sh\nsleep 30\n")
+            (fake / "git").chmod(0o755)
+            old_path, old_timeout = os.environ["PATH"], cwc.GIT_TIMEOUT_SECONDS
+            os.environ["PATH"] = f"{fake}:{old_path}"
+            cwc.GIT_TIMEOUT_SECONDS = 1
+            try:
+                self.assertIsNone(cwc.list_changed("a" * 40, "b" * 40))
+            finally:
+                os.environ["PATH"], cwc.GIT_TIMEOUT_SECONDS = old_path, old_timeout
+
     def test_git_range_without_workflow_change(self):
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d)
@@ -219,6 +250,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("continue-on-error: true", step)
         run = step[step.index("run:"):]
         self.assertNotIn("${{", run)
+        self.assertIn("timeout-minutes: 2", step)
         self.assertIn("caller-workflow-changed: ${{ steps.caller.outputs.caller-workflow-changed }}", text)
         self.assertIn("value: ${{ jobs.review.outputs.caller-workflow-changed }}", text)
         comment = text[text.index("- name: Prepare PR comment body"):]

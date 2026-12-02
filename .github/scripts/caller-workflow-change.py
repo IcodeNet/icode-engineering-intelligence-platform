@@ -26,6 +26,7 @@ import sys
 WORKFLOWS_PREFIX = ".github/workflows/"
 POLICY_DIR_PREFIX = ".github/eip/"
 MAX_LISTED = 5
+GIT_TIMEOUT_SECONDS = 60
 
 _NAME = r"[A-Za-z0-9._-]+"
 _WORKFLOW_REF = re.compile(
@@ -140,13 +141,25 @@ def build_banner(matches):
     return f"> [!WARNING]\n> **{head}** {tail}\n>\n> {note}\n\n"
 
 
+def unknown_banner():
+    return ("> [!NOTE]\n> **EIP could not check whether this pull request changes the workflow that runs EIP.** "
+            "Look at the changes under `.github/workflows/` and `.github/eip/` yourself before trusting the check. "
+            "A checkout with the full history (`fetch-depth: 0`) lets EIP list the changed files.\n\n")
+
+
 def list_changed(base, head):
-    """Paths changed by the pull request: base...head, else base..head when no merge base is available."""
+    """Paths changed by the pull request: base...head, else base..head when no merge base is available.
+
+    The revisions follow --end-of-options and precede --, so a file named like a commit is never read as a revision
+    or an option. A git command that takes longer than the timeout counts as a failure."""
     for spec in ([f"{base}...{head}"], [base, head]):
-        result = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "-z", *spec],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["git", "diff", "--name-only", "--no-renames", "-z", "--end-of-options", *spec, "--"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=GIT_TIMEOUT_SECONDS,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            continue
         if result.returncode == 0:
             return split_changed(result.stdout)
     return None
@@ -182,6 +195,9 @@ def main(env=None):
 
     if changed is None:
         print("::warning title=EIP caller workflow::The changed files could not be listed, so the caller workflow check did not run.")
+        if banner_path:
+            with open(banner_path, "w", encoding="utf-8") as handle:
+                handle.write(unknown_banner())
         write_outputs(env.get("GITHUB_OUTPUT", ""), {"caller-workflow-changed": "", "caller-workflow-path": display(caller_path)})
         return 0
 
