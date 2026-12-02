@@ -76,6 +76,9 @@ outputs:
   policy-source-used:
     description: "Policy source the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
     value: ${{ steps.policy.outputs.source-used }}
+  caller-workflow-changed:
+    description: "true when the pull request changes the caller workflow file (named by github.workflow_ref), a file under .github/workflows/ or .github/eip/, or the policy-path file; false when it does not; empty when the changed files could not be listed (for example a checkout without the base commit). A signal for reviewers, not a control: a pull request that rewrites its own caller workflow can also drop the step. Protect the workflow with CODEOWNERS and required code owner review, or require it from the organisation."
+    value: ${{ steps.caller.outputs.caller-workflow-changed }}
   eip-commit:
     description: "Full commit SHA of the EIP build that ran: the commit of the release tag, or eip-ref."
     value: ${{ steps.release.outputs.commit || steps.build.outputs.commit }}
@@ -224,6 +227,21 @@ runs:
         dotnet publish src/ReviewHost/ReviewHost.csproj -c Release -o publish "-p:InformationalVersion=0.0.0-dev+${EIP_COMMIT:0:12}" -p:IncludeSourceRevisionInInformationalVersion=false
         echo "commit=${EIP_COMMIT}" >> "${GITHUB_OUTPUT}"
 
+    # Signal for reviewers (not a control): does the pull request change the caller workflow or the files that configure EIP?
+    # The banner is written outside the checkout, so the pull request cannot supply one. The step never fails the job.
+    - name: Detect a change to the caller workflow
+      id: caller
+      continue-on-error: true
+      shell: bash
+      env:
+        EIP_WORKFLOW_REF: ${{ github.workflow_ref }}
+        EIP_POLICY_PATH: ${{ inputs.policy-path }}
+        EIP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        EIP_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: python3 "${EIP_ACTION_PATH}/.github/scripts/caller-workflow-change.py"
+
     # --- Run ---
     # The AI and storage credentials are not inputs: the caller sets them as `env:` on the step that uses this action
     # (for example AZURE_AI_KEY or ANTHROPIC_API_KEY) and the Review Host reads them from its environment. The same holds
@@ -289,6 +307,7 @@ runs:
         GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         GITHUB_RUN_ID: ${{ github.run_id }}
         EIP_ACTION_PATH: ${{ github.action_path }}
+        EIP_CALLER_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
       run: |
         set -euo pipefail
         bash "${EIP_ACTION_PATH}/.github/scripts/build-pr-comment.sh"

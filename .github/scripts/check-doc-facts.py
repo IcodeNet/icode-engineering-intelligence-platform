@@ -26,14 +26,14 @@ patterns, then compared with what the Markdown pages state:
   6. Provider names and key variables (AiClientFactory.cs) against the
      provider tables of docs/ai-providers.md, and every `ai.provider: <name>`
      written in the docs.
-  8. The version table of docs/schema-versioning.md: one row per versioned
-     artefact (including outcomes.json, delivery.json and the policy file) with
-     the version that the code writes.
   7. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
      of each file against the version its writer stamps (findings.json and
      routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
      `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`), and
      each `$id` against the file's path in the repository.
+  8. The version table of docs/schema-versioning.md: one row per versioned
+     artefact (including outcomes.json, delivery.json and the policy file) with
+     the version that the code writes.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
@@ -623,10 +623,10 @@ def check_schema_files(root, problems):
 
 def check_versioning_page(root, problems):
     """The version table of docs/schema-versioning.md against the constants of the code, one row per versioned artefact."""
-    truth = dict(schema_file_versions(root))
-    truth["outcomes.json"] = schema_versions(root)["outcomes.json"]
-    truth["delivery.json"] = schema_versions(root)["delivery.json"]
-    truth["policy.yml"] = schema_versions(root)["policy.yml"]
+    truth = dict(schema_file_versions(root))  # every artefact with a schema file, and the three below
+    versions = schema_versions(root)
+    for name in ("outcomes.json", "delivery.json", "policy.yml"):
+        truth[name] = versions[name]
     lines = read_lines(root, VERSIONING_DOC)
     seen = set()
     for heading, header, rows in tables(lines):

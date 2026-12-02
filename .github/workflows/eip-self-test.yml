@@ -152,6 +152,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read      # list the pull request files for the caller-workflow-changed check
     steps:
       - name: Download findings and run-summary artefacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -170,6 +171,24 @@ jobs:
           echo "policy-source-used: ${POLICY_SOURCE_USED}"
           test "${POLICY_SOURCE_USED}" = "base" || { echo "::error::expected policy-source-used=base, got '${POLICY_SOURCE_USED}'"; exit 1; }
 
+      # The caller workflow of this run is eip-self-test.yml. A pull request that touches a workflow or the policy
+      # directory (or the fixture policy) must report caller-workflow-changed=true, any other pull request false.
+      # The expected value comes from the pull request file list of the API, independent of the script under test.
+      - name: Check the caller-workflow-changed output
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CALLER_CHANGED: ${{ needs.review.outputs.caller-workflow-changed }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)' > pr-files.txt
+          expected=false
+          if grep -Eq '^(\.github/workflows/|\.github/eip/)' pr-files.txt || grep -Fxq '.github/eip-self-test/policy.yml' pr-files.txt; then expected=true; fi
+          echo "caller-workflow-changed=${CALLER_CHANGED} expected=${expected}"
+          test "${CALLER_CHANGED}" = "${expected}" || { echo "::error::expected caller-workflow-changed=${expected}, got '${CALLER_CHANGED}'"; exit 1; }
+
       - name: Check artefacts exist and parse
         shell: bash
         run: |
@@ -180,6 +199,27 @@ jobs:
             python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"
           done
+
+      # The job summary cannot be read back, so the Setup status block is asserted through the setup-status artefact
+      # that the same script writes (setup-status.md is the block that the summary receives).
+      - name: Check the Setup status block
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q "Setup status" artefacts/setup-status.md || { echo "::error::setup-status.md has no Setup status block"; exit 1; }
+          grep -q "<details>" artefacts/setup-status.md || { echo "::error::the Setup status block is not collapsed"; exit 1; }
+          python3 - <<'PY'
+          import json
+          doc = json.load(open("artefacts/setup-status.json"))
+          rows = {r["id"]: r for r in doc["rows"]}
+          assert set(rows) == {"code-scanning", "policy-file", "policy-source", "baseline", "ai-review", "org-policy", "eip-version"}, sorted(rows)
+          assert rows["policy-source"]["status"] == "ok", rows["policy-source"]
+          assert rows["policy-file"]["status"] == "ok", rows["policy-file"]
+          assert rows["eip-version"]["status"] == "ok", rows["eip-version"]
+          assert rows["ai-review"]["status"] == "not-used", rows["ai-review"]
+          assert rows["org-policy"]["status"] == "ok", rows["org-policy"]
+          print("Setup status rows:", {k: v["status"] for k, v in rows.items()})
+          PY
 
       # The fixture policy is read from the base commit, so a pull request that adds report.annotations.minSeverity
       # to it is judged by the older copy. The expected value follows the base file: Major when it sets
@@ -331,6 +371,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: read      # list the pull request files for the caller-workflow-changed check
     steps:
       - name: Checkout PR merge ref
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -372,9 +413,24 @@ jobs:
           SARIF_PATH: ${{ steps.eip.outputs.sarif-path }}
           COMMENT_PATH: ${{ steps.eip.outputs.comment-path }}
           RISK_LABEL: ${{ steps.eip.outputs.risk-label }}
+          CALLER_CHANGED: ${{ steps.eip.outputs.caller-workflow-changed }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # The same expectation as the reusable workflow check: workflows, the policy directory or the fixture policy.
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)' > "${RUNNER_TEMP}/pr-files.txt"
+          expected=false
+          if grep -Eq '^(\.github/workflows/|\.github/eip/)' "${RUNNER_TEMP}/pr-files.txt" || grep -Fxq '.github/eip-self-test/policy.yml' "${RUNNER_TEMP}/pr-files.txt"; then expected=true; fi
+          echo "caller-workflow-changed=${CALLER_CHANGED} expected=${expected}"
+          test "${CALLER_CHANGED}" = "${expected}" || { echo "::error::expected caller-workflow-changed=${expected}, got '${CALLER_CHANGED}'"; exit 1; }
+          if [[ "${expected}" == true ]]; then
+            grep -q 'This pull request changes' "${COMMENT_PATH}" || { echo "::error::the comment body has no caller workflow banner"; exit 1; }
+          else
+            ! grep -q 'This pull request changes' "${COMMENT_PATH}" || { echo "::error::the comment body has a banner but nothing changed"; exit 1; }
+          fi
           for f in "${FINDINGS_PATH}" "${SUMMARY_PATH}" "${REPORT_PATH}" "${SARIF_PATH}" "${COMMENT_PATH}"; do
             test -n "${f}" && test -s "${f}" || { echo "::error::an artefact path output is empty or the file is missing"; exit 1; }
           done

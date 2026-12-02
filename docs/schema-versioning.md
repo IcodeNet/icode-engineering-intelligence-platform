@@ -15,7 +15,7 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 | `delivery.json` | `1.0` | Reporting module (`reporting/trend/delivery.py`) | lower camel case |
 | `policy.yml` | `1.0` | Written by `ReviewHost --init-policy` and the rollout kit | lower camel case |
 
-`results.sarif` follows SARIF 2.1.0 and `report.md` is for people; neither carries an EIP schema version. The documentation facts guard (`.github/scripts/check-doc-facts.py`) compares each version in this table with the constant in the code that writes it, so a page that states a stale version fails CI.
+`results.sarif` follows SARIF 2.1.0 and `report.md` is for people; neither carries an EIP schema version. `setup-status.json` is not versioned for consumers: it has no published schema and is not a stable contract, so nothing on this page promises its layout. The documentation facts guard (`.github/scripts/check-doc-facts.py`) compares each version in this table with the constant in the code that writes it, so a page that states a stale version fails CI.
 
 The `schemaVersion` of the policy file is informational: the Review Host does not accept or refuse a policy by it. The rules below apply to the policy layout all the same, and its version names the layout the file was written for.
 
@@ -45,23 +45,19 @@ A change to a value that only another EIP release can read, such as the fingerpr
 
 ## How long readers accept the previous major version
 
-EIP's own readers accept the current major version and the previous one (N-1). The readers are:
+The readers that check the version today are the trend report (`reporting/trend/aggregate.py`: `findings.json` and `run-summary.json` of every run in the window), delivery metrics (`reporting/trend/delivery.py`: `run-summary.json`, its own pull request file and the optional deployment and incident event files), `.github/scripts/fetch-baseline.sh` (`baseline.json`) and the fork comment publisher (`.github/scripts/publish-fork-comment.py`: the gate line from `run-summary.json`). Each reads major version 1 only, because every artefact is at major version 1. A file of another major version is not read: the trend report counts the run as degraded (`findings-schema-unsupported` or `summary-schema-unsupported`), delivery metrics names the unsupported file, `fetch-baseline.sh` continues without a baseline, and the fork comment publisher leaves out the gate line.
 
-| Reader | Reads |
-|--------|-------|
-| Trend report (`reporting/trend/aggregate.py`) | `findings.json` and `run-summary.json` of every run in the window |
-| Delivery metrics (`reporting/trend/delivery.py`) | `run-summary.json`, its own pull request file and the optional deployment and incident event files |
-| Review Host baseline loader (`Baseline.Load`) | `baseline.json`, or a previous `findings.json` used as a baseline |
-| Fork comment publisher (`publish-fork-comment.py`) | Strictly typed fields of `run-summary.json` only |
-| Rollout kit (`tools/rollout/onboard.sh`) | No artefact; it writes the minimal policy with its current `schemaVersion` |
+Other scripts read fields of `findings.json` or `run-summary.json` without a version check: `findings-to-issues.sh`, `create-ado-work-items.sh`, `build-pr-comment.sh`, `post-suggestions.py` and `build-outcome-payload.sh`. That is safe within a major version, because a minor version only adds. The rollout kit (`tools/rollout/onboard.sh`) reads no artefact; it writes the minimal policy with its current `schemaVersion`.
 
-The promise:
+**The N-1 commitment starts at the first major bump.** When an artefact moves to major version N+1:
 
-- When an artefact moves to major version N+1, every reader above accepts both N and N+1 from the release that writes N+1.
-- Support for N ends no earlier than the release after the one that introduced N+1, so there is at least one full release in which a consumer can move from N to N+1 while EIP's reports still read both.
-- Dropping support for N is announced in the CHANGELOG one release ahead, like any other removal (see the next section).
+- every reader above that reads the artefact accepts both N and N+1 from the release that writes N+1;
+- support for N ends no earlier than the release after the one that introduced N+1, so there is at least one full release in which a consumer can move from N to N+1 while EIP's reports still read both;
+- dropping support for N is announced in the CHANGELOG one release ahead, like any other removal (see the next section).
 
-Every artefact is at major version 1 today, so there is no previous major version to read yet and the readers accept major version 1. A reader that meets a major version that it does not support does not read the file: the trend report counts the run as degraded (`findings-schema-unsupported` or `summary-schema-unsupported`), and the delivery metrics report names the unsupported file.
+Until then there is no previous major version to read. The scripts that do not check the version (the list above) change in the release that raises a major version, so that they check it too.
+
+Planned: the Review Host baseline loader (`Baseline.Load`, C#) does not read `schemaVersion` and accepts any file with a `fingerprints` or `findings` array; it will check the major version like the other baseline reader.
 
 `outcomes.json`, `trend-report.json`, `delivery.json` and `routing.json` are written for dashboards and follow-on workflows, and no EIP reader consumes them. The promise to a consumer of those files is the one in the rest of this page: a minor version only adds.
 
@@ -86,17 +82,17 @@ Check the major part only.
 A shell check on the major:
 
 ```bash
-jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
-jq -e '(.SchemaVersion | split(".")[0]) == "1"' run-summary.json
+jq -e '(.schemaVersion | type == "string") and (.schemaVersion | test("^1\\.[0-9]+"))' findings.json
+jq -e '(.SchemaVersion | type == "string") and (.SchemaVersion | test("^1\\.[0-9]+"))' run-summary.json
 ```
 
-A Python check, as the reporting module does it:
+A Python check with the same shape (a major version followed by a dot and a minor version):
 
 ```python
 import re
 
 def schema_major(value):
-    match = re.match(r"^(\d{1,4})(?:\.|$)", value.strip()) if isinstance(value, str) else None
+    match = re.match(r"^(\d{1,4})\.\d+", value.strip()) if isinstance(value, str) else None
     return int(match.group(1)) if match else None
 
 assert schema_major("1.99") == 1
