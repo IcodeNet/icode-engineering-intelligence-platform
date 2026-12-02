@@ -97,6 +97,8 @@ The tag names the version, and the binary reports it.
 - The release workflow itself runs the same fixture check (`check-release-binary.sh`) on the built archive before it attests and publishes, so a binary that fails to start, reports the wrong version or loses its AST analysis is never released.
 - The `EIP release dry run` workflow runs on a pull request that touches the release build, the Review Host source or the scripts it uses, and on request (`workflow_dispatch`). It builds the single-file linux-x64 binary with `build-release.sh` and the dummy version `1.2.0-dryrun`, extracts it with `fetch-review-host.sh` (checksum and archive shape, no attestation), runs `--version`, and reviews a small synthetic repository with `check-release-binary.sh`. The check requires the version in the banner, in `results.sarif` and in the run stamp, and an AST finding (a `PrRisk-*` finding with a line that names a function), which exists only when the tree-sitter libraries load from the single-file binary. A second dry-run job does what the release's `sbom` job does: a fresh checkout, `generate-sbom.sh` with the same restore and pinned tool, then `validate-sbom.sh` and the digest check on the result (non-empty, components, `ReviewHost` as the metadata component), and it prints the component count; it does not attest it. The dry run uploads nothing, attests nothing and creates no release.
 
+After each release candidate tag, run the `EIP live verify` workflow with `-f checks=release -f tag=<tag>` and record the result as described in [Verification status](verification-status.md#running-the-live-checks).
+
 ## Changelog
 
 `CHANGELOG.md` lists changes by release. For the tag `vX.Y.Z` the release workflow picks the notes in this order:
