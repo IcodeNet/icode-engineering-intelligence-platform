@@ -276,8 +276,9 @@ public static class OrgPolicyLayer
     /// base or repository policy is over the <see cref="PolicyYamlBudget"/> limits (<see cref="MaxNodes"/> nodes once its YAML aliases are expanded, <see cref="MaxDepth"/> levels) or is not a valid YAML map.
     /// A refused layer counts as empty. It is null when no layer was refused.
     /// </summary>
-    public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations, out string? layerRefusal)
+    public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations, out string? layerRefusal, Action<string>? log = null)
     {
+        Action<string> write = log ?? (message => Console.WriteLine(message));
         layerRefusal = null;
         var baseLayer = ReadLayer(basePath, "base", ref layerRefusal);
         var repoLayer = ReadLayer(repoPath, "repository", ref layerRefusal);
@@ -288,11 +289,11 @@ public static class OrgPolicyLayer
                 found.Add(key);
         violations = found;
 
-        Console.WriteLine($"Policy layers: merging base ({basePath}) + organisation + repo ({repoPath}); maps merge key by key.");
+        write($"Policy layers: merging base ({basePath}) + organisation + repo ({repoPath}); maps merge key by key.");
         if (org.Locked.Count > 0)
-            Console.WriteLine($"  organisation locks: {string.Join(", ", org.Locked)}");
+            write($"  organisation locks: {string.Join(", ", org.Locked)}");
         if (found.Count > 0)
-            Console.WriteLine($"  repository values ignored (locked): {string.Join(", ", found)}");
+            write($"  repository values ignored (locked): {string.Join(", ", found)}");
 
         var merged = Merge(Merge(baseLayer, org.Policy), repoLayer);
         var yaml = new SerializerBuilder().Build().Serialize(merged);
@@ -319,7 +320,12 @@ public static class OrgPolicyLayer
         return cleaned.Length <= 200 ? cleaned : cleaned[..200];
     }
 
-    private static Dictionary<string, object> ReadLayer(string? path, string name, ref string? refusal)
+    /// <summary>
+    /// Reads one policy file as a map of string keys, lists and strings, the form in which the layers are merged (null values dropped). A missing file or an
+    /// empty path gives an empty map. A file that is too complex or is not a YAML map gives an empty map and sets <paramref name="refusal"/> (when it is still null)
+    /// to one fragment that says why. It never throws for a bad file.
+    /// </summary>
+    public static Dictionary<string, object> ReadLayer(string? path, string name, ref string? refusal)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             return new Dictionary<string, object>(StringComparer.Ordinal);

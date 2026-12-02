@@ -14,28 +14,29 @@ public static class PolicyLoader
     /// <summary>
     /// Returns path to effective policy (base + repo overlay). When overlay enabled and both paths exist,
     /// merges per-section (repo overrides base); writes to a temp file and returns that path. Otherwise returns
-    /// repo path if it exists, else base path (no temp file).
+    /// repo path if it exists, else base path (no temp file). <paramref name="log"/> receives the progress lines (the console when null).
     /// </summary>
-    public static string GetEffectivePolicyPath(string? basePath, string? repoPath, bool overlayEnabled = true)
+    public static string GetEffectivePolicyPath(string? basePath, string? repoPath, bool overlayEnabled = true, Action<string>? log = null)
     {
+        Action<string> write = log ?? (message => Console.WriteLine(message));
         var hasBase = !string.IsNullOrWhiteSpace(basePath) && File.Exists(basePath);
         var hasRepo = !string.IsNullOrWhiteSpace(repoPath) && File.Exists(repoPath);
 
         if (!overlayEnabled || !hasBase || !hasRepo)
         {
             if (!overlayEnabled)
-                Console.WriteLine("Policy overlay: disabled (EIP_POLICY_OVERLAY=false).");
+                write("Policy overlay: disabled (EIP_POLICY_OVERLAY=false).");
             else if (hasRepo && !hasBase)
-                Console.WriteLine($"Policy overlay: repo policy only (no base found). Using {repoPath}");
+                write($"Policy overlay: repo policy only (no base found). Using {repoPath}");
             else if (hasBase && !hasRepo)
-                Console.WriteLine($"Policy overlay: base policy only (no repo override found). Using {basePath}");
+                write($"Policy overlay: base policy only (no repo override found). Using {basePath}");
 
             if (hasRepo) return repoPath!;
             if (hasBase) return basePath!;
             return repoPath ?? basePath ?? "";
         }
 
-        Console.WriteLine($"Policy overlay: merging base ({basePath}) + repo ({repoPath}).");
+        write($"Policy overlay: merging base ({basePath}) + repo ({repoPath}).");
         var baseRoot = DeserializeRoot(basePath!);
         var repoRoot = DeserializeRoot(repoPath!);
         var merged = new Dictionary<string, object>();
@@ -69,9 +70,9 @@ public static class PolicyLoader
         }
 
         if (fromRepo.Count > 0)
-            Console.WriteLine($"  repo overrides: {string.Join(", ", fromRepo)}");
+            write($"  repo overrides: {string.Join(", ", fromRepo)}");
         if (fromBase.Count > 0)
-            Console.WriteLine($"  base defaults:  {string.Join(", ", fromBase)}");
+            write($"  base defaults:  {string.Join(", ", fromBase)}");
 
         var serializer = new SerializerBuilder().Build();
         var yaml = serializer.Serialize(merged);
