@@ -547,6 +547,7 @@ walk_crlf
 walk_untouched no-markers $'# EIP Review Report\n\nNo findings.'
 walk_untouched start-without-end $'# EIP Review Report\n\n<!-- eip-walkthrough:start -->\n### Walkthrough\n\nNo findings.'
 walk_untouched end-before-start $'# EIP Review Report\n\n<!-- eip-walkthrough:end -->\n### Walkthrough\n<!-- eip-walkthrough:start -->\nNo findings.'
+walk_untouched whitespace-only-section $'# EIP Review Report\n\n<!-- eip-walkthrough:start -->\n \t\n\n<!-- eip-walkthrough:end -->\n\nNo findings.'
 walk_untouched marker-inside-a-row $'# EIP Review Report\n\n| `src/<!-- eip-walkthrough:start -->` | 1 |\n### Walkthrough\n| `src/<!-- eip-walkthrough:end -->` | 1 |\nNo findings.'
 
 exit "${failures}"

@@ -543,7 +543,8 @@ PY
   echo "Findings are advisory by default. This check complements lint, unit tests, end-to-end tests, security scanners and your CI pipelines."
   echo "</details>"
   echo ""
-  if [[ -n "${walkthrough_md:-}" ]]; then
+  # A section that holds only white space is treated as absent here too, so report.md follows as it is.
+  if [[ -n "${walkthrough_md//[[:space:]]/}" ]]; then
     report_part rest
   else
     cat report.md

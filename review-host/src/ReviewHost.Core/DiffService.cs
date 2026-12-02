@@ -4,6 +4,28 @@ using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
 
+/// <summary>Why <see cref="DiffService.FilterForReview"/> leaves a changed path out.</summary>
+public enum ReviewSkipReason
+{
+    /// <summary>A binary file by its extension.</summary>
+    Binary,
+
+    /// <summary>A file larger than <c>EIP_MAX_FILE_BYTES</c>.</summary>
+    OverSizeLimit,
+
+    /// <summary>No regular file at the path in the checkout: a deleted file, a submodule, or a symbolic link to a directory.</summary>
+    Missing,
+
+    /// <summary>The file's size could not be read.</summary>
+    Unreadable
+}
+
+/// <summary>A changed path that <see cref="DiffService.FilterForReview"/> leaves out, and why.</summary>
+public sealed record ReviewSkippedFile(string Path, ReviewSkipReason Reason);
+
+/// <summary>The paths that <see cref="DiffService.FilterForReview"/> keeps, in input order, and the paths it leaves out with their reasons.</summary>
+public sealed record ReviewFileFilter(IReadOnlyList<string> Kept, IReadOnlyList<ReviewSkippedFile> Skipped);
+
 /// <summary>
 /// Git diff service for PR context: changed files and unified diff.
 /// FilterForReview skips binaries and files over EIP_MAX_FILE_BYTES.
@@ -21,10 +43,16 @@ public static class DiffService
         ".mp3", ".mp4", ".wav", ".webm", ".mov", ".avi"
     };
 
-    /// <summary>Returns list of changed file paths (git diff --name-only base head).</summary>
+    /// <summary>True when <see cref="FilterForReview"/> leaves the path out as binary, by its extension.</summary>
+    public static bool IsBinaryPath(string path) => BinaryExtensions.Contains(Path.GetExtension(path));
+
+    /// <summary>
+    /// Returns list of changed file paths (<c>git diff --name-only base head</c>), with <c>core.quotepath=false</c> so that a non-ASCII path is written
+    /// as it is, the same as in <see cref="GetUnifiedDiff"/>.
+    /// </summary>
     public static IReadOnlyList<string> GetChangedFiles(string repoRoot, string baseSha, string headSha)
     {
-        var output = RunGit(repoRoot, "diff", "--name-only", baseSha, headSha);
+        var output = RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", baseSha, headSha);
         if (string.IsNullOrWhiteSpace(output))
             return Array.Empty<string>();
         return output
@@ -38,41 +66,53 @@ public static class DiffService
     /// Filter paths to those under size limit and not binary (by extension). A file over the size limit is recorded in <paramref name="limits"/>
     /// (when given) as one skipped entry with the number of such files; a binary file or a deleted file is left out without a record.
     /// </summary>
-    public static IReadOnlyList<string> FilterForReview(string repoRoot, IReadOnlyList<string> paths, AnalysisLimits? limits = null)
+    public static IReadOnlyList<string> FilterForReview(string repoRoot, IReadOnlyList<string> paths, AnalysisLimits? limits = null) =>
+        Filter(repoRoot, paths, limits).Kept;
+
+    /// <summary>
+    /// <see cref="FilterForReview"/> with the reason for each path it leaves out: <see cref="ReviewSkipReason.Binary"/> by extension,
+    /// <see cref="ReviewSkipReason.Missing"/> when the checkout has no regular file at the path, <see cref="ReviewSkipReason.Unreadable"/> when its size cannot be read,
+    /// and <see cref="ReviewSkipReason.OverSizeLimit"/> above <c>EIP_MAX_FILE_BYTES</c>. The <c>Diff</c> analysis limit counts exactly the
+    /// <see cref="ReviewSkipReason.OverSizeLimit"/> entries.
+    /// </summary>
+    public static ReviewFileFilter Filter(string repoRoot, IReadOnlyList<string> paths, AnalysisLimits? limits = null)
     {
         var maxBytes = DefaultMaxFileBytes;
         var env = Environment.GetEnvironmentVariable("EIP_MAX_FILE_BYTES");
         if (!string.IsNullOrWhiteSpace(env) && long.TryParse(env.Trim(), out var parsed) && parsed > 0)
             maxBytes = parsed;
 
-        var result = new List<string>();
-        var tooLarge = 0;
+        var kept = new List<string>();
+        var skipped = new List<ReviewSkippedFile>();
         foreach (var path in paths)
         {
-            var ext = Path.GetExtension(path);
-            if (BinaryExtensions.Contains(ext))
-                continue;
-            var fullPath = Path.Combine(repoRoot, path.Replace('/', Path.DirectorySeparatorChar));
-            try
-            {
-                if (!File.Exists(fullPath))
-                    continue;
-                var fi = new FileInfo(fullPath);
-                if (fi.Length > maxBytes)
-                {
-                    tooLarge++;
-                    continue;
-                }
-            }
-            catch
-            {
-                continue;
-            }
-            result.Add(path);
+            var reason = SkipReason(repoRoot, path, maxBytes);
+            if (reason == null)
+                kept.Add(path);
+            else
+                skipped.Add(new ReviewSkippedFile(path, reason.Value));
         }
+        var tooLarge = skipped.Count(s => s.Reason == ReviewSkipReason.OverSizeLimit);
         if (tooLarge > 0)
             limits?.Record("Diff", AnalysisLimitKinds.Skip, $"{tooLarge} changed file(s) are larger than {maxBytes} bytes (EIP_MAX_FILE_BYTES) and were not read by any check.", tooLarge);
-        return result;
+        return new ReviewFileFilter(kept, skipped);
+    }
+
+    private static ReviewSkipReason? SkipReason(string repoRoot, string path, long maxBytes)
+    {
+        if (IsBinaryPath(path))
+            return ReviewSkipReason.Binary;
+        try
+        {
+            var fullPath = Path.Combine(repoRoot, path.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(fullPath))
+                return ReviewSkipReason.Missing;
+            return new FileInfo(fullPath).Length > maxBytes ? ReviewSkipReason.OverSizeLimit : null;
+        }
+        catch
+        {
+            return ReviewSkipReason.Unreadable;
+        }
     }
 
     /// <summary>

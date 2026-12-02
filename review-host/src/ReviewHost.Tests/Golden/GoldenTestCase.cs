@@ -11,6 +11,12 @@ public sealed class GoldenCaseInput
     public string RepoRoot { get; set; } = ".";
     public string[] ChangedFiles { get; set; } = [];
 
+    /// <summary>
+    /// Optional paths that the host's file filter (<c>DiffService.Filter</c>) leaves out of <see cref="ChangedFiles"/>, each with its reason
+    /// (<c>Binary</c>, <c>OverSizeLimit</c>, <c>Missing</c> or <c>Unreadable</c>). Only the walkthrough reads them.
+    /// </summary>
+    public GoldenSkippedFile[] SkippedFiles { get; set; } = [];
+
     /// <summary>Skills/plugins to run, by name (e.g. "ArchitectureBoundary", "SecretScan"). Empty = PrRisk only.</summary>
     public string[] Skills { get; set; } = [];
 
@@ -154,4 +160,11 @@ public sealed class GoldenCaseResult
     public bool SuppressedMatches => ExpectedSuppressed == null || ExpectedSuppressed == Suppressed;
     public double Precision => ActualCount == 0 ? 1.0 : (double)TruePositives / ActualCount;
     public double Recall => ExpectedCount == 0 ? 1.0 : (double)TruePositives / ExpectedCount;
+}
+
+/// <summary>One path that the host's file filter leaves out, with the name of its <see cref="ReviewHost.Core.ReviewSkipReason"/>.</summary>
+public sealed class GoldenSkippedFile
+{
+    public string Path { get; set; } = "";
+    public string Reason { get; set; } = "";
 }

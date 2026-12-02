@@ -82,13 +82,17 @@ if (orgPolicy != null && orgLockViolations.Count > 0)
 
 // Populate context with changed files and unified diff when base/head refs available.
 IReadOnlyList<string> changedFiles = Array.Empty<string>();
+// The paths the file filter leaves out, with their reasons; the walkthrough names the binary ones and those over the size limit.
+IReadOnlyList<ReviewSkippedFile> skippedFiles = Array.Empty<ReviewSkippedFile>();
 string? unifiedDiff = null;
 // Where the analysis is limited (a cap, a skip, a time limit, a cut input, excluded files); every check records into it through the context.
 var analysisLimits = new AnalysisLimits();
 if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
 {
     var raw = DiffService.GetChangedFiles(repoRoot, baseSha.Trim(), headSha.Trim());
-    changedFiles = DiffService.FilterForReview(repoRoot, raw, analysisLimits);  // skip binaries and files over EIP_MAX_FILE_BYTES
+    var filtered = DiffService.Filter(repoRoot, raw, analysisLimits);  // skip binaries and files over EIP_MAX_FILE_BYTES
+    changedFiles = filtered.Kept;
+    skippedFiles = filtered.Skipped;
     unifiedDiff = DiffService.GetUnifiedDiff(repoRoot, baseSha.Trim(), headSha.Trim());
 }
 var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
@@ -280,7 +284,7 @@ var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChange
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
-    ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff)
+    ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)
     : null;
 // report.sequenceDiagram.enabled (default on): the call view of the changed code for report.md, drawn from the parsed source. Display-only: it adds no
 // finding and never affects the gate; a view too large to draw, or with no call that resolves, records one Report.CallView limit instead.

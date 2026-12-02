@@ -10,6 +10,11 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 - **Related pull requests.** `report.md`, and so the sticky PR comment, carries a collapsed "Related pull requests" list of at most five pull requests merged into the base branch in the last 90 days that touched the same files or modules as the change, ranked by shared files, then shared modules, then the most recent. Each line links the pull request of the repository by its number and gives the title (cut to 100 characters, escaped, and with URLs, `www.` prefixes, e-mail addresses and issue references broken so they do not link), the merge date and how many of the changed files it touched. It is read from the local git history of the base commit (squash merges with a trailing `(#n)`, merge commits named `Merge pull request #n`), not by AI and not from an API: it needs no token, fetches nothing and keeps nothing after the run. A shallow checkout lists nothing and records a `Report.RelatedPullRequests` analysis limit. `report.relatedPullRequests.enabled` (default `true`) turns it off. No schema version changes. See [Related pull requests](docs/wiki/Policy-cookbook.md#related-pull-requests).
 
+### Fixed
+
+- **Walkthrough: skipped files, deletion order and the combined row.** The "Docs and config" row names the binary files and the files over the size limit that the host leaves out before any check reads them, for example ``skips `docs/diagram.png` (binary)``, and counts no file or line for them, so the numbers still agree with the review effort estimate. The reasons come from the host's file filter; a submodule, a symbolic link to a directory or an unreadable file is not named. A row that only deletes files sorts by the lines it deletes, so the 10-row cap does not hide a large deletion first, and the "Docs and config" row is always last. A C-quoted path in a diff header is unquoted before it is escaped. The PR comment treats a walkthrough section that holds only white space as absent and shows `report.md` as it is.
+- **Non-ASCII file names.** The changed file list is read with `core.quotepath=false`, as the diff is, so a file with a non-ASCII name is analysed rather than dropped, and `paths.exclude` matches a C-quoted diff header by its unquoted path.
+
 ## [1.5.0]
 
 For what an adopter must or may change, see [Upgrade to 1.5](docs/upgrade-to-1.5.md).
