@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 
 namespace ReviewHost.Core;
@@ -27,6 +28,8 @@ public static class BaselineStore
     public const string SchemaVersion = "1.0";
     public const int MaxResolvedListed = 100;
     private const long MaxBytes = 5 * 1024 * 1024;
+    /// <summary>The schema versions <see cref="Load"/> accepts: major version 1 with any minor version.</summary>
+    private static readonly Regex SupportedVersion = new(@"^1\.[0-9]+\z", RegexOptions.CultureInvariant);
 
     /// <summary>True for findings that take part in the baseline: not an AI finding and not an <c>EIP-Config</c> finding.</summary>
     public static bool IsBaselined(Finding f) => f.Rule != GateLogic.ConfigurationRule && !AIPluginNames.IsAIPlugin(f.SourcePlugin);
@@ -35,6 +38,7 @@ public static class BaselineStore
     /// Reads the v2 fingerprints from a baseline file. Returns null and sets <paramref name="error"/> when it cannot be used.
     /// The file must be a regular file of at most 5 MB reached through no symbolic link, and it must lie outside
     /// <paramref name="repoRoot"/> (the pull request checkout) so a pull request cannot supply its own baseline.
+    /// The file's <c>schemaVersion</c> must be a string of the form <c>1.&lt;minor&gt;</c>; a missing, non-string or other-major version is refused.
     /// It never throws.
     /// </summary>
     public static IReadOnlySet<string>? Load(string path, out string? error, string? repoRoot = null)
@@ -55,6 +59,9 @@ public static class BaselineStore
             if (info.Length > MaxBytes) { error = "file is larger than 5 MB"; return null; }
             using var doc = JsonDocument.Parse(File.ReadAllText(full));
             if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "not a JSON object"; return null; }
+            if (!TryGet(doc.RootElement, "schemaVersion", out var version) || version.ValueKind != JsonValueKind.String
+                || !SupportedVersion.IsMatch(version.GetString() ?? ""))
+            { error = "has a missing, non-string or unsupported schemaVersion (major version 1, written as 1.<minor>, is required)"; return null; }
             var set = new HashSet<string>(StringComparer.Ordinal);
             if (TryGet(doc.RootElement, "fingerprints", out var fps) && fps.ValueKind == JsonValueKind.Array)
             {
