@@ -56,9 +56,9 @@ secretScan:
       severity: Blocker
       regex: "github_pat_[A-Za-z0-9_]{60,255}"
     - id: slack-token
-      description: "Slack token (xoxb-, xoxa-, xoxp-, xoxr-, xoxs-): the prefix and at least 10 letters, digits or hyphens."
+      description: "Slack token: xoxb-, xoxa-, xoxp-, xoxr-, xoxs- or xoxe- (also inside xoxe.xoxb- and xoxe.xoxp-), or an app-level xapp- and a digit and a hyphen, then at least 10 letters, digits or hyphens."
       severity: Blocker
-      regex: "xox[baprs]-[A-Za-z0-9-]{10,}"
+      regex: "(xox[baprs]-|xoxe-|xapp-[0-9]-)[A-Za-z0-9-]{10,}"
     - id: stripe-secret-key
       description: "Stripe live secret key (sk_live_) or restricted key (rk_live_): the prefix and 24 to 99 letters or digits."
       severity: Blocker
@@ -72,9 +72,9 @@ secretScan:
       severity: Blocker
       regex: "-----BEGIN ((RSA|DSA|EC|OPENSSH|ENCRYPTED|PGP) )?PRIVATE KEY( BLOCK)?-----"
     - id: jwt
-      description: "JSON Web Token: three base64url segments, the header and the payload each starting eyJ. Minor, because many are short-lived or test tokens."
+      description: "JSON Web Token: three base64url segments, the header and the payload each starting eyJ, the header not inside a longer base64url run. Minor, because many are short-lived or test tokens."
       severity: Minor
-      regex: "eyJ[A-Za-z0-9_-]{10,2048}[.]eyJ[A-Za-z0-9_-]{10,8192}[.][A-Za-z0-9_-]{10,2048}"
+      regex: "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,2048}[.]eyJ[A-Za-z0-9_-]{10,8192}[.][A-Za-z0-9_-]{10,2048}"
     - id: npm-token
       description: "npm access token: npm_ and 36 letters or digits."
       severity: Blocker
@@ -84,9 +84,9 @@ secretScan:
       severity: Blocker
       regex: "AccountKey=[A-Za-z0-9+/]{86}=="
     - id: openai-api-key
-      description: "OpenAI API key: sk- and 32 to 64 letters or digits, or sk-proj- and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word."
+      description: "OpenAI API key: sk- and 32 to 64 letters or digits, or sk-proj-, sk-svcacct- or sk-admin- and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word."
       severity: Blocker
-      regex: "(?<![A-Za-z0-9_-])sk-(proj-[A-Za-z0-9_-]{40,200}|[A-Za-z0-9]{32,64})"
+      regex: "(?<![A-Za-z0-9_-])sk-((proj|svcacct|admin)-[A-Za-z0-9_-]{40,200}|[A-Za-z0-9]{32,64})"
     - id: anthropic-api-key
       description: "Anthropic API key: sk-ant- and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word."
       severity: Blocker

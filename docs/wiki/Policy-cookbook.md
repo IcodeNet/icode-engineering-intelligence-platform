@@ -187,13 +187,16 @@ testExpectation:
 
 ## Secret scan
 
-The scan matches each regex against added lines of the diff. The default severity is `Blocker`, and a pattern can set its own `severity` and a `description`. The base policy ships 13 named patterns, listed on the [Secret scan](Secret-scan.md) page. A `secretScan` section replaces the base section, so keep the built-in patterns by copying them from [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml) and add your own. Omit the section to use the built-in patterns as they are. The same list drives redaction before any AI call.
+The scan matches each regex against added lines of the diff. The default severity is `Blocker`, and a pattern can set its own `severity` and a `description`. The base policy ships 13 named patterns, listed on the [Secret scan](Secret-scan.md) page. A `secretScan` section replaces the base section, so keep the built-in patterns by copying all 13 of them from [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml) and add your own. Omit the section to use the built-in patterns as they are. The same list drives redaction before any AI call.
+
+The example below is partial: it shows 2 of the 13 built-in patterns and 2 custom ones. A policy that lists only these four scans for only these four shapes.
 
 ```yaml
 secretScan:
   enabled: true
   severity: Blocker
   patterns:
+    # Partial: copy the other 11 patterns from review-host/policy/policy.yml.
     - id: aws-access-key
       regex: "(AKIA|ASIA)[0-9A-Z]{16}"
     - id: github-pat

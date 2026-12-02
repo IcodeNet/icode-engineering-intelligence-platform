@@ -347,4 +347,70 @@ public class SecretScanSkillTests : IDisposable
             try { Directory.Delete(root, true); } catch { }
         }
     }
+
+    [Fact]
+    public void APatternThatTimesOut_IsRecordedOncePerPattern_AsAnAnalysisLimit_NotAsAFindingPerLine()
+    {
+        // ^(a+)+$ backtracks exponentially on a run of "a" that ends in another character, so the one-second match timeout stops it.
+        var policy = WriteTempPolicy("""
+            secretScan:
+              enabled: true
+              severity: Blocker
+              patterns:
+                - id: slow-pattern
+                  regex: "^(a+)+$"
+                - id: AwsKey
+                  regex: "AKIA[0-9A-Z]{16}"
+            """);
+        var slow = new string('a', 45) + "!";
+        var diff = string.Join("\n",
+            "--- /dev/null", "+++ b/src/a.ts", "@@ -0,0 +1,3 @@",
+            "+" + slow,
+            "+const key = \"AKIA" + new string('Q', 16) + "\";",
+            "+" + slow,
+            "");
+        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, UnifiedDiff = diff, ChangedFiles = new[] { "src/a.ts" } };
+
+        var findings = new SecretScanSkill().Evaluate(ctx);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("SecretScan-AwsKey", finding.Id);
+        Assert.Equal(2, finding.Line);
+        var limit = Assert.Single(ctx.Limits.Snapshot());
+        Assert.Equal("SecretScan", limit.Area);
+        Assert.Equal(AnalysisLimitKinds.Timeout, limit.Kind);
+        Assert.Equal(2, limit.Count);
+        Assert.Contains("'slow-pattern'", limit.Detail);
+        Assert.DoesNotContain("aaaa", limit.Detail);
+    }
+
+    [Fact]
+    public void WhenNoPatternTimesOut_NoLimitIsRecorded()
+    {
+        var ctx = new ReviewContext
+        {
+            RepoRoot = "/tmp",
+            PolicyPath = WriteTempPolicy(AwsPolicy),
+            UnifiedDiff = "--- /dev/null\n+++ b/a.ts\n@@ -0,0 +1,1 @@\n+const key = \"AKIA" + new string('Q', 16) + "\";\n",
+            ChangedFiles = new[] { "a.ts" }
+        };
+
+        Assert.Single(new SecretScanSkill().Evaluate(ctx));
+        Assert.True(ctx.Limits.IsEmpty);
+    }
+
+    [Fact]
+    public void AnInvalidCustomRegex_FailsTheScan_BeforeAnyLineIsRead()
+    {
+        var policy = WriteTempPolicy("""
+            secretScan:
+              enabled: true
+              patterns:
+                - id: broken
+                  regex: "(unclosed"
+            """);
+        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, UnifiedDiff = "", ChangedFiles = Array.Empty<string>() };
+
+        Assert.ThrowsAny<ArgumentException>(() => new SecretScanSkill().Evaluate(ctx));
+    }
 }

@@ -42,8 +42,10 @@ public class SecretPatternPackTests : IDisposable
             ["github_pat_" + Repeat('a', 22) + "_" + Repeat('b', 59)],
             ["github_pat_" + Repeat('a', 20), "github_pet_" + Repeat('a', 80)]),
         ["slack-token"] = new(Severity.Blocker,
-            ["xoxb-" + Repeat('1', 12) + "-" + Repeat('a', 10), "xoxp-" + Repeat('2', 16)],
-            ["xoxz-" + Repeat('1', 20), "xoxb-" + "123"]),
+            ["xoxb-" + Repeat('1', 12) + "-" + Repeat('a', 10), "xoxp-" + Repeat('2', 16),
+             "xapp-1-" + Repeat('A', 11) + "-" + Repeat('2', 13) + "-" + Repeat('a', 20),
+             "xoxe-1-" + Repeat('A', 40), "xoxe.xoxb-1-" + Repeat('A', 40), "xoxe.xoxp-1-" + Repeat('A', 40)],
+            ["xoxz-" + Repeat('1', 20), "xoxb-" + "123", "xapp-" + Repeat('a', 20), "xapp-1-" + "short", "xoxe-" + "123", "xoxe.xoxz-1-" + Repeat('A', 40)]),
         ["stripe-secret-key"] = new(Severity.Blocker,
             ["sk_live_" + Repeat('a', 24), "rk_live_" + Repeat('B', 30)],
             ["sk_test_" + Repeat('a', 24), "sk_live_" + Repeat('a', 23)]),
@@ -54,8 +56,11 @@ public class SecretPatternPackTests : IDisposable
             ["-----BEGIN " + "RSA PRIVATE KEY-----", "-----BEGIN " + "PRIVATE KEY-----", "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"],
             ["-----BEGIN " + "PUBLIC KEY-----", "-----BEGIN " + "CERTIFICATE-----"]),
         ["jwt"] = new(Severity.Minor,
-            ["eyJ" + Repeat('a', 20) + "." + "eyJ" + Repeat('b', 20) + "." + Repeat('c', 20)],
-            ["eyJ" + Repeat('a', 20) + "." + "eyJ" + Repeat('b', 20), "eyJ" + Repeat('a', 20) + "." + Repeat('b', 20) + "." + Repeat('c', 20)]),
+            ["eyJ" + Repeat('a', 20) + "." + "eyJ" + Repeat('b', 20) + "." + Repeat('c', 20),
+             "Bearer eyJ" + Repeat('a', 2000) + "." + "eyJ" + Repeat('b', 3000) + "." + Repeat('c', 500)],
+            ["eyJ" + Repeat('a', 20) + "." + "eyJ" + Repeat('b', 20), "eyJ" + Repeat('a', 20) + "." + Repeat('b', 20) + "." + Repeat('c', 20),
+             "x" + "eyJ" + Repeat('a', 20) + "." + "eyJ" + Repeat('b', 20) + "." + Repeat('c', 20),
+             "eyJ" + Repeat('a', 9) + "." + "eyJ" + Repeat('b', 20) + "." + Repeat('c', 20)]),
         ["npm-token"] = new(Severity.Blocker,
             ["npm_" + Repeat('a', 36)],
             ["npm_" + Repeat('a', 35), "npm_config_" + Repeat('a', 40)]),
@@ -63,8 +68,9 @@ public class SecretPatternPackTests : IDisposable
             ["AccountKey=" + Repeat('Q', 86) + "=="],
             ["AccountKey=" + Repeat('Q', 85) + "==", "AccountKey=" + Repeat('Q', 86)]),
         ["openai-api-key"] = new(Severity.Blocker,
-            ["sk-" + Repeat('a', 48), "sk-proj-" + Repeat('a', 60)],
-            ["sk-" + Repeat('a', 20), "risk-" + Repeat('a', 48), "sk-proj-" + Repeat('a', 10)]),
+            ["sk-" + Repeat('a', 48), "sk-proj-" + Repeat('a', 60), "sk-svcacct-" + Repeat('a', 60), "sk-admin-" + Repeat('a', 60)],
+            ["sk-" + Repeat('a', 20), "risk-" + Repeat('a', 48), "sk-proj-" + Repeat('a', 10), "sk-svcacct-" + Repeat('a', 10), "sk-admin-" + Repeat('a', 10),
+             "sk-other-" + Repeat('a', 60), "risk-admin-" + Repeat('a', 60)]),
         ["anthropic-api-key"] = new(Severity.Blocker,
             ["sk-ant-api03-" + Repeat('a', 60)],
             ["sk-ant-" + Repeat('a', 10), "risk-ant-" + Repeat('a', 60)]),
@@ -256,14 +262,41 @@ public class SecretPatternPackTests : IDisposable
     }
 
     [Fact]
-    public void ALongLineOfNearMisses_IsScannedQuickly()
+    public void ALongLineOfNearMisses_IsScannedQuickly_WithNoPatternTimingOut()
     {
         var line = string.Concat(Enumerable.Repeat("eyJ" + Repeat('a', 4000) + ".", 20)) + Repeat('x', 2000);
+        var context = ContextFor(line);
         var started = DateTime.UtcNow;
 
-        var findings = Scan(line);
+        var findings = new SecretScanSkill().Evaluate(context);
 
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
         Assert.All(findings, f => Assert.StartsWith("SecretScan-", f.Id));
+        Assert.True(context.Limits.IsEmpty);
     }
+
+    [Theory]
+    [InlineData("eyJ")]
+    [InlineData("eyJeyJ.")]
+    [InlineData("eyJaaaaaaaaaaaa.eyJ")]
+    public void ADegenerateMegabyteLine_ThatRepeatsTheJwtPrefix_IsScannedInLinearTime_WithNoPatternTimingOut(string unit)
+    {
+        var line = string.Concat(Enumerable.Repeat(unit, 1_000_000 / unit.Length));
+        var context = ContextFor(line);
+        var started = DateTime.UtcNow;
+
+        new SecretScanSkill().Evaluate(context);
+
+        // The scan allows one second per pattern and line; a pattern that backtracked quadratically would run past it and be recorded as a timeout.
+        Assert.True(context.Limits.IsEmpty, string.Join("; ", context.Limits.Snapshot().Select(l => l.Detail)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
+    }
+
+    private static ReviewContext ContextFor(string text) => new()
+    {
+        RepoRoot = "/tmp",
+        PolicyPath = BasePolicy,
+        UnifiedDiff = DiffWith(text),
+        ChangedFiles = new[] { "src/settings.ts" }
+    };
 }
