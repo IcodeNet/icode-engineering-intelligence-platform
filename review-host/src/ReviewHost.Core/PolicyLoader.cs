@@ -251,6 +251,8 @@ public static class PolicyLoader
 
         if (GetSection(root, "report") is { } reportSection && AsMap(reportSection, "reviewEffort") is { } reviewEffort)
             Check(reviewEffort, "report.reviewEffort.", "enabled", true);
+        if (GetSection(root, "report") is { } walkthroughReport && AsMap(walkthroughReport, "walkthrough") is { } walkthrough)
+            Check(walkthrough, "report.walkthrough.", "enabled", true);
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
@@ -1491,6 +1493,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "reviewEffort") is not { } reviewEffort)
             return new ReportReviewEffortConfig();
         return new ReportReviewEffortConfig { Enabled = GetBool(reviewEffort, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.walkthrough.enabled</c>: whether <c>report.md</c> carries the walkthrough table. On when the file, section or key is missing; off only for a
+    /// recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportWalkthroughConfig LoadReportWalkthrough(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportWalkthroughConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "walkthrough") is not { } walkthrough)
+            return new ReportWalkthroughConfig();
+        return new ReportWalkthroughConfig { Enabled = GetBool(walkthrough, "enabled", true) };
     }
 
     /// <summary>

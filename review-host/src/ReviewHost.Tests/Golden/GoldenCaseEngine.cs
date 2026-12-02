@@ -81,7 +81,20 @@ public static class GoldenCaseEngine
         var advisoryOnly = PolicyLoader.LoadAdvisoryOnlyPluginNames(policyPath);
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
-        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, CallView(ctx, policyPath));
+        return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath), CallView(ctx, policyPath));
+    }
+
+    /// <summary>
+    /// The walkthrough section as <c>report.md</c> carries it (report.walkthrough.enabled), markers included, or empty when there is none.
+    /// Compared with <c>expected_walkthrough.md</c> when a case has that file.
+    /// </summary>
+    public static string Walkthrough(ReviewContext ctx, string policyPath)
+    {
+        if (!PolicyLoader.LoadReportWalkthrough(policyPath).Enabled)
+            return "";
+        var lines = new List<string>();
+        WalkthroughMarkdown.AppendSection(lines, ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(ctx.ChangedFiles, ctx.UnifiedDiff));
+        return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
     }
 
     /// <summary>
@@ -154,5 +167,6 @@ public static class GoldenCaseEngine
 
 /// <summary>Findings and gate result from one golden case run.</summary>
 /// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
-/// <remarks><see cref="CallView"/> is the call view section of <c>report.md</c> and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string CallView = "");
+/// <remarks><see cref="Walkthrough"/> is the walkthrough section of <c>report.md</c> (see <see cref="GoldenCaseEngine.Walkthrough"/>); <see cref="CallView"/> is the
+/// call view section and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "");

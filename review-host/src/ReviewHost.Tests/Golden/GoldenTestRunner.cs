@@ -110,15 +110,22 @@ public static class GoldenTestRunner
         };
     }
 
+    /// <summary>The expected walkthrough of a case (<c>expected_walkthrough.md</c>, line breaks normalised), or null when the case has none.</summary>
+    public static string? LoadExpectedWalkthrough(string caseName)
+    {
+        var path = Path.Combine(GetGoldenBasePath(), caseName, "expected_walkthrough.md");
+        return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
+    }
+
     /// <summary>The expected call view of a case (<c>expected_call_view.md</c>, line breaks normalised), or null when the case has none.</summary>
     public static string? LoadExpectedCallView(string caseName)
     {
         var path = Path.Combine(GetGoldenBasePath(), caseName, "expected_call_view.md");
-        return File.Exists(path) ? NormaliseCallView(File.ReadAllText(path)) : null;
+        return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
     }
 
     /// <summary>Line breaks as <c>\n</c> and one final line break, so a file saved on any platform compares equal.</summary>
-    public static string NormaliseCallView(string text)
+    public static string NormaliseSnapshot(string text)
     {
         var flat = text.Replace("\r\n", "\n").TrimEnd();
         return flat.Length == 0 ? "" : flat + "\n";
