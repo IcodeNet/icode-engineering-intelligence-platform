@@ -27,7 +27,7 @@ This section becomes 1.2.0.
 ### Changed
 
 - `findings.json` has `schemaVersion` 1.4: each finding also has `fingerprintV2` and `status`, and a finding has a `fix` object only when it has a fix. `run-summary.json` has `schemaVersion` 1.3 with the additive `Ai`, `Baseline` and `Organisation` blocks.
-- AI findings are capped at `Major` and never gate a merge. A governance key that cannot be read skips AI review instead of being ignored.
+- AI findings are capped at `Major`. A governance key that cannot be read skips AI review instead of being ignored.
 - `results.sarif` sets `run.columnKind` to `utf16CodeUnits`, so every column counts UTF-16 code units.
 - `SecretScan` reports the true line of a finding in the file and scans a diff that the parser could not follow as a whole. The fingerprint of a `SecretScan` finding in a modified file follows the line in the file.
 - `gate.newFindingsOnly` never exempts `SecretScan` findings.
