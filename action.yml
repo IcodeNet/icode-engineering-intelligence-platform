@@ -269,7 +269,7 @@ runs:
         EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         EIP_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
         EIP_ACTION_PATH: ${{ github.action_path }}
-      run: python3 "${EIP_ACTION_PATH}/.github/scripts/caller-workflow-change.py"
+      run: python3 -I "${EIP_ACTION_PATH}/.github/scripts/caller-workflow-change.py"
 
     # --- Run ---
     # The AI and storage credentials are not inputs: the caller sets them as `env:` on the step that uses this action
