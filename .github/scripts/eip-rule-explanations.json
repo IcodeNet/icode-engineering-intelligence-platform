@@ -138,7 +138,7 @@
     },
     "PrRisk-InterfaceChangeRisk": {
       "title": "Interface change risk",
-      "checks": "Counts changes to public API surfaces, exported interfaces and type contracts in the diff, which can break consumers outside the pull request, and reports when the count is over its threshold.",
+      "checks": "Counts changes to public API surfaces, exported interfaces and type contracts in the diff, which can break consumers outside the pull request. When the pull request total reaches its threshold, it reports each file with such changes (the five with the most) at the first changed line.",
       "fix": "Keep the old signature until its callers move, or version the contract, and say so in the pull request.",
       "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
       "suppress": "PrRisk"
