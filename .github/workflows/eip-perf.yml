@@ -154,6 +154,7 @@ jobs:
           EIP_OUTPUT: ${{ runner.temp }}/eip-perf/out
           EIP_BASE_SHA: ${{ steps.generate.outputs.base-sha }}
           EIP_HEAD_SHA: ${{ steps.generate.outputs.head-sha }}
+          EIP_DECISIONS_PATH: ""
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PULL_REQUEST_NUMBER: "1"

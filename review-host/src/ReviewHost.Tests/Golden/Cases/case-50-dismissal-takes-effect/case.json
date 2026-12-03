@@ -1,0 +1,56 @@
+{
+  "description": "acme-orders-web: console.log is added in two files. The decisions file of the base commit dismisses the finding in orderService.ts, so it is suppressed (expectSuppressed 1); the dismissal of the finding in refundService.ts expired on 2030-06-01, before the reference date, so that finding stays active and gates, and the run adds one Info EIP-Config note that counts the expired dismissal. An accepted entry for a third id has no effect. The Major gate fails on refundService.ts.",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/orders/orderService.ts",
+    "src/server/orders/refundService.ts"
+  ],
+  "files": {
+    "src/server/orders/orderService.ts": "import { db } from '../db';\n\nexport async function placeOrder(order: Order) {\n  console.log('placing order', order.id);\n  return db.orders.insert(order);\n}\n",
+    "src/server/orders/refundService.ts": "export function refund(orderId: string) {\n  console.log('refunding', orderId);\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/server/orders/orderService.ts b/src/server/orders/orderService.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/orderService.ts\n@@ -0,0 +1,6 @@\n+import { db } from '../db';\n+\n+export async function placeOrder(order: Order) {\n+  console.log('placing order', order.id);\n+  return db.orders.insert(order);\n+}\ndiff --git a/src/server/orders/refundService.ts b/src/server/orders/refundService.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/refundService.ts\n@@ -0,0 +1,3 @@\n+export function refund(orderId: string) {\n+  console.log('refunding', orderId);\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-console-log\n      pattern: 'console\\.log\\('\n      include: ['src/**']\n      exclude: ['**/*.test.ts']\n      severity: Major\n      message: 'console.log is not allowed in server code.'\n      suggestion: 'Use the structured logger.'\n      addedLinesOnly: true\n",
+  "decisions": {
+    "schemaVersion": "1.1",
+    "kind": "eip-baseline-decisions",
+    "decisions": [
+      {
+        "fingerprint": "3c335a778f25c8636882a5595365e474",
+        "decision": "dismissed",
+        "reason": "Refund trace kept for the migration",
+        "rule": "Custom-no-console-log",
+        "decidedBy": "dev-user",
+        "sourcePullRequest": 7,
+        "sourceHeadSha": "1111111111111111111111111111111111111111",
+        "recordedAt": "2030-01-02T03:04:05Z",
+        "expires": "2030-06-01"
+      },
+      {
+        "fingerprint": "9470fe1a4cb1f218f32519ca64f4fc15",
+        "decision": "dismissed",
+        "reason": "Startup trace agreed with the orders team",
+        "rule": "Custom-no-console-log",
+        "decidedBy": "dev-user",
+        "sourcePullRequest": 7,
+        "sourceHeadSha": "1111111111111111111111111111111111111111",
+        "recordedAt": "2030-01-02T03:04:05Z"
+      },
+      {
+        "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "decision": "accepted",
+        "reason": null,
+        "rule": "Custom-no-console-log",
+        "decidedBy": "dev-user",
+        "sourcePullRequest": 7,
+        "sourceHeadSha": "1111111111111111111111111111111111111111",
+        "recordedAt": "2030-01-02T03:04:05Z"
+      }
+    ]
+  },
+  "expectGatePass": false,
+  "expectSuppressed": 1
+}

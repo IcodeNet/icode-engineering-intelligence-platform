@@ -33,6 +33,16 @@ public sealed class GoldenCaseInput
     /// <summary>Optional number of findings that suppressions (inline markers or policy) must remove from the active list.</summary>
     public int? ExpectSuppressed { get; set; }
 
+    /// <summary>
+    /// Optional content of the baseline decisions file. When set, the engine computes the fingerprints, writes the file outside the repository root
+    /// and applies its dismissals as the host does, with <see cref="GoldenCaseEngine.ReferenceNow"/> as the date that <c>expires</c> is compared with.
+    /// Its notes become Info <c>EIP-Config</c> findings, and dismissed findings count towards <see cref="ExpectSuppressed"/>.
+    /// </summary>
+    public System.Text.Json.JsonElement? Decisions { get; set; }
+
+    /// <summary>Optional <c>EIP_POLICY_SOURCE</c> for the decisions file (default <c>base</c>); <c>head</c> ignores the file with a note.</summary>
+    public string PolicySource { get; set; } = "base";
+
     /// <summary>Optional number of the pull request under review; the related pull requests leave it out.</summary>
     public int? PullRequestNumber { get; set; }
 

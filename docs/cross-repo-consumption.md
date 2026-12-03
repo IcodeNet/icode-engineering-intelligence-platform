@@ -346,6 +346,13 @@ The whole-tree run also evaluates the PR-shape rules (file count, diff size and 
 
 **Reading the result.** The whole-tree baseline lists every active finding of the default branch. On a pull request, `run-summary.json` `Baseline.ResolvedCount` therefore counts baseline findings in files the pull request does not touch as well as findings it fixes; use `NewFindings` and `ExistingFindings` to judge the change.
 
+
+**Recorded dismissals.** Dismissals that reviewers record with `/eip dismiss` take effect in pull request runs without the baseline artefact: the review job reads the decisions file directly from the base commit (see [Baseline decisions](baseline-decisions.md)). It is on by default and needs only `eip-ref`.
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `decisions-path` | `.github/eip/baseline-decisions.json` | Path of the decisions file in the repository. A pull request run reads it from the base commit (never from the pull request), writes it to `runner.temp/eip-decisions`, outside the checkout, and passes it to the Review Host as `EIP_DECISIONS_PATH`. A dismissal in force suppresses its finding, so it does not gate; with `policy-source: head` the file is ignored with an Info note. A missing or invalid file never fails the run. Empty reads no decisions. |
+
 ---
 
 ## 11) Ingest scanner results
@@ -471,6 +478,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | `build-comment` | `"false"` | `"true"` builds the comment body and risk label with `build-pr-comment.sh`. The action does not post it. |
 | `ingest-dir` | empty | Absolute directory of scanner SARIF files for the `ingest:` policy section. It must exist, lie under `$RUNNER_TEMP`, outside the checkout, and hold no symbolic links. |
 | `baseline-path` | empty | Absolute path of a `baseline.json` from a default-branch run. A regular file under `$RUNNER_TEMP`, outside the checkout. |
+| `decisions-path` | `.github/eip/baseline-decisions.json` | Path of the baseline decisions file, read from the base commit of the pull request and written outside the checkout; a dismissal in force suppresses its finding. Ignored with an Info note under `policy-source: head`. Empty reads no decisions. |
 
 AI and storage credentials are not inputs. Set the variables of your `ai.provider` (see [ai-providers.md](ai-providers.md)) as `env:` on the step that uses the action. Every step of the action sees that environment, AI keys included. The scripts those steps run come from the ref that `uses:` pins, and the third-party actions inside are pinned to full commit SHAs, so trusting that ref is the boundary: pin it to a tag commit SHA. Keep the list to the credentials the provider needs.
 

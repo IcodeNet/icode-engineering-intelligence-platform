@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class ArtifactWriter
 {
-    public const string SchemaVersion = "1.4";
+    public const string SchemaVersion = "1.5";
 
     /// <summary>The form of a finding id in report.md: a v2 fingerprint, 32 lower-case hexadecimal characters.</summary>
     private static readonly System.Text.RegularExpressions.Regex FindingIdPattern =
@@ -123,6 +123,9 @@ public static class ArtifactWriter
         var findingNodes = root["findings"]!.AsArray();
         for (var i = 0; i < findings.Count; i++)
         {
+            // Schema 1.5: the login of the reviewer whose recorded dismissal suppresses the finding (SuppressionSource "decision").
+            if (findings[i].DecidedBy is { } decidedBy)
+                findingNodes[i]!.AsObject()["decidedBy"] = decidedBy;
             if (findings[i].Fix is not { } fix)
                 continue;
             findingNodes[i]!.AsObject()["fix"] = new JsonObject
@@ -149,6 +152,9 @@ public static class ArtifactWriter
         };
         if (suppressedCount > 0)
             lines.Add($"**Suppressed findings:** {suppressedCount}");
+        var dismissedCount = findings.Count(IsDismissed);
+        if (dismissedCount > 0)
+            lines.Add($"**Dismissed findings:** {dismissedCount} (recorded decisions; they do not gate)");
         lines.Add("");
 
         if (metadata?.RunId != null)
@@ -210,6 +216,9 @@ public static class ArtifactWriter
                 lines.Add($"  {MarkdownText.Escape(f.Message)}");
                 if (!string.IsNullOrEmpty(f.Suggestion))
                     lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
+                // A recorded dismissal: who decided and why. The finding is suppressed, so the findings table of the comment leaves it out.
+                if (IsDismissed(f))
+                    lines.Add($"  Dismissed by {MarkdownText.CodeSpan(f.DecidedBy ?? "")}: {MarkdownText.Escape(f.SuppressionReason)}");
                 // The stable finding id (the v2 fingerprint) that a reviewer quotes in `/eip dismiss <id> <reason>` or `/eip accept <id>`.
                 if (f.FingerprintV2 != null && FindingIdPattern.IsMatch(f.FingerprintV2))
                     lines.Add($"  Finding id: `{f.FingerprintV2}`");
@@ -223,6 +232,9 @@ public static class ArtifactWriter
 
         File.WriteAllText(path, string.Join(Environment.NewLine, lines));
     }
+
+    /// <summary>True for a finding that a recorded dismissal of the baseline decisions file suppresses.</summary>
+    private static bool IsDismissed(Finding f) => f.IsSuppressed && f.SuppressionSource == BaselineDecisions.SuppressionSource;
 
     /// <summary>
     /// The "Analysis limits" section: one bullet for each place where the analysis was limited. It is written only when there is one, so a run

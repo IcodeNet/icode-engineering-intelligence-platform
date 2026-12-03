@@ -4,10 +4,12 @@ Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
-| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.4 |
+| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.5 |
 | `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.7 |
-| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.4 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.5 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
+
+The baseline decisions file that `/eip dismiss` and `/eip accept` write is an input, not a run artefact; its schema is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json) (version 1.1), and the Review Host validates the file against it ([Baseline decisions](baseline-decisions.md)).
 
 `setup-status.json` (the Setup status rows, `schemaVersion` 1.0) has no published schema and is for people and dashboards, not a stable contract. `routing.json` carries the same version constant as `findings.json`. `results.sarif` follows SARIF 2.1.0 and `report.md` is for people, so neither has a schema file here. The reporting module also writes `outcomes.json` and `trend-report.json`; they are described in [Trend report](wiki/Trend-report.md) and have no schema file. `trend-report.json` is schema 1.2 and has a `ruleHealth` section (a reader of 1.x ignores a section it does not know), and the docs facts guard checks the version against `reporting/trend/aggregate.py`. [Schema versioning](schema-versioning.md) lists the version of every artefact and the compatibility rules. The policy file has its own schema, [`review-host/policy/policy.schema.json`](../review-host/policy/policy.schema.json).
 
@@ -19,7 +21,7 @@ The sets of values that the descriptions list (severities, statuses, reason code
 
 The schemas describe the files exactly as the Review Host writes them, so the casing differs between files and, inside `findings.json`, between properties.
 
-- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly` and `fix` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
+- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix` and `decidedBy` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
 - `run-summary.json`: every property is PascalCase, at every level.
 - `routing.json` and `baseline.json`: lower camel case.
 
@@ -46,6 +48,10 @@ The reporting module follows these rules. The trend report reads `findings.json`
 ```bash
 jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 ```
+
+## Dismissed findings
+
+A finding that a recorded dismissal suppresses (since `findings.json` 1.5) has `IsSuppressed` true, `SuppressionSource` `decision`, the reason of the dismissal in `SuppressionReason` and the reviewer's login in `decidedBy`. `decidedBy` is present only on such a finding. A dismissed finding does not gate and does not count as active, like any suppressed finding; `status` still says whether it is `new` or `existing` against the baseline. A reader of 1.4 sees it as a suppressed finding with an unknown source. See [Baseline decisions](baseline-decisions.md).
 
 ## Code Scanning annotations
 

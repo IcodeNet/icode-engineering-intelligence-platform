@@ -29,7 +29,8 @@ patterns, then compared with what the Markdown pages state:
   7. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
      of each file against the version its writer stamps (findings.json and
      routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
-     `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`), and
+     `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`; the
+     baseline decisions file: `SCHEMA_VERSION` of eip-baseline-command.py), and
      each `$id` against the file's path in the repository.
   8. The version table of docs/schema-versioning.md: one row per versioned
      artefact (including outcomes.json, delivery.json and the policy file) with
@@ -58,6 +59,7 @@ DOC_ROOTS = ["README.md", "AGENTS.md", "docs", "review-host", "reporting"]
 ARTIFACT_WRITER = "review-host/src/ReviewHost.Core/ArtifactWriter.cs"
 RUN_SUMMARY_WRITER = "review-host/src/ReviewHost.Core/RunSummaryWriter.cs"
 BASELINE_STORE = "review-host/src/ReviewHost.Core/Baseline.cs"
+DECISIONS_WRITER = ".github/scripts/eip-baseline-command.py"
 TREND_AGGREGATE = "reporting/trend/aggregate.py"
 TREND_OUTCOMES = "reporting/trend/outcomes.py"
 TREND_DELIVERY = "reporting/trend/delivery.py"
@@ -68,6 +70,7 @@ SCHEMA_FILES = {
     "run-summary.json": "schemas/run-summary.schema.json",
     "routing.json": "schemas/routing.schema.json",
     "baseline.json": "schemas/baseline.schema.json",
+    "baseline-decisions.json": "schemas/baseline-decisions.schema.json",
 }
 SCHEMA_ID_BASE = "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/"
 AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
@@ -128,6 +131,7 @@ def schema_versions(root):
         ("outcomes.json", TREND_OUTCOMES, r'SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
         ("delivery.json", TREND_DELIVERY, r'SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
         ("policy.yml", POLICY_STARTER, r'^schemaVersion:\s*"(\d+\.\d+)"'),
+        ("baseline-decisions.json", DECISIONS_WRITER, r'^SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
     ):
         lines = read_lines(root, rel)
         hits = [(n, m.group(1)) for n, line in enumerate(lines, 1) for m in [re.match(pattern, line)] if m]
@@ -338,7 +342,7 @@ def mentioned(lines, name):
 
 # ---------------------------------------------------------------- checks
 
-ARTIFACT_NAME = re.compile(r"(findings\.json|run-summary\.json|baseline\.json|outcomes\.json|trend-report\.json|"
+ARTIFACT_NAME = re.compile(r"(findings\.json|run-summary\.json|baseline-decisions\.json|baseline\.json|outcomes\.json|trend-report\.json|"
                            r"routing\.json|results\.sarif|report\.md|policy\.ya?ml|run-meta\.json)")
 VERSION_MENTION = re.compile(r"(?:\bschema(?:\s+version)?\s+v?|\bschemaVersion[\"']?:\s*[\"'])(\d+\.\d+)")
 

@@ -25,7 +25,8 @@ Modes (the first argument):
 
 Trusted: the event fields that the workflow passes in the environment and this repository's REST answers. Untrusted: the
 comment text (parsed by a strict pattern; the reason is reduced to a safe character set) and the artefact (only the v2
-fingerprints and rule names are read, and only in their exact forms; explain also reads the finding id, severity, file,
+fingerprints and rule names are read, and only in their exact forms; dismiss also reads the rule, source plugin, severity
+and file only to refuse a SecretScan, Blocker or file-less finding; explain also reads the finding id, severity, file,
 line, status, suppression and advisory flags against allow-lists, and the message through the same sanitiser). Standard library only; REST calls go through `gh`.
 Exit codes: 0 done, ignored or rejected; 1 a wiring fault or an API failure.
 """
@@ -75,7 +76,7 @@ Refused = _pub.Refused
 read_expected_member = _pub.read_expected_member
 
 KIND = "eip-baseline-decisions"
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 SUPPORTED_VERSION = re.compile(r"^1\.[0-9]+\Z")
 FINGERPRINT = re.compile(r"[0-9a-f]{32}")
 RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
@@ -85,6 +86,8 @@ LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})")
 # the parts.
 COMMAND = re.compile(r"/eip[ \t]+(dismiss|accept|explain)[ \t]+([0-9a-f]{32})(?:[ \t]+(\S.*))?")
 DECISIONS = {"dismiss": "dismissed", "accept": "accepted"}
+SECRET_SCAN = "SecretScan"
+EXPIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 ALLOWED_PERMISSIONS = {"admin", "write"}
 # `/eip explain` replies with public information about the repository's own findings, so read access is enough. The
 # collaborators endpoint reports triage as read and maintain as write.
@@ -112,6 +115,7 @@ REJECTIONS = {
     "bad-decisions-file": "the decisions file on the default branch is not a valid decisions file",
     "write-failed": "the decision could not be written to a new pull request",
     "explain-reason": "`/eip explain` takes only the finding id",
+    "not-dismissable": "a secret, Blocker or pull-request-level finding (one with no file) cannot be dismissed, because its finding id can match a different finding later; use a policy suppression with an expiry instead",
 }
 EXPLAIN_FORK = ("EIP does not explain findings on a fork pull request: its findings artefact comes from a run whose files "
                 "the fork controls. Read the finding in the report, or ask for the explanation on a pull request from a branch "
@@ -219,6 +223,19 @@ def parse_findings(findings_bytes):
     return by_fingerprint
 
 
+def dismiss_refused(finding):
+    """True when `/eip dismiss` must not record a decision on `finding`: a SecretScan finding, a Blocker or a finding with no
+    file. Their v2 fingerprint has no line or content, so a dismissal could match a different secret or every pull request.
+    The Review Host refuses to apply such a dismissal as well; `/eip accept` is not affected."""
+    if not isinstance(finding, dict):
+        return False
+    rule, plugin = _field(finding, "Rule", "rule"), _field(finding, "sourcePlugin", "SourcePlugin")
+    severity, path = _field(finding, "severity", "Severity"), _field(finding, "File", "file")
+    return (rule == SECRET_SCAN or plugin == SECRET_SCAN
+            or (isinstance(severity, str) and severity.strip().lower() == "blocker")
+            or not (isinstance(path, str) and path.strip()))
+
+
 def finding_ids(findings):
     """Map each v2 fingerprint to its rule (or None when the rule is not a plain rule name). Takes the bytes of
     findings.json or the result of `parse_findings`."""
@@ -278,8 +295,10 @@ def apply_decision(existing_text, entry):
 
     `existing_text` is None when the file does not exist yet. The file must be a JSON object with kind eip-baseline-decisions
     and a schemaVersion of major version 1; anything else raises Rejected("bad-decisions-file"). Unknown top-level properties
-    and unknown properties of other entries are kept. Entries are sorted by fingerprint, so the diff of the pull request is
-    one entry.
+    and unknown properties of other entries are kept as they are; the Review Host validates each entry on its own against
+    schemas/baseline-decisions.schema.json and skips an entry with an unknown property, with a note. A new dismissal of a
+    finding that is already dismissed keeps the earlier entry's `expires` (it is set on `entry`). Entries are sorted by
+    fingerprint, so the diff of the pull request is one entry.
     """
     if existing_text is None:
         doc = {"schemaVersion": SCHEMA_VERSION, "kind": KIND, "decisions": []}
@@ -295,6 +314,12 @@ def apply_decision(existing_text, entry):
             raise Rejected("bad-decisions-file")
         if not isinstance(doc.get("decisions", []), list):
             raise Rejected("bad-decisions-file")
+    previous = [d for d in doc.get("decisions", []) if isinstance(d, dict) and d.get("fingerprint") == entry["fingerprint"]]
+    # A new dismissal of a finding that is already dismissed keeps the reviewed expiry date of the earlier entry.
+    for d in previous:
+        if (entry["decision"] == "dismissed" and d.get("decision") == "dismissed" and "expires" not in entry
+                and isinstance(d.get("expires"), str) and EXPIRES.fullmatch(d["expires"])):
+            entry["expires"] = d["expires"]
     kept = [d for d in doc.get("decisions", []) if not (isinstance(d, dict) and d.get("fingerprint") == entry["fingerprint"])]
     kept.append(entry)
     doc["decisions"] = sorted(kept, key=lambda d: str(d.get("fingerprint", "")) if isinstance(d, dict) else "")
@@ -639,6 +664,8 @@ def run_check(gh, environ, work_dir):
         ids = finding_ids(parsed)
         if fingerprint not in ids:
             raise Rejected("unknown-id")
+        if verb == "dismiss" and dismiss_refused(find_finding(parsed, fingerprint)):
+            raise Rejected("not-dismissable")
         if verb == "explain":
             fields = explain_fields(find_finding(parsed, fingerprint), load_catalogue())
     except Rejected as rejected:
@@ -706,7 +733,8 @@ def run_open_pr(gh, environ, now=None):
     if not (isinstance(base_sha, str) and re.fullmatch(r"[0-9a-f]{40}", base_sha)):
         raise ConfigError("the default branch head could not be read")
     text, file_sha = _contents(gh, repo, path, default)
-    new_text = apply_decision(text, make_entry(values, now))
+    entry = make_entry(values, now)
+    new_text = apply_decision(text, entry)
     branch = f"eip-baseline/{values['verb']}-{values['fingerprint'][:12]}-{run_id}-{run_attempt}"
     gh.api(f"repos/{repo}/git/refs", method="POST", payload={"ref": f"refs/heads/{branch}", "sha": base_sha})
     # The branch exists from here on. If writing the file or opening the pull request fails, the branch is deleted again
@@ -738,7 +766,8 @@ def run_open_pr(gh, environ, now=None):
         raise
     gh.api(f"repos/{repo}/issues/{values['pr']}/comments", method="POST", payload={
         "body": f"EIP recorded the decision **{DECISIONS[values['verb']]}** on finding `{values['fingerprint']}` in pull request #{number}. "
-                f"It takes effect once that pull request is reviewed and merged into `{default}`.",
+                f"It takes effect once that pull request is reviewed and merged into `{default}`."
+                + (f" The earlier dismissal's expiry date {entry['expires']} is kept; change it in that pull request if needed." if "expires" in entry else ""),
     })
     print(f"EIP baseline command: opened {url}")
     return url
