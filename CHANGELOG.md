@@ -15,6 +15,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 - **Decisions file schema.** `schemas/baseline-decisions.schema.json` describes the decisions file, strict for an entry. The Review Host validates each entry against it: an invalid entry is skipped with an Info note that names only its position, an invalid top level voids the file with a note, and the file never fails the run. `findings.json` and `routing.json` are schema 1.5 (additive).
 - **Comment sanitiser.** The sanitiser of `/eip dismiss` reasons, which `/eip explain` also uses for finding messages, breaks every `www.` (including `_www.`), splits `GH-` before a digit (`GH -12`) and turns underscores into spaces, so no link, issue reference or emphasis forms.
 
+### Changed
+
+- **Interface-change findings name their files.** The `PrRisk-InterfaceChangeRisk` finding is one `Minor` finding per file with public interface changes, at the first changed line of the file, instead of one finding for the whole pull request. The pull request total still sets the threshold of 5, the score and the tier. The message gives the file's count and the pull request total. A baseline dismissal can now apply to the finding, because it has a file. A run reports at most five files, the one with the most changes first; the summary says how many more are not listed and the report limits show `PrRisk.InterfaceChangeRisk`. A repository that uses `gate.newFindingsOnly` sees the old file-less finding as resolved and the per-file findings as new once; publish the baseline again from the default branch.
+
 ### Fixed
 
 - **Related pull request links on GitHub Enterprise Server.** The links of the "Related pull requests" list point at the server named by `GITHUB_SERVER_URL`. The value is used only when it is a plain `https` server address (a host name and an optional port, with no path, query, fragment or user information); any other value, and no value, gives `https://github.com`.

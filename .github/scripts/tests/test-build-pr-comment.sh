@@ -238,7 +238,8 @@ JSON
   cat > "${dir}/findings.json" <<'JSON'
 {"findings":[
  {"Id":"PrRisk-HotspotChurn","Rule":"PrRisk","severity":"Info","Message":"Hotspot detected: a changed file has 12 commits in the last 90 days (threshold 10). File **`src/orders/pricing.ts`**.","File":"src/orders/pricing.ts"},
- {"Id":"PrRisk-InterfaceChangeRisk","Rule":"PrRisk","severity":"Minor","Message":"PR modifies 6 public interface/API surface(s); threshold is 5.","File":""}]}
+ {"Id":"PrRisk-InterfaceChangeRisk","Rule":"PrRisk","severity":"Minor","Message":"Changes 4 public interface/API surface(s) here, the first at line 12; the PR changes 6 in 2 file(s), threshold is 5.","File":"src/orders/api.ts","Line":12},
+ {"Id":"PrRisk-InterfaceChangeRisk","Rule":"PrRisk","severity":"Minor","Message":"Changes 2 public interface/API surface(s) here, the first at line 3; the PR changes 6 in 2 file(s), threshold is 5.","File":"src/orders/types.ts","Line":3}]}
 JSON
   why_check medium "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>Medium</strong> risk</summary>

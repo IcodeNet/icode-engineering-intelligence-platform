@@ -707,6 +707,8 @@ prRisk:
   warnIfFunctionCognitiveOver: 12
 ```
 
+The interface change dimension counts added lines that declare or export a public type, function or member (C# `public` types and `public`/`protected` virtual, abstract and override members, TypeScript and JavaScript `export` declarations, and Python `def`) and scores the PR total against a fixed threshold of 5. At 5 or more, EIP raises one `Minor` `PrRisk-InterfaceChangeRisk` finding for each file that has such lines, at the first changed line of the file, for example `Changes 3 public interface/API surface(s) here, the first at line 12; the PR changes 7 in 2 file(s), threshold is 5.` Because the finding names its file, a [baseline dismissal](../baseline-decisions.md) can apply to it, and its fingerprint has no line, so it holds when the line or the counts move. A run reports at most five files, the one with the most changes first and then by path; the dimension summary says how many more files have interface changes, and `PrRisk.InterfaceChangeRisk` appears under the report limits. The PR total, the score and the tier do not depend on the cap. A diff with no file headers gives one finding with no file.
+
 ## Hotspot churn and blast radius
 
 Two PR risk dimensions look beyond the diff. Both leave out the changed files that carry no code signal, and blast radius says how sure it is of each importer it counts.

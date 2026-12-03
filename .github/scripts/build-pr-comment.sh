@@ -197,7 +197,7 @@ def s_hotspot(signals):
     return f"{subject} changed {history}, so it is a hotspot where defects cluster.", path or "the hotspot file"
 
 def s_interface(signals):
-    count = number(r"modifies (\d+) public", message("PrRisk-InterfaceChangeRisk"))
+    count = number(r"the PR changes (\d+) in", message("PrRisk-InterfaceChangeRisk"))
     what = plural(count, "public interface or API surface", "public interfaces or API surfaces") if count else "public interfaces or API surfaces"
     return f"It changes {what}, so callers may break.", "the API changes"
 
