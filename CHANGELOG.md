@@ -17,6 +17,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Fixed
 
+- **Autolinks in untrusted report text.** The shared escaping of `report.md` (`MarkdownText.Escape`) breaks every link GitHub would form from untrusted text, the same way for finding messages, suggestions, limit details and the related pull request titles: the colon of a `scheme://` and the dot of a word-initial `www.` are escaped, an invisible word joiner (U+2060) goes before the escaped `@` so an e-mail address is not linked, and `GH-` and `#` before a digit cannot reference an issue. File names and walkthrough paths are written in code spans, which never link. A cmark-gfm test renders these lines.
 - **Related pull request links on GitHub Enterprise Server.** The links of the "Related pull requests" list point at the server named by `GITHUB_SERVER_URL`. The value is used only when it is a plain `https` server address (a host name and an optional port, with no path, query, fragment or user information); any other value, and no value, gives `https://github.com`.
 - **Excluded files in the walkthrough.** A binary file or a file over the size limit that `paths.exclude` removes is not named in the "Docs and config" row of the walkthrough.
 - **UTF-8 git output.** The changed file list and the diff are read from git as UTF-8, whatever the console code page of the runner is.

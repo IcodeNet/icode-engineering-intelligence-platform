@@ -443,7 +443,7 @@ public class AnalysisLimitsTests : IDisposable
 
         var report = WriteReport(limits);
 
-        Assert.Contains("- **Area\\_\\*** (skip): Source '&lt;b&gt;x&lt;/b&gt;' &#64;team \\[link\\]\\(http://e.test\\) \\| \\`code\\` \\!\\[img\\]\\(http://e.test/i.png\\) &lt;\\!-- hidden --&gt;", report);
+        Assert.Contains("- **Area\\_\\*** (skip): Source '&lt;b&gt;x&lt;/b&gt;' \u2060&#64;team \\[link\\]\\(http\\://e.test\\) \\| \\`code\\` \\!\\[img\\]\\(http\\://e.test/i.png\\) &lt;\\!-- hidden --&gt;", report);
         Assert.DoesNotContain("<b>", report);
         Assert.DoesNotContain("<!--", report);
         Assert.DoesNotContain("@team", report);

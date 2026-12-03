@@ -1,0 +1,11 @@
+[
+  "- **Minor** | R | \u0060docs/https://example.com.md\u0060",
+  "  contact someone\u2060\u0026#64;example.com, see https\\://example.com or www\\.example.com for details",
+  "  Suggestion: contact someone\u2060\u0026#64;example.com, see https\\://example.com or www\\.example.com for details",
+  "- **Minor** | R | \u0060docs/someone@example.com.md\u0060",
+  "  contact someone\u2060\u0026#64;example.com, see https\\://example.com or www\\.example.com for details",
+  "  Suggestion: contact someone\u2060\u0026#64;example.com, see https\\://example.com or www\\.example.com for details",
+  "- **Minor** | R | \u0060docs/www.example.com.md\u0060",
+  "  contact someone\u2060\u0026#64;example.com, see https\\://example.com or www\\.example.com for details",
+  "  Suggestion: contact someone\u2060\u0026#64;example.com, see https\\://example.com or www\\.example.com for details"
+]
