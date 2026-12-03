@@ -32,9 +32,9 @@ public static class SarifIngest
         public static bool Matches(string glob, string path) => CustomRuleGlob.MatchesCaseSensitive(glob, path);
     }
 
-    private sealed record RuleInfo(string? Id, string? Level, string? Description);
+    private sealed record RuleInfo(string? Id, string? Level, string? Description, bool SecretTagged);
 
-    private sealed record SarifResult(string RuleId, string Level, string Message, string? Uri, int? Line);
+    private sealed record SarifResult(string RuleId, string Level, string Message, string? Uri, int? Line, bool Secret);
 
     /// <summary>
     /// Reads every source of <paramref name="config"/> from <paramref name="ingestDir"/> and returns the findings in scope.
@@ -191,7 +191,8 @@ public static class SarifIngest
                             Category = "Ingest",
                             Line = file.Length > 0 ? result.Line : null,
                             Advisory = source.Advisory,
-                            NoInlineSuppression = !source.AllowInlineSuppression
+                            NoInlineSuppression = !source.AllowInlineSuppression,
+                            IsSecret = source.IsSecretSource || result.Secret
                         });
                         if (candidates.Count >= 2 * IngestLimits.MaxCandidatesPerSource)
                         {
@@ -218,7 +219,7 @@ public static class SarifIngest
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var unique = candidates
-                .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}"))
+                .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}"))
                 .OrderByDescending(f => f.Severity)
                 .ThenBy(f => f.File, StringComparer.Ordinal)
                 .ThenBy(f => f.Line ?? 0)
@@ -463,6 +464,9 @@ public static class SarifIngest
                 continue;
 
             var rules = new List<RuleInfo>();
+            // A run of a known secret scanner (the SARIF tool name) reports secrets whatever the policy source is called.
+            var driverIsSecretScanner = TryGet(run, "tool", out var toolForName) && TryGet(toolForName, "driver", out var driverForName)
+                && SecretFindings.IsSecretScannerName(GetString(driverForName, "name"));
             if (TryGet(run, "tool", out var tool) && TryGet(tool, "driver", out var driver)
                 && TryGet(driver, "rules", out var ruleArray) && ruleArray.ValueKind == JsonValueKind.Array)
             {
@@ -474,7 +478,7 @@ public static class SarifIngest
                     string? description = null;
                     if (TryGet(rule, "shortDescription", out var shortDescription))
                         description = GetString(shortDescription, "text");
-                    rules.Add(new RuleInfo(GetString(rule, "id"), defaultLevel, description));
+                    rules.Add(new RuleInfo(GetString(rule, "id"), defaultLevel, description, HasSecretTag(rule)));
                 }
             }
 
@@ -532,7 +536,7 @@ public static class SarifIngest
                         line = number;
                 }
 
-                list.Add(new SarifResult(ruleId!, level, messageText, uri, line));
+                list.Add(new SarifResult(ruleId!, level, messageText, uri, line, driverIsSecretScanner || info?.SecretTagged == true || HasSecretTag(result)));
             }
         }
         if (list.Count > IngestLimits.MaxResultsPerFile)
@@ -546,6 +550,11 @@ public static class SarifIngest
     /// <summary>Keeps the <see cref="IngestLimits.MaxResultsPerFile"/> most severe results (file order among equals), so a flood of minor results cannot push a severe one out.</summary>
     private static List<SarifResult> KeepMostSevere(List<SarifResult> list, Func<string, Severity> severityOf) =>
         list.OrderByDescending(r => severityOf(r.Level)).Take(IngestLimits.MaxResultsPerFile).ToList();
+
+    /// <summary>True when <c>properties.tags</c> of a SARIF rule or result holds a tag that contains <c>secret</c>. Non-string tags are ignored.</summary>
+    private static bool HasSecretTag(JsonElement element) =>
+        TryGet(element, "properties", out var properties) && TryGet(properties, "tags", out var tags) && tags.ValueKind == JsonValueKind.Array
+        && SecretFindings.HasSecretTag(tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).Take(64));
 
     private static bool TryGet(JsonElement element, string name, out JsonElement value)
     {

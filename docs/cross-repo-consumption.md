@@ -340,7 +340,7 @@ Both parts need `eip-ref` (the Review Host path). The artefact is named `<artifa
 - `fetch-baseline.sh` reads only the member `baseline.json` from the archive, at most 5 MB, and checks its `kind`. It writes to `runner.temp/eip-baseline`, outside the checkout, as the Review Host requires.
 - A baseline is used only when the publishing run and the pull request run come from the same caller workflow file; an artefact from another workflow file is ignored. `fetch-baseline.sh` checks that the artefact's run belongs to the same workflow as the current run (it compares `workflow_id` from the run records) and skips artefacts whose compressed size exceeds 10 MB before downloading them. It accepts exactly one `baseline.json` member, rejects a symbolic-link member, and logs `headSha` only when it is hexadecimal. When any check cannot be made the run continues without a baseline.
 - The publishing run uses the repository policy from the checkout (the default branch after the push) and receives no AI or storage secret.
-- `SecretScan` findings always gate by `gate.failThreshold`, whatever their status.
+- `SecretScan` findings and ingested [secret scanner](wiki/Ingest-scanner-results.md#secret-scanners) findings always gate by `gate.failThreshold`, whatever their status.
 
 The whole-tree run also evaluates the PR-shape rules (file count, diff size and test expectations) over every file. Those findings are Info or Minor, so they matter only when `gate.failThreshold` is `Minor` or lower.
 

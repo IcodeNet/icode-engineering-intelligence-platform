@@ -324,7 +324,8 @@ public static class SuppressionEngine
         out string matchedRule)
     {
         matchedRule = "";
-        if (string.IsNullOrEmpty(f.File))
+        // A file marker never hides a secret finding: a pull request could hide every secret it adds with one comment.
+        if (string.IsNullOrEmpty(f.File) || SecretFindings.IsSecret(f))
             return false;
 
         if (!fileSuppressions.TryGetValue(f.File.Replace('\\', '/'), out var rules) || !rules.Contains(f.Rule))

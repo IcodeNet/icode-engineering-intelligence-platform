@@ -54,6 +54,12 @@ public class ArtefactSchemaTests : IDisposable
             Id = "Custom-no-console-log", Severity = Severity.Major, Rule = "Custom-no-console-log", Message = "console.log is not allowed.",
             File = "src/server/debug.ts", Category = "Custom", Line = 3, FingerprintV2 = "0123456789abcdef0123456789abcdef", SourcePlugin = "CustomRules",
             Status = FindingStatus.New, IsSuppressed = true, SuppressionReason = "Local debug helper", SuppressionSource = "decision", DecidedBy = "dev-user"
+        },
+        new Finding
+        {
+            Id = "SarifIngest-gitleaks.generic-api-key", Severity = Severity.Major, Rule = "gitleaks.generic-api-key", Message = "Possible credential.",
+            File = "src/Config.cs", Category = "Ingest", Line = 3, FingerprintV2 = "fedcba9876543210fedcba9876543210", SourcePlugin = "SarifIngest",
+            Status = FindingStatus.New, IsSecret = true
         }
     };
 

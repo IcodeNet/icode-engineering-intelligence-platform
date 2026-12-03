@@ -81,7 +81,7 @@ public static class PolicySchema
                 N("cyclomaticComplexity"), N("dataApiDependency"), N("testImpact"), N("riskUnknowns"))),
         Items("suppressions", S("rule"), S("file"), S("reason"), S("expires")),
         Obj("inlineSuppressions", B("enabled")),
-        Items("ingest", S("name"), S("path"), B("advisory"), S("scope"), I("maxFindings"), B("allowInlineSuppression"),
+        Items("ingest", S("name"), S("path"), B("advisory"), S("scope"), I("maxFindings"), B("allowInlineSuppression"), B("secrets"),
             new PolicyNode("severityMap", PolicyKind.StringMap)),
         Named("plugins", B("enabled"), B("advisoryOnly")),
         Obj("ai",

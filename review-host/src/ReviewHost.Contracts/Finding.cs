@@ -47,6 +47,9 @@ public sealed record Finding
     /// <summary>True when <c>gate.newFindingsOnly</c> never exempts the finding because it is in the baseline: it gates by its severity whatever its status. A gating ingest source uses it for its <c>ingest-incomplete</c> finding, so a scanner that stays broken keeps failing the gate.</summary>
     public bool AlwaysGates { get; init; }
 
+    /// <summary>True when the finding reports a secret or credential that a scanner found, other than the built-in <c>SecretScan</c> check. SARIF ingest sets it for a source marked <c>secrets: true</c>, for a known secret scanner and for a result whose SARIF rule is tagged <c>secret</c>. <c>SecretFindings.IsSecret</c> is the one test for a secret finding. It is written to findings.json as <c>secret</c> only when true (schema 1.6).</summary>
+    public bool IsSecret { get; init; }
+
     /// <summary>True when an <c>eip-ignore</c> marker in a changed file cannot suppress this finding (policy suppressions still apply). Ingested scanner results use it for a source that does not allow inline suppression.</summary>
     public bool NoInlineSuppression { get; init; }
 }

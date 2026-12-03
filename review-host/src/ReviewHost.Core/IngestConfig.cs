@@ -73,6 +73,11 @@ public sealed record IngestSource
     public int MaxFindings { get; init; } = IngestLimits.DefaultMaxFindings;
     /// <summary>An <c>eip-ignore</c> marker in a changed file can suppress the source's findings. Defaults to <see cref="Advisory"/>: true for an advisory source, false for a gating one. False means only policy suppressions can.</summary>
     public bool AllowInlineSuppression { get; init; } = true;
+    /// <summary>True when the policy says the source is a secret scanner (<c>secrets: true</c>): every finding it reports is a secret finding (<see cref="Finding.IsSecret"/>). The policy cannot turn the marking off: a known scanner name or a rule tagged <c>secret</c> marks a finding whatever this says.</summary>
+    public bool Secrets { get; init; }
+
+    /// <summary>True when every finding of the source is a secret finding: <see cref="Secrets"/> is set, or <see cref="Name"/> is that of a known secret scanner (<see cref="SecretFindings.IsSecretScannerName"/>).</summary>
+    public bool IsSecretSource => Secrets || SecretFindings.IsSecretScannerName(Name);
 }
 
 /// <summary>The <c>ingest</c> section after validation. <see cref="Warnings"/> describe skipped sources and ignored values.</summary>
@@ -93,7 +98,7 @@ public static class IngestPolicy
     /// <summary>
     /// Loads and validates the <c>ingest</c> list. A source with a missing or malformed name, a repeated name, or a missing or
     /// unusable path is skipped and reported in <see cref="IngestConfig.Warnings"/>; the other sources still run. An unrecognised
-    /// <c>advisory</c> value becomes true and an unrecognised <c>allowInlineSuppression</c> value becomes false (each the safer
+    /// <c>advisory</c> value becomes true and an unrecognised <c>allowInlineSuppression</c> value becomes false and an unrecognised <c>secrets</c> value becomes true (each the safer
     /// reading), an unknown <c>scope</c> becomes <c>changed</c>, a bad <c>maxFindings</c> becomes the default, and an unusable
     /// <c>severityMap</c> entry keeps the default for that level, each with a warning. A missing section returns no sources and no warnings.
     /// </summary>
@@ -182,6 +187,15 @@ public static class IngestPolicy
                     warnings.Add($"{loc}: allowInlineSuppression '{PolicyLoader.SanitiseForMessage(inlineText)}' is not a boolean; using false, so inline markers do not suppress the source");
             }
 
+            // A source marked as a secret scanner reports secret findings (never dismissed, never a SARIF suppression); an unrecognised value reads as true, the safer reading.
+            var secrets = false;
+            if (GetString(entry, "secrets") is { } secretsText)
+            {
+                secrets = PolicyLoader.ParseBool(secretsText, true, out var recognised);
+                if (!recognised)
+                    warnings.Add($"{loc}: secrets '{PolicyLoader.SanitiseForMessage(secretsText)}' is not a boolean; using true, so the source's findings are treated as secrets");
+            }
+
             var scope = IngestScope.Changed;
             if (GetString(entry, "scope") is { } scopeText)
             {
@@ -232,7 +246,8 @@ public static class IngestPolicy
                 Scope = scope,
                 SeverityMap = ReadSeverityMap(entry, loc, warnings),
                 MaxFindings = maxFindings,
-                AllowInlineSuppression = allowInline
+                AllowInlineSuppression = allowInline,
+                Secrets = secrets
             });
         }
         return new IngestConfig { Sources = sources, Warnings = warnings };
