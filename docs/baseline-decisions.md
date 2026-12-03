@@ -8,10 +8,10 @@ The feature is opt-in. Nothing happens until you add the caller workflow below t
 
 1. Every finding row has a **finding id**: the finding's v2 fingerprint, 32 lower-case hexadecimal characters. The findings table of the sticky pull request comment shows it in the `Id` column, and `report.md` shows it as `Finding id:` under each finding. The same value is `fingerprintV2` in `findings.json`.
 2. A maintainer comments on the pull request, on a line of its own:
-   - `/eip dismiss <finding-id> <reason>`: the finding is a false positive or an accepted risk. The reason is required.
+   - `/eip dismiss <finding-id> <reason>`: the finding is a false positive or an accepted risk. The reason is required. A `SecretScan` finding, a Blocker and a pull-request-level finding (one with no file) cannot be dismissed; use a [policy suppression](wiki/Policy-cookbook.md#suppressions-with-expiry) with an expiry for those.
    - `/eip accept <finding-id>`: the finding is valid. It takes no reason.
 3. The workflow checks the commenter and the finding id, then opens a pull request against the default branch that adds the decision to the decisions file (default `.github/eip/baseline-decisions.json`). It never pushes to the pull request branch and never writes to the default branch directly.
-4. It replies on the pull request with a link to the decisions pull request. A command from an authorised commenter that cannot be carried out (a pull request from a fork, an unknown id, a missing reason, a closed pull request, no findings artefact) gets a reply that says why. Any other comment gets no reply.
+4. It replies on the pull request with a link to the decisions pull request. A command from an authorised commenter that cannot be carried out (a pull request from a fork, an unknown id, a missing reason, a finding that cannot be dismissed, a closed pull request, no findings artefact) gets a reply that says why. Any other comment gets no reply.
 5. The decision takes effect when a person reviews and merges the decisions pull request: later pull request runs read the file from their base commit (see [How a dismissal takes effect](#how-a-dismissal-takes-effect)).
 
 ## Caller template
@@ -91,7 +91,7 @@ The id check means something only for a pull request from a branch of this repos
 
 - never checks out, builds or runs anything from the pull request; the only checkout is the EIP scripts at the pinned `eip-ref`;
 - reads the comment through an environment variable and parses it with a strict pattern; the reason keeps only letters, digits, spaces and plain punctuation (no `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$` or `::`), `//` becomes `/ /`, every `www.` becomes `www .` and `GH-` before a digit becomes `GH -` so no link or issue reference forms, it is cut to 200 characters and reaches later steps through job outputs and environment variables only;
-- refuses a pull request from a fork, and for a pull request of this repository lists the runs of its head commit from branches of this repository and reads only the v2 fingerprints and rule names from the findings artefact of those runs, each in its exact form, from a size-capped zip that must hold only `findings.json`;
+- refuses a pull request from a fork, and for a pull request of this repository lists the runs of its head commit from branches of this repository and reads only the v2 fingerprints and rule names from the findings artefact of those runs, each in its exact form, from a size-capped zip that must hold only `findings.json` (for `/eip dismiss` it also reads the finding's source plugin, severity and file, only to refuse a dismissal; see below);
 - runs the checks in a job with `actions: read` and `pull-requests: read`; only the job that opens the decisions pull request has `contents: write` and `pull-requests: write`, and the reply jobs (the rejection reply and the `/eip explain` reply) have `pull-requests: write` only;
 - changes the repository only through the contents API on a new branch named `eip-baseline/<decision>-<id>-<run>-<attempt>`, and opens a pull request from it; when writing the file or opening the pull request fails, it deletes that branch again;
 - names the commenter in code spans, so no one is notified by the decisions pull request.
@@ -134,7 +134,7 @@ The decisions file is JSON with one entry per finding id. A later decision on th
 | `decisions[].recordedAt` | string | UTC time the decision was recorded, ISO 8601 |
 | `decisions[].expires` | string, optional | The last day (UTC) on which a dismissal applies, `YYYY-MM-DD`. The workflow never writes it; a reviewer adds it in the decisions pull request. Added in 1.1 |
 
-Entries are sorted by `fingerprint`. Unknown properties are kept when the workflow edits the file. The schema of the file is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json): the top level may carry other properties, but an entry may not, so a misspelt property in an entry (for example `expries`) makes the whole file invalid rather than being silently dropped.
+Entries are sorted by `fingerprint`. Unknown properties are kept when the workflow edits the file. The schema of the file is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json): the top level may carry other properties, but an entry may not, so a misspelt property in an entry (for example `expries`) makes that entry invalid, so the Review Host skips it with a note rather than applying it without its expiry.
 
 ## How a dismissal takes effect
 
@@ -146,16 +146,18 @@ A merged dismissal applies to every later pull request run of the reusable workf
 
 An acceptance has no effect on the run: the finding stays as it is and gates as before. AI findings, `EIP-Config` findings, findings that always gate (an incomplete scanner read) and findings that are already suppressed by a marker or the policy are never dismissed.
 
+A dismissal never applies to a `SecretScan` finding, a Blocker or a pull-request-level finding (one with no file, such as a missing test or a PR risk signal). The finding id is the v2 fingerprint, which has no line and no content: a dismissal of one key in a file would also cover a different key of the same pattern that a later pull request adds there, and a pull-request-level finding has the same id on every pull request. When a dismissal in the file matches such a finding, the finding gates as usual and the run adds one Info note: `N dismissals match a secret, Blocker or pull-request-level finding and are not applied; use a policy suppression`. `/eip dismiss` refuses these findings when the comment is made, with a reply that points to a [policy suppression](wiki/Policy-cookbook.md#suppressions-with-expiry); `/eip accept` is allowed.
+
 The file stays the source of truth. The Review Host reads it directly on every run instead of copying the dismissed fingerprints into the published `baseline.json`: one reviewed file is simpler to audit than a derived artefact, a dismissal applies whether or not the repository publishes a baseline, and removing an entry takes effect on the next run.
 
 ### Trust
 
 The decisions file is read with the same trust path as the policy with `policy-source: base`:
 
-- `resolve-decisions.sh` reads the file as data from the base commit of the pull request (`git cat-file blob`), writes it to `runner.temp/eip-decisions`, outside the checkout, and passes it to the Review Host as `EIP_DECISIONS_PATH`. The copy in the pull request is never read, so a pull request cannot dismiss its own findings, and a decisions pull request takes effect only after it merges.
+- `resolve-decisions.sh` reads the file as data from the base commit of the pull request (`git cat-file blob`), writes it to `runner.temp/eip-decisions`, outside the checkout, and passes it to the Review Host as `EIP_DECISIONS_PATH`. The copy in the pull request is never read, so a pull request cannot dismiss its own findings, and a decisions pull request takes effect only after it merges. The base commit is the one the pull request event names, so a dismissal merged moments ago applies from the next run of the pull request that sees the new base, for example after a new push.
 - The Review Host refuses a path inside the checkout, a path through a symbolic link and a file over 1 MB.
 - With `policy-source: head` (or the advisory `head-fallback`) the pull request controls the policy, so the Review Host does not read the decisions file at all and adds one Info `EIP-Config` note; every finding gates as usual.
-- The file must validate against `schemas/baseline-decisions.schema.json`. A file that is not valid JSON, has another major version or does not validate is ignored with one Info note that names where it fails, and no decision is applied. It never fails the run.
+- The file is validated against `schemas/baseline-decisions.schema.json`, each entry on its own. An entry that does not match is skipped, and one Info note gives the count and the positions of the skipped entries (`$.decisions[i]`, never their values or property names). A file that is not valid JSON, has another major version or an invalid top level is ignored with one Info note that names where it fails, and no decision is applied. The file never fails the run.
 - Only a `dismissed` entry with a 32-character lower-case hexadecimal `fingerprint`, a non-empty `reason` and a 40-character `sourceHeadSha` applies. Any other dismissal is skipped, and one Info note counts the skipped entries.
 
 The workflow input `decisions-path` and the action input of the same name set the path (default `.github/eip/baseline-decisions.json`); an empty value reads no decisions.

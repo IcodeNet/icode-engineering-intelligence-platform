@@ -245,7 +245,13 @@ context.ReadSkips.AddTo(context.Limits);
 findings = FingerprintHelper.PopulateFingerprints(findings).ToList();
 findings = FingerprintHelper.PopulateFingerprintsV2(findings).ToList();
 // A recorded dismissal suppresses its finding (SuppressionSource "decision"), so it does not gate and report.md lists it as dismissed.
-findings = BaselineDecisions.Apply(findings, baselineDecisions.Dismissals).ToList();
+// A dismissal never applies to a secret, a Blocker or a pull-request-level finding; matches of those are counted in one Info note.
+findings = BaselineDecisions.Apply(findings, baselineDecisions.Dismissals, out var refusedDismissals).ToList();
+if (BaselineDecisions.RefusedNote(refusedDismissals) is { } refusedNote)
+{
+    configWarnings.Add(refusedNote);
+    findings = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(findings.Concat(ConfigFindings.FromWarnings(new[] { refusedNote })).ToList())).ToList();
+}
 var (statusFindings, baselineSummary) = BaselineStore.Apply(findings, baselineFingerprints);
 findings = statusFindings;
 

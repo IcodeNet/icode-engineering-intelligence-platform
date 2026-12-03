@@ -1495,6 +1495,8 @@ jobs:
           EIP_OUTPUT: ${{ runner.temp }}/eip-baseline-out
           EIP_BASE_SHA: 4b825dc642cb6eb9a060e54bf8d69288fbee4904  # the empty tree
           EIP_HEAD_SHA: ${{ github.sha }}
+          # Pinned empty: the whole-tree run applies no baseline decisions, whatever the job environment holds.
+          EIP_DECISIONS_PATH: ""
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_HEAD_REF: ${{ github.ref_name }}

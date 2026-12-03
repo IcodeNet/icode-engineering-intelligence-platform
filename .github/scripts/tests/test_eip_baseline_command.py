@@ -88,7 +88,8 @@ def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_
         artefacts = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": 500,
                       "created_at": "2030-01-01T00:00:00Z", "workflow_run": {"id": 5, "head_sha": HEAD}}]
     if artefact is None:
-        artefact = findings_zip([{"Rule": "SecretScan", "fingerprintV2": FP}, {"Rule": "Arch", "fingerprintV2": OTHER_FP}])
+        artefact = findings_zip([{"Rule": "Custom-no-console-log", "File": "src/server/debug.ts", "severity": "Major", "fingerprintV2": FP},
+                                 {"Rule": "Arch", "fingerprintV2": OTHER_FP}])
     return FakeGh({
         ("GET", f"repos/{REPO}/collaborators/"): permission,
         ("GET", f"repos/{REPO}/pulls/7"): {"state": state, "head": {"sha": HEAD, "repo": head_repo}},
@@ -187,7 +188,7 @@ class CheckModeTests(unittest.TestCase):
         gh = check_gh()
         out = run_check(gh, check_env(f"/eip dismiss {FP} Synthetic fixture @someone"))
         self.assertEqual(out["outcome"], "accepted")
-        self.assertEqual((out["verb"], out["fingerprint"], out["rule"], out["login"], out["pr"], out["head-sha"]), ("dismiss", FP, "SecretScan", "dev-user", "7", HEAD))
+        self.assertEqual((out["verb"], out["fingerprint"], out["rule"], out["login"], out["pr"], out["head-sha"]), ("dismiss", FP, "Custom-no-console-log", "dev-user", "7", HEAD))
         self.assertEqual(out["reason"], "Synthetic fixture someone")
         self.assertEqual(gh.writes(), [])
         self.assertIn(("GET", f"repos/{REPO}/collaborators/dev-user/permission", None), gh.calls)
@@ -305,6 +306,47 @@ class CheckModeTests(unittest.TestCase):
             cmd.write_outputs("/dev/null", {"reason": "a\nb=c"})
 
 
+class NotDismissableTests(unittest.TestCase):
+    """A SecretScan, Blocker or file-less finding cannot be dismissed: its v2 fingerprint can match a different finding later."""
+
+    CASES = {
+        "secret by rule": {"Rule": "SecretScan", "File": "cfg/settings.py", "severity": "Major"},
+        "secret by plugin": {"Rule": "Custom-key", "sourcePlugin": "SecretScan", "File": "cfg/settings.py", "severity": "Minor"},
+        "blocker": {"Rule": "Custom-no-console-log", "File": "src/server/debug.ts", "severity": "Blocker"},
+        "no file": {"Rule": "TestExpectation", "File": "", "severity": "Minor"},
+        "file missing": {"Rule": "PrRisk", "severity": "Info"},
+    }
+
+    def artefact(self, finding):
+        return findings_zip([{**finding, "fingerprintV2": FP}])
+
+    def test_dismiss_is_rejected_with_a_fixed_code(self):
+        for name, finding in self.CASES.items():
+            with self.subTest(name):
+                gh = check_gh(artefact=self.artefact(finding))
+                out = run_check(gh, check_env(f"/eip dismiss {FP} Synthetic fixture"))
+                self.assertEqual((out["outcome"], out["code"]), ("rejected", "not-dismissable"))
+                self.assertEqual(gh.writes(), [])
+
+    def test_accept_stays_allowed(self):
+        for name, finding in self.CASES.items():
+            with self.subTest(name):
+                out = run_check(check_gh(artefact=self.artefact(finding)), check_env(f"/eip accept {FP}"))
+                self.assertEqual(out["outcome"], "accepted")
+
+    def test_a_file_finding_below_blocker_can_be_dismissed(self):
+        finding = {"Rule": "ArchitectureBoundary", "File": "src/ui/cart.tsx", "severity": "Major", "sourcePlugin": "ArchitectureBoundary"}
+        self.assertFalse(cmd.dismiss_refused(finding))
+        self.assertTrue(cmd.dismiss_refused({**finding, "severity": "blocker"}))
+
+    def test_the_reply_points_to_a_policy_suppression(self):
+        gh = FakeGh()
+        with redirect_stdout(io.StringIO()):
+            body = cmd.run_reply(gh, {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "not-dismissable", "EIP_FINGERPRINT": FP, "EIP_VERB": "dismiss"})
+        self.assertIn("cannot be dismissed", body)
+        self.assertIn("policy suppression", body)
+
+
 class ApplyDecisionTests(unittest.TestCase):
     ENTRY = {"fingerprint": FP, "decision": "dismissed", "reason": "Synthetic fixture", "rule": "SecretScan",
              "decidedBy": "dev-user", "sourcePullRequest": 7, "sourceHeadSha": HEAD, "recordedAt": "2030-01-02T03:04:05Z"}
@@ -326,6 +368,21 @@ class ApplyDecisionTests(unittest.TestCase):
         first = cmd.apply_decision(None, {**self.ENTRY, "decision": "accepted", "reason": None})
         doc = json.loads(cmd.apply_decision(first, self.ENTRY))
         self.assertEqual(doc["decisions"], [self.ENTRY])
+
+    def test_a_new_dismissal_keeps_the_expiry_of_the_earlier_one(self):
+        first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-12-31"})
+        entry = {**self.ENTRY, "reason": "Renewed"}
+        doc = json.loads(cmd.apply_decision(first, entry))
+        self.assertEqual(doc["decisions"][0]["expires"], "2030-12-31")
+        self.assertEqual(doc["decisions"][0]["reason"], "Renewed")
+        self.assertEqual(entry["expires"], "2030-12-31")
+
+    def test_an_acceptance_or_a_malformed_expiry_is_not_carried_over(self):
+        first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-12-31"})
+        doc = json.loads(cmd.apply_decision(first, {**self.ENTRY, "decision": "accepted", "reason": None}))
+        self.assertNotIn("expires", doc["decisions"][0])
+        bad = cmd.apply_decision(None, {**self.ENTRY, "expires": "soon\nnow"})
+        self.assertNotIn("expires", json.loads(cmd.apply_decision(bad, dict(self.ENTRY)))["decisions"][0])
 
     def test_invalid_files_are_refused(self):
         for text in ("not json", "[]", '{"kind":"eip-baseline","schemaVersion":"1.0","fingerprints":[]}',
@@ -394,6 +451,15 @@ class OpenPullRequestTests(unittest.TestCase):
         self.assertIn("`dev-user`", pull["body"])
         self.assertNotIn("@dev-user", pull["body"])
         self.assertIn("pull request #8", writes[3][2]["body"])
+
+    def test_a_kept_expiry_is_named_in_the_reply(self):
+        existing = json.dumps({"schemaVersion": "1.1", "kind": "eip-baseline-decisions", "decisions": [
+            {"fingerprint": FP, "decision": "dismissed", "reason": "Old", "decidedBy": "dev-user", "sourceHeadSha": HEAD, "expires": "2030-12-31"}]})
+        gh = record_gh(existing)
+        open_pr(gh, record_env())
+        writes = gh.writes()
+        self.assertEqual(json.loads(base64.b64decode(writes[1][2]["content"]))["decisions"][0]["expires"], "2030-12-31")
+        self.assertIn("expiry date 2030-12-31 is kept", writes[3][2]["body"])
 
     def test_existing_file_is_updated_with_its_sha(self):
         existing = json.dumps({"schemaVersion": "1.0", "kind": "eip-baseline-decisions", "decisions": []})

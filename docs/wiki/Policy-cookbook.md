@@ -588,9 +588,9 @@ With the opt-in baseline command workflow, a maintainer comments `/eip dismiss <
 ```
 
 - A comment holds one command on one line. Only a commenter with write, maintain or admin permission is acted on, and only on a pull request from a branch of the repository: a fork pull request is refused.
-- A merged dismissal takes effect in later pull request runs: the review reads the decisions file from the base commit, and a finding with a dismissal in force is suppressed (`SuppressionSource: decision`), does not gate, and is listed in the report as dismissed with its reason and who decided. Its id must match the finding exactly, so it covers that one finding and not the rule. An acceptance has no effect on the run.
+- A merged dismissal takes effect in later pull request runs: the review reads the decisions file from the base commit, and a finding with a dismissal in force is suppressed (`SuppressionSource: decision`), does not gate, and is listed in the report as dismissed with its reason and who decided. Its id must match the finding exactly, so it covers that one finding and not the rule. An acceptance has no effect on the run. A `SecretScan` finding, a Blocker or a pull-request-level finding (no file) cannot be dismissed: use a policy suppression for those.
 - To make a dismissal end, add `"expires": "2030-12-31"` (the last day it applies, UTC) to its entry in the decisions pull request. From the next day the finding gates again and the run adds one Info note with the number of expired dismissals.
-- The decisions file is never read from the pull request, and with `policy-source: head` it is not read at all (the run adds an Info note). An invalid file is ignored with a note and never fails the run.
+- The decisions file is never read from the pull request, and with `policy-source: head` it is not read at all (the run adds an Info note). An invalid entry is skipped with a note, an invalid file is ignored with a note, and neither fails the run.
 - Use a policy suppression with an expiry when a whole rule or path should stop gating; use a dismissal for one reviewed finding.
 
 The caller template, the trust boundary and the file format are in [Baseline decisions](../baseline-decisions.md).

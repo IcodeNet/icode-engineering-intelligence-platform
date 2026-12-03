@@ -27,6 +27,9 @@ public sealed record BaselineDecisionsResult
     /// <summary>Dismissals that lack a valid fingerprint, reason, <c>sourceHeadSha</c> or <c>expires</c> date.</summary>
     public int Skipped { get; init; }
 
+    /// <summary>Entries that do not match the schema; each is skipped, and the file is still read.</summary>
+    public int InvalidEntries { get; init; }
+
     /// <summary>Notes for Info <c>EIP-Config</c> findings: why the file was not read, how many dismissals expired or were skipped.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 }
@@ -38,8 +41,9 @@ public sealed record BaselineDecisionsResult
 /// <para>
 /// Trust: the workflow writes the file from the base commit to a path outside the checkout (<c>EIP_DECISIONS_PATH</c>); a path inside the checkout
 /// is refused, and under a policy that the pull request controls (<c>EIP_POLICY_SOURCE</c> <c>head</c> or <c>head-fallback</c>) the file is not read.
-/// The file is validated against <c>schemas/baseline-decisions.schema.json</c>; any problem leaves every finding as it is and adds one Info note,
-/// and never fails the run. Accepted entries have no effect.
+/// Each entry is validated against <c>schemas/baseline-decisions.schema.json</c> on its own: an invalid entry is skipped and counted in one Info note,
+/// and an invalid top level leaves every finding as it is with one Info note. The file never fails the run. Accepted entries have no effect, and a
+/// dismissal never applies to a secret, a Blocker or a pull-request-level finding (<see cref="IsNeverDismissed"/>).
 /// </para>
 /// </summary>
 public static class BaselineDecisions
@@ -55,6 +59,8 @@ public static class BaselineDecisions
     private const string Prefix = "Baseline decisions: ";
     private static readonly Regex FingerprintPattern = new(@"^[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     private static readonly Regex ShaPattern = new(@"^[0-9a-f]{40}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex EntryPath = new(@"^\$\.decisions\[([0-9]{1,9})\]", RegexOptions.CultureInvariant);
+    private const int MaxListedEntries = 10;
     private static readonly Lazy<string> SchemaText = new(() =>
     {
         using var stream = typeof(BaselineDecisions).Assembly.GetManifestResourceStream(SchemaResource)
@@ -91,14 +97,25 @@ public static class BaselineDecisions
 
             using var doc = JsonDocument.Parse(File.ReadAllText(full), new JsonDocumentOptions { MaxDepth = 16 });
             using var schemaDoc = JsonDocument.Parse(SchemaText.Value);
+            // Each entry is validated on its own: an entry that does not match the schema is skipped and counted, and only an
+            // error outside the entries (the top level, the version, the kind, the decisions array itself) voids the file.
             var errors = new MiniJsonSchema(schemaDoc.RootElement).Validate(doc.RootElement, false);
-            if (errors.Count > 0)
-                return NotRead($"the file does not match schemas/baseline-decisions.schema.json ({ErrorLocation(errors[0])}); no decision is applied");
+            var invalidEntries = new SortedSet<int>();
+            foreach (var error in errors)
+            {
+                var match = EntryPath.Match(error);
+                if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                    return NotRead($"the file does not match schemas/baseline-decisions.schema.json ({ErrorLocation(error)}); no decision is applied");
+                invalidEntries.Add(index);
+            }
 
             var dismissals = new Dictionary<string, BaselineDismissal>(StringComparer.Ordinal);
-            int expired = 0, skipped = 0;
+            int expired = 0, skipped = 0, position = -1;
             foreach (var entry in doc.RootElement.GetProperty("decisions").EnumerateArray())
             {
+                position++;
+                if (invalidEntries.Contains(position))
+                    continue;
                 if (Text(entry, "decision") != "dismissed")
                     continue;
                 var fingerprint = Text(entry, "fingerprint");
@@ -128,13 +145,20 @@ public static class BaselineDecisions
             }
 
             var notes = new List<string>();
+            if (invalidEntries.Count > 0)
+            {
+                var listed = string.Join(", ", invalidEntries.Take(MaxListedEntries).Select(i => $"$.decisions[{i}]"));
+                var more = invalidEntries.Count > MaxListedEntries ? $" and {invalidEntries.Count - MaxListedEntries} more" : "";
+                notes.Add(Prefix + (invalidEntries.Count == 1 ? "1 entry does" : $"{invalidEntries.Count} entries do")
+                    + $" not match schemas/baseline-decisions.schema.json and " + (invalidEntries.Count == 1 ? "is" : "are") + $" skipped: {listed}{more}");
+            }
             if (expired > 0)
                 notes.Add(Prefix + (expired == 1
                     ? "1 dismissal has passed its expires date and is not applied; the finding gates as usual until the decision is renewed or removed"
                     : $"{expired} dismissals have passed their expires date and are not applied; the findings gate as usual until the decisions are renewed or removed"));
             if (skipped > 0)
                 notes.Add(Prefix + (skipped == 1 ? "1 dismissal lacks" : $"{skipped} dismissals lack") + " a valid fingerprint, reason, sourceHeadSha or expires date and " + (skipped == 1 ? "is" : "are") + " not applied");
-            return new BaselineDecisionsResult { Read = true, Dismissals = dismissals, Expired = expired, Skipped = skipped, Notes = notes };
+            return new BaselineDecisionsResult { Read = true, Dismissals = dismissals, Expired = expired, Skipped = skipped, InvalidEntries = invalidEntries.Count, Notes = notes };
         }
         catch (Exception ex)
         {
@@ -145,16 +169,49 @@ public static class BaselineDecisions
     /// <summary>
     /// Suppresses every finding whose v2 fingerprint has a dismissal in <paramref name="dismissals"/>. A finding that is already suppressed keeps its
     /// suppression; AI findings, <c>EIP-Config</c> findings and findings marked <see cref="Finding.AlwaysGates"/> are never dismissed.
+    /// <para>
+    /// A dismissal never applies to a <see cref="GateLogic.SecretScanPluginName"/> finding, a <see cref="Severity.Blocker"/> finding or a finding with
+    /// no <see cref="Finding.File"/> (a pull-request-level finding). The v2 fingerprint has no line and no content, so a dismissal of one secret would
+    /// cover a different secret of the same pattern in the same file, and a pull-request-level fingerprint is the same on every pull request.
+    /// <paramref name="refused"/> counts the dismissals that matched such a finding; <see cref="RefusedNote"/> words the note for them.
+    /// </para>
     /// </summary>
-    public static IReadOnlyList<Finding> Apply(IReadOnlyList<Finding> findings, IReadOnlyDictionary<string, BaselineDismissal> dismissals)
+    public static IReadOnlyList<Finding> Apply(IReadOnlyList<Finding> findings, IReadOnlyDictionary<string, BaselineDismissal> dismissals, out int refused)
     {
+        refused = 0;
         if (dismissals.Count == 0)
             return findings;
-        return findings.Select(f =>
-            !f.IsSuppressed && !f.AlwaysGates && BaselineStore.IsBaselined(f) && f.FingerprintV2 != null && dismissals.TryGetValue(f.FingerprintV2, out var d)
-                ? f with { IsSuppressed = true, SuppressionSource = SuppressionSource, SuppressionReason = d.Reason, DecidedBy = d.DecidedBy }
-                : f).ToList();
+        var refusedFingerprints = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<Finding>(findings.Count);
+        foreach (var f in findings)
+        {
+            if (f.IsSuppressed || f.AlwaysGates || !BaselineStore.IsBaselined(f) || f.FingerprintV2 == null || !dismissals.TryGetValue(f.FingerprintV2, out var d))
+            {
+                result.Add(f);
+                continue;
+            }
+            if (IsNeverDismissed(f))
+            {
+                refusedFingerprints.Add(f.FingerprintV2);
+                result.Add(f);
+                continue;
+            }
+            result.Add(f with { IsSuppressed = true, SuppressionSource = SuppressionSource, SuppressionReason = d.Reason, DecidedBy = d.DecidedBy });
+        }
+        refused = refusedFingerprints.Count;
+        return result;
     }
+
+    /// <summary>True for a finding that no recorded dismissal applies to: a secret, a Blocker or a finding with no file.</summary>
+    public static bool IsNeverDismissed(Finding f) =>
+        f.SourcePlugin == GateLogic.SecretScanPluginName || f.Rule == GateLogic.SecretScanPluginName
+        || f.Severity == Severity.Blocker || string.IsNullOrWhiteSpace(f.File);
+
+    /// <summary>The Info note for <paramref name="refused"/> dismissals that match a finding no dismissal applies to, or null when there are none.</summary>
+    public static string? RefusedNote(int refused) => refused <= 0
+        ? null
+        : Prefix + (refused == 1 ? "1 dismissal matches" : $"{refused} dismissals match")
+          + " a secret, Blocker or pull-request-level finding and " + (refused == 1 ? "is" : "are") + " not applied; use a policy suppression";
 
     private static BaselineDecisionsResult NotRead(string why) => new() { Notes = [Prefix + why] };
 
@@ -166,6 +223,9 @@ public static class BaselineDecisions
     {
         var colon = error.IndexOf(": ", StringComparison.Ordinal);
         var location = colon > 0 ? error[..colon] : "$";
+        // An unknown property's name comes from the file, so an error about one names only the object that holds it.
+        if (error.EndsWith(": property is not allowed", StringComparison.Ordinal) && location.LastIndexOf('.') > 0)
+            location = location[..location.LastIndexOf('.')];
         return "at " + (location.Length > 80 ? location[..80] : location);
     }
 }

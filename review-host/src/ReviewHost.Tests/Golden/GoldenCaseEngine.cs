@@ -102,7 +102,10 @@ public static class GoldenCaseEngine
         var result = BaselineDecisions.Load(path, policySource, Path.GetFullPath(repoRoot), ReferenceNow.UtcDateTime.Date);
         var withNotes = findings.Concat(ConfigFindings.FromWarnings(result.Notes)).ToList();
         var fingerprinted = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(withNotes).ToList()).ToList();
-        return BaselineDecisions.Apply(fingerprinted, result.Dismissals);
+        var applied = BaselineDecisions.Apply(fingerprinted, result.Dismissals, out var refused);
+        return BaselineDecisions.RefusedNote(refused) is { } note
+            ? applied.Concat(ConfigFindings.FromWarnings(new[] { note })).ToList()
+            : applied;
     }
 
     // The case's skipped paths with their reasons; an unknown reason name fails the case.

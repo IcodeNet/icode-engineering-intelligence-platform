@@ -79,7 +79,7 @@ public class BaselineDecisionsTests : IDisposable
 
         Assert.True(result.Read);
         Assert.Empty(result.Notes);
-        var applied = BaselineDecisions.Apply([Finding(), Finding(OtherFp)], result.Dismissals);
+        var applied = BaselineDecisions.Apply([Finding(), Finding(OtherFp)], result.Dismissals, out _);
         var dismissed = applied[0];
         Assert.True(dismissed.IsSuppressed);
         Assert.Equal(BaselineDecisions.SuppressionSource, dismissed.SuppressionSource);
@@ -95,7 +95,7 @@ public class BaselineDecisionsTests : IDisposable
         var findings = new[] { Finding() };
         Assert.False(GateLogic.Passes(findings, MajorGate));
 
-        var withDecision = BaselineDecisions.Apply(findings, Load(WriteFile(Entry())).Dismissals);
+        var withDecision = BaselineDecisions.Apply(findings, Load(WriteFile(Entry())).Dismissals, out _);
         Assert.True(GateLogic.Passes(withDecision, MajorGate));
     }
 
@@ -107,7 +107,7 @@ public class BaselineDecisionsTests : IDisposable
         Assert.True(result.Read);
         Assert.Empty(result.Dismissals);
         Assert.Empty(result.Notes);
-        var applied = BaselineDecisions.Apply([Finding()], result.Dismissals);
+        var applied = BaselineDecisions.Apply([Finding()], result.Dismissals, out _);
         Assert.False(applied[0].IsSuppressed);
         Assert.False(GateLogic.Passes(applied, MajorGate));
     }
@@ -122,7 +122,7 @@ public class BaselineDecisionsTests : IDisposable
         Assert.Equal(2, result.Expired);
         var note = Assert.Single(result.Notes);
         Assert.StartsWith("Baseline decisions: 2 dismissals have passed their expires date", note, StringComparison.Ordinal);
-        Assert.False(GateLogic.Passes(BaselineDecisions.Apply([Finding()], result.Dismissals), MajorGate));
+        Assert.False(GateLogic.Passes(BaselineDecisions.Apply([Finding()], result.Dismissals, out _), MajorGate));
     }
 
     [Fact]
@@ -151,11 +151,8 @@ public class BaselineDecisionsTests : IDisposable
     [InlineData("""{"schemaVersion":"2.0","kind":"eip-baseline-decisions","decisions":[]}""")]
     [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline","decisions":[]}""")]
     [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline-decisions"}""")]
-    [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline-decisions","decisions":[{"fingerprint":"0123456789ABCDEF0123456789ABCDEF","decision":"dismissed","reason":"x","decidedBy":"dev-user","sourceHeadSha":"1111111111111111111111111111111111111111"}]}""")]
-    [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline-decisions","decisions":[{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"dismissed","reason":"x","decidedBy":"dev-user","sourceHeadSha":"1111111111111111111111111111111111111111","expries":"2030-01-01"}]}""")]
-    [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline-decisions","decisions":[{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"ignored","reason":"x","decidedBy":"dev-user","sourceHeadSha":"1111111111111111111111111111111111111111"}]}""")]
-    [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline-decisions","decisions":[{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"dismissed","reason":"x","decidedBy":"dev-user"}]}""")]
-    public void AnInvalidFile_IsIgnoredWithOneNote_AndNoFindingChanges(string text)
+    [InlineData("""{"schemaVersion":"1.1","kind":"eip-baseline-decisions","decisions":{}}""")]
+    public void AnInvalidTopLevel_VoidsTheFileWithOneNote_AndNoFindingChanges(string text)
     {
         var result = Load(WriteText(text));
 
@@ -164,18 +161,32 @@ public class BaselineDecisionsTests : IDisposable
         var note = Assert.Single(result.Notes);
         Assert.StartsWith("Baseline decisions: ", note, StringComparison.Ordinal);
         Assert.Contains("no decision is applied", note, StringComparison.Ordinal);
-        Assert.False(BaselineDecisions.Apply([Finding()], result.Dismissals)[0].IsSuppressed);
+        Assert.False(BaselineDecisions.Apply([Finding()], result.Dismissals, out _)[0].IsSuppressed);
     }
 
-    [Fact]
-    public void ASchemaError_NamesTheLocation_ButNotTheValueItFound()
+    [Theory]
+    [InlineData("""{"fingerprint":"0123456789ABCDEF0123456789ABCDEF","decision":"dismissed","reason":"x","decidedBy":"dev-user","sourceHeadSha":"1111111111111111111111111111111111111111"}""")]
+    [InlineData("""{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"dismissed","reason":"x","decidedBy":"dev-user","sourceHeadSha":"1111111111111111111111111111111111111111","expries":"2030-01-01"}""")]
+    [InlineData("""{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"ignored","reason":"x","decidedBy":"dev-user","sourceHeadSha":"1111111111111111111111111111111111111111"}""")]
+    [InlineData("""{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"dismissed","reason":"x","decidedBy":"dev-user"}""")]
+    [InlineData("""{"fingerprint":"0123456789abcdef0123456789abcdef","decision":"dismissed","reason":"x","decidedBy":"evil <script>","sourceHeadSha":"1111111111111111111111111111111111111111"}""")]
+    [InlineData("42")]
+    public void AnInvalidEntry_IsSkippedAndNamedByPositionOnly_AndTheValidEntriesStillApply(string invalidEntry)
     {
-        var entry = Entry();
-        entry["decidedBy"] = "evil <script>";
-        var note = Assert.Single(Load(WriteFile(entry)).Notes);
+        var text = $$"""{"schemaVersion":"1.1","kind":"eip-baseline-decisions","decisions":[{{Entry(OtherFp).ToJsonString()}},{{invalidEntry}}]}""";
 
-        Assert.Contains("at $.decisions[0].decidedBy", note, StringComparison.Ordinal);
+        var result = Load(WriteText(text));
+
+        Assert.True(result.Read);
+        Assert.Equal(1, result.InvalidEntries);
+        Assert.Equal(OtherFp, Assert.Single(result.Dismissals).Key);
+        var note = Assert.Single(result.Notes);
+        Assert.Equal("Baseline decisions: 1 entry does not match schemas/baseline-decisions.schema.json and is skipped: $.decisions[1]", note);
+        Assert.DoesNotContain("expries", note, StringComparison.Ordinal);
         Assert.DoesNotContain("script", note, StringComparison.Ordinal);
+        var applied = BaselineDecisions.Apply([Finding(), Finding(OtherFp)], result.Dismissals, out _);
+        Assert.False(applied[0].IsSuppressed);
+        Assert.True(applied[1].IsSuppressed);
     }
 
     [Theory]
@@ -224,7 +235,7 @@ public class BaselineDecisionsTests : IDisposable
             policySuppressed
         };
 
-        var applied = BaselineDecisions.Apply(findings, dismissals);
+        var applied = BaselineDecisions.Apply(findings, dismissals, out _);
 
         Assert.All(applied.Take(3), f => Assert.False(f.IsSuppressed));
         Assert.Equal("policy", applied[3].SuppressionSource);
@@ -234,7 +245,7 @@ public class BaselineDecisionsTests : IDisposable
     [Fact]
     public void ADismissedFinding_IsListedAsDismissedInTheReport_AndCarriesDecidedByInFindingsJson()
     {
-        var applied = BaselineDecisions.Apply([Finding(), Finding(OtherFp)], Load(WriteFile(Entry(reason: "Local debug helper | not shipped"))).Dismissals);
+        var applied = BaselineDecisions.Apply([Finding(), Finding(OtherFp)], Load(WriteFile(Entry(reason: "Local debug helper | not shipped"))).Dismissals, out _);
         var output = Path.Combine(_root, "out");
 
         ArtifactWriter.Write(output, applied);
@@ -248,6 +259,48 @@ public class BaselineDecisionsTests : IDisposable
         Assert.Equal("decision", findings[0].GetProperty("SuppressionSource").GetString());
         Assert.True(findings[0].GetProperty("IsSuppressed").GetBoolean());
         Assert.False(findings[1].TryGetProperty("decidedBy", out _));
+    }
+
+    private static Finding NeverDismissedFinding(string kind) => kind switch
+    {
+        "secret" => Finding(sourcePlugin: GateLogic.SecretScanPluginName) with { Rule = "SecretScan", File = "cfg/settings.py", Severity = Severity.Major },
+        "blocker" => Finding() with { Severity = Severity.Blocker },
+        _ => Finding(sourcePlugin: "TestExpectation") with { Rule = "TestExpectation", File = "", Line = null },
+    };
+
+    [Theory]
+    [InlineData("secret")]
+    [InlineData("blocker")]
+    [InlineData("pull-request-level")]
+    public void ADismissal_NeverAppliesToASecretABlockerOrAPullRequestLevelFinding_AndIsCountedForANote(string kind)
+    {
+        var applied = BaselineDecisions.Apply([NeverDismissedFinding(kind)], Load(WriteFile(Entry())).Dismissals, out var refused);
+
+        Assert.False(applied[0].IsSuppressed, kind);
+        Assert.Null(applied[0].DecidedBy);
+        Assert.Equal(1, refused);
+        Assert.Equal("Baseline decisions: 1 dismissal matches a secret, Blocker or pull-request-level finding and is not applied; use a policy suppression",
+            BaselineDecisions.RefusedNote(refused));
+        Assert.False(GateLogic.Passes(applied, MajorGate));
+    }
+
+    [Fact]
+    public void ADismissedSecret_DoesNotCoverADifferentSecretWithTheSameFingerprint()
+    {
+        // The v2 fingerprint has no line and no content: a new key in the same file has the fingerprint of the dismissed one.
+        var newKey = Finding(sourcePlugin: GateLogic.SecretScanPluginName) with
+        {
+            Rule = "SecretScan", File = "cfg/settings.py", Severity = Severity.Blocker, Message = "Possible AWS access key.", Line = 40
+        };
+        var gate = new GateConfig { FailThreshold = Severity.Blocker, AdvisoryOnly = false };
+
+        var applied = BaselineDecisions.Apply([newKey], Load(WriteFile(Entry())).Dismissals, out var refused);
+
+        Assert.False(GateLogic.Passes(applied, gate));
+        Assert.Equal(1, refused);
+        Assert.Equal("Baseline decisions: 2 dismissals match a secret, Blocker or pull-request-level finding and are not applied; use a policy suppression",
+            BaselineDecisions.RefusedNote(2));
+        Assert.Null(BaselineDecisions.RefusedNote(0));
     }
 
     [Fact]
