@@ -155,4 +155,95 @@ public class InterfaceChangeRiskAnalyzerTests
 
         Assert.Equal(2, fingerprints.Count);
     }
+
+    private static List<InterfaceChangeRiskAnalyzer.InterfaceChange> Changes(string diff) => InterfaceChangeRiskAnalyzer.FindInterfaceChanges(diff);
+
+    [Fact]
+    public void AQuotedNonAsciiName_IsUnquoted()
+    {
+        var diff = "diff --git \"a/src/caf\\303\\251.ts\" \"b/src/caf\\303\\251.ts\"\n--- \"a/src/caf\\303\\251.ts\"\n+++ \"b/src/caf\\303\\251.ts\"\n@@ -1,0 +1,1 @@\n+export interface A { }\n";
+
+        var change = Assert.Single(Changes(diff));
+
+        Assert.Equal("src/caf\u00e9.ts", change.File);
+        Assert.Equal(1, change.Line);
+    }
+
+    [Fact]
+    public void AQuotedNameWithEscapedQuoteAndBackslash_IsUnquoted()
+    {
+        var diff = "diff --git \"a/x\\\"y\\\\z.ts\" \"b/x\\\"y\\\\z.ts\"\n--- \"a/x\\\"y\\\\z.ts\"\n+++ \"b/x\\\"y\\\\z.ts\"\n@@ -1,0 +1,1 @@\n+export interface A { }\n";
+
+        var change = Assert.Single(Changes(diff));
+
+        // Paths are normalised like every other changed path: a backslash becomes a forward slash.
+        Assert.Equal("x\"y/z.ts", change.File);
+    }
+
+    [Fact]
+    public void AnAddedLineThatLooksLikeAFileHeader_DoesNotSwitchTheFile()
+    {
+        var diff = "diff --git a/src/real.ts b/src/real.ts\n--- a/src/real.ts\n+++ b/src/real.ts\n@@ -1,0 +1,3 @@\n" +
+                   "+export interface A { }\n++ b/evil.ts\n+export interface B { }\n";
+
+        var changes = Changes(diff);
+
+        Assert.Equal(2, changes.Count);
+        Assert.All(changes, c => Assert.Equal("src/real.ts", c.File));
+        Assert.Equal(new int?[] { 1, 3 }, changes.Select(c => c.Line));
+    }
+
+    [Fact]
+    public void AnAddedLineStartingWithPlusPlus_IsNotCounted()
+    {
+        var diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,0 +1,2 @@\n+++export interface Hidden { }\n+export interface Shown { }\n";
+
+        var change = Assert.Single(Changes(diff));
+
+        Assert.Equal(2, change.Line);
+    }
+
+    [Fact]
+    public void SeveralHunks_NumberLinesAcrossHunks()
+    {
+        var diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n" +
+                   "@@ -1,2 +1,3 @@\n ctx\n-old\n+export interface A { }\n+other\n" +
+                   "@@ -50,1 +60,2 @@\n ctx\n+export interface B { }\n";
+
+        var changes = Changes(diff);
+
+        Assert.Equal(new int?[] { 2, 61 }, changes.Select(c => c.Line));
+        Assert.All(changes, c => Assert.Equal("a.ts", c.File));
+    }
+
+    [Fact]
+    public void ARename_UsesTheNewPath()
+    {
+        var diff = "diff --git a/src/old.ts b/src/new.ts\nsimilarity index 80%\nrename from src/old.ts\nrename to src/new.ts\n--- a/src/old.ts\n+++ b/src/new.ts\n@@ -1,1 +1,2 @@\n ctx\n+export interface A { }\n";
+
+        var change = Assert.Single(Changes(diff));
+
+        Assert.Equal("src/new.ts", change.File);
+        Assert.Equal(2, change.Line);
+    }
+
+    [Fact]
+    public void CrLfDiffs_GiveTheSameChanges()
+    {
+        var diff = FileDiff("src/a.ts", 4, Exports(2)).Replace("\n", "\r\n");
+
+        var changes = Changes(diff);
+
+        Assert.Equal(2, changes.Count);
+        Assert.All(changes, c => Assert.Equal("src/a.ts", c.File));
+        Assert.Equal(new int?[] { 4, 5 }, changes.Select(c => c.Line));
+    }
+
+    [Fact]
+    public void BPrefixIsStrippedOnlyWhenTheDiffUsesPrefixes()
+    {
+        var diff = "diff --git b/dir/x.ts b/dir/x.ts\n--- b/dir/x.ts\n+++ b/dir/x.ts\n@@ -1,0 +1,1 @@\n+export interface A { }\n";
+
+        Assert.Equal("b/dir/x.ts", Assert.Single(Changes(diff)).File);
+    }
 }

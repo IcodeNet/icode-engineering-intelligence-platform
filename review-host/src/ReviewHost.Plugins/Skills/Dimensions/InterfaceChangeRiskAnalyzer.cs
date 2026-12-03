@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
+using ReviewHost.Core;
 using static ReviewHost.Skills.Dimensions.DiffAnalysisHelpers;
 
 namespace ReviewHost.Skills.Dimensions;
@@ -89,7 +90,10 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
 
     /// <summary>
     /// Every added line that matches the interface pattern, with its file and its line in the new file, in diff order.
-    /// A diff with no file headers gives changes with an empty file; one with no hunk header gives changes with no line.
+    /// The parse follows the hunk counts of each <c>@@ -a,b +c,d @@</c> header, so a <c>+++ </c> line is a file header only outside a hunk
+    /// and directly after a <c>--- </c> line; an added line whose text starts with <c>++</c> never changes the file.
+    /// An added line whose text starts with <c>++</c> is not counted. A diff with no file headers gives changes with an empty file;
+    /// one with no hunk header gives changes with no line.
     /// </summary>
     internal static List<InterfaceChange> FindInterfaceChanges(string? unifiedDiff)
     {
@@ -98,49 +102,97 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
             return result;
 
         var file = "";
+        string? oldHeader = null;
+        var oldRemaining = 0;
+        var newRemaining = 0;
         int? newLine = null;
         foreach (var raw in unifiedDiff.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
+            var inHunk = oldRemaining > 0 || newRemaining > 0;
+
+            // A header where the counts promised more lines is not a content line: the hunk was cut short.
+            if (inHunk && (line.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(line)))
+            {
+                oldRemaining = 0;
+                newRemaining = 0;
+                inHunk = false;
+            }
+
+            if (inHunk)
+            {
+                if (line.StartsWith('\\'))
+                    continue;
+                if (line.StartsWith('+'))
+                {
+                    if (!line.StartsWith("+++", StringComparison.Ordinal) && Regex.IsMatch(line[1..], InterfacePattern, RegexOptions.IgnoreCase))
+                        result.Add(new InterfaceChange(file, newLine));
+                    newLine++;
+                    newRemaining--;
+                }
+                else if (line.StartsWith('-'))
+                {
+                    oldRemaining--;
+                }
+                else
+                {
+                    newLine++;
+                    newRemaining--;
+                    oldRemaining--;
+                }
+                continue;
+            }
+
             if (line.StartsWith("diff --git ", StringComparison.Ordinal))
             {
                 file = "";
+                oldHeader = null;
                 newLine = null;
-                continue;
             }
-            if (line.StartsWith("+++ ", StringComparison.Ordinal))
+            else if (line.StartsWith("--- ", StringComparison.Ordinal))
             {
-                file = NewPathOf(line[4..]);
-                continue;
+                oldHeader = line[4..];
             }
-            if (line.StartsWith("@@", StringComparison.Ordinal))
+            else if (line.StartsWith("+++ ", StringComparison.Ordinal) && oldHeader != null)
             {
-                var m = Regex.Match(line, @"^@@ -\d{1,9}(?:,\d{1,9})? \+(\d{1,9})(?:,\d{1,9})? @@");
-                newLine = m.Success ? int.Parse(m.Groups[1].Value) : null;
-                continue;
+                file = NewPathOf(line[4..], oldHeader);
+                oldHeader = null;
             }
-            if (line.StartsWith('+'))
+            else if (line.StartsWith("rename to ", StringComparison.Ordinal))
             {
+                file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
+            }
+            else if (HunkHeader.Match(line) is { Success: true } m)
+            {
+                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
+                newLine = int.Parse(m.Groups[2].Value);
+                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
+            }
+            else if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
+            {
+                // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
                 if (Regex.IsMatch(line[1..], InterfacePattern, RegexOptions.IgnoreCase))
                     result.Add(new InterfaceChange(file, newLine));
-                newLine++;
-            }
-            else if (line.StartsWith(' '))
-            {
                 newLine++;
             }
         }
         return result;
     }
 
-    // The new path of a "+++ " header: "b/" and a trailing tab-separated timestamp removed, "/dev/null" is no file.
-    private static string NewPathOf(string header)
+    private static readonly Regex HunkHeader = new(
+        @"^@@ -\d{1,9}(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
+
+    // The new path of a "+++ " header: a trailing tab-separated timestamp removed, a C-quoted path unquoted, "/dev/null" is no file.
+    // A leading "b/" is the diff prefix, and is removed only when the old header has its "a/" (or is /dev/null).
+    private static string NewPathOf(string header, string oldHeader)
     {
-        var path = header.Split('\t')[0].Trim();
-        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
-            path = path[1..^1];
+        var path = GitQuotedPath.Unquote(header.Split('\t')[0].Trim());
         if (path == "/dev/null")
             return "";
-        return NormalizePath(path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path);
+        var old = GitQuotedPath.Unquote(oldHeader.Split('\t')[0].Trim());
+        var prefixed = old == "/dev/null" || old.StartsWith("a/", StringComparison.Ordinal);
+        return NormalizePath(prefixed && path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path);
     }
 }
