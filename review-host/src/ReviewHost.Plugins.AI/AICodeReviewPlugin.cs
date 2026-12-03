@@ -401,7 +401,19 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         chain.Add(new AiChainEntry(activeProvider, activeModelLabel, AiAuditReasons.Completed));
         context.AiAudit.Record(completed with { Validation = counts, Chain = hasChain ? chain : null });
-        return validated.Findings;
+        return RedactFindingText(validated.Findings, secretPatterns, budget);
+    }
+
+    /// <summary>
+    /// The message and the suggestion of a model finding are untrusted text on its way into <c>findings.json</c>, <c>report.md</c>, <c>results.sarif</c> and the pull request comment:
+    /// the model can repeat a secret it was never sent. Each is stripped of format characters and redacted with the patterns and the time budget of the run; escaping for Markdown happens later, in the writers.
+    /// </summary>
+    internal static IReadOnlyList<Finding> RedactFindingText(IReadOnlyList<Finding> findings, IReadOnlyList<SecretPattern> secretPatterns, RedactionBudget? budget = null)
+    {
+        string Clean(string text) => SecretRedactionService.RedactCounted(text, secretPatterns, SecretRedactionService.DefaultMatchTimeout, budget).Text;
+        return findings
+            .Select(f => f with { Message = Clean(f.Message), Suggestion = f.Suggestion is null ? null : Clean(f.Suggestion) })
+            .ToList();
     }
 
     /// <summary>The instruction appended to the user message for the one repair call.</summary>

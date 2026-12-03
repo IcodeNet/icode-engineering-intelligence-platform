@@ -179,10 +179,9 @@ public static class WalkthroughMarkdown
     {
         var sb = new StringBuilder();
         var space = false;
-        foreach (var c in text ?? "")
+        foreach (var c in TextNormaliser.StripFormatCharacters(text))
         {
-            var category = char.GetUnicodeCategory(c);
-            if (category == UnicodeCategory.Format || c == '`')
+            if (c == '`')
                 continue;
             if (char.IsControl(c) || char.IsWhiteSpace(c))
             {

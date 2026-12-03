@@ -86,9 +86,11 @@ public sealed class SecretScanSkill : IReviewSkill
         {
             foreach (var line in added.ByFile[file])
             {
+                // Format characters are stripped first, so a secret split by an invisible character is still found.
+                var text = TextNormaliser.StripFormatCharacters(line.Text);
                 foreach (var matcher in matchers)
                 {
-                    if (matcher.IsMatch(line.Text))
+                    if (matcher.IsMatch(text))
                         findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, line.Number));
                 }
             }
@@ -116,9 +118,10 @@ public sealed class SecretScanSkill : IReviewSkill
         foreach (var line in content.Split('\n'))
         {
             lineNum++;
+            var text = TextNormaliser.StripFormatCharacters(line);
             foreach (var matcher in matchers)
             {
-                if (matcher.IsMatch(line))
+                if (matcher.IsMatch(text))
                     findings.Add(CreateFinding(matcher.Pattern.Severity ?? config.Severity, matcher.Pattern.Id, file, lineNum));
             }
         }

@@ -109,10 +109,8 @@ public static class RelatedPullRequestsMarkdown
     {
         var sb = new StringBuilder();
         var space = false;
-        foreach (var c in title ?? "")
+        foreach (var c in TextNormaliser.StripFormatCharacters(title))
         {
-            if (char.GetUnicodeCategory(c) == UnicodeCategory.Format)
-                continue;
             if (char.IsControl(c) || char.IsWhiteSpace(c))
             {
                 space = sb.Length > 0;
