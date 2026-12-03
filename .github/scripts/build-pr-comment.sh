@@ -7,6 +7,7 @@
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 set -euo pipefail
 [[ -f report.md ]] || exit 0
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 marker='<!-- REVIEW_HOST_REPORT -->'
 # report_part <block|rest>: the walkthrough section of report.md (the lines between its start and end markers), or report.md
 # without it. Only a whole-line start marker followed by a whole-line end marker makes a section; otherwise block is empty
@@ -28,8 +29,8 @@ report_part() {
       }
     }' report.md
 }
-# Python helpers shared by the two summary steps below: escaping of untrusted text, a tolerant JSON reader and a
-# one-line cut. Output errors are replaced, so a lone surrogate in an artefact cannot stop a step.
+# Python helpers shared by the two summary steps below: a tolerant JSON reader and a one-line cut (md_escape, the escaping of
+# untrusted text, comes from eip_markdown.py beside this script, the twin of MarkdownText.Escape). Output errors are replaced, so a lone surrogate in an artefact cannot stop a step.
 read -r -d '' py_common <<'PY' || true
 import json
 import os
@@ -37,26 +38,6 @@ import sys
 import unicodedata
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-
-def md_escape(text):
-    # Untrusted text as literal Markdown: no links, images, HTML, table breaks or "@" mentions.
-    out = []
-    for ch in str(text):
-        if ch in "\r\n\t":
-            out.append(" ")
-        elif ch == "&":
-            out.append("&amp;")
-        elif ch == "<":
-            out.append("&lt;")
-        elif ch == ">":
-            out.append("&gt;")
-        elif ch == "@":
-            out.append("&#64;")
-        elif ch in "\\`*_{}[]()#+!|~":
-            out.append("\\" + ch)
-        else:
-            out.append(ch)
-    return "".join(out)
 
 def read_json(path):
     if not os.path.exists(path):
@@ -75,7 +56,7 @@ def one_line(text, limit):
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
 PY
 py_run() { # py_run: run the Python program on stdin after the shared helpers
-  { printf '%s\n' "$py_common"; cat; } | "$python_bin" -
+  { cat "${script_dir}/eip_markdown.py"; printf '%s\n' "$py_common"; cat; } | "$python_bin" -
 }
 {
   risk_tier="Low"
