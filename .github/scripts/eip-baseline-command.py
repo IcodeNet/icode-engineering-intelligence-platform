@@ -290,14 +290,23 @@ def fetch_findings(gh, repo, artefact_name, head_sha, work_dir):
 # The decisions file
 # ---------------------------------------------------------------------------------------------------------------------
 
-def apply_decision(existing_text, entry):
+def _expiry_day(text):
+    """The date of a `YYYY-MM-DD` expiry, or None when it is not a real date."""
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def apply_decision(existing_text, entry, now=None):
     """Return the decisions file text with `entry` added; an earlier decision on the same fingerprint is replaced.
 
     `existing_text` is None when the file does not exist yet. The file must be a JSON object with kind eip-baseline-decisions
     and a schemaVersion of major version 1; anything else raises Rejected("bad-decisions-file"). Unknown top-level properties
     and unknown properties of other entries are kept as they are; the Review Host validates each entry on its own against
     schemas/baseline-decisions.schema.json and skips an entry with an unknown property, with a note. A new dismissal of a
-    finding that is already dismissed keeps the earlier entry's `expires` (it is set on `entry`). Entries are sorted by
+    finding that is already dismissed keeps the earlier entry's `expires` (it is set on `entry`) while that day has not
+    passed (`now` is the current time, UTC); an `expires` in the past is dropped, so the renewed dismissal applies. Entries are sorted by
     fingerprint, so the diff of the pull request is one entry.
     """
     if existing_text is None:
@@ -315,10 +324,13 @@ def apply_decision(existing_text, entry):
         if not isinstance(doc.get("decisions", []), list):
             raise Rejected("bad-decisions-file")
     previous = [d for d in doc.get("decisions", []) if isinstance(d, dict) and d.get("fingerprint") == entry["fingerprint"]]
-    # A new dismissal of a finding that is already dismissed keeps the reviewed expiry date of the earlier entry.
+    # A new dismissal of a finding that is already dismissed keeps the reviewed expiry date of the earlier entry, unless
+    # that day has passed: a renewed dismissal must not start out expired.
+    today = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(datetime.timezone.utc).date()
     for d in previous:
         if (entry["decision"] == "dismissed" and d.get("decision") == "dismissed" and "expires" not in entry
-                and isinstance(d.get("expires"), str) and EXPIRES.fullmatch(d["expires"])):
+                and isinstance(d.get("expires"), str) and EXPIRES.fullmatch(d["expires"])
+                and _expiry_day(d["expires"]) is not None and _expiry_day(d["expires"]) >= today):
             entry["expires"] = d["expires"]
     kept = [d for d in doc.get("decisions", []) if not (isinstance(d, dict) and d.get("fingerprint") == entry["fingerprint"])]
     kept.append(entry)
@@ -734,7 +746,7 @@ def run_open_pr(gh, environ, now=None):
         raise ConfigError("the default branch head could not be read")
     text, file_sha = _contents(gh, repo, path, default)
     entry = make_entry(values, now)
-    new_text = apply_decision(text, entry)
+    new_text = apply_decision(text, entry, now)
     branch = f"eip-baseline/{values['verb']}-{values['fingerprint'][:12]}-{run_id}-{run_attempt}"
     gh.api(f"repos/{repo}/git/refs", method="POST", payload={"ref": f"refs/heads/{branch}", "sha": base_sha})
     # The branch exists from here on. If writing the file or opening the pull request fails, the branch is deleted again

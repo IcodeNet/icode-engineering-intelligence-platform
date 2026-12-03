@@ -8,7 +8,7 @@ EIP reads three commands from pull request comments. All three go through one op
 | `/eip dismiss <finding-id> <reason>` | Write, maintain or admin | A pull request that records the dismissal in the decisions file ([Baseline decisions](baseline-decisions.md)) |
 | `/eip accept <finding-id>` | Write, maintain or admin | A pull request that records the acceptance in the decisions file |
 
-The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line.
+The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line. A dismissal covers the finding's rule and normalised message in its file, not one line; see [What one dismissal covers](baseline-decisions.md#what-one-dismissal-covers).
 
 ## Explain a finding
 

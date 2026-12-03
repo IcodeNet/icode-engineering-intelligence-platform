@@ -132,7 +132,7 @@ The decisions file is JSON with one entry per finding id. A later decision on th
 | `decisions[].sourcePullRequest` | number | The pull request the comment was on |
 | `decisions[].sourceHeadSha` | string | The pull request's head commit whose findings artefact held the id |
 | `decisions[].recordedAt` | string | UTC time the decision was recorded, ISO 8601 |
-| `decisions[].expires` | string, optional | The last day (UTC) on which a dismissal applies, `YYYY-MM-DD`. The workflow never writes it; a reviewer adds it in the decisions pull request. Added in 1.1 |
+| `decisions[].expires` | string, optional | The last day (UTC) on which a dismissal applies, `YYYY-MM-DD`. A reviewer adds it in the decisions pull request; a new dismissal of the same finding keeps an `expires` that has not passed and drops one that has. Added in 1.1 |
 
 Entries are sorted by `fingerprint`. Unknown properties are kept when the workflow edits the file. The schema of the file is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json): the top level may carry other properties, but an entry may not, so a misspelt property in an entry (for example `expries`) makes that entry invalid, so the Review Host skips it with a note rather than applying it without its expiry.
 
@@ -144,9 +144,17 @@ A merged dismissal applies to every later pull request run of the reusable workf
 - it does not gate and does not count as active, like any suppressed finding;
 - the findings table of the comment leaves it out, and the collapsed findings list of `report.md` shows it with `Dismissed by <login>: <reason>`, under a `Dismissed findings` count.
 
+### What one dismissal covers
+
+The finding id is a hash of the rule, the file path, the finding's normalised message and an occurrence index. The line number is not part of it, so a finding keeps its id, and its dismissal, when its line moves. One dismissal therefore covers "this rule and this message in this file", not one line. A different rule, a different file or a different message in the same file is not covered.
+
+- **File.** The path is normalised only by changing `\` to `/`; case is kept.
+- **Message.** The normalised message replaces GUIDs, standalone hexadecimal-looking words of 7 to 40 characters and standalone integers with `X`, collapses white space and trims it, and keeps at most the first 200 characters. Messages that differ only in such values, or only after the 200th character, are the same message.
+- **Occurrence index.** Findings with the same rule, file and normalised message are numbered from zero, ordered by line (findings with no line first, ties in list order), and each gets its own id from that number. The index is positional: a dismissal follows the position among identical findings, not the finding itself. If an earlier identical finding is removed, the next one takes its index and inherits the dismissal. If a new identical finding appears above the dismissed one, the new one takes the index and inherits the dismissal, and the finding that was dismissed loses it.
+
 An acceptance has no effect on the run: the finding stays as it is and gates as before. AI findings, `EIP-Config` findings, findings that always gate (an incomplete scanner read) and findings that are already suppressed by a marker or the policy are never dismissed.
 
-A dismissal never applies to a `SecretScan` finding, a Blocker or a pull-request-level finding (one with no file, such as a missing test or a PR risk signal). The finding id is the v2 fingerprint, which has no line and no content: a dismissal of one key in a file would also cover a different key of the same pattern that a later pull request adds there, and a pull-request-level finding has the same id on every pull request. When a dismissal in the file matches such a finding, the finding gates as usual and the run adds one Info note: `N dismissals match a secret, Blocker or pull-request-level finding and are not applied; use a policy suppression`. `/eip dismiss` refuses these findings when the comment is made, with a reply that points to a [policy suppression](wiki/Policy-cookbook.md#suppressions-with-expiry); `/eip accept` is allowed.
+A dismissal never applies to a `SecretScan` finding, a Blocker or a pull-request-level finding (one with no file, such as a missing test or a PR risk signal). This includes an ingested finding whose severity maps to Blocker through `severityMap`: it can never be dismissed. The finding id is the v2 fingerprint, which has no line and no content: a dismissal of one key in a file would also cover a different key of the same pattern that a later pull request adds there, and a pull-request-level finding has the same id on every pull request. When a dismissal in the file matches such a finding, the finding gates as usual and the run adds one Info note: `N dismissals match a secret, Blocker or pull-request-level finding and are not applied; use a policy suppression`. `/eip dismiss` refuses these findings when the comment is made, with a reply that points to a [policy suppression](wiki/Policy-cookbook.md#suppressions-with-expiry); `/eip accept` is allowed.
 
 The file stays the source of truth. The Review Host reads it directly on every run instead of copying the dismissed fingerprints into the published `baseline.json`: one reviewed file is simpler to audit than a derived artefact, a dismissal applies whether or not the repository publishes a baseline, and removing an entry takes effect on the next run.
 
@@ -170,7 +178,7 @@ A dismissal applies up to and including its `expires` day (UTC). From the next d
 Baseline decisions: 2 dismissals have passed their expires date and are not applied; the findings gate as usual until the decisions are renewed or removed
 ```
 
-Renew a dismissal with a new `/eip dismiss` comment and an `expires` date in the decisions pull request, or remove the entry. An `expires` value that is not a real date skips the entry.
+Renew a dismissal with a new `/eip dismiss` comment. The renewed entry keeps its `expires` only while that day has not passed; an `expires` in the past is dropped, so the renewed dismissal applies, and a reviewer adds a new `expires` date in the decisions pull request if the renewal needs one. Or remove the entry. An `expires` value that is not a real date skips the entry.
 
 ## Verification
 
