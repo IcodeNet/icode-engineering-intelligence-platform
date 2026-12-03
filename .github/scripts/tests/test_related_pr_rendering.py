@@ -1,4 +1,5 @@
 """Renders the related pull request lines of report.md with cmark-gfm, the parser GitHub uses, and checks that a title forms no link.
+The lines of fixtures/report-autolink-lines.json (kept equal to the code by AutolinkRenderingFixtureTests) cover finding messages, suggestions and file names.
 
 The lines come from fixtures/related-pr-lines.json, which RelatedPullRequestsRenderingFixtureTests keeps equal to what the Review Host
 writes, and from the expected section of golden case 48. Each line may hold one link only: the pull request link that the host builds.
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "related-pr-lines.json"
 GOLDEN = (ROOT / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
           / "case-48-related-prs-ranked-by-shared-files" / "expected_related_prs.md")
+AUTOLINK_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "report-autolink-lines.json"
 PULL_LINK = re.compile(r"^https://github\.com/acme-co/acme-orders-web/pull/[1-9][0-9]*$")
 
 try:
@@ -69,6 +71,25 @@ class RelatedPullRequestRenderingTests(unittest.TestCase):
         # The guard is real: the same text without the breaks forms links under the same parser.
         for text in ("https://example.invalid", "HTTPS://example.invalid", "ftp://example.invalid", "(www.example.invalid)",
                      "a&#64;b.com", "mailto:a&#64;b.com", "xmpp:a&#64;b.example", "https://⁠example.invalid"):
+            with self.subTest(text=text):
+                self.assertIn("<a", render(text))
+
+
+    def test_finding_text_and_file_names_form_no_link(self):
+        # Lines of report.md that carry a finding message, a suggestion and a file name, written by the shared MarkdownText.Escape.
+        lines = json.loads(AUTOLINK_FIXTURE.read_text(encoding="utf-8"))
+        joined = "\n".join(lines)
+        for needed in ("someone\u2060&#64;example.com", "https\\://example.com", "www\\.example.com",
+                       "`docs/someone@example.com.md`", "`docs/https://example.com.md`", "`docs/www.example.com.md`"):
+            self.assertIn(needed, joined, needed)
+        for line in lines:
+            with self.subTest(line=line):
+                html = render(line)
+                self.assertNotIn("<a", html)
+                self.assertEqual([], hrefs(html), html)
+
+    def test_unescaped_finding_text_would_link(self):
+        for text in ("contact someone@example.com", "see https://example.com", "or www.example.com"):
             with self.subTest(text=text):
                 self.assertIn("<a", render(text))
 
