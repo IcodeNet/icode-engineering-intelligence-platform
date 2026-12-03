@@ -5,7 +5,7 @@ namespace ReviewHost.Core;
 
 /// <summary>
 /// Writes SARIF 2.1.0 output for GitHub Code Scanning integration.
-/// Maps EIP Finding fields to SARIF ruleId, level, physicalLocation, partialFingerprints.
+/// Maps EIP Finding fields to SARIF ruleId, level, physicalLocation, partialFingerprints and, for a suppressed finding, suppressions.
 /// </summary>
 public static class SarifWriter
 {
@@ -149,7 +149,83 @@ public static class SarifWriter
         if (properties.Count > 0)
             result["properties"] = properties;
 
+        if (BuildSuppressions(f) is { } suppressions)
+            result["suppressions"] = suppressions;
+
         return result;
+    }
+
+    /// <summary>The longest SARIF suppression justification, in characters.</summary>
+    public const int MaxJustificationLength = 200;
+
+    /// <summary>The longest <c>eip/decidedBy</c> value, in characters.</summary>
+    private const int MaxLoginLength = 100;
+
+    /// <summary>
+    /// True when <paramref name="f"/> is written with a SARIF suppression: it is suppressed, it names a file, it is not a Blocker and it is not a secret finding.
+    /// A secret finding or a Blocker stays active for every SARIF consumer, whatever suppresses it in the run (a policy suppression, for example), so a consumer
+    /// that honours SARIF suppressions never hides one.
+    /// </summary>
+    public static bool IsRecordedAsSuppressed(Finding f) =>
+        f.IsSuppressed
+        && !string.IsNullOrEmpty(f.File)
+        && f.Severity != Severity.Blocker
+        && f.Rule != GateLogic.SecretScanPluginName
+        && f.SourcePlugin != GateLogic.SecretScanPluginName;
+
+    /// <summary>
+    /// The SARIF <c>suppressions</c> array of a suppressed finding, or null. One entry: <c>kind</c> is <c>inSource</c> for an inline <c>eip-ignore</c> marker and
+    /// <c>external</c> for a policy rule or a baseline decision; <c>status</c> is <c>accepted</c>; <c>justification</c> is the reason, which is untrusted text,
+    /// so it is passed through <see cref="PolicySecretMasker.Hide"/> (control and format characters removed, credential shapes hidden) and cut to
+    /// <see cref="MaxJustificationLength"/> characters. The entry's properties name the EIP source (<c>eip/source</c>: policy, inline or decision) and the reviewer of a decision.
+    /// </summary>
+    private static object[]? BuildSuppressions(Finding f)
+    {
+        if (!IsRecordedAsSuppressed(f))
+            return null;
+        var inline = string.Equals(f.SuppressionSource, "inline", StringComparison.Ordinal);
+        var suppression = new Dictionary<string, object>
+        {
+            ["kind"] = inline ? "inSource" : "external",
+            ["status"] = "accepted"
+        };
+        var justification = Justification(f.SuppressionReason);
+        if (justification.Length > 0)
+            suppression["justification"] = justification;
+        var properties = new Dictionary<string, object>();
+        if (!string.IsNullOrEmpty(f.SuppressionSource))
+            properties["eip/source"] = PolicyLoader.SanitiseForMessage(f.SuppressionSource);
+        if (!string.IsNullOrWhiteSpace(f.DecidedBy))
+        {
+            var login = PolicyLoader.StripUnsafeCharacters(f.DecidedBy).Trim();
+            properties["eip/decidedBy"] = login.Length <= MaxLoginLength ? login : login[..MaxLoginLength];
+        }
+        if (properties.Count > 0)
+            suppression["properties"] = properties;
+        return new object[] { suppression };
+    }
+
+    /// <summary>
+    /// A suppression reason as a SARIF justification: credential shapes hidden and control characters removed first (a text cut first could leave half a credential that no
+    /// pattern matches), then trimmed and cut to <see cref="MaxJustificationLength"/> characters at a text-element boundary, with <c>...</c> when cut. Empty when nothing is left.
+    /// </summary>
+    internal static string Justification(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return "";
+        // The input is bounded before the credential patterns run, so a very long reason costs a bounded amount of matching.
+        var bounded = reason.Length <= MaxJustificationLength * 10 ? reason : reason[..(MaxJustificationLength * 10)];
+        var text = PolicySecretMasker.Hide(bounded).Trim();
+        if (text.Length <= MaxJustificationLength)
+            return text;
+        var cut = 0;
+        foreach (var start in System.Globalization.StringInfo.ParseCombiningCharacters(text))
+        {
+            if (start > MaxJustificationLength - 3)
+                break;
+            cut = start;
+        }
+        return text[..cut].TrimEnd() + "...";
     }
 
     /// <summary>
