@@ -372,10 +372,28 @@ class ApplyDecisionTests(unittest.TestCase):
     def test_a_new_dismissal_keeps_the_expiry_of_the_earlier_one(self):
         first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-12-31"})
         entry = {**self.ENTRY, "reason": "Renewed"}
-        doc = json.loads(cmd.apply_decision(first, entry))
+        doc = json.loads(cmd.apply_decision(first, entry, now=NOW))
         self.assertEqual(doc["decisions"][0]["expires"], "2030-12-31")
         self.assertEqual(doc["decisions"][0]["reason"], "Renewed")
         self.assertEqual(entry["expires"], "2030-12-31")
+
+    def test_an_expired_expiry_is_dropped_when_the_dismissal_is_renewed(self):
+        first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-01-01"})
+        entry = {**self.ENTRY, "reason": "Renewed"}
+        doc = json.loads(cmd.apply_decision(first, entry, now=NOW))
+        self.assertNotIn("expires", doc["decisions"][0])
+        self.assertNotIn("expires", entry)
+        self.assertEqual(doc["decisions"][0]["reason"], "Renewed")
+
+    def test_an_expiry_on_the_current_day_is_still_kept(self):
+        first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-01-02"})
+        doc = json.loads(cmd.apply_decision(first, dict(self.ENTRY), now=NOW))
+        self.assertEqual(doc["decisions"][0]["expires"], "2030-01-02")
+
+    def test_an_impossible_date_is_not_carried_over(self):
+        first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-02-31"})
+        doc = json.loads(cmd.apply_decision(first, dict(self.ENTRY), now=NOW))
+        self.assertNotIn("expires", doc["decisions"][0])
 
     def test_an_acceptance_or_a_malformed_expiry_is_not_carried_over(self):
         first = cmd.apply_decision(None, {**self.ENTRY, "expires": "2030-12-31"})
