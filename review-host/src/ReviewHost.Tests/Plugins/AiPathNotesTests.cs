@@ -241,7 +241,7 @@ public class AiPathNotesTests
         Assert.Equal(1, Count(message, "<reviewer-guidance>"));
         Assert.Equal(1, Count(message, "</reviewer-guidance>"));
         var files = FilesSection(message);
-        Assert.Equal("- Note 1: " + AiPathNotes.SafeFileName(name), files);
+        Assert.Equal("- Note 1: " + AiPathNotes.SafeFileName(TextNormaliser.StripInvisibleCharacters(name)), files);
         Assert.Matches("^- Note 1: [A-Za-z0-9._/@+~-]+$", files);
     }
 
