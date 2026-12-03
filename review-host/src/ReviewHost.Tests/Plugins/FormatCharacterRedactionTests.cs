@@ -12,8 +12,8 @@ namespace ReviewHost.Tests.Plugins;
 /// </summary>
 public class FormatCharacterRedactionTests : IDisposable
 {
-    // Built from two parts so that no complete key sits in the source.
-    private static readonly string FakeKey = "AKIA" + "IOSFODNN7EXAMPLE";
+    // Built at run time so that no complete key sits in the source.
+    private static readonly string FakeKey = "AKIA" + new string('Q', 16);
 
     private static readonly IReadOnlyList<SecretPattern> Patterns = [new SecretPattern("aws-key", "AKIA[0-9A-Z]{16}")];
 
@@ -35,7 +35,7 @@ public class FormatCharacterRedactionTests : IDisposable
         return string.Join(sep, Enumerable.Range(0, FakeKey.Length / 2 + 1).Select(i => FakeKey.Substring(i * 2, Math.Min(2, FakeKey.Length - i * 2))).Where(s => s.Length > 0));
     }
 
-    private sealed class StubChatClient(string reply = "{\"findings\": []}") : IAiChatClient
+    private sealed class StubChatClient(string reply = "{\"findings\": []}", TimeSpan? delay = null) : IAiChatClient
     {
         public string Provider => "stub-provider";
         public string? LastUserMessage { get; private set; }
@@ -43,6 +43,8 @@ public class FormatCharacterRedactionTests : IDisposable
         public AiChatResponse Complete(string model, string systemPrompt, string userMessage, int maxOutputTokens)
         {
             LastUserMessage = userMessage;
+            if (delay is { } wait)
+                Thread.Sleep(wait);
             return new AiChatResponse(reply, new AiUsage(10, 10));
         }
     }
@@ -55,7 +57,7 @@ public class FormatCharacterRedactionTests : IDisposable
             var split = Split(cp);
             Assert.DoesNotContain(FakeKey, split, StringComparison.Ordinal);
             Assert.DoesNotMatch("AKIA[0-9A-Z]{16}", split);
-            Assert.Contains(FakeKey, TextNormaliser.StripFormatCharacters(split), StringComparison.Ordinal);
+            Assert.Contains(FakeKey, TextNormaliser.StripInvisibleCharacters(split), StringComparison.Ordinal);
         }
     }
 
@@ -162,7 +164,7 @@ public class FormatCharacterRedactionTests : IDisposable
         // The redaction step is a helper of the plugin: a finding that passes through it reaches every writer clean.
         var raw = new Finding { Id = "AICodeReview-0", Severity = Severity.Major, Rule = "AI-Security", Message = $"Key {Split(codePoint)}", File = "src/a.cs", Category = "Security", Line = 1 };
 
-        var cleaned = AICodeReviewPlugin.RedactFindingText([raw], Patterns);
+        var cleaned = AICodeReviewPlugin.RedactFindingText([raw], Patterns).Findings;
 
         ArtifactWriter.Write(_outputDir, cleaned);
         AssertNoSecret(File.ReadAllText(Path.Combine(_outputDir, "results.sarif")));
@@ -197,14 +199,185 @@ public class FormatCharacterRedactionTests : IDisposable
     }
 
     [Fact]
-    public void StripFormatCharacters_KeepsOrdinaryTextAndSupplementaryLetters_AndDropsTagCharacters()
+    public void StripInvisibleCharacters_KeepsOrdinaryTextAndSupplementaryLetters_AndDropsTagCharacters()
     {
-        Assert.Equal("plain text\r\nline 2 \U0001D54F", TextNormaliser.StripFormatCharacters("plain text\r\nline 2 \U0001D54F"));
-        Assert.Equal("ab", TextNormaliser.StripFormatCharacters("a\U000E0041b﻿"));
-        Assert.Equal("a\uD800b", TextNormaliser.StripFormatCharacters("a\uD800b"));
-        Assert.Equal("", TextNormaliser.StripFormatCharacters(null));
-        Assert.All(new[] { '؜', '‎', '‏', '‪', '‫', '‬', '‭', '‮', '⁦', '⁧', '⁨', '⁩' },
-            c => Assert.Equal("xy", TextNormaliser.StripFormatCharacters($"x{c}y")));
+        Assert.Equal("plain text\r\nline 2 \U0001D54F", TextNormaliser.StripInvisibleCharacters("plain text\r\nline 2 \U0001D54F"));
+        Assert.Equal("ab", TextNormaliser.StripInvisibleCharacters("a\U000E0041b\uFEFF"));
+        Assert.Equal("a\uD800b", TextNormaliser.StripInvisibleCharacters("a\uD800b"));
+        Assert.Equal("", TextNormaliser.StripInvisibleCharacters(null));
+        Assert.All(new[] { '\u061C', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069' },
+            c => Assert.Equal("xy", TextNormaliser.StripInvisibleCharacters($"x{c}y")));
+    }
+
+    private static string Reply(object finding) => JsonSerializer.Serialize(new { findings = new[] { finding } });
+
+    private static readonly string TwoLineDiff = "+++ b/src/a.cs\n@@ -0,0 +1,2 @@\n+var a = 1;\n+var b = 2;\n";
+
+    private static IReadOnlyList<Finding> ReviewWith(string reply, TimeSpan? delay = null, TimeSpan? redactionBudget = null, IReadOnlyList<SecretPattern>? patterns = null, ReviewContext? context = null)
+    {
+        context ??= new ReviewContext { RepoRoot = ".", UnifiedDiff = TwoLineDiff };
+        return new AICodeReviewPlugin().Review(context, new AIConfig { Enabled = true }, "gpt-test", patterns ?? Patterns, new StubChatClient(reply, delay), redactionBudget);
+    }
+
+    private static object ModelFinding(string message, string rule = "AI-Security", string category = "Security", string? suggestion = "Fix it") =>
+        new { rule, severity = "Major", message, file = "src/a.cs", line = 2, suggestion, category, confidence = 0.9 };
+
+    [Fact]
+    public void ASlowModelReply_DoesNotUseUpTheOutputRedactionBudget()
+    {
+        // The reply takes longer than the whole redaction budget. The budget of the output starts after the reply, so the finding is redacted, not replaced by the timeout marker.
+        var context = new ReviewContext { RepoRoot = ".", UnifiedDiff = TwoLineDiff };
+
+        var findings = ReviewWith(Reply(ModelFinding($"Key {FakeKey} here")), delay: TimeSpan.FromMilliseconds(700), redactionBudget: TimeSpan.FromMilliseconds(400), context: context);
+
+        var finding = Assert.Single(findings);
+        Assert.Equal("Key [REDACTED:aws-key] here", finding.Message);
+        Assert.Equal(0, context.AiAudit.Call!.Redactions.Timeouts);
+    }
+
+    [Fact]
+    public void OutputRedactionTimeouts_AreCountedInTheAuditAndReplaceTheTextWhole()
+    {
+        var (findings, timeouts) = AICodeReviewPlugin.RedactFindingText(
+            [new Finding { Id = "AICodeReview-0", Severity = Severity.Major, Rule = "AI-Security", Message = $"Key {FakeKey}", File = "src/a.cs", Category = "Security", Suggestion = "Fix" }],
+            Patterns, new RedactionBudget(TimeSpan.Zero));
+
+        Assert.Equal(SecretRedactionService.TimeoutMarker, findings[0].Message);
+        Assert.True(timeouts >= 1);
+        var tally = new AiRedactionTally();
+        tally.AddTimeouts(timeouts);
+        Assert.Equal(timeouts, tally.ToCounts().Timeouts);
+    }
+
+    [Theory]
+    [MemberData(nameof(FormatCharacters))]
+    public void ARuleOrACategoryThatHoldsTheKey_FallsBackToTheDefaults_AndReachesNoArtefact(int codePoint)
+    {
+        var findings = ReviewWith(Reply(ModelFinding("Plain message", rule: FakeKey, category: Split(codePoint))));
+
+        var finding = Assert.Single(findings);
+        Assert.Equal(AiFindingValidator.DefaultRule, finding.Rule);
+        Assert.Equal(AiFindingValidator.DefaultCategory, finding.Category);
+        ArtifactWriter.Write(_outputDir, findings);
+        foreach (var name in new[] { "report.md", "results.sarif", "findings.json" })
+            AssertNoSecret(File.ReadAllText(Path.Combine(_outputDir, name)));
+    }
+
+    [Fact]
+    public void AKeyThatStraddlesTheLengthCap_IsRedactedBeforeTheCut()
+    {
+        var message = new string('x', MessageCapMinusSix()) + FakeKey + " tail";
+
+        var finding = Assert.Single(ReviewWith(Reply(ModelFinding(message))));
+
+        Assert.DoesNotContain("AKIA", finding.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("QQQQ", finding.Message, StringComparison.Ordinal);
+    }
+
+    private static int MessageCapMinusSix() => AiFindingValidator.MaxMessageLength - 3 - 6;
+
+    [Fact]
+    public void ASecretThatStraddlesTheMessageAndTheSuggestion_IsRedactedAndTheSuggestionIsDropped()
+    {
+        IReadOnlyList<SecretPattern> spanning = [new SecretPattern("spanning", "AKIA[A-Z]{6}\\s[A-Z]{10}")];
+
+        var finding = Assert.Single(ReviewWith(Reply(ModelFinding("Key AKIAQQQQQQ", suggestion: "QQQQQQQQQQ is committed")), patterns: spanning));
+
+        Assert.Null(finding.Suggestion);
+        Assert.Contains("[REDACTED:spanning]", finding.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("QQQQ", finding.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0x034F)]
+    [InlineData(0x115F)]
+    [InlineData(0x1160)]
+    [InlineData(0x17B4)]
+    [InlineData(0x17B5)]
+    [InlineData(0x180B)]
+    [InlineData(0x180D)]
+    [InlineData(0x2800)]
+    [InlineData(0x3164)]
+    [InlineData(0xFE00)]
+    [InlineData(0xFE0F)]
+    [InlineData(0xFFA0)]
+    [InlineData(0xFFFC)]
+    [InlineData(0xE0100)]
+    [InlineData(0xE01EF)]
+    [InlineData(0x0001)]
+    [InlineData(0x001B)]
+    [InlineData(0x007F)]
+    public void InvisibleCharactersOutsideCf_AreStripped_AndRedactionAndTheSecretScanSeeTheKey(int codePoint)
+    {
+        var sep = char.ConvertFromUtf32(codePoint);
+        Assert.Equal("xy", TextNormaliser.StripInvisibleCharacters("x" + sep + "y"));
+        var split = string.Join(sep, FakeKey.Select(c => c.ToString()));
+        Assert.Equal("[REDACTED:aws-key]", SecretRedactionService.Redact(split, Patterns));
+        Assert.Single(ScanDiff(split));
+    }
+
+    [Fact]
+    public void TabLineFeedAndCarriageReturn_AreKept()
+    {
+        Assert.Equal("a\tb\nc\r\nd", TextNormaliser.StripInvisibleCharacters("a\tb\nc\r\nd"));
+    }
+
+    private IReadOnlyList<Finding> ScanDiff(string line)
+    {
+        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = SecretPolicy(), UnifiedDiff = $"+++ b/src/config.ts\n@@ -0,0 +1,1 @@\n+const key = \"{line}\";\n", ChangedFiles = ["src/config.ts"] };
+        return new SecretScanSkill().Evaluate(ctx);
+    }
+
+    private string SecretPolicy()
+    {
+        var policy = Path.Combine(Path.GetTempPath(), $"eip-cf-policy-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(policy, "secretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: AwsKey\n      regex: \"AKIA[0-9A-Z]{16}\"\n");
+        _tempFiles.Add(policy);
+        return policy;
+    }
+
+    [Theory]
+    [MemberData(nameof(FormatCharacters))]
+    public void SecretScan_FullFileFallback_FindsASplitSecret(int codePoint)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"eip-cf-files-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "a.ts"), $"first\nconst key = \"{Split(codePoint)}\";\n");
+            var ctx = new ReviewContext { RepoRoot = dir, PolicyPath = SecretPolicy(), ChangedFiles = ["a.ts"] };
+
+            var finding = Assert.Single(new SecretScanSkill().Evaluate(ctx));
+
+            Assert.Equal("a.ts", finding.File);
+            Assert.Equal(2, finding.Line);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FormatCharacters))]
+    public void SecretScan_UnparsedDiffFile_FindsASplitSecretInTheWholeFile(int codePoint)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"eip-cf-unparsed-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "a.ts"), $"c\nkey {Split(codePoint)}\n");
+            var diff = string.Join("\n", "diff --cc a.ts", "--- a/a.ts", "+++ b/a.ts", "@@@ -1,2 -1,2 +1,3 @@@", "  c", "++key " + Split(codePoint), "  d", "");
+            var ctx = new ReviewContext { RepoRoot = dir, PolicyPath = SecretPolicy(), UnifiedDiff = diff, ChangedFiles = ["a.ts"] };
+
+            var finding = Assert.Single(new SecretScanSkill().Evaluate(ctx));
+
+            Assert.Equal(2, finding.Line);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     [Fact]
@@ -219,10 +392,10 @@ public class FormatCharacterRedactionTests : IDisposable
 
     private static void AssertNoSecret(string text)
     {
-        var stripped = TextNormaliser.StripFormatCharacters(text);
+        var stripped = TextNormaliser.StripInvisibleCharacters(text);
         Assert.DoesNotContain(FakeKey, stripped, StringComparison.Ordinal);
-        Assert.DoesNotContain("IOSFODNN7", stripped, StringComparison.Ordinal);
-        Assert.DoesNotContain("IO​SF", text);
+        foreach (var cp in new[] { 0x200B, 0x2060, 0x00AD, 0x202E })
+            Assert.DoesNotContain(Split(cp), text, StringComparison.Ordinal);
     }
 
     private static int Occurrences(string text, string needle)

@@ -179,7 +179,7 @@ public static class WalkthroughMarkdown
     {
         var sb = new StringBuilder();
         var space = false;
-        foreach (var c in TextNormaliser.StripFormatCharacters(text))
+        foreach (var c in TextNormaliser.StripInvisibleCharacters(text))
         {
             if (c == '`')
                 continue;

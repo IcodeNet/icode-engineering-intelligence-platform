@@ -4,17 +4,20 @@ using System.Text;
 namespace ReviewHost.Core;
 
 /// <summary>
-/// The one place that normalises untrusted text before it is redacted, matched or escaped. The order on every path is: normalise (<see cref="StripFormatCharacters"/>),
+/// The one place that normalises untrusted text before it is redacted, matched or escaped. The order on every path is: normalise (<see cref="StripInvisibleCharacters"/>),
 /// then redact, then escape. A secret split by an invisible character still reads as the secret but matches no pattern, so the invisible characters go first.
 /// </summary>
 public static class TextNormaliser
 {
     /// <summary>
-    /// Removes every Unicode format character (category Cf): zero-width space, joiners and non-joiners, the word joiner U+2060, the soft hyphen U+00AD, the byte order mark U+FEFF,
-    /// the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) and the characters outside the Basic Multilingual Plane of the same category (the tag characters).
+    /// Removes the characters that are invisible or reorder text, so that they cannot split a secret:
+    /// every Unicode format character (category Cf: zero-width space, joiners, the word joiner U+2060, the soft hyphen U+00AD, the byte order mark U+FEFF,
+    /// the bidirectional controls and the tag characters outside the Basic Multilingual Plane); the invisible characters of other categories
+    /// (U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180B to U+180F, U+2800, U+3164, U+FE00 to U+FE0F, U+FFA0, U+FFFC and U+E0100 to U+E01EF);
+    /// and the C0 control characters other than tab, line feed and carriage return, with U+007F.
     /// Everything else, including line breaks and unpaired surrogates, is kept. Text without such a character is returned as the same instance.
     /// </summary>
-    public static string StripFormatCharacters(string? text)
+    public static string StripInvisibleCharacters(string? text)
     {
         if (string.IsNullOrEmpty(text))
             return text ?? "";
@@ -28,11 +31,11 @@ public static class TextNormaliser
             if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && Rune.TryCreate(text[i], text[i + 1], out var rune))
             {
                 width = 2;
-                drop = Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format;
+                drop = Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format || rune.Value is >= 0xE0100 and <= 0xE01EF;
             }
             else
             {
-                drop = IsBidiControl(text[i]) || char.GetUnicodeCategory(text[i]) == UnicodeCategory.Format;
+                drop = IsInvisible(text[i]);
             }
 
             if (drop)
@@ -51,5 +54,11 @@ public static class TextNormaliser
 
     /// <summary>The bidirectional controls, named so that the list stays explicit even though each one is also category Cf.</summary>
     public static bool IsBidiControl(char c) =>
-        c is '؜' or '‎' or '‏' or (>= '‪' and <= '‮') or (>= '⁦' and <= '⁩');
+        c is '\u061C' or '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
+
+    private static bool IsInvisible(char c) =>
+        IsBidiControl(c)
+        || c is '\u034F' or '\u115F' or '\u1160' or '\u17B4' or '\u17B5' or (>= '\u180B' and <= '\u180F') or '\u2800' or '\u3164' or (>= '\uFE00' and <= '\uFE0F') or '\uFFA0' or '\uFFFC'
+        || (c < ' ' && c is not ('\t' or '\n' or '\r')) || c == '\u007F'
+        || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
 }

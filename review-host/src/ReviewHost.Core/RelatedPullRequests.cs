@@ -109,7 +109,7 @@ public static class RelatedPullRequestsMarkdown
     {
         var sb = new StringBuilder();
         var space = false;
-        foreach (var c in TextNormaliser.StripFormatCharacters(title))
+        foreach (var c in TextNormaliser.StripInvisibleCharacters(title))
         {
             if (char.IsControl(c) || char.IsWhiteSpace(c))
             {

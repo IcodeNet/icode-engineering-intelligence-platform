@@ -393,7 +393,13 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
             return [];
         }
 
-        var validated = new AiFindingValidator(context.UnifiedDiff).Validate(parsed.Findings, parsed.Malformed);
+        // The reply is untrusted text on its way into the artefacts. It is redacted before the validator truncates it, so that a cut cannot leave part of a secret,
+        // with a budget of its own that starts now: the time the model took is not charged to it.
+        var outputBudget = new RedactionBudget(redactionBudget ?? RedactionBudget.DefaultTotal);
+        var redacted = RedactFindingText(parsed.Findings, secretPatterns, outputBudget);
+        tally.AddTimeouts(redacted.Timeouts);
+        completed = completed with { Redactions = tally.ToCounts() };
+        var validated = new AiFindingValidator(context.UnifiedDiff).Validate(redacted.Findings, parsed.Malformed);
         var counts = validated.Counts;
         var dropped = counts.Malformed + counts.FileNotInDiff + counts.LineNotInDiff;
         if (dropped > 0)
@@ -401,19 +407,53 @@ public sealed class AICodeReviewPlugin : IAIReviewPlugin
 
         chain.Add(new AiChainEntry(activeProvider, activeModelLabel, AiAuditReasons.Completed));
         context.AiAudit.Record(completed with { Validation = counts, Chain = hasChain ? chain : null });
-        return RedactFindingText(validated.Findings, secretPatterns, budget);
+        return validated.Findings;
     }
 
     /// <summary>
-    /// The message and the suggestion of a model finding are untrusted text on its way into <c>findings.json</c>, <c>report.md</c>, <c>results.sarif</c> and the pull request comment:
-    /// the model can repeat a secret it was never sent. Each is stripped of format characters and redacted with the patterns and the time budget of the run; escaping for Markdown happens later, in the writers.
+    /// The rule, the category, the message and the suggestion of a model finding are untrusted text on their way into <c>findings.json</c>, <c>report.md</c>, <c>results.sarif</c> and the pull request comment:
+    /// the model can repeat a secret it was never sent. Each is stripped of invisible characters and redacted with the patterns and the time budget given; escaping for Markdown happens later, in the writers.
+    /// A rule or a category that redaction changes is replaced by <see cref="AiFindingValidator.DefaultRule"/> or <see cref="AiFindingValidator.DefaultCategory"/>. The message and the suggestion are also
+    /// redacted joined by a line feed; when only the joined text matches (a secret that straddles the two) the message takes the joined result and the suggestion is dropped.
+    /// <c>Timeouts</c> counts the texts replaced whole by the timeout marker.
     /// </summary>
-    internal static IReadOnlyList<Finding> RedactFindingText(IReadOnlyList<Finding> findings, IReadOnlyList<SecretPattern> secretPatterns, RedactionBudget? budget = null)
+    internal static (IReadOnlyList<Finding> Findings, int Timeouts) RedactFindingText(IReadOnlyList<Finding> findings, IReadOnlyList<SecretPattern> secretPatterns, RedactionBudget? budget = null)
     {
-        string Clean(string text) => SecretRedactionService.RedactCounted(text, secretPatterns, SecretRedactionService.DefaultMatchTimeout, budget).Text;
-        return findings
-            .Select(f => f with { Message = Clean(f.Message), Suggestion = f.Suggestion is null ? null : Clean(f.Suggestion) })
-            .ToList();
+        var timeouts = 0;
+        string Clean(string text)
+        {
+            var result = SecretRedactionService.RedactCounted(text, secretPatterns, SecretRedactionService.DefaultMatchTimeout, budget);
+            timeouts += result.Timeouts;
+            return result.Text;
+        }
+
+        var list = new List<Finding>(findings.Count);
+        foreach (var f in findings)
+        {
+            var message = Clean(f.Message ?? "");
+            var suggestion = f.Suggestion is null ? null : Clean(f.Suggestion);
+            if (suggestion is not null)
+            {
+                var joined = Clean(f.Message + "\n" + f.Suggestion);
+                if (!string.Equals(joined, message + "\n" + suggestion, StringComparison.Ordinal))
+                {
+                    message = joined;
+                    suggestion = null;
+                }
+            }
+
+            var rule = Clean(f.Rule ?? "");
+            var category = Clean(f.Category ?? "");
+            list.Add(f with
+            {
+                Message = message,
+                Suggestion = suggestion,
+                Rule = string.Equals(rule, f.Rule, StringComparison.Ordinal) ? f.Rule! : AiFindingValidator.DefaultRule,
+                Category = string.Equals(category, f.Category, StringComparison.Ordinal) ? f.Category! : AiFindingValidator.DefaultCategory
+            });
+        }
+
+        return (list, timeouts);
     }
 
     /// <summary>The instruction appended to the user message for the one repair call.</summary>
@@ -846,6 +886,9 @@ internal sealed class AiRedactionTally
             default: _workItems += count; break;
         }
     }
+
+    /// <summary>Adds texts replaced whole by the timeout marker that belong to no source count, such as the model's findings.</summary>
+    public void AddTimeouts(int timeouts) => _timeouts += timeouts;
 
     public AiRedactionCounts ToCounts() => new(_diff, _prTitle, _prBody, _workItems, _timeouts, _pathNotes);
 }

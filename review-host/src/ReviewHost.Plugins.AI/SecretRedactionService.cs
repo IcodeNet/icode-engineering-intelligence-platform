@@ -74,7 +74,7 @@ public static class SecretRedactionService
         RedactCounted(content, secretPatterns).Text;
 
     /// <summary>
-    /// Strips the Unicode format characters (<see cref="TextNormaliser.StripFormatCharacters"/>), redacts like <see cref="Redact"/> and counts every replacement, across the policy patterns and the built-in PII patterns.
+    /// Strips the Unicode format characters (<see cref="TextNormaliser.StripInvisibleCharacters"/>), redacts like <see cref="Redact"/> and counts every replacement, across the policy patterns and the built-in PII patterns.
     /// A pattern that times out replaces the whole input with <see cref="TimeoutMarker"/>; the result then has a count of 0 and one timeout.
     /// </summary>
     public static RedactionResult RedactCounted(string content, IReadOnlyList<SecretPattern> secretPatterns) =>
@@ -91,7 +91,7 @@ public static class SecretRedactionService
             return new RedactionResult(content ?? "", 0);
 
         // Normalise first: a secret split by a format character (zero-width space, word joiner, soft hyphen, a bidirectional control) matches no pattern otherwise.
-        var result = TextNormaliser.StripFormatCharacters(content);
+        var result = TextNormaliser.StripInvisibleCharacters(content);
         var count = 0;
 
         var patterns = secretPatterns

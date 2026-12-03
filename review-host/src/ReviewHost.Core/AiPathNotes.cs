@@ -109,7 +109,7 @@ public static class AiPathNotes
     public static string NeutraliseDelimiters(string text)
     {
         var sb = new StringBuilder(text.Length);
-        foreach (var c in TextNormaliser.StripFormatCharacters(text))
+        foreach (var c in TextNormaliser.StripInvisibleCharacters(text))
             sb.Append(c switch { '\uFF1C' => '<', '\uFF1E' => '>', _ => c });
 
         var normalised = sb.ToString();
