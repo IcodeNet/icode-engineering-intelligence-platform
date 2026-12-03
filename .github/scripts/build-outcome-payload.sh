@@ -21,7 +21,7 @@ if [[ -z "$python_bin" ]]; then
 fi
 
 export EIP_RUN_SUMMARY_PATH="$RUN_SUMMARY_PATH" MERGED EIP_OUTCOME_OUTPUT="$OUTPUT_PATH"
-"$python_bin" -c "
+"$python_bin" -I -c "
 import json
 import os
 from datetime import datetime, timezone

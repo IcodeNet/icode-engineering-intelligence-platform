@@ -108,10 +108,10 @@ jobs:
           set -euo pipefail
           mkdir -p "${EIP_PERF_DIR}"
           start=$(date +%s)
-          python3 "${EIP_SCRIPT}" "${GITHUB_WORKSPACE}" \
+          python3 -I "${EIP_SCRIPT}" "${GITHUB_WORKSPACE}" \
             --files "${EIP_PERF_FILES}" --changed "${EIP_PERF_CHANGED}" --meta "${EIP_PERF_DIR}/meta.json" > /dev/null
           echo "generated in $(( $(date +%s) - start )) s"
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os
           meta = json.load(open(os.environ["EIP_PERF_DIR"] + "/meta.json"))
           out = open(os.environ["GITHUB_OUTPUT"], "a")
@@ -184,7 +184,7 @@ jobs:
           EIP_PERF_SUMMARY: ${{ runner.temp }}/eip-perf/out/run-summary.json
           EIP_SCRIPT: ${{ runner.temp }}/eip/.github/scripts/perf/check-perf-budget.py
         run: |
-          python3 "${EIP_SCRIPT}" \
+          python3 -I "${EIP_SCRIPT}" \
             --summary "${EIP_PERF_SUMMARY}" --wall-ms "${EIP_PERF_WALL_MS}" \
             --budget-seconds "${EIP_PERF_BUDGET_SECONDS}" --expect-changed "${EIP_PERF_CHANGED}" \
             --markdown "${GITHUB_STEP_SUMMARY}"

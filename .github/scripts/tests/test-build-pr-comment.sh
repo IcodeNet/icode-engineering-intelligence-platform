@@ -551,4 +551,27 @@ walk_untouched end-before-start $'# EIP Review Report\n\n<!-- eip-walkthrough:en
 walk_untouched whitespace-only-section $'# EIP Review Report\n\n<!-- eip-walkthrough:start -->\n \t\n\n<!-- eip-walkthrough:end -->\n\nNo findings.'
 walk_untouched marker-inside-a-row $'# EIP Review Report\n\n| `src/<!-- eip-walkthrough:start -->` | 1 |\n### Walkthrough\n| `src/<!-- eip-walkthrough:end -->` | 1 |\nNo findings.'
 
+# The embedded Python runs isolated (python -I): a reviewed repository that ships json.py, re.py or unicodedata.py at its
+# root cannot shadow a standard-library import and run code in the job. The planted modules write a marker file.
+isolation_case() {
+  local dir="${root}/planted-stdlib"
+  local marker="${root}/planted-stdlib-marker"
+  mkdir -p "${dir}"
+  printf '# Report\n' > "${dir}/report.md"
+  printf '{"PrRiskMetrics":{"RiskTier":"Low","TriggeredSignals":[],"RiskScore":42},"ChangedFileCount":1}\n' > "${dir}/run-summary.json"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  local planted
+  for planted in json re unicodedata; do
+    printf 'open(%s, "w").write("planted %s ran")\n' "'${marker}'" "${planted}" > "${dir}/${planted}.py"
+  done
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  if [[ ! -e "${marker}" ]] && grep -qF -- 'the risk score is 42/100.' "${dir}/pr-comment.md"; then
+    echo "ok   - planted-stdlib-modules-not-imported"
+  else
+    echo "FAIL - planted-stdlib-modules-not-imported"
+    failures=$((failures + 1))
+  fi
+}
+isolation_case
+
 exit "${failures}"

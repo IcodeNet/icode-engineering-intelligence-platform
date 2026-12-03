@@ -56,7 +56,7 @@ def one_line(text, limit):
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
 PY
 py_run() { # py_run: run the Python program on stdin after the shared helpers
-  { cat "${script_dir}/eip_markdown.py"; printf '%s\n' "$py_common"; cat; } | "$python_bin" -
+  { cat "${script_dir}/eip_markdown.py"; printf '%s\n' "$py_common"; cat; } | "$python_bin" -I -
 }
 {
   risk_tier="Low"
