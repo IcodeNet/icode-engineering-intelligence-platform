@@ -93,6 +93,11 @@ on:
         required: false
         default: false
         type: boolean
+      decisions-path:
+        description: "Repository-relative path of the baseline decisions file that /eip dismiss and /eip accept write by pull request (docs/baseline-decisions.md). A pull request run reads the file from the base commit of the pull request, never from the pull request, writes it outside the checkout and gives it to the Review Host as EIP_DECISIONS_PATH: a dismissal in force suppresses its finding, so it does not gate and the report lists it as dismissed. With policy-source head the Review Host ignores the file and adds an Info note. A missing or invalid file never fails the run. Empty reads no decisions. Requires eip-ref."
+        required: false
+        default: .github/eip/baseline-decisions.json
+        type: string
       baseline-retention-days:
         description: Days to keep the published baseline artefact (1 to 90). Pull requests can use a baseline only while it is retained, so keep it longer than the gap between default-branch pushes.
         required: false
@@ -663,6 +668,25 @@ jobs:
         run: bash "${EIP_SCRIPT}"
         continue-on-error: true
 
+      # The baseline decisions file (decisions-path) is read like a base policy: as data from the base commit (git cat-file blob),
+      # written to runner.temp outside the checkout, never from the pull request. resolve-decisions.sh runs from the EIP checkout;
+      # an eip-ref that predates it reads no decisions. A missing or unusable file is a log line or a notice, never a failure.
+      - name: Resolve baseline decisions
+        id: decisions
+        if: ${{ inputs.eip-ref != '' }}
+        shell: bash
+        env:
+          DECISIONS_PATH: ${{ inputs.decisions-path }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          OUT_FILE: ${{ runner.temp }}/eip-decisions/baseline-decisions.json
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/resolve-decisions.sh
+        run: |
+          if [[ ! -f "${EIP_SCRIPT}" ]]; then
+            echo "EIP baseline decisions: this eip-ref has no resolve-decisions.sh; no decisions are read"
+            exit 0
+          fi
+          bash "${EIP_SCRIPT}"
+
       # Opt-in (ingest-artifacts). Scanner jobs of the caller upload SARIF artefacts earlier in this run; the review
       # job runs after them (needs in the caller). The names come from the caller's workflow configuration, not from
       # the pull request, and are validated by prepare-ingest.sh. The script runs from the EIP checkout, not from the
@@ -780,6 +804,8 @@ jobs:
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           # Empty unless use-baseline found a default-branch baseline; the path is outside the checkout.
           EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
+          # Empty unless the base commit holds the decisions file; the copy is outside the checkout (see Resolve baseline decisions).
+          EIP_DECISIONS_PATH: ${{ steps.decisions.outputs.path }}
           # Empty unless ingest-artifacts is set; the directory is outside the checkout.
           EIP_INGEST_DIR: ${{ steps.ingest.outputs.dir }}
           # Empty unless org-policy-repo is set; the file is a copy outside the checkout, and the source names repository, commit and path.

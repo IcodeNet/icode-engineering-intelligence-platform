@@ -127,6 +127,9 @@ jobs:
       - name: Test resolve-policy.sh (base policy read as data, head, fallback, gating failure)
         run: bash .github/scripts/tests/test-resolve-policy.sh
 
+      - name: Test resolve-decisions.sh (decisions file read from the base commit as data)
+        run: bash .github/scripts/tests/test-resolve-decisions.sh
+
       - name: Test resolve-release.sh (release commit and default policy fail closed)
         run: bash .github/scripts/tests/test-resolve-release.sh
 

@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The host validates the baseline decisions file against the published schema (BaselineDecisions). -->
+    <EmbeddedResource Include="..\..\..\schemas\baseline-decisions.schema.json" LogicalName="ReviewHost.Core.baseline-decisions.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Azure.Storage.Blobs" Version="12.27.0" />
     <ProjectReference Include="..\ReviewHost.Contracts\ReviewHost.Contracts.csproj" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />

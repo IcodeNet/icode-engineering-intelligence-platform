@@ -12,7 +12,7 @@ The feature is opt-in. Nothing happens until you add the caller workflow below t
    - `/eip accept <finding-id>`: the finding is valid. It takes no reason.
 3. The workflow checks the commenter and the finding id, then opens a pull request against the default branch that adds the decision to the decisions file (default `.github/eip/baseline-decisions.json`). It never pushes to the pull request branch and never writes to the default branch directly.
 4. It replies on the pull request with a link to the decisions pull request. A command from an authorised commenter that cannot be carried out (a pull request from a fork, an unknown id, a missing reason, a closed pull request, no findings artefact) gets a reply that says why. Any other comment gets no reply.
-5. The decision takes effect when a person reviews and merges the decisions pull request.
+5. The decision takes effect when a person reviews and merges the decisions pull request: later pull request runs read the file from their base commit (see [How a dismissal takes effect](#how-a-dismissal-takes-effect)).
 
 ## Caller template
 
@@ -102,7 +102,7 @@ The decisions file is JSON with one entry per finding id. A later decision on th
 
 ```json
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "kind": "eip-baseline-decisions",
   "decisions": [
     {
@@ -113,7 +113,8 @@ The decisions file is JSON with one entry per finding id. A later decision on th
       "decidedBy": "dev-user",
       "sourcePullRequest": 42,
       "sourceHeadSha": "1111111111111111111111111111111111111111",
-      "recordedAt": "2030-01-02T03:04:05Z"
+      "recordedAt": "2030-01-02T03:04:05Z",
+      "expires": "2030-12-31"
     }
   ]
 }
@@ -121,7 +122,7 @@ The decisions file is JSON with one entry per finding id. A later decision on th
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `schemaVersion` | string | `1.0`; the workflow edits a file of major version 1 only |
+| `schemaVersion` | string | `1.1`; the workflow edits, and the Review Host reads, a file of major version 1 only |
 | `kind` | string | Always `eip-baseline-decisions` |
 | `decisions[].fingerprint` | string | The finding id (v2 fingerprint) |
 | `decisions[].decision` | string | `dismissed` or `accepted` |
@@ -131,15 +132,44 @@ The decisions file is JSON with one entry per finding id. A later decision on th
 | `decisions[].sourcePullRequest` | number | The pull request the comment was on |
 | `decisions[].sourceHeadSha` | string | The pull request's head commit whose findings artefact held the id |
 | `decisions[].recordedAt` | string | UTC time the decision was recorded, ISO 8601 |
+| `decisions[].expires` | string, optional | The last day (UTC) on which a dismissal applies, `YYYY-MM-DD`. The workflow never writes it; a reviewer adds it in the decisions pull request. Added in 1.1 |
 
-Entries are sorted by `fingerprint`. Unknown properties are kept when the workflow edits the file.
+Entries are sorted by `fingerprint`. Unknown properties are kept when the workflow edits the file. The schema of the file is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json): the top level may carry other properties, but an entry may not, so a misspelt property in an entry (for example `expries`) makes the whole file invalid rather than being silently dropped.
 
-## What the file does today
+## How a dismissal takes effect
 
-The file is the reviewed record of decisions: the dismiss and accept counts per rule, with reasons, for tuning the policy. The Review Host does not read it, and a dismissed finding still appears and still gates as before. To stop a finding from gating, use a [policy suppression](wiki/Policy-cookbook.md#suppressions-with-expiry) or the baseline with `gate.newFindingsOnly`.
+A merged dismissal applies to every later pull request run of the reusable workflow and the composite action. A finding whose v2 fingerprint has a dismissal in force is suppressed:
 
-**Planned:** the `publish-baseline` job adds the dismissed fingerprints of the decisions file on the default branch to the published `baseline.json`, so a dismissed finding is `existing` in later pull request runs.
+- in `findings.json` it has `IsSuppressed: true`, `SuppressionSource: decision`, the reason in `SuppressionReason` and the reviewer in `decidedBy`;
+- it does not gate and does not count as active, like any suppressed finding;
+- the findings table of the comment leaves it out, and the collapsed findings list of `report.md` shows it with `Dismissed by <login>: <reason>`, under a `Dismissed findings` count.
+
+An acceptance has no effect on the run: the finding stays as it is and gates as before. AI findings, `EIP-Config` findings, findings that always gate (an incomplete scanner read) and findings that are already suppressed by a marker or the policy are never dismissed.
+
+The file stays the source of truth. The Review Host reads it directly on every run instead of copying the dismissed fingerprints into the published `baseline.json`: one reviewed file is simpler to audit than a derived artefact, a dismissal applies whether or not the repository publishes a baseline, and removing an entry takes effect on the next run.
+
+### Trust
+
+The decisions file is read with the same trust path as the policy with `policy-source: base`:
+
+- `resolve-decisions.sh` reads the file as data from the base commit of the pull request (`git cat-file blob`), writes it to `runner.temp/eip-decisions`, outside the checkout, and passes it to the Review Host as `EIP_DECISIONS_PATH`. The copy in the pull request is never read, so a pull request cannot dismiss its own findings, and a decisions pull request takes effect only after it merges.
+- The Review Host refuses a path inside the checkout, a path through a symbolic link and a file over 1 MB.
+- With `policy-source: head` (or the advisory `head-fallback`) the pull request controls the policy, so the Review Host does not read the decisions file at all and adds one Info `EIP-Config` note; every finding gates as usual.
+- The file must validate against `schemas/baseline-decisions.schema.json`. A file that is not valid JSON, has another major version or does not validate is ignored with one Info note that names where it fails, and no decision is applied. It never fails the run.
+- Only a `dismissed` entry with a 32-character lower-case hexadecimal `fingerprint`, a non-empty `reason` and a 40-character `sourceHeadSha` applies. Any other dismissal is skipped, and one Info note counts the skipped entries.
+
+The workflow input `decisions-path` and the action input of the same name set the path (default `.github/eip/baseline-decisions.json`); an empty value reads no decisions.
+
+### Expiry
+
+A dismissal applies up to and including its `expires` day (UTC). From the next day it is not applied, the finding gates again, and the run adds one Info `EIP-Config` note with the number of expired dismissals, for example:
+
+```text
+Baseline decisions: 2 dismissals have passed their expires date and are not applied; the findings gate as usual until the decisions are renewed or removed
+```
+
+Renew a dismissal with a new `/eip dismiss` comment and an `expires` date in the decisions pull request, or remove the entry. An `expires` value that is not a real date skips the entry.
 
 ## Verification
 
-The script and the workflow structure are covered by offline tests (`test_eip_baseline_command.py`, `test_eip_explain_command.py` and `test_baseline_command_workflow.py`). The workflow has not run live yet; see [Verification status](verification-status.md).
+The script and the workflow structure are covered by offline tests (`test_eip_baseline_command.py`, `test_eip_explain_command.py` and `test_baseline_command_workflow.py`). Reading the file is covered by `test-resolve-decisions.sh`, `BaselineDecisionsTests` and the golden case `case-50-dismissal-takes-effect`. The workflow has not run live yet; see [Verification status](verification-status.md).

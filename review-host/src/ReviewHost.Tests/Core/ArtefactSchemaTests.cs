@@ -48,6 +48,12 @@ public class ArtefactSchemaTests : IDisposable
         {
             Id = "AI-1", Severity = Severity.Minor, Rule = "AI-NullCheck", Message = "The coupon can be null here.",
             File = "src/Orders.cs", Category = "Quality", Line = 7, Confidence = 0.8, FingerprintV2 = "v2-3", SourcePlugin = "AICodeReview"
+        },
+        new Finding
+        {
+            Id = "Custom-no-console-log", Severity = Severity.Major, Rule = "Custom-no-console-log", Message = "console.log is not allowed.",
+            File = "src/server/debug.ts", Category = "Custom", Line = 3, FingerprintV2 = "0123456789abcdef0123456789abcdef", SourcePlugin = "CustomRules",
+            Status = FindingStatus.New, IsSuppressed = true, SuppressionReason = "Local debug helper", SuppressionSource = "decision", DecidedBy = "dev-user"
         }
     };
 

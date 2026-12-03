@@ -93,7 +93,7 @@ public static class BaselineStore
         }
     }
 
-    private static bool HasLinkComponent(string fullPath)
+    internal static bool HasLinkComponent(string fullPath)
     {
         var current = Path.GetPathRoot(fullPath) ?? "";
         foreach (var part in fullPath[current.Length..].Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))

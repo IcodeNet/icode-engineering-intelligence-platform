@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/baseline-decisions.schema.json",
+  "title": "EIP baseline decisions file",
+  "description": "The baseline decisions file (default .github/eip/baseline-decisions.json): the accept and dismiss decisions that /eip dismiss and /eip accept record by pull request. The Review Host reads it from the base commit (EIP_DECISIONS_PATH) and validates it against this schema; a file that does not validate is ignored with an Info EIP-Config note. Schema version note: this schema describes the file at schema version 1.1. A minor version adds optional properties; a major version is a breaking change. The top level stays open (additionalProperties true) because the workflow keeps unknown top-level properties; an entry is strict, so a misspelt property such as the expiry date makes the file invalid instead of being ignored. See docs/baseline-decisions.md.",
+  "x-eip-schemaVersion": "1.1",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Schema version of the file. Major version 1 is required, written as 1.<minor>; currently \"1.1\".",
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "kind": {
+      "description": "Always eip-baseline-decisions.",
+      "const": "eip-baseline-decisions"
+    },
+    "decisions": {
+      "description": "One entry per finding id, sorted by fingerprint.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/decision"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "kind",
+    "decisions"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "decision": {
+      "description": "One reviewed decision on a finding.",
+      "type": "object",
+      "properties": {
+        "fingerprint": {
+          "description": "The finding id: the v2 fingerprint of the finding, 32 lower-case hexadecimal characters.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "decision": {
+          "description": "dismissed (a false positive or an accepted risk; the finding stops gating) or accepted (the finding is valid; no effect on the run).",
+          "type": "string",
+          "pattern": "^(dismissed|accepted)$"
+        },
+        "reason": {
+          "description": "The sanitised reason of a dismissal, at most 200 characters; null for an acceptance. A dismissal without a reason is not applied.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[^\\r\\n]{0,200}$"
+        },
+        "rule": {
+          "description": "The finding's rule as the findings artefact reported it, when it is a plain rule name; null otherwise. Informational.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decidedBy": {
+          "description": "Login of the commenter who made the decision.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$"
+        },
+        "sourcePullRequest": {
+          "description": "The pull request the comment was on.",
+          "type": "integer"
+        },
+        "sourceHeadSha": {
+          "description": "The pull request's head commit whose findings artefact held the id, 40 lower-case hexadecimal characters.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "recordedAt": {
+          "description": "UTC time the decision was recorded, ISO 8601.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "expires": {
+          "description": "Optional last day (UTC) on which a dismissal applies, YYYY-MM-DD; from the next day the finding gates again and the run adds an Info note. Added in 1.1; the workflow never writes it, a reviewer adds it in the decisions pull request.",
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "decision",
+        "decidedBy",
+        "sourceHeadSha"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

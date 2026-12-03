@@ -27,6 +27,7 @@ FIXTURES_SCHEMA_1_4 = pathlib.Path(__file__).resolve().parent / "fixtures" / "tr
 FIXTURES_SCHEMA_1_6 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-6"
 FIXTURES_SCHEMA_1_7 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-7"
 FIXTURES_SCHEMA_1_8 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-schema-1-8"
+FIXTURES_FINDINGS_1_5 = pathlib.Path(__file__).resolve().parent / "fixtures" / "trend-runs-findings-1-5"
 WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-report.yml"
 ISSUE_WORKFLOW = ROOT / ".github" / "workflows" / "eip-trend-issue.yml"
 NOW = "2026-11-23T09:00:00Z"
@@ -200,6 +201,17 @@ class RunSummarySchema18Tests(unittest.TestCase):
         self.assertEqual(report["runs"]["analysed"], 1)
         self.assertEqual(report["gate"]["passed"], 1)
         self.assertEqual(aggregate.schema_major("1.8"), aggregate.SUPPORTED_MAJOR)
+
+
+class FindingsSchema15Tests(unittest.TestCase):
+    """A findings.json 1.5 (a dismissed finding: suppressionSource decision with decidedBy) is read like an earlier 1.x file."""
+
+    def test_findings_1_5_is_analysed_and_the_dismissal_counts_as_suppressed_by_decision(self):
+        report = aggregate.aggregate(str(FIXTURES_FINDINGS_1_5), when(NOW), days=None)
+        self.assertEqual(report["runs"]["analysed"], 1)
+        self.assertEqual(report["suppression"]["suppressed"], 1)
+        self.assertEqual(report["suppression"]["suppressedBySource"], [{"source": "decision", "findings": 1}])
+        self.assertEqual(aggregate.schema_major("1.5"), aggregate.SUPPORTED_MAJOR)
 
 
 class OutcomeTests(unittest.TestCase):

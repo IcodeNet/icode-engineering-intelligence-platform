@@ -61,6 +61,7 @@
 | `case-47-walkthrough-off-by-policy` | PrHygiene | `report.walkthrough.enabled: false` leaves the walkthrough out (an empty `expected_walkthrough.md`). |
 | `case-48-related-prs-ranked-by-shared-files` | PrHygiene, related pull requests | A synthetic base-branch history (`gitHistory`): the related pull requests (`expected_related_prs.md`) are ranked by shared files, then shared modules, then the most recent, and capped at five. A commit older than 90 days, a commit without a number, the pull request under review, a documentation-only pull request and one in another module are left out; a merge commit takes its title from its body, and hostile titles are cut and escaped, with their URLs, `www.` prefixes, e-mail addresses and issue references broken so they do not link. |
 | `case-49-related-prs-off-by-policy` | PrHygiene, related pull requests | The history of case 48 with `report.relatedPullRequests.enabled: false`: no section (an empty `expected_related_prs.md`). |
+| `case-50-dismissal-takes-effect` | CustomRules, baseline decisions | The decisions file (`decisions`) dismisses the finding in one file, so it is suppressed; the dismissal of the finding in the other file has passed its `expires` date, so that finding stays active and the run adds one Info `EIP-Config` note; an accepted entry has no effect, and the Major gate fails. |
 
 ## Case format
 
@@ -82,6 +83,8 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 | `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
 | `pullRequestNumber`, `repository` | no | The number of the pull request under review, which the related pull requests leave out, and the `owner/name` slug their links point to. |
 | `gitHistory` | no | Base-branch commits, oldest first: `daysAgo` (before the fixed reference time of the engine), `subject`, optional `body`, `files` and `merge` (the files change on a side branch merged with `--no-ff`). The engine builds them into a new git repository and lists the related pull requests with its tip as the base commit. |
+| `decisions` | no | Content of the baseline decisions file (`docs/baseline-decisions.md`). The engine computes the fingerprints, writes the file outside the repository root and applies it as the host does, with the engine's fixed reference date for `expires`; its notes are Info `EIP-Config` findings and dismissed findings count towards `expectSuppressed`. |
+| `policySource` | no | The policy source the decisions file is read under: `base` (default) or `head`, which ignores the file with a note. |
 
 **`expected_call_view.md`** (optional): the call view section of `report.md` that the case must produce, followed by its `Report.CallView` analysis limit lines, as the report lists them. An empty file means no call view and no limit. A case without the file does not check the call view. The bootstrap tool rewrites the file only when it exists.
 

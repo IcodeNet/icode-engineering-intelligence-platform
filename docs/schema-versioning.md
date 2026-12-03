@@ -6,14 +6,17 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 
 | Artefact | Version | Written by | Casing of property names |
 |----------|---------|------------|--------------------------|
-| `findings.json` | `1.4` | Review Host (`ArtifactWriter.SchemaVersion`) | Mixed, see [Property casing](#property-casing) |
+| `findings.json` | `1.5` | Review Host (`ArtifactWriter.SchemaVersion`) | Mixed, see [Property casing](#property-casing) |
 | `run-summary.json` | `1.8` | Review Host (`RunSummaryWriter`) | PascalCase at every level, `SchemaVersion` included |
-| `routing.json` | `1.4` | Review Host, with the constant of `findings.json` | lower camel case |
+| `routing.json` | `1.5` | Review Host, with the constant of `findings.json` | lower camel case |
 | `baseline.json` | `1.0` | Review Host (`BaselineStore.SchemaVersion`) | lower camel case |
+| `baseline-decisions.json` | `1.1` | Baseline command workflow (`SCHEMA_VERSION` in `.github/scripts/eip-baseline-command.py`); read by the Review Host (`BaselineDecisions`) | lower camel case |
 | `outcomes.json` | `1.0` | Reporting module (`reporting/trend/outcomes.py`) | lower camel case |
 | `trend-report.json` | `1.2` | Reporting module (`reporting/trend/aggregate.py`) | lower camel case |
 | `delivery.json` | `1.0` | Reporting module (`reporting/trend/delivery.py`) | lower camel case |
 | `policy.yml` | `1.0` | Written by `ReviewHost --init-policy` and the rollout kit | lower camel case |
+
+`baseline-decisions.json` stands for the baseline decisions file (default `.github/eip/baseline-decisions.json`, see [Baseline decisions](baseline-decisions.md)). It is an input that reviewers change by pull request, not a run artefact. Its schema, `schemas/baseline-decisions.schema.json`, keeps the top level open but is strict for an entry (`additionalProperties: false`), so a misspelt property such as `expires` makes the file invalid instead of being dropped; the Review Host validates the file against that schema and ignores a file that does not validate, with an Info note.
 
 `results.sarif` follows SARIF 2.1.0 and `report.md` is for people; neither carries an EIP schema version. `setup-status.json` is not versioned for consumers: it has no published schema and is not a stable contract, so nothing on this page promises its layout. The documentation facts guard (`.github/scripts/check-doc-facts.py`) compares each version in this table with the constant in the code that writes it, so a page that states a stale version fails CI.
 
@@ -45,7 +48,7 @@ A change to a value that only another EIP release can read, such as the fingerpr
 
 ## How long readers accept the previous major version
 
-The readers that check the version today are the trend report (`reporting/trend/aggregate.py`: `findings.json` and `run-summary.json` of every run in the window), delivery metrics (`reporting/trend/delivery.py`: `run-summary.json`, its own pull request file and the optional deployment and incident event files), the Review Host baseline loader (`BaselineStore.Load` in `Baseline.cs`: `baseline.json`, or a `findings.json` used as a baseline), `.github/scripts/fetch-baseline.sh` (`baseline.json`) and the fork comment publisher (`.github/scripts/publish-fork-comment.py`: the gate line from `run-summary.json`). Each reads major version 1 only, because every artefact is at major version 1. A file of another major version is not read: the trend report counts the run as degraded (`findings-schema-unsupported` or `summary-schema-unsupported`), delivery metrics names the unsupported file, `BaselineStore.Load` and `fetch-baseline.sh` continue without a baseline (the Review Host adds one Info `EIP-Config` finding and treats every finding as new), and the fork comment publisher leaves out the gate line.
+The readers that check the version today are the trend report (`reporting/trend/aggregate.py`: `findings.json` and `run-summary.json` of every run in the window), delivery metrics (`reporting/trend/delivery.py`: `run-summary.json`, its own pull request file and the optional deployment and incident event files), the Review Host baseline loader (`BaselineStore.Load` in `Baseline.cs`: `baseline.json`, or a `findings.json` used as a baseline), the Review Host decisions loader (`BaselineDecisions.Load` in `BaselineDecisions.cs`: the baseline decisions file), `.github/scripts/fetch-baseline.sh` (`baseline.json`) and the fork comment publisher (`.github/scripts/publish-fork-comment.py`: the gate line from `run-summary.json`). Each reads major version 1 only, because every artefact is at major version 1. A file of another major version is not read: the trend report counts the run as degraded (`findings-schema-unsupported` or `summary-schema-unsupported`), delivery metrics names the unsupported file, `BaselineStore.Load` and `fetch-baseline.sh` continue without a baseline (the Review Host adds one Info `EIP-Config` finding and treats every finding as new), `BaselineDecisions.Load` applies no decision (one Info `EIP-Config` finding), and the fork comment publisher leaves out the gate line.
 
 Other scripts read fields of `findings.json` or `run-summary.json` without a version check: `findings-to-issues.sh`, `create-ado-work-items.sh`, `build-pr-comment.sh`, `post-suggestions.py` and `build-outcome-payload.sh`. That is safe within a major version, because a minor version only adds. The rollout kit (`tools/rollout/onboard.sh`) reads no artefact; it writes the minimal policy with its current `schemaVersion`.
 

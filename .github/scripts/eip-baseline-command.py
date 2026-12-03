@@ -75,7 +75,7 @@ Refused = _pub.Refused
 read_expected_member = _pub.read_expected_member
 
 KIND = "eip-baseline-decisions"
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 SUPPORTED_VERSION = re.compile(r"^1\.[0-9]+\Z")
 FINGERPRINT = re.compile(r"[0-9a-f]{32}")
 RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")

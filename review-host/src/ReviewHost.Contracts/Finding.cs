@@ -35,6 +35,9 @@ public sealed record Finding
     public string? SuppressionReason { get; init; }
     public string? SuppressionSource { get; init; }
 
+    /// <summary>Login of the reviewer whose recorded dismissal suppresses the finding (<see cref="SuppressionSource"/> <c>decision</c>); null otherwise. Written to findings.json as <c>decidedBy</c> only when set.</summary>
+    public string? DecidedBy { get; init; }
+
     /// <summary>Plugin that produced this finding; used to exclude advisory-only findings from the gate.</summary>
     public string? SourcePlugin { get; init; }
 

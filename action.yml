@@ -70,6 +70,10 @@ inputs:
     description: "Optional absolute path of a baseline.json from a default-branch run, so findings already on the default branch are marked existing. It must be a regular file outside the checkout, under the runner temporary directory."
     required: false
     default: ""
+  decisions-path:
+    description: "Repository-relative path of the baseline decisions file that /eip dismiss and /eip accept write (docs/baseline-decisions.md). The file is read from the base commit of the pull request, never from the pull request, and written outside the checkout: a dismissal in force suppresses its finding, so it does not gate. With policy-source head the Review Host ignores it and adds an Info note. A missing or invalid file never fails the step. Empty reads no decisions."
+    required: false
+    default: .github/eip/baseline-decisions.json
 
 outputs:
   gate-passed:
@@ -159,6 +163,17 @@ runs:
         EIP_SERVER_URL: ${{ github.server_url }}
         EIP_ACTION_PATH: ${{ github.action_path }}
       run: bash "${EIP_ACTION_PATH}/.github/scripts/resolve-policy.sh"
+
+    # The baseline decisions file is read as data from the base commit and written outside the workspace, never from the pull request.
+    - name: Resolve baseline decisions
+      id: decisions
+      shell: bash
+      env:
+        DECISIONS_PATH: ${{ inputs.decisions-path }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        OUT_FILE: ${{ runner.temp }}/eip-decisions/baseline-decisions.json
+        EIP_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${EIP_ACTION_PATH}/.github/scripts/resolve-decisions.sh"
 
     # --- Release mode (eip-version): prebuilt binary ---
     - name: Resolve the release commit and default policy
@@ -280,6 +295,8 @@ runs:
         EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         # Empty unless the caller passed baseline-path or ingest-dir; both lie outside the checkout.
         EIP_BASELINE_PATH: ${{ steps.validate.outputs.baseline-path }}
+        # Empty unless the base commit holds the decisions file; the copy is outside the checkout.
+        EIP_DECISIONS_PATH: ${{ steps.decisions.outputs.path }}
         EIP_INGEST_DIR: ${{ steps.validate.outputs.ingest-dir }}
         GITHUB_RUN_ID: ${{ github.run_id }}
         GITHUB_REPOSITORY: ${{ github.repository }}

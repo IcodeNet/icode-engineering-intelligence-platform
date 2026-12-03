@@ -1,10 +1,11 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace ReviewHost.Tests.Core;
+namespace ReviewHost.Core;
 
 /// <summary>
-/// A small JSON Schema reader for the contract tests, so that the tests need no validator package. It supports exactly the keywords
+/// A small JSON Schema reader, so that neither the host nor the contract tests need a validator package. The host validates the
+/// baseline decisions file with it (<see cref="BaselineDecisions"/>); the tests check the artefact writers. It supports exactly the keywords
 /// the files in <c>schemas/</c> use: <c>type</c> (a name or a list), <c>properties</c>, <c>required</c>, <c>items</c>,
 /// <c>additionalProperties</c> (a boolean or a schema), <c>const</c>, <c>pattern</c> and a local <c>$ref</c> to <c>#/$defs/&lt;name&gt;</c>.
 /// Annotation keywords (<c>description</c>, <c>format</c>, <c>title</c>, <c>x-*</c>) are ignored. A keyword outside this list in a schema file is
@@ -171,7 +172,7 @@ internal sealed class MiniJsonSchema
         if (schema.TryGetProperty("const", out var constant) && constant.GetRawText() != value.GetRawText())
             errors.Add($"{path}: expected {constant.GetRawText()} but found {value.GetRawText()}");
         if (value.ValueKind == JsonValueKind.String && schema.TryGetProperty("pattern", out var pattern)
-            && !Regex.IsMatch(value.GetString()!, pattern.GetString()!))
+            && !Regex.IsMatch(value.GetString()!, pattern.GetString()!, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             errors.Add($"{path}: '{value.GetString()}' does not match {pattern.GetString()}");
 
         if (value.ValueKind == JsonValueKind.Object)

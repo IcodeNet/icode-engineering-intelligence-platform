@@ -34,8 +34,15 @@ def walk(schema, path):
 
 
 class ArtefactSchemaStructureTests(unittest.TestCase):
-    def test_the_four_schemas_are_published(self):
-        self.assertEqual([p.name for p in SCHEMAS], ["baseline.schema.json", "findings.schema.json", "routing.schema.json", "run-summary.schema.json"])
+    def test_the_five_schemas_are_published(self):
+        self.assertEqual([p.name for p in SCHEMAS], ["baseline-decisions.schema.json", "baseline.schema.json", "findings.schema.json", "routing.schema.json", "run-summary.schema.json"])
+
+    def test_the_decisions_schema_is_strict_for_an_entry(self):
+        data = json.loads((REPO / "schemas" / "baseline-decisions.schema.json").read_text(encoding="utf-8"))
+        entry = data["$defs"]["decision"]
+        self.assertIs(entry["additionalProperties"], False, "a misspelt property makes the file invalid")
+        self.assertEqual(entry["required"], ["fingerprint", "decision", "decidedBy", "sourceHeadSha"])
+        self.assertIn("expires", entry["properties"])
 
     def test_each_schema_is_well_formed(self):
         for path in SCHEMAS:

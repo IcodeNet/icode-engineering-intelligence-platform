@@ -78,6 +78,8 @@ public static class GoldenCaseEngine
             input.ChangedFiles,
             PolicyLoader.LoadSuppressions(policyPath),
             allowInline: PolicyLoader.LoadInlineSuppressionsEnabled(policyPath));
+        if (input.Decisions is { } decisions)
+            applied = ApplyDecisions(applied, decisions, input.PolicySource, repoRoot, tempPaths);
         var active = applied.Where(f => !f.IsSuppressed).ToList();
 
         var gate = PolicyLoader.LoadGate(policyPath);
@@ -86,6 +88,21 @@ public static class GoldenCaseEngine
 
         return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath, Skipped(input)), CallView(ctx, policyPath),
             RelatedPullRequests(input, ctx, policyPath, tempPaths));
+    }
+
+    /// <summary>
+    /// As in the host: the fingerprints are computed, the decisions file is read from outside the repository root, its notes are added as
+    /// Info <c>EIP-Config</c> findings and its dismissals suppress the matching findings.
+    /// </summary>
+    private static IReadOnlyList<Finding> ApplyDecisions(IReadOnlyList<Finding> findings, System.Text.Json.JsonElement decisions, string policySource, string repoRoot, List<string> tempPaths)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eip-golden-decisions-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, decisions.GetRawText());
+        tempPaths.Add(path);
+        var result = BaselineDecisions.Load(path, policySource, Path.GetFullPath(repoRoot), ReferenceNow.UtcDateTime.Date);
+        var withNotes = findings.Concat(ConfigFindings.FromWarnings(result.Notes)).ToList();
+        var fingerprinted = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(withNotes).ToList()).ToList();
+        return BaselineDecisions.Apply(fingerprinted, result.Dismissals);
     }
 
     // The case's skipped paths with their reasons; an unknown reason name fails the case.

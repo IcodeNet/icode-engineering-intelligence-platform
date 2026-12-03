@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "1.5",
+  "runId": "2005",
+  "repository": "acme-co/acme-orders-web",
+  "timestamp": "2026-11-21T09:30:00Z",
+  "findings": [
+    {
+      "id": "f31",
+      "severity": "Info",
+      "rule": "WorkItemLinkage",
+      "message": "Synthetic finding.",
+      "file": "src/ui/cart.tsx",
+      "category": "Quality",
+      "line": 10,
+      "fingerprint": "fp31",
+      "fingerprintV2": "v2-31",
+      "status": "new",
+      "isSuppressed": false,
+      "suppressionReason": null,
+      "suppressionSource": null,
+      "sourcePlugin": "WorkItems",
+      "advisoryOnly": true
+    },
+    {
+      "id": "f32",
+      "severity": "Major",
+      "rule": "Custom-no-console-log",
+      "message": "Synthetic finding.",
+      "file": "src/server/debug.ts",
+      "category": "Custom",
+      "line": 3,
+      "fingerprint": "fp32",
+      "fingerprintV2": "0123456789abcdef0123456789abcdef",
+      "status": "new",
+      "isSuppressed": true,
+      "suppressionReason": "Local debug helper",
+      "suppressionSource": "decision",
+      "sourcePlugin": "CustomRules",
+      "advisoryOnly": false,
+      "decidedBy": "dev-user"
+    }
+  ]
+}

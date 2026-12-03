@@ -311,7 +311,7 @@ class ApplyDecisionTests(unittest.TestCase):
 
     def test_new_file(self):
         doc = json.loads(cmd.apply_decision(None, self.ENTRY))
-        self.assertEqual(doc, {"schemaVersion": "1.0", "kind": "eip-baseline-decisions", "decisions": [self.ENTRY]})
+        self.assertEqual(doc, {"schemaVersion": "1.1", "kind": "eip-baseline-decisions", "decisions": [self.ENTRY]})
 
     def test_entry_is_added_sorted_and_unknown_properties_are_kept(self):
         existing = {"schemaVersion": "1.3", "kind": "eip-baseline-decisions", "note": "kept",

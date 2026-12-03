@@ -216,6 +216,11 @@ if (!string.IsNullOrWhiteSpace(baselinePath))
         configWarnings.Add($"EIP_BASELINE_PATH: the baseline {baselineError}; every finding is treated as new.");
 }
 
+// Optional baseline decisions: the reviewed /eip dismiss decisions, read from the base commit copy named by EIP_DECISIONS_PATH (outside the checkout).
+// Under a policy that the pull request controls the file is not read. Any problem is an Info note; the dismissals apply after the fingerprints below.
+var baselineDecisions = BaselineDecisions.Load(Environment.GetEnvironmentVariable(BaselineDecisions.PathVariable), policySource, repoRoot, DateTime.UtcNow.Date);
+configWarnings.AddRange(baselineDecisions.Notes);
+
 // Configuration warnings as Info findings (no step failure; appear in report).
 if (configWarnings.Count > 0)
 {
@@ -239,6 +244,8 @@ context.ReadSkips.AddTo(context.Limits);
 // Compute fingerprints for findings that don't already have one
 findings = FingerprintHelper.PopulateFingerprints(findings).ToList();
 findings = FingerprintHelper.PopulateFingerprintsV2(findings).ToList();
+// A recorded dismissal suppresses its finding (SuppressionSource "decision"), so it does not gate and report.md lists it as dismissed.
+findings = BaselineDecisions.Apply(findings, baselineDecisions.Dismissals).ToList();
 var (statusFindings, baselineSummary) = BaselineStore.Apply(findings, baselineFingerprints);
 findings = statusFindings;
 
