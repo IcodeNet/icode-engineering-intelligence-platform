@@ -106,11 +106,30 @@ ingest:
 | `scope` | `changed` (default): results in files the pull request changes. `lines`: results on lines the pull request adds. `all`: every result inside the repository. |
 | `severityMap` | SARIF level to `Info`, `Minor`, `Major` or `Blocker`. Defaults: `error` is `Major`, `warning` is `Minor`, `note` and `none` are `Info`. |
 | `maxFindings` | Findings reported from the source, the most severe first. Default 200, at most 2000. The cap applies before suppressions and the baseline, so for a source with `advisory: false` an overflow is an incomplete read (see below); set it above the number of results the scanner can produce. |
+| `secrets` | `true`: the source is a dedicated secret scanner, so every finding it reports is a secret finding (see [Secret scanners](#secret-scanners)). Default `false`, but a known secret scanner is marked without it. A value that is not a boolean is read as `true` and reported in an Info note. |
 | `allowInlineSuppression` | Whether an `eip-ignore` marker in a changed file can suppress the source's findings. The default follows `advisory`: `true` for an advisory source, `false` for a gating one. A gating source defaults to `false` because with `scope: changed` every finding sits in a file the pull request controls, so a marker could hide the finding that blocks the merge; only a policy suppression, read from the base commit, can suppress it. Set `true` on a gating source only when its findings are not security relevant. A value that is not a boolean is read as `false`. |
 
 With the default `gate.failThreshold` of `Blocker`, a source gates only when `severityMap` maps a level to `Blocker`, or when you lower the threshold.
 
-`gate.newFindingsOnly` treats an ingested finding that is in the baseline as existing, so it does not gate. The built-in `SecretScan` check is exempt from that rule; an ingested secrets source is not. Do not rely on `newFindingsOnly` to keep gating on an existing ingested secret. The `<name>.ingest-incomplete` finding of a gating source always gates, even when a baseline already holds it, so a scanner that stays broken keeps failing the gate.
+`gate.newFindingsOnly` treats an ingested finding that is in the baseline as existing, so it does not gate. The built-in `SecretScan` check is exempt from that rule, and so is a secret finding of an ingested source (see [Secret scanners](#secret-scanners)); an ingested finding that is not a secret finding is not. The `<name>.ingest-incomplete` finding of a gating source always gates, even when a baseline already holds it, so a scanner that stays broken keeps failing the gate.
+
+## Secret scanners
+
+A result of a dedicated secret scanner (Gitleaks, TruffleHog, detect-secrets, GitHub secret scanning) is a secret finding, treated like a finding of the built-in `SecretScan` check:
+
+- no recorded dismissal applies to it, and `/eip dismiss` refuses it;
+- `results.sarif` never records a suppression for it, so a consumer that honours SARIF suppressions never hides it;
+- an `eip-ignore-file` marker does not suppress it; a policy suppression, which is read from the base commit, can;
+- `gate.newFindingsOnly` does not exempt it when it is in the baseline;
+- no fix or suggestion is written on its line.
+
+`findings.json` marks it with `secret: true` (schema 1.6). A result is a secret finding when any of these holds:
+
+1. the source sets `secrets: true`;
+2. the source name or the SARIF `tool.driver.name` is a known secret scanner: after removing everything but letters and digits and lower-casing, it is or contains `gitleaks`, `trufflehog` or `secret` (so `Gitleaks-pr`, `detect-secrets` and `github-secret-scanning` match);
+3. the SARIF rule or the result has a `properties.tags` entry that contains `secret`, ignoring case.
+
+The three tests are combined and cannot be switched off, so a policy that leaves out `secrets` never makes a known scanner dismissable. The marking is by name and tag because the scanner output comes from outside the pull request, and a list of names is enough for the common scanners; `secrets: true` covers the rest. A source that is not a secret scanner is unaffected, and a name that contains `secret` for another reason is marked too, which only makes its findings harder to dismiss.
 
 ## What is read
 
@@ -223,6 +242,7 @@ ingest:
     path: secrets.sarif
     advisory: false
     allowInlineSuppression: false
+    secrets: true
     severityMap: { error: Blocker, warning: Blocker, note: Blocker }
 ```
 

@@ -263,6 +263,17 @@ class PostSuggestionsTests(unittest.TestCase):
         comments = self.reviews()[0]["comments"]
         self.assertEqual([(c["path"], c["line"]) for c in comments], [("src/orders/total.ts", 9)])
 
+    def test_an_ingested_secret_finding_guards_its_line_like_secretscan(self):
+        findings = [
+            finding(rule="gitleaks.generic-api-key", line=4, text="const key = 'x';", sourcePlugin="SarifIngest", secret=True),
+            finding(rule="Custom-on-secret-line", line=4, text="same line"),
+            finding(rule="deps.DEP-0001", line=5, text="ordinary ingested finding", sourcePlugin="SarifIngest"),
+            finding(rule="Custom-ok", line=9, text="fine"),
+        ]
+        self.run_script(document(findings))
+        comments = self.reviews()[0]["comments"]
+        self.assertEqual([c["line"] for c in comments], [5, 9])
+
     def test_malformed_fixes_and_files_outside_the_pull_request_are_skipped(self):
         bad = [
             finding(line=1, fix={"startLine": 0, "endLine": 0, "replacementText": "x"}),

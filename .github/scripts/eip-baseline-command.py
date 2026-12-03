@@ -26,7 +26,7 @@ Modes (the first argument):
 Trusted: the event fields that the workflow passes in the environment and this repository's REST answers. Untrusted: the
 comment text (parsed by a strict pattern; the reason is reduced to a safe character set) and the artefact (only the v2
 fingerprints and rule names are read, and only in their exact forms; dismiss also reads the rule, source plugin, severity
-and file only to refuse a SecretScan, Blocker or file-less finding; explain also reads the finding id, severity, file,
+and file only to refuse a secret (SecretScan or an ingested secret-scanner result), Blocker or file-less finding; explain also reads the finding id, severity, file,
 line, status, suppression and advisory flags against allow-lists, and the message through the same sanitiser). Standard library only; REST calls go through `gh`.
 Exit codes: 0 done, ignored or rejected; 1 a wiring fault or an API failure.
 """
@@ -224,14 +224,14 @@ def parse_findings(findings_bytes):
 
 
 def dismiss_refused(finding):
-    """True when `/eip dismiss` must not record a decision on `finding`: a SecretScan finding, a Blocker or a finding with no
-    file. Their v2 fingerprint has no line or content, so a dismissal could match a different secret or every pull request.
+    """True when `/eip dismiss` must not record a decision on `finding`: a secret finding (SecretScan, or an ingested
+    secret-scanner result, which findings.json marks with `secret: true`), a Blocker or a finding with no file. Their v2 fingerprint has no line or content, so a dismissal could match a different secret or every pull request.
     The Review Host refuses to apply such a dismissal as well; `/eip accept` is not affected."""
     if not isinstance(finding, dict):
         return False
     rule, plugin = _field(finding, "Rule", "rule"), _field(finding, "sourcePlugin", "SourcePlugin")
     severity, path = _field(finding, "severity", "Severity"), _field(finding, "File", "file")
-    return (rule == SECRET_SCAN or plugin == SECRET_SCAN
+    return (rule == SECRET_SCAN or plugin == SECRET_SCAN or _field(finding, "secret", "Secret") is True
             or (isinstance(severity, str) and severity.strip().lower() == "blocker")
             or not (isinstance(path, str) and path.strip()))
 
