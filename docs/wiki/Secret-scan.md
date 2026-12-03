@@ -179,6 +179,7 @@ ingest:
     path: scan-secrets/secrets.sarif
     advisory: false
     allowInlineSuppression: false
+    secrets: true
     scope: changed
     severityMap:
       error: Blocker
@@ -188,5 +189,5 @@ ingest:
 - Use the scanner's option that redacts the matched text, and check its message text: EIP copies the message of a result (at most 500 characters), and does not read code snippets.
 - `advisory: false` makes the source gate, and a missing or unreadable file then raises `secrets.ingest-incomplete`, which gates. Keep the caller workflow and the scanner configuration protected, as [Scanners run on the pull request](Ingest-scanner-results.md#scanners-run-on-the-pull-request) describes.
 - `scope: changed` reports results in the files that the pull request changes. `scope: lines` reports only results on added lines, like the built-in scan.
-- `gate.newFindingsOnly` exempts the built-in `SecretScan` from the baseline but not an ingested source, so do not rely on it to keep gating on an existing secret in a scanner's results.
+- A result of a secret scanner is a secret finding, like `SecretScan`: `secrets: true` on the source marks every result, and a source or tool named `gitleaks`, `trufflehog` or `secret...` is marked without it (see [Secret scanners](Ingest-scanner-results.md#secret-scanners)). It is never dismissed by a recorded decision, never written as a SARIF suppression, not suppressed by a file marker, and `gate.newFindingsOnly` does not exempt it.
 - A secret that reached a commit is exposed whatever the gate says: revoke and rotate it, then remove it.

@@ -170,7 +170,7 @@ public static class BaselineDecisions
     /// Suppresses every finding whose v2 fingerprint has a dismissal in <paramref name="dismissals"/>. A finding that is already suppressed keeps its
     /// suppression; AI findings, <c>EIP-Config</c> findings and findings marked <see cref="Finding.AlwaysGates"/> are never dismissed.
     /// <para>
-    /// A dismissal never applies to a <see cref="GateLogic.SecretScanPluginName"/> finding, a <see cref="Severity.Blocker"/> finding or a finding with
+    /// A dismissal never applies to a secret finding (<see cref="SecretFindings.IsSecret"/>: <see cref="GateLogic.SecretScanPluginName"/> or an ingested secret-scanner result), a <see cref="Severity.Blocker"/> finding or a finding with
     /// no <see cref="Finding.File"/> (a pull-request-level finding). The v2 fingerprint has no line and no content, so a dismissal of one secret would
     /// cover a different secret of the same pattern in the same file, and a pull-request-level fingerprint is the same on every pull request.
     /// <paramref name="refused"/> counts the dismissals that matched such a finding; <see cref="RefusedNote"/> words the note for them.
@@ -204,7 +204,7 @@ public static class BaselineDecisions
 
     /// <summary>True for a finding that no recorded dismissal applies to: a secret, a Blocker or a finding with no file.</summary>
     public static bool IsNeverDismissed(Finding f) =>
-        f.SourcePlugin == GateLogic.SecretScanPluginName || f.Rule == GateLogic.SecretScanPluginName
+        SecretFindings.IsSecret(f)
         || f.Severity == Severity.Blocker || string.IsNullOrWhiteSpace(f.File);
 
     /// <summary>The Info note for <paramref name="refused"/> dismissals that match a finding no dismissal applies to, or null when there are none.</summary>

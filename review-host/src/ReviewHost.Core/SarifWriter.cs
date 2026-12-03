@@ -162,7 +162,7 @@ public static class SarifWriter
     private const int MaxLoginLength = 100;
 
     /// <summary>
-    /// True when <paramref name="f"/> is written with a SARIF suppression: it is suppressed, it names a file, it is not a Blocker and it is not a secret finding.
+    /// True when <paramref name="f"/> is written with a SARIF suppression: it is suppressed, it names a file, it is not a Blocker and it is not a secret finding (<see cref="SecretFindings.IsSecret"/>: the secret scan or an ingested secret-scanner result).
     /// A secret finding or a Blocker stays active for every SARIF consumer, whatever suppresses it in the run (a policy suppression, for example), so a consumer
     /// that honours SARIF suppressions never hides one.
     /// </summary>
@@ -170,8 +170,7 @@ public static class SarifWriter
         f.IsSuppressed
         && !string.IsNullOrEmpty(f.File)
         && f.Severity != Severity.Blocker
-        && f.Rule != GateLogic.SecretScanPluginName
-        && f.SourcePlugin != GateLogic.SecretScanPluginName;
+        && !SecretFindings.IsSecret(f);
 
     /// <summary>
     /// The SARIF <c>suppressions</c> array of a suppressed finding, or null. One entry: <c>kind</c> is <c>inSource</c> for an inline <c>eip-ignore</c> marker and
@@ -205,17 +204,43 @@ public static class SarifWriter
         return new object[] { suppression };
     }
 
+    /// <summary>The longest reason text that <see cref="Justification"/> passes to the credential masker, in characters.</summary>
+    internal const int MaxJustificationInput = MaxJustificationLength * 10;
+
     /// <summary>
-    /// A suppression reason as a SARIF justification: credential shapes hidden and control characters removed first (a text cut first could leave half a credential that no
-    /// pattern matches), then trimmed and cut to <see cref="MaxJustificationLength"/> characters at a text-element boundary, with <c>...</c> when cut. Empty when nothing is left.
+    /// <paramref name="reason"/> cut to <see cref="MaxJustificationInput"/> characters for masking. A cut inside a word would leave the front of a credential that no pattern matches,
+    /// so a cut text is taken back to the last whitespace, which drops the partial word at the end; a text with no whitespace in the bound gives an empty text.
+    /// A text that ends at the bound, or whose next character is whitespace, is not cut inside a word.
+    /// </summary>
+    internal static string BoundInput(string reason)
+    {
+        if (reason.Length <= MaxJustificationInput)
+            return reason;
+        if (char.IsWhiteSpace(reason[MaxJustificationInput]))
+            return reason[..MaxJustificationInput];
+        var lastBreak = -1;
+        for (var i = MaxJustificationInput - 1; i >= 0; i--)
+        {
+            if (char.IsWhiteSpace(reason[i]))
+            {
+                lastBreak = i;
+                break;
+            }
+        }
+        return lastBreak < 0 ? "" : reason[..lastBreak];
+    }
+
+    /// <summary>
+    /// A suppression reason as a SARIF justification: control characters removed and credential shapes hidden first (a text cut first could leave half a credential that no
+    /// pattern matches; the input bound of <see cref="BoundInput"/> is applied to the text without control and format characters and cuts at whitespace for the same reason), then trimmed and cut to <see cref="MaxJustificationLength"/> characters at a text-element boundary, with <c>...</c> when cut. Empty when nothing is left.
     /// </summary>
     internal static string Justification(string? reason)
     {
         if (string.IsNullOrWhiteSpace(reason))
             return "";
         // The input is bounded before the credential patterns run, so a very long reason costs a bounded amount of matching.
-        var bounded = reason.Length <= MaxJustificationLength * 10 ? reason : reason[..(MaxJustificationLength * 10)];
-        var text = PolicySecretMasker.Hide(bounded).Trim();
+        // Control and format characters go first: control characters become spaces and format characters vanish, so the bound is measured on the text that is masked and cut at a real break.
+        var text = PolicySecretMasker.Hide(BoundInput(PolicyLoader.StripUnsafeCharacters(reason))).Trim();
         if (text.Length <= MaxJustificationLength)
             return text;
         var cut = 0;

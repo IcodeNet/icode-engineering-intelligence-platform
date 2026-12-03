@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class ArtifactWriter
 {
-    public const string SchemaVersion = "1.5";
+    public const string SchemaVersion = "1.6";
 
     /// <summary>The form of a finding id in report.md: a v2 fingerprint, 32 lower-case hexadecimal characters.</summary>
     private static readonly System.Text.RegularExpressions.Regex FindingIdPattern =
@@ -126,6 +126,9 @@ public static class ArtifactWriter
             // Schema 1.5: the login of the reviewer whose recorded dismissal suppresses the finding (SuppressionSource "decision").
             if (findings[i].DecidedBy is { } decidedBy)
                 findingNodes[i]!.AsObject()["decidedBy"] = decidedBy;
+            // Schema 1.6: true when the finding is an ingested secret-scanner result; written only when true.
+            if (findings[i].IsSecret)
+                findingNodes[i]!.AsObject()["secret"] = true;
             if (findings[i].Fix is not { } fix)
                 continue;
             findingNodes[i]!.AsObject()["fix"] = new JsonObject

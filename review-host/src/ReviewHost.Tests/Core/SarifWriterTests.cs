@@ -496,6 +496,42 @@ public class SarifWriterTests : IDisposable
     }
 
     [Fact]
+    public void Write_Justification_ACredentialStraddlingTheInputBoundIsHidden()
+    {
+        // Assembled at run time so that no file holds a credential-shaped value.
+        var token = "ghp_" + new string('d', 36);
+        var bound = SarifWriter.MaxJustificationInput;
+        foreach (var offset in new[] { 1, 4, 10, 20, 35 })
+        {
+            // Zero-width characters fill the input up to the bound and vanish when the text is cleaned, so the token starts the justification
+            // while the raw text has the bound `offset` characters into it.
+            var padded = new string('\u200B', bound - offset) + token + " end";
+            var justification = SarifWriter.Justification(padded);
+            Assert.DoesNotContain("ghp_", justification);
+            Assert.DoesNotContain(token[..8], justification);
+            Assert.Equal(PolicySecretMasker.Mask + " end", justification);
+
+            // Words fill the input up to the bound, so the token starts one character after a space and the bound falls `offset` characters into it.
+            var prefix = string.Concat(Enumerable.Repeat("word ", bound))[..(bound - offset - 1)] + " ";
+            var bounded = SarifWriter.BoundInput(prefix + token + " end");
+            Assert.True(bounded.Length <= bound);
+            Assert.DoesNotContain("ghp_", bounded);
+        }
+    }
+
+    [Fact]
+    public void BoundInput_CutsAtWhitespace_AndKeepsAShortOrCleanlyEndingText()
+    {
+        var bound = SarifWriter.MaxJustificationInput;
+        Assert.Equal("short", SarifWriter.BoundInput("short"));
+        var exact = new string('a', bound);
+        Assert.Equal(exact, SarifWriter.BoundInput(exact));
+        Assert.Equal(exact, SarifWriter.BoundInput(exact + " tail"));
+        Assert.Equal("one two", SarifWriter.BoundInput("one two " + new string('a', bound)));
+        Assert.Equal("", SarifWriter.BoundInput(new string('a', bound + 1)));
+    }
+
+    [Fact]
     public void Write_Justification_AHugeReasonIsBoundedAndStillWritten()
     {
         var reason = string.Concat(Enumerable.Repeat("word ", 100_000));

@@ -7,7 +7,7 @@ namespace ReviewHost.Core;
 /// Gate evaluation: compare worst finding severity to policy threshold (PRD §9).
 /// Findings from AI plugins (<see cref="AIPluginNames"/>), EIP's own configuration findings
 /// (<see cref="ConfigurationRule"/>) and findings marked <see cref="Finding.Advisory"/> (an advisory ingest source) never gate, whatever the policy says.
-/// With <see cref="GateConfig.NewFindingsOnly"/> a finding whose status is <see cref="FindingStatus.Existing"/> is also excluded, except findings from <see cref="SecretScanPluginName"/> and findings marked <see cref="Finding.AlwaysGates"/>; the other exclusions still apply.
+/// With <see cref="GateConfig.NewFindingsOnly"/> a finding whose status is <see cref="FindingStatus.Existing"/> is also excluded, except secret findings (<see cref="SecretFindings.IsSecret"/>: <see cref="SecretScanPluginName"/> and ingested secret-scanner results) and findings marked <see cref="Finding.AlwaysGates"/>; the other exclusions still apply.
 /// </summary>
 public static class GateLogic
 {
@@ -30,7 +30,7 @@ public static class GateLogic
 
         var activeFindings = findings
             .Where(f => !f.IsSuppressed && IsGating(f, advisoryOnlyPluginNames))
-            .Where(f => !gate.NewFindingsOnly || f.Status != FindingStatus.Existing || f.SourcePlugin == SecretScanPluginName || f.AlwaysGates)
+            .Where(f => !gate.NewFindingsOnly || f.Status != FindingStatus.Existing || SecretFindings.IsSecret(f) || f.AlwaysGates)
             .ToList();
 
         if (activeFindings.Count == 0)

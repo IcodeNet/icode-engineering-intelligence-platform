@@ -312,6 +312,7 @@ class NotDismissableTests(unittest.TestCase):
     CASES = {
         "secret by rule": {"Rule": "SecretScan", "File": "cfg/settings.py", "severity": "Major"},
         "secret by plugin": {"Rule": "Custom-key", "sourcePlugin": "SecretScan", "File": "cfg/settings.py", "severity": "Minor"},
+        "ingested secret": {"Rule": "gitleaks.generic-api-key", "sourcePlugin": "SarifIngest", "Category": "Ingest", "File": "cfg/settings.py", "severity": "Major", "secret": True},
         "blocker": {"Rule": "Custom-no-console-log", "File": "src/server/debug.ts", "severity": "Blocker"},
         "no file": {"Rule": "TestExpectation", "File": "", "severity": "Minor"},
         "file missing": {"Rule": "PrRisk", "severity": "Info"},
@@ -338,6 +339,13 @@ class NotDismissableTests(unittest.TestCase):
         finding = {"Rule": "ArchitectureBoundary", "File": "src/ui/cart.tsx", "severity": "Major", "sourcePlugin": "ArchitectureBoundary"}
         self.assertFalse(cmd.dismiss_refused(finding))
         self.assertTrue(cmd.dismiss_refused({**finding, "severity": "blocker"}))
+
+    def test_an_ingested_finding_is_refused_only_when_marked_secret(self):
+        ingested = {"Rule": "deps.DEP-0001", "sourcePlugin": "SarifIngest", "Category": "Ingest", "File": "package.json", "severity": "Major"}
+        self.assertFalse(cmd.dismiss_refused(ingested))
+        self.assertFalse(cmd.dismiss_refused({**ingested, "secret": False}))
+        self.assertFalse(cmd.dismiss_refused({**ingested, "secret": "true"}))
+        self.assertTrue(cmd.dismiss_refused({**ingested, "secret": True}))
 
     def test_the_reply_points_to_a_policy_suppression(self):
         gh = FakeGh()

@@ -277,7 +277,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 
 Each PR run produces:
 
-* `findings.json`: machine-readable inspection results (schema v1.5, fingerprints v1 and v2, status, plugin outcomes)
+* `findings.json`: machine-readable inspection results (schema v1.6, fingerprints v1 and v2, status, plugin outcomes)
 * `report.md`: human-readable review summary
 * `results.sarif`: SARIF 2.1.0 for GitHub Code Scanning inline annotations, Minor and above by default (`report.annotations.minSeverity`; the other findings stay in the comment and `report.md`)
 * `routing.json`: reviewers suggested from CODEOWNERS, written on every run (`suggestedReviewers` is empty when nothing matches)

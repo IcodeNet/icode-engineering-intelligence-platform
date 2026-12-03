@@ -4,9 +4,9 @@ Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
-| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.5 |
+| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.6 |
 | `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.7 |
-| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.5 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.6 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 
 The baseline decisions file that `/eip dismiss` and `/eip accept` write is an input, not a run artefact; its schema is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json) (version 1.1), and the Review Host validates the file against it ([Baseline decisions](baseline-decisions.md)).
@@ -53,6 +53,18 @@ jq -e '(.schemaVersion | split(".")[0]) == "1"' findings.json
 
 A finding that a recorded dismissal suppresses (since `findings.json` 1.5) has `IsSuppressed` true, `SuppressionSource` `decision`, the reason of the dismissal in `SuppressionReason` and the reviewer's login in `decidedBy`. `decidedBy` is present only on such a finding. A dismissed finding does not gate and does not count as active, like any suppressed finding; `status` still says whether it is `new` or `existing` against the baseline. A reader of 1.4 sees it as a suppressed finding with an unknown source. See [Baseline decisions](baseline-decisions.md).
 
+## Secret findings
+
+A finding from a dedicated secret scanner that is read through [SARIF ingest](wiki/Ingest-scanner-results.md#secret-scanners) has `secret` true in `findings.json` (since 1.6). `secret` is present only when it is true and is a boolean. The built-in `SecretScan` check does not write it; a reader identifies those findings by `Rule` and `sourcePlugin` `SecretScan`. A secret finding is treated alike whichever way it is marked:
+
+- no recorded dismissal applies to it, and `/eip dismiss` refuses it;
+- `results.sarif` never records a suppression for it, whatever suppressed it in the run;
+- an `eip-ignore-file` marker does not suppress it (a policy suppression, read from the base commit, can);
+- `gate.newFindingsOnly` does not exempt it when it is in the baseline;
+- no fix is written on its line, and no suggestion is posted for it.
+
+A reader of 1.5 or earlier does not see `secret` and treats the finding as an ordinary ingested finding.
+
 ## Code Scanning annotations
 
 `results.sarif` has no schema file here, but its run carries the annotation budget (`report.annotations.minSeverity`) in the run property `eip/annotationBudget`:
@@ -87,7 +99,7 @@ A finding that is suppressed stays in `results.sarif` and carries the SARIF 2.1.
 - `status` is always `accepted`.
 - `justification` is the suppression reason, which is untrusted text. It has control, bidirectional and zero-width characters removed, credential shapes replaced by `***` (`PolicySecretMasker.Hide`), and is cut to 200 characters (`...` marks a cut). It is absent when no text is left.
 - `properties["eip/source"]` is the `SuppressionSource` and `properties["eip/decidedBy"]` is the login of the reviewer of a `decision` (control characters removed, at most 100 characters). Both are present only when they apply.
-- A `SecretScan` finding and a `Blocker` finding never carry `suppressions`, whatever suppressed them in the run; they stay active for every SARIF consumer. A finding with no file is not in `results.sarif`.
+- A secret finding (a `SecretScan` finding or an ingested secret-scanner result, see [Secret findings](#secret-findings)) and a `Blocker` finding never carry `suppressions`, whatever suppressed them in the run; they stay active for every SARIF consumer. A finding with no file is not in `results.sarif`.
 - A suppressed result keeps its `level` and location and stays in the run. The annotation budget applies to it like any other result.
 
 GitHub's [SARIF support for code scanning](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning) page does not list `suppressions` among the supported `result` properties, so Code Scanning accepts the property and shows the result as it shows any other. The gate, `run-summary.json` and the comment do not count a suppressed finding as active; a repository that wants a suppressed finding closed in Code Scanning dismisses the alert there. `findings.json` is the record of every suppression.

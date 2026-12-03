@@ -9,10 +9,8 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class FixGuard
 {
-    /// <summary>True for a finding of the secret scan.</summary>
-    public static bool IsSecretFinding(Finding finding) =>
-        string.Equals(finding.Rule, GateLogic.SecretScanPluginName, StringComparison.Ordinal)
-        || string.Equals(finding.SourcePlugin, GateLogic.SecretScanPluginName, StringComparison.Ordinal);
+    /// <summary>True for a finding of the secret scan or an ingested secret-scanner finding.</summary>
+    public static bool IsSecretFinding(Finding finding) => SecretFindings.IsSecret(finding);
 
     /// <summary>Returns the findings with <see cref="Finding.Fix"/> removed where it touches a line (or a file) that the secret scan flagged. Suppressed secret findings count too.</summary>
     public static IReadOnlyList<Finding> RemoveFixesOnSecretLines(IReadOnlyList<Finding> findings)

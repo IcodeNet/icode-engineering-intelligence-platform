@@ -15,7 +15,7 @@ It posts nothing, and exits 0 with a notice, when:
   - a comment for the same head commit and fix is already on the pull request (re-runs are idempotent);
   - the token cannot write pull requests, or GitHub refuses the comments.
 
-A fix is never posted for a SecretScan finding, for a line that a SecretScan finding flags, or for a suppressed finding.
+A fix is never posted for a secret finding (SecretScan or an ingested secret-scanner result), for a line that one flags, or for a suppressed finding.
 At most EIP_MAX_SUGGESTIONS (default and upper limit 20) suggestions are posted in one review.
 
 Environment:
@@ -92,7 +92,8 @@ def normalise(path):
 
 
 def is_secret_finding(finding):
-    return finding.get("Rule") == SECRET_RULE or finding.get("sourcePlugin") == SECRET_RULE
+    """The secret scan, or an ingested secret-scanner result (`secret: true` in findings.json, schema 1.6)."""
+    return finding.get("Rule") == SECRET_RULE or finding.get("sourcePlugin") == SECRET_RULE or finding.get("secret") is True
 
 
 def read_fix(finding):

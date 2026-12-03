@@ -211,6 +211,7 @@
           "scope": {"type": "string", "description": "changed (default): results in changed files. lines: results on added lines. all: every result inside the repository."},
           "maxFindings": {"type": "integer", "description": "Findings reported from the source; the most severe are kept. Default 200, at most 2000."},
           "allowInlineSuppression": {"type": ["boolean", "integer", "string"], "description": "Whether an eip-ignore marker in a changed file can suppress the source's findings. Defaults to the value of advisory: true for an advisory source, false for a gating one. false: only policy suppressions can."},
+          "secrets": {"type": ["boolean", "integer", "string"], "description": "true: the source is a secret scanner, so every finding it reports is a secret finding, like SecretScan: no recorded dismissal applies, results.sarif never records a suppression, /eip dismiss refuses it and a file-level eip-ignore-file marker does not suppress it. Default false. A source that is not marked is still treated as a secret scanner when its name or the SARIF tool name is gitleaks, trufflehog or contains secret (detect-secrets, github-secret-scanning), and a result whose SARIF rule or result tags contain secret is a secret finding. A value that is not a boolean is read as true."},
           "severityMap": {
             "type": "object",
             "description": "SARIF level (error, warning, note, none) to Info, Minor, Major or Blocker. Defaults: error Major, warning Minor, note Info, none Info.",
