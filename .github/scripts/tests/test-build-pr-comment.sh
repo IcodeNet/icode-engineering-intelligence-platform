@@ -94,7 +94,7 @@ JSON
 |----------|------|-----------|---------|----|
 | Blocker | SecretScan | src/config.ts:4 | Secret-shaped value in the diff. | `0123456789abcdef0123456789abcdef` |
 | Minor | PrRisk | — | Component complexity signal is 117; threshold is 20. | — |
-| Info | PrRisk-HotspotChurn | src/orders/view.tsx:12 | Hotspot: 20 commits \| see &#64;acme-co/web \`x\` | — |
+| Info | PrRisk-HotspotChurn | src/orders/view.tsx:12 | Hotspot: 20 commits \| see ⁠&#64;acme-co/web \`x\` | — |
 
 <details>
 MD
@@ -383,8 +383,8 @@ PYFIX
 
 EIP rates this pull request **High** risk. \`src/x </details><img src=x>@acme-co/team.ts\` changed 12 times in the last 90 days, so it is a hotspot where defects cluster. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`${cut}\` contributes the most (30). Review \`src/x </details><img src=x>@acme-co/team.ts\` and \`${cut}\` first.
 
-- \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/\\\`x\\\` &lt;/details&gt;&lt;img src=x&gt;&#64;acme-co/team.ts
-- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): \\[a\\]\\(https://example.test\\) &lt;\\!-- x --&gt;
+- \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/\\\`x\\\` &lt;/details&gt;&lt;img src=x&gt;⁠&#64;acme-co/team.ts
+- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): \\[a\\]\\(https\\://example.test\\) &lt;\\!-- x --&gt;
 - \`PrRisk-DeletesUnderPath\` (FilesTouched, score 0.00)
 - \`PrRisk-[x](https://example.test)\`
 

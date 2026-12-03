@@ -230,7 +230,7 @@ class PostSuggestionsTests(unittest.TestCase):
         self.assertIn("&lt;img src=x&gt;", body)
         self.assertNotIn("@acme-co", body)
         self.assertNotIn("<img", body)
-        self.assertIn("\\[link\\]\\(https://example.test\\)", body)
+        self.assertIn("\\[link\\]\\(https\\://example.test\\)", body)
 
     def test_cap_limits_the_review_and_says_how_many_were_left_out(self):
         findings = [finding(rule=f"Custom-r{i}", line=i + 1, text=f"line {i}") for i in range(25)]
