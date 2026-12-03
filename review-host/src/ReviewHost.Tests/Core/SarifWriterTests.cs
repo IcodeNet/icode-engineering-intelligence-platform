@@ -321,4 +321,232 @@ public class SarifWriterTests : IDisposable
         using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
         Assert.False(FirstResult(doc).TryGetProperty("fixes", out _));
     }
+
+    // Suppressions (SARIF 2.1.0 result.suppressions)
+
+    private static Finding Suppressed(string source, string? reason, string rule = "Custom-no-var", Severity severity = Severity.Minor, string file = "src/orders/total.ts", string? decidedBy = null) => new()
+    {
+        Id = "S-" + source, Severity = severity, Rule = rule, Message = "Use let.", File = file, Category = "CustomRule", Line = 4,
+        SourcePlugin = rule == "SecretScan" ? "SecretScan" : "CustomRules",
+        IsSuppressed = true, SuppressionSource = source, SuppressionReason = reason, DecidedBy = decidedBy
+    };
+
+    private JsonElement WriteOne(Finding finding)
+    {
+        SarifWriter.Write(OutputPath, new[] { finding }, "1.0.0");
+        return JsonDocument.Parse(File.ReadAllText(OutputPath)).RootElement.GetProperty("runs")[0].GetProperty("results")[0];
+    }
+
+    /// <summary>The shape SARIF 2.1.0 gives a suppression object: kind and status from their enumerations, a string justification, a property bag, nothing else.</summary>
+    private static void AssertSarifSuppression(JsonElement suppression, string kind, string? justification)
+    {
+        Assert.Equal(JsonValueKind.Object, suppression.ValueKind);
+        var allowed = new HashSet<string> { "kind", "status", "justification", "properties" };
+        foreach (var member in suppression.EnumerateObject())
+            Assert.Contains(member.Name, allowed);
+        Assert.Contains(suppression.GetProperty("kind").GetString(), new[] { "inSource", "external" });
+        Assert.Equal(kind, suppression.GetProperty("kind").GetString());
+        Assert.Equal("accepted", suppression.GetProperty("status").GetString());
+        if (justification == null)
+            Assert.False(suppression.TryGetProperty("justification", out _));
+        else
+            Assert.Equal(justification, suppression.GetProperty("justification").GetString());
+    }
+
+    [Fact]
+    public void Write_PolicySuppression_IsExternalAndAccepted_WithTheReason()
+    {
+        var result = WriteOne(Suppressed("policy", "Vendored sample, reviewed"));
+
+        var suppressions = result.GetProperty("suppressions");
+        Assert.Equal(1, suppressions.GetArrayLength());
+        AssertSarifSuppression(suppressions[0], "external", "Vendored sample, reviewed");
+        Assert.Equal("policy", suppressions[0].GetProperty("properties").GetProperty("eip/source").GetString());
+        Assert.False(suppressions[0].GetProperty("properties").TryGetProperty("eip/decidedBy", out _));
+    }
+
+    [Fact]
+    public void Write_InlineSuppression_IsInSource()
+    {
+        var result = WriteOne(Suppressed("inline", "Inline eip-ignore:Custom-no-var"));
+
+        AssertSarifSuppression(result.GetProperty("suppressions")[0], "inSource", "Inline eip-ignore:Custom-no-var");
+    }
+
+    [Fact]
+    public void Write_DecisionSuppression_IsExternal_AndNamesTheReviewer()
+    {
+        var result = WriteOne(Suppressed(BaselineDecisions.SuppressionSource, "Synthetic value in a fixture", decidedBy: "acme-reviewer"));
+
+        var suppression = result.GetProperty("suppressions")[0];
+        AssertSarifSuppression(suppression, "external", "Synthetic value in a fixture");
+        Assert.Equal("decision", suppression.GetProperty("properties").GetProperty("eip/source").GetString());
+        Assert.Equal("acme-reviewer", suppression.GetProperty("properties").GetProperty("eip/decidedBy").GetString());
+    }
+
+    [Fact]
+    public void Write_ASuppressedResultStaysInTheRun_AndKeepsItsLevelAndLocation()
+    {
+        var result = WriteOne(Suppressed("policy", "ok"));
+
+        Assert.Equal("warning", result.GetProperty("level").GetString());
+        Assert.Equal("src/orders/total.ts", result.GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
+    }
+
+    [Fact]
+    public void Write_ActiveFinding_HasNoSuppressions()
+    {
+        var finding = Suppressed("policy", "x") with { IsSuppressed = false, SuppressionSource = null, SuppressionReason = null };
+
+        Assert.False(WriteOne(finding).TryGetProperty("suppressions", out _));
+    }
+
+    [Fact]
+    public void Write_SuppressionWithoutAReason_HasNoJustification()
+    {
+        AssertSarifSuppression(WriteOne(Suppressed("policy", null)).GetProperty("suppressions")[0], "external", null);
+        AssertSarifSuppression(WriteOne(Suppressed("policy", "  \n\t ")).GetProperty("suppressions")[0], "external", null);
+    }
+
+    [Fact]
+    public void Write_SecretScanFinding_IsNeverSuppressed()
+    {
+        var result = WriteOne(Suppressed("policy", "accepted", rule: "SecretScan", severity: Severity.Minor));
+
+        Assert.False(result.TryGetProperty("suppressions", out _));
+    }
+
+    [Fact]
+    public void Write_BlockerFinding_IsNeverSuppressed()
+    {
+        foreach (var source in new[] { "policy", "inline", "decision" })
+            Assert.False(WriteOne(Suppressed(source, "accepted", severity: Severity.Blocker)).TryGetProperty("suppressions", out _));
+    }
+
+    [Fact]
+    public void IsRecordedAsSuppressed_RefusesAFindingWithoutAFile()
+    {
+        Assert.False(SarifWriter.IsRecordedAsSuppressed(Suppressed("policy", "x", file: "")));
+        Assert.True(SarifWriter.IsRecordedAsSuppressed(Suppressed("policy", "x")));
+    }
+
+    [Fact]
+    public void Write_Justification_IsCutAtTheCap_OnATextElementBoundary()
+    {
+        var reason = new string('a', 150) + string.Concat(Enumerable.Repeat("\U0001F600", 100));
+        var justification = WriteOne(Suppressed("policy", reason)).GetProperty("suppressions")[0].GetProperty("justification").GetString()!;
+
+        Assert.True(justification.Length <= SarifWriter.MaxJustificationLength);
+        Assert.EndsWith("...", justification);
+        var body = justification[..^3];
+        Assert.False(char.IsHighSurrogate(body[^1]), "the cut must not split a surrogate pair");
+    }
+
+    [Fact]
+    public void Write_Justification_ShortReasonIsUnchanged_AndALongReasonOfTheCapIsNotCut()
+    {
+        var exact = new string('a', SarifWriter.MaxJustificationLength);
+        Assert.Equal(exact, SarifWriter.Justification(exact));
+        Assert.Equal("Reviewed and accepted", SarifWriter.Justification("  Reviewed and accepted  "));
+    }
+
+    [Fact]
+    public void Write_Justification_RemovesControlAndFormatCharacters()
+    {
+        var reason = "line one\nline two\u202Egnp.exe\u200Bhidden\u0000end";
+        var justification = WriteOne(Suppressed("policy", reason)).GetProperty("suppressions")[0].GetProperty("justification").GetString()!;
+
+        Assert.DoesNotContain('\n', justification);
+        Assert.DoesNotContain('\u202E', justification);
+        Assert.DoesNotContain('\u200B', justification);
+        Assert.DoesNotContain('\0', justification);
+        Assert.StartsWith("line one line two", justification);
+    }
+
+    [Fact]
+    public void Write_Justification_HidesCredentialShapes()
+    {
+        // Assembled at run time so that no file holds a credential-shaped value.
+        var awsLike = "AKIA" + new string('A', 16);
+        var patLike = "ghp_" + new string('b', 30);
+        var longRun = "q1" + new string('z', 40);
+        var reason = $"key {awsLike} and {patLike}, bearer abcdefgh12345678, password=hunter2, {longRun}";
+
+        var justification = WriteOne(Suppressed("policy", reason)).GetProperty("suppressions")[0].GetProperty("justification").GetString()!;
+        var wholeFile = File.ReadAllText(OutputPath);
+
+        foreach (var secret in new[] { awsLike, patLike, "abcdefgh12345678", "hunter2", longRun })
+        {
+            Assert.DoesNotContain(secret, justification);
+            Assert.DoesNotContain(secret, wholeFile);
+        }
+        Assert.Contains(PolicySecretMasker.Mask, justification);
+    }
+
+    [Fact]
+    public void Write_Justification_ASecretCutByTheCapIsStillHidden()
+    {
+        var patLike = "ghp_" + new string('c', 30);
+        var reason = new string('x', 190) + " " + patLike;
+
+        var justification = SarifWriter.Justification(reason);
+
+        Assert.DoesNotContain("ghp_", justification);
+        Assert.True(justification.Length <= SarifWriter.MaxJustificationLength);
+    }
+
+    [Fact]
+    public void Write_Justification_AHugeReasonIsBoundedAndStillWritten()
+    {
+        var reason = string.Concat(Enumerable.Repeat("word ", 100_000));
+
+        var justification = SarifWriter.Justification(reason);
+
+        Assert.True(justification.Length <= SarifWriter.MaxJustificationLength);
+        Assert.StartsWith("word word", justification);
+    }
+
+    [Fact]
+    public void Write_DecidedBy_IsStrippedOfControlCharacters_AndCut()
+    {
+        var login = new string('u', 300) + "\n@evil";
+        var result = WriteOne(Suppressed("decision", "ok", decidedBy: login));
+
+        var written = result.GetProperty("suppressions")[0].GetProperty("properties").GetProperty("eip/decidedBy").GetString()!;
+        Assert.Equal(100, written.Length);
+        Assert.DoesNotContain('\n', written);
+    }
+
+    [Fact]
+    public void Write_UnknownSuppressionSource_IsExternal()
+    {
+        AssertSarifSuppression(WriteOne(Suppressed("something-else", "r")).GetProperty("suppressions")[0], "external", "r");
+        AssertSarifSuppression(WriteOne(Suppressed("", "r")).GetProperty("suppressions")[0], "external", "r");
+    }
+
+    [Fact]
+    public void ArtifactWriter_WritesSuppressionsForEverySource_AndFindingsJsonAgrees()
+    {
+        var findings = new[]
+        {
+            Suppressed("policy", "Policy reason") with { Id = "P" },
+            Suppressed("inline", "Inline eip-ignore:Custom-no-var") with { Id = "I" },
+            Suppressed("decision", "Decision reason", decidedBy: "acme-reviewer") with { Id = "D" },
+            Suppressed("policy", "Not for a secret", rule: "SecretScan") with { Id = "S" },
+            Suppressed("policy", "Active") with { Id = "A", IsSuppressed = false, SuppressionSource = null, SuppressionReason = null }
+        };
+        ArtifactWriter.Write(_outputDir, findings);
+
+        using var sarif = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "results.sarif")));
+        var results = sarif.RootElement.GetProperty("runs")[0].GetProperty("results");
+        Assert.Equal(5, results.GetArrayLength());
+        var kinds = results.EnumerateArray()
+            .Select(r => r.TryGetProperty("suppressions", out var s) ? s[0].GetProperty("kind").GetString() : null)
+            .ToArray();
+        Assert.Equal(new[] { "external", "inSource", "external", null, null }, kinds);
+
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
+        var suppressedInJson = json.RootElement.GetProperty("findings").EnumerateArray().Count(f => f.GetProperty("IsSuppressed").GetBoolean());
+        Assert.Equal(4, suppressedInJson);
+    }
 }
