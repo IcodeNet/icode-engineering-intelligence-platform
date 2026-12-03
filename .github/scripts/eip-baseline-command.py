@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""Record a reviewer's decision on one finding, from a pull request comment, in the baseline decisions file by pull request.
+"""Act on an `/eip` command in a pull request comment: record a decision on one finding, or explain one finding.
 
 Runs in the reusable workflow eip-baseline-command.yml, which an `issue_comment` caller starts. A maintainer comments
-`/eip dismiss <finding-id> <reason>` or `/eip accept <finding-id>` on a pull request. The workflow never checks out or runs
-the pull request: it reads the comment and the pull request's findings.json artefact as data and changes the default branch
-only through a new pull request that a person reviews.
+`/eip dismiss <finding-id> <reason>` or `/eip accept <finding-id>` on a pull request, and the decision reaches the baseline
+decisions file through a new pull request. Anyone with read access comments `/eip explain <finding-id>`, and gets one reply
+built from the curated rule catalogue `eip-rule-explanations.json` and the finding's fields; no AI is involved. The workflow
+never checks out or runs the pull request: it reads the comment and the pull request's findings.json artefact as data and
+changes the default branch only through a new pull request that a person reviews.
 
 Modes (the first argument):
 
   check     Parse the comment, refuse bots, check the commenter's permission through the REST collaborators endpoint (write,
-            maintain or admin), and validate the finding id against the findings.json artefact of the pull request's head
-            commit. Writes `outcome` (ignored, rejected or accepted) and, for accepted, the validated values to GITHUB_OUTPUT.
+            maintain or admin for a decision; read or more for explain), and validate the finding id against the findings.json
+            artefact of the pull request's head commit. Writes `outcome` (ignored, rejected, accepted or explain) and the
+            validated values to GITHUB_OUTPUT; for explain, the finding's fields reduced to allow-listed or sanitised values.
             Needs only read access (actions: read, pull-requests: read).
   open-pr   Re-validate the values from `check`, add the decision to the decisions file on a new branch from the default
             branch through the contents API, open a pull request against the default branch and reply on the source pull
             request with a link. Needs contents: write and pull-requests: write.
   reply     Reply on the source pull request that the command was not accepted, with a fixed message for the reason code.
             Needs pull-requests: write.
+  explain   Re-validate the values from `check` and reply on the source pull request with the fixed explanation template.
+            Needs pull-requests: write.
 
 Trusted: the event fields that the workflow passes in the environment and this repository's REST answers. Untrusted: the
 comment text (parsed by a strict pattern; the reason is reduced to a safe character set) and the artefact (only the v2
-fingerprints and rule names are read, and only in their exact forms). Standard library only; REST calls go through `gh`.
+fingerprints and rule names are read, and only in their exact forms; explain also reads the finding id, severity, file,
+line, status, suppression and advisory flags against allow-lists, and the message through the same sanitiser). Standard library only; REST calls go through `gh`.
 Exit codes: 0 done, ignored or rejected; 1 a wiring fault or an API failure.
 """
 import base64
@@ -75,17 +81,25 @@ FINGERPRINT = re.compile(r"[0-9a-f]{32}")
 RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 # GitHub logins, plus `_` for Enterprise Managed User logins (for example `dev-user_acme`).
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})")
-# One line, nothing else: `/eip dismiss <id> <reason>` or `/eip accept <id>`. Single spaces or tabs between the parts.
-COMMAND = re.compile(r"/eip[ \t]+(dismiss|accept)[ \t]+([0-9a-f]{32})(?:[ \t]+(\S.*))?")
+# One line, nothing else: `/eip dismiss <id> <reason>`, `/eip accept <id>` or `/eip explain <id>`. Spaces or tabs between
+# the parts.
+COMMAND = re.compile(r"/eip[ \t]+(dismiss|accept|explain)[ \t]+([0-9a-f]{32})(?:[ \t]+(\S.*))?")
 DECISIONS = {"dismiss": "dismissed", "accept": "accepted"}
 ALLOWED_PERMISSIONS = {"admin", "write"}
+# `/eip explain` replies with public information about the repository's own findings, so read access is enough. The
+# collaborators endpoint reports triage as read and maintain as write.
+EXPLAIN_PERMISSIONS = {"admin", "write", "read"}
 REASON_MAX = 200
 COMMENT_MAX = 1000
 ZIP_CAP = 10 * 1024 * 1024
 FINDINGS_CAP = 20 * 1024 * 1024
 DECISIONS_CAP = 1024 * 1024
 FINDINGS_NAME = "findings.json"
-DOC_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/baseline-decisions.md"
+DOC_BASE = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/"
+DOC_URL = DOC_BASE + "docs/baseline-decisions.md"
+COMMANDS_DOC_URL = DOC_BASE + "docs/eip-commands.md"
+SUPPRESSIONS_DOC_URL = DOC_BASE + "docs/wiki/Policy-cookbook.md#suppressions-with-expiry"
+CATALOGUE_PATH = Path(__file__).resolve().parent / "eip-rule-explanations.json"
 
 REJECTIONS = {
     "not-open": "the pull request is not open",
@@ -97,7 +111,11 @@ REJECTIONS = {
     "bad-artefact": "the findings artefact of the pull request's head commit could not be read",
     "bad-decisions-file": "the decisions file on the default branch is not a valid decisions file",
     "write-failed": "the decision could not be written to a new pull request",
+    "explain-reason": "`/eip explain` takes only the finding id",
 }
+EXPLAIN_FORK = ("EIP does not explain findings on a fork pull request: its findings artefact comes from a run whose files "
+                "the fork controls. Read the finding in the report, or ask for the explanation on a pull request from a branch "
+                f"of this repository. See [EIP commands]({COMMANDS_DOC_URL}).")
 
 
 class ConfigError(Exception):
@@ -134,26 +152,28 @@ def parse_command(body):
 
 
 _REASON_KEEP = re.compile(r"[^\w .,;:()'/+=%?!-]", re.UNICODE)
-_WWW = re.compile(r"(?i)\b(www)\.")
+_WWW = re.compile(r"(?i)(www)\.")
+_GH_REF = re.compile(r"(?i)\b(gh)-(?=[0-9])")
 
 
 def sanitise_reason(raw):
     """Reduce a reason to plain text that cannot inject Markdown, HTML, mentions, workflow commands or outputs.
 
-    Unicode is normalised (NFKC); every character outside letters, digits, `_`, space and `.,;:()'/+=%&?!-` becomes a space
-    (so `@`, `&`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go); a run of colons
-    becomes a space, `//` becomes `/ /` and a word-initial `www.` becomes `www .`, so no workflow command or link forms;
-    white space is collapsed;
+    Unicode is normalised (NFKC); every character outside letters, digits, space and `.,;:()'/+=%?!-` becomes a space (so
+    `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go, and no emphasis
+    forms); a run of colons becomes a space, `//` becomes `/ /`, every `www.` becomes `www .` and `GH-` before a digit
+    becomes `GH -`, so no workflow command, link or issue reference forms; white space is collapsed;
     the text is cut to REASON_MAX characters. Returns "" when nothing readable is left.
     """
     if not isinstance(raw, str):
         return ""
     text = unicodedata.normalize("NFKC", raw)
     text = "".join(" " if unicodedata.category(ch).startswith("C") else ch for ch in text)
-    text = _REASON_KEEP.sub(" ", text)
+    text = _REASON_KEEP.sub(" ", text).replace("_", " ")  # `_` is a word character, so it goes on its own
     text = re.sub(r":{2,}", " ", text)  # no `::` sequence, so the text can never form a workflow command
     text = re.sub(r"/{2,}", "/ /", text)  # no `//`, so `scheme://host` cannot become a link
-    text = _WWW.sub(r"\1 .", text)  # no `www.` at the start of a word, so a bare host cannot become a link
+    text = _WWW.sub(r"\1 .", text)  # no `www.` anywhere, so a bare host cannot become a link
+    text = _GH_REF.sub(r"\1 -", text)  # no `GH-` before a digit, so no issue reference forms
     text = re.sub(r"\s+", " ", text).strip()
     text = text[:REASON_MAX].rstrip()
     return text if re.search(r"[^\W_]", text) else ""
@@ -163,23 +183,25 @@ def is_bot(login, user_type):
     return user_type != "User" or not isinstance(login, str) or login.lower().endswith("[bot]")
 
 
-def permission_allows(answer):
-    """True when the collaborators permission answer's `permission` is admin or write (maintain reports write).
+def permission_allows(answer, allowed=ALLOWED_PERMISSIONS):
+    """True when the collaborators permission answer's `permission` is in `allowed` (default admin or write; maintain
+    reports write).
 
     Only `permission` is read: `role_name` can name a custom role, so it is not trusted. Anything malformed is false.
     """
     if not isinstance(answer, dict):
         return False
     permission = answer.get("permission")
-    return isinstance(permission, str) and permission in ALLOWED_PERMISSIONS
+    return isinstance(permission, str) and permission in allowed
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The findings artefact
 # ---------------------------------------------------------------------------------------------------------------------
 
-def finding_ids(findings_bytes):
-    """Map each v2 fingerprint in findings.json to its rule (or None when the rule is not a plain rule name)."""
+def parse_findings(findings_bytes):
+    """Map each v2 fingerprint in findings.json to the first finding object that carries it. The one parser of the
+    artefact: `finding_ids` and `find_finding` read its result."""
     try:
         doc = json.loads(findings_bytes.decode("utf-8"), parse_constant=_pub._reject_constant)
     except (ValueError, RecursionError, UnicodeDecodeError):
@@ -187,14 +209,24 @@ def finding_ids(findings_bytes):
     findings = doc.get("findings") if isinstance(doc, dict) else None
     if not isinstance(findings, list):
         raise Rejected("bad-artefact")
-    ids = {}
+    by_fingerprint = {}
     for f in findings:
         if not isinstance(f, dict):
             continue
         fp = f.get("fingerprintV2", f.get("FingerprintV2"))
         if isinstance(fp, str) and FINGERPRINT.fullmatch(fp):
-            rule = f.get("Rule", f.get("rule"))
-            ids.setdefault(fp, rule if isinstance(rule, str) and RULE.fullmatch(rule) else None)
+            by_fingerprint.setdefault(fp, f)
+    return by_fingerprint
+
+
+def finding_ids(findings):
+    """Map each v2 fingerprint to its rule (or None when the rule is not a plain rule name). Takes the bytes of
+    findings.json or the result of `parse_findings`."""
+    parsed = findings if isinstance(findings, dict) else parse_findings(findings)
+    ids = {}
+    for fp, f in parsed.items():
+        rule = f.get("Rule", f.get("rule"))
+        ids[fp] = rule if isinstance(rule, str) and RULE.fullmatch(rule) else None
     return ids
 
 
@@ -209,6 +241,11 @@ def fetch_findings(gh, repo, artefact_name, head_sha, work_dir):
     found = []
     for run in runs if isinstance(runs, list) else []:
         if not isinstance(run, dict) or type(run.get("id")) is not int or run.get("head_sha") != head_sha:
+            continue
+        # Only runs of this repository's own branches: a fork's run on the same commit is a run the fork controls.
+        head_repository = run.get("head_repository")
+        head_name = head_repository.get("full_name") if isinstance(head_repository, dict) else None
+        if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
             continue
         listing = gh.api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={query}&per_page=100") or {}
         found += [
@@ -279,6 +316,231 @@ def make_entry(values, now=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Explain
+# ---------------------------------------------------------------------------------------------------------------------
+
+SEVERITIES = ("Info", "Minor", "Major", "Blocker")
+STATUSES = ("new", "existing")
+FILE_PATH = re.compile(r"(?!.*//)[A-Za-z0-9._/-]{1,200}")
+DOC_PATH = re.compile(r"docs/(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,150}\.md(?:#[a-z0-9-]{1,80})?")
+LINE_MAX = 10_000_000
+CATALOGUE_TEXT_MAX = 600
+
+
+def load_catalogue(path=CATALOGUE_PATH):
+    """The curated rule catalogue, validated: every text is one plain line and every docs path is repository-relative.
+
+    The catalogue ships with the script at the pinned eip-ref, so it is trusted; it is still checked so that a bad edit
+    fails the run (a wiring fault) instead of rendering a broken or off-repository link.
+    """
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise ConfigError(f"the rule catalogue could not be read: {err}")
+    if not isinstance(doc, dict) or doc.get("kind") != "eip-rule-explanations":
+        raise ConfigError("the rule catalogue has the wrong kind")
+    rules, families, fallback = doc.get("rules"), doc.get("families"), doc.get("fallback")
+    if not isinstance(rules, dict) or not isinstance(families, list) or not isinstance(fallback, dict):
+        raise ConfigError("the rule catalogue lacks rules, families or fallback")
+
+    def text(entry, key, where, optional=False):
+        value = entry.get(key)
+        if value is None and optional:
+            return None
+        if not (isinstance(value, str) and value and len(value) <= CATALOGUE_TEXT_MAX and "\n" not in value and "\r" not in value):
+            raise ConfigError(f"the rule catalogue entry {where} has no valid {key}")
+        return value
+
+    for key, entry in rules.items():
+        if not (isinstance(key, str) and RULE.fullmatch(key) and isinstance(entry, dict)):
+            raise ConfigError("the rule catalogue has an invalid rule key")
+        for field in ("title", "checks", "fix"):
+            text(entry, field, key)
+        if not DOC_PATH.fullmatch(text(entry, "doc", key)):
+            raise ConfigError(f"the rule catalogue entry {key} has a docs path outside docs/")
+        suppress = text(entry, "suppress", key, optional=True)
+        if suppress is not None and not RULE.fullmatch(suppress):
+            raise ConfigError(f"the rule catalogue entry {key} has an invalid suppress rule")
+    names = set()
+    for family in families:
+        if not isinstance(family, dict) or not re.fullmatch(r"[a-z]{1,20}", str(family.get("name", ""))):
+            raise ConfigError("the rule catalogue has an invalid family")
+        name = family["name"]
+        if name in rules or name == "fallback" or name in names:
+            raise ConfigError(f"the rule catalogue family {name} clashes with another key")
+        names.add(name)
+        prefixes = [family.get("rulePrefix"), family.get("idPrefix")]
+        if sum(isinstance(p, str) and bool(RULE.fullmatch(p)) for p in prefixes) != 1:
+            raise ConfigError(f"the rule catalogue family {name} needs exactly one rulePrefix or idPrefix")
+        for field in ("label", "checks", "fix"):
+            text(family, field, name)
+        if not DOC_PATH.fullmatch(text(family, "doc", name)):
+            raise ConfigError(f"the rule catalogue family {name} has a docs path outside docs/")
+    for field in ("label", "checks", "fix"):
+        text(fallback, field, "fallback")
+    if not DOC_PATH.fullmatch(text(fallback, "doc", "fallback")):
+        raise ConfigError("the rule catalogue fallback has a docs path outside docs/")
+    return doc
+
+
+def find_finding(findings, fingerprint):
+    """The first finding object whose v2 fingerprint is `fingerprint`, or None. Takes the bytes of findings.json or the
+    result of `parse_findings`."""
+    parsed = findings if isinstance(findings, dict) else parse_findings(findings)
+    return parsed.get(fingerprint)
+
+
+def _field(finding, *names):
+    for name in names:
+        if name in finding:
+            return finding[name]
+    return None
+
+
+def explanation_key(finding, catalogue):
+    """The catalogue key for a finding: its finding id when the catalogue has it (PrRisk-CyclomaticComplexity), else its
+    rule (SecretScan), else a family by rule or id prefix, else `fallback`. Only exact catalogue keys and family names come
+    back, so the reply never names a rule that is not on the allow-list."""
+    rules = catalogue["rules"]
+    fid, rule = _field(finding, "Id", "id"), _field(finding, "Rule", "rule")
+    for value in (fid, rule):
+        if isinstance(value, str) and value in rules:
+            return value
+    for family in catalogue["families"]:
+        prefix, value = (family["rulePrefix"], rule) if family.get("rulePrefix") else (family["idPrefix"], fid)
+        if isinstance(value, str) and value.startswith(prefix) and RULE.fullmatch(value):
+            return family["name"]
+    return "fallback"
+
+
+def explain_fields(finding, catalogue):
+    """The finding reduced to values safe to pass between jobs and to render: allow-listed words, numbers, a plain path
+    and the sanitised message. Raises Rejected("unknown-id") when there is no finding."""
+    if not isinstance(finding, dict):
+        raise Rejected("unknown-id")
+    severity = _field(finding, "severity", "Severity")
+    path = _field(finding, "File", "file")
+    line = _field(finding, "Line", "line")
+    status = _field(finding, "status", "Status")
+    suppressed = _field(finding, "IsSuppressed", "isSuppressed")
+    advisory = _field(finding, "advisoryOnly", "AdvisoryOnly")
+    message = _field(finding, "Message", "message")
+    return {
+        "explain-key": explanation_key(finding, catalogue),
+        "severity": severity if severity in SEVERITIES else "",
+        "file": path if isinstance(path, str) and FILE_PATH.fullmatch(path) else "",
+        "line": str(line) if type(line) is int and 1 <= line <= LINE_MAX else "",
+        "status": status if status in STATUSES else "",
+        "suppressed": "true" if suppressed is True else "false",
+        "advisory": {True: "true", False: "false"}.get(advisory, "") if isinstance(advisory, bool) else "",
+        "message": sanitise_reason(message) if isinstance(message, str) else "",
+    }
+
+
+def _doc_link(title, path):
+    if not DOC_PATH.fullmatch(path):
+        raise ConfigError("a docs path is outside docs/")
+    return f"[{title}]({DOC_BASE}{path})"
+
+
+def render_explanation(values, catalogue):
+    """The fixed reply for `/eip explain`. Every value is re-checked here, so the template holds only catalogue text,
+    allow-listed words, numbers, a plain path in a code span and the sanitised message."""
+    fingerprint = values.get("fingerprint", "")
+    if not FINGERPRINT.fullmatch(fingerprint):
+        raise ConfigError("EIP_FINGERPRINT is missing or malformed")
+    head_sha = values.get("head_sha", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        raise ConfigError("EIP_HEAD_SHA is missing or malformed")
+    key = values.get("key", "")
+    rules = catalogue["rules"]
+    families = {f["name"]: f for f in catalogue["families"]}
+    if key in rules:
+        entry = rules[key]
+        rule_cell = f"`{key}`: {entry['title']}"
+        suppress = entry.get("suppress")
+        suppress_line = (
+            f"Add a policy suppression with `rule: {suppress}`, a reason and an expiry "
+            f"([Suppressions with expiry]({SUPPRESSIONS_DOC_URL})); for a finding with a line, an inline "
+            f"`eip-ignore:{suppress}` marker on or above the line also works where the policy allows inline markers."
+            if suppress else
+            "This finding is a note from EIP itself and does not take a suppression; fix its cause instead."
+        )
+    elif key in families or key == "fallback":
+        entry = families.get(key, catalogue["fallback"])
+        rule_cell = entry["label"]
+        suppress_line = (
+            "Add a policy suppression that names the finding's rule, with a reason and an expiry "
+            f"([Suppressions with expiry]({SUPPRESSIONS_DOC_URL}))."
+        )
+    else:
+        raise ConfigError("EIP_EXPLAIN_KEY is not in the rule catalogue")
+    severity = values.get("severity", "")
+    severity = severity if severity in SEVERITIES else "not reported"
+    rows = [f"| Rule | {rule_cell} |", f"| Severity | {severity} |"]
+    status = values.get("status", "")
+    if status in STATUSES:
+        rows.append(f"| Status | {status} |")
+    path = values.get("file", "")
+    line = values.get("line", "")
+    if path and FILE_PATH.fullmatch(path):
+        where = f"`{path}`"
+        if re.fullmatch(r"[1-9][0-9]{0,7}", line) and int(line) <= LINE_MAX:
+            where += f" line {line}"
+        rows.append(f"| Location | {where} |")
+    if values.get("suppressed") == "true":
+        rows.append("| Gate | suppressed: it does not gate |")
+    elif values.get("advisory") == "true":
+        rows.append("| Gate | advisory only: it never gates |")
+    elif values.get("advisory") == "false":
+        rows.append("| Gate | can gate, at or above `gate.failThreshold` |")
+    message = sanitise_reason(values.get("message", ""))
+    why = f"The finding says: {message}" if message else "The finding carries no message that can be shown."
+    lines = [
+        f"**EIP explain** for finding `{fingerprint}`",
+        "",
+        "| | |",
+        "|---|---|",
+        *rows,
+        "",
+        f"**What the rule checks.** {entry['checks']}",
+        "",
+        f"**Why it fired.** {why}",
+        "",
+        f"**How to fix it.** {entry['fix']} See {_doc_link('the rule documentation', entry['doc'])}.",
+        "",
+        f"**How to suppress it.** {suppress_line} To record that it is a false positive or an accepted risk, a maintainer "
+        f"can comment `/eip dismiss {fingerprint} <reason>` ([Baseline decisions]({DOC_URL})).",
+        "",
+        f"<sub>Built deterministically from the EIP rule catalogue and the findings artefact of commit `{head_sha}`; "
+        f"no AI is involved. See [EIP commands]({COMMANDS_DOC_URL}).</sub>",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def run_explain(gh, environ, catalogue=None):
+    """Reply on the source pull request with the explanation. Returns the reply body."""
+    repo = _need(environ, "EIP_REPOSITORY", _REPO)
+    pr = _need(environ, "EIP_PR_NUMBER", r"[1-9][0-9]{0,9}")
+    values = {
+        "fingerprint": environ.get("EIP_FINGERPRINT", ""),
+        "head_sha": environ.get("EIP_HEAD_SHA", ""),
+        "key": environ.get("EIP_EXPLAIN_KEY", ""),
+        "severity": environ.get("EIP_SEVERITY", ""),
+        "status": environ.get("EIP_STATUS", ""),
+        "file": environ.get("EIP_FILE", ""),
+        "line": environ.get("EIP_LINE", ""),
+        "suppressed": environ.get("EIP_SUPPRESSED", ""),
+        "advisory": environ.get("EIP_ADVISORY", ""),
+        "message": environ.get("EIP_MESSAGE", ""),
+    }
+    body = render_explanation(values, catalogue or load_catalogue())
+    gh.api(f"repos/{repo}/issues/{pr}/comments", method="POST", payload={"body": body})
+    print(f"EIP baseline command: explained finding {values['fingerprint']} on pull request {pr}.")
+    return body
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Context
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -332,7 +594,8 @@ def write_outputs(path, outputs):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def run_check(gh, environ, work_dir):
-    """Return the outputs of `check`: a dict with `outcome` and, for accepted or rejected, the values the next job needs."""
+    """Return the outputs of `check`: a dict with `outcome` and, for accepted, explain or rejected, the values the next job
+    needs."""
     repo = _need(environ, "EIP_REPOSITORY", _REPO)
     pr = _need(environ, "EIP_PR_NUMBER", r"[1-9][0-9]{0,9}")
     prefix = _need(environ, "EIP_ARTIFACT_PREFIX", r"[A-Za-z0-9._-]{1,64}")
@@ -344,14 +607,15 @@ def run_check(gh, environ, work_dir):
     if is_bot(login, environ.get("EIP_COMMENTER_TYPE", "")) or not LOGIN.fullmatch(login):
         print("EIP baseline command: the comment is from a bot or an unusable login; ignored.")
         return {"outcome": "ignored"}
+    verb, fingerprint, raw_reason = parsed
     try:
         answer = gh.api(f"repos/{repo}/collaborators/{login}/permission")
     except RuntimeError:
         answer = None
-    if not permission_allows(answer):
-        print("::notice title=EIP baseline command ignored::The commenter does not have write, maintain or admin permission.")
+    if not permission_allows(answer, EXPLAIN_PERMISSIONS if verb == "explain" else ALLOWED_PERMISSIONS):
+        needed = "read" if verb == "explain" else "write, maintain or admin"
+        print(f"::notice title=EIP baseline command ignored::The commenter does not have {needed} permission.")
         return {"outcome": "ignored"}
-    verb, fingerprint, raw_reason = parsed
     base = {"pr": pr, "verb": verb, "fingerprint": fingerprint, "login": login}
     try:
         reason = sanitise_reason(raw_reason or "")
@@ -359,6 +623,8 @@ def run_check(gh, environ, work_dir):
             raise Rejected("no-reason")
         if verb == "accept" and raw_reason:
             raise Rejected("accept-reason")
+        if verb == "explain" and raw_reason:
+            raise Rejected("explain-reason")
         pull = gh.api(f"repos/{repo}/pulls/{pr}") or {}
         head_sha = (pull.get("head") or {}).get("sha")
         if pull.get("state") != "open" or not (isinstance(head_sha, str) and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
@@ -369,13 +635,18 @@ def run_check(gh, environ, work_dir):
         head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
         if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
             raise Rejected("fork-pr")
-        ids = finding_ids(fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir))
+        parsed = parse_findings(fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir))
+        ids = finding_ids(parsed)
         if fingerprint not in ids:
             raise Rejected("unknown-id")
+        if verb == "explain":
+            fields = explain_fields(find_finding(parsed, fingerprint), load_catalogue())
     except Rejected as rejected:
         print(f"::notice title=EIP baseline command rejected::{REJECTIONS[rejected.code]}")
         return {"outcome": "rejected", "code": rejected.code, **base}
     print(f"EIP baseline command: {verb} {fingerprint} by {login} on pull request {pr} is valid.")
+    if verb == "explain":
+        return {"outcome": "explain", **base, "head-sha": head_sha, **fields}
     return {"outcome": "accepted", **base, "rule": ids[fingerprint] or "", "reason": reason, "head-sha": head_sha}
 
 
@@ -481,7 +752,13 @@ def run_reply(gh, environ):
         raise ConfigError("EIP_CODE is not a known rejection")
     fingerprint = environ.get("EIP_FINGERPRINT", "")
     subject = f" on finding `{fingerprint}`" if FINGERPRINT.fullmatch(fingerprint) else ""
-    if code == "fork-pr":
+    if environ.get("EIP_VERB", "") == "explain":
+        if code == "fork-pr":
+            body = EXPLAIN_FORK
+        else:
+            finding = f" finding `{fingerprint}`" if FINGERPRINT.fullmatch(fingerprint) else " the finding"
+            body = f"EIP could not explain{finding}: {REJECTIONS[code]}. See [EIP commands]({COMMANDS_DOC_URL})."
+    elif code == "fork-pr":
         body = REJECTIONS[code]
     else:
         body = f"EIP did not record the decision{subject}: {REJECTIONS[code]}. See [Baseline decisions]({DOC_URL})."
@@ -512,7 +789,10 @@ def main(argv=None, environ=None, gh=None):
         if mode == "reply":
             run_reply(gh, environ)
             return 0
-        raise ConfigError("the mode must be check, open-pr or reply")
+        if mode == "explain":
+            run_explain(gh, environ)
+            return 0
+        raise ConfigError("the mode must be check, open-pr, reply or explain")
     except ConfigError as err:
         print(f"::error title=EIP baseline command::{err}")
         return 1

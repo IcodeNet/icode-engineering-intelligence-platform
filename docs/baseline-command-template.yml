@@ -7,13 +7,14 @@ on:
     types: [created]
 
 # The most the called workflow's jobs may use. Its reading job narrows this to actions: read and pull-requests: read;
-# only the job that opens the decisions pull request gets contents: write and pull-requests: write.
+# only the job that opens the decisions pull request gets contents: write, and the reply jobs (including /eip explain)
+# get pull-requests: write only.
 permissions:
   actions: read
   contents: write
   pull-requests: write
 
-# One group per comment, so two commands on the same pull request do not cancel each other.
+# One group per comment, so two commands on the same pull request do not cancel each other and each gets one reply.
 concurrency:
   group: eip-baseline-command-${{ github.event.comment.id }}
 

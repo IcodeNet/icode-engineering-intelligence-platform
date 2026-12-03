@@ -592,6 +592,20 @@ With the opt-in baseline command workflow, a maintainer comments `/eip dismiss <
 
 The caller template, the trust boundary and the file format are in [Baseline decisions](../baseline-decisions.md).
 
+### Explain a finding from the pull request
+
+With the same opt-in workflow, anyone with read access comments `/eip explain <finding-id>` to get one reply that explains the finding: its rule and title, severity, status, location and gate, what the rule checks, the finding's message, how to fix it with a link to its page in these docs, and how to suppress it.
+
+```text
+/eip explain 0123456789abcdef0123456789abcdef
+```
+
+- The reply is deterministic: it comes from the curated rule catalogue `.github/scripts/eip-rule-explanations.json` at the pinned `eip-ref` and from the finding's fields, with no AI. A rule from your policy, an ingested scanner or the AI reviewer gets the text of its family, and a rule with no curated text gets a generic line.
+- The finding's message is shown through the same sanitiser as a dismissal reason, and other fields only when they pass an allow-list, so a finding cannot inject a mention, a link or Markdown into the reply.
+- A fork pull request is refused, as for a dismissal.
+
+The template, the catalogue and the trust boundary are in [EIP commands](../eip-commands.md).
+
 ## Advisory versus gating
 
 The gate fails when the worst active finding is at or above `failThreshold`. Both the policy and the workflow must be set to block (see [Adoption 2](Adoption-2-Enforce.md)).

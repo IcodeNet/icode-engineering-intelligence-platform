@@ -83,7 +83,7 @@ def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_
     if head_repo is None:
         head_repo = {"full_name": "Acme-Co/Acme-Orders-Web"}
     if runs is None:
-        runs = [{"id": 5, "head_sha": HEAD}]
+        runs = [{"id": 5, "head_sha": HEAD, "head_repository": {"full_name": "Acme-Co/Acme-Orders-Web"}}]
     if artefacts is None:
         artefacts = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": 500,
                       "created_at": "2030-01-01T00:00:00Z", "workflow_run": {"id": 5, "head_sha": HEAD}}]
@@ -133,12 +133,19 @@ class SanitiseReasonTests(unittest.TestCase):
         self.assertNotIn("::warning::", out)
 
     def test_links_are_broken(self):
-        out = cmd.sanitise_reason("see https://example.test/a//b and www.example.test or WWW.example.test, awww.ok")
+        out = cmd.sanitise_reason("see https://example.test/a//b and www.example.test or WWW.example.test, awww.ok "
+                                  "_www.evil.example __www.evil.example a_www.evil.example GH-12 gh-3 GHX-4")
         self.assertNotIn("//", out)
-        self.assertNotIn("www.", out.lower().replace("awww.", ""))
+        self.assertNotIn("www.", out.lower())
+        self.assertNotIn("_", out)
         self.assertIn("https:/ /example.test/a/ /b", out)
         self.assertIn("www .example.test", out)
-        self.assertIn("awww.ok", out)
+        self.assertIn("awww .ok", out)
+        self.assertIn(" www .evil.example a www .evil.example", out)
+        self.assertIn("GH -12 gh -3 GHX-4", out)
+
+    def test_underscores_go_so_no_emphasis_forms(self):
+        self.assertEqual(cmd.sanitise_reason("__bold__ _em_ snake_case"), "bold em snake case")
 
     def test_control_format_and_bidi_characters_are_removed(self):
         out = cmd.sanitise_reason("a\x00b‮c​d\x1b[31me")
@@ -216,6 +223,12 @@ class CheckModeTests(unittest.TestCase):
         self.assertIn(f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100", paths)
         self.assertIn(f"repos/{REPO}/actions/runs/5/artifacts?name=eip-findings&per_page=100", paths)
         self.assertFalse([p for p in paths if p.startswith(f"repos/{REPO}/actions/artifacts?")])
+
+    def test_run_from_a_fork_on_the_same_commit_is_not_read(self):
+        for head_repository in ({"full_name": "outsider/acme-orders-web"}, None, "acme-co/acme-orders-web"):
+            gh = check_gh(runs=[{"id": 5, "head_sha": HEAD, "head_repository": head_repository}])
+            self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-artefact", head_repository)
+            self.assertFalse([c for c in gh.calls if "/runs/5/artifacts" in c[1]])
 
     def test_run_of_another_commit_is_not_read(self):
         gh = check_gh(runs=[{"id": 5, "head_sha": "c" * 40}])

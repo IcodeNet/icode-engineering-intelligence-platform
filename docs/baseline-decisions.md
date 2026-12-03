@@ -2,7 +2,7 @@
 
 A reviewer can accept or dismiss one EIP finding from the pull request it appears on. The decision is written to a file in the repository by a pull request of its own, so every decision is explicit, has a reason and an author, and is reviewed like any other change.
 
-The feature is opt-in. Nothing happens until you add the caller workflow below to your repository.
+The feature is opt-in. Nothing happens until you add the caller workflow below to your repository. The same workflow answers `/eip explain <finding-id>`, which anyone with read access can use to get a deterministic explanation of a finding; see [EIP commands](eip-commands.md).
 
 ## How it works
 
@@ -28,13 +28,14 @@ on:
     types: [created]
 
 # The most the called workflow's jobs may use. Its reading job narrows this to actions: read and pull-requests: read;
-# only the job that opens the decisions pull request gets contents: write and pull-requests: write.
+# only the job that opens the decisions pull request gets contents: write, and the reply jobs (including /eip explain)
+# get pull-requests: write only.
 permissions:
   actions: read
   contents: write
   pull-requests: write
 
-# One group per comment, so two commands on the same pull request do not cancel each other.
+# One group per comment, so two commands on the same pull request do not cancel each other and each gets one reply.
 concurrency:
   group: eip-baseline-command-${{ github.event.comment.id }}
 
@@ -73,7 +74,7 @@ and one optional secret, `eip-repo-token`, needed only when the caller's token c
 
 ## Who can run a command
 
-The workflow acts only when all of these hold:
+The workflow acts on `/eip dismiss` and `/eip accept` only when all of these hold (`/eip explain` needs read access only; see [EIP commands](eip-commands.md#explain-who-and-when)):
 
 - the comment is new (not an edit) and is on a pull request;
 - the commenter is a user, not a bot or an app;
@@ -89,9 +90,9 @@ The id check means something only for a pull request from a branch of this repos
 `issue_comment` runs in the base repository with its token and secrets, whoever wrote the pull request. The workflow therefore:
 
 - never checks out, builds or runs anything from the pull request; the only checkout is the EIP scripts at the pinned `eip-ref`;
-- reads the comment through an environment variable and parses it with a strict pattern; the reason keeps only letters, digits, spaces and plain punctuation (no `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$` or `::`), `//` becomes `/ /` and a word-initial `www.` becomes `www .` so no link forms, it is cut to 200 characters and reaches later steps through job outputs and environment variables only;
-- refuses a pull request from a fork, and for a pull request of this repository lists the runs of its head commit and reads only the v2 fingerprints and rule names from the findings artefact of those runs, each in its exact form, from a size-capped zip that must hold only `findings.json`;
-- runs the checks in a job with `actions: read` and `pull-requests: read`; only the job that opens the decisions pull request has `contents: write` and `pull-requests: write`, and the reply job has `pull-requests: write` only;
+- reads the comment through an environment variable and parses it with a strict pattern; the reason keeps only letters, digits, spaces and plain punctuation (no `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$` or `::`), `//` becomes `/ /`, every `www.` becomes `www .` and `GH-` before a digit becomes `GH -` so no link or issue reference forms, it is cut to 200 characters and reaches later steps through job outputs and environment variables only;
+- refuses a pull request from a fork, and for a pull request of this repository lists the runs of its head commit from branches of this repository and reads only the v2 fingerprints and rule names from the findings artefact of those runs, each in its exact form, from a size-capped zip that must hold only `findings.json`;
+- runs the checks in a job with `actions: read` and `pull-requests: read`; only the job that opens the decisions pull request has `contents: write` and `pull-requests: write`, and the reply jobs (the rejection reply and the `/eip explain` reply) have `pull-requests: write` only;
 - changes the repository only through the contents API on a new branch named `eip-baseline/<decision>-<id>-<run>-<attempt>`, and opens a pull request from it; when writing the file or opening the pull request fails, it deletes that branch again;
 - names the commenter in code spans, so no one is notified by the decisions pull request.
 
@@ -141,4 +142,4 @@ The file is the reviewed record of decisions: the dismiss and accept counts per 
 
 ## Verification
 
-The script and the workflow structure are covered by offline tests (`test_eip_baseline_command.py` and `test_baseline_command_workflow.py`). The workflow has not run live yet; see [Verification status](verification-status.md).
+The script and the workflow structure are covered by offline tests (`test_eip_baseline_command.py`, `test_eip_explain_command.py` and `test_baseline_command_workflow.py`). The workflow has not run live yet; see [Verification status](verification-status.md).

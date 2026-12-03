@@ -1,18 +1,23 @@
 name: EIP Baseline Command (Reusable)
 
-# Records a reviewer's decision on one finding from a pull request comment. A maintainer comments
+# Acts on `/eip` commands in pull request comments (docs/eip-commands.md). A maintainer comments
 # `/eip dismiss <finding-id> <reason>` or `/eip accept <finding-id>`; this workflow opens a pull request against the default
-# branch that adds the decision to the baseline decisions file, and replies on the source pull request with a link.
+# branch that adds the decision to the baseline decisions file, and replies on the source pull request with a link. Anyone
+# with read access comments `/eip explain <finding-id>`; this workflow replies with a fixed explanation built from the rule
+# catalogue in EIP and the finding's fields, with no AI.
 # Opt-in: a caller workflow on `issue_comment` calls it (docs/baseline-decisions.md). Trust boundary:
 #   - `issue_comment` runs in the base repository with its token, so nothing of the pull request is checked out or run;
 #     the only checkout is the EIP scripts at the pinned eip-ref;
 #   - only a comment on a pull request, from a user (not a bot) whose REST collaborators permission is write, maintain or
-#     admin, is acted on; the comment must match a strict pattern, and the reason reaches the script through env only and
-#     is reduced to a safe character set;
+#     admin (read or more for explain), is acted on; the comment must match a strict pattern, and the reason reaches the
+#     script through env only and is reduced to a safe character set;
 #   - the pull request must come from a branch of this repository (a fork controls its own findings artefact), and the
 #     finding id must be a v2 fingerprint in the findings.json artefact of the pull request's head commit;
+#   - explain passes only allow-listed words, numbers, a plain path and the sanitised message from the finding to the reply
+#     job, which checks them again and renders a fixed template whose links are built from repository-relative docs paths;
 #   - the job that reads has read permissions only; write permissions are on the job that opens the decisions pull
-#     request, and the default branch changes only when a person merges that pull request.
+#     request, the reply jobs have pull-requests: write only, and the default branch changes only when a person merges
+#     the decisions pull request.
 
 on:
   workflow_call:
@@ -63,6 +68,14 @@ jobs:
       rule: ${{ steps.check.outputs.rule }}
       reason: ${{ steps.check.outputs.reason }}
       head-sha: ${{ steps.check.outputs.head-sha }}
+      explain-key: ${{ steps.check.outputs.explain-key }}
+      severity: ${{ steps.check.outputs.severity }}
+      file: ${{ steps.check.outputs.file }}
+      line: ${{ steps.check.outputs.line }}
+      status: ${{ steps.check.outputs.status }}
+      suppressed: ${{ steps.check.outputs.suppressed }}
+      advisory: ${{ steps.check.outputs.advisory }}
+      message: ${{ steps.check.outputs.message }}
 
     steps:
       # The EIP repository at a pinned ref, only for the script. This is not the pull request: nothing of it is checked out.
@@ -154,5 +167,44 @@ jobs:
           EIP_REPOSITORY: ${{ github.repository }}
           EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
           EIP_CODE: ${{ needs.check.outputs.code }}
+          EIP_VERB: ${{ needs.check.outputs.verb }}
           EIP_FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
         run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py reply
+
+  explain:
+    name: EIP explain reply
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'explain' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write   # reply on the source pull request
+
+    steps:
+      - name: Checkout the EIP script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Reply with the explanation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_EXPLAIN_KEY: ${{ needs.check.outputs.explain-key }}
+          EIP_SEVERITY: ${{ needs.check.outputs.severity }}
+          EIP_FILE: ${{ needs.check.outputs.file }}
+          EIP_LINE: ${{ needs.check.outputs.line }}
+          EIP_STATUS: ${{ needs.check.outputs.status }}
+          EIP_SUPPRESSED: ${{ needs.check.outputs.suppressed }}
+          EIP_ADVISORY: ${{ needs.check.outputs.advisory }}
+          EIP_MESSAGE: ${{ needs.check.outputs.message }}
+        run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py explain
