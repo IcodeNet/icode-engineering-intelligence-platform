@@ -536,7 +536,7 @@ public static class SarifIngest
                         line = number;
                 }
 
-                list.Add(new SarifResult(ruleId!, level, messageText, uri, line, driverIsSecretScanner || info?.SecretTagged == true || HasSecretTag(result)));
+                list.Add(new SarifResult(Clean(ruleId, RuleIdInputLength), level, messageText, uri, line, driverIsSecretScanner || info?.SecretTagged == true || HasSecretTag(result)));
             }
         }
         if (list.Count > IngestLimits.MaxResultsPerFile)
@@ -551,10 +551,13 @@ public static class SarifIngest
     private static List<SarifResult> KeepMostSevere(List<SarifResult> list, Func<string, Severity> severityOf) =>
         list.OrderByDescending(r => severityOf(r.Level)).Take(IngestLimits.MaxResultsPerFile).ToList();
 
-    /// <summary>True when <c>properties.tags</c> of a SARIF rule or result holds a tag that contains <c>secret</c>. Non-string tags are ignored.</summary>
+    /// <summary>
+    /// True when <c>properties.tags</c> of a SARIF rule or result holds a tag that contains <c>secret</c> once normalised (letters and digits, lower-case). Non-string tags are ignored.
+    /// Every tag is read: the size of the SARIF file is already bounded, so the total work is too, and a secret tag placed after many other tags still counts.
+    /// </summary>
     private static bool HasSecretTag(JsonElement element) =>
         TryGet(element, "properties", out var properties) && TryGet(properties, "tags", out var tags) && tags.ValueKind == JsonValueKind.Array
-        && SecretFindings.HasSecretTag(tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).Take(64));
+        && SecretFindings.HasSecretTag(tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!));
 
     private static bool TryGet(JsonElement element, string name, out JsonElement value)
     {
@@ -583,10 +586,21 @@ public static class SarifIngest
         return $"{source}.{sb}";
     }
 
-    /// <summary>Makes scanner text safe to report: control, bidirectional and zero-width characters are removed or replaced, lone surrogates become U+FFFD, and the text is cut at <paramref name="max"/> characters.</summary>
+    /// <summary>The longest rule id read from a result, in characters, before the finding rule is built.</summary>
+    private const int RuleIdInputLength = 256;
+
+    /// <summary>
+    /// Makes scanner text safe to report, in this order: control, bidirectional and zero-width characters are removed or replaced; the text is taken back to a whitespace
+    /// break within ten times <paramref name="max"/> characters, so matching a very long text costs a bounded amount; credential shapes are hidden by
+    /// <see cref="PolicySecretMasker.Hide"/>; lone surrogates become U+FFFD; and the text is cut at <paramref name="max"/> characters. The mask runs before the cut,
+    /// so a secret that straddles the cut is hidden whole. A text longer than the bound that has no whitespace to break at is replaced by the mask.
+    /// </summary>
     internal static string Clean(string? value, int max)
     {
-        var text = PolicyLoader.StripUnsafeCharacters(value).Trim();
+        var stripped = PolicyLoader.StripUnsafeCharacters(value).Trim();
+        var bounded = SarifWriter.BoundInput(stripped, max * 10);
+        var cutBeforeMask = bounded.Length < stripped.Length;
+        var text = (cutBeforeMask && bounded.Length == 0 ? PolicySecretMasker.Mask : PolicySecretMasker.Hide(bounded)).Trim();
         var sb = new StringBuilder(Math.Min(text.Length, max));
         for (var i = 0; i < text.Length && sb.Length < max; i++)
         {
@@ -608,7 +622,7 @@ public static class SarifIngest
             }
         }
         var cleaned = sb.ToString();
-        return cleaned.Length < text.Length ? cleaned.TrimEnd() + "..." : cleaned;
+        return cleaned.Length < text.Length || cutBeforeMask ? cleaned.TrimEnd() + "..." : cleaned;
     }
 
     /// <summary>
