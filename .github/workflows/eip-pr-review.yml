@@ -900,7 +900,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EIP_ADVISORY_ONLY: ${{ inputs.advisory-only }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python .eip-repo/.github/scripts/eip-bootstrap-review.py
+        run: python -I .eip-repo/.github/scripts/eip-bootstrap-review.py
 
       # --- Artefacts & PR comment ---
       # upload artefacts even when job fails (so failed runs still leave findings/report for inspection)
@@ -1012,7 +1012,7 @@ jobs:
           EIP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EIP_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
-        run: python3 .eip-repo/.github/scripts/caller-workflow-change.py
+        run: python3 -I .eip-repo/.github/scripts/caller-workflow-change.py
 
       # Build full body once (marker + "What is EIP?" + report + artifact link); use for both job summary and PR comment.
       - name: Prepare PR comment body
@@ -1145,7 +1145,7 @@ jobs:
             exit 0
           fi
           mkdir -p "${RUNNER_TEMP}/eip-setup-status"
-          python3 "${script}"
+          python3 -I "${script}"
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" && -f "${EIP_SS_MD_PATH}" ]]; then
             { echo; cat "${EIP_SS_MD_PATH}"; } >> "${GITHUB_STEP_SUMMARY}"
           fi
@@ -1178,7 +1178,7 @@ jobs:
           EIP_SS_COMMENT_PATH: pr-comment.md
           EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md
           EIP_SS_NEEDS_ATTENTION: ${{ steps.setupstatus.outputs.needs-attention }}
-        run: python3 .eip-repo/.github/scripts/add-setup-status-to-comment.py
+        run: python3 -I .eip-repo/.github/scripts/add-setup-status-to-comment.py
       # --- end Setup status ---
 
       # Fork-safe: skip posting comment when PR is from a fork (no write access to fork PRs).
@@ -1259,7 +1259,7 @@ jobs:
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EIP_FINDINGS_PATH: findings.json
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/post-suggestions.py
-        run: python3 "${EIP_SCRIPT}"
+        run: python3 -I "${EIP_SCRIPT}"
         continue-on-error: true
 
       # --- Gate (bootstrap path only) ---

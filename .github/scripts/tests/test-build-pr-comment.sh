@@ -94,7 +94,7 @@ JSON
 |----------|------|-----------|---------|----|
 | Blocker | SecretScan | src/config.ts:4 | Secret-shaped value in the diff. | `0123456789abcdef0123456789abcdef` |
 | Minor | PrRisk | — | Component complexity signal is 117; threshold is 20. | — |
-| Info | PrRisk-HotspotChurn | src/orders/view.tsx:12 | Hotspot: 20 commits \| see &#64;acme-co/web \`x\` | — |
+| Info | PrRisk-HotspotChurn | src/orders/view.tsx:12 | Hotspot: 20 commits \| see ⁠&#64;acme-co/web \`x\` | — |
 
 <details>
 MD
@@ -383,8 +383,8 @@ PYFIX
 
 EIP rates this pull request **High** risk. \`src/x </details><img src=x>@acme-co/team.ts\` changed 12 times in the last 90 days, so it is a hotspot where defects cluster. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`${cut}\` contributes the most (30). Review \`src/x </details><img src=x>@acme-co/team.ts\` and \`${cut}\` first.
 
-- \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/\\\`x\\\` &lt;/details&gt;&lt;img src=x&gt;&#64;acme-co/team.ts
-- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): \\[a\\]\\(https://example.test\\) &lt;\\!-- x --&gt;
+- \`PrRisk-HotspotChurn\` (HotspotChurn, score 1.00): Max file churn: src/\\\`x\\\` &lt;/details&gt;&lt;img src=x&gt;⁠&#64;acme-co/team.ts
+- \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 0.90): \\[a\\]\\(https\\://example.test\\) &lt;\\!-- x --&gt;
 - \`PrRisk-DeletesUnderPath\` (FilesTouched, score 0.00)
 - \`PrRisk-[x](https://example.test)\`
 
@@ -550,5 +550,28 @@ walk_untouched start-without-end $'# EIP Review Report\n\n<!-- eip-walkthrough:s
 walk_untouched end-before-start $'# EIP Review Report\n\n<!-- eip-walkthrough:end -->\n### Walkthrough\n<!-- eip-walkthrough:start -->\nNo findings.'
 walk_untouched whitespace-only-section $'# EIP Review Report\n\n<!-- eip-walkthrough:start -->\n \t\n\n<!-- eip-walkthrough:end -->\n\nNo findings.'
 walk_untouched marker-inside-a-row $'# EIP Review Report\n\n| `src/<!-- eip-walkthrough:start -->` | 1 |\n### Walkthrough\n| `src/<!-- eip-walkthrough:end -->` | 1 |\nNo findings.'
+
+# The embedded Python runs isolated (python -I): a reviewed repository that ships json.py, re.py or unicodedata.py at its
+# root cannot shadow a standard-library import and run code in the job. The planted modules write a marker file.
+isolation_case() {
+  local dir="${root}/planted-stdlib"
+  local marker="${root}/planted-stdlib-marker"
+  mkdir -p "${dir}"
+  printf '# Report\n' > "${dir}/report.md"
+  printf '{"PrRiskMetrics":{"RiskTier":"Low","TriggeredSignals":[],"RiskScore":42},"ChangedFileCount":1}\n' > "${dir}/run-summary.json"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  local planted
+  for planted in json re unicodedata; do
+    printf 'open(%s, "w").write("planted %s ran")\n' "'${marker}'" "${planted}" > "${dir}/${planted}.py"
+  done
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  if [[ ! -e "${marker}" ]] && grep -qF -- 'the risk score is 42/100.' "${dir}/pr-comment.md"; then
+    echo "ok   - planted-stdlib-modules-not-imported"
+  else
+    echo "FAIL - planted-stdlib-modules-not-imported"
+    failures=$((failures + 1))
+  fi
+}
+isolation_case
 
 exit "${failures}"

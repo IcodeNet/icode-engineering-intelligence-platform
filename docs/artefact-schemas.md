@@ -63,6 +63,35 @@ A finding that a recorded dismissal suppresses (since `findings.json` 1.5) has `
 
 `minSeverity` is the lowest severity that `results.sarif` carries (`Info`, `Minor`, `Major` or `Blocker`; the default is `Minor`) and `heldBack` is the number of findings of the run that it leaves out: those below `minSeverity` and those with no file. They stay in `findings.json`, `report.md` and the comment, so a consumer that needs every finding reads `findings.json`. The count is in the SARIF run and not in `run-summary.json`, so the version of `run-summary.json` does not change.
 
+### Suppressions in `results.sarif`
+
+A finding that is suppressed stays in `results.sarif` and carries the SARIF 2.1.0 `suppressions` array, so a SARIF consumer that reads suppressions can tell it from an active finding. The array has one entry:
+
+```json
+"suppressions": [
+  {
+    "kind": "external",
+    "status": "accepted",
+    "justification": "Synthetic value in a test fixture",
+    "properties": { "eip/source": "decision", "eip/decidedBy": "acme-reviewer" }
+  }
+]
+```
+
+| `SuppressionSource` (`findings.json`) | `kind` | Origin |
+|---|---|---|
+| `policy` | `external` | A `suppressions` rule of the policy |
+| `decision` | `external` | A recorded dismissal in the [baseline decisions file](baseline-decisions.md) |
+| `inline` | `inSource` | An `eip-ignore` or `eip-ignore-file` marker in the changed file |
+
+- `status` is always `accepted`.
+- `justification` is the suppression reason, which is untrusted text. It has control, bidirectional and zero-width characters removed, credential shapes replaced by `***` (`PolicySecretMasker.Hide`), and is cut to 200 characters (`...` marks a cut). It is absent when no text is left.
+- `properties["eip/source"]` is the `SuppressionSource` and `properties["eip/decidedBy"]` is the login of the reviewer of a `decision` (control characters removed, at most 100 characters). Both are present only when they apply.
+- A `SecretScan` finding and a `Blocker` finding never carry `suppressions`, whatever suppressed them in the run; they stay active for every SARIF consumer. A finding with no file is not in `results.sarif`.
+- A suppressed result keeps its `level` and location and stays in the run. The annotation budget applies to it like any other result.
+
+GitHub's [SARIF support for code scanning](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning) page does not list `suppressions` among the supported `result` properties, so Code Scanning accepts the property and shows the result as it shows any other. The gate, `run-summary.json` and the comment do not count a suppressed finding as active; a repository that wants a suppressed finding closed in Code Scanning dismisses the alert there. `findings.json` is the record of every suppression.
+
 ## Analysis limits
 
 `run-summary.json` has a `Limits` array (since 1.5) that lists where the analysis of the run was limited. It is always written, and is an empty array when nothing was limited. Each entry has `Area` (the part of the analysis, for example `PrRisk.BlastRadius`, `PrRisk.HotspotChurn`, `SarifIngest`, `SafeFileReader`, `AI`, `CustomRules`, `Paths`, `Diff` or `Report.CallView`), `Kind`, `Detail` (one sentence) and `Count` (how many files, results or commits were affected, or `null`). `Kind` is one of:

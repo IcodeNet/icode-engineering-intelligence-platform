@@ -29,6 +29,7 @@ Environment:
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -45,34 +46,20 @@ COMMENT_MARKER = "<!-- eip-suggestion:{sha}:{key} -->"
 MARKER_PATTERN = re.compile(r"<!-- eip-suggestion:([0-9a-fA-F]+):([0-9a-f]{16}) -->")
 
 
+def _load_escaper():
+    # eip_markdown.py (beside this script) holds md_escape, the twin of MarkdownText.Escape; load it by path so the script runs from any directory.
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eip_markdown.py")
+    spec = importlib.util.spec_from_file_location("eip_markdown", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.md_escape
+
+
+md_escape = _load_escaper()
+
+
 def notice(message):
     print(f"::notice title=EIP suggestions::{message}")
-
-
-def md_escape(text):
-    """Escape untrusted text for inline Markdown, as MarkdownText.Escape does: no links, HTML, mentions or line breaks."""
-    out = []
-    previous_break = False
-    for ch in str(text):
-        if ch in "\r\n\t" or ord(ch) < 32 or ord(ch) == 127:
-            if not previous_break:
-                out.append(" ")
-            previous_break = True
-            continue
-        previous_break = False
-        if ch == "&":
-            out.append("&amp;")
-        elif ch == "<":
-            out.append("&lt;")
-        elif ch == ">":
-            out.append("&gt;")
-        elif ch == "@":
-            out.append("&#64;")
-        elif ch in "\\`*_{}[]()#+!|~":
-            out.append("\\" + ch)
-        else:
-            out.append(ch)
-    return "".join(out)
 
 
 def suggestion_block(text):

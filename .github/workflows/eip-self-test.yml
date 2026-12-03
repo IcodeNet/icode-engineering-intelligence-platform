@@ -60,7 +60,7 @@ jobs:
             ]
           }
           SARIF
-          python3 -c 'import json; json.load(open("scan-out/results.sarif"))'
+          python3 -I -c 'import json; json.load(open("scan-out/results.sarif"))'
 
       - name: Upload the synthetic scanner artefact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l artefacts
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os
           findings = json.load(open("artefacts/findings.json"))
           summary = json.load(open("artefacts/run-summary.json"))
@@ -206,7 +206,7 @@ jobs:
           ls -l artefacts
           for f in findings.json run-summary.json; do
             test -s "artefacts/${f}" || { echo "::error::artefacts/${f} is missing or empty"; exit 1; }
-            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
+            python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"
           done
 
@@ -218,7 +218,7 @@ jobs:
           set -euo pipefail
           grep -q "Setup status" artefacts/setup-status.md || { echo "::error::setup-status.md has no Setup status block"; exit 1; }
           grep -q "<details>" artefacts/setup-status.md || { echo "::error::the Setup status block is not collapsed"; exit 1; }
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json
           doc = json.load(open("artefacts/setup-status.json"))
           rows = {r["id"]: r for r in doc["rows"]}
@@ -247,7 +247,7 @@ jobs:
           expected=Minor
           if grep -Eq '^[[:space:]]+minSeverity:[[:space:]]*Major([[:space:]]|$)' base-policy.yml; then expected=Major; fi
           echo "expected minSeverity: ${expected}"
-          EXPECTED_MIN="${expected}" python3 - <<'PY'
+          EXPECTED_MIN="${expected}" python3 -I - <<'PY'
           import json, os
           run = json.load(open("artefacts/results.sarif"))["runs"][0]
           budget = run["properties"]["eip/annotationBudget"]
@@ -262,7 +262,7 @@ jobs:
         env:
           EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os, re
           expected = os.environ["EXPECTED_COMMIT"]
           findings = json.load(open("artefacts/findings.json"))
@@ -317,7 +317,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "gate-passed=${GATE_PASSED} risk-tier=${RISK_TIER} active-findings=${ACTIVE_FINDINGS}"
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os
           summary = json.load(open("artefacts/run-summary.json"))
           # The fixture policy is advisory, so the gate passes.
@@ -347,7 +347,7 @@ jobs:
             echo "::notice title=ingest self-test::The base commit's fixture policy has no ingest source yet, so the ingested result is not checked in this run."
             exit 0
           fi
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json
           findings = json.load(open("artefacts/findings.json"))["findings"]
           ingested = [f for f in findings if f.get("sourcePlugin") == "SarifIngest"]
@@ -363,7 +363,7 @@ jobs:
         env:
           EXPECTED_SOURCE: ${{ github.repository }}@${{ github.event.pull_request.head.sha }}:.github/eip-self-test/org-policy.yml
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os, re
           summary = json.load(open("artefacts/run-summary.json"))
           org = summary["Organisation"]
@@ -455,7 +455,7 @@ jobs:
           for f in "${FINDINGS_PATH}" "${SUMMARY_PATH}" "${REPORT_PATH}" "${SARIF_PATH}" "${COMMENT_PATH}"; do
             test -n "${f}" && test -s "${f}" || { echo "::error::an artefact path output is empty or the file is missing"; exit 1; }
           done
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os
           findings = json.load(open(os.environ["FINDINGS_PATH"]))
           summary = json.load(open(os.environ["SUMMARY_PATH"]))
@@ -493,7 +493,7 @@ jobs:
             echo "::notice title=ingest self-test::The base commit's fixture policy has no ingest source yet, so the ingested result is not checked in this run."
             exit 0
           fi
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os
           findings = json.load(open(os.environ["FINDINGS_PATH"]))["findings"]
           ingested = [f for f in findings if f.get("sourcePlugin") == "SarifIngest"]
@@ -525,6 +525,6 @@ jobs:
           ls -l artefacts
           for f in findings.json run-summary.json; do
             test -s "artefacts/${f}" || { echo "::error::artefacts/${f} is missing or empty"; exit 1; }
-            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
+            python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"
           done

@@ -141,6 +141,7 @@ Entries are sorted by `fingerprint`. Unknown properties are kept when the workfl
 A merged dismissal applies to every later pull request run of the reusable workflow and the composite action. A finding whose v2 fingerprint has a dismissal in force is suppressed:
 
 - in `findings.json` it has `IsSuppressed: true`, `SuppressionSource: decision`, the reason in `SuppressionReason` and the reviewer in `decidedBy`;
+- in `results.sarif` the result stays and carries a SARIF suppression of `kind` `external` and `status` `accepted`, with the sanitised reason as the `justification` and the reviewer in `properties["eip/decidedBy"]` (see [Suppressions in `results.sarif`](artefact-schemas.md#suppressions-in-resultssarif));
 - it does not gate and does not count as active, like any suppressed finding;
 - the findings table of the comment leaves it out, and the collapsed findings list of `report.md` shows it with `Dismissed by <login>: <reason>`, under a `Dismissed findings` count.
 
