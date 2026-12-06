@@ -52,6 +52,8 @@ MAX_INT = 10 ** 9
 SKEW = datetime.timedelta(minutes=10)
 ENUMS = {"event": ("pull_request", "merge_group", "other"), "riskTier": ("Low", "Medium", "High", "Critical")}
 GATE_RESULTS = {"pass": True, "fail": False, "advisory": None}
+KINDS = ("default-branch", "merge-queue", "pull-request", "fork", "other")
+FILE_CAP = 4 * RECORD_CAP
 
 
 class AggregateError(Exception):
@@ -269,7 +271,11 @@ def source_ok(source):
             and not isinstance(source["latestAttempt"], bool) and source["latestAttempt"] >= 1
             and parse_time(source.get("runCreatedAt")) is not None and parse_time(source.get("runUpdatedAt")) is not None
             and isinstance(source.get("headSha"), str) and SHA_PATTERN.match(source["headSha"])
-            and source.get("event") in ENUMS["event"])
+            and source.get("event") in ENUMS["event"] and source.get("kind") in KINDS
+            and (source.get("headRepository") is None or (isinstance(source["headRepository"], str)
+                                                          and REPO_PATTERN.match(source["headRepository"])))
+            and (source.get("headBranch") is None or (isinstance(source["headBranch"], str)
+                                                      and 0 < len(source["headBranch"]) <= 255)))
 
 
 def extract_member(archive):
@@ -313,16 +319,41 @@ def list_pages(gh, path, key, capped):
     capped.append(key)
 
 
+def run_kind(repo, item, default_branch):
+    """Classify a run: pull-request-target (refused), fork, merge-queue, default-branch, pull-request or other."""
+    head = item.get("head_repository")
+    head_repo = head.get("full_name") if isinstance(head, dict) else None
+    event = item.get("event")
+    if event == "pull_request_target":
+        return "pull-request-target"
+    if not isinstance(head_repo, str) or head_repo.lower() != repo.lower():
+        return "fork"
+    if event == "merge_group":
+        return "merge-queue"
+    if event == "push" and default_branch and item.get("head_branch") == default_branch:
+        return "default-branch"
+    return "pull-request" if event == "pull_request" else "other"
+
+
 def list_runs(gh, repo, workflow, cutoff, capped):
     """Return {run id: source} of the completed review workflow runs created since cutoff."""
+    info = gh.get_json("repos/{}".format(repo))
+    default_branch = info.get("default_branch") if isinstance(info, dict) else None
     path = "repos/{}/actions/workflows/{}/runs?status=completed&created=%3E%3D{}".format(
         repo, workflow, cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"))
     runs = {}
     for item in list_pages(gh, path, "workflow_runs", capped):
         source = {"repository": repo, "runId": str(item.get("id")), "latestAttempt": item.get("run_attempt"),
                   "runCreatedAt": item.get("created_at"), "runUpdatedAt": item.get("updated_at"),
-                  "headSha": item.get("head_sha"), "event": run_event(item.get("event"))}
-        if source_ok(source):
+                  "headSha": item.get("head_sha"), "event": run_event(item.get("event")),
+                  "kind": run_kind(repo, item, default_branch), "headBranch": None, "headRepository": None}
+        head, branch = item.get("head_repository"), item.get("head_branch")
+        if isinstance(head, dict) and isinstance(head.get("full_name"), str):
+            source["headRepository"] = clean(head["full_name"])[:201]
+        if isinstance(branch, str) and clean(branch):
+            source["headBranch"] = clean(branch)[:255]
+        # A pull_request_target run is kept only so that its record can be refused with a clear reason.
+        if source_ok(dict(source, kind="other") if source["kind"] == "pull-request-target" else source):
             runs[source["runId"]] = source
     return runs
 
@@ -365,6 +396,11 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def compact(value):
+    """The encoding the size cap is measured on, at fetch and at merge alike."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
 def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
     """Download, validate and stage the records. Returns (counts, refusals)."""
     if not PREFIX_PATTERN.match(prefix or ""):
@@ -393,6 +429,8 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
         counts["overLimit"] += max(0, len(artefacts) - room)
         for artefact in artefacts[:room]:
             try:
+                if runs[artefact["run"]]["kind"] == "pull-request-target":
+                    raise Refused("pull-request-target-unsupported")
                 if artefact["size"] > RECORD_CAP + ZIP_OVERHEAD:
                     raise Refused("archive-too-large")
                 try:
@@ -401,6 +439,8 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
                     raise Refused("download-failed")
                 source = runs[artefact["run"]]
                 record = validate_record(extract_member(archive), source, schema)
+                if len(compact(record)) > RECORD_CAP:
+                    raise Refused("too-large")
             except Refused as reason:
                 counts["refused"] += 1
                 refusals.append((repo, artefact["run"], artefact["id"], str(reason)))
@@ -420,11 +460,15 @@ def load_dir(folder, schema, repo):
         if not match or path.is_symlink() or not path.is_file():
             continue
         try:
-            entry = json.loads(path.read_bytes()[:RECORD_CAP * 2], object_pairs_hook=_no_duplicates)
+            with path.open("rb") as handle:
+                raw = handle.read(FILE_CAP + 1)
+            if len(raw) > FILE_CAP:
+                raise Refused("too-large")
+            entry = json.loads(raw, object_pairs_hook=_no_duplicates)
             source = entry.get("source") if isinstance(entry, dict) else None
             if not source_ok(source) or source["repository"].lower() != repo.lower() or source["runId"] != match.group(1):
                 raise Refused("source-invalid")
-            record = validate_record(encode(entry.get("record")), source, schema)
+            record = validate_record(compact(entry.get("record")), source, schema)
             if record["runAttempt"] != int(match.group(2)):
                 raise Refused("attempt-invalid")
         except (Refused, ValueError, RecursionError) as reason:
@@ -435,22 +479,30 @@ def load_dir(folder, schema, repo):
 
 
 def summarise(repo, entries):
-    records = [e["record"] for e in entries]
-    entry = {"repository": repo, "records": len(records), "lastRun": None, "eipVersion": None, "lastGate": None,
-             "lastRiskTier": None, "totals": {"gatePass": 0, "gateFail": 0, "gateAdvisory": 0, "activeFindings": 0,
-                                              "totalFindings": 0, "suppressedFindings": 0}}
+    """Index entry. Fork records are counted apart and never chosen as the last run; the last run is the newest
+    default-branch or merge-queue run by API time, else the newest same-repository pull request run."""
+    entry = {"repository": repo, "records": len(entries), "forkRecords": 0, "lastRun": None, "lastGateSource": None,
+             "eipVersion": None, "lastGate": None, "lastRiskTier": None,
+             "totals": {"gatePass": 0, "gateFail": 0, "gateAdvisory": 0, "activeFindings": 0, "totalFindings": 0,
+                        "suppressedFindings": 0}}
     totals = entry["totals"]
-    for record in records:
-        result = record["gate"]["result"]
-        if result in ("pass", "fail", "advisory"):
-            totals["gate" + result.capitalize()] += 1
+    for item in entries:
+        if item["source"]["kind"] == "fork":
+            entry["forkRecords"] += 1
+            continue
+        record = item["record"]
+        totals["gate" + record["gate"]["result"].capitalize()] += 1
         for key in ("activeFindings", "totalFindings", "suppressedFindings"):
             totals[key] += record["counts"][key]
-    if records:
-        last = max(entries, key=lambda e: (parse_time(e["source"]["runCreatedAt"]), int(e["source"]["runId"]),
-                                           e["record"]["runAttempt"]))
+    trusted = [e for e in entries if e["source"]["kind"] in ("default-branch", "merge-queue")]
+    pool = trusted or [e for e in entries if e["source"]["kind"] == "pull-request"]
+    if pool:
+        last = max(pool, key=lambda e: (parse_time(e["source"]["runCreatedAt"]), int(e["source"]["runId"]),
+                                        e["record"]["runAttempt"]))
+        entry["lastGateSource"] = last["source"]["kind"]
         last = dict(last["record"], runCreatedAt=last["source"]["runCreatedAt"])
-        entry["lastRun"] = {k: last.get(k) for k in ("runId", "runAttempt", "runCreatedAt", "timestamp", "event", "pullRequest", "headSha")}
+        entry["lastRun"] = {k: last.get(k) for k in ("runId", "runAttempt", "runCreatedAt", "timestamp", "event",
+                                                      "pullRequest", "headSha")}
         entry["eipVersion"] = last.get("eipVersion")
         entry["lastGate"] = {"result": last["gate"]["result"], "gatePassed": last["gate"]["gatePassed"]}
         entry["lastRiskTier"] = last["riskTier"]
