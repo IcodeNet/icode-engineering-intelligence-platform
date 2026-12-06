@@ -54,7 +54,7 @@ The status issue body would be rebuilt in full on every publishing run, in this 
 
 The review job of `eip-pr-review.yml` runs only for pull request events (`pull_request`, and `pull_request_target`, whose runs are refused as above) and `merge_group` events. A push to the default branch runs only the `publish-baseline` job, which uploads `<artifact-prefix>-baseline` and no dashboard record. So no default-branch record exists to read, and the rule is:
 
-- **With a merge queue,** the source set is the `merge-queue` runs. They are the trusted data: each reviews the commit that lands on the default branch.
+- **With a merge queue,** the source set is the `merge-queue` runs. They are the trusted data: each reviews the commit that lands on the default branch. A merge group run executes the queued pull request's own copy of the review workflow file, so "trusted" assumes branch protection or a push ruleset on `.github/workflows/**`, the same assumption as the dashboard aggregate.
 - **Without a merge queue,** the source set is the newest same-repository `pull_request` runs, bound as the aggregate binds them. The issue would label these sections as pull request data, which reviews proposed commits, not the default branch.
 
 Fully trusted default-branch data needs a merge queue. A later step could make a push run on the default branch write a dashboard record too; it is listed under [Open questions for the owner](#open-questions-for-the-owner). The kind comes from the Actions API, never from the record.

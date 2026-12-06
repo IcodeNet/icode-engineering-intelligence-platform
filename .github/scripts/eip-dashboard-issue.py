@@ -317,7 +317,7 @@ DIGITS = re.compile(r"[0-9]{1,20}")
 UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 USED_KINDS = ("merge-queue", "pull-request")
 GATES = ("pass", "fail", "advisory")
-PR_GATES = GATES + ("running", "no-run", "no-record", "fork", "unknown")
+PR_GATES = GATES + ("running", "no-run", "older", "no-record", "fork", "unknown")
 TIERS = ("Low", "Medium", "High", "Critical")
 SEVERITIES = ("Blocker", "Major", "Minor", "Info")
 AI_STATUSES = ("completed", "failed", "skipped", "disabled")
@@ -325,6 +325,7 @@ CURRENCY = re.compile(r"[A-Z]{3}")
 GATE_WORDS = {"pass": "pass", "fail": "**fail**", "advisory": "advisory (reported, does not block)"}
 PR_GATE_WORDS = dict(GATE_WORDS, **{
     "running": "review still running", "no-run": "no review run on this commit yet",
+    "older": "review older than the window, so its record was not read",
     "no-record": "review finished, but no valid record was read", "fork": "from a fork, not read",
     "unknown": "could not be read"})
 SEVERITY_WORDS = {"Blocker": "Blocker (most severe)", "Major": "Major (high impact)", "Minor": "Minor (low impact)",
@@ -418,7 +419,7 @@ def _is_review_run(run, repo, workflow, sha):
             and isinstance(head, dict) and str(head.get("full_name", "")).lower() == repo.lower())
 
 
-def _pull_gate(gh, repo, workflow, sha, records_by_run):
+def _pull_gate(gh, repo, workflow, sha, records_by_run, cutoff):
     """The gate of the newest run of the review workflow (exact path) on a pull request's current head commit."""
     data = gh.get_json("repos/%s/actions/workflows/%s/runs?head_sha=%s&event=pull_request&per_page=20&page=1"
                        % (repo, workflow.rsplit("/", 1)[1], sha))
@@ -432,7 +433,10 @@ def _pull_gate(gh, repo, workflow, sha, records_by_run):
     if newest.get("status") != "completed":
         return "running"
     record = records_by_run.get(str(newest["id"]))
-    return record["gate"] if record else "no-record"
+    if record:
+        return record["gate"]
+    created = agg.parse_time(newest.get("created_at"))
+    return "older" if created is not None and created < cutoff else "no-record"
 
 
 def _pull_head(item, repo):
@@ -446,7 +450,7 @@ def _pull_head(item, repo):
     return number, sha, str(head_repo.get("full_name", "")).lower() == repo.lower()
 
 
-def open_pulls(gh, repo, workflow, records_by_run):
+def open_pulls(gh, repo, workflow, records_by_run, cutoff):
     """Up to 30 open pull requests, newest first: number and the gate on the current head commit. No title, no author."""
     data = gh.get_json("repos/%s/pulls?state=open&sort=created&direction=desc&per_page=%d&page=1" % (repo, MAX_OPEN_PULLS))
     if not isinstance(data, list):
@@ -455,21 +459,24 @@ def open_pulls(gh, repo, workflow, records_by_run):
     for head in filter(None, (_pull_head(item, repo) for item in data[:MAX_OPEN_PULLS])):
         number, sha, same_repo = head
         try:
-            gate = _pull_gate(gh, repo, workflow, sha, records_by_run) if same_repo else "fork"
+            gate = _pull_gate(gh, repo, workflow, sha, records_by_run, cutoff) if same_repo else "fork"
         except agg.AggregateError:
             gate = "unknown"
         out.append({"number": number, "gate": gate})
     return out
 
 
-def _read_record(gh, repo, artefact, source, schema):
-    """The validated record of one artefact, or Refused with the reason code. The run kind comes from the Actions API."""
+def kind_refusal(source):
+    """The reason code that refuses a run by its kind (from the Actions API) before any download, or None."""
     if source["kind"] == "pull-request-target":
-        raise agg.Refused("pull-request-target-unsupported")
+        return "pull-request-target-unsupported"
     if source["kind"] == "fork":
-        raise agg.Refused("fork-run")
-    if source["kind"] not in USED_KINDS:
-        raise agg.Refused("not-a-review-run")
+        return "fork-run"
+    return None if source["kind"] in USED_KINDS else "not-a-review-run"
+
+
+def _read_record(gh, repo, artefact, source, schema):
+    """The validated record of one artefact of a run of a used kind, or Refused with the reason code."""
     if artefact["size"] > agg.RECORD_CAP + agg.ZIP_OVERHEAD:
         raise agg.Refused("archive-too-large")
     try:
@@ -495,9 +502,15 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None):
     newest = {}
     for artefact in artefacts:  # newest first; the newest artefact of a run stands for the run
         newest.setdefault(artefact["run"], artefact)
-    chosen = list(newest.values())
-    doc["overLimit"] = max(0, len(chosen) - MAX_RECORDS)
-    for artefact in chosen[:MAX_RECORDS]:
+    eligible = []
+    for artefact in newest.values():  # refused by kind before they count toward the cap
+        reason = kind_refusal(runs[artefact["run"]])
+        if reason:
+            doc["refusals"].append({"run": artefact["run"], "reason": reason})
+        else:
+            eligible.append(artefact)
+    doc["overLimit"] = max(0, len(eligible) - MAX_RECORDS)
+    for artefact in eligible[:MAX_RECORDS]:
         try:
             record = _read_record(gh, repo, artefact, runs[artefact["run"]], schema)
         except agg.Refused as reason:
@@ -505,7 +518,7 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None):
             continue
         doc["records"].append(project(record, runs[artefact["run"]]))
     try:
-        doc["openPullRequests"] = open_pulls(gh, repo, workflow, {r["runId"]: r for r in doc["records"]})
+        doc["openPullRequests"] = open_pulls(gh, repo, workflow, {r["runId"]: r for r in doc["records"]}, cutoff)
     except agg.AggregateError as error:
         doc["pullRequestsError"] = agg.clean(str(error))[:200]
     return doc
@@ -611,7 +624,9 @@ def section_risk(chosen, kind, days):
     counts = {t: sum(1 for r in chosen if r.get("riskTier") == t) for t in TIERS}
     body = [SOURCE_WORDS[kind][1], "",
             "The risk tier (Low, Medium, High or Critical) and the risk score (0 to 100) are EIP's estimate of how risky a "
-            "change is to merge, from measures such as its size and how widely the changed files are used.", "",
+            "change is to merge. It combines the number of files touched, the components they belong to, the conditional "
+            "and branching logic and the cyclomatic complexity (the number of paths through the code) of the change, its "
+            "data and API dependencies, its test impact, and how much of it EIP could not measure.", "",
             "The newest run is %s%s. Runs per risk tier over the last %d days:" % (tier, score_text, days), "",
             "| Risk tier | Runs |", "| --- | --- |"] + ["| %s | %d |" % (t, counts[t]) for t in TIERS] + [""]
     return _folded("Risk: %s%s on the newest run" % (tier, score_text), body)
@@ -656,6 +671,11 @@ def section_suppressions(chosen, kind):
          "| Dismissed with `/eip dismiss` | %s |" % _n(counts.get("dismissedFindings")), ""])
 
 
+def _money(amount, currency):
+    """An amount with two decimals; a cost above zero but under one hundredth reads "< 0.01", never "0.00"."""
+    return "< 0.01 %s" % currency if 0 < amount < 0.005 else "%.2f %s" % (amount, currency)
+
+
 def section_ai(chosen, kind, days):
     enabled = sum(1 for r in chosen if r["ai"].get("enabled") is True)
     statuses = {s: sum(1 for r in chosen if r["ai"].get("status") == s) for s in AI_STATUSES}
@@ -672,7 +692,7 @@ def section_ai(chosen, kind, days):
             costs[currency] = costs.get(currency, 0) + cost
         else:
             unknown += 1
-    cost_text = ", ".join("%.2f %s" % (costs[c], c) for c in sorted(costs)) or "no cost reported"
+    cost_text = ", ".join(_money(costs[c], c) for c in sorted(costs)) or "no cost reported"
     body = [SOURCE_WORDS[kind][1], "",
             "Over the %d %s of the last %d days. AI review is advisory and never blocks a merge. The cost is an estimate "
             "from the token rates in the policy, not a bill, and each currency is summed apart." % (
@@ -731,10 +751,10 @@ def needs_you(doc, records, chosen, kind, run_url, pull_url, docs_url):
                      "that `%s` reviews pull requests and keeps its artefacts long enough ([how the issue reads "
                      "records](%s))." % (_whole(doc.get("days"), 1, 90) or DEFAULT_DAYS,
                                          md_escape(doc.get("reviewWorkflow", "")), docs_url))
-    if chosen and chosen[-1]["gate"] == "fail":
+    if kind == "merge-queue" and chosen and chosen[-1]["gate"] == "fail":  # pull request data: the failing-PR line
         newest = chosen[-1]
         items.append("The EIP gate failed on the newest %s, [workflow run %s](%s): its checks found %s active findings, "
-                     "and a failing gate blocks a merge." % (SOURCE_WORDS[kind][0][:-1], newest["runId"],
+                     "and a failing gate blocks a merge." % ("merge queue run", newest["runId"],
                                                               run_url(newest["runId"]), _n(newest["counts"].get("activeFindings"))))
     failing = [p["number"] for p in (doc.get("openPullRequests") or [])
                if isinstance(p, dict) and _whole(p.get("number"), 1) is not None and p.get("gate") == "fail"]

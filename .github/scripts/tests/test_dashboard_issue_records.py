@@ -228,6 +228,29 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("TITLE-TEXT", json.dumps(doc))
         self.assertFalse([c for c in gh.calls if sha(4) in c])
 
+    def test_a_run_older_than_the_window_is_said_in_words(self):
+        gh = FakeGh()
+        gh.add("905", None, head=sha(9), day=1, artefact=False)
+        gh.runs[-1]["created_at"] = "2029-12-20T09:00:00Z"
+        gh.pulls = [pull(21, sha(9))]
+        self.assertEqual(collect(gh)["openPullRequests"], [{"number": 21, "gate": "older"}])
+        body, _ = body_of(doc_with(pulls=[{"number": 21, "gate": "older"}]))
+        self.assertIn("review older than the window", body)
+
+    def test_runs_refused_by_kind_do_not_count_toward_the_cap(self):
+        gh = FakeGh()
+        gh.add("721", record("721", day=20), day=20)
+        gh.add("722", record("722", day=21), head_repo=FORK, day=21)
+        gh.add("723", record("723", day=22), event="pull_request_target", day=22)
+        gh.artefacts.reverse()
+        original, dash.MAX_RECORDS = dash.MAX_RECORDS, 1
+        try:
+            doc = collect(gh)
+        finally:
+            dash.MAX_RECORDS = original
+        self.assertEqual(([r["runId"] for r in doc["records"]], doc["overLimit"]), (["721"], 0))
+        self.assertEqual(sorted(r["reason"] for r in doc["refusals"]), ["fork-run", "pull-request-target-unsupported"])
+
     def test_a_failed_pull_request_listing_is_kept(self):
         gh = FakeGh()
         gh.fail.add("/pulls?")
@@ -327,6 +350,11 @@ class AggregationTests(unittest.TestCase):
         self.assertIn("AI usage and cost: 3 of 4 runs with AI on", body)
         self.assertIn("| Input tokens (text sent to the model) | 400 |", body)
 
+    def test_a_cost_under_one_hundredth_is_not_shown_as_zero(self):
+        body, _ = body_of(doc_with(entry("1", ai={"estimatedCost": 0.0004})))
+        self.assertIn("| Estimated cost | < 0.01 USD |", body)
+        self.assertNotIn("0.00 USD", body)
+
     def test_review_effort_median_and_highest_from_pull_request_runs_only(self):
         runs = [entry("1", day=1, reviewEffort={"score": 1, "minutes": 5}),
                 entry("2", day=2, reviewEffort={"score": 4, "minutes": 60}),
@@ -409,6 +437,14 @@ class NeedsYouTests(unittest.TestCase):
         text = self.needs(doc_with(entry("1", kind="merge-queue", gate="fail", day=2), entry("2", gate="pass", day=3)))
         self.assertIn("- The EIP gate failed on the newest merge queue run, [workflow run 1]"
                       "(https://github.com/%s/actions/runs/1): its checks found 4 active findings" % REPO, text)
+
+    def test_a_failing_newest_pull_request_run_is_left_to_the_open_pull_requests_line(self):
+        self.assertIn("Nothing needs you now.", self.needs(doc_with(entry("1", gate="fail"))))
+
+    def test_risk_explains_the_real_inputs(self):
+        body, _ = body_of(doc_with(entry("1")))
+        self.assertIn("cyclomatic complexity", body)
+        self.assertNotIn("how widely", body)
 
     def test_an_older_failure_is_not_an_item(self):
         self.assertIn("Nothing needs you now.", self.needs(doc_with(entry("1", gate="fail", day=1), entry("2", day=2))))

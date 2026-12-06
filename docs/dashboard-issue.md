@@ -21,7 +21,7 @@ GitHub Issues must be turned on, and the Actions policy of the repository and it
 The issue is titled **EIP dashboard** and carries the label `eip-dashboard`. GitHub issues have no tabs, so the body is folded to stay readable on a phone:
 
 1. **Needs you now** is always open. It lists, one line each with a link, what needs a person:
-   - the EIP gate failed on the newest run of the source set (see [Which records count](#which-records-count));
+   - the EIP gate failed on the newest merge queue run (trusted data, see [Which records count](#which-records-count)); without a merge queue, a failing pull request shows in the next line instead;
    - open pull requests whose gate fails on their current commit;
    - no valid review record in the lookback window, so the review sections are empty;
    - the review runs could not be listed.
@@ -35,7 +35,7 @@ The issue is titled **EIP dashboard** and carries the label `eip-dashboard`. Git
 7. **Suppressions and dismissals.** Suppressed findings (by the policy, an inline `eip-ignore` or a recorded dismissal) and dismissed findings (by `/eip dismiss`) of the newest run.
 8. **AI usage and cost.** Over the window: runs with AI review on, runs by AI status, input and output tokens, and the estimated cost summed per currency, never mixed across currencies. The cost is an estimate from the policy's token rates, not a bill.
 9. **Review effort.** The median and highest review effort score (1 to 5) and minutes of the same-repository pull request runs in the window, labelled as pull request data.
-10. **Open pull requests.** Up to 30, newest first: the number, a link and the gate of the newest review run on its current commit (pass, fail, advisory, still running, no run yet, no valid record, or from a fork and not read). No title or author: anyone who opens a pull request writes them.
+10. **Open pull requests.** Up to 30, newest first: the number, a link and the gate of the newest review run on its current commit (pass, fail, advisory, still running, no run yet, older than the window, no valid record, or from a fork and not read). No title or author: anyone who opens a pull request writes them.
 
 Sections 2 to 10 are closed `<details>` blocks whose summary line holds the headline, for example **Gate trend: 18 pass, 1 fail, 1 advisory over the last 20 merge queue runs**. Every section shows counts, scores and links only, explains its terms in words, and names its source. Sections 3 to 8 appear once at least one valid record is read.
 
@@ -72,7 +72,7 @@ The workflow has two outputs: `issue-url` (empty in a dry run) and `dry-run`.
 Each EIP review uploads a [dashboard record](dashboard-record.md), `dashboard-record.json`, as the `<artifact-prefix>-dashboard-record` artefact. Records are untrusted: a workflow on a pull request's branch can upload an artefact of the same name. So the issue reads them with the same code as the [dashboard aggregate](dashboard-aggregate.md#records-are-untrusted), loaded from it rather than copied:
 
 - It lists the completed runs of the review workflow created in the last `lookback-days` days, and keeps a run only when its workflow path is exactly `review-workflow`.
-- It downloads only the newest `<artifact-prefix>-dashboard-record` artefact of each run, at most 200 runs, and refuses an archive with any other file, a record over 2 MiB, invalid JSON and anything that does not match the record schema.
+- It downloads only the newest `<artifact-prefix>-dashboard-record` artefact of each run, at most 200 runs (fork and `pull_request_target` runs, refused below, do not count toward the 200), and refuses an archive with any other file, a record over 2 MiB, invalid JSON and anything that does not match the record schema.
 - It binds each record to its run as the Actions API reports it: the same repository, run id, run attempt, event and head commit, and a time inside the run.
 - It refuses a `pull_request_target` run and a run from a fork without downloading the record: a fork controls its own artefacts, and the issue has no place to show fork data apart.
 - It removes invisible, bidirectional and control characters from every string and map key, keeps at most 500 keys per map, and keeps counts and listed values only: never the finding details, a message, a file path, a pull request title or a login.
@@ -83,14 +83,14 @@ Every refusal is listed with its reason in plain words in the job summary of the
 
 The review job runs for pull requests and merge queue groups; a push to the default branch writes no dashboard record. So:
 
-- **With a merge queue,** the sections read the merge queue runs. They are trusted data: each one reviews the commit that lands on the default branch.
+- **With a merge queue,** the sections read the merge queue runs. They are trusted data: each one reviews the commit that lands on the default branch. A merge queue run uses the queued pull request's own copy of the review workflow file, so this trust assumes that branch protection or a push ruleset on `.github/workflows/**` stops a pull request from changing its own reviewer, as for the dashboard aggregate.
 - **Without a merge queue,** the sections read the same-repository pull request runs and say so: they are **pull request data**, which reviews proposed commits, not the default branch.
 
 Review effort always reads pull request runs. The kind of a run comes from the Actions API, never from the record.
 
 #### Open pull requests
 
-The issue lists up to 30 open pull requests, newest first. For each one from a branch of this repository it looks up the runs of the review workflow (exact path, `pull_request` event, same head repository) on the pull request's current head commit and shows the gate of the newest: from its accepted record, "review still running" while it runs, "review finished, but no valid record was read" when it has no accepted record (for example a run older than the window), or "no review run on this commit yet". A pull request from a fork shows "from a fork, not read".
+The issue lists up to 30 open pull requests, newest first. For each one from a branch of this repository it looks up the runs of the review workflow (exact path, `pull_request` event, same head repository) on the pull request's current head commit and shows the gate of the newest: from its accepted record, "review still running" while it runs, "review older than the window, so its record was not read" when the run started before the lookback window, "review finished, but no valid record was read" when a run inside the window has no accepted record, or "no review run on this commit yet". A pull request from a fork shows "from a fork, not read".
 
 Every value in the issue is a whole number, a listed value or escaped text, and links are built only from run ids and pull request numbers. The "Review data" line moves with the clock, so it is left out of the change check: a day with no new record makes no edit.
 
