@@ -196,6 +196,19 @@ public class FixProposalTests
             Assert.False(FixPaths.IsCiPipelineFile(path), path);
     }
 
+    [Theory]
+    [InlineData("foo.circleci/x.yml")]
+    [InlineData("src/my.circleci/config.yml")]
+    [InlineData(".circleci")]
+    [InlineData("src/.circleci")]
+    public void CircleCiRule_DeniesOnlyWhatIsUnderAFolderNamedExactlyCircleCi(string path)
+    {
+        // Only a folder named .circleci holds CircleCI configuration; a folder name that ends in it, or a file that is itself named .circleci, is not denied.
+        Assert.False(FixPaths.IsCiPipelineFile(path), path);
+        Assert.False(FixPaths.IsDenied(path), path);
+        Assert.Null(FixPaths.Check(path, new FixLimits { CiFiles = [] }));
+    }
+
     [Fact]
     public void Binary_ForABinaryPatch_OrAFileWithANulByte()
     {
