@@ -14,19 +14,23 @@ Modes (the first argument), one per job or step:
             targets the default branch, and find the matching completed review run exactly as eip-baseline-command.py
             does (its functions are loaded with importlib). Downloads that run's findings artefact by id, selects the
             eligible findings and writes `outcome` (ignored, rejected or accepted) and the validated values to
-            GITHUB_OUTPUT, among them the artefact id, the SHA-256 of findings.json and the head SHA.
+            GITHUB_OUTPUT, among them the artefact id, the SHA-256 of findings.json, the head SHA and the default
+            branch's head commit, from which the policy is read.
             Needs actions: read, contents: read, pull-requests: read.
   prepare   In the propose job, before the pull request is checked out: download the findings artefact again by the id
-            from `check`, check that it belongs to the review run and has the same SHA-256, and read the policy file of
-            the base commit through the contents API. Both are written to EIP_FIX_DIR, outside the checkout. Needs
-            actions: read, contents: read.
+            from `check`, check that it belongs to the review run and has the same SHA-256, copy EIP's own base policy
+            (EIP_EIP_POLICY_SOURCE, review-host/policy/policy.yml at eip-ref, which holds the built-in secret patterns)
+            and read the repository policy file at the default branch's head commit that `check` recorded, through the
+            contents API. All three are written to EIP_FIX_DIR, outside the checkout. Needs actions: read, contents: read.
   propose   In the propose job, after the checkout: require a real `.git` folder in the checkout (so the Review Host can
-            check the head commit), then run the prebuilt Review Host with `--fix`. Writes the SHA-256 of
+            check the head commit) and EIP's base policy, then run the prebuilt Review Host with `--fix`, with the base,
+            organisation (EIP_ORG_POLICY_PATH, when set) and repository policy layers. Writes the SHA-256 of
             fix-proposals.json to GITHUB_OUTPUT. The model keys reach this step only; it holds no GitHub token.
-  reply     With EIP_CHECK_OUTCOME rejected, reply with the reason. Otherwise download fix-proposals.json by the artefact id from `propose`, check that it belongs to this run and has the
-            same SHA-256, download findings.json the same way, refuse when the pull request's head moved, run
-            render-fix-suggestions.py, post the review and reply with what was suggested and what was not, each reason
-            in plain English. Needs actions: read, pull-requests: write.
+  reply     With EIP_CHECK_OUTCOME rejected, reply with the reason. Otherwise download fix-proposals.json by the
+            artefact id from `propose`, check that it belongs to this run and has the same SHA-256, download
+            findings.json the same way, refuse when the pull request's head moved, run render-fix-suggestions.py, post
+            the review and reply with what was suggested and what was not, each reason in plain English. Needs
+            actions: read, pull-requests: write.
 
 Trusted: the event fields and workflow values that the workflow passes in the environment, and this repository's REST
 answers. Untrusted: the comment (a strict pattern), the findings artefact (read only through the checks below) and
@@ -57,6 +61,7 @@ def _load(name, filename):
 
 
 base = _load("eip_baseline_command", "eip-baseline-command.py")
+markdown = _load("eip_markdown", "eip_markdown.py")
 
 Rejected = base.Rejected
 ConfigError = base.ConfigError
@@ -69,6 +74,7 @@ MAX_LISTED = 50                   # findings listed by id in a reply
 POLICY_CAP = 256 * 1024
 PROPOSALS_CAP = 2 * 1024 * 1024
 PROPOSALS_NAME = "fix-proposals.json"
+EIP_BASE_POLICY_NAME = "eip-base-policy.yml"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SHA1 = re.compile(r"[0-9a-f]{40}")
 RUN_MARKER = "<!-- eip-fix-command head={head} set={key} -->"
@@ -80,6 +86,12 @@ POLICY_PATH = re.compile(r"(?!/)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,200}\.ya?ml"
 PAGE_SIZE = 100
 FILES_MAX_PAGES = 30              # the REST pull request files list stops at 3,000 files
 COMMENTS_MAX_PAGES = 10
+
+FOOTER = ("<sub>A finding id is the finding's v2 fingerprint: 32 hexadecimal characters that stay the same when its lines move. "
+          "It is the Id column of the findings table in EIP's pull request comment and `fingerprintV2` in `findings.json`. "
+          "The code in brackets after each reason is the reason code that the run's records use. To ask again, comment "
+          "`/eip fix` alone, or `/eip fix` followed by up to 20 finding ids. "
+          f"See [AI fix command]({FIX_DOC_URL}) for who can run it and what each reason means.</sub>")
 
 # Why the command did not run, as the reply says it. Every code in a reply is shown with its label.
 REJECTIONS = {
@@ -95,6 +107,7 @@ REJECTIONS = {
     "artefact-mismatch": "an artefact did not match the one this run recorded (its id, run or SHA-256 checksum), so EIP did not trust it",
     "head-moved": "the pull request's head commit changed while EIP was working, so the proposals no longer match the code; comment the command again",
     "propose-failed": "the job that asks the AI model for fixes did not finish; the run's log says why",
+    "no-eip-base-policy": "EIP's own base policy, which holds the built-in secret patterns, was not found next to the scripts, so no code was sent to a model",
     **{code: base.REJECTIONS[code] for code in ("no-review-run", "base-not-default", "review-workflow-changed",
                                                 "no-artefact", "unknown-id", "bad-artefact")},
 }
@@ -119,7 +132,7 @@ FINDING_REASONS = {
     "not-eligible-secret": "it is a secret finding, or a secret finding flags a line near it; EIP never sends those to a model",
     "not-eligible-blocker": "it is a `Blocker` finding (the highest severity); EIP never sends those to a model",
     "not-eligible-security": "its category is `Security`; EIP never sends those to a model",
-    "not-eligible-ingested": "it comes from another scanner's results (ingested SARIF); EIP never sends those to a model",
+    "not-eligible-ingested": "it comes from another scanner's results that EIP imported (ingested SARIF, the standard results format of code scanners); EIP never sends those to a model",
     "not-eligible-ai": "an AI reviewer raised it; only rule-based findings are eligible",
     "not-eligible-suppressed": "it is suppressed",
     "not-eligible-no-location": "it has no file and line",
@@ -137,7 +150,7 @@ FINDING_REASONS = {
     "cost-cap": "the call would take the run over the policy's cost limit (`ai.maxCostPerRun`)",
     "cap-exceeded": f"the run's limits were reached (at most {MAX_IDS} findings, 5 files and 100 changed lines per run)",
     "no-patch": "the model's reply held no usable patch",
-    "binary": "the patch is binary or the file holds a NUL byte",
+    "binary": "the patch is binary, or the file holds a NUL byte (a zero byte, which marks a binary file)",
     "outside-finding-range": "the patch changes lines too far from the finding (more than 3 lines either side)",
     "redaction-marker": "the patch would write a hidden secret marker back into the code",
     "unsafe-character": "the patch holds an invisible, control or line-ending character, or its path does",
@@ -278,7 +291,7 @@ def _values(environ, *names):
     """Validated workflow values: each name maps to its pattern."""
     patterns = {
         "EIP_REPOSITORY": base._REPO, "EIP_PR_NUMBER": r"[1-9][0-9]{0,9}", "EIP_HEAD_SHA": SHA1.pattern,
-        "EIP_BASE_SHA": SHA1.pattern, "EIP_ARTIFACT_PREFIX": r"[A-Za-z0-9._-]{1,64}",
+        "EIP_POLICY_SHA": SHA1.pattern, "EIP_ARTIFACT_PREFIX": r"[A-Za-z0-9._-]{1,64}",
         "EIP_FINDINGS_ARTIFACT_ID": r"[1-9][0-9]{0,19}", "EIP_FINDINGS_SHA256": SHA256.pattern,
         "EIP_REVIEW_RUN_ID": r"[1-9][0-9]{0,19}", "EIP_FINDING_IDS": ID_LIST.pattern, "EIP_SKIPPED": SKIPPED.pattern,
         "EIP_SELECTION_KEY": r"[0-9a-f]{16}", "EIP_RUN_ID": r"[1-9][0-9]{0,19}", "EIP_COMMENTER": base.LOGIN.pattern,
@@ -335,9 +348,6 @@ def run_check(gh, environ, work_dir):
             raise Rejected("default-branch-head")
         if base_info.get("ref") != default_branch:
             raise Rejected("base-not-default")
-        base_sha = base_info.get("sha")
-        if not (isinstance(base_sha, str) and SHA1.fullmatch(base_sha)):
-            raise Rejected("base-not-default")
         default_sha = base.default_branch_sha(gh, repo, default_branch)
         default_blob = base.check_review_workflow_unchanged(gh, repo, review_workflow, head_sha, default_sha)
         artefact = base.find_findings_artefact(gh, repo, f"{prefix}-findings", head_sha, review_workflow, int(pr),
@@ -356,7 +366,7 @@ def run_check(gh, environ, work_dir):
         return {"outcome": "rejected", "code": rejected.code, "skipped": out.pop("skipped", ""), **out}
     print(f"EIP fix command: {len(eligible)} eligible finding(s) on {head_sha} for pull request {pr}, asked by {login}.")
     return {
-        "outcome": "accepted", **out, "head-sha": head_sha, "base-sha": base_sha,
+        "outcome": "accepted", **out, "head-sha": head_sha, "policy-sha": default_sha,
         "review-run-id": str(artefact["workflow_run"]["id"]), "findings-artifact-id": str(artefact["id"]),
         "findings-sha256": hashlib.sha256(data).hexdigest(), "finding-ids": " ".join(eligible),
         "skipped": ",".join(f"{fp}:{reason}" for fp, reason in skipped[:MAX_LISTED]), "selection-key": key,
@@ -366,7 +376,7 @@ def run_check(gh, environ, work_dir):
 def run_prepare(gh, environ):
     """Write findings.json (verified by artefact id, run and SHA-256) and the base commit's policy file to EIP_FIX_DIR.
     Returns the outputs of the step: `outcome` ready or refused, and `code`."""
-    v = _values(environ, "EIP_REPOSITORY", "EIP_HEAD_SHA", "EIP_BASE_SHA", "EIP_ARTIFACT_PREFIX",
+    v = _values(environ, "EIP_REPOSITORY", "EIP_HEAD_SHA", "EIP_POLICY_SHA", "EIP_ARTIFACT_PREFIX",
                 "EIP_FINDINGS_ARTIFACT_ID", "EIP_FINDINGS_SHA256", "EIP_REVIEW_RUN_ID")
     policy_path = environ.get("EIP_POLICY_REPO_PATH", "")
     if not POLICY_PATH.fullmatch(policy_path):
@@ -374,14 +384,23 @@ def run_prepare(gh, environ):
     fix_dir = Path(environ.get("EIP_FIX_DIR", ""))
     if not fix_dir.is_absolute():
         raise ConfigError("EIP_FIX_DIR must be an absolute path")
+    eip_policy = Path(environ.get("EIP_EIP_POLICY_SOURCE", ""))
+    if not eip_policy.is_absolute():
+        raise ConfigError("EIP_EIP_POLICY_SOURCE must be an absolute path")
     fix_dir.mkdir(parents=True, exist_ok=True)
+    # EIP's own base policy (review-host/policy/policy.yml at eip-ref) holds the built-in secret patterns. Without it the
+    # Review Host would compose the repository policy alone and could send a credential near a finding to the model.
+    if eip_policy.is_symlink() or not eip_policy.is_file() or eip_policy.stat().st_size > POLICY_CAP:
+        print(f"::error title=EIP fix command::{REJECTIONS['no-eip-base-policy']}")
+        return {"outcome": "refused", "code": "no-eip-base-policy"}
+    (fix_dir / EIP_BASE_POLICY_NAME).write_bytes(eip_policy.read_bytes())
     repo = v["EIP_REPOSITORY"]
     try:
         with tempfile.TemporaryDirectory() as work:
             data = verified_artefact(gh, repo, v["EIP_FINDINGS_ARTIFACT_ID"], f"{v['EIP_ARTIFACT_PREFIX']}-findings",
                                      v["EIP_REVIEW_RUN_ID"], v["EIP_FINDINGS_SHA256"], base.FINDINGS_NAME,
                                      base.FINDINGS_CAP, work, v["EIP_HEAD_SHA"])
-        answer = gh.get_optional(f"repos/{repo}/contents/{urllib.parse.quote(policy_path)}?ref={v['EIP_BASE_SHA']}")
+        answer = gh.get_optional(f"repos/{repo}/contents/{urllib.parse.quote(policy_path)}?ref={v['EIP_POLICY_SHA']}")
         if (not isinstance(answer, dict) or answer.get("type") != "file" or answer.get("encoding") != "base64"
                 or type(answer.get("size")) is not int or answer["size"] > POLICY_CAP):
             raise Rejected("no-base-policy")
@@ -394,7 +413,7 @@ def run_prepare(gh, environ):
         return {"outcome": "refused", "code": rejected.code}
     (fix_dir / "findings.json").write_bytes(data)
     (fix_dir / "policy.yml").write_bytes(policy)
-    print(f"EIP fix command: findings.json and the base policy ({policy_path} at {v['EIP_BASE_SHA']}) are in {fix_dir}.")
+    print(f"EIP fix command: findings.json, EIP's base policy and the repository policy ({policy_path} at {v['EIP_POLICY_SHA']}) are in {fix_dir}.")
     return {"outcome": "ready", "code": ""}
 
 
@@ -422,9 +441,24 @@ def run_propose(environ, run=subprocess.run):
             "--output", str(out_dir), "--checkout", str(checkout), "--requested-by", v["EIP_COMMENTER"]]
     for fp in v["EIP_FINDING_IDS"].split():
         args += ["--finding", fp]
-    env = {k: val for k, val in environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
-    env.update({"EIP_POLICY_PATH": str(fix_dir / "policy.yml"), "EIP_POLICY_SOURCE": "base", "EIP_OUTPUT": str(out_dir)})
-    env.pop("EIP_BASE_POLICY_PATH", None)
+    eip_policy = fix_dir / EIP_BASE_POLICY_NAME
+    if eip_policy.is_symlink() or not eip_policy.is_file():
+        print(f"::error title=EIP fix command::{REJECTIONS['no-eip-base-policy']}")
+        return {"outcome": "refused", "code": "no-eip-base-policy"}
+    dropped = ("GH_TOKEN", "GITHUB_TOKEN", "EIP_BASE_POLICY_PATH", "EIP_ORG_POLICY_PATH", "EIP_ORG_POLICY_SOURCE", "EIP_POLICY_OVERLAY")
+    env = {k: val for k, val in environ.items() if k not in dropped}
+    env.update({"EIP_POLICY_PATH": str(fix_dir / "policy.yml"), "EIP_POLICY_SOURCE": "base", "EIP_OUTPUT": str(out_dir),
+                "EIP_BASE_POLICY_PATH": str(eip_policy)})
+    # The organisation layer (prepare-org-policy.sh copied it under the runner's temporary folder) binds the fix run as it
+    # binds a review: its locked keys, such as ai.enabled or the allow-lists, cannot be loosened by the repository policy.
+    org_policy = environ.get("EIP_ORG_POLICY_PATH", "")
+    if org_policy:
+        org = Path(org_policy)
+        resolved = org.resolve()
+        if not org.is_absolute() or resolved == real_checkout or real_checkout in resolved.parents:
+            raise ConfigError("EIP_ORG_POLICY_PATH must be an absolute path outside the checkout")
+        env["EIP_ORG_POLICY_PATH"] = str(org)
+        env["EIP_ORG_POLICY_SOURCE"] = environ.get("EIP_ORG_POLICY_SOURCE", "")
     proposals = out_dir / PROPOSALS_NAME
     if proposals.is_file() or proposals.is_symlink():
         proposals.unlink()  # never upload a file that this run's Review Host did not write
@@ -461,7 +495,8 @@ def reply_body(v, suggested, not_suggested, parsed, renderer, catalogue):
         lines.append("")
         for item in suggested:
             span = f"line {item['line']}" if item["startLine"] == item["line"] else f"lines {item['startLine']} to {item['line']}"
-            lines.append(f"- {_rule_and_label(item['findingId'], parsed, renderer, catalogue)}: `{item['path']}` {span}")
+            # The path is escaped as text, not put in a code span, so no backtick, Markdown, link or mention in it takes effect.
+            lines.append(f"- {_rule_and_label(item['findingId'], parsed, renderer, catalogue)}: {markdown.md_escape(item['path'])} {span}")
     else:
         lines.append("EIP has no AI fix that it can show as a suggestion for this commit, so it posted no review.")
     if not_suggested:
@@ -470,9 +505,7 @@ def reply_body(v, suggested, not_suggested, parsed, renderer, catalogue):
             lines.append(f"- {_rule_and_label(item_id, parsed, renderer, catalogue)}: {text}")
         if len(not_suggested) > MAX_LISTED:
             lines.append(f"- and {len(not_suggested) - MAX_LISTED} more.")
-    lines += ["", f"<sub>A finding id is the finding's v2 fingerprint: 32 hexadecimal characters that stay the same when its lines move "
-                  f"(`fingerprintV2` in `findings.json`). The code in brackets after each reason is the reason code that the run's "
-                  f"records use. See [AI fix command]({FIX_DOC_URL}).</sub>"]
+    lines += ["", FOOTER]
     return "\n".join(lines) + "\n"
 
 
@@ -484,8 +517,7 @@ def refusal_body(code, skipped=(), detail=None):
     if skipped:
         lines += ["", "**Not eligible**", ""]
         lines += [f"- finding `{fp}`: {finding_reason_text(reason)}" for fp, reason in skipped]
-    lines += ["", f"<sub>A finding id is the finding's v2 fingerprint (`fingerprintV2` in `findings.json`); the code in brackets is the reason code. "
-                  f"See [AI fix command]({FIX_DOC_URL}).</sub>"]
+    lines += ["", FOOTER]
     return "\n".join(lines) + "\n"
 
 
