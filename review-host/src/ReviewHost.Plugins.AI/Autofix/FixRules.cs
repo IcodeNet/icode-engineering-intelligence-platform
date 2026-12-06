@@ -101,7 +101,7 @@ public static class FixPaths
         "**/Directory.Build.*", "**/Directory.Packages.props", "**/NuGet.config", "**/global.json", "**/*.sh", "**/*.ps1", "**/*.bat", "**/*.cmd",
         "**/conftest.py", "**/setup.py", "**/setup.cfg", "**/pyproject.toml", "**/tox.ini", "**/noxfile.py", "**/pytest.ini",
         "**/Dockerfile", "**/*.dockerfile", "**/docker-compose*.yml", "**/build.gradle*", "**/settings.gradle*", "**/pom.xml", "**/Rakefile",
-        "**/Gemfile", "**/Taskfile.yml", "**/justfile", "**/azure-pipelines.yml", "**/Jenkinsfile", "**/Jenkinsfile.*", "**/.gitlab-ci.yml",
+        "**/Gemfile", "**/Taskfile.yml", "**/justfile",
         "**/*.config.js", "**/*.config.ts", "**/*.config.mjs", "**/*.config.cjs", "**/*.config.mts", "**/*.config.cts",
         ".husky/**", "**/scripts/**", "**/tools/**",
         "**/test/**", "**/tests/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*"
@@ -112,6 +112,12 @@ public static class FixPaths
     [
         "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "packages.lock.json", "poetry.lock", "Cargo.lock", "go.sum"
     ];
+
+    /// <summary>
+    /// CI pipeline definitions outside <c>.github/</c>. They are always denied, like workflows, so no <c>ai.autofix.ciFiles</c> list can release them:
+    /// a pipeline file decides what CI runs with the repository's secrets.
+    /// </summary>
+    public static readonly IReadOnlyList<string> CiPipelineFiles = ["azure-pipelines.yml", ".gitlab-ci.yml", "Jenkinsfile"];
 
     /// <summary>The reason a fix may not change <paramref name="path"/>, or null when it may.</summary>
     public static string? Check(string path, FixLimits limits)
@@ -134,12 +140,14 @@ public static class FixPaths
         return path.Split('/').All(part => part.Length > 0 && part != "." && part != "..");
     }
 
-    /// <summary>True for anything under <c>.github/</c> (workflows and the policy), a <c>CODEOWNERS</c> file and a lockfile.</summary>
+    /// <summary>True for anything under <c>.github/</c> (workflows and the policy), a <c>CODEOWNERS</c> file, a lockfile and a CI pipeline definition (<see cref="CiPipelineFiles"/>, and <c>Jenkinsfile.*</c>).</summary>
     public static bool IsDenied(string path)
     {
         var name = path[(path.LastIndexOf('/') + 1)..];
         return path.StartsWith(".github/", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "CODEOWNERS", StringComparison.OrdinalIgnoreCase)
-            || Lockfiles.Contains(name, StringComparer.OrdinalIgnoreCase);
+            || Lockfiles.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || CiPipelineFiles.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || name.StartsWith("Jenkinsfile.", StringComparison.OrdinalIgnoreCase);
     }
 }

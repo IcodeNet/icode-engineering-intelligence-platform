@@ -147,7 +147,7 @@ FINDING_REASONS = {
     "not-eligible-no-location": "it has no file and line",
     "not-eligible-has-fix": "it already carries a rule-based fix, which EIP posts as a suggestion in the review",
     "finding-not-found": "it is not in the review run's findings",
-    "path-denied": "its file is one the fix command never changes (for example under `.github/`, a policy file, `CODEOWNERS` or a lockfile)",
+    "path-denied": "its file is one the fix command never changes (for example under `.github/`, a policy file, `CODEOWNERS`, a lockfile or a CI pipeline file such as `Jenkinsfile`)",
     "ci-file-denied": "its file is one that a build, test or CI step runs (for example `package.json`, a script or a test file)",
     "path-outside-checkout": "its path leads outside the checkout",
     "symlink": "its path is a symbolic link or passes through one",

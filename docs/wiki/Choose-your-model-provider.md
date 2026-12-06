@@ -69,7 +69,7 @@ Set the governance keys in a policy that a pull request cannot edit: the base co
 
 - `allowedProviders`, `allowedModels` and `allowedHosts` restrict where a diff may go. An empty list restricts nothing; to allow no provider, set `ai.enabled: false`.
 - `maxCostPerRun` caps a run.
-- The organisation policy preset `lockPresets: [security]` locks `ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts` and `ai.maxCostPerRun` against repository changes. See [Organisation policy](Organisation-policy.md).
+- The organisation policy preset `lockPresets: [security]` locks `ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts` and `ai.maxCostPerRun`, and the AI fix command's `ai.autofix.enabled` and `ai.autofix.ciFiles`, against repository changes. See [Organisation policy](Organisation-policy.md).
 - A governance key that cannot be read skips the review (`governance-invalid`) rather than allowing everything.
 
 A refusal makes no call, adds one Info `EIP-Config` finding that names the policy key, and records `Ai.Status: skipped` with the reason. It never fails a run. The reason codes are in [Troubleshooting](Troubleshooting.md#ai-review-reason-codes).

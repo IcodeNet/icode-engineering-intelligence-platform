@@ -102,11 +102,12 @@ A lock freezes a value; it does not choose it. The value that applies is the org
 | `inlineSuppressions` | `eip-ignore` markers in changed files, which hide findings (a secret scan finding too) unless the organisation policy sets `inlineSuppressions.enabled: false` |
 | `suppressions` | Policy suppressions that hide organisation findings |
 | `ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`, `ai.maxCostPerRun` | The governance of the AI review |
+| `ai.autofix.enabled`, `ai.autofix.ciFiles` | Turning on the [AI fix command](../fix-command.md) from a repository, or narrowing its list of files that a build, test or CI step runs, which a fix never changes. The command stays off unless the organisation policy sets `ai.autofix.enabled: true` |
 | `paths.exclude` | Excluding files from every check except the secret scan and ingested scanner results. A repository list of `**` hides the findings of architecture rules, organisation custom rules, PR risk and AI review. |
 
 The preset does not lock `report.annotations.minSeverity`, because that key changes only which findings Code Scanning shows (see [Code Scanning annotations](Policy-cookbook.md#code-scanning-annotations)); the gate and every other artefact keep every finding. List the key under `locked` to fix it across repositories.
 
-The preset does not lock the `ai.autofix` keys of the [AI fix command](../fix-command.md), which stays off unless a policy turns it on. To keep it off across repositories, set `ai.autofix.enabled: false` in the organisation policy and list `ai.autofix.enabled` under `locked`; to stop a repository from narrowing the built-in list of files that a fix never changes, list `ai.autofix.ciFiles`. A lock on `ai.autofix` covers every key of the fix command.
+Without the preset, list `ai.autofix.enabled` (with `ai.autofix.enabled: false` in the organisation policy) and `ai.autofix.ciFiles` under `locked` to get the same effect for the [AI fix command](../fix-command.md). A lock on `ai.autofix` covers every key of the command, its limits included.
 
 The preset adds to `locked`; both can be used together. `Locked` in `run-summary.json` lists the keys of the preset too. Without the preset, list each of these keys under `locked`.
 

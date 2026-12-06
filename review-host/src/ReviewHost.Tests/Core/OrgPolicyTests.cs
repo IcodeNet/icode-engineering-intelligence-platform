@@ -630,7 +630,7 @@ public class OrgPolicyTests : IDisposable
     {
         "secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly",
         "inlineSuppressions", "suppressions", "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun",
-        "paths.exclude"
+        "ai.autofix.enabled", "ai.autofix.ciFiles", "paths.exclude"
     };
 
     [Fact]
@@ -734,6 +734,26 @@ public class OrgPolicyTests : IDisposable
         Assert.Empty(ai.AllowedHosts);
         Assert.Null(ai.MaxCostPerRun);
         Assert.Equal("gpt-repo", ai.Model);
+    }
+
+    [Fact]
+    public void Preset_Security_KeepsTheAiFixCommandOff_AndTheBuiltInCiFileList()
+    {
+        var effective = Compose(
+            "ai:\n  autofix:\n    enabled: false\n",
+            "lockPresets: [security]\n",
+            "ai:\n  enabled: true\n  autofix:\n    enabled: true\n    ciFiles: []\n    maxFiles: 2\n",
+            out var violations);
+
+        Assert.Equal(new[] { "ai.autofix.enabled", "ai.autofix.ciFiles" }, violations.ToArray());
+        var autofix = PolicyLoader.LoadAutofix(effective);
+        Assert.False(autofix.Enabled);
+        Assert.Null(autofix.CiFiles);
+        Assert.Equal(2, autofix.MaxFiles);
+
+        // The organisation policy can still turn the command on for every repository.
+        var orgOn = Compose(null, "lockPresets: [security]\nai:\n  autofix:\n    enabled: true\n", "ai:\n  enabled: true\n", out _);
+        Assert.True(PolicyLoader.LoadAutofix(orgOn).Enabled);
     }
 
     [Fact]
