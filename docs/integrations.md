@@ -185,6 +185,8 @@ The reusable `eip-trend-report.yml` workflow lists the repository's `<artifact-p
 
 For scheduled reports that run in the target repository (a weekly repo health issue, and a daily delivery digest posted to Teams through Power Automate), see the [Reporting module](../reporting/README.md).
 
+The weekly repo health issue comes from the reusable `eip-repo-health.yml` workflow. A repository adds the short caller [repo-health-template.yml](repo-health-template.yml), which grants `contents: read` and `issues: write`; the workflow opens the issue and its comments with `gh`, creates its label when missing and closes last week's issue. See [Set up in two minutes](../reporting/repo-health/README.md#set-up-in-two-minutes).
+
 ---
 
 ## Optional extra: n8n

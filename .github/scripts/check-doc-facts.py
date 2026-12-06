@@ -38,6 +38,9 @@ patterns, then compared with what the Markdown pages state:
      the version that the code writes.
   10. The artefact table of docs/artefact-schemas.md: one row per run artefact
       with a published schema, with the version that its writer stamps.
+  11. The inputs of eip-repo-health.yml against the Inputs table of
+      reporting/repo-health/README.md, and the `with:` keys of every call of
+      that workflow in the docs and in docs/repo-health-template.yml.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
@@ -84,6 +87,9 @@ AI_FACTORY = "review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs
 POLICY_SCHEMA = "review-host/policy/policy.schema.json"
 WORKFLOW = ".github/workflows/eip-pr-review.yml"
 WORKITEMS_WORKFLOW = ".github/workflows/eip-findings-to-workitems.yml"
+REPO_HEALTH_WORKFLOW = ".github/workflows/eip-repo-health.yml"
+REPO_HEALTH_DOC = "reporting/repo-health/README.md"
+REPO_HEALTH_TEMPLATE = "docs/repo-health-template.yml"
 ACTION = "action.yml"
 CONSUMPTION_DOC = "docs/cross-repo-consumption.md"
 TROUBLESHOOTING_DOC = "docs/wiki/Troubleshooting.md"
@@ -495,6 +501,35 @@ def check_workitems_workflow(root, problems):
                 problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {WORKITEMS_WORKFLOW} does not define")
 
 
+def check_repo_health_workflow(root, problems):
+    lines = read_lines(root, REPO_HEALTH_WORKFLOW)
+    call = next((i for i, line in enumerate(lines) if re.match(r"^  workflow_call:\s*$", line)), None)
+    if call is None:
+        fail(REPO_HEALTH_WORKFLOW, None, "the workflow_call trigger")
+    inputs = yaml_block_keys(lines[call:], REPO_HEALTH_WORKFLOW, r"^    inputs:\s*$", 6)
+    doc = doc_lines(root, REPO_HEALTH_DOC)
+    documented = {}
+    for heading, header, rows in tables(doc):
+        if heading == "Inputs" and header and header[0].lower() == "input":
+            for number, cells in rows:
+                for name in ticks(cells[0]):
+                    documented[name] = number
+    if not documented:
+        fail(REPO_HEALTH_DOC, None, "the input table under the '## Inputs' heading")
+    for name, info in inputs.items():
+        if name not in documented:
+            problems.append(f"{REPO_HEALTH_WORKFLOW}:{info['line'] + call}: workflow input `{name}` is not in the Inputs table of {REPO_HEALTH_DOC}")
+    for name, number in documented.items():
+        if name not in inputs:
+            problems.append(f"{REPO_HEALTH_DOC}:{number}: documents workflow input `{name}`, which {REPO_HEALTH_WORKFLOW} does not define")
+    for path in doc_files(root) + [Path(root) / REPO_HEALTH_TEMPLATE]:
+        text = path.read_text(encoding="utf-8").splitlines()
+        for section_name, key, number in called_keys(text, r"eip-repo-health\.yml"):
+            if section_name == "secrets" or key not in inputs:
+                if IGNORE_MARKER not in text[number - 1]:
+                    problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {REPO_HEALTH_WORKFLOW} does not define")
+
+
 def check_action(root, problems):
     facts = action_facts(root)
     doc = doc_lines(root, CONSUMPTION_DOC)
@@ -682,7 +717,7 @@ def check_schemas_page(root, problems):
         problems.append(f"{SCHEMAS_DOC}: the artefact table has no row for {name}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_repo_health_workflow, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):

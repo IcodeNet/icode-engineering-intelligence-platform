@@ -29,7 +29,7 @@ On every pull request:
 | AI review | [Choose your model provider](wiki/Choose-your-model-provider.md), [AI providers](ai-providers.md), [Azure AI setup](azure-ai-setup.md) |
 | Moving from advisory to gating | [Adoption 2: Enforce](wiki/Adoption-2-Enforce.md) |
 | Issues, work items and follow-on workflows | [integrations.md](integrations.md) |
-| Weekly repo-health report | [reporting/README.md](../reporting/README.md) |
+| Weekly repo-health report | Copy [repo-health-template.yml](repo-health-template.yml), which calls the reusable `eip-repo-health.yml`; see [Set up in two minutes](../reporting/repo-health/README.md#set-up-in-two-minutes) |
 | Something went wrong | [Troubleshooting](wiki/Troubleshooting.md) |
 
 ## Worked example
