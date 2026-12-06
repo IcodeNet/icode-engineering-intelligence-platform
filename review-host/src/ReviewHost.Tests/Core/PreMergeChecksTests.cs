@@ -198,14 +198,14 @@ public class PreMergeChecksTests : IDisposable
 
     [Theory]
     [InlineData("<img src=x onerror=alert(1)> | `rm -rf` @acme-co/admins https://evil.example\n## [x](javascript:alert(1))")]
-    [InlineData("</details><summary>spoof</summary>\r\n| a | b | <!-- REVIEW_HOST_REPORT -->")]
-    [InlineData("feat: ‮gnp.exe​ @acme-co/admins &#64;octocat www.evil.example ACME-42")]
+    [InlineData("</details><summary>spoof</summary>\r\n| a | b |\u2028<!-- REVIEW_HOST_REPORT -->")]
+    [InlineData("feat: \u202Egnp.exe\u200B @acme-co/admins &#64;octocat www.evil.example ACME-42")]
     public void HostileTitleAndDescription_AreNeverEchoed(string hostile)
     {
         var lines = RunAndRender(AllOn, hostile, hostile, MinorGate);
         var text = string.Join("\n", lines);
         Assert.Equal(3, Rows(lines).Count);
-        foreach (var fragment in new[] { "img", "onerror", "rm -rf", "acme-co", "evil", "javascript", "spoof", "REVIEW_HOST_REPORT", "octocat", "gnp", "ACME-42", "@", "`", "‮", "​", " ", "\r" })
+        foreach (var fragment in new[] { "img", "onerror", "rm -rf", "acme-co", "evil", "javascript", "spoof", "REVIEW_HOST_REPORT", "octocat", "gnp", "ACME-42", "@", "`", "\u202E", "\u200B", "\u2028", "\r" })
             Assert.DoesNotContain(fragment, text, StringComparison.Ordinal);
         Assert.Equal(1, lines.Count(l => l == "</details>"));
         foreach (var row in Rows(lines))
@@ -215,7 +215,7 @@ public class PreMergeChecksTests : IDisposable
     [Fact]
     public void HostileCells_AreFoldedCutAndEscaped()
     {
-        var hostile = "a | b\n<script>x</script> `code` @acme-co/admins [link](https://evil.example) www.evil.example ​#12 " + new string('z', 400);
+        var hostile = "a | b\n<script>x</script> `code` @acme-co/admins [link](https://evil.example) www.evil.example \u200B#12 " + new string('z', 400);
         var lines = new List<string>();
         PreMergeChecksMarkdown.AppendSection(lines, new PreMergeCheckList([new PreMergeCheck(hostile, PreMergeCheckResult.Warning, hostile)]));
         var row = Assert.Single(Rows(lines));
@@ -228,7 +228,7 @@ public class PreMergeChecksTests : IDisposable
         Assert.Contains("https\\://", row);
         Assert.Contains("www\\.", row);
         Assert.Contains("\\[link\\]", row);
-        Assert.DoesNotContain("​", row);
+        Assert.DoesNotContain("\u200B", row);
         Assert.DoesNotContain("\n", row);
         Assert.Contains("…", row);
         Assert.DoesNotContain(new string('z', 400), row);
