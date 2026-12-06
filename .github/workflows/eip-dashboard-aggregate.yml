@@ -34,9 +34,8 @@ on:
         default: data
         type: string
       eip-ref:
-        description: "Tag or commit SHA of the EIP repository to take the script and schema from. Use the same value as in the caller's uses: line. Empty uses the default branch."
-        required: false
-        default: ""
+        description: "Tag or commit SHA of the EIP repository to take the script and schema from. Use the same value as in the caller's uses: line."
+        required: true
         type: string
     secrets:
       app-client-id:
@@ -163,7 +162,9 @@ jobs:
             --staged "${RUNNER_TEMP}/eip-dashboard/staged" --out "${EIP_OUTPUT_DIR}"
 
       # Only the output folder is staged, so the EIP checkout is never committed.
+      # A push needs a branch; a run on a tag commits nothing.
       - name: Commit the dataset
+        if: github.ref_type == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
           EIP_BRANCH: ${{ github.ref_name }}

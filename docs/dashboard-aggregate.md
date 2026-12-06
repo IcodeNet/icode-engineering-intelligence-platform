@@ -26,7 +26,7 @@ If a ruleset protects the default branch of the dashboard repository, allow the 
 | `review-workflow` | `eip-review.yml` | File name of the caller workflow that runs the EIP review in those repositories |
 | `days` | `30` | Lookback window in days, 1 to 90. Artefacts are kept for the retention the review workflow sets, so a longer window finds only the records that remain |
 | `output-dir` | `data` | Folder of the dashboard repository that holds the dataset; relative, without `..` or a leading `.` |
-| `eip-ref` | empty | Tag or commit SHA of the EIP repository to take the script and schema from; use the same value as in the `uses:` line |
+| `eip-ref` | (required) | Tag or commit SHA of the EIP repository to take the script and schema from; use the same value as in the `uses:` line, so no unpinned code runs with write access |
 
 | Secret | What it is |
 |--------|------------|
@@ -37,7 +37,7 @@ The output `records-accepted` is the number of records accepted in the run.
 
 ## What it does
 
-The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and commits it with the message `Update EIP dashboard data`. When nothing changed, it commits nothing.
+The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and commits it with the message `Update EIP dashboard data`. When nothing changed, or the caller runs on a tag rather than a branch, it commits nothing.
 
 ## Dataset
 
@@ -50,14 +50,14 @@ data/
       7000000002-2.json
 ```
 
-- `data/<owner>/<repo>/<runId>-<attempt>.json` is one validated record, written as sorted, indented JSON. A record that is already there is left as it is, so a re-run gives the same files. Records are never deleted; a record that leaves the window stays in the dataset.
+- `data/<owner>/<repo>/<runId>-<attempt>.json` holds `record`, one validated record, and `source`, what the Actions API says about its run (`repository`, `runId`, `latestAttempt`, `runCreatedAt`, `runUpdatedAt`, `headSha` and `event`), written as sorted, indented JSON. A record that is already there is left as it is, so a re-run gives the same files. Records are never deleted; a record that leaves the window stays in the dataset.
 - `data/index.json` holds `schemaVersion` (`1.0`) and `repositories`, one entry per listed repository and per repository folder in the dataset, sorted by name:
 
 | Property | What it holds |
 |----------|---------------|
 | `repository` | `owner/name` |
 | `records` | Number of records in the dataset |
-| `lastRun` | `runId`, `runAttempt`, `timestamp`, `event`, `pullRequest` and `headSha` of the newest record by timestamp, or `null` when there is none |
+| `lastRun` | `runId`, `runAttempt`, `runCreatedAt`, `timestamp`, `event`, `pullRequest` and `headSha` of the record whose run the Actions API created last (never by the record's own time), or `null` when there is none |
 | `eipVersion`, `lastGate`, `lastRiskTier` | The EIP version, the gate (`result` and `gatePassed`) and the risk tier of that record, or `null` |
 | `totals` | Over all records: `gatePass`, `gateFail` and `gateAdvisory` runs, and the sums of `activeFindings`, `totalFindings` and `suppressedFindings` |
 
@@ -67,10 +67,12 @@ The index has no generation time, so an unchanged dataset gives an unchanged ind
 
 A record comes from a run in another repository, so the workflow treats it as data:
 
-- **Caps.** At most 200 records per repository and 2,000 per run, newest first; an archive of at most 2 MiB plus zip overhead, holding exactly one member, `dashboard-record.json`, which is not a symbolic link and at most 2 MiB; strings of at most 4,000 characters, at most 10,000 `details` entries and 500 keys per count map.
-- **Strict validation.** Strict UTF-8 JSON with no duplicate keys, `NaN` or `Infinity`; `schemaVersion` with major version 1; every type, required property, pattern and date-time of [the schema](../schemas/dashboard-record.schema.json). The record must name the repository it was downloaded from (or none), the run it came from, and an attempt no higher than the run's.
-- **Refusals.** A record that fails is not written. The job summary lists each refusal with the repository, run, artefact and a reason, for example `too-large`, `unexpected-members`, `not-json`, `schema-version`, `schema:$.gate:required`, `repository-mismatch` or `run-mismatch`. A repository that cannot be listed is reported as `listing-failed` and the other repositories go on.
+- **Caps.** At most 1,000 runs and 1,000 artefacts listed per repository (a listing that reaches the cap is reported as `listing-capped`); at most 200 records per repository and 2,000 per run, newest first; an archive of at most 2 MiB plus zip overhead, holding exactly one member, `dashboard-record.json`, which is not a symbolic link and at most 2 MiB; strings of at most 4,000 characters, at most 10,000 `details` entries and 500 keys per count map.
+- **Strict validation.** Strict UTF-8 JSON with no duplicate keys, `NaN` or `Infinity`; `schemaVersion` with major version 1; every type, required property, pattern and date-time of [the schema](../schemas/dashboard-record.schema.json); the values listed there for `event`, `riskTier` and `gate.result`, with `gatePassed` agreeing with a `pass` or `fail`; every number from 0 to 10^9.
+- **Bound to the run.** A pull request can upload its own record, so every record must agree with what the Actions API says about the run it came from: the same repository (never `null`), run id, `event` and `headSha` (`headSha` may be `null` only for `other`), an attempt no higher than the run's, and a `timestamp` between the run's creation and last update, within 10 minutes. The index orders runs by the API's creation time, so a record cannot claim to be the newest.
+- **Refusals.** A record that fails is not written. The job summary lists each refusal with the repository, run, artefact and a reason, for example `too-large`, `unexpected-members`, `not-json`, `schema-version`, `schema:$.gate:required`, `schema:$.counts.activeFindings:range`, `repository-mismatch`, `run-mismatch`, `event-mismatch`, `head-sha-mismatch` or `timestamp-outside-run`. A repository that cannot be listed is reported as `listing-failed` and the other repositories go on.
 - **Normalised.** Properties the schema does not describe are dropped, and every string and map key has invisible, bidirectional and control characters removed again.
+- **No symbolic links.** The dataset is never written through a symbolic link, at a file or at a folder.
 - **Never run or followed.** Nothing in a record is executed, and no link or path in it is opened or fetched.
 - **Details as written.** `details` is kept as the record has it: a list stays a list, and `null` (when the repository sets `dashboard.details: false`) stays `null`.
 

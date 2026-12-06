@@ -47,6 +47,11 @@ FILE_PATTERN = re.compile(r"^([0-9]{1,20})-([0-9]{1,3})\.json\Z")
 ID_PATTERN = re.compile(r"^[0-9]{1,20}\Z")
 DATE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})\Z")
 DROPPED = ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn")
+SHA_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
+MAX_INT = 10 ** 9
+SKEW = datetime.timedelta(minutes=10)
+ENUMS = {"event": ("pull_request", "merge_group", "other"), "riskTier": ("Low", "Medium", "High", "Critical")}
+GATE_RESULTS = {"pass": True, "fail": False, "advisory": None}
 
 
 class AggregateError(Exception):
@@ -142,6 +147,8 @@ def check(value, spec, schema, where):
     kinds = _types_of(spec)
     if kinds and not any(_matches(value, k) for k in kinds):
         raise Refused("schema:{}:type".format(where))
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and not 0 <= value <= MAX_INT:
+        raise Refused("schema:{}:range".format(where))
     if isinstance(value, str):
         if len(value) > MAX_STRING:
             raise Refused("schema:{}:too-long".format(where))
@@ -176,14 +183,24 @@ def check(value, spec, schema, where):
     return value
 
 
-def valid_time(value):
-    if not DATE_TIME.match(value):
-        return False
+def parse_time(value):
+    """Return an aware datetime for an ISO 8601 time with a zone, or None."""
+    if not isinstance(value, str) or not DATE_TIME.match(value):
+        return None
     try:
-        datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", value).replace("Z", "+00:00"))
+        return datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", value).replace("Z", "+00:00"))
     except ValueError:
-        return False
-    return True
+        return None
+
+
+def valid_time(value):
+    return parse_time(value) is not None
+
+
+def run_event(event):
+    """Map a workflow run event to the record's event."""
+    return "pull_request" if event in ("pull_request", "pull_request_target") else \
+        "merge_group" if event == "merge_group" else "other"
 
 
 def _no_duplicates(pairs):
@@ -199,8 +216,11 @@ def _no_constants(name):
     raise Refused("not-json")
 
 
-def validate_record(data, repo, run_id, max_attempt, schema):
-    """Return the cleaned record, or raise Refused with a reason code."""
+def validate_record(data, source, schema):
+    """Return the cleaned record, or raise Refused with a reason code.
+
+    source is what the Actions API says about the run: repository, runId, latestAttempt, runCreatedAt,
+    runUpdatedAt, headSha and event. The record must agree with it."""
     if len(data) > RECORD_CAP:
         raise Refused("too-large")
     try:
@@ -217,14 +237,39 @@ def validate_record(data, repo, run_id, max_attempt, schema):
     if not isinstance(version, str) or not re.match(r"^1\.[0-9]+\Z", version):
         raise Refused("schema-version")
     cleaned = check(record, schema, schema, "$")
-    if cleaned.get("repository") is not None and cleaned["repository"].lower() != repo.lower():
+    for key, allowed in ENUMS.items():
+        if cleaned[key] not in allowed:
+            raise Refused("schema:$.{}:enum".format(key))
+    gate = cleaned["gate"]
+    if gate["result"] not in GATE_RESULTS or GATE_RESULTS[gate["result"]] not in (None, gate["gatePassed"]):
+        raise Refused("schema:$.gate.result:enum")
+    if not isinstance(cleaned.get("repository"), str) or cleaned["repository"].lower() != source["repository"].lower():
         raise Refused("repository-mismatch")
-    if cleaned.get("runId") != str(run_id):
+    if cleaned.get("runId") != source["runId"]:
         raise Refused("run-mismatch")
     attempt = cleaned.get("runAttempt")
-    if not isinstance(attempt, int) or not 1 <= attempt <= min(max_attempt, MAX_ATTEMPT):
+    if not isinstance(attempt, int) or not 1 <= attempt <= min(source["latestAttempt"], MAX_ATTEMPT):
         raise Refused("attempt-invalid")
+    if cleaned["event"] != source["event"]:
+        raise Refused("event-mismatch")
+    if cleaned.get("headSha") != source["headSha"] and (cleaned["event"] != "other" or cleaned.get("headSha") is not None):
+        raise Refused("head-sha-mismatch")
+    when, start, end = (parse_time(cleaned["timestamp"]), parse_time(source["runCreatedAt"]),
+                        parse_time(source["runUpdatedAt"]))
+    if start is None or end is None or not start - SKEW <= when <= end + SKEW:
+        raise Refused("timestamp-outside-run")
     return cleaned
+
+
+def source_ok(source):
+    """True when a stored source block has the shape list_runs gives it."""
+    return (isinstance(source, dict) and isinstance(source.get("repository"), str)
+            and REPO_PATTERN.match(source["repository"]) and isinstance(source.get("runId"), str)
+            and ID_PATTERN.match(source["runId"]) and isinstance(source.get("latestAttempt"), int)
+            and not isinstance(source["latestAttempt"], bool) and source["latestAttempt"] >= 1
+            and parse_time(source.get("runCreatedAt")) is not None and parse_time(source.get("runUpdatedAt")) is not None
+            and isinstance(source.get("headSha"), str) and SHA_PATTERN.match(source["headSha"])
+            and source.get("event") in ENUMS["event"])
 
 
 def extract_member(archive):
@@ -253,8 +298,8 @@ def extract_member(archive):
     return data
 
 
-def list_pages(gh, path, key):
-    """Yield the items of a paged listing, at most MAX_PAGES pages."""
+def list_pages(gh, path, key, capped):
+    """Yield the items of a paged listing, at most MAX_PAGES pages; appends key to capped when the cap ends it."""
     for page in range(1, MAX_PAGES + 1):
         data = gh.get_json("{}&per_page={}&page={}".format(path, PAGE_SIZE, page))
         items = data.get(key) if isinstance(data, dict) else None
@@ -265,25 +310,28 @@ def list_pages(gh, path, key):
                 yield item
         if len(items) < PAGE_SIZE:
             return
+    capped.append(key)
 
 
-def list_runs(gh, repo, workflow, cutoff):
-    """Return {run id: latest attempt} of the completed review workflow runs created since cutoff."""
+def list_runs(gh, repo, workflow, cutoff, capped):
+    """Return {run id: source} of the completed review workflow runs created since cutoff."""
     path = "repos/{}/actions/workflows/{}/runs?status=completed&created=%3E%3D{}".format(
         repo, workflow, cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"))
     runs = {}
-    for item in list_pages(gh, path, "workflow_runs"):
-        run_id, attempt = str(item.get("id")), item.get("run_attempt")
-        if ID_PATTERN.match(run_id) and isinstance(attempt, int) and not isinstance(attempt, bool) and attempt >= 1:
-            runs[run_id] = attempt
+    for item in list_pages(gh, path, "workflow_runs", capped):
+        source = {"repository": repo, "runId": str(item.get("id")), "latestAttempt": item.get("run_attempt"),
+                  "runCreatedAt": item.get("created_at"), "runUpdatedAt": item.get("updated_at"),
+                  "headSha": item.get("head_sha"), "event": run_event(item.get("event"))}
+        if source_ok(source):
+            runs[source["runId"]] = source
     return runs
 
 
-def list_records(gh, repo, prefix, runs):
+def list_records(gh, repo, prefix, runs, capped):
     """Return the unexpired dashboard-record artefacts of the given runs, newest first."""
     path = "repos/{}/actions/artifacts?name={}-dashboard-record".format(repo, prefix)
     found = []
-    for item in list_pages(gh, path, "artifacts"):
+    for item in list_pages(gh, path, "artifacts", capped):
         run = item.get("workflow_run")
         run_id = str(run.get("id")) if isinstance(run, dict) else ""
         artefact_id, size = str(item.get("id")), item.get("size_in_bytes")
@@ -296,10 +344,14 @@ def list_records(gh, repo, prefix, runs):
     return found
 
 
-def write_if_changed(path, data):
-    """Write data unless the file already holds it. Returns True when the file changed."""
-    if path.is_symlink():
-        raise AggregateError("{} is a symbolic link".format(path.name))
+def write_if_changed(path, data, root):
+    """Write data unless the file already holds it. Returns True when the file changed.
+
+    Refuses a symbolic link at the file or at any folder from root down to it."""
+    root, path = Path(root), Path(path)
+    for part in [root] + [root.joinpath(*path.relative_to(root).parts[:i]) for i in range(1, len(path.relative_to(root).parts) + 1)]:
+        if part.is_symlink():
+            raise AggregateError("{} is a symbolic link".format(part.name))
     if path.is_file() and path.read_bytes() == data:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -322,12 +374,17 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
     if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 90:
         raise AggregateError("days must be a whole number from 1 to 90")
     cutoff = (now or datetime.datetime.now(datetime.timezone.utc)) - datetime.timedelta(days=days)
-    counts = {"repositories": len(repos), "accepted": 0, "refused": 0, "repositoriesFailed": 0, "overLimit": 0}
+    counts = {"repositories": len(repos), "accepted": 0, "refused": 0, "repositoriesFailed": 0, "overLimit": 0,
+              "listingsCapped": 0}
     refusals = []
     for repo in repos:
+        capped = []
         try:
-            runs = list_runs(gh, repo, workflow, cutoff)
-            artefacts = list_records(gh, repo, prefix, runs) if runs else []
+            runs = list_runs(gh, repo, workflow, cutoff, capped)
+            artefacts = list_records(gh, repo, prefix, runs, capped) if runs else []
+            for key in capped:
+                counts["listingsCapped"] += 1
+                refusals.append((repo, "-", "-", "listing-capped: {} stopped at {} items".format(key, MAX_PAGES * PAGE_SIZE)))
         except AggregateError as error:
             counts["repositoriesFailed"] += 1
             refusals.append((repo, "-", "-", "listing-failed: " + clean(str(error))[:120]))
@@ -342,37 +399,43 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
                     archive = gh.get_bytes("repos/{}/actions/artifacts/{}/zip".format(repo, artefact["id"]))
                 except AggregateError:
                     raise Refused("download-failed")
-                record = validate_record(extract_member(archive), repo, artefact["run"], runs[artefact["run"]], schema)
+                source = runs[artefact["run"]]
+                record = validate_record(extract_member(archive), source, schema)
             except Refused as reason:
                 counts["refused"] += 1
                 refusals.append((repo, artefact["run"], artefact["id"], str(reason)))
                 continue
             owner, name = repo.split("/")
             target = Path(dest) / owner / name / "{}-{}.json".format(artefact["run"], record["runAttempt"])
-            write_if_changed(target, encode(record))
+            write_if_changed(target, encode({"record": record, "source": source}), dest)
             counts["accepted"] += 1
     return counts, refusals
 
 
 def load_dir(folder, schema, repo):
-    """Return the valid records of one repository folder as [(record, file name)], warning about invalid files."""
+    """Return the valid entries ({"record", "source"}) of one repository folder, warning about invalid files."""
     found = []
-    for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+    for path in sorted(folder.iterdir()) if folder.is_dir() and not folder.is_symlink() else []:
         match = FILE_PATTERN.match(path.name)
         if not match or path.is_symlink() or not path.is_file():
             continue
         try:
-            record = validate_record(path.read_bytes(), repo, match.group(1), int(match.group(2)), schema)
+            entry = json.loads(path.read_bytes()[:RECORD_CAP * 2], object_pairs_hook=_no_duplicates)
+            source = entry.get("source") if isinstance(entry, dict) else None
+            if not source_ok(source) or source["repository"].lower() != repo.lower() or source["runId"] != match.group(1):
+                raise Refused("source-invalid")
+            record = validate_record(encode(entry.get("record")), source, schema)
             if record["runAttempt"] != int(match.group(2)):
                 raise Refused("attempt-invalid")
-        except Refused as reason:
+        except (Refused, ValueError, RecursionError) as reason:
             print("::warning title=EIP dashboard::{}/{} is not used ({})".format(repo, path.name, reason))
             continue
-        found.append((record, path.name))
+        found.append({"record": record, "source": source, "name": path.name})
     return found
 
 
-def summarise(repo, records):
+def summarise(repo, entries):
+    records = [e["record"] for e in entries]
     entry = {"repository": repo, "records": len(records), "lastRun": None, "eipVersion": None, "lastGate": None,
              "lastRiskTier": None, "totals": {"gatePass": 0, "gateFail": 0, "gateAdvisory": 0, "activeFindings": 0,
                                               "totalFindings": 0, "suppressedFindings": 0}}
@@ -384,8 +447,10 @@ def summarise(repo, records):
         for key in ("activeFindings", "totalFindings", "suppressedFindings"):
             totals[key] += record["counts"][key]
     if records:
-        last = max(records, key=lambda r: (r["timestamp"], int(r["runId"]), r["runAttempt"]))
-        entry["lastRun"] = {k: last.get(k) for k in ("runId", "runAttempt", "timestamp", "event", "pullRequest", "headSha")}
+        last = max(entries, key=lambda e: (parse_time(e["source"]["runCreatedAt"]), int(e["source"]["runId"]),
+                                           e["record"]["runAttempt"]))
+        last = dict(last["record"], runCreatedAt=last["source"]["runCreatedAt"])
+        entry["lastRun"] = {k: last.get(k) for k in ("runId", "runAttempt", "runCreatedAt", "timestamp", "event", "pullRequest", "headSha")}
         entry["eipVersion"] = last.get("eipVersion")
         entry["lastGate"] = {"result": last["gate"]["result"], "gatePassed": last["gate"]["gatePassed"]}
         entry["lastRiskTier"] = last["riskTier"]
@@ -398,8 +463,9 @@ def merge(staged, out, repos, schema):
     counts = {"written": 0, "unchanged": 0}
     for repo in repos:
         owner, name = repo.split("/")
-        for record, file_name in load_dir(staged / owner / name, schema, repo):
-            if write_if_changed(out / owner / name / file_name, encode(record)):
+        for entry in load_dir(staged / owner / name, schema, repo):
+            if write_if_changed(out / owner / name / entry["name"], encode({"record": entry["record"],
+                                                                             "source": entry["source"]}), out):
                 counts["written"] += 1
             else:
                 counts["unchanged"] += 1
@@ -413,8 +479,8 @@ def merge(staged, out, repos, schema):
     for key in sorted(known):
         repo = known[key]
         owner, name = repo.split("/")
-        entries.append(summarise(repo, [r for r, _ in load_dir(out / owner / name, schema, repo)]))
-    write_if_changed(out / "index.json", encode({"schemaVersion": "1.0", "repositories": entries}))
+        entries.append(summarise(repo, load_dir(out / owner / name, schema, repo)))
+    write_if_changed(out / "index.json", encode({"schemaVersion": "1.0", "repositories": entries}), out)
     counts["repositories"] = len(entries)
     return counts
 

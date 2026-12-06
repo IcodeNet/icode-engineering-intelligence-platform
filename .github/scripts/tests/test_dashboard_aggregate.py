@@ -31,6 +31,13 @@ DOC = ROOT / "docs" / "dashboard-aggregate.md"
 REPO = "acme-co/acme-orders-web"
 OTHER = "acme-co/acme-billing-api"
 NOW = datetime.datetime(2030, 1, 31, 12, 0, 0, tzinfo=datetime.timezone.utc)
+SHA = "a" * 40
+RUN_CREATED, RUN_UPDATED = "2030-01-20T09:00:00Z", "2030-01-25T00:00:00Z"
+
+
+def source(run_id="101", attempt=1, created=RUN_CREATED, updated=RUN_UPDATED, sha=SHA, event="pull_request", repo=REPO):
+    return {"repository": repo, "runId": run_id, "latestAttempt": attempt, "runCreatedAt": created,
+            "runUpdatedAt": updated, "headSha": sha, "event": event}
 
 
 def record(run_id="101", attempt=1, repo=REPO, gate="pass", active=2, timestamp="2030-01-20T10:00:00Z", details="list"):
@@ -65,17 +72,18 @@ class FakeGh:
     """Serves runs and artefacts per repository; records every path asked for."""
 
     def __init__(self):
-        self.runs = {}        # repo -> list of (run id, attempt)
+        self.runs = {}        # repo -> list of run objects
         self.artefacts = {}   # repo -> list of (artefact id, run id, created, size)
         self.zips = {}        # artefact id -> bytes
         self.fail = set()
         self.calls = []
 
-    def add(self, repo, run_id, payload, attempt=1, artefact_id=None, size=None, created="2030-01-20T10:00:00Z"):
+    def add(self, repo, run_id, payload, attempt=1, artefact_id=None, size=None, created="2030-01-20T10:00:00Z",
+            run_created=RUN_CREATED, run_updated=RUN_UPDATED, sha=SHA, event="pull_request"):
         artefact_id = artefact_id or str(9000 + len(self.zips))
-        self.runs.setdefault(repo, [])
-        if (run_id, attempt) not in self.runs[repo]:
-            self.runs[repo] = [r for r in self.runs[repo] if r[0] != run_id] + [(run_id, attempt)]
+        run = {"id": int(run_id), "run_attempt": attempt, "created_at": run_created, "updated_at": run_updated,
+               "head_sha": sha, "event": event}
+        self.runs[repo] = [r for r in self.runs.get(repo, []) if r["id"] != int(run_id)] + [run]
         body = zipped(payload)
         self.zips[artefact_id] = body
         self.artefacts.setdefault(repo, []).append((artefact_id, run_id, created, size if size is not None else len(body)))
@@ -92,7 +100,7 @@ class FakeGh:
         if repo in self.fail:
             raise agg.AggregateError("HTTP 404: Not Found")
         if "/runs?" in path:
-            runs = [{"id": int(r), "run_attempt": a} for r, a in self.runs.get(repo, [])]
+            runs = self.runs.get(repo, [])
             return {"total_count": len(runs), "workflow_runs": self._page(path, runs)}
         items = [{"id": int(i), "name": "eip-dashboard-record", "expired": False, "size_in_bytes": s, "created_at": c,
                   "workflow_run": {"id": int(r)}} for i, r, c, s in self.artefacts.get(repo, [])]
@@ -147,13 +155,13 @@ class RepoListTests(unittest.TestCase):
 
 
 class ValidateTests(unittest.TestCase):
-    def valid(self, rec, run_id="101", attempt=1):
-        return agg.validate_record(json.dumps(rec).encode("utf-8"), REPO, run_id, attempt, SCHEMA)
+    def valid(self, rec, src=None):
+        return agg.validate_record(json.dumps(rec).encode("utf-8"), src or source(), SCHEMA)
 
-    def reason(self, data, run_id="101", attempt=1):
+    def reason(self, data, src=None):
         data = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
         with self.assertRaises(agg.Refused) as caught:
-            agg.validate_record(data, REPO, run_id, attempt, SCHEMA)
+            agg.validate_record(data, src or source(), SCHEMA)
         return str(caught.exception)
 
     def test_valid_record_round_trips(self):
@@ -171,6 +179,9 @@ class ValidateTests(unittest.TestCase):
             "duplicate-key": b'{"schemaVersion": "1.0", "schemaVersion": "1.0"}',
             "schema-version": dict(record(), schemaVersion="2.0"),
             "repository-mismatch": record(repo="other-co/other-repo"),
+            "event-mismatch": dict(record(), event="merge_group"),
+            "head-sha-mismatch": dict(record(), headSha="b" * 40),
+            "timestamp-outside-run": record(timestamp="9999-12-31T00:00:00Z"),
             "run-mismatch": record(run_id="999"),
             "attempt-invalid": record(attempt=3),
         }
@@ -198,6 +209,36 @@ class ValidateTests(unittest.TestCase):
         rec["ai"]["estimatedCost"] = 1e999
         self.assertEqual(self.reason(json.dumps(rec).replace("Infinity", "1e999").encode()), "schema:$.ai.estimatedCost:type")
 
+    def test_forged_record_cannot_poison(self):
+        self.assertEqual(self.reason(dict(record(), repository=None)), "repository-mismatch")
+        self.assertEqual(self.reason(record(timestamp="2030-01-20T08:49:00Z")), "timestamp-outside-run")
+        self.assertEqual(self.valid(record(timestamp="2030-01-20T08:51:00Z"))["timestamp"], "2030-01-20T08:51:00Z")
+        self.assertEqual(self.reason(dict(record(), headSha=None)), "head-sha-mismatch")
+        other = dict(record(), event="other", headSha=None)
+        self.assertEqual(self.valid(other, source(event="other"))["headSha"], None)
+        for path, value in ((("counts", "activeFindings"), -1), (("counts", "totalFindings"), 10 ** 9 + 1),
+                            (("ai", "estimatedCost"), -0.5), (("riskScore",), -3)):
+            rec = record()
+            target = rec
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            self.assertEqual(self.reason(rec), "schema:$.{}:range".format(".".join(path)))
+        rec = record()
+        rec["counts"]["totalFindings"] = 10 ** 9
+        self.assertEqual(self.valid(rec)["counts"]["totalFindings"], 10 ** 9)
+
+    def test_enums_enforced(self):
+        self.assertEqual(self.reason(dict(record(), riskTier="Extreme")), "schema:$.riskTier:enum")
+        self.assertEqual(self.reason(dict(record(), event="push"), source(event="other")), "schema:$.event:enum")
+        self.assertEqual(self.reason(dict(record(), gate={"result": "maybe", "gatePassed": True})), "schema:$.gate.result:enum")
+        self.assertEqual(self.reason(dict(record(), gate={"result": "pass", "gatePassed": False})), "schema:$.gate.result:enum")
+        self.assertEqual(self.valid(dict(record(), gate={"result": "advisory", "gatePassed": False}))["gate"]["result"], "advisory")
+
+    def test_run_event_mapping(self):
+        self.assertEqual([agg.run_event(e) for e in ("pull_request", "pull_request_target", "merge_group", "push", None)],
+                         ["pull_request", "pull_request", "merge_group", "other", "other"])
+
     def test_oversized_record_refused(self):
         self.assertEqual(self.reason(b" " * (agg.RECORD_CAP + 1)), "too-large")
 
@@ -222,6 +263,21 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaises(agg.Refused) as caught:
                 agg.extract_member(data)
             self.assertEqual(str(caught.exception), reason)
+        link = zipfile.ZipInfo("dashboard-record.json")
+        link.external_attr = (0o120777 << 16)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(link, b"/etc/passwd")
+        with self.assertRaises(agg.Refused) as caught:
+            agg.extract_member(buf.getvalue())
+        self.assertEqual(str(caught.exception), "symlink-member")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("dashboard-record.json", b" " * (agg.RECORD_CAP + 1))
+        self.assertLess(len(buf.getvalue()), agg.RECORD_CAP)
+        with self.assertRaises(agg.Refused) as caught:
+            agg.extract_member(buf.getvalue())
+        self.assertEqual(str(caught.exception), "too-large")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("dashboard-record.json", b"{}")
@@ -240,7 +296,9 @@ class FetchMergeTests(Base):
         self.assertEqual(merged["written"], 2)
         folder = self.out / "acme-co" / "acme-orders-web"
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["101-1.json", "102-2.json"])
-        self.assertIsNone(json.loads((folder / "102-2.json").read_text())["details"])
+        stored = json.loads((folder / "102-2.json").read_text())
+        self.assertIsNone(stored["record"]["details"])
+        self.assertEqual(stored["source"], source("102", attempt=2))
         index = json.loads((self.out / "index.json").read_text())
         self.assertEqual(index["schemaVersion"], "1.0")
         entry = index["repositories"][0]
@@ -248,6 +306,7 @@ class FetchMergeTests(Base):
         self.assertEqual(entry["records"], 2)
         self.assertEqual(entry["lastRun"]["runId"], "102")
         self.assertEqual(entry["lastRun"]["runAttempt"], 2)
+        self.assertEqual(entry["lastRun"]["runCreatedAt"], RUN_CREATED)
         self.assertEqual(entry["lastGate"], {"result": "fail", "gatePassed": False})
         self.assertEqual(entry["eipVersion"], "1.6.0")
         self.assertEqual(entry["totals"], {"gatePass": 1, "gateFail": 1, "gateAdvisory": 0, "activeFindings": 7,
@@ -266,6 +325,35 @@ class FetchMergeTests(Base):
         summary = self.root / "summary.md"
         agg.write_summary(str(summary), "t", counts, refusals)
         self.assertIn("| acme-co/acme-orders-web | 201 |", summary.read_text())
+
+    def test_last_run_follows_api_time_not_record_time(self):
+        self.gh.add(REPO, "301", record("301", gate="fail", timestamp="2030-01-10T10:05:00Z"),
+                    run_created="2030-01-10T10:00:00Z", run_updated="2030-01-10T10:10:00Z")
+        self.gh.add(REPO, "302", record("302", gate="pass", timestamp="2030-01-05T10:05:00Z"),
+                    run_created="2030-01-05T10:00:00Z", run_updated="2030-01-05T10:10:00Z")
+        self.gh.add(REPO, "303", record("303", gate="pass", timestamp="9999-12-31T00:00:00Z"),
+                    run_created="2030-01-06T10:00:00Z", run_updated="2030-01-06T10:10:00Z")
+        counts, refusals, _ = self.run_all()
+        self.assertEqual([r[3] for r in refusals], ["timestamp-outside-run"])
+        entry = json.loads((self.out / "index.json").read_text())["repositories"][0]
+        self.assertEqual((entry["lastRun"]["runId"], entry["lastGate"]["result"]), ("301", "fail"))
+
+    def test_listing_cap_is_reported(self):
+        for i in range(agg.PAGE_SIZE * agg.MAX_PAGES):
+            self.gh.runs.setdefault(REPO, []).append({"id": 20000 + i, "run_attempt": 1, "created_at": RUN_CREATED,
+                                                      "updated_at": RUN_UPDATED, "head_sha": SHA, "event": "pull_request"})
+        counts, refusals = self.fetch()
+        self.assertEqual(counts["listingsCapped"], 1)
+        self.assertTrue(refusals[0][3].startswith("listing-capped: workflow_runs stopped at 1000"))
+
+    def test_symlinked_folder_refused(self):
+        target = self.root / "elsewhere"
+        target.mkdir()
+        (self.out / "acme-co").mkdir(parents=True)
+        (self.out / "acme-co" / "acme-orders-web").symlink_to(target)
+        with self.assertRaises(agg.AggregateError):
+            agg.write_if_changed(self.out / "acme-co" / "acme-orders-web" / "1-1.json", b"{}", self.out)
+        self.assertEqual(list(target.iterdir()), [])
 
     def test_rerun_is_idempotent(self):
         self.gh.add(REPO, "101", record("101"))
@@ -307,7 +395,8 @@ class FetchMergeTests(Base):
     def test_merge_skips_tampered_staged_files(self):
         folder = self.staged / "acme-co" / "acme-orders-web"
         folder.mkdir(parents=True)
-        (folder / "101-1.json").write_text(json.dumps(record("999")))
+        (folder / "101-1.json").write_text(json.dumps({"record": record("999"), "source": source()}))
+        (folder / "102-1.json").write_text(json.dumps({"record": record("102"), "source": dict(source("102"), headSha="x")}))
         (folder / "notes.txt").write_text("x")
         merged = agg.merge(self.staged, self.out, [REPO], SCHEMA)
         self.assertEqual(merged["written"], 0)
@@ -330,9 +419,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(jobs["fetch"]["permissions"], {"contents": "read"})
         self.assertEqual(jobs["commit"]["permissions"], {"contents": "write"})
         self.assertNotIn("app-client-id", json.dumps(jobs["commit"]))
+        self.assertNotIn("app-private-key", json.dumps(jobs["commit"]))
+        push = [s for s in jobs["commit"]["steps"] if "git push" in s.get("run", "") or "push --quiet" in s.get("run", "")][0]
+        self.assertIn("github.ref_type == 'branch'", push["if"])
         mint = [s for s in jobs["fetch"]["steps"] if "create-github-app-token" in str(s.get("uses"))][0]
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertEqual([k for k in mint["with"] if k.startswith("permission-")], ["permission-actions"])
+
+    def test_eip_ref_required(self):
+        trigger = self.wf.get("on", self.wf.get(True))["workflow_call"]
+        self.assertTrue(trigger["inputs"]["eip-ref"]["required"])
+        self.assertNotIn("default", trigger["inputs"]["eip-ref"])
 
     def test_actions_pinned(self):
         for line in self.text.splitlines():
