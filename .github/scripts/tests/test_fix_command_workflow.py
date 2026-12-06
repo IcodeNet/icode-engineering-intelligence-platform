@@ -40,8 +40,9 @@ class FixCommandWorkflowTests(unittest.TestCase):
 
     def test_inputs_and_secrets(self):
         call = on(WORKFLOW)["workflow_call"]
-        self.assertEqual(sorted(call["inputs"]), ["artifact-prefix", "eip-ref", "eip-version", "policy-path", "review-workflow"])
-        self.assertEqual(sorted(call["secrets"]), sorted(AI_SECRETS + ["eip-repo-token"]))
+        self.assertEqual(sorted(call["inputs"]), ["artifact-prefix", "eip-ref", "eip-version", "org-policy-path", "org-policy-ref",
+                                                "org-policy-repo", "policy-path", "review-workflow"])
+        self.assertEqual(sorted(call["secrets"]), sorted(AI_SECRETS + ["eip-repo-token", "org-policy-token"]))
         self.assertTrue(call["inputs"]["eip-version"]["required"])
 
     def test_top_level_permissions_are_empty_and_no_job_writes_contents(self):
@@ -52,10 +53,12 @@ class FixCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(JOBS["reply"]["permissions"], {"actions": "read", "pull-requests": "write"})
         self.assertNotIn("contents: write", TEXT)
 
-    def test_one_run_per_pull_request_without_cancelling(self):
-        self.assertEqual(WORKFLOW["concurrency"], {"group": "eip-fix-command-${{ github.event.issue.number }}", "cancel-in-progress": False})
-        for name, job in JOBS.items():
-            self.assertNotIn("concurrency", job, name)
+    def test_one_propose_job_per_pull_request_without_cancelling(self):
+        # The group is on propose, after the permission check, so an outsider's comment never displaces a maintainer's waiting run.
+        self.assertNotIn("concurrency", WORKFLOW)
+        self.assertEqual(JOBS["propose"]["concurrency"], {"group": "eip-fix-command-propose-${{ github.event.issue.number }}", "cancel-in-progress": False})
+        self.assertNotIn("concurrency", JOBS["check"])
+        self.assertNotIn("concurrency", JOBS["reply"])
         # The caller's group is keyed on the comment, so it never shares the called workflow's group.
         self.assertIn("github.event.comment.id", TEMPLATE["concurrency"]["group"])
 
@@ -78,6 +81,8 @@ class FixCommandWorkflowTests(unittest.TestCase):
             refs = set(re.findall(r"secrets\.([A-Za-z0-9_-]+)", str(s)))
             if s is host:
                 self.assertEqual(sorted(refs), AI_SECRETS)
+            elif s.get("name") == "Checkout organisation policy":
+                self.assertEqual(refs, {"org-policy-token"})
             else:
                 self.assertLessEqual(refs, {"eip-repo-token"}, s.get("name"))
         self.assertNotIn("GH_TOKEN", host["env"])
@@ -96,6 +101,33 @@ class FixCommandWorkflowTests(unittest.TestCase):
         head = names.index("Checkout the pull request head as data")
         self.assertLess(names.index("Download and verify the prebuilt Review Host"), head)
         self.assertLess(names.index("Fetch the findings and the base policy"), head)
+        self.assertLess(names.index("Copy organisation policy outside the checkout"), head)
+
+    def test_secret_redaction_keeps_eip_base_policy(self):
+        # EIP's base policy holds the built-in secret patterns; prepare copies it outside the checkout and refuses without it.
+        checkout = JOBS["propose"]["steps"][0]
+        self.assertIn("review-host/policy", checkout["with"]["sparse-checkout"])
+        self.assertEqual(step("propose", "prepare")["env"]["EIP_EIP_POLICY_SOURCE"],
+                         "${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml")
+        self.assertEqual(step("propose", "prepare")["env"]["EIP_POLICY_SHA"], "${{ needs.check.outputs.policy-sha }}")
+
+    def test_the_organisation_policy_layer_reaches_the_review_host(self):
+        env = step("propose", "propose")["env"]
+        self.assertEqual(env["EIP_ORG_POLICY_PATH"], "${{ steps.orgpolicy.outputs.path }}")
+        self.assertEqual(env["EIP_ORG_POLICY_SOURCE"], "${{ steps.orgpolicy.outputs.source }}")
+        finish = step("propose", "orgpolicy")
+        self.assertEqual(finish["env"]["EIP_ORG_ADVISORY"], "false")
+        self.assertEqual(finish["env"]["EIP_ORG_DEST_DIR"], "${{ runner.temp }}/eip-org-policy")
+        self.assertEqual(finish["run"], "bash .eip-repo/.github/scripts/prepare-org-policy.sh finish")
+        self.assertEqual(step("propose", "orgvalidate")["env"]["EIP_ORG_REF"], "${{ inputs.org-policy-ref }}")
+
+    def test_every_job_checks_that_eip_ref_is_the_release_tag_before_running_scripts(self):
+        for name, job in JOBS.items():
+            names = [s.get("name") for s in job["steps"]]
+            tag = names.index("Check eip-ref matches eip-version")
+            self.assertEqual(names[tag - 1], "Checkout the EIP scripts", name)
+            first_script = next(i for i, s in enumerate(job["steps"]) if ".eip-repo/.github/scripts/" in s.get("run", ""))
+            self.assertLess(tag, first_script, name)
 
     def test_the_pull_request_is_checked_out_once_as_data_in_its_own_folder(self):
         heads = [s for s in all_steps() if s.get("uses", "").startswith("actions/checkout@") and "repository" not in s["with"]]
@@ -110,7 +142,7 @@ class FixCommandWorkflowTests(unittest.TestCase):
 
     def test_other_checkouts_are_the_eip_scripts_at_the_input_ref(self):
         for s in all_steps():
-            if s.get("uses", "").startswith("actions/checkout@") and "repository" in s["with"]:
+            if s.get("uses", "").startswith("actions/checkout@") and s.get("name") == "Checkout the EIP scripts":
                 self.assertEqual(s["with"]["repository"], EIP_REPO)
                 self.assertEqual(s["with"]["ref"], "${{ inputs.eip-ref }}")
                 self.assertIs(s["with"]["persist-credentials"], False)

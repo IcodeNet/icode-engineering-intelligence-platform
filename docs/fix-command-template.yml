@@ -15,7 +15,7 @@ permissions:
   contents: read
   pull-requests: write
 
-# One group per comment; the called workflow adds one group per pull request, so fix runs on one pull request take turns.
+# One group per comment; the called workflow's propose job adds one group per pull request, so AI runs on one pull request take turns.
 concurrency:
   group: eip-fix-command-caller-${{ github.event.comment.id }}
 
@@ -31,8 +31,11 @@ jobs:
       # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
       # pull_request run of this workflow on the pull request's head commit is read.
       review-workflow: .github/workflows/eip-review.yml
-      # Read from the pull request's base commit only. It must set ai.enabled: true and the provider's allow-lists.
+      # Read from the default branch's head commit only. It must set ai.enabled: true and the provider's allow-lists.
       policy-path: .github/eip/policy.yml
+      # Optional organisation policy, as for the review workflow; its locked keys bind the fix run too.
+      # org-policy-repo: acme-co/eip-policy
+      # org-policy-ref: 0123456789abcdef0123456789abcdef01234567
     secrets:
       # Only the key of the provider that the base policy names is needed. They reach the Review Host step only.
       azure-ai-endpoint: ${{ secrets.AZURE_AI_ENDPOINT }}
@@ -41,5 +44,6 @@ jobs:
       # openai-api-key: ${{ secrets.OPENAI_API_KEY }}
       # ai-api-key: ${{ secrets.EIP_AI_API_KEY }}
       # anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+      # org-policy-token: ${{ secrets.EIP_ORG_POLICY_TOKEN }}
       # Only when EIP is private or in another organisation that this repository's token cannot read:
       # eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
