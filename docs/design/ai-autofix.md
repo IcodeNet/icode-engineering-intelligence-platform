@@ -29,7 +29,8 @@ ai:
     output: pull-request    # pull-request (default) or commit
     maxFiles: 5
     maxChangedLines: 100
-    checkCommand: ""        # empty: no pre-push check; CI runs on the new commit
+    lineWindow: 3           # lines either side of the finding's range that its patch may touch
+    ciFiles: []             # replaces the default list of files that run in CI (see Diff limits); base policy only
 ```
 
 - `ai.autofix.enabled` is `false` in the default policy. It has effect only when `ai.enabled` is also `true`; otherwise the command is refused with a reply that says AI is off.
@@ -47,11 +48,14 @@ A new opt-in reusable workflow, `eip-fix-command.yml`, is called from the same k
 
 The first form asks for every eligible finding; the second for one finding by its v2 fingerprint. The `check` job refuses, with a reply and no further jobs, when:
 
+- the event action is not `created` (an edited or deleted comment is never acted on, as in the existing command workflow);
 - the comment is not on a pull request, comes from a bot, or does not match the pattern;
 - the commenter's REST collaborators `permission` is not `admin` or `write` (the endpoint reports maintain as write); `role_name` is not trusted;
 - the pull request is closed, or its head repository is not this repository (a fork controls its own findings artefact and branch), or the head repository is unknown;
 - the head branch is the repository's default branch;
-- the finding id is not in the `findings.json` of a run of this repository's branch on the current head commit, or no finding is eligible.
+- the finding id is not in the `findings.json` of the matching review run, or no finding is eligible.
+
+**The matching review run.** The lookup in `eip-baseline-command.py` accepts the newest `<artifact-prefix>-findings` artefact of any run of a branch of this repository on the head commit, so a workflow added on the pull request's branch could upload a forged artefact of that name. Autofix asks for more: the run's `event` is `pull_request`, its `head_sha` is the pull request's head SHA, its `path` is the caller's EIP review workflow (a new `review-workflow` input, for example `.github/workflows/eip-review.yml`), its head repository is this repository, and it has completed. The caller workflow file itself is still the pull request's copy, so this check is only as strong as the protection of `.github/workflows/` (`CODEOWNERS` with required code owner review, or a ruleset with required workflows), as for the required check ([Fork pull requests](../wiki/Fork-pull-requests.md#the-required-check-and-the-forks-workflow-file)).
 
 Autofix never runs on a push, a schedule or a review event. One run per pull request at a time (a `concurrency` group keyed by the pull request, without cancelling a run in progress).
 
@@ -62,14 +66,13 @@ The work is split into jobs whose tokens never overlap. The workflow grants no p
 | Job | Permissions | Secrets | What it does |
 |-----|-------------|---------|--------------|
 | `check` | `actions: read`, `pull-requests: read` | none | Parses the comment, checks the commenter and the pull request, reads the base policy, selects the eligible findings and records the head SHA |
-| `propose` | `contents: read`, `actions: read` | AI keys only | Checks out the head SHA with `persist-credentials: false`, builds the redacted prompt, calls the model through the Review Host, validates the reply and uploads the patch artefact. Runs nothing from the pull request |
-| `verify` | `contents: read` | none | Only when `checkCommand` is set: applies the patch to a fresh checkout and runs the command. No AI key and no write token are present while pull request code runs |
-| `apply` | `contents: read` on `GITHUB_TOKEN`; the write token is minted in one step | App secrets (environment secrets) | Downloads the artefact, validates it again, applies it and pushes |
+| `propose` | `contents: read`, `actions: read` | AI keys only | Checks out the head SHA with `persist-credentials: false` as data, fetches the prebuilt Review Host of the release that `eip-ref` pins (`fetch-review-host.sh`, with its checksum and attestation checks) instead of building one from the checkout, builds the redacted prompt, calls the model, validates the reply, uploads the patch artefact and sets the artefact id and the patch's SHA-256 as job outputs. Runs nothing from the pull request |
+| `apply` | `contents: read` on `GITHUB_TOKEN`; the write token is minted in one step | App secrets (environment secrets) | Downloads the artefact by the id from `propose`, validates it again, applies it and pushes. Runs nothing from the pull request |
 | `reply` | `pull-requests: write` | none | Replies on the pull request with the finding ids applied and rejected |
 
-- **The write token.** The `apply` job mints a GitHub App token for this repository only, with `permission-contents: write` (and `permission-pull-requests: write` in `pull-request` mode), used in the push step and revoked when the job ends. A token cannot be limited to one branch, so the job pushes only with an explicit refspec to the pull request's head branch, or to its own new fix branch, without force; a push that is not a fast-forward is refused. A ruleset on the default branch stays the hard control. `GITHUB_TOKEN` with an explicit `contents: write` on the `apply` job is the fallback.
+- **The write token.** The `apply` job mints a GitHub App token for this repository only, with `permission-contents: write` (and `permission-pull-requests: write` in `pull-request` mode) and no `workflows` permission, so GitHub refuses any push that changes a file under `.github/workflows/`. It is used in the push step and revoked when the job ends. A token cannot be limited to one branch, so the job pushes only with an explicit refspec to the pull request's head branch, or to its own new fix branch, without force; a push that is not a fast-forward is refused. A ruleset on the default branch stays the hard control. `GITHUB_TOKEN` with an explicit `contents: write` on the `apply` job is the fallback.
 - **Never the default branch, never a merge.** The job refuses a target ref that is the default branch, and calls no merge, auto-merge or review-approval endpoint.
-- **The patch artefact.** `<artifact-prefix>-fix-patch` holds `fix.patch` and `fix-manifest.json` (pull request number, head SHA, base SHA, finding ids, the patch's SHA-256 and the prompt version). The `apply` job trusts none of it: it checks that the artefact belongs to this run, that the SHA-256 matches, that the pull request's head is still the recorded head SHA (otherwise the reply says the head moved and nothing is pushed), and runs every diff limit below again before it applies anything.
+- **The patch artefact.** `<artifact-prefix>-fix-patch` holds `fix.patch` and `fix-manifest.json` (pull request number, head SHA, base SHA, finding ids and the prompt version). The checks that matter do not come from the artefact: `propose` passes the artefact id and the SHA-256 of `fix.patch` to `apply` as job outputs, and `apply` downloads exactly that artefact id, checks that it belongs to this run and that the patch's SHA-256 equals the output from `propose`. It trusts nothing else in the artefact: it checks that the manifest names the pull request and head SHA that `check` set as its outputs, that the pull request's head is still that SHA (otherwise the reply says the head moved and nothing is pushed), and runs every diff limit below again before it applies anything.
 
 ## Output
 
@@ -86,6 +89,8 @@ A patch, or the part of it for one finding, is rejected with a reason when any o
 
 - **Files.** Every path is a file the pull request already changes (from the pull request's file list at the head SHA). The patch only modifies files: no new, deleted or renamed file, and no mode change.
 - **Denied paths.** Nothing under `.github/`, no workflow file, no policy file (the repository policy path, `.github/eip/` and the organisation policy), no `CODEOWNERS`, and no lockfile (for example `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `packages.lock.json`, `poetry.lock`, `Cargo.lock`, `go.sum`).
+- **Files that run in CI.** By default no file that a build, test or CI step executes or reads as build logic: `package.json`, `Makefile` and `*.mk`, `*.csproj`, `*.fsproj`, `*.vbproj`, `*.props`, `*.targets`, `Directory.Build.*`, `Directory.Packages.props`, `NuGet.config`, `global.json`, `*.sh`, `*.ps1`, `*.bat`, `*.cmd`, `conftest.py`, `setup.py`, `setup.cfg`, `pyproject.toml`, `tox.ini`, `noxfile.py`, `pytest.ini`, `Dockerfile` and `*.dockerfile`, `docker-compose*.yml`, `build.gradle*`, `settings.gradle*`, `pom.xml`, `Rakefile`, `Gemfile`, `Taskfile.yml`, `justfile`, `.husky/**`, `scripts/**` and `tools/**`, and test files by the test patterns of `testExpectation` (or `**/test/**`, `**/tests/**`, `*.test.*`, `*.spec.*` and `*_test.*` when it is off). A pushed fix starts CI, and same-repository workflows run these files with the repository's secrets. `ai.autofix.ciFiles` replaces this list, and is read only from the base-commit policy like every other autofix key.
+- **Line range.** Each finding's part of the patch changes only lines within the finding's line range (from its `Line`, or the range of its fix) widened by `lineWindow` lines on each side (default 3). A hunk outside that window is rejected for that finding.
 - **File types.** No binary patch, no file that holds a NUL byte, and no path that is a symbolic link in the checkout (mode `120000`) or passes through one.
 - **Size.** At most `maxFiles` files and `maxChangedLines` added plus removed lines per run.
 - **Clean apply.** `git apply --check` against the head SHA succeeds, with no fuzz and no whitespace fix-ups.
@@ -96,7 +101,7 @@ A patch, or the part of it for one finding, is rejected with a reason when any o
 
 These findings are never sent to the model, whatever the command names:
 
-- `SecretScan` findings and every finding marked `secret: true` (ingested secret-scanner results), and any finding on a line or file that one flags, as `FixGuard` does today;
+- `SecretScan` findings and every finding marked `secret: true` (ingested secret-scanner results), and any finding on a line or file that one flags, as `FixGuard` does for fixes;
 - `Blocker` findings;
 - findings whose `Category` is `Security`;
 - ingested findings (source plugin `SarifIngest`);
@@ -113,9 +118,9 @@ A named finding in one of these groups is refused with its reason; `/eip fix` wi
 
 ## Before pushing
 
-- With `checkCommand` set in the base policy, the `verify` job runs it on the patched checkout, without secrets or a write token. A failing check rejects the whole patch.
-- Without it, nothing runs before the push. CI runs on the new commit.
-- A pushed fix is a new commit. With the App token, the push starts the repository's workflows, so the normal EIP review covers the commit and the gate decides as for any commit. A push made with `GITHUB_TOKEN` starts no workflow, which is one reason the App token is the recommended choice.
+- Nothing from the pull request runs before the push. Neither `propose` nor `apply` builds, tests or executes any file of the checkout.
+- CI runs on the new commit. A pushed fix is a new commit: with the App token, the push starts the repository's workflows, so the normal EIP review covers the commit and the gate decides as for any commit. A push made with `GITHUB_TOKEN` starts no workflow, which is one reason the App token is the recommended choice.
+- **A possible later option, not in the first release:** a job that runs a repository check on the patched checkout before the push. It would run pull request code inside an `issue_comment` run, which has the default branch's context: that code can read the Actions runtime token, so it could write default-branch Actions caches (cache poisoning) or upload artefacts. Such a job would need `permissions: {}`, `persist-credentials: false`, no secrets and no cache, and would still carry the runtime-token risk, so it is left out.
 
 ## Records
 
@@ -123,7 +128,7 @@ The run writes a job summary and a `fix-summary.json` artefact. Like the `Ai` bl
 
 - `Provider`, `Model`, `PromptVersion`, `PromptSha256`, `InputTokens`, `OutputTokens`, `EstimatedCost`, `Currency`, `Redactions` and the governance `Chain`, with the same meaning as in [the `Ai` block](../ai-providers.md#fields-of-the-ai-block);
 - the commenter, the pull request, the head SHA, the output mode and the resulting commit or pull request;
-- one entry per finding id: `attempted`, `applied` or `rejected`, with a reason code such as `not-eligible-secret`, `not-eligible-blocker`, `not-eligible-security`, `not-eligible-ingested`, `file-not-in-pr`, `path-denied`, `binary`, `symlink`, `cap-exceeded`, `apply-check-failed`, `path-outside-checkout`, `redaction-marker`, `no-patch`, `check-failed`, `head-moved` or `cost-cap`.
+- one entry per finding id: `attempted`, `applied` or `rejected`, with a reason code such as `not-eligible-secret`, `not-eligible-blocker`, `not-eligible-security`, `not-eligible-ingested`, `file-not-in-pr`, `path-denied`, `binary`, `symlink`, `cap-exceeded`, `apply-check-failed`, `path-outside-checkout`, `redaction-marker`, `no-patch`, `ci-file-denied`, `outside-finding-range`, `artefact-mismatch`, `head-moved` or `cost-cap`.
 
 The new artefact gets a JSON Schema in `schemas/`, tests and an entry in `review-host/VERIFICATION.md`, as the contract rule in `AGENTS.md` requires.
 
@@ -148,4 +153,6 @@ Each step ships on its own, and the roadmap moves the capability into a phase on
 | What happens when the head moves during the run? | Refuse and reply; never rebase or retry on its own |
 | How often may it run? | One run at a time per pull request, and one run per head commit for the same set of finding ids |
 | Should the `apply` job wait for an environment approval? | No required reviewer by default, as the commenter is already a maintainer; a repository can add one to the environment |
+| How far from the finding may a patch reach? | The finding's line range plus 3 lines on each side (`lineWindow: 3`), with no way to widen it past 10; a fix that needs more is out of scope for autofix |
+| Should the default list of files that run in CI be extended or narrowed per repository? | Replace it only from the base-commit policy (`ai.autofix.ciFiles`), and keep the built-in list as the default; a repository that narrows it accepts that a fix can change code its CI runs with secrets |
 | Should the `commit` mode be offered at all? | Yes, but off by default; the separate pull request keeps the author in control of their branch |
