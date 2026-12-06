@@ -266,7 +266,7 @@ class TemplateTests(unittest.TestCase):
         job = TEMPLATE["jobs"]["repo-health"]
         self.assertEqual(job["uses"], f"{CALLED}@<sha>")
         self.assertEqual(job["with"], {"eip-ref": "<sha>"})
-        self.assertRegex(TEMPLATE_TEXT, r"eip-repo-health\.yml@<sha> # vX\.Y\.Z")
+        self.assertRegex(TEMPLATE_TEXT, r"eip-repo-health\.yml@<sha> # v\d+\.\d+\.\d+\n")
 
     def test_template_passes_only_defined_inputs(self):
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]

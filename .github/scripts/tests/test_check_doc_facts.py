@@ -17,7 +17,7 @@ SPEC = importlib.util.spec_from_file_location("check_doc_facts", HERE.parent / "
 facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 
-COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
+COPIED = ["README.md", "AGENTS.md", "CHANGELOG.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
           facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC,
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
           facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
@@ -123,8 +123,68 @@ class FactsGuardTests(unittest.TestCase):
 
     def test_changelog_is_not_scanned(self):
         tree = Tree(self)
-        (tree.root / "CHANGELOG.md").write_text("`findings.json` schema 1.0\n", encoding="utf-8")
+        heading = next(line for line in (REPO / "CHANGELOG.md").read_text(encoding="utf-8").splitlines() if line.startswith("## [") and line[4].isdigit())
+        (tree.root / "CHANGELOG.md").write_text(f"{heading}\n\n`findings.json` schema 1.0\n", encoding="utf-8")
         self.assertEqual(tree.problems(), [])
+
+    def latest(self):
+        version, _ = facts.latest_release(REPO)
+        return version
+
+    def test_template_pins_name_the_latest_release(self):
+        version = self.latest()
+        for relpath, workflow in facts.TEMPLATE_PINS:
+            text = (REPO / relpath).read_text(encoding="utf-8")
+            self.assertIn(f"/.github/workflows/{workflow}@", text, relpath)
+            self.assertRegex(text, rf"{workflow}@\S+\s+# v{version.replace('.', '[.]')}\n", relpath)
+
+    def test_a_stale_repo_health_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_TEMPLATE, f"# v{self.latest()}\n", "# v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith("docs/repo-health-template.yml:") and "names v1.0.0" in p and f"is {self.latest()}" in p for p in problems), problems)
+
+    def test_a_placeholder_version_comment_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_TEMPLATE, f"# v{self.latest()}\n", "# vX.Y.Z\n")
+        self.assertTrue(any(p.startswith("docs/repo-health-template.yml:") and "names vX.Y.Z" in p for p in tree.problems()))
+
+    def test_a_missing_version_comment_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_TEMPLATE, f" # v{self.latest()}\n", "\n")
+        self.assertTrue(any(p.startswith("docs/repo-health-template.yml:") and "has no release version comment" in p for p in tree.problems()))
+
+    def test_a_stale_pin_in_the_repo_health_readme_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_DOC, f"eip-repo-health.yml@<sha> # v{self.latest()}", "eip-repo-health.yml@<sha> # v1.0.0")
+        self.assertTrue(any(p.startswith(f"{facts.REPO_HEALTH_DOC}:") and "names v1.0.0" in p for p in tree.problems()))
+
+    def test_a_stale_dashboard_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_TEMPLATE, f"# v{self.latest()}\n", "# v1.0.0\n")
+        self.assertTrue(any(p.startswith(f"{facts.DASHBOARD_TEMPLATE}:") and "names v1.0.0" in p for p in tree.problems()))
+
+    def test_a_new_release_heading_requires_new_template_pins(self):
+        tree = Tree(self)
+        tree.edit("CHANGELOG.md", "## [Unreleased]\n", "## [Unreleased]\n\n## [99.0.0]\n")
+        problems = [p for p in tree.problems() if "the latest release in CHANGELOG.md" in p]
+        self.assertEqual(len(problems), len(facts.TEMPLATE_PINS), problems)
+        self.assertTrue(all("is 99.0.0" in p for p in problems), problems)
+
+    def test_the_ignore_marker_silences_a_template_pin(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_DOC, f"eip-repo-health.yml@<sha> # v{self.latest()}", "eip-repo-health.yml@<sha> # v1.0.0 <!-- facts: ignore -->")
+        self.assertEqual(tree.problems(), [])
+
+    def test_a_changelog_without_a_versioned_heading_is_a_problem(self):
+        tree = Tree(self)
+        (tree.root / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n", encoding="utf-8")
+        self.assertTrue(any(p.startswith("CHANGELOG.md") and "versioned heading" in p for p in tree.problems()))
+
+    def test_a_template_without_its_call_is_a_problem(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_TEMPLATE, "eip-dashboard-aggregate.yml@", "eip-dashboard-other.yml@")
+        self.assertTrue(any(p.startswith(facts.DASHBOARD_TEMPLATE) and "cannot extract the `uses:` line" in p for p in tree.problems()))
 
     def test_undocumented_workflow_input_and_unknown_documented_input(self):
         tree = Tree(self)

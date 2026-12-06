@@ -41,6 +41,11 @@ patterns, then compared with what the Markdown pages state:
   11. The inputs of eip-repo-health.yml against the Inputs table of
       reporting/repo-health/README.md, and the `with:` keys of every call of
       that workflow in the docs and in docs/repo-health-template.yml.
+  12. The release pins of the caller templates: the version comment of the
+      `uses:` line in docs/repo-health-template.yml, in the set-up block of
+      reporting/repo-health/README.md and in docs/dashboard-aggregate-template.yml
+      against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
+      release being prepared or the latest release.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
@@ -90,6 +95,14 @@ WORKITEMS_WORKFLOW = ".github/workflows/eip-findings-to-workitems.yml"
 REPO_HEALTH_WORKFLOW = ".github/workflows/eip-repo-health.yml"
 REPO_HEALTH_DOC = "reporting/repo-health/README.md"
 REPO_HEALTH_TEMPLATE = "docs/repo-health-template.yml"
+DASHBOARD_TEMPLATE = "docs/dashboard-aggregate-template.yml"
+CHANGELOG = "CHANGELOG.md"
+# Caller templates whose `uses:` line pins the latest release: (file, called workflow).
+TEMPLATE_PINS = (
+    (REPO_HEALTH_TEMPLATE, "eip-repo-health.yml"),
+    (REPO_HEALTH_DOC, "eip-repo-health.yml"),
+    (DASHBOARD_TEMPLATE, "eip-dashboard-aggregate.yml"),
+)
 ACTION = "action.yml"
 CONSUMPTION_DOC = "docs/cross-repo-consumption.md"
 TROUBLESHOOTING_DOC = "docs/wiki/Troubleshooting.md"
@@ -530,6 +543,35 @@ def check_repo_health_workflow(root, problems):
                     problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {REPO_HEALTH_WORKFLOW} does not define")
 
 
+def latest_release(root):
+    """The version of the first `## [X.Y.Z]` heading of CHANGELOG.md, as (version, line)."""
+    for number, line in enumerate(read_lines(root, CHANGELOG), 1):
+        match = re.match(r"^## \[(\d+\.\d+\.\d+)\]", line)
+        if match:
+            return match.group(1), number
+    fail(CHANGELOG, None, "a versioned heading `## [X.Y.Z]`")
+
+
+def check_template_pins(root, problems):
+    version, heading = latest_release(root)
+    for relpath, workflow in TEMPLATE_PINS:
+        lines = read_lines(root, relpath)
+        pins = 0
+        for number, line in enumerate(lines, 1):
+            if not re.search(r"\buses:\s*\S*/\.github/workflows/" + re.escape(workflow) + r"@", line):
+                continue
+            pins += 1
+            if IGNORE_MARKER in line:
+                continue
+            match = re.search(r"@\S+\s+#\s*v(\S+)\s*$", line)
+            if not match:
+                problems.append(f"{relpath}:{number}: the call of {workflow} has no release version comment (`# v{version}`)")
+            elif match.group(1) != version:
+                problems.append(f"{relpath}:{number}: the call of {workflow} names v{match.group(1)}; the latest release in {CHANGELOG}:{heading} is {version}")
+        if not pins:
+            fail(relpath, None, f"the `uses:` line that calls {workflow}")
+
+
 def check_action(root, problems):
     facts = action_facts(root)
     doc = doc_lines(root, CONSUMPTION_DOC)
@@ -717,7 +759,7 @@ def check_schemas_page(root, problems):
         problems.append(f"{SCHEMAS_DOC}: the artefact table has no row for {name}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_repo_health_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_repo_health_workflow, check_template_pins, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):
