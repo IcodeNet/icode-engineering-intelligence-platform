@@ -1,8 +1,8 @@
 # AI autofix (design note)
 
-> **Status: plan. Not implemented.** Apart from the offline evaluation cases, nothing on this page exists in EIP. No workflow, script, policy key or artefact named here is built, and the policy validator reports the keys below as unknown. The page describes how the capability would fit the existing architecture, so that the maintainer can decide on it before any code is written.
+> **Status: plan, partly delivered.** Apart from the offline evaluation cases and the host entry of step 3a (`ReviewHost --fix`, which writes `fix-proposals.json` and `fix-summary.json`), nothing on this page exists in EIP. No workflow, script or policy key named here is built, and the policy validator reports the keys below as unknown. The page describes how the capability would fit the existing architecture, so that the maintainer can decide on each remaining step before its code is written.
 
-**Offline evaluation cases exist.** The fix proposal contract (the `fix-v1` prompt builder and the strict reply parser and diff validator in `review-host/src/ReviewHost.Plugins.AI/Autofix/`) and its cases under `eval/ai/fix/` run offline in CI from recorded replies; no workflow, command or CLI uses them. See [Fix cases](../ai-evaluation.md#fix-cases).
+**Offline evaluation cases exist.** The fix proposal contract (the `fix-v1` prompt builder and the strict reply parser and diff validator in `review-host/src/ReviewHost.Plugins.AI/Autofix/`) and its cases under `eval/ai/fix/` run offline in CI from recorded replies. `ReviewHost --fix` runs the same contract with a live provider call ([step 3a](#rollout-steps), [Fix proposal command](../../review-host/README.md#fix-proposal-command)); no workflow uses it. See [Fix cases](../ai-evaluation.md#fix-cases).
 
 AI autofix lets a maintainer ask EIP to propose and push a fix for findings on a pull request. It is opt-in twice, runs only on a maintainer's command, keeps the model call apart from any write token, and never touches the default branch. Deterministic checks still decide the gate; a fix is a new commit that the normal review judges again.
 
@@ -134,6 +134,19 @@ The run writes a job summary and a `fix-summary.json` artefact; in proposal mode
 
 Each new artefact gets a JSON Schema in `schemas/`, tests and an entry in `review-host/VERIFICATION.md`, as the contract rule in `AGENTS.md` requires.
 
+In the step 3a host entry, both files carry `Status` `accepted` or `rejected` per finding (`applied` belongs to step 4), the commenter is the optional `--requested-by`, the output mode is `proposal` and the resulting commit is null. A finding that gets no patch for a reason outside the patch has one of these codes besides those above:
+
+| Code | What it means |
+|------|---------------|
+| `finding-not-found` | The requested finding id is not in the `findings.json` of the run |
+| `file-unreadable` | The finding's file in the checkout is not a regular file or is larger than the size limit of the safe file reader, so it is not read |
+| `not-called` | No call was made for the finding: AI is off, the policy's allow-lists refused the provider, model or host, the AI client could not be set up, or the run's single deadline had passed |
+| `call-failed` | The call for the finding failed or timed out; the detail is the `Ai.Reason` code, for example `timeout` or `http-503` |
+| `cost-cap` | The estimated cost of the call would take the run over `ai.maxCostPerRun`, so neither this call nor any later one is made |
+| `unsafe-character` | Also used when an accepted patch's path holds an invisible character or is over 300 characters, because the path written to the file would differ from the patched one |
+
+The schemas are [`schemas/fix-proposals.schema.json`](../../schemas/fix-proposals.schema.json) and [`schemas/fix-summary.schema.json`](../../schemas/fix-summary.schema.json).
+
 ## Rollout steps
 
 1. **Design note.** This page. Done.
@@ -142,7 +155,7 @@ Each new artefact gets a JSON Schema in `schemas/`, tests and an entry in `revie
 
    | Part | Inputs | Outputs | Permissions | Tests |
    |------|--------|---------|-------------|-------|
-   | **3a. Host entry** | A `--fix` mode of the Review Host: the head checkout as data, the head run's `findings.json`, the finding ids (or all), the base policy, the AI settings and limits | `fix-proposals.json`: per finding, `accepted` with its path and patch, or `rejected` with its reason code, plus the `Ai` record fields; its schema in `schemas/` and an entry in `review-host/VERIFICATION.md` | None of its own; the model key from the environment | Unit tests with recorded replies through the existing contract; refusal before any call when no finding is eligible; no key or prompt in the file |
+   | **3a. Host entry** (3a delivered) | A `--fix` mode of the Review Host: the head checkout as data, the head run's `findings.json`, the finding ids (or all), the base policy, the AI settings and limits | `fix-proposals.json`: per finding, `accepted` with its path and patch, or `rejected` with its reason code, plus the `Ai` record fields; its schema in `schemas/` and an entry in `review-host/VERIFICATION.md` | None of its own; the model key from the environment | Unit tests with recorded replies through the existing contract; refusal before any call when no finding is eligible; no key or prompt in the file |
    | **3b. Suggestion renderer** | `fix-proposals.json` and the added line ranges of the pull request's diff at the head SHA | One review payload of suggestion comments, built with the checks of `post-suggestions.py` (secret guard, overlap, marker per head commit and fix, 10 lines and 4000 characters per suggestion, at most 20 suggestions per review); each patch that does not fit is listed with `not-a-suggestion` | None; it writes a file and calls nothing | Python unit tests: one hunk on added lines fits; a hunk on an unchanged line, two hunks or a deletion past the range does not; the posted text equals the patched lines |
    | **3c. Command workflow** | An `issue_comment` caller and `/eip fix [<id>]` | The `check`, `propose` and `reply` jobs of [Isolation](#isolation), with the review posted from `reply` through the path `post-suggestions.py` uses. `reply` downloads the artefact by the id that `propose` set as a job output and checks its SHA-256 and that it belongs to this run, as `apply` does. `check` loads the check functions of `eip-baseline-command.py` with `importlib`, as its tests do, or from a shared module split out of it | `check`: `actions: read`, `contents: read`, `pull-requests: read`; `propose`: `contents: read`, `actions: read`, AI keys only; `reply`: `actions: read`, `pull-requests: write`; no contents write and no push | Workflow structure tests as for the baseline command: the top-level permissions are empty, AI secrets appear only in `propose`, `write` or `admin` only, deterministic findings only, the default caps, a `concurrency` group per pull request without cancelling, one run per head commit and finding set, and a refusal with a reply when the head moves before `reply` posts |
    | **3d. Caller and docs** | 3c | A caller template next to `docs/workflow-template.yml`, a section in [EIP commands](../eip-commands.md), the policy keys in the validator and the default policy (off) | None | `check-doc-facts.py` covers the new inputs and reason codes; the policy validator tests |

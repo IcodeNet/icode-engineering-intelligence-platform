@@ -17,6 +17,10 @@ if (args.Length == 1 && (args[0] == "--version" || args[0] == "-v"))
     return 0;
 }
 
+// `--fix` proposes AI fixes for findings of a review run (fix-proposals.json, fix-summary.json) and exits; it pushes nothing and runs nothing from the checkout.
+if (FixCommandLine.IsFixCommand(args))
+    return FixCommand.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
+
 // `--init-policy` writes a starter policy and `--explain-policy` prints the effective policy; both exit before a review run starts and make no network call.
 if (PolicyCommandLine.IsPolicyCommand(args))
     return PolicyCommands.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
