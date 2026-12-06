@@ -101,6 +101,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 | **MCP work-item provider** | An alternative `IWorkItemContextProvider` that uses MCP when available, with the same context shape. |
 | **AI review precision** | Raise the precision of AI review, measured by the [live scorecard](ai-evaluation.md#live-results), through the prompt or a severity floor. |
 | **AI autofix** | Planned: an opt-in `/eip fix` command that proposes a patch for eligible findings in a read-only job and pushes it from a separate job, as a pull request into the pull request's branch by default. See [the design note](design/ai-autofix.md). |
+| **Incremental review** | Planned: the sticky comment shows, beside the full review, the commits, files and findings (new, fixed and still open by fingerprint v2) since the last reviewed commit, with an optional AI review of the delta only; the full review still decides the gate. See [the design note](design/incremental-review.md). |
 | **AI human-review flag** | An optional human-review-required flag for AI findings, recorded in the AI audit block of `run-summary.json`. |
 
 ### Signal quality and visibility
