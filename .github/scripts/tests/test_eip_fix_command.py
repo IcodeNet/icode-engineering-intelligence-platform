@@ -214,7 +214,7 @@ class CheckTests(unittest.TestCase):
         out = run_check(check_gh([finding(), finding(FP2, severity="Blocker")]), check_env())
         self.assertEqual(out["outcome"], "accepted")
         self.assertEqual(out["head-sha"], HEAD)
-        self.assertEqual(out["base-sha"], BASE)
+        self.assertEqual(out["policy-sha"], DEFAULT_SHA)  # the policy is read at the default branch's head
         self.assertEqual(out["findings-artifact-id"], "11")
         self.assertEqual(out["review-run-id"], "5")
         self.assertEqual(out["findings-sha256"], hashlib.sha256(findings_bytes([finding(), finding(FP2, severity="Blocker")])).hexdigest())
@@ -287,29 +287,44 @@ class ArtefactTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "artefact-mismatch")
 
 
-def prepare_env(fix_dir):
-    return {"EIP_REPOSITORY": REPO, "EIP_HEAD_SHA": HEAD, "EIP_BASE_SHA": BASE, "EIP_ARTIFACT_PREFIX": "eip",
+def prepare_env(fix_dir, eip_policy):
+    return {"EIP_REPOSITORY": REPO, "EIP_HEAD_SHA": HEAD, "EIP_POLICY_SHA": DEFAULT_SHA, "EIP_EIP_POLICY_SOURCE": str(eip_policy), "EIP_ARTIFACT_PREFIX": "eip",
             "EIP_FINDINGS_ARTIFACT_ID": "11", "EIP_FINDINGS_SHA256": hashlib.sha256(findings_bytes()).hexdigest(),
             "EIP_REVIEW_RUN_ID": "5", "EIP_POLICY_REPO_PATH": ".github/eip/policy.yml", "EIP_FIX_DIR": str(fix_dir)}
+
+
+def eip_policy_file(root):
+    path = Path(root) / "eip-repo/review-host/policy/policy.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text("secretScan:\n  patterns: []\n")
+    return path
 
 
 class PrepareTests(unittest.TestCase):
     def test_findings_and_the_base_policy_are_written_outside_the_checkout(self):
         import base64
         gh = FakeGh({("GET", f"repos/{REPO}/actions/artifacts/11"): findings_meta(),
-                     ("GET", f"repos/{REPO}/contents/.github/eip/policy.yml?ref={BASE}"):
+                     ("GET", f"repos/{REPO}/contents/.github/eip/policy.yml?ref={DEFAULT_SHA}"):
                          {"type": "file", "encoding": "base64", "size": 12, "content": base64.b64encode(b"ai:\n  enabled: true\n").decode()}},
                     {"11": zipped("findings.json", findings_bytes())})
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
-            out = fix.run_prepare(gh, prepare_env(Path(tmp) / "fix"))
+            out = fix.run_prepare(gh, prepare_env(Path(tmp) / "fix", eip_policy_file(tmp)))
             self.assertEqual(out, {"outcome": "ready", "code": ""})
+            self.assertEqual((Path(tmp) / "fix/eip-base-policy.yml").read_text(), "secretScan:\n  patterns: []\n")
             self.assertEqual((Path(tmp) / "fix/policy.yml").read_bytes(), b"ai:\n  enabled: true\n")
             self.assertEqual((Path(tmp) / "fix/findings.json").read_bytes(), findings_bytes())
 
     def test_no_policy_on_the_base_commit_is_refused(self):
         gh = FakeGh({("GET", f"repos/{REPO}/actions/artifacts/11"): findings_meta()}, {"11": zipped("findings.json", findings_bytes())})
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(fix.run_prepare(gh, prepare_env(Path(tmp) / "fix")), {"outcome": "refused", "code": "no-base-policy"})
+            self.assertEqual(fix.run_prepare(gh, prepare_env(Path(tmp) / "fix", eip_policy_file(tmp))), {"outcome": "refused", "code": "no-base-policy"})
+
+    def test_a_missing_eip_base_policy_is_refused_before_anything_is_fetched(self):
+        gh = FakeGh({})
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = fix.run_prepare(gh, prepare_env(Path(tmp) / "fix", Path(tmp) / "eip-repo/review-host/policy/policy.yml"))
+        self.assertEqual(out, {"outcome": "refused", "code": "no-eip-base-policy"})
+        self.assertEqual(gh.calls, [])
 
 
 class ProposeTests(unittest.TestCase):
@@ -319,6 +334,8 @@ class ProposeTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.checkout = self.root / "work/head"
         (self.checkout / ".git").mkdir(parents=True)
+        (self.root / "fix").mkdir()
+        (self.root / "fix/eip-base-policy.yml").write_text("secretScan:\n  patterns: []\n")
         self.env = {"EIP_HEAD_SHA": HEAD, "EIP_FINDING_IDS": f"{FP} {FP2}", "EIP_COMMENTER": "dev-user",
                     "EIP_CHECKOUT": str(self.checkout), "EIP_FIX_DIR": str(self.root / "fix"),
                     "EIP_FIX_OUTPUT": str(self.root / "out"), "EIP_HOST_BIN": str(self.root / "host/ReviewHost"),
@@ -348,6 +365,9 @@ class ProposeTests(unittest.TestCase):
         self.assertNotIn("--all", args)
         self.assertEqual(env["EIP_POLICY_SOURCE"], "base")
         self.assertEqual(env["EIP_POLICY_PATH"], str(self.root / "fix/policy.yml"))
+        # EIP's base policy carries the built-in secret patterns, so redaction is never silently off.
+        self.assertEqual(env["EIP_BASE_POLICY_PATH"], str(self.root / "fix/eip-base-policy.yml"))
+        self.assertNotIn("EIP_ORG_POLICY_PATH", env)
         self.assertNotIn("GH_TOKEN", env)
         self.assertEqual(env["AZURE_AI_KEY"], "test-key")
 
@@ -369,6 +389,23 @@ class ProposeTests(unittest.TestCase):
         git.symlink_to(self.root / "real-git")
         self.assertEqual(self.propose(self.fake_run())["code"], "no-git-folder")
         self.assertEqual(self.calls, [])
+
+    def test_no_eip_base_policy_is_refused_before_the_host_runs(self):
+        (self.root / "fix/eip-base-policy.yml").unlink()
+        self.assertEqual(self.propose(self.fake_run())["code"], "no-eip-base-policy")
+        self.assertEqual(self.calls, [])
+
+    def test_the_organisation_policy_layer_reaches_the_host(self):
+        self.env.update({"EIP_ORG_POLICY_PATH": str(self.root / "org/policy.yml"), "EIP_ORG_POLICY_SOURCE": "acme-co/eip-policy@" + "c" * 40 + ":eip/org-policy.yml"})
+        self.propose(self.fake_run())
+        env = self.calls[0][1]
+        self.assertEqual(env["EIP_ORG_POLICY_PATH"], str(self.root / "org/policy.yml"))
+        self.assertEqual(env["EIP_ORG_POLICY_SOURCE"], self.env["EIP_ORG_POLICY_SOURCE"])
+
+    def test_an_organisation_policy_inside_the_checkout_is_a_wiring_fault(self):
+        self.env["EIP_ORG_POLICY_PATH"] = str(self.checkout / "org.yml")
+        with self.assertRaises(fix.ConfigError):
+            self.propose(self.fake_run())
 
     def test_output_inside_the_checkout_is_a_wiring_fault(self):
         self.env["EIP_FIX_OUTPUT"] = str(self.checkout / "out")
@@ -418,11 +455,24 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(review["commit_id"], HEAD)
         self.assertIn("```suggestion\n  let sum = 0;\n```", review["comments"][0]["body"])
         self.assertTrue(body.startswith(fix.RUN_MARKER.format(head=HEAD, key=fix.selection_key([FP])) + "\n"))
-        self.assertIn(f"`{FILE}` line 3", body)
+        self.assertIn(f": {FILE} line 3", body)
         self.assertIn(f"finding `{FP2}`", body)
         self.assertIn("`Blocker` finding (the highest severity)", body)
         self.assertIn("(`not-eligible-blocker`)", body)
         self.assertEqual(gh.posts("/issues/7/comments")[0][2]["body"], body)
+
+    def test_a_hostile_path_is_shown_as_escaped_text(self):
+        v = {"EIP_HEAD_SHA": HEAD, "EIP_SELECTION_KEY": "0" * 16, "EIP_COMMENTER": "dev-user"}
+        hostile = "src/`x`[a](https://evil.example)@team.ts"
+        body = fix.reply_body(v, [{"findingId": FP, "path": hostile, "startLine": 3, "line": 3}], [], {FP: finding()},
+                              render, fix.base.load_catalogue())
+        line = next(l for l in body.splitlines() if l.startswith("- ")).split(")): ", 1)[1]  # the text after the rule link
+        self.assertNotIn("`x`", line)
+        self.assertNotIn("](https://", line)
+        self.assertNotIn("https://evil", line)
+        self.assertNotIn("@team", line)
+        self.assertIn("\\`x\\`", line)
+        self.assertIn("&#64;team", line)
 
     def test_host_rejections_are_explained(self):
         entries = [{"FindingId": FP, "Status": "rejected", "Reason": "outside-finding-range", "Detail": None, "Rule": "Custom-no-var",
