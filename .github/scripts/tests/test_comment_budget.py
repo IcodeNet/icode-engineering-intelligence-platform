@@ -30,7 +30,8 @@ pub = load("publish_fork_comment", "publish-fork-comment.py")
 GITHUB_LIMIT = 65536
 SHA = "0123456789abcdef0123456789abcdef01234567"
 RUN_URL = "https://github.com/acme-co/acme-orders-web/actions/runs/42"
-NOTICE = re.compile(r"^_(\d+) more findings? (?:is|are) in the `report\.md` artefact, `results\.sarif` and Code Scanning\._$", re.M)
+NOTICE = re.compile(r"^_(\d+) more (?:entry|entries) of the Findings list (?:is|are) in the `report\.md` artefact, `results\.sarif` and Code Scanning; "
+                    r"the list includes suppressed and dismissed findings\._$", re.M)
 
 
 def finding(i):
@@ -107,7 +108,7 @@ class TrimFindingsTests(unittest.TestCase):
         for kept in ("# EIP Review Report", "**Findings count:** 5000", "Prompt for AI agents", "Review details", "- Head: `bbbbbbb`"):
             self.assertIn(kept, fitted)
         # The notice closes the Findings block.
-        self.assertRegex(fitted, r"Code Scanning\._\n\n</details>\n\n<details>\n<summary><strong>Prompt for AI agents")
+        self.assertRegex(fitted, r"dismissed findings\._\n\n</details>\n\n<details>\n<summary><strong>Prompt for AI agents")
 
     def test_the_most_findings_that_fit_are_kept(self):
         text = report(3000)
@@ -126,7 +127,42 @@ class TrimFindingsTests(unittest.TestCase):
         assert_well_formed(self, fitted)
 
     def test_one_finding_left_out_is_singular(self):
-        self.assertEqual("_1 more finding is in the `report.md` artefact, `results.sarif` and Code Scanning._", budget.findings_notice(1))
+        self.assertEqual("_1 more entry of the Findings list is in the `report.md` artefact, `results.sarif` and Code Scanning; "
+                         "the list includes suppressed and dismissed findings._", budget.findings_notice(1))
+        self.assertTrue(budget.findings_notice(2).startswith("_2 more entries of the Findings list are "))
+
+    def test_mixed_report_counts_entries_not_active_findings(self):
+        # The report writer lists suppressed and dismissed findings in the Findings block, while its summary counts only the
+        # active ones. The notice counts entries, so the entries shown plus the count is the number of entries, not the summary.
+        total, active = 4000, 0
+        lines = ["# EIP Review Report", "", "**Schema version:** 1.6", ""]
+        entries = []
+        for i in range(total):
+            entry = finding(i)
+            if i % 3 == 1:
+                # A recorded dismissal: suppressed, with its reviewer and reason.
+                entry.insert(3, f"  Dismissed by `acme-reviewer`: accepted risk number {i}")
+            elif i % 3 == 2:
+                pass  # A policy suppression: listed like an active finding, with nothing in the entry to tell it apart.
+            else:
+                active += 1
+            entries.append(entry)
+        lines += ["<details>", f"<summary><strong>Findings ({active})</strong></summary>", ""]
+        for entry in entries:
+            lines += entry
+        lines += ["</details>", ""]
+        text = "\n".join(lines)
+        self.assertGreater(budget.size(text), budget.COMMENT_BUDGET)
+
+        fitted, dropped = budget.trim_findings(text)
+        self.assertLessEqual(budget.size(fitted), budget.COMMENT_BUDGET)
+        shown = fitted.count("- **Minor** | Acme-Rule-")
+        notice = NOTICE.findall(fitted)
+        self.assertEqual([str(dropped)], notice)
+        self.assertEqual(total, shown + dropped)
+        self.assertNotEqual(active, shown + dropped)
+        self.assertIn(f"<summary><strong>Findings ({active})</strong></summary>", fitted)
+        self.assertNotRegex(fitted, r"more findings? (?:is|are) in")
 
     def test_characters_outside_the_bmp_count_twice(self):
         self.assertEqual(2, budget.size("\U0001F600"))

@@ -74,7 +74,7 @@ on:
         default: reviewhost
         type: string
       eip-version:
-        description: "Release tag of a published EIP release, for example v1.5.0 (a pre-release tag such as v1.5.0-rc.1 is accepted). When set (with eip-ref), the workflow downloads the prebuilt Review Host binary from that release, verifies its checksum and build provenance, and runs it instead of building from source. eip-ref must resolve to the commit of the same tag. Empty (default) builds the Review Host from eip-ref."
+        description: "Release tag of a published EIP release, for example v1.6.0 (a pre-release tag such as v1.6.0-rc.1 is accepted). When set (with eip-ref), the workflow downloads the prebuilt Review Host binary from that release, verifies its checksum and build provenance, and runs it instead of building from source. eip-ref must resolve to the commit of the same tag. Empty (default) builds the Review Host from eip-ref."
         required: false
         default: ""
         type: string

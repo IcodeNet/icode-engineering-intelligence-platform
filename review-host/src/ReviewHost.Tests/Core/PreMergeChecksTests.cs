@@ -43,7 +43,7 @@ public class PreMergeChecksTests : IDisposable
           linkedWorkItem: { enabled: true, patterns: ['ACME-[0-9]+'] }
         """;
 
-    private static Finding Hygiene(string id, string rule, Severity severity = Severity.Minor, bool suppressed = false) => new()
+    private static Finding Hygiene(string id, string rule, Severity severity = Severity.Minor) => new()
     {
         Id = id,
         Severity = severity,
@@ -52,8 +52,7 @@ public class PreMergeChecksTests : IDisposable
         File = "",
         Category = "Governance",
         Confidence = 1.0,
-        SourcePlugin = PrHygieneSkill.PluginName,
-        IsSuppressed = suppressed
+        SourcePlugin = PrHygieneSkill.PluginName
     };
 
     /// <summary>Runs the PrHygiene skill on the title and body, then builds and renders the block as the host does.</summary>
@@ -259,28 +258,91 @@ public class PreMergeChecksTests : IDisposable
         Assert.DoesNotContain("Pre-merge checks", File.ReadAllText(Path.Combine(dir, "report.md")));
     }
 
+    private static Finding Gating(string id, Severity severity, string? plugin = "PrRisk", string? status = null) => new()
+    {
+        Id = id,
+        Severity = severity,
+        Rule = plugin ?? "Custom-acme",
+        Message = "m",
+        File = "src/acme-orders-web/pricing.ts",
+        Category = "Test",
+        SourcePlugin = plugin,
+        Status = status
+    };
+
+    /// <summary>
+    /// A mixed list that covers every way a finding can be kept out of the gate or kept in it: a deterministic finding, an advisory plugin,
+    /// SecretScan and an ingested secret in the baseline, a baselined finding marked AlwaysGates, an ingested Advisory finding, suppressed and
+    /// baselined findings, an AI finding, a configuration finding and one below the threshold.
+    /// </summary>
+    private static readonly (string Name, Finding Finding)[] MixedFindings =
+    [
+        ("deterministic", Gating("det", Severity.Major, status: FindingStatus.New)),
+        ("advisory plugin", Gating("adv-plugin", Severity.Blocker, "TestExpectation", FindingStatus.New)),
+        ("secret scan in baseline", Gating("secret", Severity.Blocker, GateLogic.SecretScanPluginName, FindingStatus.Existing)),
+        ("ingested secret in baseline", Gating("ingested-secret", Severity.Major, "Ingest-gitleaks", FindingStatus.Existing) with { IsSecret = true }),
+        ("always gates in baseline", Gating("always", Severity.Major, "Ingest-acme-scanner", FindingStatus.Existing) with { AlwaysGates = true }),
+        ("ingested advisory", Gating("ingested-advisory", Severity.Blocker, "Ingest-acme-scanner", FindingStatus.New) with { Advisory = true }),
+        ("suppressed", Gating("suppressed", Severity.Blocker, status: FindingStatus.New) with { IsSuppressed = true, SuppressionSource = "policy" }),
+        ("suppressed secret", Gating("suppressed-secret", Severity.Blocker, GateLogic.SecretScanPluginName, FindingStatus.New) with { IsSuppressed = true, SuppressionSource = "policy" }),
+        ("baselined", Gating("baselined", Severity.Major, status: FindingStatus.Existing)),
+        ("ai", Gating("ai", Severity.Blocker, AIPluginNames.AICodeReview, FindingStatus.New)),
+        ("configuration", Gating("config", Severity.Blocker, status: FindingStatus.New) with { Rule = GateLogic.ConfigurationRule }),
+        ("below threshold", Gating("info", Severity.Info, status: FindingStatus.New)),
+    ];
+
     [Fact]
-    public void GateBlocks_AgreesWithGatePasses()
+    public void GateBlocks_AgreesWithGatePasses_AcrossMixedLists()
     {
         var gates = new[]
         {
             new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false },
             new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false },
+            new GateConfig { FailThreshold = Severity.Blocker, AdvisoryOnly = false },
+            new GateConfig { FailThreshold = Severity.Info, AdvisoryOnly = false },
             new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = true },
             new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false, NewFindingsOnly = true },
+            new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true },
+            new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = true, NewFindingsOnly = true },
         };
-        var findings = new[]
-        {
-            Hygiene("A", "R", Severity.Info),
-            Hygiene("B", "R", Severity.Minor),
-            Hygiene("C", "R", Severity.Major),
-            Hygiene("D", "R", Severity.Blocker, suppressed: true),
-            Hygiene("E", "R", Severity.Major) with { Status = FindingStatus.Existing },
-            Hygiene("F", GateLogic.ConfigurationRule, Severity.Major),
-        };
+        var advisorySets = new IReadOnlySet<string>?[] { null, new HashSet<string>(), new HashSet<string> { "TestExpectation" } };
+        var all = MixedFindings.Select(m => m.Finding).ToArray();
+
         foreach (var gate in gates)
-            foreach (var f in findings)
-                Assert.Equal(!GateLogic.Passes([f], gate), GateLogic.Blocks(f, gate));
+            foreach (var advisory in advisorySets)
+            {
+                // Every subset of the mixed list, the empty list and the whole list included: Passes fails exactly when one finding blocks.
+                for (var mask = 0; mask < 1 << all.Length; mask++)
+                {
+                    var list = all.Where((_, i) => (mask & (1 << i)) != 0).ToList();
+                    Assert.Equal(!GateLogic.Passes(list, gate, advisory), list.Any(f => GateLogic.Blocks(f, gate, advisory)));
+                }
+                // Each finding alone, and with the order of the whole list reversed.
+                foreach (var f in all)
+                    Assert.Equal(!GateLogic.Passes([f], gate, advisory), GateLogic.Blocks(f, gate, advisory));
+                Assert.Equal(GateLogic.Passes(all, gate, advisory), GateLogic.Passes(Enumerable.Reverse(all).ToList(), gate, advisory));
+            }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GateBlocks_MixedList_BlocksTheExpectedFindings(bool newFindingsOnly)
+    {
+        var gate = new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false, NewFindingsOnly = newFindingsOnly };
+        var advisory = new HashSet<string> { "TestExpectation" };
+        var blocking = MixedFindings.Where(m => GateLogic.Blocks(m.Finding, gate, advisory)).Select(m => m.Name).ToArray();
+
+        // A baselined finding gates only while newFindingsOnly is off; secrets and AlwaysGates findings gate either way.
+        var expected = newFindingsOnly
+            ? new[] { "deterministic", "secret scan in baseline", "ingested secret in baseline", "always gates in baseline" }
+            : new[] { "deterministic", "secret scan in baseline", "ingested secret in baseline", "always gates in baseline", "baselined" };
+        Assert.Equal(expected, blocking);
+        Assert.False(GateLogic.Passes(MixedFindings.Select(m => m.Finding).ToList(), gate, advisory));
+
+        // Without the findings that block, the rest of the list passes.
+        var rest = MixedFindings.Where(m => !expected.Contains(m.Name)).Select(m => m.Finding).ToList();
+        Assert.True(GateLogic.Passes(rest, gate, advisory));
     }
 }
 

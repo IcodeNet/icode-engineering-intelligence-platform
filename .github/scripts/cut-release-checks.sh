@@ -3,7 +3,7 @@
 # run and again, in the approved job, right before it creates the tag.
 #
 # Usage: cut-release-checks.sh <tag> <sha>
-#   <tag>  vX.Y.Z or vX.Y.Z-<suffix> (for example v1.5.0-rc.1), the pattern release.yml accepts
+#   <tag>  vX.Y.Z or vX.Y.Z-<suffix> (for example v1.6.0-rc.1), the pattern release.yml accepts
 #   <sha>  the full 40-character commit SHA to tag, lower-case hexadecimal
 #
 # Environment:
