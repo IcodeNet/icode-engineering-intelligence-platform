@@ -60,7 +60,7 @@ ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
 
 ### Fix proposal command
 
-`--fix` proposes AI fixes for findings of a review run and exits. It is step 3a of the planned [AI autofix](../docs/design/ai-autofix.md). No workflow calls it, and it pushes nothing, posts nothing and runs nothing from the checkout.
+`--fix` proposes AI fixes for findings of a review run and exits. It is step 3a of the planned [AI autofix](../docs/design/ai-autofix.md). The opt-in workflow `eip-fix-command.yml` calls it on `/eip fix` ([AI fix command](../docs/fix-command.md)). It pushes nothing, posts nothing and runs nothing from the checkout.
 
 ```bash
 ReviewHost --fix --findings <findings.json> --head-sha <sha> --output <dir> (--all | --finding <id> [--finding <id> ...]) [--checkout <dir>] [--requested-by <login>]

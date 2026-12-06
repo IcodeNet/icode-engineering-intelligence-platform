@@ -1,0 +1,313 @@
+name: EIP Fix Command (Reusable)
+
+# Acts on `/eip fix` in pull request comments (docs/fix-command.md; step 3c of docs/design/ai-autofix.md). A maintainer
+# comments `/eip fix` (every eligible finding) or `/eip fix <finding id> ...`; an AI model proposes fixes, EIP checks them
+# and posts the ones that fit as suggestion comments in one review, then replies with what it suggested and what it did
+# not, and why. No commit is pushed and no file of the repository is written.
+# Opt-in: a caller workflow on `issue_comment` calls it (docs/fix-command-template.yml). Trust boundary:
+#   - `issue_comment` runs in the base repository with its token. Three jobs keep their tokens apart:
+#       check   (actions: read, contents: read, pull-requests: read; no secret) parses the comment, checks the commenter
+#               (write, maintain or admin through the REST collaborators endpoint; never a bot), checks that the pull request
+#               is open, comes from a branch of this repository and targets the default branch, and finds the matching
+#               completed review run exactly as eip-baseline-command.yml does (its functions are loaded with importlib);
+#       propose (contents: read, actions: read; the AI keys, which reach the Review Host step only) checks out the pull
+#               request's head as data, places the base commit's policy and the review run's findings outside that
+#               checkout and runs the prebuilt Review Host of the release that eip-version names, after verifying its
+#               checksum and build provenance. Nothing of the pull request is built, installed or run;
+#       reply   (actions: read, pull-requests: write; no secret) downloads the proposals by the artefact id that propose
+#               set, checks that they belong to this run and have the SHA-256 checksum that propose recorded, refuses when
+#               the pull request's head moved, renders the review with render-fix-suggestions.py and posts it.
+#   - the comment, the inputs and every value of an earlier job reach scripts through env only;
+#   - one run at a time per pull request (the concurrency group below, which never cancels a run in progress), and one run
+#     per head commit and finding set (check refuses a repeat when EIP's reply for them is already on the pull request).
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "Full commit SHA of the EIP release tag that eip-version names. It supplies the scripts; the tag check refuses any other commit."
+        required: true
+        type: string
+      eip-version:
+        description: "Release tag of the EIP release whose prebuilt Review Host proposes the fixes, for example v1.8.0. It must be a release that includes ReviewHost --fix. Its checksum and build provenance are verified before it runs."
+        required: true
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix of the review workflow (default eip). Findings are read from <artifact-prefix>-findings; this workflow uploads <artifact-prefix>-fix-proposals and <artifact-prefix>-fix-summary."
+        required: false
+        default: eip
+        type: string
+      review-workflow:
+        description: "Path of the caller workflow that runs the EIP review on pull requests (default .github/workflows/eip-review.yml). Only the findings artefact of a completed pull_request run of this workflow on the pull request's head commit is read."
+        required: false
+        default: .github/workflows/eip-review.yml
+        type: string
+      policy-path:
+        description: "Path of the repository policy file (default .github/eip/policy.yml). It is read from the pull request's base commit only, never from the pull request."
+        required: false
+        default: .github/eip/policy.yml
+        type: string
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read.
+        required: false
+      azure-ai-endpoint:
+        description: Azure OpenAI endpoint (ai.provider azure-openai). Reaches the Review Host step of the propose job only.
+        required: false
+      azure-ai-key:
+        description: Azure OpenAI key (ai.provider azure-openai). Reaches the Review Host step of the propose job only.
+        required: false
+      azure-ai-deployment:
+        description: Azure OpenAI deployment name (ai.provider azure-openai). Reaches the Review Host step of the propose job only.
+        required: false
+      openai-api-key:
+        description: API key for the openai provider. Reaches the Review Host step of the propose job only.
+        required: false
+      ai-api-key:
+        description: API key for the openai-compatible provider. Reaches the Review Host step of the propose job only.
+        required: false
+      anthropic-api-key:
+        description: API key for the anthropic provider. Reaches the Review Host step of the propose job only.
+        required: false
+
+permissions: {}
+
+# One run at a time per pull request. A run in progress is never cancelled; GitHub keeps one run waiting in the group.
+concurrency:
+  group: eip-fix-command-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: EIP fix command check
+    if: >-
+      ${{ github.event_name == 'issue_comment'
+      && github.event.action == 'created'
+      && github.event.issue.pull_request
+      && github.event.comment.user.type == 'User'
+      && !endsWith(github.event.comment.user.login, '[bot]')
+      && startsWith(github.event.comment.body, '/eip fix') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read          # list the runs of the pull request's head commit and download their findings artefact
+      contents: read         # compare the review workflow file on the head commit, the base and the default branch
+      pull-requests: read    # read the pull request and the replies already on it
+    outputs:
+      outcome: ${{ steps.check.outputs.outcome }}
+      code: ${{ steps.check.outputs.code }}
+      pr: ${{ steps.check.outputs.pr }}
+      login: ${{ steps.check.outputs.login }}
+      head-sha: ${{ steps.check.outputs.head-sha }}
+      base-sha: ${{ steps.check.outputs.base-sha }}
+      review-run-id: ${{ steps.check.outputs.review-run-id }}
+      findings-artifact-id: ${{ steps.check.outputs.findings-artifact-id }}
+      findings-sha256: ${{ steps.check.outputs.findings-sha256 }}
+      finding-ids: ${{ steps.check.outputs.finding-ids }}
+      skipped: ${{ steps.check.outputs.skipped }}
+      selection-key: ${{ steps.check.outputs.selection-key }}
+
+    steps:
+      # The EIP repository at a pinned ref, only for the scripts. Nothing of the pull request is checked out in this job.
+      - name: Checkout the EIP scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Check the command, the commenter and the findings
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ github.event.issue.number }}
+          EIP_COMMENT_BODY: ${{ github.event.comment.body }}
+          EIP_COMMENTER: ${{ github.event.comment.user.login }}
+          EIP_COMMENTER_TYPE: ${{ github.event.comment.user.type }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py check
+
+  propose:
+    name: EIP fix command propose
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'accepted' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read         # check out the pull request's head as data and read the base commit's policy file
+      actions: read          # download the review run's findings artefact by id
+    outputs:
+      outcome: ${{ steps.propose.outputs.outcome || steps.prepare.outputs.outcome }}
+      code: ${{ steps.propose.outputs.code || steps.prepare.outputs.code }}
+      proposals-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      proposals-sha256: ${{ steps.propose.outputs.proposals-sha256 }}
+
+    steps:
+      - name: Checkout the EIP scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      # The scripts (eip-ref) and the prebuilt binary (eip-version) must be the same commit.
+      - name: Check eip-ref matches eip-version
+        id: tagcheck
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPO_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::eip-version must look like v1.2.3"
+            exit 1
+          fi
+          cd .eip-repo
+          auth="$(printf 'x-access-token:%s' "${EIP_REPO_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${EIP_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
+          tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
+          if [[ "${tag_sha}" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::eip-ref is not the commit of ${EIP_VERSION} (${tag_sha}); set eip-ref to that commit"
+            exit 1
+          fi
+          echo "tag-sha=${tag_sha}" >> "${GITHUB_OUTPUT}"
+
+      # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
+      - name: Download and verify the prebuilt Review Host
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_SIGNER_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
+          EIP_DEST_DIR: ${{ runner.temp }}/eip-host
+          GH_TOKEN: ${{ secrets.eip-repo-token || github.token }}
+          EIP_VERIFY_ATTESTATION: "true"
+          EIP_LOCAL_ASSET_DIR: ""
+        run: bash .eip-repo/.github/scripts/fetch-review-host.sh
+
+      # Before the pull request is checked out: findings.json by artefact id and the base commit's policy, outside the checkout.
+      - name: Fetch the findings and the base policy
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_BASE_SHA: ${{ needs.check.outputs.base-sha }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_FINDINGS_ARTIFACT_ID: ${{ needs.check.outputs.findings-artifact-id }}
+          EIP_FINDINGS_SHA256: ${{ needs.check.outputs.findings-sha256 }}
+          EIP_REVIEW_RUN_ID: ${{ needs.check.outputs.review-run-id }}
+          EIP_POLICY_REPO_PATH: ${{ inputs.policy-path }}
+          EIP_FIX_DIR: ${{ runner.temp }}/eip-fix
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py prepare
+
+      # The pull request's head commit, read as data only. No credential is kept and nothing in it is run.
+      - name: Checkout the pull request head as data
+        if: ${{ steps.prepare.outputs.outcome == 'ready' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.check.outputs.head-sha }}
+          path: head
+          persist-credentials: false
+
+      # The only step with the AI keys. It holds no GitHub token.
+      - name: Propose fixes with the Review Host
+        id: propose
+        if: ${{ steps.prepare.outputs.outcome == 'ready' }}
+        shell: bash
+        env:
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_FINDING_IDS: ${{ needs.check.outputs.finding-ids }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_CHECKOUT: ${{ github.workspace }}/head
+          EIP_FIX_DIR: ${{ runner.temp }}/eip-fix
+          EIP_FIX_OUTPUT: ${{ runner.temp }}/eip-fix-out
+          EIP_HOST_BIN: ${{ runner.temp }}/eip-host/ReviewHost
+          AZURE_AI_ENDPOINT: ${{ secrets.azure-ai-endpoint }}
+          AZURE_AI_KEY: ${{ secrets.azure-ai-key }}
+          AZURE_AI_DEPLOYMENT: ${{ secrets.azure-ai-deployment }}
+          OPENAI_API_KEY: ${{ secrets.openai-api-key }}
+          EIP_AI_API_KEY: ${{ secrets.ai-api-key }}
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py propose
+
+      - name: Upload fix-proposals.json
+        id: upload
+        if: ${{ steps.propose.outputs.outcome == 'proposed' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-fix-proposals
+          path: ${{ runner.temp }}/eip-fix-out/fix-proposals.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload fix-summary.json
+        if: ${{ steps.propose.outputs.outcome == 'proposed' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-fix-summary
+          path: ${{ runner.temp }}/eip-fix-out/fix-summary.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  reply:
+    name: EIP fix command reply
+    needs: [check, propose]
+    if: ${{ always() && (needs.check.outputs.outcome == 'accepted' || needs.check.outputs.outcome == 'rejected') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read          # download fix-proposals.json and findings.json by artefact id
+      pull-requests: write   # post the review and the reply
+
+    steps:
+      - name: Checkout the EIP scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: |
+            .github/scripts
+            schemas
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Post the suggestions and the reply
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_CHECK_OUTCOME: ${{ needs.check.outputs.outcome }}
+          EIP_CODE: ${{ needs.check.outputs.code }}
+          EIP_SKIPPED: ${{ needs.check.outputs.skipped }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_REVIEW_RUN_ID: ${{ needs.check.outputs.review-run-id }}
+          EIP_FINDINGS_ARTIFACT_ID: ${{ needs.check.outputs.findings-artifact-id }}
+          EIP_FINDINGS_SHA256: ${{ needs.check.outputs.findings-sha256 }}
+          EIP_SELECTION_KEY: ${{ needs.check.outputs.selection-key }}
+          EIP_PROPOSE_RESULT: ${{ needs.propose.result }}
+          EIP_PROPOSE_OUTCOME: ${{ needs.propose.outputs.outcome }}
+          EIP_PROPOSE_CODE: ${{ needs.propose.outputs.code }}
+          EIP_PROPOSALS_ARTIFACT_ID: ${{ needs.propose.outputs.proposals-artifact-id }}
+          EIP_PROPOSALS_SHA256: ${{ needs.propose.outputs.proposals-sha256 }}
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py reply
