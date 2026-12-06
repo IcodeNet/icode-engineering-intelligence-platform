@@ -326,6 +326,13 @@ public sealed record ReportReviewDetailsConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>report.agentPrompt</c> key: whether <c>report.md</c>, and so the pull request comment, carries the collapsed "Prompt for AI agents" block. On by default.</summary>
+public sealed record ReportAgentPromptConfig
+{
+    /// <summary><c>report.agentPrompt.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 

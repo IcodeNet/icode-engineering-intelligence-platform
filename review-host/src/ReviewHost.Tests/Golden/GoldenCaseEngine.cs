@@ -87,7 +87,8 @@ public static class GoldenCaseEngine
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
         return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath, Skipped(input)), CallView(ctx, policyPath),
-            RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate));
+            RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate),
+            AgentPrompt(applied, policyPath));
     }
 
     /// <summary>The base commit of the review details of a case: a fixed synthetic commit id, so output does not depend on the run.</summary>
@@ -131,6 +132,21 @@ public static class GoldenCaseEngine
             path => SecretRedactionService.Redact(path, patterns));
         var lines = new List<string>();
         ReviewDetailsMarkdown.AppendSection(lines, details);
+        return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
+    }
+
+    /// <summary>
+    /// The "Prompt for AI agents" block as <c>report.md</c> carries it (report.agentPrompt.enabled), built from every finding of the run (suppressed ones included,
+    /// which the block leaves out), or empty when the policy turns it off or no finding is listed. Every text is redacted with the policy's secret patterns as in the
+    /// host. Compared with <c>expected_agent_prompt.md</c> when a case has that file.
+    /// </summary>
+    public static string AgentPrompt(IReadOnlyList<Finding> findings, string policyPath)
+    {
+        if (!PolicyLoader.LoadReportAgentPrompt(policyPath).Enabled)
+            return "";
+        var patterns = PolicyLoader.LoadSecretScan(policyPath).Patterns;
+        var lines = new List<string>();
+        AgentPromptMarkdown.AppendSection(lines, findings, new AgentPromptOptions(text => SecretRedactionService.Redact(text, patterns)));
         return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
     }
 
@@ -338,4 +354,4 @@ public static class GoldenCaseEngine
 /// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
 /// <remarks><see cref="Walkthrough"/> is the walkthrough section of <c>report.md</c> (see <see cref="GoldenCaseEngine.Walkthrough"/>); <see cref="CallView"/> is the
 /// call view section and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "", string ReviewDetails = "");
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "", string ReviewDetails = "", string AgentPrompt = "");

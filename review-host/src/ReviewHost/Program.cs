@@ -360,9 +360,18 @@ if (PolicyLoader.LoadReportReviewDetails(effectivePolicyPath).Enabled)
         pathsConfig.Exclude,
         path => SecretRedactionService.RedactCounted(path, detailPatterns, SecretRedactionService.DefaultMatchTimeout, detailBudget).Text);
 }
+// report.agentPrompt.enabled (default on): the collapsed "Prompt for AI agents" block of report.md, just before the review details. Finding texts and paths are
+// untrusted: each shown one is normalised, redacted with the secret patterns of the policy and the built-in PII patterns, and masked when written.
+AgentPromptOptions? agentPrompt = null;
+if (PolicyLoader.LoadReportAgentPrompt(effectivePolicyPath).Enabled)
+{
+    var promptPatterns = PolicyLoader.LoadSecretScan(effectivePolicyPath).Patterns;
+    var promptBudget = new RedactionBudget(TimeSpan.FromSeconds(5));
+    agentPrompt = new AgentPromptOptions(text => SecretRedactionService.RedactCounted(text, promptPatterns, SecretRedactionService.DefaultMatchTimeout, promptBudget).Text);
+}
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

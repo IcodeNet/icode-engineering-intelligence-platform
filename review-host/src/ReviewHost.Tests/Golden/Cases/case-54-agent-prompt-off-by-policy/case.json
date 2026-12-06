@@ -1,0 +1,16 @@
+{
+  "description": "acme-orders-web: the console.log findings of case 53 with report.agentPrompt.enabled false, so report.md has no Prompt for AI agents block (an empty expected_agent_prompt.md).",
+  "skills": [
+    "CustomRules"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/server/orders/orderService.ts"
+  ],
+  "files": {
+    "src/server/orders/orderService.ts": "export function placeOrder(order: Order) {\n  console.log('placing', order.id);\n  console.log('placed');\n}\n"
+  },
+  "unifiedDiff": "diff --git a/src/server/orders/orderService.ts b/src/server/orders/orderService.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/server/orders/orderService.ts\n@@ -0,0 +1,4 @@\n+export function placeOrder(order: Order) {\n+  console.log('placing', order.id);\n+  console.log('placed');\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ncustomRules:\n  enabled: true\n  rules:\n    - id: no-console-log\n      pattern: 'console\\.log\\('\n      include: ['src/**']\n      severity: Major\n      message: 'console.log is not allowed in server code.'\n      addedLinesOnly: true\nreport:\n  agentPrompt:\n    enabled: false\n",
+  "expectGatePass": false
+}

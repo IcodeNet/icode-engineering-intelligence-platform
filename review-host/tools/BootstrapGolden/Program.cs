@@ -139,6 +139,21 @@ internal static class Program
                     }
                 }
 
+                // A case with expected_agent_prompt.md also pins the "Prompt for AI agents" block of report.md; a case without one does not.
+                var promptPath = Path.Combine(caseDir, "expected_agent_prompt.md");
+                var promptOk = true;
+                if (File.Exists(promptPath))
+                {
+                    if (!check)
+                        File.WriteAllText(promptPath, NormaliseSnapshot(output.AgentPrompt));
+                    else if (NormaliseSnapshot(File.ReadAllText(promptPath)) != NormaliseSnapshot(output.AgentPrompt))
+                    {
+                        promptOk = false;
+                        Console.WriteLine("  [{0}] AGENT PROMPT MISMATCH. Actual:", name);
+                        Console.WriteLine(output.AgentPrompt);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -150,7 +165,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk || !callViewOk || !relatedOk || !detailsOk)
+                if (!walkthroughOk || !callViewOk || !relatedOk || !detailsOk || !promptOk)
                 {
                     mismatches++;
                 }
