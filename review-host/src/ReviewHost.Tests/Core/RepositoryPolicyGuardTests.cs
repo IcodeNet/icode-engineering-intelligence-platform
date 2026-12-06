@@ -212,6 +212,65 @@ public class RepositoryPolicyGuardTests : IDisposable
     }
 
     [SymlinkFact]
+    public void UnsetSource_ADotDotAfterALinkIntoTheCheckout_IsRefused()
+    {
+        Write(_root, ".github/eip/other.yml", Policy);
+        Write(_root, ".github/policy.yml", Policy);
+        Write(_outside, "policy.yml", Policy);
+        var sub = Path.Combine(_outside, "sub");
+        Directory.CreateSymbolicLink(sub, Path.Combine(_root, ".github", "eip"));
+        // By spelling the path is _outside/policy.yml; Linux and macOS open _root/.github/policy.yml, Windows opens the spelled file.
+        var path = Path.Combine(sub, "..", "policy.yml");
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, null, out var note, advisoryOnly: false);
+
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(path, resolved);
+            return;
+        }
+        Assert.Equal("", resolved);
+        Assert.Contains("'..'", note);
+        Assert.True(RepositoryPolicyGuard.FailsRun(note, advisoryOnly: false));
+    }
+
+    [SymlinkFact]
+    public void HeadMode_ADotDotAfterALinkInsideTheCheckout_IsRefused()
+    {
+        Write(_outside, "a/policy.yml", Policy);
+        Write(_root, "policy.yml", Policy);
+        Directory.CreateSymbolicLink(Path.Combine(_root, "sub"), Path.Combine(_outside, "a", "b"));
+        Directory.CreateDirectory(Path.Combine(_outside, "a", "b"));
+        // By spelling the path is _root/policy.yml, an ordinary file; Linux and macOS open _outside/a/policy.yml through the link.
+        var path = Path.Combine(_root, "sub", "..", "policy.yml");
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, "head", out var note);
+
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(path, resolved);
+            return;
+        }
+        Assert.Equal("", resolved);
+        Assert.Contains("'..'", note);
+    }
+
+    [SymlinkFact]
+    public void HeadMode_ALinkToTheCheckoutInsideIt_ReachedThroughAnAlias_IsRefused()
+    {
+        Write(_root, "policy.yml", Policy);
+        var alias = Path.Combine(_outside, "alias");
+        Directory.CreateSymbolicLink(alias, _root);
+        Directory.CreateDirectory(Path.Combine(_root, "sub"));
+        Directory.CreateSymbolicLink(Path.Combine(_root, "sub", "link-to-root"), _root);
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, Path.Combine(alias, "sub", "link-to-root", "policy.yml"), "head", out var note);
+
+        Assert.Equal("", resolved);
+        Assert.Contains("symbolic link", note);
+    }
+
+    [SymlinkFact]
     public void HeadMode_ALinkBetweenTwoPlacesOutsideTheCheckout_IsNotChecked()
     {
         var target = Write(_outside, "real/policy.yml", Policy);
