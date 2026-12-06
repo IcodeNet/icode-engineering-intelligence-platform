@@ -2,7 +2,8 @@
 """Keep the sticky EIP comment under the GitHub comment limit (65,536 characters) with a safety margin.
 
 The comment carries report.md, whose Findings list has no limit of its own. When a body is longer than the budget, the
-Findings list is cut first, at a whole finding, and one line says how many findings are left out and where they are. When the
+Findings list is cut first, at a whole entry, and one line says how many entries are left out and where they are (the list
+includes suppressed and dismissed findings, which the `Findings (N)` summary does not count). When the
 body is still too long without any finding (a fallback for an unusual report), it is cut at the last line where no
 `<details>` block and no code fence is open, and a note says that the full report is in the artefact. A body within the
 budget is returned as it is, so a small report reaches the comment unchanged.
@@ -32,9 +33,14 @@ def size(text):
 
 
 def findings_notice(count):
-    """The line that stands in for the findings left out."""
-    subject = "1 more finding is" if count == 1 else f"{count} more findings are"
-    return f"_{subject} in the `report.md` artefact, `results.sarif` and Code Scanning._"
+    """The line that stands in for the entries left out.
+
+    The Findings list of report.md has one entry per finding, suppressed and dismissed findings included, while its summary
+    `Findings (N)` counts only the active ones. The count here is of entries, so the notice says so and does not claim that
+    they are all active findings.
+    """
+    subject = "1 more entry of the Findings list is" if count == 1 else f"{count} more entries of the Findings list are"
+    return f"_{subject} in the `report.md` artefact, `results.sarif` and Code Scanning; the list includes suppressed and dismissed findings._"
 
 
 def _key(line):

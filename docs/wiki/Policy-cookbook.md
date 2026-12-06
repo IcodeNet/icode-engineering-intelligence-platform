@@ -883,7 +883,7 @@ report:
 | `pass` | The rule ran and reported nothing. |
 | `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only, not exempt under `gate.newFindingsOnly`) and its severity is at or above `gate.failThreshold`. |
 | `warning` | The rule reported a problem that does not block the merge: below the threshold, under an advisory-only gate or plugin, or suppressed. |
-| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene: false`), failed or timed out. |
+| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. |
 
 - **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.

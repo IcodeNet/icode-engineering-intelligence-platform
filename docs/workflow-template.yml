@@ -34,11 +34,11 @@ jobs:
     uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@EIP_REF
     with:
       eip-ref: EIP_REF
-      # Optional. A release tag (for example v1.5.0) that has the prebuilt Review Host attached.
+      # Optional. A release tag (for example v1.6.0) that has the prebuilt Review Host attached.
       # Set it, with EIP_REF (and uses:) pinned to the full commit SHA of that tag, to download, verify
       # and run the binary instead of building from source. Leave it out to build from eip-ref.
       # `tools/rollout/onboard.sh` writes the latest release tag here, with its commit SHA.
-      # eip-version: v1.5.0
+      # eip-version: v1.6.0
       policy-path: .github/eip/policy.yml
       # base (default): read the policy from the PR base commit, so a PR cannot change the policy
       # it is judged by (this holds only while a PR cannot change this caller workflow; protect
