@@ -35,7 +35,8 @@ def issue(number, user=BOT, body=None, title=dash.TITLE, state="open", labels=("
 
 
 class FakeGitHub:
-    def __init__(self, issues=(), label_exists=True, comments=None, pin_ok=True):
+    def __init__(self, issues=(), label_exists=True, comments=None, pin_ok=True, fail=()):
+        self.fail = set(fail)
         self.issues, self.label_exists, self.comments, self.pin_ok = list(issues), label_exists, comments or {}, pin_ok
         self.calls = []
 
@@ -49,8 +50,12 @@ class FakeGitHub:
         self.calls.append((method, url, body))
         if method == "GET" and "/labels/" in url:
             return (200 if self.label_exists else 404), {}
+        if (method, url.rsplit("/", 1)[-1]) in self.fail:
+            return 403, None
         if method == "POST" and url.endswith("/issues"):
             return 201, issue(99, body=body["body"])
+        if method == "POST" and url.endswith("/labels") and "/issues/" in url:
+            return 200, []
         return (201 if method == "POST" else 200), {}
 
     def graphql(self, query, variables):
@@ -63,6 +68,23 @@ class FakeGitHub:
 
 def body_for(rep=None, **env):
     return dash.build_body(rep or report(), dict(ENV, **env))[0]
+
+
+class PagesTests(unittest.TestCase):
+    class Client(dash.GitHub):
+        def __init__(self, sizes):
+            super().__init__("t", "https://api.example", "https://api.example/graphql")
+            self.sizes = list(sizes)
+
+        def request(self, method, url, body=None):
+            return 200, [{}] * self.sizes.pop(0)
+
+    def test_stops_at_a_short_page(self):
+        self.assertEqual(len(self.Client([100, 3]).pages("/x")), 103)
+
+    def test_fails_loudly_at_the_page_cap(self):
+        with self.assertRaises(RuntimeError):
+            self.Client([100] * dash.MAX_PAGES).pages("/x")
 
 
 class LineSplittingTests(unittest.TestCase):
@@ -154,7 +176,15 @@ class PublishTests(unittest.TestCase):
     def test_lists_issues_of_the_bot_in_every_state(self):
         gh = FakeGitHub()
         self.run_publish(gh)
-        self.assertIn(("GET", "/repos/%s/issues?state=all&creator=github-actions%%5Bbot%%5D" % REPO), gh.calls)
+        self.assertIn(("GET", "/repos/%s/issues?state=all&sort=created&direction=asc&creator=github-actions%%5Bbot%%5D" % REPO),
+                      gh.calls)
+
+    def test_failed_reopen_or_label_stops_without_pinning(self):
+        for fail, state, labels in ((("PATCH", "3"), "closed", ("eip-dashboard",)), (("POST", "labels"), "open", ())):
+            gh = FakeGitHub([issue(3, body=body_for(), state=state, labels=labels)], fail=[fail])
+            with self.assertRaises(RuntimeError):
+                self.run_publish(gh)
+            self.assertNotIn("GRAPHQL", [c[0] for c in gh.calls])
 
     def test_edit_only_body(self):
         gh = FakeGitHub([issue(3)])
@@ -285,9 +315,29 @@ class BodyTests(unittest.TestCase):
         self.assertEqual(lines[2], "## Needs you now")
         self.assertIn("<summary><b>Repo health: 75/100</b> (Documentation 75/100)</summary>", lines)
         self.assertLess(lines.index("## Needs you now"), lines.index("<details>"))
-        build = next(l for l in lines if l.startswith(dash.RUN_MARKER))
+        build = next(l for l in lines if l.endswith(dash.RUN_MARKER))
         self.assertIn("[workflow run 1001](https://github.com/acme-co/acme-orders-web/actions/runs/1001)", build)
         self.assertIn("05 Jan 2026 at 06:17 UTC", build)
+
+    def test_no_html_comment_starts_a_line_with_visible_text(self):
+        # A line that starts with "<!--" opens a raw HTML block in CommonMark and GFM: the rest shows as literal text.
+        big = report(detail="d" * 400, checks=200)
+        for body in (body_for(), dash.build_body(big, ENV)[0], dash.safe_truncate(body_for(), 900, "x " + dash.RUN_MARKER)):
+            for line in dash.split_lines(body):
+                if line.lstrip().startswith("<!--"):
+                    self.assertRegex(line.strip(), r"^<!--[^>]*-->$")
+
+    def test_the_body_renders_its_links(self):
+        try:
+            from markdown_it import MarkdownIt
+        except ImportError:
+            self.skipTest("markdown-it-py is not installed")
+        html = MarkdownIt("commonmark").render(body_for())
+        self.assertIn('<a href="https://github.com/acme-co/acme-orders-web/actions/runs/1001">workflow run 1001</a>', html)
+        self.assertNotIn("[workflow run", html)
+
+    def test_says_that_checks_arrive_later(self):
+        self.assertIn("No checks yet; they arrive in later steps.", body_for())
 
     def test_scores_are_explained_and_linked(self):
         body = body_for()
