@@ -1,10 +1,12 @@
-"""Tests for the review records of .github/scripts/eip-dashboard-issue.py (step 2 of docs/design/eip-dashboard-issue.md):
-record selection and run binding with hostile data, the open pull requests and the collect command. A fake GitHub client serves runs, artefacts and pull requests. Synthetic names only (acme-co/acme-orders-web)."""
+"""Tests for the review sections of .github/scripts/eip-dashboard-issue.py (step 2 of docs/design/eip-dashboard-issue.md):
+record selection and run binding with hostile data, aggregation, escaping in the rendered body and the "Needs you now"
+rules. A fake GitHub client serves runs, artefacts and pull requests. Synthetic names only (acme-co/acme-orders-web)."""
 import datetime
 import importlib.util
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 import zipfile
@@ -252,6 +254,212 @@ class SettingsTests(unittest.TestCase):
             doc = json.loads(Path(out).read_text(encoding="utf-8"))
             self.assertEqual(doc["reviewWorkflow"], WORKFLOW)
             self.assertIn("EIP review records read", Path(summary).read_text(encoding="utf-8"))
+
+
+def doc_with(*records, pulls=(), **extra):
+    doc = {"schemaVersion": "1.0", "repository": REPO, "reviewWorkflow": WORKFLOW, "days": 30,
+           "collectedAt": "2030-01-31T12:00:00Z", "records": list(records), "refusals": [], "capped": [], "overLimit": 0,
+           "error": None, "openPullRequests": list(pulls), "pullRequestsError": None}
+    doc.update(extra)
+    return doc
+
+
+def entry(run_id, kind="pull-request", gate="pass", day=20, **change):
+    source = {"runId": run_id, "kind": kind, "runCreatedAt": "2030-01-%02dT09:00:00Z" % day}
+    projected = dash.project(record(run_id, gate=gate, day=day), source)
+    for key, value in change.items():
+        if key in ("ai", "counts") and isinstance(value, dict):
+            projected[key] = dict(projected[key], **value)
+        else:
+            projected[key] = value
+    return projected
+
+
+class SelectionTests(unittest.TestCase):
+    def test_merge_queue_runs_are_preferred(self):
+        records, (chosen, kind) = dash.review_data(doc_with(entry("2", day=21), entry("1", kind="merge-queue", day=20)))
+        self.assertEqual((kind, [r["runId"] for r in chosen], len(records)), ("merge-queue", ["1"], 2))
+
+    def test_pull_request_runs_are_used_and_labelled_without_a_merge_queue(self):
+        body, _ = body_of(doc_with(entry("2", day=21), entry("1", day=20)))
+        self.assertIn("**pull request data**", body)
+        self.assertIn("over the last 2 pull request runs", body)
+
+    def test_newest_first_by_api_time_then_run_id(self):
+        _, (chosen, _) = dash.review_data(doc_with(entry("9", day=22), entry("10", day=22), entry("11", day=21)))
+        self.assertEqual([r["runId"] for r in chosen], ["11", "9", "10"])
+
+    def test_hostile_entries_of_the_document_are_skipped(self):
+        bad = [entry("1", kind="fork"), entry("2", gate="maybe"), entry("3", runId="x3"), entry("4", createdAt="yesterday"),
+               "not an object", entry("5", counts="many")]
+        records, _ = dash.review_data(doc_with(*bad))
+        self.assertEqual(records, [])
+
+
+class AggregationTests(unittest.TestCase):
+    def test_gate_trend_keeps_the_last_20_runs_oldest_first(self):
+        runs = [entry(str(100 + i), gate="fail" if i == 24 else "pass", day=1 + i) for i in range(25)]
+        body, _ = body_of(doc_with(*runs))
+        self.assertIn("Gate trend: 19 pass, 1 fail, 0 advisory over the last 20 pull request runs", body)
+        self.assertNotIn("[104](", body)
+        self.assertLess(body.index("[105]("), body.index("[124]("))
+
+    def test_ai_cost_is_summed_per_currency_never_mixed(self):
+        runs = [entry("1", day=1), entry("2", day=2, ai={"currency": "EUR", "estimatedCost": 1.5}),
+                entry("3", day=3, ai={"currency": None, "estimatedCost": None}),
+                entry("4", day=4, ai={"status": "disabled", "enabled": False, "estimatedCost": None, "currency": None})]
+        body, _ = body_of(doc_with(*runs))
+        self.assertIn("| Estimated cost | 1.50 EUR, 0.25 USD |", body)
+        self.assertIn("| Completed AI runs with no cost reported | 1 |", body)
+        self.assertIn("AI usage and cost: 3 of 4 runs with AI on", body)
+        self.assertIn("| Input tokens (text sent to the model) | 400 |", body)
+
+    def test_review_effort_median_and_highest_from_pull_request_runs_only(self):
+        runs = [entry("1", day=1, reviewEffort={"score": 1, "minutes": 5}),
+                entry("2", day=2, reviewEffort={"score": 4, "minutes": 60}),
+                entry("3", kind="merge-queue", day=3, reviewEffort={"score": 5, "minutes": 240})]
+        body, _ = body_of(doc_with(*runs))
+        self.assertIn("Review effort: median 2.5 of 5 (32.5 minutes), highest 4 of 5 (60 minutes)", body)
+
+    def test_findings_baseline_and_suppressions_come_from_the_newest_run(self):
+        body, _ = body_of(doc_with(entry("1", day=1), entry("2", day=2, counts={
+            "activeFindings": 9, "newFindings": 2, "existingFindings": 7, "suppressedFindings": 3, "dismissedFindings": 2})))
+        self.assertIn("Active findings: 9 on the newest run", body)
+        self.assertIn("Baseline debt: 2 new, 7 existing", body)
+        self.assertIn("Suppressions and dismissals: 3 suppressed, 2 dismissed", body)
+        self.assertIn("| Major (high impact) | 1 |", body)
+
+    def test_no_baseline_is_said_in_words(self):
+        body, _ = body_of(doc_with(entry("1", counts={"baselineProvided": False, "newFindings": None})))
+        self.assertIn("Baseline debt: no baseline", body)
+
+    def test_risk_counts_per_tier(self):
+        body, _ = body_of(doc_with(entry("1", day=1, riskTier="High", riskScore=80), entry("2", day=2)))
+        self.assertIn("Risk: Medium (score 40 of 100) on the newest run", body)
+        self.assertIn("| High | 1 |", body)
+
+    def test_long_maps_are_capped_in_the_table(self):
+        plugins = {"Plugin%03d" % i: 1 for i in range(40)}
+        body, _ = body_of(doc_with(entry("1", counts={"countsByPlugin": plugins})))
+        self.assertIn("| 15 more | 15 |", body)
+
+
+class EscapingTests(unittest.TestCase):
+    HOSTILE = "<img src=x onerror=alert(1)>|[click](https://evil.example)**@dev-one** - [ ] `x`"
+
+    def test_map_keys_are_escaped_and_never_form_html_links_or_tables(self):
+        body, full = body_of(doc_with(entry("1", counts={"countsByPlugin": {self.HOSTILE: 2},
+                                                          "countsByCategory": {self.HOSTILE: 2}})))
+        for text in (body, full):
+            self.assertNotIn("<img", text)
+            self.assertNotIn("](https://evil.example)", text)
+            self.assertNotIn("@dev-one", text)
+            self.assertIn("&lt;img src=x onerror=alert\\(1\\)&gt;\\|", text)
+
+    def test_rendered_links_point_only_at_the_repository_and_eip(self):
+        try:
+            from markdown_it import MarkdownIt
+        except ImportError:
+            self.skipTest("markdown-it-py is not installed")
+        body, _ = body_of(doc_with(entry("1", counts={"countsByPlugin": {self.HOSTILE: 2}}),
+                                   pulls=[{"number": 3, "gate": "fail"}]))
+        html = MarkdownIt("commonmark").enable("table").render(body)
+        hrefs = re.findall(r'href="([^"]+)"', html)
+        self.assertTrue(hrefs)
+        for href in hrefs:
+            self.assertRegex(href, r"^https://github\.com/acme-co/(acme-orders-web/(actions/runs|pull)/[0-9]+|eip/blob/)")
+        self.assertNotIn("<img", html)
+
+    def test_links_are_built_only_from_validated_numbers(self):
+        doc = doc_with(entry("1"), pulls=[{"number": 12, "gate": "pass"}, {"number": "13) [x](https://evil", "gate": "fail"},
+                                         {"number": 14, "gate": "<b>"}])
+        body, _ = body_of(doc)
+        self.assertIn("[#12](https://github.com/%s/pull/12)" % REPO, body)
+        self.assertNotIn("evil", body)
+        self.assertNotIn("#14", body)
+
+    def test_unknown_ai_status_and_tier_are_not_shown_as_text(self):
+        body, _ = body_of(doc_with(entry("1", riskTier="<script>", ai={"status": "<script>"})))
+        self.assertNotIn("<script>", body)
+        self.assertIn("Risk: unknown", body)
+
+
+class NeedsYouTests(unittest.TestCase):
+    def needs(self, doc):
+        body, _ = body_of(doc)
+        return body.split("## Needs you now", 1)[1].split("Built on", 1)[0]
+
+    def test_nothing_needs_you(self):
+        self.assertIn("Nothing needs you now.", self.needs(doc_with(entry("1"))))
+
+    def test_gate_failing_on_the_newest_trusted_run(self):
+        text = self.needs(doc_with(entry("1", kind="merge-queue", gate="fail", day=2), entry("2", gate="pass", day=3)))
+        self.assertIn("- The EIP gate failed on the newest merge queue run, [workflow run 1]"
+                      "(https://github.com/%s/actions/runs/1): its checks found 4 active findings" % REPO, text)
+
+    def test_an_older_failure_is_not_an_item(self):
+        self.assertIn("Nothing needs you now.", self.needs(doc_with(entry("1", gate="fail", day=1), entry("2", day=2))))
+
+    def test_no_record_in_the_window(self):
+        text = self.needs(doc_with())
+        self.assertIn("No valid EIP review record was found in the last 30 days", text)
+        self.assertIn("#how-the-issue-reads-review-records", text)
+
+    def test_a_failed_listing(self):
+        text = self.needs(doc_with(error="HTTP 403"))
+        self.assertIn("EIP could not read the review runs", text)
+        self.assertNotIn("No valid EIP review record", text)
+
+    def test_open_pull_requests_with_a_failing_gate(self):
+        text = self.needs(doc_with(entry("1"), pulls=[{"number": 3, "gate": "fail"}, {"number": 4, "gate": "pass"}]))
+        self.assertIn("1 open pull request fails the EIP gate on the current commit: [#3](", text)
+
+    def test_coverage_and_refusals_are_stated(self):
+        text = self.needs(doc_with(entry("1", day=17), refusals=[{"run": "9", "reason": "fork-run"}]))
+        self.assertIn("covering the last 15 of 30 days, read from pull request runs. Review artefacts are kept 14 days", text)
+        self.assertNotIn("Review artefacts are kept", self.needs(doc_with(entry("1", day=1))))
+        self.assertIn("1 record was refused; the job summary of the run lists why.", text)
+
+
+    def test_a_day_with_no_new_record_changes_no_content(self):
+        today, _ = body_of(doc_with(entry("1", day=17)))
+        tomorrow, _ = body_of(doc_with(entry("1", day=17), collectedAt="2030-02-01T12:00:00Z"))
+        self.assertNotEqual(today, tomorrow)
+        self.assertEqual(dash.content_key(today), dash.content_key(tomorrow))
+
+
+class BudgetTests(unittest.TestCase):
+    def test_sections_give_way_from_the_end_and_the_full_text_keeps_them(self):
+        doc = doc_with(*[entry(str(i), day=1 + i % 28) for i in range(1, 30)], pulls=[{"number": n, "gate": "pass"}
+                                                                                       for n in range(1, 31)])
+        full_body, full = body_of(doc)
+        body, again = body_of(doc, budget=len(full_body.encode("utf-8")) - 200)
+        self.assertEqual(full, again)
+        self.assertIn("The open pull requests section is in the [job summary", body)
+        self.assertNotIn("The gate trend section is in the", body)
+        small, _ = body_of(doc, budget=4000)
+        self.assertLessEqual(len(small.encode("utf-8")), 4000)
+        self.assertIn("## Needs you now", small)
+
+    def test_the_default_budget_holds_a_large_window(self):
+        doc = doc_with(*[entry(str(i), day=1 + i % 28, counts={"countsByPlugin": {"P%03d" % k: 1 for k in range(500)}})
+                         for i in range(1, 201)], pulls=[{"number": n, "gate": "fail"} for n in range(1, 31)])
+        body, _ = body_of(doc)
+        self.assertLessEqual(len(body.encode("utf-8")), dash.MAX_BYTES)
+        self.assertNotRegex(body, r"(?m)^\s*[-*+]\s+\[[ xX]\]")
+
+    def test_build_command_reads_the_records_document(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {name: os.path.join(tmp, name) for name in ("report.json", "records.json", "body.md", "full.md")}
+            Path(paths["report.json"]).write_text(json.dumps(REPORT), encoding="utf-8")
+            Path(paths["records.json"]).write_text(json.dumps(doc_with(entry("1"))), encoding="utf-8")
+            dash.main(["build", "--report", paths["report.json"], "--records", paths["records.json"],
+                       "--body", paths["body.md"], "--full", paths["full.md"]], env=ENV)
+            self.assertIn("Gate trend:", Path(paths["body.md"]).read_text(encoding="utf-8"))
+            Path(paths["records.json"]).write_text("[]", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                dash.main(["build", "--report", paths["report.json"], "--records", paths["records.json"],
+                           "--body", paths["body.md"], "--full", paths["full.md"]], env=ENV)
 
 
 if __name__ == "__main__":
