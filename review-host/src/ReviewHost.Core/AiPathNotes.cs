@@ -61,7 +61,8 @@ public static class AiPathNotes
     /// <item><c>base</c> (any case): the workflow read the policy from the base commit.</item>
     /// <item><c>head</c> and <c>head-fallback</c>: never; the pull request author wrote the policy.</item>
     /// <item>Unset or any other value: only when there is no repository policy file (the run uses the EIP base and organisation layers) or the file
-    /// (<paramref name="repositoryPolicyPath"/>) is outside both the checkout (<paramref name="repoRoot"/>) and <paramref name="workspace"/> (<c>GITHUB_WORKSPACE</c>).</item>
+    /// (<paramref name="repositoryPolicyPath"/>) is outside both the checkout (<paramref name="repoRoot"/>) and <paramref name="workspace"/> (<c>GITHUB_WORKSPACE</c>),
+    /// both as spelled and once every symbolic link in the paths is followed to its final target (<see cref="PathContainment.IsInside"/>).</item>
     /// </list>
     /// The reusable workflow and the composite action always set <c>EIP_POLICY_SOURCE</c>, so the last case is a local run or a custom pipeline.
     /// </summary>
@@ -73,21 +74,12 @@ public static class AiPathNotes
             return false;
         if (string.IsNullOrWhiteSpace(repositoryPolicyPath) || !File.Exists(repositoryPolicyPath))
             return true;
-        return !IsInside(repositoryPolicyPath, repoRoot) && (string.IsNullOrWhiteSpace(workspace) || !IsInside(repositoryPolicyPath, workspace));
+        return !PathContainment.IsInside(repositoryPolicyPath, repoRoot) && (string.IsNullOrWhiteSpace(workspace) || !PathContainment.IsInside(repositoryPolicyPath, workspace));
     }
 
     /// <summary><see cref="IsTrusted(string?, string?, string, string?)"/> with <c>GITHUB_WORKSPACE</c> from the environment.</summary>
     public static bool IsTrusted(string? policySource, string? repositoryPolicyPath, string repoRoot) =>
         IsTrusted(policySource, repositoryPolicyPath, repoRoot, Environment.GetEnvironmentVariable("GITHUB_WORKSPACE"));
-
-    private static bool IsInside(string path, string root)
-    {
-        if (string.IsNullOrWhiteSpace(root))
-            return false;
-        var full = Path.GetFullPath(path);
-        var relative = Path.GetRelativePath(Path.GetFullPath(root), full);
-        return !(relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative));
-    }
 
     /// <summary>
     /// The one Info <c>EIP-Config</c> note of a run with <c>ai.pathNotes</c>, or null: <see cref="UntrustedPolicyNote"/> when the notes are not trusted

@@ -5,9 +5,10 @@ namespace ReviewHost.Core;
 /// <summary>
 /// Decides whether the repository policy file of a run is safe to read. A policy path inside the checkout is part of the pull request,
 /// so it must pass the same checks as every other file read from the checkout: no symbolic link or reparse point in the path, a regular
-/// file, and at most <see cref="MaxBytes"/> bytes. This applies to the policy sources <c>head</c> and <c>head-fallback</c> and to an unset
+/// file, and at most <see cref="MaxBytes"/> bytes. A path counts as inside the checkout when its spelling or its final target is inside it
+/// (<see cref="PathContainment"/>); a path spelled outside the checkout that a link leads into it is refused, unless only the checkout directory itself is named another way; a path with a <c>..</c> component that leads into the checkout is refused too. This applies to the policy sources <c>head</c> and <c>head-fallback</c> and to an unset
 /// or unrecognised source. Only the source <c>base</c> is exempt from those checks: that policy is written under the runner's temporary directory, outside
-/// the checkout. A path outside the checkout is never checked, and neither is the EIP base policy that ships with EIP.
+/// the checkout. A path outside the checkout, by spelling and by final target, is never checked, and neither is the EIP base policy that ships with EIP.
 /// Every repository policy file that exists, whatever its source, must also stay within the anchor and alias limits of <see cref="PolicyYamlBudget"/>.
 /// </summary>
 public static class RepositoryPolicyGuard
@@ -65,18 +66,41 @@ public static class RepositoryPolicyGuard
         return "";
     }
 
+    private const string SymbolicLinkReason = "the path is a symbolic link or under one";
+    private const string ParentComponentReason = "the path has a '..' component and leads into the checkout";
+
     /// <summary>Why a policy path inside the checkout is unsafe to read, or null when it is outside the checkout, missing or safe.</summary>
     private static string? UnsafeFileReason(string repoRoot, string repositoryPolicyPath)
     {
         var root = Path.GetFullPath(repoRoot);
-        var relative = Path.GetRelativePath(root, Path.GetFullPath(repositoryPolicyPath));
-        // A policy outside the checkout (a path under the runner's temporary directory) is not part of the pull request.
-        if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative))
-            return null;
+        var full = Path.GetFullPath(repositoryPolicyPath);
+        // A path with a .. component is judged by both readings (.. after the link before it, and .. removed by spelling), because the .NET loaders and other
+        // tools that open the path disagree on it.
+        var hasParent = PathContainment.HasParentComponent(repositoryPolicyPath);
+        string relative;
+        if (!hasParent && PathContainment.IsLexicallyInside(full, root))
+            relative = Path.GetRelativePath(root, full);
+        else
+        {
+            // A policy outside the checkout (a path under the runner's temporary directory) is not part of the pull request, unless a link leads it there.
+            if (!PathContainment.IsInside(repositoryPolicyPath, root))
+                return null;
+            // A .. component that leads into the checkout is refused outright: the two readings of .. can name different files, so the file the checks
+            // below would see may not be the file the loaders open.
+            if (hasParent)
+                return ParentComponentReason;
+            // The checkout reached through another name for its directory: the components inside the checkout are checked as usual.
+            // Any other way in (a link outside the checkout to a file or directory inside it) is refused.
+            var rest = PathContainment.RelativeToRoot(repositoryPolicyPath, root);
+            if (rest == null || !PathContainment.TryRealPath(root, out var realRoot))
+                return SymbolicLinkReason;
+            root = realRoot;
+            relative = rest;
+        }
 
         return SafeFileReader.Check(root, relative, out _, MaxBytes) switch
         {
-            SafeReadStatus.SymbolicLink => "the path is a symbolic link or under one",
+            SafeReadStatus.SymbolicLink => SymbolicLinkReason,
             SafeReadStatus.NotRegularFile => "it is not a regular file",
             SafeReadStatus.TooLarge => $"it is larger than {MaxBytes / 1024} KB",
             _ => null

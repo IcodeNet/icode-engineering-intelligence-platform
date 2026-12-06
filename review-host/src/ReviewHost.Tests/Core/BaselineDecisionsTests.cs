@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
+using ReviewHost.Tests.Skills;
 
 namespace ReviewHost.Tests.Core;
 
@@ -206,6 +207,19 @@ public class BaselineDecisionsTests : IDisposable
     public void AFileInsideTheCheckout_IsRefused()
     {
         var result = Load(WriteText(WriteFileText(), _checkout));
+
+        Assert.False(result.Read);
+        Assert.Contains("inside the pull request checkout", Assert.Single(result.Notes), StringComparison.Ordinal);
+    }
+
+    [SymlinkFact]
+    public void AFileInsideTheCheckout_NamedThroughAnAliasOfTheCheckout_IsRefused()
+    {
+        var path = WriteText(WriteFileText(), _checkout);
+        var alias = Path.Combine(_root, "alias");
+        Directory.CreateSymbolicLink(alias, _checkout);
+
+        var result = BaselineDecisions.Load(path, "base", alias, Today);
 
         Assert.False(result.Read);
         Assert.Contains("inside the pull request checkout", Assert.Single(result.Notes), StringComparison.Ordinal);
