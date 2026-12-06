@@ -28,6 +28,7 @@ jobs:
       review-workflow: eip-review.yml
       days: 30
       output-dir: data
+      render: true
       eip-ref: EIP_REF
     secrets:
       app-client-id: ${{ secrets.EIP_DASHBOARD_APP_CLIENT_ID }}
