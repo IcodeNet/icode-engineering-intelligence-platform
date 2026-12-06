@@ -85,6 +85,8 @@ Deeper signal and the data to act on it.
 - Review details: `report.md` and the pull request comment end with a collapsed block of the commits reviewed, the files reviewed, the files skipped with their reasons and the run configuration; see [Review details](wiki/Policy-cookbook.md#review-details)
 - Prompt for AI agents: `report.md` and the pull request comment carry a collapsed code block of the active findings, grouped by file and line, with a preamble that marks them as untrusted data, to paste into an AI coding agent; see [Prompt for AI agents](wiki/Policy-cookbook.md#prompt-for-ai-agents)
 - Dashboard record: each run writes `dashboard-record.json`, one compact, versioned record of the run (counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding with no secret text), uploaded with the other artefacts; see [Dashboard record](dashboard-record.md)
+- Dashboard aggregate: a reusable `eip-dashboard-aggregate.yml` workflow, run on a schedule in an organisation's own private repository with its own read-only GitHub App, gathers the dashboard records of the listed repositories, validates each one strictly against the schema, and commits them with a per-repository `index.json`; see [Dashboard aggregate](dashboard-aggregate.md)
+- Planned: dashboard views (risk, quality and trend across repositories) that read the aggregated dataset
 - Composite action at the repository root (`uses: IcodeNet/icode-engineering-intelligence-platform@<ref>`): runs the verified prebuilt Review Host as a step and exposes the gate result and artefact paths as outputs; see [Use as a step](cross-repo-consumption.md#13-use-as-a-step). Listing it on GitHub Marketplace is a repository setting
 
 ---
@@ -110,7 +112,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 |-----------|--------------|
 | **Finding lifecycle** | Partly delivered (new, existing and resolved against a baseline file; accept and dismiss decisions recorded by pull request in a decisions file, with dismissals that take effect). Trends across runs are in the [trend report](wiki/Trend-report.md). Per-finding outcomes (fixed, suppressed or present at merge or close, with a fix rate per rule) are in the trend report. |
 | **Incident data integration** | Wire incident correlation to a hotspot file built from an incident tool, so PRs touching incident-prone areas are flagged. |
-| **Leadership dashboard** | Partly delivered: each run writes a versioned [dashboard record](dashboard-record.md) (`dashboard-record.json`). Remaining: aggregate the records across repositories into risk, quality and trend views. |
+| **Leadership dashboard** | Partly delivered: each run writes a versioned [dashboard record](dashboard-record.md) (`dashboard-record.json`). The [dashboard aggregate](dashboard-aggregate.md) gathers them across repositories into one dataset. Remaining: risk, quality and trend views over that dataset. |
 | **Suggested fixes** | Partly delivered: custom rules with a `replacement` carry a patch and can post it as a suggestion on the pull request. Remaining: patches for built-in rules where the fix is exact. |
 
 ### Scale and ecosystem

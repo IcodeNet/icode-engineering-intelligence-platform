@@ -1,0 +1,182 @@
+# Gathers the dashboard records (`<artifact-prefix>-dashboard-record`) of many repositories into one dataset in the
+# calling repository, a private dashboard repository of the organisation. See docs/dashboard-aggregate.md.
+#
+# The fetch job reads with a read-only App token and stages validated records; the commit job writes them with the
+# caller's GITHUB_TOKEN (contents: write) and never sees the App credentials. Records are data: nothing in them is run
+# or fetched. The caller grants `contents: write` on the calling job.
+name: EIP Dashboard Aggregate
+
+on:
+  workflow_call:
+    inputs:
+      repositories:
+        description: "Repositories to read, one owner/name per line, all with the same owner (at most 100). '#' starts a comment."
+        required: true
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix the review workflow runs with in those repositories."
+        required: false
+        default: eip
+        type: string
+      review-workflow:
+        description: "File name of the caller workflow that runs the EIP review in those repositories."
+        required: false
+        default: eip-review.yml
+        type: string
+      days:
+        description: "Lookback window in days (1 to 90)."
+        required: false
+        default: 30
+        type: number
+      output-dir:
+        description: "Folder of the calling repository that holds the dataset."
+        required: false
+        default: data
+        type: string
+      eip-ref:
+        description: "Tag or commit SHA of the EIP repository to take the script and schema from. Use the same value as in the caller's uses: line."
+        required: true
+        type: string
+    secrets:
+      app-client-id:
+        description: Client ID of the organisation's GitHub App that can read Actions on the listed repositories.
+        required: true
+      app-private-key:
+        description: Private key of that GitHub App.
+        required: true
+    outputs:
+      records-accepted:
+        description: "Number of records accepted in this run."
+        value: ${{ jobs.fetch.outputs.accepted }}
+
+# Each job requests only what it needs.
+permissions: {}
+
+concurrency:
+  group: eip-dashboard-aggregate-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    name: Fetch dashboard records
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read  # check out the EIP script and schema
+    outputs:
+      accepted: ${{ steps.fetch.outputs.accepted }}
+    env:
+      EIP_REPOSITORIES: ${{ inputs.repositories }}
+      EIP_PREFIX: ${{ inputs.artifact-prefix }}
+      EIP_WORKFLOW: ${{ inputs.review-workflow }}
+      EIP_DAYS: ${{ inputs.days }}
+      EIP_OUTPUT_DIR: ${{ inputs.output-dir }}
+    steps:
+      - name: Checkout EIP script and schema
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            schemas
+
+      - name: Check the inputs
+        id: plan
+        run: python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py plan --output-dir "${EIP_OUTPUT_DIR}"
+
+      # Read-only: Actions read (with the metadata read every App token has) on the listed repositories only.
+      # The token is revoked when the job ends.
+      - name: Mint the read-only App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ steps.plan.outputs.owner }}
+          repositories: ${{ steps.plan.outputs.repositories }}
+          permission-actions: read
+
+      # Downloads to a folder outside the workspace. Size, count, schema and identity checks are in the script.
+      - name: Fetch and validate records
+        id: fetch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          staged="${RUNNER_TEMP}/eip-dashboard/staged"
+          python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py fetch \
+            --prefix "${EIP_PREFIX}" --workflow "${EIP_WORKFLOW}" --days "${EIP_DAYS}" --dest "${staged}"
+          echo "accepted=$(find "${staged}" -name '*.json' | wc -l)" >> "${GITHUB_OUTPUT}"
+          touch "${staged}/.staged"
+
+      - name: Upload staged records
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-dashboard-staged-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eip-dashboard/staged/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  commit:
+    name: Commit dashboard data
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # commit the dataset to the calling repository
+    env:
+      EIP_REPOSITORIES: ${{ inputs.repositories }}
+      EIP_OUTPUT_DIR: ${{ inputs.output-dir }}
+    steps:
+      - name: Checkout the dashboard repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout EIP script and schema
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            schemas
+
+      - name: Download staged records
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-dashboard-staged-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eip-dashboard/staged
+
+      - name: Write the dataset
+        run: |
+          set -euo pipefail
+          python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py plan --output-dir "${EIP_OUTPUT_DIR}" --output /dev/null
+          python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py merge \
+            --staged "${RUNNER_TEMP}/eip-dashboard/staged" --out "${EIP_OUTPUT_DIR}"
+
+      # Only the output folder is staged, so the EIP checkout is never committed.
+      # A push needs a branch; a run on a tag commits nothing.
+      - name: Commit the dataset
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git add -- "${EIP_OUTPUT_DIR}"
+          if git diff --cached --quiet; then
+            echo "The dataset is unchanged; nothing to commit." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Update EIP dashboard data"
+          auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" push --quiet origin "HEAD:refs/heads/${EIP_BRANCH}"

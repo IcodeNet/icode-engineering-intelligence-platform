@@ -1,0 +1,32 @@
+# Copy this file to your private dashboard repository as .github/workflows/eip-dashboard.yml.
+# Replace placeholders: EIP_REF (the full commit SHA of a release tag) and the repository list.
+# See docs/dashboard-aggregate.md.
+
+name: EIP Dashboard
+
+on:
+  schedule:
+    # Every day at 05:17 UTC
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+# Each job grants only what it needs.
+permissions: {}
+
+jobs:
+  aggregate:
+    permissions:
+      contents: write   # commit the dataset to this repository
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-aggregate.yml@EIP_REF  # <tag>
+    with:
+      repositories: |
+        acme-co/acme-orders-web
+        acme-co/acme-billing-api
+      artifact-prefix: eip
+      review-workflow: eip-review.yml
+      days: 30
+      output-dir: data
+      eip-ref: EIP_REF
+    secrets:
+      app-client-id: ${{ secrets.EIP_DASHBOARD_APP_CLIENT_ID }}
+      app-private-key: ${{ secrets.EIP_DASHBOARD_APP_PRIVATE_KEY }}
