@@ -434,4 +434,39 @@ public sealed class FixRunnerTests : IDisposable
         Assert.DoesNotContain("no-magic", summary);
         Assert.Contains(FixReasons.NotEligibleBlocker, summary);
     }
+
+    [Fact]
+    public void Artefacts_StripControlAndInvisibleCharacters_AndCapTheLength_OfFindingAndRunTexts()
+    {
+        var result = new FixRunResult(FixRunResult.Completed, null, new[]
+        {
+            new FixFindingResult { FindingId = Id1, Status = FixFindingResult.Rejected, Reason = FixReasons.NoPatch, Rule = "no-\u202Emagic\nrule", File = "src/\u200Bx.ts" + new string('a', 400), Line = 3 }
+        }, new FixAiRecord());
+        var output = Path.Combine(_root, "out");
+
+        FixArtefactWriter.Write(output, result, new FixRunContext { Repository = "acme-co/\u2066orders\r\n", HeadSha = "abc\u0007", ReviewRunId = "1\u200D2" }, new FixLimits());
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "fix-proposals.json")));
+        var root = doc.RootElement;
+        var finding = root.GetProperty("Findings")[0];
+        Assert.Equal("no-magic rule", finding.GetProperty("Rule").GetString());
+        Assert.Equal(FixArtefactWriter.MaxTextLength, finding.GetProperty("File").GetString()!.Length);
+        Assert.StartsWith("src/x.ts", finding.GetProperty("File").GetString());
+        Assert.Equal("acme-co/orders  ", root.GetProperty("Repository").GetString());
+        Assert.Equal("abc", root.GetProperty("HeadSha").GetString());
+        Assert.Equal("12", root.GetProperty("ReviewRunId").GetString());
+    }
+
+    [Fact]
+    public void Accepted_IsNotProposed_WhenThePathWouldChangeInTheArtefact()
+    {
+        const string hidden = "src/app/va\u200Blues.ts";
+        WriteFile(hidden, Content);
+
+        var (result, _, _) = Run(new[] { NewFinding(file: hidden) }, _ => Reply((Id1, Header(hidden) + GoodHunk)));
+
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal(FixReasons.UnsafeCharacter, finding.Reason);
+        Assert.Null(finding.Patch);
+    }
 }

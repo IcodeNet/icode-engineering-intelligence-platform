@@ -134,7 +134,18 @@ The run writes a job summary and a `fix-summary.json` artefact; in proposal mode
 
 Each new artefact gets a JSON Schema in `schemas/`, tests and an entry in `review-host/VERIFICATION.md`, as the contract rule in `AGENTS.md` requires.
 
-In the step 3a host entry, both files carry `Status` `accepted` or `rejected` per finding (`applied` belongs to step 4), the commenter is the optional `--requested-by`, the output mode is `proposal` and the resulting commit is null. A finding that gets no patch for a reason outside the patch has one of these codes besides those above: `finding-not-found`, `file-unreadable`, `not-called` (AI off, a governance refusal, a client that cannot be set up or the deadline), `call-failed` (with the `Ai.Reason` code as detail) and `cost-cap`. The schemas are [`schemas/fix-proposals.schema.json`](../../schemas/fix-proposals.schema.json) and [`schemas/fix-summary.schema.json`](../../schemas/fix-summary.schema.json).
+In the step 3a host entry, both files carry `Status` `accepted` or `rejected` per finding (`applied` belongs to step 4), the commenter is the optional `--requested-by`, the output mode is `proposal` and the resulting commit is null. A finding that gets no patch for a reason outside the patch has one of these codes besides those above:
+
+| Code | What it means |
+|------|---------------|
+| `finding-not-found` | The requested finding id is not in the `findings.json` of the run |
+| `file-unreadable` | The finding's file in the checkout is not a regular file or is larger than the size limit of the safe file reader, so it is not read |
+| `not-called` | No call was made for the finding: AI is off, the policy's allow-lists refused the provider, model or host, the AI client could not be set up, or the run's single deadline had passed |
+| `call-failed` | The call for the finding failed or timed out; the detail is the `Ai.Reason` code, for example `timeout` or `http-503` |
+| `cost-cap` | The estimated cost of the call would take the run over `ai.maxCostPerRun`, so neither this call nor any later one is made |
+| `unsafe-character` | Also used when an accepted patch's path holds an invisible character or is over 300 characters, because the path written to the file would differ from the patched one |
+
+The schemas are [`schemas/fix-proposals.schema.json`](../../schemas/fix-proposals.schema.json) and [`schemas/fix-summary.schema.json`](../../schemas/fix-summary.schema.json).
 
 ## Rollout steps
 

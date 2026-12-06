@@ -33,21 +33,25 @@ public sealed record FixCommandArguments
 
 /// <summary>
 /// Parses the arguments of <c>ReviewHost --fix</c>. An option is written <c>--name value</c> or <c>--name=value</c>. Exactly one of <c>--all</c> and
-/// <c>--finding</c> (one or more, each a v2 fingerprint) is required, and <c>--findings</c> is required.
+/// <c>--finding</c> (one or more, each the fingerprintV2 of a finding) is required, and <c>--findings</c> is required.
 /// </summary>
 public static class FixCommandLine
 {
     public const string Usage = """
 Usage:
-  ReviewHost --fix --findings <findings.json> (--all | --finding <id> [--finding <id> ...]) [--checkout <dir>] [--output <dir>] [--head-sha <sha>] [--requested-by <login>]
+  ReviewHost --fix --findings <findings.json> --head-sha <sha> --output <dir> (--all | --finding <id> [--finding <id> ...]) [--checkout <dir>] [--requested-by <login>]
 
 --fix  proposes AI fixes for findings of a review run and writes fix-proposals.json and fix-summary.json to the output folder.
-       It reads the policy as a run does (EIP_POLICY_PATH and the other EIP_* settings) and requires EIP_POLICY_SOURCE=base.
-       --finding takes a v2 fingerprint (32 lower-case hexadecimal characters). Only deterministic findings are eligible.
+       --head-sha must equal the headSha of findings.json and, when the checkout has a .git folder, the commit the checkout is at.
+       --output (or EIP_OUTPUT) must be a folder outside the checkout with no symbolic link on its path.
+       The policy comes from EIP_POLICY_PATH, an absolute path outside the checkout, with EIP_POLICY_SOURCE=base.
+       --finding takes the finding's fingerprintV2 from findings.json: an id of 32 lower-case hexadecimal characters that does not
+       change when lines move. Only deterministic (rule-based) findings are eligible.
        The checkout is read as data; nothing in it is run. The model key comes from the environment.
 
 Exit codes: 0 done (the files are written, also when every finding is rejected); 1 refused (no eligible finding, AI off, a policy not read
-from the base commit, governance, an unreadable findings.json or a moved head; the files are written when the output folder is known); 2 invalid arguments.
+from the base commit, a provider, model or host the policy does not allow, an unreadable findings.json, a moved head or an unsafe output
+folder; the files are written unless the output folder is the problem); 2 invalid arguments.
 """;
 
     private static readonly Regex Sha = new("^[0-9a-f]{40}([0-9a-f]{24})?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
@@ -105,7 +109,7 @@ from the base commit, governance, an unreadable findings.json or a moved head; t
                             break;
                         case "--finding":
                             if (!FixFindingsFile.IsFindingId(value))
-                                return Invalid($"--finding '{PolicyLoader.SanitiseForMessage(value)}' is not a v2 fingerprint (32 lower-case hexadecimal characters)");
+                                return Invalid($"--finding '{PolicyLoader.SanitiseForMessage(value)}' is not a finding id: the fingerprintV2 of findings.json, 32 lower-case hexadecimal characters");
                             if (!ids.Contains(value, StringComparer.Ordinal))
                                 ids.Add(value);
                             seen.Add(arg);
@@ -135,6 +139,8 @@ from the base commit, governance, an unreadable findings.json or a moved head; t
 
         if (findings == null)
             return Invalid("--findings is required");
+        if (headSha == null)
+            return Invalid("--head-sha is required");
         if (all == (ids.Count > 0))
             return Invalid("give either --all or one or more --finding");
 

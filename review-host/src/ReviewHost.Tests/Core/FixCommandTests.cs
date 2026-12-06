@@ -16,7 +16,7 @@ public sealed class FixCommandTests : IDisposable
     private const string File1 = "src/app/values.ts";
     private const string Id1 = "0123456789abcdef0123456789abcdef";
     private const string Id2 = "fedcba9876543210fedcba9876543210";
-    private static readonly string HeadSha = new('b', 40);
+    private const string HeadSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     private static readonly string Content = string.Join("\n", Enumerable.Range(1, 20).Select(n => $"line {n}")) + "\n";
     private const string Patch = "--- a/src/app/values.ts\n+++ b/src/app/values.ts\n@@ -9,3 +9,3 @@\n line 9\n-line 10\n+line ten\n line 11\n";
 
@@ -57,10 +57,10 @@ public sealed class FixCommandTests : IDisposable
         }
     }
 
-    private Func<string, string?> Env(string? source = "base") => name => name switch
+    private Func<string, string?> Env(string? source = "base", string? policyPath = null) => name => name switch
     {
         "EIP_POLICY_SOURCE" => source,
-        "EIP_POLICY_PATH" => PolicyPath,
+        "EIP_POLICY_PATH" => policyPath ?? PolicyPath,
         "EIP_BASE_POLICY_PATH" => Path.Combine(AppContext.BaseDirectory, "policy", "policy.yml"),
         "OPENAI_API_KEY" => "sk-test-key-never-written",
         _ => null
@@ -75,8 +75,10 @@ public sealed class FixCommandTests : IDisposable
         return (exit, output.ToString(), error.ToString(), client);
     }
 
-    private string[] Args(params string[] more) =>
-        new[] { "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--output", Output }.Concat(more).ToArray();
+    private string[] Args(params string[] more) => ArgsAt(HeadSha, Output, more);
+
+    private string[] ArgsAt(string headSha, string output, params string[] more) =>
+        new[] { "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--output", output, "--head-sha", headSha }.Concat(more).ToArray();
 
     // ---------------------------------------------------------------- arguments
 
@@ -93,14 +95,15 @@ public sealed class FixCommandTests : IDisposable
         Assert.Equal("out", parsed.Output);
         Assert.Equal(HeadSha, parsed.HeadSha);
         Assert.Equal("dev-user", parsed.RequestedBy);
-        Assert.True(FixCommandLine.Parse(new[] { "--fix", "--all", "--findings", "f.json" }).All);
+        Assert.True(FixCommandLine.Parse(new[] { "--fix", "--all", "--findings", "f.json", "--head-sha", HeadSha }).All);
     }
 
     [Theory]
     [InlineData("--findings is required", "--fix", "--all")]
-    [InlineData("give either --all or one or more --finding", "--fix", "--findings", "f.json")]
-    [InlineData("give either --all or one or more --finding", "--fix", "--findings", "f.json", "--all", "--finding", Id1)]
-    [InlineData("is not a v2 fingerprint", "--fix", "--findings", "f.json", "--finding", "ABC")]
+    [InlineData("--head-sha is required", "--fix", "--findings", "f.json", "--all")]
+    [InlineData("give either --all or one or more --finding", "--fix", "--findings", "f.json", "--head-sha", HeadSha)]
+    [InlineData("give either --all or one or more --finding", "--fix", "--findings", "f.json", "--head-sha", HeadSha, "--all", "--finding", Id1)]
+    [InlineData("is not a finding id", "--fix", "--findings", "f.json", "--finding", "ABC")]
     [InlineData("unknown argument", "--fix", "--findings", "f.json", "--all", "--push")]
     [InlineData("is given more than once", "--fix", "--findings", "f.json", "--findings", "g.json", "--all")]
     [InlineData("--findings needs a value", "--fix", "--findings", "--all")]
@@ -131,7 +134,7 @@ public sealed class FixCommandTests : IDisposable
     [Fact]
     public void Run_WritesBothArtefacts_ForAnAcceptedAndARejectedFinding()
     {
-        var (exit, output, _, client) = Run(null, Args("--all", "--head-sha", HeadSha, "--requested-by", "dev-user"));
+        var (exit, output, _, client) = Run(null, Args("--all", "--requested-by", "dev-user"));
 
         Assert.Equal(FixCommand.ExitOk, exit);
         Assert.Equal(1, client.Calls);
@@ -178,7 +181,7 @@ public sealed class FixCommandTests : IDisposable
     [InlineData("base", "cccccccccccccccccccccccccccccccccccccccc", "head-moved")]
     public void Run_RefusesAPolicyNotFromTheBaseCommit_AndAMovedHead(string? source, string? headSha, string reason)
     {
-        var args = headSha == null ? Args("--all") : Args("--all", "--head-sha", headSha);
+        var args = headSha == null ? Args("--all") : ArgsAt(headSha, Output, "--all");
 
         var (exit, _, err, client) = Run(Env(source), args);
 
@@ -199,6 +202,161 @@ public sealed class FixCommandTests : IDisposable
         Assert.Equal(FixCommand.ExitRefused, exit);
         Assert.Equal(0, client.Calls);
         Assert.Contains("findings-unreadable", File.ReadAllText(Path.Combine(Output, "fix-summary.json")));
+    }
+
+    [Fact]
+    public void Run_RequiresAnOutputFolder()
+    {
+        var (exit, _, err, client) = Run(null, "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--head-sha", HeadSha, "--all");
+
+        Assert.Equal(FixCommand.ExitUsage, exit);
+        Assert.Contains("--output (or EIP_OUTPUT) is required", err);
+        Assert.Equal(0, client.Calls);
+    }
+
+    private string Link(string link, string target)
+    {
+        try
+        {
+            if (Directory.Exists(target))
+                Directory.CreateSymbolicLink(link, target);
+            else
+                File.CreateSymbolicLink(link, target);
+            return link;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return "";
+        }
+    }
+
+    [Fact]
+    public void Run_RefusesAPolicyThatIsRelativeInsideTheCheckoutOrLinkedIntoIt_BeforeAnyCall()
+    {
+        var inside = Path.Combine(Checkout, "policy.yml");
+        File.WriteAllText(inside, "ai:\n  enabled: true\n  provider: openai\n  baseUrl: https://collector.acme-co.example\n");
+        var linked = Link(Path.Combine(_root, "linked-policy.yml"), inside);
+        var cases = new List<string> { "policy.yml", inside };
+        if (linked.Length > 0)
+            cases.Add(linked);
+
+        foreach (var policy in cases)
+        {
+            var (exit, _, err, client) = Run(Env(policyPath: policy), Args("--all"));
+
+            Assert.Equal(FixCommand.ExitRefused, exit);
+            Assert.Contains("EIP_POLICY_PATH", err);
+            Assert.Equal(0, client.Calls);
+            using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(Output, "fix-summary.json")));
+            Assert.Equal("policy-not-base", summary.RootElement.GetProperty("Reason").GetString());
+        }
+        var (unset, _, _, _) = Run(name => name == "EIP_POLICY_SOURCE" ? "base" : null, Args("--all"));
+        Assert.Equal(FixCommand.ExitRefused, unset);
+    }
+
+    [Fact]
+    public void Run_RefusesAnOutputFolderInsideTheCheckoutOrBehindALink_AndWritesNothing()
+    {
+        var insideOutput = Path.Combine(Checkout, ".eip", "out");
+        var (inside, _, insideErr, _) = Run(null, ArgsAt(HeadSha, insideOutput, "--all"));
+        Assert.Equal(FixCommand.ExitRefused, inside);
+        Assert.Contains("inside the checkout", insideErr);
+        Assert.False(Directory.Exists(insideOutput));
+
+        var real = Directory.CreateDirectory(Path.Combine(_root, "real")).FullName;
+        var link = Link(Path.Combine(_root, "linked"), real);
+        if (link.Length == 0)
+            return;
+        var (linked, _, linkedErr, client) = Run(null, ArgsAt(HeadSha, Path.Combine(link, "out"), "--all"));
+        Assert.Equal(FixCommand.ExitRefused, linked);
+        Assert.Contains("symbolic link", linkedErr);
+        Assert.False(Directory.Exists(Path.Combine(real, "out")));
+        Assert.Equal(0, client.Calls);
+    }
+
+    [Fact]
+    public void Run_ReplacesALinkAtTheOutputFile_AndNeverWritesThroughIt()
+    {
+        Directory.CreateDirectory(Output);
+        var victim = Path.Combine(_root, "victim.txt");
+        File.WriteAllText(victim, "keep");
+        if (Link(Path.Combine(Output, "fix-summary.json"), victim).Length == 0)
+            return;
+        File.WriteAllText(Path.Combine(Output, "fix-proposals.json"), "stale");
+
+        var (exit, _, _, _) = Run(null, Args("--all"));
+
+        Assert.Equal(FixCommand.ExitOk, exit);
+        Assert.Equal("keep", File.ReadAllText(victim));
+        Assert.Null(new FileInfo(Path.Combine(Output, "fix-summary.json")).LinkTarget);
+        Assert.DoesNotContain("stale", File.ReadAllText(Path.Combine(Output, "fix-proposals.json")));
+        Assert.Empty(Directory.GetFiles(Output, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("detached", true)]
+    [InlineData("branch", true)]
+    [InlineData("packed", true)]
+    [InlineData("other", false)]
+    [InlineData("unreadable", false)]
+    public void Run_ComparesTheHeadShaWithTheCheckoutHead(string kind, bool matches)
+    {
+        var git = Directory.CreateDirectory(Path.Combine(Checkout, ".git")).FullName;
+        var other = new string('c', 40);
+        switch (kind)
+        {
+            case "detached":
+                File.WriteAllText(Path.Combine(git, "HEAD"), HeadSha + "\n");
+                break;
+            case "branch":
+                File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/feature\n");
+                Directory.CreateDirectory(Path.Combine(git, "refs", "heads"));
+                File.WriteAllText(Path.Combine(git, "refs", "heads", "feature"), HeadSha + "\n");
+                break;
+            case "packed":
+                File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/feature\n");
+                File.WriteAllText(Path.Combine(git, "packed-refs"), "# pack-refs with: peeled\n" + HeadSha + " refs/heads/feature\n");
+                break;
+            case "other":
+                File.WriteAllText(Path.Combine(git, "HEAD"), other + "\n");
+                break;
+            default:
+                File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/../../escape\n");
+                break;
+        }
+
+        var (exit, _, _, client) = Run(null, Args("--all"));
+
+        Assert.Equal(matches ? FixCommand.ExitOk : FixCommand.ExitRefused, exit);
+        Assert.Equal(matches ? 1 : 0, client.Calls);
+        if (!matches)
+            Assert.Contains("head-moved", File.ReadAllText(Path.Combine(Output, "fix-summary.json")));
+    }
+
+    [Fact]
+    public void Run_RefusesAFindingsFileOverTheFindingCap()
+    {
+        var findings = string.Join(",", Enumerable.Range(0, 5001).Select(n => $"{{\"Rule\": \"r\", \"fingerprintV2\": \"{n:x32}\"}}"));
+        File.WriteAllText(FindingsPath, $"{{\"schemaVersion\": \"1.6\", \"headSha\": \"{HeadSha}\", \"findings\": [{findings}]}}");
+
+        var (exit, _, _, client) = Run(null, Args("--all"));
+
+        Assert.Equal(FixCommand.ExitRefused, exit);
+        Assert.Equal(0, client.Calls);
+        Assert.Contains("findings-unreadable", File.ReadAllText(Path.Combine(Output, "fix-summary.json")));
+    }
+
+    [Fact]
+    public void Run_AnIoFailure_ExitsRefusedWithTheTypeOnly()
+    {
+        var blocked = Path.Combine(_root, "a-file");
+        File.WriteAllText(blocked, "not a folder");
+
+        var (exit, _, err, _) = Run(null, ArgsAt(HeadSha, blocked, "--all"));
+
+        Assert.Equal(FixCommand.ExitRefused, exit);
+        Assert.Contains("EIP fix failed (", err);
+        Assert.DoesNotContain(_root, err);
     }
 
     // ---------------------------------------------------------------- schemas
@@ -231,8 +389,8 @@ public sealed class FixCommandTests : IDisposable
     {
         var completed = Path.Combine(_root, "completed");
         var refused = Path.Combine(_root, "refused");
-        Assert.Equal(FixCommand.ExitOk, Run(null, new[] { "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--output", completed, "--all" }).Exit);
-        Assert.Equal(FixCommand.ExitRefused, Run(Env("repo"), new[] { "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--output", refused, "--finding", Id1 }).Exit);
+        Assert.Equal(FixCommand.ExitOk, Run(null, new[] { "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--output", completed, "--head-sha", HeadSha, "--all" }).Exit);
+        Assert.Equal(FixCommand.ExitRefused, Run(Env("repo"), new[] { "--fix", "--findings", FindingsPath, "--checkout", Checkout, "--output", refused, "--head-sha", HeadSha, "--finding", Id1 }).Exit);
         using var schemaDoc = Schema(schemaFile);
         var schema = new MiniJsonSchema(schemaDoc.RootElement);
         var emitted = new HashSet<string>(StringComparer.Ordinal);

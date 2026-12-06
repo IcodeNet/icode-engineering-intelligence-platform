@@ -132,6 +132,8 @@ public sealed class FixRunner
 
     public FixRunResult Run(FixRunRequest request)
     {
+        // One ai.timeoutSeconds deadline covers the whole run, the eligibility pass included.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var ai = request.Ai;
         var limits = request.Limits;
         var model = AiClientFactory.ResolveModel(ai, _getVariable);
@@ -196,7 +198,6 @@ public sealed class FixRunner
         }
         record = record with { Provider = Label(client.Provider) };
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         var acceptedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int total = 0, calls = 0, completed = 0, failed = 0, redactions = 0;
         int? inputTokens = null, outputTokens = null;
@@ -299,6 +300,12 @@ public sealed class FixRunner
                 results[index] = Reject(finding, FixReasons.CapExceeded, "run cap", outcome.ChangedLines);
                 continue;
             }
+            // fix-proposals.json writes paths with invisible and control characters removed; a path that would change is not proposed, so the written path is the patched one.
+            if (!string.Equals(FixArtefactWriter.Clean(path, FixArtefactWriter.MaxTextLength), path, StringComparison.Ordinal))
+            {
+                results[index] = Reject(finding, FixReasons.UnsafeCharacter, "the path holds an invisible character or is too long", outcome.ChangedLines);
+                continue;
+            }
             acceptedFiles.Add(path);
             total += outcome.ChangedLines;
             results[index] = new FixFindingResult
@@ -334,10 +341,9 @@ public sealed class FixRunner
     /// </summary>
     private static (string Reason, string Detail)? ReadContent(string root, string file, out string content)
     {
+        // FixEligibility has already checked the spelling of the path (FixPaths.IsContained). SafeFileReader refuses a path that leaves the root and a symbolic
+        // link or reparse point on any component, so the final target of a file it reads is inside the checkout and no second containment check is needed.
         content = "";
-        if (!FixPaths.IsContained(file))
-            return (FixReasons.PathOutsideCheckout, "the path leaves the checkout");
-        var full = Path.Combine(Path.GetFullPath(root), file.Replace('/', Path.DirectorySeparatorChar));
         var read = SafeFileReader.ReadText(root, file);
         switch (read.Status)
         {
@@ -352,8 +358,6 @@ public sealed class FixRunner
             default:
                 return (FixReasons.FileUnreadable, "the file is not a regular file or is over the size limit");
         }
-        if (!PathContainment.IsInside(full, root))
-            return (FixReasons.PathOutsideCheckout, "the path leaves the checkout");
         content = read.Text;
         return null;
     }

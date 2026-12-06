@@ -12,6 +12,9 @@ public sealed record FixFindingsFile(IReadOnlyList<Finding> Findings, string? He
     /// <summary>The largest <c>findings.json</c> that is read, in bytes.</summary>
     public const long MaxBytes = 32L * 1024 * 1024;
 
+    /// <summary>The most findings that are read; a file with more is refused before any eligibility check.</summary>
+    public const int MaxFindings = 5000;
+
     private static readonly Regex FingerprintV2 = new("^[0-9a-f]{32}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>True when <paramref name="id"/> is a v2 fingerprint: 32 lower-case hexadecimal characters.</summary>
@@ -38,6 +41,8 @@ public sealed record FixFindingsFile(IReadOnlyList<Finding> Findings, string? He
                 return Fail("findings.json is not of schema major 1");
             if (!root.TryGetProperty("findings", out var list) || list.ValueKind != JsonValueKind.Array)
                 return Fail("findings.json has no findings array");
+            if (list.GetArrayLength() > MaxFindings)
+                return Fail("findings.json holds more than 5000 findings");
 
             var findings = new List<Finding>();
             foreach (var item in list.EnumerateArray())
@@ -106,14 +111,55 @@ public static class FixArtefactWriter
     /// <summary>The output mode of step 3: proposals only, with no contents write and no push.</summary>
     public const string ProposalMode = "proposal";
 
+    /// <summary>The longest rule, path, repository, SHA or run id written; longer text is cut.</summary>
+    public const int MaxTextLength = 300;
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
+    /// <summary>
+    /// Writes both files into <paramref name="outputDir"/>, which the caller has checked is outside the checkout and has no symbolic link on its path. Each file is written
+    /// to a new temporary file in the same folder and then moved over the target, so a reader never sees half a file and a link at the target is replaced, not followed.
+    /// </summary>
     public static void Write(string outputDir, FixRunResult result, FixRunContext context, FixLimits limits)
     {
         Directory.CreateDirectory(outputDir);
-        File.WriteAllText(Path.Combine(outputDir, ProposalsFile), JsonSerializer.Serialize(BuildProposals(result, context, limits), Options));
-        File.WriteAllText(Path.Combine(outputDir, SummaryFile), JsonSerializer.Serialize(BuildSummary(result, context), Options));
+        WriteAtomically(outputDir, ProposalsFile, JsonSerializer.Serialize(BuildProposals(result, context, limits), Options));
+        WriteAtomically(outputDir, SummaryFile, JsonSerializer.Serialize(BuildSummary(result, context), Options));
     }
+
+    /// <summary>Deletes outputs of an earlier run in <paramref name="outputDir"/>, so a refused run never leaves stale files behind. Deleting a link removes the link only.</summary>
+    public static void DeleteStale(string outputDir)
+    {
+        foreach (var name in new[] { ProposalsFile, SummaryFile })
+        {
+            var path = Path.Combine(outputDir, name);
+            if (File.Exists(path) || new FileInfo(path).LinkTarget != null)
+                File.Delete(path);
+        }
+    }
+
+    private static void WriteAtomically(string outputDir, string name, string text)
+    {
+        var temporary = Path.Combine(outputDir, $".{name}.{Guid.NewGuid():N}.tmp");
+        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        using (var writer = new StreamWriter(stream))
+            writer.Write(text);
+        File.Move(temporary, Path.Combine(outputDir, name), overwrite: true);
+    }
+
+    /// <summary>A text for the artefacts: invisible and control characters removed (control characters become spaces), cut to <paramref name="max"/> characters. Null stays null.</summary>
+    public static string? Clean(string? text, int max)
+    {
+        if (text == null)
+            return null;
+        var cleaned = TextNormaliser.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(text));
+        if (cleaned.Length <= max)
+            return cleaned;
+        var cut = char.IsHighSurrogate(cleaned[max - 1]) ? max - 1 : max;
+        return cleaned[..cut];
+    }
+
+    private static string? Clean(string? text) => Clean(text, MaxTextLength);
 
     internal static object BuildProposals(FixRunResult result, FixRunContext context, FixLimits limits) => new
     {
@@ -121,15 +167,15 @@ public static class FixArtefactWriter
         Mode = ProposalMode,
         result.Status,
         result.Reason,
-        context.Repository,
+        Repository = Clean(context.Repository),
         context.PullRequest,
-        context.HeadSha,
-        context.ReviewRunId,
+        HeadSha = Clean(context.HeadSha),
+        ReviewRunId = Clean(context.ReviewRunId),
         Limits = new { limits.MaxFiles, limits.MaxChangedLines, limits.MaxChangedLinesPerFinding, limits.LineWindow },
         Ai = result.Ai,
         Accepted = result.Findings.Count(f => f.Status == FixFindingResult.Accepted),
         Rejected = result.Findings.Count(f => f.Status == FixFindingResult.Rejected),
-        Findings = result.Findings.Select(f => new { f.FindingId, f.Status, f.Reason, f.Detail, f.Rule, f.File, f.Line, f.ChangedLines, f.Patch }).ToList()
+        Findings = result.Findings.Select(f => new { f.FindingId, f.Status, f.Reason, f.Detail, Rule = Clean(f.Rule), File = Clean(f.File), f.Line, f.ChangedLines, f.Patch }).ToList()
     };
 
     internal static object BuildSummary(FixRunResult result, FixRunContext context) => new
@@ -138,9 +184,9 @@ public static class FixArtefactWriter
         Mode = ProposalMode,
         result.Status,
         result.Reason,
-        context.Repository,
+        Repository = Clean(context.Repository),
         context.PullRequest,
-        context.HeadSha,
+        HeadSha = Clean(context.HeadSha),
         context.RequestedBy,
         // The commit or pull request a push made; always null in proposal mode.
         Result = (string?)null,
