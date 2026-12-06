@@ -3,7 +3,10 @@
 The reusable workflow is informational only: it is called, never triggered by a pull request, holds two scopes, keeps
 EIP outside the caller's checkout, passes every value through env and publishes through publish-repo-health.sh.
 """
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -30,6 +33,29 @@ def on(doc):
 
 def step(name):
     return next(s for s in STEPS if s.get("name") == name)
+
+
+def run_step(name, values, extra_env=None, tmp=None):
+    """Run a step's run script in bash, with each `${{ ... }}` of its env replaced from `values`.
+
+    Returns (exit code, combined output, the GITHUB_ENV text, the GITHUB_OUTPUT text).
+    """
+    s = step(name)
+    env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUNNER_TEMP": os.path.join(tmp, "temp"),
+           "GITHUB_WORKSPACE": os.path.join(tmp, "ws"), "GITHUB_ENV": os.path.join(tmp, "env"),
+           "GITHUB_OUTPUT": os.path.join(tmp, "out"), "GITHUB_STEP_SUMMARY": os.path.join(tmp, "summary")}
+    for key, expr in (s.get("env") or {}).items():
+        inner = re.fullmatch(r"\$\{\{\s*(.+?)\s*\}\}(.*)", str(expr))
+        if inner:
+            env[key] = values.get(inner.group(1), "") + inner.group(2)
+        else:
+            env[key] = str(expr)
+    env.update(extra_env or {})
+    os.makedirs(env["RUNNER_TEMP"], exist_ok=True)
+    os.makedirs(env["GITHUB_WORKSPACE"], exist_ok=True)
+    result = subprocess.run(["bash", "-e", "-c", s["run"]], env=env, capture_output=True, text=True, check=False)
+    read = lambda key: Path(env[key]).read_text() if os.path.exists(env[key]) else ""
+    return result.returncode, result.stdout + result.stderr, read("GITHUB_ENV"), read("GITHUB_OUTPUT")
 
 
 def uses_lines(text):
@@ -133,16 +159,92 @@ class PublishTests(unittest.TestCase):
         self.assertLess(dry, SCRIPT.index("gh label"))
         self.assertIn("GITHUB_STEP_SUMMARY", SCRIPT[dry:SCRIPT.index("gh label")])
 
-    def test_pull_request_events_force_a_dry_run(self):
-        check = step("Check inputs")
-        self.assertEqual(check["env"]["EVENT_NAME"], "${{ github.event_name }}")
-        self.assertIn('"${EVENT_NAME}" == pull_request*', check["run"])
-        self.assertIn("REPO_HEALTH_DRY_RUN=${dry}", check["run"])
+    def publish(self, event, dry_run="false"):
+        """Run the workflow's publish step with a stubbed gh; returns (exit code, gh calls, outputs)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.makedirs(bin_dir)
+            log = os.path.join(tmp, "gh.log")
+            with open(os.path.join(bin_dir, "gh"), "w") as stub:
+                stub.write(f"#!/usr/bin/env bash\necho \"$*\" >> {log}\n"
+                           "[[ \"$1 $2\" == \"issue create\" ]] && echo https://github.com/acme-co/acme-orders-web/issues/7\nexit 0\n")
+            os.chmod(os.path.join(bin_dir, "gh"), 0o755)
+            temp = os.path.join(tmp, "temp", "eip-repo-health")
+            os.makedirs(os.path.join(temp, "details"))
+            with open(os.path.join(temp, "report.md"), "w") as report:
+                report.write("# Repo health: acme-orders-web (69/100)\n\nOverall score: 69/100\n")
+            values = {"github.token": "dummy", "runner.temp": os.path.join(tmp, "temp"), "github.repository": "acme-co/acme-orders-web",
+                      "inputs.issue-label": "repo-health", "inputs.close-previous": "true", "inputs.dry-run": dry_run,
+                      "github.event_name": event}
+            extra = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "EIP_DIR": str(ROOT),
+                     "REPO_HEALTH_DETAILS_DIR": os.path.join(temp, "details"), "REPO_HEALTH_DETAILS_ROOT": temp}
+            code, output, _, outputs = run_step("Open issue, post detail comments, close last week's issue", values, extra, tmp)
+            calls = Path(log).read_text() if os.path.exists(log) else ""
+            return code, calls, outputs, output
+
+    def test_only_schedule_and_workflow_dispatch_publish(self):
+        for event in ("schedule", "workflow_dispatch"):
+            code, calls, outputs, output = self.publish(event)
+            self.assertEqual(code, 0, output)
+            self.assertIn("issue create", calls, event)
+            self.assertIn("dry-run=false", outputs, event)
+
+    def test_every_other_event_is_a_dry_run_with_no_gh_call(self):
+        for event in ("pull_request", "pull_request_target", "merge_group", "workflow_run", "push", "issue_comment", "release", "repository_dispatch"):
+            code, calls, outputs, output = self.publish(event)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(calls, "", event)
+            self.assertIn("dry-run=true", outputs, event)
+
+    def test_dry_run_input_wins_on_a_scheduled_run(self):
+        code, calls, outputs, output = self.publish("schedule", dry_run="true")
+        self.assertEqual((code, calls), (0, ""), output)
+
+    def test_concurrency_names_the_two_publishing_events(self):
+        group = JOB["concurrency"]["group"]
+        self.assertIn("github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'", group)
 
     def test_dry_run_uploads_the_report(self):
         upload = step("Upload the report (dry run)")
-        self.assertEqual(upload["if"], "${{ env.REPO_HEALTH_DRY_RUN == 'true' }}")
+        self.assertEqual(upload["if"], "${{ steps.publish.outputs.dry-run == 'true' }}")
         self.assertEqual(upload["with"]["name"], "repo-health-report")
+
+
+class CheckInputsTests(unittest.TestCase):
+    def check(self, **inputs):
+        values = {"inputs.eip-ref": "0" * 40, "inputs.eip-repository": "acme-co/eip-mirror", "inputs.issue-label": "repo-health",
+                  "inputs.details-dir": "", "inputs.report-command": ""}
+        values.update({f"inputs.{k.replace('_', '-')}": v for k, v in inputs.items()})
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output, env, _ = run_step("Check inputs", values, tmp=tmp)
+            return code, output, env.replace(tmp, "<tmp>")
+
+    def test_defaults_pass_and_use_a_fresh_folder_outside_the_checkout(self):
+        code, output, env = self.check()
+        self.assertEqual(code, 0, output)
+        self.assertIn("REPO_HEALTH_DETAILS_DIR=<tmp>/temp/eip-repo-health/details", env)
+        self.assertIn("REPO_HEALTH_DETAILS_ROOT=<tmp>/temp/eip-repo-health", env)
+
+    def test_issue_label_shapes(self):
+        for label in ("repo-health", "health report", "a" * 50):
+            self.assertEqual(self.check(issue_label=label)[0], 0, label)
+        for label in ("", "a,b", "-x", "--force", "a" * 51, "a\nb", "a\tb"):
+            self.assertNotEqual(self.check(issue_label=label)[0], 0, repr(label))
+
+    def test_eip_ref_empty_fails_and_a_tag_warns(self):
+        self.assertNotEqual(self.check(eip_ref="")[0], 0)
+        code, output, _ = self.check(eip_ref="v1.2.3")
+        self.assertEqual(code, 0)
+        self.assertIn("::warning", output)
+
+    def test_details_dir_needs_report_command_and_a_safe_relative_path(self):
+        self.assertNotEqual(self.check(details_dir="health-details")[0], 0)
+        code, output, env = self.check(details_dir="out/health-details", report_command="make report")
+        self.assertEqual(code, 0, output)
+        self.assertIn("REPO_HEALTH_DETAILS_DIR=<tmp>/ws/out/health-details", env)
+        self.assertIn("REPO_HEALTH_DETAILS_ROOT=<tmp>/ws", env)
+        for bad in ("/etc", "../x", "a/../../x", "a b", "a;b"):
+            self.assertNotEqual(self.check(details_dir=bad, report_command="make report")[0], 0, bad)
 
 
 class TemplateTests(unittest.TestCase):

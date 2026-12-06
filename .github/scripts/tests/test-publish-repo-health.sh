@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Offline test for .github/scripts/publish-repo-health.sh with a stubbed gh: the title from line 1, label creation only
 # when missing, one comment per detail file in name order, closing last week's issues (and not the new one, and not
-# with close-previous false), dry run (job summary, no gh call), and the report checks (missing, empty, too large).
+# with close-previous false), dry run (job summary, no gh call), publishing only for schedule and workflow_dispatch
+# events, the details folder checks (outside the root, a symbolic link on the path) and the report checks.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,7 +38,7 @@ reset() {
 }
 run() {
   PATH="${root}/bin:${PATH}" STUB_DIR="${root}" REPORT_FILE="${root}/report.md" DETAILS_DIR="${root}/details" \
-    ISSUE_LABEL="repo-health" EIP_REPO="acme-co/acme-orders-web" GITHUB_OUTPUT="${root}/out" \
+    ISSUE_LABEL="repo-health" EIP_REPO="acme-co/acme-orders-web" GITHUB_OUTPUT="${root}/out" EVENT_NAME="schedule" \
     GITHUB_STEP_SUMMARY="${root}/summary.md" "$@" bash "${script}" > "${root}/run.log" 2>&1
   rc=$?
 }
@@ -86,6 +87,37 @@ t "dry run exits 0" [ "${rc}" -eq 0 ]
 t "dry run calls no gh" [ ! -e "${root}/gh-calls.log" ]
 t "dry run writes the report and details to the summary" bash -c "grep -q 'Overall score: 69/100' '${root}/summary.md' && grep -q '^## CI' '${root}/summary.md'"
 t "dry run outputs the title" grep -qx 'Repo health: acme-orders-web (69/100)' "${root}/out"
+
+# Only scheduled and manual runs publish; every other event is a dry run with no gh call.
+for event in schedule workflow_dispatch; do
+  reset; printf 'repo-health\n' > "${root}/labels.txt"
+  run env EVENT_NAME="${event}"
+  t "${event} publishes" bash -c "[ ${rc} -eq 0 ] && [ \$(grep -c '^issue create' '${root}/gh-calls.log') = 1 ] && grep -qx 'dry-run=false' '${root}/out'"
+done
+for event in pull_request pull_request_target merge_group workflow_run push issue_comment release ""; do
+  reset
+  run env EVENT_NAME="${event}"
+  t "event '${event}' is a dry run with no gh call" bash -c "[ ${rc} -eq 0 ] && [ ! -e '${root}/gh-calls.log' ] && grep -qx 'dry-run=true' '${root}/out' && grep -q 'Overall score' '${root}/summary.md'"
+done
+
+# Details folder: inside DETAILS_ROOT, no symbolic link on any folder of the path.
+reset; printf 'repo-health\n' > "${root}/labels.txt"
+mkdir -p "${root}/ws/a/b"; printf '## A\n' > "${root}/ws/a/b/01-a.md"
+run env DETAILS_ROOT="${root}/ws" DETAILS_DIR="${root}/ws/a/b"
+t "a real nested details folder is posted" bash -c "[ ${rc} -eq 0 ] && [ \$(grep -c '^issue comment' '${root}/gh-calls.log') = 1 ]"
+reset; rm -rf "${root}/ws" "${root}/elsewhere"; mkdir -p "${root}/ws" "${root}/elsewhere/b"; printf 'secret\n' > "${root}/elsewhere/b/01-x.md"
+ln -s "${root}/elsewhere" "${root}/ws/a"
+run env DETAILS_ROOT="${root}/ws" DETAILS_DIR="${root}/ws/a/b"
+t "a symbolic link in a middle folder is refused before any gh call" bash -c "[ ${rc} -ne 0 ] && [ ! -e '${root}/gh-calls.log' ]"
+reset; rm -rf "${root}/ws"; mkdir -p "${root}/ws"; ln -s "${root}/elsewhere/b" "${root}/ws/d"
+run env DETAILS_ROOT="${root}/ws" DETAILS_DIR="${root}/ws/d"
+t "a symbolic link as the last folder is refused" [ "${rc}" -ne 0 ]
+reset
+run env DETAILS_ROOT="${root}/ws" DETAILS_DIR="${root}/elsewhere/b"
+t "a details folder outside the root is refused" [ "${rc}" -ne 0 ]
+reset
+run env DETAILS_ROOT="${root}/ws" DETAILS_DIR="${root}/ws/../elsewhere/b"
+t "a details folder with .. is refused" [ "${rc}" -ne 0 ]
 
 # The title is data: shell syntax in line 1 reaches gh as one argument and runs nothing.
 reset

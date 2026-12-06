@@ -7,8 +7,12 @@
 #   ISSUE_LABEL      label put on the issue; created when the repository does not have it
 #   CLOSE_PREVIOUS   true: close the open issues with the label that the github-actions app opened, with a link
 #   DRY_RUN          true: write the report to the job summary and make no gh call
+#   EVENT_NAME       the event of the calling run; only schedule and workflow_dispatch publish, every other
+#                    event (pull_request, merge_group, workflow_run, push, ...) is a dry run
+#   DETAILS_ROOT     optional; when set, DETAILS_DIR must be inside it and no folder from DETAILS_ROOT down to
+#                    DETAILS_DIR may be a symbolic link
 #   EIP_REPO         <owner>/<repo> the issue is opened in (not needed with DRY_RUN true)
-#   GITHUB_OUTPUT, GITHUB_STEP_SUMMARY   set by the runner; outputs title and issue-url
+#   GITHUB_OUTPUT, GITHUB_STEP_SUMMARY   set by the runner; outputs title, dry-run and issue-url
 #
 # The title and the file contents are data: they reach gh as arguments and files, never as shell text.
 set -euo pipefail
@@ -22,8 +26,38 @@ FALLBACK_TITLE="Repo health report"
 DETAILS_DIR="${DETAILS_DIR:-}"
 CLOSE_PREVIOUS="${CLOSE_PREVIOUS:-true}"
 DRY_RUN="${DRY_RUN:-false}"
+EVENT_NAME="${EVENT_NAME:-}"
+DETAILS_ROOT="${DETAILS_ROOT:-}"
 GITHUB_OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+# Publishing needs a scheduled or manual run; any other event, including one a fork can start, is a dry run.
+if [[ "${DRY_RUN}" != "true" && "${EVENT_NAME}" != "schedule" && "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+  echo "::notice title=Repo health dry run::issues are opened only by scheduled or manual runs; this run's event is '${EVENT_NAME:-unknown}', so the report is built without opening an issue"
+  DRY_RUN=true
+fi
+echo "dry-run=${DRY_RUN}" >> "${GITHUB_OUTPUT}"
+
+# The details folder: inside DETAILS_ROOT, with no symbolic link on the way down, so a link committed to the
+# repository cannot point the comments at files elsewhere on the runner.
+if [[ -n "${DETAILS_ROOT}" && -n "${DETAILS_DIR}" ]]; then
+  case "${DETAILS_DIR}/" in
+    "${DETAILS_ROOT%/}/"*) ;;
+    *) echo "::error::the details folder is outside ${DETAILS_ROOT}"; exit 1 ;;
+  esac
+  walk="${DETAILS_ROOT%/}"
+  rest="${DETAILS_DIR#"${DETAILS_ROOT%/}"}"
+  IFS='/' read -r -a parts <<< "${rest#/}"
+  for part in "${parts[@]}"; do
+    [[ -n "${part}" ]] || continue
+    if [[ "${part}" == ".." ]]; then echo "::error::the details folder must not contain '..'"; exit 1; fi
+    walk="${walk}/${part}"
+    if [[ -L "${walk}" ]]; then
+      echo "::error title=Details folder is a link::a folder on the details path is a symbolic link; refusing to post its files"
+      exit 1
+    fi
+  done
+fi
 
 if [[ ! -f "${REPORT_FILE}" || -L "${REPORT_FILE}" ]]; then
   echo "::error title=Repo health report missing::the report generator wrote no report file"
