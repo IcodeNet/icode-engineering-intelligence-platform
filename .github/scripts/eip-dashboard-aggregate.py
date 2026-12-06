@@ -449,10 +449,14 @@ def list_recent_runs(gh, repo, workflow, cutoff, days, now):
     items = data.get("workflow_runs") if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise AggregateError("the listing has no workflow_runs")
-    items = items[:PAGE_SIZE]
+    total = data.get("total_count")
+    # The window holds more runs than the list keeps: the API's total_count says so, or the answer itself is longer.
+    capped = (whole(total, 0, MAX_INT) and total > MAX_RECENT_RUNS) or len(items) > MAX_RECENT_RUNS
+    items = items[:MAX_RECENT_RUNS]
     runs = [r for r in (run_from_api(i) for i in items) if r is not None]
-    doc = {"schemaVersion": "1.0", "repository": repo, "listedAt": now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
-           "capped": len(items) >= MAX_RECENT_RUNS, "runs": newest_runs(runs)}
+    doc = {"schemaVersion": "1.0", "repository": repo,
+           "listedAt": now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
+           "capped": bool(capped), "runs": newest_runs(runs)}
     return doc, len(items) - len(runs)
 
 
@@ -530,14 +534,24 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cutoff = now - datetime.timedelta(days=days)
     counts = {"repositories": len(repos), "accepted": 0, "refused": 0, "repositoriesFailed": 0, "overLimit": 0,
-              "listingsCapped": 0, "runsListed": 0, "runsDropped": 0}
+              "listingsCapped": 0, "runsListed": 0, "runsDropped": 0, "runListsFailed": 0}
     refusals = []
     for repo in repos:
+        owner, name = repo.split("/")
+        # The run list has its own failure: it never stops the records of the repository, nor they it.
+        try:
+            recent, dropped = list_recent_runs(gh, repo, workflow, cutoff, days, now)
+        except AggregateError as error:
+            counts["runListsFailed"] += 1
+            refusals.append((repo, "-", "-", "runs-listing-failed: " + clean(str(error))[:120]))
+        else:
+            write_if_changed(Path(dest) / owner / name / RUNS_FILE, encode(recent), dest)
+            counts["runsListed"] += len(recent["runs"])
+            counts["runsDropped"] += dropped
         capped = []
         try:
             runs = list_runs(gh, repo, workflow, cutoff, capped)
             artefacts = list_records(gh, repo, prefix, runs, capped) if runs else []
-            recent, dropped = list_recent_runs(gh, repo, workflow, cutoff, days, now)
             for key in capped:
                 counts["listingsCapped"] += 1
                 refusals.append((repo, "-", "-", "listing-capped: {} stopped at {} items".format(key, MAX_PAGES * PAGE_SIZE)))
@@ -545,10 +559,6 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
             counts["repositoriesFailed"] += 1
             refusals.append((repo, "-", "-", "listing-failed: " + clean(str(error))[:120]))
             continue
-        owner, name = repo.split("/")
-        write_if_changed(Path(dest) / owner / name / RUNS_FILE, encode(recent), dest)
-        counts["runsListed"] += len(recent["runs"])
-        counts["runsDropped"] += dropped
         room = max(0, min(MAX_RECORDS_PER_REPO, MAX_RECORDS - counts["accepted"]))
         counts["overLimit"] += max(0, len(artefacts) - room)
         for artefact in artefacts[:room]:

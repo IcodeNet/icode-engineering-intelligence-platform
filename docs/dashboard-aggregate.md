@@ -73,7 +73,7 @@ The index has no generation time, so an unchanged dataset gives an unchanged ind
 
 ### Run lists
 
-`runs.json` holds the newest runs of `review-workflow` in a repository, read from the Actions API in one request, so the [Runs section](#runs) of the page can show what is queued, in progress or failed. It is a file per repository, apart from `index.json` and the records, because it is a snapshot that each run replaces, while records are kept and the index changes only with them; a repository whose listing fails keeps its last run list and the time it was listed.
+`runs.json` holds the newest runs of `review-workflow` in a repository, read from the Actions API in one request, so the [Runs section](#runs) of the page can show what is queued, in progress or failed. It is a file per repository, apart from `index.json` and the records, because it is a snapshot that each run replaces, while records are kept and the index changes only with them; a repository whose run listing fails keeps its last run list and the time it was listed. The run listing and the record listing fail apart: a run listing that fails is reported as `runs-listing-failed` (counted as `runListsFailed`) and the repository's records are still fetched.
 
 | Property | What it holds |
 |----------|---------------|
@@ -81,8 +81,24 @@ The index has no generation time, so an unchanged dataset gives an unchanged ind
 | `repository` | `owner/name`, which must match the folder |
 | `listedAt` | When the fetch job listed the runs, in UTC |
 | `days` | The lookback window of that listing |
-| `capped` | `true` when the window holds more runs than the list keeps |
-| `runs` | At most 50 runs, newest first by creation time, each with `id` (digits), `attempt` (1 to 100), `status` (`queued`, `in_progress` or `completed`), `conclusion` (for a completed run: `success`, `failure`, `cancelled`, `timed_out`, `startup_failure`, `neutral`, `skipped`, `action_required` or `stale`; otherwise `null`), `createdAt` and `updatedAt` (UTC) |
+| `capped` | `true` when the window holds more than 50 runs, read from the API's `total_count` (or from an answer longer than 50), so the list does not hold them all |
+| `runs` | At most 50 runs, newest first by creation time, each with `id` (digits), `attempt` (1 to 100), `status` (`queued`, `in_progress` or `completed`), `conclusion` (for a completed run, one of the [conclusions](#run-conclusions); otherwise `null`), `createdAt` and `updatedAt` (UTC) |
+
+#### Run conclusions
+
+GitHub gives each completed run a conclusion. The four in bold count as failures on the page, where they are shown in plain words.
+
+| Conclusion | What it means | Shown as |
+|------------|---------------|----------|
+| **`failure`** | A job of the run failed | failed |
+| **`cancelled`** | Someone or something cancelled the run before it finished | cancelled |
+| **`timed_out`** | A job ran past its time limit and was stopped | timed out |
+| **`startup_failure`** | The run failed before any job started, for example because the workflow file is invalid | failed to start |
+| `success` | Every job passed | not shown |
+| `neutral` | The run finished without a pass or fail result | not shown |
+| `skipped` | The run's conditions were not met, so its jobs did not run | not shown |
+| `action_required` | The run waits for a person to approve it, for example a first pull request from a fork | not shown |
+| `stale` | GitHub marked the run as out of date | not shown |
 
 The API statuses `requested`, `pending` and `waiting` count as `queued`. A run from the API with an id that is not a whole number from 1 to 20 digits, an attempt outside 1 to 100, an unknown status or a time that is not ISO 8601 with a zone is dropped and counted as `runsDropped` in the job summary; an unknown conclusion is stored as `null`. The commit job validates each staged run list again, with exactly these properties and types, distinct ids, a matching repository and at most 256 KiB, and does not use a file that fails, a symbolic link or a file with duplicate keys.
 
@@ -114,11 +130,12 @@ A line under the title gives the time the page is generated at. The page has cou
 
 Under the fleet table, a Runs section reads each repository's [run list](#run-lists) and shows one row per index entry with a valid `owner/name`:
 
-- the number of `queued` and `in_progress` runs;
-- the recent failures: runs in the lookback window that completed as `failure`, `cancelled`, `timed_out` or `startup_failure`, with links to the newest five at `https://github.com/<owner>/<repo>/actions/runs/<id>`, built only from a valid repository name and a run id of digits;
-- how many runs the list holds (marked "newest 50" when the window has more), and when they were listed.
+- the number of queued and in-progress runs;
+- **Failures (count)**: the listed runs that failed, were cancelled, timed out or failed to start (the bold [conclusions](#run-conclusions));
+- **Newest failed runs**: links to the newest five of them, with text such as "Run #7000000004 (timed out)", at `https://github.com/<owner>/<repo>/actions/runs/<id>`, built only from a valid repository name and a run id of digits;
+- how many runs the list holds (marked "more not shown" when the window has more than 50, in which case older runs, and their failures, are not counted), and when they were listed.
 
-"Last updated" above the table is the newest `listedAt` of the run lists. The section is as fresh as the aggregate's schedule: it is not live, and a run that starts or ends after the listing appears only after the next aggregate run. A repository with no valid `runs.json` shows "not listed".
+"Last updated" above the table is the newest `listedAt` of the run lists. The section is refreshed with the rest of the dataset, on the caller's schedule (daily in the [template](dashboard-aggregate-template.yml)): it is not live, and a run that starts or ends after the listing appears only after the next aggregate run. A repository with no valid `runs.json` shows "not listed".
 
 To render it yourself from a clone of the dashboard repository:
 

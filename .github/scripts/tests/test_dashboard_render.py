@@ -333,17 +333,23 @@ class RunsSectionTests(Base):
         self.assertIn('Last updated <time datetime="2030-01-31T11:00:00Z">2030-01-31 11:00 UTC</time>', section)
         self.assertIn("it is not live", section)
         heads = re.findall(r'<th scope="col">([^<]*)</th>', section)
-        self.assertEqual(heads, ["Repository", "Queued", "In progress", "Recent failures", "Failed runs", "Runs listed",
+        self.assertEqual(heads, ["Repository", "Queued", "In progress", "Failures (count)", "Newest failed runs", "Runs listed",
                                  "Listed at"])
         catalog, orders = self.runs_rows(page)
-        self.assertEqual(re.findall(r'<td class="num">([^<]*)</td>', orders), ["1", "2", "4", "9 (newest 50)"])
+        self.assertEqual(re.findall(r'<td class="num">([^<]*)</td>', orders), ["1", "2", "4", "9 (more not shown)"])
         self.assertEqual(re.findall(r'<td class="num">([^<]*)</td>', catalog), ["0", "0", "0", "1"])
         self.assertIn('<time datetime="2030-01-30T08:00:00Z">', catalog)
         parser = Links()
         parser.feed(section)
         self.assertEqual(parser.hrefs, ["https://github.com/{}/actions/runs/{}".format(ORDERS, i)
                                         for i in (904, 905, 907, 908)])
-        self.assertIn(">failure 904</a>", orders)
+        self.assertEqual(re.findall(r'rel="noreferrer">([^<]*)</a>', orders),
+                         ["Run #904 (failed)", "Run #905 (cancelled)", "Run #907 (timed out)",
+                          "Run #908 (failed to start)"])
+        for code in ("timed_out", "startup_failure", ">failure", "aggregate&#x27;s schedule"):
+            self.assertNotIn(code, section)
+        self.assertIn("daily by default", section)
+        self.assertIn("newest {} runs".format(render.agg.MAX_RECENT_RUNS), section)
         for tag in ("<script", "<link", "<iframe", "<img", "<object", "@import", "url("):
             self.assertNotIn(tag, page.lower())
         self.assertIn('content="{}"'.format(CSP.replace("'", "&#x27;")), page)

@@ -459,7 +459,7 @@ class FetchMergeTests(Base):
         self.gh.fail.add("acme-co/acme-gone")
         counts, refusals, merged = self.run_all((REPO, OTHER, "acme-co/acme-gone"))
         self.assertEqual(counts["repositoriesFailed"], 1)
-        self.assertTrue(refusals[0][3].startswith("listing-failed"))
+        self.assertTrue(any(r[0] == "acme-co/acme-gone" and r[3].startswith("listing-failed") for r in refusals))
         self.assertFalse(any(OTHER + "/actions/artifacts" in c for c in self.gh.calls), "no artefact listing without runs")
         index = {e["repository"]: e for e in json.loads((self.out / "index.json").read_text())["repositories"]}
         self.assertEqual(index[OTHER]["records"], 0)
@@ -541,6 +541,47 @@ class RecentRunsTests(Base):
         self.assertEqual((len(doc["runs"]), doc["capped"]), (agg.MAX_RECENT_RUNS, True))
         self.assertEqual(len({r["id"] for r in doc["runs"]}), agg.MAX_RECENT_RUNS)
         self.assertEqual(doc["runs"], sorted(doc["runs"], key=lambda r: (r["createdAt"], int(r["id"])), reverse=True))
+
+    def test_capped_follows_total_count(self):
+        self.gh.runs[REPO] = [api_run(450 + i) for i in range(agg.MAX_RECENT_RUNS)]
+        self.run_all()
+        doc = json.loads(self.runs_file().read_text())
+        self.assertEqual((len(doc["runs"]), doc["capped"]), (agg.MAX_RECENT_RUNS, False))   # exactly 50: complete
+        for total, capped in ((agg.MAX_RECENT_RUNS + 1, True), ("999", False), (True, False), (10 ** 12, False)):
+            gh = self.gh
+            original = gh.get_json
+
+            def answer(path, total=total, original=original):
+                data = original(path)
+                if "/runs?created=" in path:
+                    data = dict(data, total_count=total)
+                return data
+            gh.get_json = answer
+            doc, _ = agg.list_recent_runs(gh, REPO, "eip-review.yml", NOW, 30, NOW)
+            gh.get_json = original
+            self.assertEqual(doc["capped"], capped, total)
+
+    def test_answer_longer_than_the_cap_is_cut(self):
+        self.gh.runs[REPO] = [api_run(470 + i, "completed", "failure") for i in range(agg.PAGE_SIZE)]
+        original = self.gh.get_json
+        self.gh.get_json = lambda path: dict(original(path), total_count=0) if "/runs?created=" in path else original(path)
+        doc, dropped = agg.list_recent_runs(self.gh, REPO, "eip-review.yml", NOW, 30, NOW)
+        self.assertEqual((len(doc["runs"]), doc["capped"], dropped), (agg.MAX_RECENT_RUNS, True, 0))
+
+    def test_run_listing_failure_keeps_the_records(self):
+        self.gh.add(REPO, "101", record("101"))
+        original = self.gh.get_json
+
+        def answer(path):
+            if "/runs?created=" in path:
+                raise agg.AggregateError("HTTP 502: Bad Gateway")
+            return original(path)
+        self.gh.get_json = answer
+        counts, refusals, merged = self.run_all()
+        self.assertEqual((counts["accepted"], counts["runListsFailed"], counts["repositoriesFailed"]), (1, 1, 0))
+        self.assertEqual([r[3].split(":")[0] for r in refusals], ["runs-listing-failed"])
+        self.assertEqual((merged["written"], merged["runLists"]), (1, 0))
+        self.assertFalse(self.runs_file().exists())
 
     def test_listing_failure_keeps_the_previous_list(self):
         self.gh.runs[REPO] = [api_run(501, "queued", None)]
