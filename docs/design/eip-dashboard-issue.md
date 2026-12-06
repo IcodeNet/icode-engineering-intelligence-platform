@@ -91,13 +91,14 @@ A later step would add the **controls issue**, created only when the caller enab
 **Config controls.** The controls issue would also show the current policy of the default branch, read from the policy file there, as a short block of fixed choices, each stated in plain words with its effect, for example "AI review on, model X, at most 0.25 USD per run":
 
 - `ai.enabled`: AI review on or off;
-- `ai.provider` and `ai.model`: one choice per model in `ai.allowedModels`;
-- `ai.maxCostPerRun`: a fixed list of presets;
-- advisory or gating (`gate.advisoryOnly`);
+- `ai.provider`: one choice per provider in `ai.allowedProviders`;
+- `ai.model` (also spelled `ai.deployment`): one choice per exact model name in `ai.allowedModels`; a pattern entry such as `gpt-4o*` or `*` is not offered, and with no list (no restriction) the block offers no model choice;
+- `ai.maxCostPerRun`: a fixed list of presets for the hard cost stop of a run (`ai.costBudgetPerRun`, which cuts a large diff to fit one request's estimated input cost, is shown but not offered);
+- advisory or gating (`gate.advisoryOnly`); the caller's `advisory-only` workflow input (default true) also keeps a run advisory, a tick cannot change it, and the block says so when it is set;
 - `gate.newFindingsOnly`: gate only on findings that are new against the baseline;
 - `dashboard.details`: finding details in the dashboard record on or off.
 
-A tick opens a pull request that makes that one change to the policy file and nothing else. The pull request gets the usual review, CI and the EIP review; because a pull request run reads the policy from its base branch, the change takes effect only after a person merges it. The choices come only from the fixed list that the job renders from the default-branch policy and its allow-lists, never from free text, and the tamper check and every rule of the controls below apply to them. Secrets, such as AI keys and endpoints, are never set from the issue: the block shows only whether each one is present, with a link to the repository's secrets settings.
+A tick opens a pull request that makes that one change to the policy file and nothing else. The pull request gets the usual review, CI and the EIP review; with `policy-source: base`, the default, a pull request run reads the policy from its base branch, so the change takes effect only after a person merges it; with `policy-source: head` or `head-fallback` the block offers no choices, because the pull request would review itself under its own change. The choices come only from the fixed list that the job renders from the default-branch policy and its allow-lists, never from free text; a key that the organisation policy lists under `locked:` is shown but never offered; and the tamper check and every rule of the controls below apply to them. Secrets, such as AI keys and endpoints, are never set from the issue: the block shows only whether each one is present, with a link to the repository's secrets settings.
 
 A control that records a decision EIP already records, such as dismissing or accepting a finding, would go through the existing `/eip` command path and its decisions file, never through a path of its own.
 
