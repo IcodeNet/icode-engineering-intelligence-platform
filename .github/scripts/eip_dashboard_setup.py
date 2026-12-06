@@ -173,6 +173,29 @@ def compare_permissions(state, granted):
     return {"status": "fail" if missing or extra else "pass", "missing": missing, "extra": extra, "reason": None}
 
 
+def _following_values(lines, index):
+    """The first eip-ref, eip-version, publish-baseline and use-baseline values after lines[index], before the next
+    `uses:` line."""
+    values = {}
+    for later in lines[index + 1:]:
+        if ANY_USES.match(later):
+            break
+        match = KEY.fullmatch(later)
+        if match and match.group(1) not in values:
+            values[match.group(1)] = _unquote(match.group(2))
+    return values
+
+
+def _value_state(value, pattern_ok):
+    return "absent" if value is None else (value if pattern_ok(value) else "other")
+
+
+def _comment_state(comment):
+    if not comment:
+        return "missing"
+    return "version" if parse_version(comment) else "invalid"
+
+
 def parse_callers(path, text, eip_repository):
     """Each EIP caller in one workflow file: a `uses:` line that calls a workflow of eip_repository, with the eip-ref,
     eip-version, publish-baseline and use-baseline lines that follow it before the next `uses:` line."""
@@ -182,26 +205,14 @@ def parse_callers(path, text, eip_repository):
         match = USES.fullmatch(line)
         if not match or match.group(2).lower() != eip_repository.lower():
             continue
-        ref, comment = match.group(4), match.group(5)
-        comment = comment.strip(" \t") if comment is not None else None
-        values = {}
-        for later in lines[index + 1:]:
-            if ANY_USES.match(later):
-                break
-            k = KEY.fullmatch(later)
-            if k and k.group(1) not in values:
-                values[k.group(1)] = k.group(2)
-        eip_ref = values.get("eip-ref")
-        eip_ref = None if eip_ref is None else _unquote(eip_ref)
-        eip_version = values.get("eip-version")
-        eip_version = None if eip_version is None else _unquote(eip_version)
+        ref, comment = match.group(4), (match.group(5) or "").strip(" \t")
+        values = _following_values(lines, index)
+        state = _comment_state(comment)
         caller = {
-            "file": path, "workflow": match.group(3),
-            "sha": ref if SHA.fullmatch(ref) else None,
-            "comment": comment if comment and parse_version(comment) else None,
-            "commentState": "missing" if not comment else ("version" if parse_version(comment) else "invalid"),
-            "eipRef": "absent" if eip_ref is None else (eip_ref if SHA.fullmatch(eip_ref) else "other"),
-            "eipVersion": "absent" if eip_version is None else (eip_version if parse_version(eip_version) else "other"),
+            "file": path, "workflow": match.group(3), "sha": ref if SHA.fullmatch(ref) else None,
+            "comment": comment if state == "version" else None, "commentState": state,
+            "eipRef": _value_state(values.get("eip-ref"), SHA.fullmatch),
+            "eipVersion": _value_state(values.get("eip-version"), parse_version),
             "publishBaseline": _flag(values.get("publish-baseline")),
             "useBaseline": _flag(values.get("use-baseline"))}
         if match.group(3) == REVIEW_WORKFLOW_FILE:
@@ -370,23 +381,32 @@ def read_setup(gh, repo, branch, eip_repository, prefix, days, now):
 
 # ---------------------------------------------------------------- validation (build)
 
-def _caller_ok(c):
-    if not isinstance(c, dict):
-        return False
-    perms = c.get("permissions")
-    perms_ok = perms is None or (isinstance(perms, dict) and perms.get("status") in STATUSES
-                                 and all(isinstance(perms.get(k), list) and all(s in SCOPES for s in perms[k])
-                                         for k in ("missing", "extra"))
-                                 and perms.get("reason") in (None, "no-permissions", "unreadable-permissions"))
-    return (isinstance(c.get("file"), str) and WORKFLOW_PATH.fullmatch(c["file"]) is not None
-            and isinstance(c.get("workflow"), str) and FILE_NAME.fullmatch(c["workflow"]) is not None
-            and (c.get("sha") is None or (isinstance(c["sha"], str) and SHA.fullmatch(c["sha"]) is not None))
+def _permissions_ok(perms):
+    if perms is None:
+        return True
+    return (isinstance(perms, dict) and perms.get("status") in STATUSES
+            and all(isinstance(perms.get(k), list) and all(s in SCOPES for s in perms[k]) for k in ("missing", "extra"))
+            and perms.get("reason") in (None, "no-permissions", "unreadable-permissions"))
+
+
+def _pin_ok(c):
+    return ((c.get("sha") is None or (isinstance(c["sha"], str) and SHA.fullmatch(c["sha"]) is not None))
             and (c.get("comment") is None or parse_version(c["comment"]) is not None)
-            and c.get("commentState") in ("missing", "invalid", "version")
-            and (c.get("eipRef") in ("absent", "other") or (isinstance(c.get("eipRef"), str) and SHA.fullmatch(c["eipRef"])))
+            and c.get("commentState") in ("missing", "invalid", "version"))
+
+
+def _inputs_ok(c):
+    eip_ref = c.get("eipRef")
+    return ((eip_ref in ("absent", "other") or (isinstance(eip_ref, str) and SHA.fullmatch(eip_ref) is not None))
             and (c.get("eipVersion") in ("absent", "other") or parse_version(c.get("eipVersion")) is not None)
-            and c.get("publishBaseline") in (True, False, None) and c.get("useBaseline") in (True, False, None)
-            and perms_ok)
+            and c.get("publishBaseline") in (True, False, None) and c.get("useBaseline") in (True, False, None))
+
+
+def _caller_ok(c):
+    """True for a caller of the shape parse_callers writes, with every value of its fixed form."""
+    return (isinstance(c, dict) and isinstance(c.get("file"), str) and WORKFLOW_PATH.fullmatch(c["file"]) is not None
+            and isinstance(c.get("workflow"), str) and FILE_NAME.fullmatch(c["workflow"]) is not None
+            and _pin_ok(c) and _inputs_ok(c) and _permissions_ok(c.get("permissions")))
 
 
 def clean_setup(value):
@@ -510,94 +530,120 @@ def _pin_problems(caller, tags):
     return problems
 
 
-def checks(setup, days):
-    """The setup checks, in a fixed order: id, title, status (pass, fail, unknown, not-used) and plain-English details."""
-    callers, tags, out = setup["callers"], setup["tags"], []
-    unreadable = "the workflow files on the default branch could not be read" if setup["workflowsError"] else None
-    none_found = unreadable or "no workflow file on the default branch calls an EIP workflow"
+def _no_callers(setup):
+    if setup["workflowsError"]:
+        return "the workflow files on the default branch could not be read"
+    return None
 
+
+def _check_pins(setup, days):
+    callers, tags = setup["callers"], setup["tags"]
     problems = [p for c in callers for p in _pin_problems(c, tags)]
     if not callers:
-        out.append(("pins", "unknown", [none_found]))
-    elif problems:
-        out.append(("pins", "fail", problems))
-    elif tags is None:
-        out.append(("pins", "unknown", ["every pin is a full commit SHA with a version comment, but the EIP release "
-                                         "tags could not be read to confirm that each comment names its commit"]))
-    else:
-        out.append(("pins", "pass", ["%s pinned to the commit of the release in its comment" % (
-            "the EIP workflow call is" if len(callers) == 1 else "each of the %d EIP workflow calls is" % len(callers))]))
+        return "unknown", [_no_callers(setup) or "no workflow file on the default branch calls an EIP workflow"]
+    if problems:
+        return "fail", problems
+    if tags is None:
+        return "unknown", ["every pin is a full commit SHA with a version comment, but the EIP release tags could not be "
+                           "read to confirm that each comment names its commit"]
+    return "pass", ["%s pinned to the commit of the release in its comment" % (
+        "the EIP workflow call is" if len(callers) == 1 else "each of the %d EIP workflow calls is" % len(callers))]
 
+
+def _files(files):
+    return ", ".join("`%s`" % f for f in sorted(set(files)))
+
+
+def _check_same_release(setup, days):
     versions = {}
-    for c in callers:
-        versions.setdefault(pinned(c, tags)[1], []).append(c["file"])
-    if not callers:
-        out.append(("same-release", "unknown", [none_found]))
-    elif None in versions:
-        out.append(("same-release", "unknown", ["the release of %s is not known" % ", ".join(
-            "`%s`" % f for f in sorted(set(versions[None])))]))
-    elif len(versions) > 1:
-        out.append(("same-release", "fail", ["%s pin%s %s" % (", ".join("`%s`" % f for f in sorted(set(files))),
-                                                                "s release" if len(set(files)) == 1 else " release", v)
-                                             for v, files in sorted(versions.items(), key=lambda vf: key(vf[0]))]))
-    else:
-        out.append(("same-release", "pass", ["every EIP workflow call pins release %s" % next(iter(versions))]))
+    for c in setup["callers"]:
+        versions.setdefault(pinned(c, setup["tags"])[1], []).append(c["file"])
+    if not versions:
+        return "unknown", [_no_callers(setup) or "no workflow file on the default branch calls an EIP workflow"]
+    if None in versions:
+        return "unknown", ["the release of %s is not known" % _files(versions[None])]
+    if len(versions) > 1:
+        return "fail", ["%s pin%s release %s" % (_files(files), "s" if len(set(files)) == 1 else "", v)
+                        for v, files in sorted(versions.items(), key=lambda vf: key(vf[0]))]
+    return "pass", ["every EIP workflow call pins release %s" % next(iter(versions))]
 
-    reviews = [c for c in callers if c["workflow"] == REVIEW_WORKFLOW_FILE]
+
+def _reviews(setup):
+    return [c for c in setup["callers"] if c["workflow"] == REVIEW_WORKFLOW_FILE]
+
+
+def _permission_details(c, p):
+    details = []
+    if p["reason"] == "no-permissions":
+        details.append("`%s` sets no permissions, so the repository's default token permissions apply, which this run "
+                       "cannot read" % c["file"])
+    elif p["reason"]:
+        details.append("the permissions of `%s` are not in a form this check reads" % c["file"])
+    if p["missing"]:
+        details.append("`%s` does not grant %s, which the review needs" % (
+            c["file"], ", ".join("`%s: %s`" % (s, TEMPLATE_PERMISSIONS[s]) for s in p["missing"])))
+    if p["extra"]:
+        details.append("`%s` grants more than the template on %s" % (c["file"], ", ".join("`%s`" % s for s in p["extra"])))
+    return details
+
+
+def _check_review_permissions(setup, days):
+    reviews = _reviews(setup)
     if not reviews:
-        out.append(("review-permissions", "unknown", [unreadable or "no workflow file calls `eip-pr-review.yml`"]))
-    else:
-        details, statuses = [], []
-        for c in reviews:
-            p = c.get("permissions") or {"status": "unknown", "missing": [], "extra": [], "reason": "unreadable-permissions"}
-            statuses.append(p["status"])
-            if p["reason"] == "no-permissions":
-                details.append("`%s` sets no permissions, so the repository's default token permissions apply, which "
-                               "this run cannot read" % c["file"])
-            elif p["reason"]:
-                details.append("the permissions of `%s` are not in a form this check reads" % c["file"])
-            if p["missing"]:
-                details.append("`%s` does not grant %s, which the review needs" % (
-                    c["file"], ", ".join("`%s: %s`" % (s, TEMPLATE_PERMISSIONS[s]) for s in p["missing"])))
-            if p["extra"]:
-                details.append("`%s` grants more than the template on %s" % (
-                    c["file"], ", ".join("`%s`" % s for s in p["extra"])))
-        status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
-        out.append(("review-permissions", status, details or [
-            "grants exactly `contents: read`, `pull-requests: write`, `issues: write` and `security-events: write`"]))
+        return "unknown", [_no_callers(setup) or "no workflow file calls `eip-pr-review.yml`"]
+    unread = {"status": "unknown", "missing": [], "extra": [], "reason": "unreadable-permissions"}
+    perms = [(c, c.get("permissions") or unread) for c in reviews]
+    statuses = [p["status"] for _, p in perms]
+    details = [d for c, p in perms for d in _permission_details(c, p)]
+    status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
+    return status, details or [
+        "grants exactly `contents: read`, `pull-requests: write`, `issues: write` and `security-events: write`"]
 
+
+def _check_baseline(setup, days):
+    reviews = _reviews(setup)
     publish = [c.get("publishBaseline") for c in reviews]
-    use = [c.get("useBaseline") for c in reviews]
     baseline = setup["baseline"]
     if not reviews:
-        out.append(("baseline", "unknown", [unreadable or "no workflow file calls `eip-pr-review.yml`"]))
-    elif True in publish:
-        if baseline["state"] == "found":
-            out.append(("baseline", "pass", ["the newest baseline was published on %s" % datetime.datetime.strptime(
-                baseline["createdAt"], "%Y-%m-%dT%H:%M:%SZ").strftime("%d %b %Y")]))
-        elif baseline["state"] == "none":
-            out.append(("baseline", "fail", ["`publish-baseline` is set, but no baseline from the last %d days was found; "
-                                             "the review caller needs a `push` trigger on the default branch" % days]))
-        else:
-            out.append(("baseline", "unknown", ["the baseline artefacts could not be listed"]))
-    elif None in publish:
-        out.append(("baseline", "unknown", ["`publish-baseline` is set by an expression, which this check cannot read"]))
-    elif True in use:
-        out.append(("baseline", "fail", ["`use-baseline` is set, but no review caller sets `publish-baseline`, so there "
-                                         "is no baseline to use"]))
-    else:
-        out.append(("baseline", "not-used", ["`publish-baseline` is not set, so new findings are not told apart from "
-                                             "existing ones"]))
+        return "unknown", [_no_callers(setup) or "no workflow file calls `eip-pr-review.yml`"]
+    if True in publish and baseline["state"] == "found":
+        return "pass", ["the newest baseline was published on %s" % datetime.datetime.strptime(
+            baseline["createdAt"], "%Y-%m-%dT%H:%M:%SZ").strftime("%d %b %Y")]
+    if True in publish and baseline["state"] == "none":
+        return "fail", ["`publish-baseline` is set, but no baseline from the last %d days was found; the review caller "
+                        "needs a `push` trigger on the default branch" % days]
+    if True in publish:
+        return "unknown", ["the baseline artefacts could not be listed"]
+    if None in publish:
+        return "unknown", ["`publish-baseline` is set by an expression, which this check cannot read"]
+    if True in [c.get("useBaseline") for c in reviews]:
+        return "fail", ["`use-baseline` is set, but no review caller sets `publish-baseline`, so there is no baseline "
+                        "to use"]
+    return "not-used", ["`publish-baseline` is not set, so new findings are not told apart from existing ones"]
 
-    if setup["ruleset"]["state"] == "pass":
-        out.append(("workflow-protection", "pass", ["an active push ruleset restricts changes to `.github/workflows/`"]))
-    elif setup["ruleset"]["state"] == "none":
-        out.append(("workflow-protection", "unknown", [
-            "no push ruleset restricts `.github/workflows/`; classic branch protection or code owners may protect it, "
-            "and the run's token cannot read those"]))
-    else:
-        out.append(("workflow-protection", "unknown", ["the push rulesets could not be read"]))
-    return [{"id": i, "status": s, "details": d} for i, s, d in out]
+
+def _check_workflow_protection(setup, days):
+    state = setup["ruleset"]["state"]
+    if state == "pass":
+        return "pass", ["an active push ruleset restricts changes to `.github/workflows/`"]
+    if state == "none":
+        return "unknown", ["no push ruleset restricts `.github/workflows/`; classic branch protection or code owners may "
+                           "protect it, and the run's token cannot read those"]
+    return "unknown", ["the push rulesets could not be read"]
+
+
+CHECKS = (("pins", _check_pins), ("same-release", _check_same_release),
+          ("review-permissions", _check_review_permissions), ("baseline", _check_baseline),
+          ("workflow-protection", _check_workflow_protection))
+
+
+def checks(setup, days):
+    """The setup checks, in a fixed order: id, status (pass, fail, unknown, not-used) and plain-English details."""
+    out = []
+    for check_id, run in CHECKS:
+        status, details = run(setup, days)
+        out.append({"id": check_id, "status": status, "details": details})
+    return out
 
 
 # ---------------------------------------------------------------- rendering
