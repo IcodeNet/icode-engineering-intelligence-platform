@@ -14,11 +14,14 @@ name: EIP Baseline Command (Reusable)
 #   - the pull request must come from a branch of this repository (a fork controls its own findings artefact), and the
 #     finding id must be a v2 fingerprint in the findings.json artefact of a completed pull_request run of the caller's
 #     review workflow (review-workflow, by exact path) on the pull request's head commit; an artefact of any other
-#     workflow on that commit is never read. The pull request must target the default branch and the run must name it, with
-#     the default branch as its base, in pull_requests. A pull_request run uses the pull request's copy of that file, and
+#     workflow on that commit is never read. The pull request must target the default branch and the run's pull_requests
+#     must list it with the default branch as its base. A pull_request run uses the pull request's copy of that file, and
 #     its merge ref the base's copy, so the command acts only when the file on the head commit and on the run's base
-#     commit has the same blob as on the default branch's commit (read through refs/heads/<default>). Residual risk: a
-#     pull request retargeted after its run (docs/baseline-decisions.md); a push ruleset on .github/workflows/** closes it;
+#     commit has the same blob as on the default branch's commit (read through refs/heads/<default>). pull_requests does
+#     not bind a run to one pull request, so two routes remain (docs/baseline-decisions.md): a pull request into an
+#     edited base, reviewed, then retargeted to the default branch without a new push; and a second pull request from the
+#     same head branch into an edited base, whose run on the same head commit the runs API can list against this pull
+#     request too. A push ruleset on .github/workflows/** closes both and is the recommended control;
 #   - explain passes only allow-listed words, numbers, a plain path and the sanitised message from the finding to the reply
 #     job, which checks them again and renders a fixed template whose links are built from repository-relative docs paths;
 #   - the job that reads has read permissions only; write permissions are on the job that opens the decisions pull

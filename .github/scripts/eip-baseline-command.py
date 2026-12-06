@@ -269,8 +269,13 @@ def is_review_run(run, repo, head_sha, review_workflow, pr_number, default_branc
     artefact name alone proves nothing: only the run of the caller's review workflow counts. The run's `path` is compared
     exactly (a file named `<review-workflow>@x.yml` is another workflow); a fork's run on the same commit is a run the fork
     controls, so the head repository must be `repo`. Runs are listed by head commit, and another pull request on the same
-    commit can target another base, whose copy of the workflow the merge ref takes, so the run's `pull_requests` must name
+    commit can target another base, whose copy of the workflow the merge ref takes, so the run's `pull_requests` must list
     this pull request with the default branch as its base. An empty `pull_requests` (as for a fork) is no match.
+
+    The list narrows which runs count; it does not bind a run to one pull request. The runs API reports it as it is when
+    read, so a pull request into an edited base that is retargeted to the default branch after its run, or a second pull
+    request from the same head branch into an edited base, can still yield a run that passes. A push ruleset on
+    `.github/workflows/**` closes both routes (docs/baseline-decisions.md).
     """
     if not isinstance(run, dict) or type(run.get("id")) is not int or run.get("head_sha") != head_sha:
         return None
