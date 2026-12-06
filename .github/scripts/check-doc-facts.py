@@ -47,8 +47,10 @@ patterns, then compared with what the Markdown pages state:
       `uses:` line in docs/repo-health-template.yml, in the set-up block of
       reporting/repo-health/README.md, in docs/dashboard-aggregate-template.yml,
       in docs/baseline-command-template.yml, in the caller example of
-      docs/baseline-decisions.md, in docs/dashboard-issue-template.yml and in
-      docs/fix-command-template.yml against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
+      docs/baseline-decisions.md, in docs/dashboard-issue-template.yml, in
+      docs/fix-command-template.yml and in the fork comment caller of
+      docs/wiki/Fork-pull-requests.md, and the `eip-version:` value of
+      docs/fix-command-template.yml, against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
       release being prepared or the latest release.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
@@ -106,6 +108,7 @@ DASHBOARD_ISSUE_TEMPLATE = "docs/dashboard-issue-template.yml"
 BASELINE_COMMAND_TEMPLATE = "docs/baseline-command-template.yml"
 BASELINE_DECISIONS_DOC = "docs/baseline-decisions.md"
 FIX_COMMAND_TEMPLATE = "docs/fix-command-template.yml"
+FORK_COMMENT_DOC = "docs/wiki/Fork-pull-requests.md"
 CHANGELOG = "CHANGELOG.md"
 # Caller templates whose `uses:` line pins the latest release: (file, called workflow).
 TEMPLATE_PINS = (
@@ -116,7 +119,10 @@ TEMPLATE_PINS = (
     (BASELINE_DECISIONS_DOC, "eip-baseline-command.yml"),
     (DASHBOARD_ISSUE_TEMPLATE, "eip-dashboard-issue.yml"),
     (FIX_COMMAND_TEMPLATE, "eip-fix-command.yml"),
+    (FORK_COMMENT_DOC, "eip-publish-fork-comment.yml"),
 )
+# Caller templates whose `eip-version:` input names the latest release.
+TEMPLATE_VERSIONS = (FIX_COMMAND_TEMPLATE,)
 ACTION = "action.yml"
 CONSUMPTION_DOC = "docs/cross-repo-consumption.md"
 TROUBLESHOOTING_DOC = "docs/wiki/Troubleshooting.md"
@@ -594,6 +600,17 @@ def check_template_pins(root, problems):
                 problems.append(f"{relpath}:{number}: the call of {workflow} names v{match.group(1)}; the latest release in {CHANGELOG}:{heading} is {version}")
         if not pins:
             fail(relpath, None, f"the `uses:` line that calls {workflow}")
+    for relpath in TEMPLATE_VERSIONS:
+        found = 0
+        for number, line in enumerate(read_lines(root, relpath), 1):
+            match = re.match(r"^\s*eip-version:\s*(\S+)\s*$", line)
+            if not match:
+                continue
+            found += 1
+            if match.group(1) != f"v{version}":
+                problems.append(f"{relpath}:{number}: eip-version is {match.group(1)}; the latest release in {CHANGELOG}:{heading} is v{version}")
+        if not found:
+            fail(relpath, None, "the `eip-version:` input")
 
 
 def check_action(root, problems):
