@@ -67,13 +67,20 @@ def suggestion_block(text):
 
     The host drops the trailing carriage return of every line it reads and findings.json does not record the file's line
     ending, so the block always uses line feeds; applying a suggestion to a line of a CRLF file can turn that line to LF.
+    An empty text is an empty block, which deletes the lines.
     """
     text = text.replace("\r", "")
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return suggestion_block_lines([] if text == "" else text.split("\n"))
+
+
+def suggestion_block_lines(lines):
+    """A suggestion block of the given lines: no line deletes the lines, one empty line replaces them with a blank line."""
+    lines = [line.replace("\r", "") for line in lines]
+    longest = max((len(run) for line in lines for run in re.findall(r"`+", line)), default=0)
     fence = "`" * max(3, longest + 1)
-    if text == "":
+    if not lines:
         return f"{fence}suggestion\n{fence}"
-    return f"{fence}suggestion\n{text}\n{fence}"
+    return f"{fence}suggestion\n" + "\n".join(lines) + f"\n{fence}"
 
 
 def safe_path(path):
@@ -96,6 +103,17 @@ def is_secret_finding(finding):
     return finding.get("Rule") == SECRET_RULE or finding.get("sourcePlugin") == SECRET_RULE or finding.get("secret") is True
 
 
+def within_caps(start, end, text):
+    """True when lines start to end and the replacement text fit one suggestion: at most MAX_FIX_LINES lines replaced,
+    at most MAX_FIX_LINES lines of text and at most MAX_FIX_LENGTH characters."""
+    return 1 <= start <= end and end - start < MAX_FIX_LINES and len(text) <= MAX_FIX_LENGTH and text.count("\n") + 1 <= MAX_FIX_LINES
+
+
+def overlaps(taken, key, start, end):
+    """True when lines start to end of the file `key` (normalised, lower case) overlap a range in `taken` ((key, start, end) tuples)."""
+    return any(t_file == key and not (end < t_start or start > t_end) for t_file, t_start, t_end in taken)
+
+
 def read_fix(finding):
     """The fix of a finding as (file, start, end, text, description), or None when it is missing or malformed."""
     fix = finding.get("fix")
@@ -105,9 +123,7 @@ def read_fix(finding):
     start, end, text = fix.get("startLine"), fix.get("endLine"), fix.get("replacementText")
     if not (isinstance(start, int) and isinstance(end, int) and not isinstance(start, bool) and not isinstance(end, bool)):
         return None
-    if start < 1 or end < start or end - start >= MAX_FIX_LINES or not isinstance(text, str):
-        return None
-    if len(text) > MAX_FIX_LENGTH or text.count("\n") + 1 > MAX_FIX_LINES:
+    if not isinstance(text, str) or not within_caps(start, end, text):
         return None
     description = fix.get("description")
     return file, start, end, text, description if isinstance(description, str) else ""
@@ -147,7 +163,7 @@ def select_fixes(doc, cap):
             continue
         if changed is not None and normalise(file) not in changed:
             continue
-        if any(t_file == key and not (end < t_start or start > t_end) for t_file, t_start, t_end in taken):
+        if overlaps(taken, key, start, end):
             continue
         taken.append((key, start, end))
         picked.append({
@@ -174,8 +190,9 @@ def comment_body(sha, fix):
     return "\n\n".join(parts)
 
 
-def review_comment(sha, fix):
-    comment = {"path": fix["file"], "line": fix["end"], "side": "RIGHT", "body": comment_body(sha, fix)}
+def review_comment(sha, fix, body=None):
+    """A review comment on lines start to end of the head side; `body` defaults to the comment of a deterministic fix."""
+    comment = {"path": fix["file"], "line": fix["end"], "side": "RIGHT", "body": comment_body(sha, fix) if body is None else body}
     if fix["start"] < fix["end"]:
         comment["start_line"] = fix["start"]
         comment["start_side"] = "RIGHT"
@@ -202,6 +219,31 @@ def bot_logins():
     return logins
 
 
+def own_suggestion_comments(comments, authors):
+    """The review comments (objects as the pull request comments API lists them) that one of `authors` wrote, with a string body."""
+    own = []
+    for comment in comments if isinstance(comments, list) else []:
+        if not isinstance(comment, dict) or not isinstance(comment.get("body"), str):
+            continue
+        user = comment.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
+        if isinstance(login, str) and login.lower() in authors:
+            own.append(comment)
+    return own
+
+
+def comment_marker(body):
+    """The marker (head sha, key) on the first line of a comment body, or None. Only the first line counts, because the
+    rest of the comment holds the suggested text, which can contain anything."""
+    match = MARKER_PATTERN.fullmatch(body.split("\n", 1)[0].strip()) if isinstance(body, str) else None
+    return (match.group(1).lower(), match.group(2)) if match else None
+
+
+def markers_in_comments(comments, authors):
+    """Markers (head sha, key) of EIP suggestion comments written by one of `authors`; a marker in anyone else's comment is ignored."""
+    return {m for m in (comment_marker(c["body"]) for c in own_suggestion_comments(comments, authors)) if m}
+
+
 def existing_markers(repo, number):
     """Markers (head sha, key) of EIP suggestion comments that the bot authored on the pull request, or None when they cannot be listed.
 
@@ -223,14 +265,7 @@ def existing_markers(repo, number):
         except ValueError:
             return None, "the comment list is not JSON"
         if isinstance(value, list):
-            for comment in value:
-                if not isinstance(comment, dict) or not isinstance(comment.get("body"), str):
-                    continue
-                user = comment.get("user")
-                login = user.get("login") if isinstance(user, dict) else None
-                if not isinstance(login, str) or login.lower() not in authors:
-                    continue
-                markers.update((m.group(1).lower(), m.group(2)) for m in MARKER_PATTERN.finditer(comment["body"]))
+            markers.update(markers_in_comments(value, authors))
     return markers, ""
 
 
