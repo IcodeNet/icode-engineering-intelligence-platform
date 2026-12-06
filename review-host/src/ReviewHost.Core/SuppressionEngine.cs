@@ -71,9 +71,14 @@ public static class SuppressionEngine
 
         var result = new List<Finding>(findings.Count);
         var suppressedCount = 0;
+        var ineffectiveSecretEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var f in findings)
         {
+            // A file marker that names the rule of an ingested secret finding has no effect for it; count each file and rule once to report it.
+            if (NamesSecretFindingRule(f, markers.Files))
+                ineffectiveSecretEntries.Add($"{f.File.Replace('\\', '/')}\n{f.Rule}");
+
             // Check inline suppression first
             if (!f.NoInlineSuppression && IsInlineSuppressed(f, markers.Lines, out var inlineRule))
             {
@@ -120,11 +125,13 @@ public static class SuppressionEngine
         if (suppressedCount > 0)
             Console.WriteLine($"Suppression engine: {suppressedCount} finding(s) suppressed ({result.Count(r => r is { IsSuppressed: true, SuppressionSource: "inline" })} inline, {result.Count(r => r is { IsSuppressed: true, SuppressionSource: "policy" })} policy).");
 
-        if (markers.SecretScanEntries > 0 || markers.DroppedEntries > 0)
+        if (markers.SecretScanEntries > 0 || ineffectiveSecretEntries.Count > 0 || markers.DroppedEntries > 0)
         {
             var parts = new List<string>();
             if (markers.SecretScanEntries > 0)
                 parts.Add($"{markers.SecretScanEntries} eip-ignore-file entry(ies) named SecretScan and were not honoured; use a policy suppression with a file glob, which is read from the base commit");
+            if (ineffectiveSecretEntries.Count > 0)
+                parts.Add($"{ineffectiveSecretEntries.Count} eip-ignore-file entry(ies) named the rule of an ingested secret-scanner finding, which a file marker cannot suppress, so the entry has no effect for it; use a policy suppression with a file glob, which is read from the base commit");
             if (markers.DroppedEntries > 0)
                 parts.Add($"{markers.DroppedEntries} eip-ignore-file entry(ies) were not valid rule ids and were ignored ('*' is not accepted, and a reason belongs on its own comment line)");
             Console.WriteLine($"Suppression engine: {string.Join("; ", parts)}.");
@@ -334,6 +341,17 @@ public static class SuppressionEngine
         matchedRule = f.Rule;
         return true;
     }
+
+    /// <summary>
+    /// True when <paramref name="f"/> is a secret finding (<see cref="SecretFindings.IsSecret"/>) and a file marker in its file names its rule. Such an entry
+    /// suppresses nothing, because <see cref="IsFileSuppressed"/> never hides a secret finding. <see cref="SecretScanRule"/> never reaches the map, so in practice
+    /// this is the rule of an ingested secret-scanner result.
+    /// </summary>
+    private static bool NamesSecretFindingRule(Finding f, Dictionary<string, HashSet<string>> fileSuppressions) =>
+        !string.IsNullOrEmpty(f.File)
+        && SecretFindings.IsSecret(f)
+        && fileSuppressions.TryGetValue(f.File.Replace('\\', '/'), out var rules)
+        && rules.Contains(f.Rule);
 
     private static bool PolicyMatches(PolicySuppression suppression, Finding finding)
     {

@@ -167,7 +167,7 @@ public static class PolicyLoader
     {
         if (string.IsNullOrEmpty(value))
             return "";
-        var cleaned = new string(value.Select(c => IsUnsafeForMessage(c) ? '?' : c).ToArray());
+        var cleaned = new string(value.Select(c => TextNormaliser.IsUnsafeForMessage(c) ? '?' : c).ToArray());
         if (cleaned.Length <= MaxEchoedValueLength)
             return cleaned;
         var cut = 0;
@@ -178,16 +178,6 @@ public static class PolicyLoader
             cut = start;
         }
         return cleaned[..cut] + "...";
-    }
-
-    private static bool IsUnsafeForMessage(char c)
-    {
-        if (char.IsControl(c))
-            return true;
-        var category = char.GetUnicodeCategory(c);
-        return category is System.Globalization.UnicodeCategory.Format
-            or System.Globalization.UnicodeCategory.LineSeparator
-            or System.Globalization.UnicodeCategory.ParagraphSeparator;
     }
 
     /// <summary>
@@ -1083,7 +1073,7 @@ public static class PolicyLoader
                     warnings.Add($"prHygiene.description.requiredLines: more than {PrHygieneLimits.MaxRequiredLines} lines; the lines from number {PrHygieneLimits.MaxRequiredLines + 1} onward are ignored");
                     break;
                 }
-                var line = StripUnsafeCharacters(raw[i]?.ToString()).Trim();
+                var line = TextNormaliser.StripUnsafeCharacters(raw[i]?.ToString()).Trim();
                 if (line.Length == 0)
                     warnings.Add($"prHygiene.description.requiredLines[{i}]: empty; ignored");
                 else if (line.Length > PrHygieneLimits.MaxRequiredLineLength)
@@ -1355,7 +1345,7 @@ public static class PolicyLoader
         {
             if (c is '\n' or '\t')
                 continue;
-            if (IsUnsafeForMessage(c))
+            if (TextNormaliser.IsUnsafeForMessage(c))
             {
                 problem = "it holds a control, invisible or direction-changing character";
                 return false;
@@ -1560,29 +1550,9 @@ public static class PolicyLoader
         }
     }
 
-    /// <summary>
-    /// Removes characters that can disguise or reshape text from a policy string: control characters (including newlines)
-    /// become spaces, and format characters (bidirectional controls, zero-width characters, byte order mark) and line or
-    /// paragraph separators are dropped. Unlike <see cref="SanitiseForMessage"/> it does not shorten the text.
-    /// </summary>
-    public static string StripUnsafeCharacters(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-            return "";
-        var sb = new System.Text.StringBuilder(value.Length);
-        foreach (var c in value)
-        {
-            if (char.IsControl(c))
-                sb.Append(' ');
-            else if (!IsUnsafeForMessage(c))
-                sb.Append(c);
-        }
-        return sb.ToString();
-    }
-
     private static string? CleanText(string? value)
     {
-        var text = StripUnsafeCharacters(value).Trim();
+        var text = TextNormaliser.StripUnsafeCharacters(value).Trim();
         if (string.IsNullOrEmpty(text))
             return null;
         return text.Length > CustomRuleLimits.MaxTextLength ? text[..CustomRuleLimits.MaxTextLength] : text;
