@@ -81,7 +81,9 @@ class CallerShapeTests(unittest.TestCase):
     def test_permissions_and_job_name_follow_the_template(self):
         self.assertEqual(self.doc["permissions"], self.template["permissions"])
         self.assertEqual(self.job["name"], self.template["jobs"]["eip"]["name"])
-        self.assertEqual(self.job["if"], self.template["jobs"]["eip"]["if"])
+        # The template's draft rule, plus a skip for Dependabot, whose read-only token makes the pinned release's comment step fail.
+        template_if = self.template["jobs"]["eip"]["if"].strip()[3:-2].strip()
+        self.assertEqual(self.job["if"], "${{ " + template_if + " && github.actor != 'dependabot[bot]' }}")
         self.assertNotIn("secrets", self.job)
 
     def test_advisory_with_the_base_policy_of_this_repository(self):

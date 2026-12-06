@@ -10,7 +10,9 @@
 #
 # The sticky comment: this review uses the default comment marker, <!-- REVIEW_HOST_REPORT -->. The release it pins predates
 # the comment-key input, so it cannot use any other marker. The self-test reviews run the pull request's own code, which has
-# comment-key, and set comment-key: self-test, so the two reviews keep a comment each instead of replacing each other's.
+# comment-key, and set comment-key: self-test, so the two reviews keep a comment each instead of replacing each other's. The
+# pinned release also takes any bot comment that contains the old report title "EIP Review Report" for its own, so a keyed
+# comment never carries that text (its report title reads "EIP review (self-test)").
 #
 # Protection: a pull request runs its own copy of this file, so it could change the pin or drop the review. A push ruleset on
 # .github/workflows/** (or code owner review of that path) is the control that stops a pull request from rewriting its reviewer.
@@ -21,7 +23,8 @@ on:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
   # Merge queue: the queue starts a merge_group run for each group and waits for the required check on it. The review runs on
-  # the merge group's base and head commits with the policy from the base commit; there is no comment, label or SARIF upload.
+  # the merge group's base and head commits with the policy from the base commit; there is no comment, label or SARIF upload
+  # (SARIF is the results file format that GitHub Code Scanning reads; the upload shows findings as annotations on the diff).
   merge_group:
     types: [checks_requested]
 
@@ -30,7 +33,7 @@ permissions:
   contents: read           # check out the PR merge ref
   pull-requests: write     # sticky PR comment
   issues: write            # EIP risk label (labels use the issues API)
-  security-events: write   # SARIF upload to Code Scanning
+  security-events: write   # SARIF upload to Code Scanning (the findings as annotations on the diff)
 
 concurrency:
   group: '${{ github.workflow }}-${{ github.head_ref || github.ref }}'
@@ -39,9 +42,10 @@ concurrency:
 jobs:
   eip:
     name: EIP deterministic review
-    # Drafts are skipped, as in the template. Fork pull requests and Dependabot pull requests get a read-only token: the review
-    # runs and uploads its artefacts, and the comment, label and SARIF steps are skipped.
-    if: ${{ !github.event.pull_request.draft }}
+    # Drafts are skipped, as in the template. A pull request from a fork gets a read-only token: the review runs and uploads its
+    # artefacts, and the pinned release skips its comment, label and SARIF steps. A Dependabot pull request also gets a read-only
+    # token, but the pinned release would still try to comment and fail, so the job is skipped for it (as in the self-test).
+    if: ${{ !github.event.pull_request.draft && github.actor != 'dependabot[bot]' }}
     uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@ee6d29104b661cd4f525cf352383602bd8030d89 # v1.7.0
     with:
       # The same commit as `uses:` (the v1.7.0 tag), and the tag itself, for the prebuilt and verified Review Host binary.
