@@ -243,9 +243,9 @@ Branch protection should require this workflow to pass.
 A team that prefers a step to a reusable workflow can use the composite action at the repository root. It runs the verified prebuilt Review Host of a release inside the team's own job and exposes the gate result and artefact paths as outputs; the caller posts the comment and uploads SARIF.
 
 ```yaml
-      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.7.0
+      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.8.0
         with:
-          eip-version: v1.7.0
+          eip-version: v1.8.0
 ```
 
 See [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md#13-use-as-a-step) for the inputs, outputs, permissions and a complete caller example.
@@ -267,6 +267,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
 - [docs/verification-status.md](docs/verification-status.md): how each capability is verified today, and which paths have no live run
 - [CHANGELOG.md](CHANGELOG.md): what each release adds, changes, secures and fixes
+- [docs/upgrade-to-1.8.md](docs/upgrade-to-1.8.md): what changes for an adopter in release 1.8 (the opt-in AI fix command and EIP dashboard issue, the runs and outcomes views of the dashboard aggregate, the `comment-key`, `sarif-category` and `risk-label` inputs), who must act, and how to pin it
 - [docs/upgrade-to-1.7.md](docs/upgrade-to-1.7.md): what changes for an adopter in release 1.7 (the dashboard record, dashboard aggregate and fleet view, the reusable repo health workflow, the `review-workflow` input of the `/eip` commands), who must act, and how to pin it
 - [docs/upgrade-to-1.6.md](docs/upgrade-to-1.6.md): what changes for an adopter in release 1.6 (findings schema 1.6, stricter policy path checks, secret handling of ingested scanners, new report blocks), who must act, and how to pin it
 - [docs/upgrade-to-1.5.md](docs/upgrade-to-1.5.md): what changes for an adopter in release 1.5 (schema 1.8, comment layout, new policy keys), and how to pin it

@@ -1,8 +1,8 @@
 name: EIP Fix Command
 
-# Copy to .github/workflows/eip-fix-command.yml in your repository. Pin the full commit SHA of an EIP release tag that
-# includes eip-fix-command.yml (a release after 1.7.0), with the version in a comment, for uses: and eip-ref, and set
-# eip-version to that tag. The commit SHA and the version below are placeholders. See docs/fix-command.md.
+# Copy to .github/workflows/eip-fix-command.yml in your repository. Replace the placeholder commit SHA in uses: and
+# eip-ref with the full commit SHA of the EIP release tag in the comment and in eip-version (or of a later release tag,
+# with the comment and eip-version set to that tag). eip-fix-command.yml ships in EIP 1.8.0. See docs/fix-command.md.
 on:
   issue_comment:
     types: [created]

@@ -7,7 +7,7 @@ This page describes steps 1 and 2 of the [design note](design/eip-dashboard-issu
 ## Set up
 
 1. Copy [`docs/dashboard-issue-template.yml`](dashboard-issue-template.yml) into your repository as `.github/workflows/eip-dashboard-issue.yml`. It runs daily and by hand (`workflow_dispatch`), and grants exactly `contents: read`, `issues: write`, `actions: read` and `pull-requests: read`. If your review caller is not `.github/workflows/eip-review.yml`, or sets an `artifact-prefix` other than `eip`, pass `review-workflow` and `artifact-prefix` (see [Inputs](#inputs)).
-2. Pin the release: replace both `<sha>` with the full commit SHA of an EIP release tag that contains `eip-dashboard-issue.yml`, and put the tag in the comment, as for the [repo health workflow](../reporting/repo-health/README.md#set-up-in-two-minutes).
+2. Pin the release: replace both `<sha>` with the full commit SHA of the release tag in the `uses:` comment, `v1.8.0`, the first release that contains `eip-dashboard-issue.yml` (or of a later release tag, with the comment set to that tag), as for the [repo health workflow](../reporting/repo-health/README.md#set-up-in-two-minutes).
 3. Commit and push to the default branch, then run it once: **Actions** tab → **EIP dashboard issue** → **Run workflow**.
 
 A caller copied before the review sections existed grants only `contents: read` and `issues: write`. Add `actions: read` and `pull-requests: read` to it when you move its pin: the workflow's job asks for all four, and GitHub fails a run at startup when a called job asks for more than its caller grants.

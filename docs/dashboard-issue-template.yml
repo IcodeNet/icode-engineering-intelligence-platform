@@ -1,6 +1,6 @@
 # EIP dashboard issue: one living status issue per repository. Copy to .github/workflows/eip-dashboard-issue.yml,
-# replace both <sha> with the full commit SHA of the first EIP release tag that contains eip-dashboard-issue.yml (or
-# a later one) and put that tag in the comment, commit, then run it once from the Actions tab.
+# replace both <sha> with the full commit SHA of the EIP release tag in the comment (or of a later release tag, with the
+# comment set to that tag), commit, then run it once from the Actions tab.
 # If your review caller is not .github/workflows/eip-review.yml or sets another artifact-prefix, pass review-workflow
 # and artifact-prefix below. See docs/dashboard-issue.md.
 name: EIP dashboard issue
@@ -18,6 +18,6 @@ permissions:
 
 jobs:
   dashboard:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # <release tag>
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.8.0
     with:
       eip-ref: <sha>

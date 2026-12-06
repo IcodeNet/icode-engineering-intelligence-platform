@@ -185,12 +185,42 @@ class FactsGuardTests(unittest.TestCase):
         problems = tree.problems()
         self.assertTrue(any(p.startswith(f"{facts.BASELINE_DECISIONS_DOC}:") and "names v1.0.0" in p for p in problems), problems)
 
+    def test_a_stale_dashboard_issue_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_ISSUE_TEMPLATE, f"eip-dashboard-issue.yml@<sha> # v{self.latest()}\n", "eip-dashboard-issue.yml@<sha> # v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.DASHBOARD_ISSUE_TEMPLATE}:") and "eip-dashboard-issue.yml names v1.0.0" in p for p in problems), problems)
+
+    def test_a_placeholder_in_the_dashboard_issue_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_ISSUE_TEMPLATE, f"eip-dashboard-issue.yml@<sha> # v{self.latest()}\n", "eip-dashboard-issue.yml@<sha> # <release tag>\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.DASHBOARD_ISSUE_TEMPLATE}:") and "has no release version comment" in p for p in problems), problems)
+
+    def test_a_stale_fix_command_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.FIX_COMMAND_TEMPLATE, f"# v{self.latest()}\n", "# v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.FIX_COMMAND_TEMPLATE}:") and "eip-fix-command.yml names v1.0.0" in p for p in problems), problems)
+
+    def test_a_stale_eip_version_in_the_fix_command_template_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.FIX_COMMAND_TEMPLATE, f"eip-version: v{self.latest()}\n", "eip-version: v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.FIX_COMMAND_TEMPLATE}:") and "eip-version is v1.0.0" in p for p in problems), problems)
+
+    def test_a_stale_pin_in_the_fork_comment_caller_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.FORK_COMMENT_DOC, f"eip-publish-fork-comment.yml@0123456789abcdef0123456789abcdef01234567 # v{self.latest()}", "eip-publish-fork-comment.yml@0123456789abcdef0123456789abcdef01234567 # v1.0.0")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.FORK_COMMENT_DOC}:") and "eip-publish-fork-comment.yml names v1.0.0" in p for p in problems), problems)
+
     def test_a_new_release_heading_requires_new_template_pins(self):
         tree = Tree(self)
         tree.edit("CHANGELOG.md", "## [Unreleased]\n", "## [Unreleased]\n\n## [99.0.0]\n")
         problems = [p for p in tree.problems() if "the latest release in CHANGELOG.md" in p]
-        self.assertEqual(len(problems), len(facts.TEMPLATE_PINS), problems)
-        self.assertTrue(all("is 99.0.0" in p for p in problems), problems)
+        self.assertEqual(len(problems), len(facts.TEMPLATE_PINS) + len(facts.TEMPLATE_VERSIONS), problems)
+        self.assertTrue(all("is 99.0.0" in p or "is v99.0.0" in p for p in problems), problems)
 
     def test_the_ignore_marker_silences_a_template_pin(self):
         tree = Tree(self)
