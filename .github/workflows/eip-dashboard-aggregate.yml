@@ -105,6 +105,7 @@ jobs:
           permission-actions: read
 
       # Downloads to a folder outside the workspace. Size, count, schema and identity checks are in the script.
+      # It also writes runs.json per repository, the newest runs of the review workflow; those are not records.
       - name: Fetch and validate records
         id: fetch
         env:
@@ -114,7 +115,7 @@ jobs:
           staged="${RUNNER_TEMP}/eip-dashboard/staged"
           python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py fetch \
             --prefix "${EIP_PREFIX}" --workflow "${EIP_WORKFLOW}" --days "${EIP_DAYS}" --dest "${staged}"
-          echo "accepted=$(find "${staged}" -name '*.json' | wc -l)" >> "${GITHUB_OUTPUT}"
+          echo "accepted=$(find "${staged}" -name '*.json' ! -name runs.json | wc -l)" >> "${GITHUB_OUTPUT}"
           touch "${staged}/.staged"
 
       - name: Upload staged records

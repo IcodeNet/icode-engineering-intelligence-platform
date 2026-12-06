@@ -93,7 +93,15 @@ class Base(unittest.TestCase):
         return render.render(self.data, NOW, **kwargs)
 
     def rows(self, page):
-        return re.findall(r"<tr>(.*?)</tr>", page.split("<tbody>")[1], re.S) if "<tbody>" in page else []
+        """Rows of the fleet table (the first table)."""
+        return re.findall(r"<tr>(.*?)</tr>", page.split("<tbody>")[1].split("</tbody>")[0], re.S) \
+            if "<tbody>" in page else []
+
+    def runs_rows(self, page):
+        """Rows of the Runs table."""
+        section = page.split("<h2>Runs</h2>", 1)[1]
+        return re.findall(r"<tr>(.*?)</tr>", section.split("<tbody>")[1].split("</tbody>")[0], re.S) \
+            if "<tbody>" in section else []
 
     def fixture(self):
         self.write_index([index_entry(ORDERS), index_entry(CATALOG, created="2030-01-01T09:00:00Z", gate="fail",
@@ -110,7 +118,7 @@ class RenderTests(Base):
         page = self.page()
         self.assertTrue(page.startswith("<!DOCTYPE html>"))
         self.assertIn('<p class="generated">Generated 2030-01-31 12:00:00 UTC</p>', page)
-        heads = re.findall(r'<th scope="col">([^<]*)</th>', page)
+        heads = re.findall(r'<th scope="col">([^<]*)</th>', page.split("<h2>Runs</h2>")[0])
         self.assertEqual(heads, ["Repository", "EIP version", "Last run", "Last gate", "Gate from", "Risk tier",
                                  "Records", "Pass", "Fail", "Advisory", "Fork records", "Gate trend"])
         rows = self.rows(page)
@@ -297,6 +305,96 @@ class CliTests(Base):
         (self.root / "site" / "index.html").symlink_to(target)
         self.assertEqual(render.main(["--data", str(self.data), "--out", str(self.root / "site" / "index.html")]), 1)
         self.assertEqual(target.read_text(encoding="utf-8"), "x")
+
+
+def runs_doc(repo, runs, listed="2030-01-31T11:00:00Z", capped=False):
+    return {"schemaVersion": "1.0", "repository": repo, "listedAt": listed, "days": 30, "capped": capped,
+            "runs": [{"id": str(i), "attempt": 1, "status": status, "conclusion": conclusion,
+                      "createdAt": "2030-01-{:02d}T09:00:00Z".format(28 - n), "updatedAt": "2030-01-{:02d}T09:00:00Z".format(28 - n)}
+                     for n, (i, status, conclusion) in enumerate(runs)]}
+
+
+class RunsSectionTests(Base):
+    def write_runs(self, repo, doc):
+        folder = self.data.joinpath(*repo.split("/"))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "runs.json").write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding="utf-8")
+
+    def test_counts_links_and_last_updated(self):
+        self.fixture()
+        self.write_runs(ORDERS, runs_doc(ORDERS, [(901, "queued", None), (902, "in_progress", None),
+                                                  (903, "in_progress", None), (904, "completed", "failure"),
+                                                  (905, "completed", "cancelled"), (906, "completed", "success"),
+                                                  (907, "completed", "timed_out"), (908, "completed", "startup_failure"),
+                                                  (909, "completed", "skipped")], capped=True))
+        self.write_runs(CATALOG, runs_doc(CATALOG, [(950, "completed", "success")], listed="2030-01-30T08:00:00Z"))
+        page = self.page()
+        section = page.split("<h2>Runs</h2>", 1)[1]
+        self.assertIn('Last updated <time datetime="2030-01-31T11:00:00Z">2030-01-31 11:00 UTC</time>', section)
+        self.assertIn("it is not live", section)
+        heads = re.findall(r'<th scope="col">([^<]*)</th>', section)
+        self.assertEqual(heads, ["Repository", "Queued", "In progress", "Failures (count)", "Newest failed runs", "Runs listed",
+                                 "Listed at"])
+        catalog, orders = self.runs_rows(page)
+        self.assertEqual(re.findall(r'<td class="num">([^<]*)</td>', orders), ["1", "2", "4", "9 (more not shown)"])
+        self.assertEqual(re.findall(r'<td class="num">([^<]*)</td>', catalog), ["0", "0", "0", "1"])
+        self.assertIn('<time datetime="2030-01-30T08:00:00Z">', catalog)
+        parser = Links()
+        parser.feed(section)
+        self.assertEqual(parser.hrefs, ["https://github.com/{}/actions/runs/{}".format(ORDERS, i)
+                                        for i in (904, 905, 907, 908)])
+        self.assertEqual(re.findall(r'rel="noreferrer">([^<]*)</a>', orders),
+                         ["Run #904 (failed)", "Run #905 (cancelled)", "Run #907 (timed out)",
+                          "Run #908 (failed to start)"])
+        for code in ("timed_out", "startup_failure", ">failure", "aggregate&#x27;s schedule"):
+            self.assertNotIn(code, section)
+        self.assertIn("daily by default", section)
+        self.assertIn("newest {} runs".format(render.agg.MAX_RECENT_RUNS), section)
+        for tag in ("<script", "<link", "<iframe", "<img", "<object", "@import", "url("):
+            self.assertNotIn(tag, page.lower())
+        self.assertIn('content="{}"'.format(CSP.replace("'", "&#x27;")), page)
+
+    def test_hostile_run_lists_are_not_shown(self):
+        self.fixture()
+        bad_runs = runs_doc(ORDERS, [(1, "completed", "failure")])
+        bad_runs["runs"][0]["id"] = "javascript:alert(1)"
+        self.write_runs(ORDERS, bad_runs)
+        self.write_runs(CATALOG, '{"schemaVersion": "1.0", "schemaVersion": "1.0"}')
+        page = self.page()
+        parser = Links()
+        parser.feed(page)
+        self.assertEqual(sorted(parser.hrefs), ["https://github.com/" + CATALOG, "https://github.com/" + ORDERS])
+        self.assertNotIn("javascript:", page)
+        for row in self.runs_rows(page):
+            self.assertIn("not listed", row)
+        self.assertIn('Last updated <span class="none">none</span>', page)
+
+    def test_hostile_repository_names_get_no_runs_row(self):
+        hostile = ['<script>alert(1)</script>', 'acme-co/"onmouseover="x', "acme-co/acme\u200bweb"]
+        self.write_index([index_entry(name) for name in hostile] + [index_entry(ORDERS)])
+        self.write_runs(ORDERS, runs_doc(ORDERS, [(77, "completed", "failure")]))
+        page = self.page()
+        rows = self.runs_rows(page)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("<td>acme-co/acme-orders-web</td>", rows[0])
+        self.assertNotIn("<script>", page)
+        self.assertIn("https://github.com/acme-co/acme-orders-web/actions/runs/77", page)
+
+    def test_run_url_only_for_valid_parts(self):
+        self.assertEqual(render.run_url(ORDERS, "123"), "https://github.com/acme-co/acme-orders-web/actions/runs/123")
+        for repo, run_id in ((ORDERS, "12a"), (ORDERS, 123), (ORDERS, "1" * 21), (ORDERS, "-1"), ("x", "1"),
+                             ("acme-co/../x", "1"), (ORDERS, "1\u200b")):
+            self.assertIsNone(render.run_url(repo, run_id), (repo, run_id))
+
+    def test_no_run_lists_and_doc(self):
+        self.fixture()
+        page = self.page()
+        self.assertEqual(len(self.runs_rows(page)), 2)
+        self.write_index([])
+        self.assertIn("No repositories in the dataset yet.", self.page().split("<h2>Runs</h2>", 1)[1])
+        section = DOC.read_text(encoding="utf-8").split("### Runs", 1)[1]
+        self.assertIn("not live", section)
+        self.assertIn("runs.json", section)
 
 
 class WorkflowTests(unittest.TestCase):

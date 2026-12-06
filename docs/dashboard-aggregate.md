@@ -38,7 +38,7 @@ The output `records-accepted` is the number of records accepted in the run.
 
 ## What it does
 
-The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and, when `render` is true, the fleet view, and commits them with the message `Update EIP dashboard data`. When nothing changed, or the caller runs on a tag rather than a branch, it commits nothing.
+The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. It also lists the newest runs of `review-workflow` created in the window, in any status, for the [run list](#run-lists) of each repository; listing runs needs only the App's **Actions: Read**, so the App needs no extra permission. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and, when `render` is true, the fleet view, and commits them with the message `Update EIP dashboard data`. Each run list carries the time it was listed, so every run on a branch commits; a run on a tag rather than a branch commits nothing.
 
 ## Dataset
 
@@ -49,9 +49,11 @@ data/
     acme-orders-web/
       7000000001-1.json
       7000000002-2.json
+      runs.json
 ```
 
 - `data/<owner>/<repo>/<runId>-<attempt>.json` holds `record`, one validated record, and `source`, what the Actions API says about its run (`repository`, `runId`, `latestAttempt`, `runCreatedAt`, `runUpdatedAt`, `headSha`, `event`, `headRepository`, `headBranch` and `kind`), written as sorted, indented JSON. A record that is already there is left as it is, so a re-run gives the same files. Records are never deleted; a record that leaves the window stays in the dataset.
+- `data/<owner>/<repo>/runs.json` is the [run list](#run-lists) of the repository, replaced by each run that can list the repository.
 - `kind` sorts runs by how far their result can be trusted, from the run's event, head repository and head branch and the repository's default branch (read through the API): `default-branch` (a push to the default branch), `merge-queue`, `pull-request` (a pull request from the same repository), `fork` (the head repository is another one, or unknown) or `other`.
   A tag named like the default branch also gives a `push` run with that name as its head branch, so a review caller that triggers on every `push` could have such a tag's run classed as `default-branch`. Give the `push` trigger of the review caller a `branches:` filter, as the [workflow template](workflow-template.yml) does (`push: branches: [<default-branch>]`).
 - `data/index.json` holds `schemaVersion` (`1.0`) and `repositories`, one entry per listed repository and per repository folder in the dataset, sorted by name:
@@ -68,6 +70,37 @@ data/
 A `default-branch` or `merge-queue` run outranks newer pull request runs however old it is, so read `lastRun.runCreatedAt` to judge how current `lastGate` is.
 
 The index has no generation time, so an unchanged dataset gives an unchanged index.
+
+### Run lists
+
+`runs.json` holds the newest runs of `review-workflow` in a repository, read from the Actions API in one request, so the [Runs section](#runs) of the page can show what is queued, in progress or failed. It is a file per repository, apart from `index.json` and the records, because it is a snapshot that each run replaces, while records are kept and the index changes only with them; a repository whose run listing fails keeps its last run list and the time it was listed. The run listing and the record listing fail apart: a run listing that fails is reported as `runs-listing-failed` (counted as `runListsFailed`) and the repository's records are still fetched.
+
+| Property | What it holds |
+|----------|---------------|
+| `schemaVersion` | `1.0` |
+| `repository` | `owner/name`, which must match the folder |
+| `listedAt` | When the fetch job listed the runs, in UTC |
+| `days` | The lookback window of that listing |
+| `capped` | `true` when the window holds more than 50 runs, read from the API's `total_count` (or from an answer longer than 50), so the list does not hold them all |
+| `runs` | At most 50 runs, newest first by creation time, each with `id` (digits), `attempt` (1 to 100), `status` (`queued`, `in_progress` or `completed`), `conclusion` (for a completed run, one of the [conclusions](#run-conclusions); otherwise `null`), `createdAt` and `updatedAt` (UTC) |
+
+#### Run conclusions
+
+GitHub gives each completed run a conclusion. The four in bold count as failures on the page, where they are shown in plain words.
+
+| Conclusion | What it means | Shown as |
+|------------|---------------|----------|
+| **`failure`** | A job of the run failed | failed |
+| **`cancelled`** | Someone or something cancelled the run before it finished | cancelled |
+| **`timed_out`** | A job ran past its time limit and was stopped | timed out |
+| **`startup_failure`** | The run failed before any job started, for example because the workflow file is invalid | failed to start |
+| `success` | Every job passed | not shown |
+| `neutral` | The run finished without a pass or fail result | not shown |
+| `skipped` | The run's conditions were not met, so its jobs did not run | not shown |
+| `action_required` | The run waits for a person to approve it, for example a first pull request from a fork | not shown |
+| `stale` | GitHub marked the run as out of date | not shown |
+
+The API statuses `requested`, `pending` and `waiting` count as `queued`. A run from the API with an id that is not a whole number from 1 to 20 digits, an attempt outside 1 to 100, an unknown status or a time that is not ISO 8601 with a zone is dropped and counted as `runsDropped` in the job summary; an unknown conclusion is stored as `null`. The commit job validates each staged run list again, with exactly these properties and types, distinct ids, a matching repository and at most 256 KiB, and does not use a file that fails, a symbolic link or a file with duplicate keys.
 
 ## Records are untrusted
 
@@ -93,6 +126,17 @@ With `render: true` (the default), the commit job runs `.github/scripts/eip-dash
 
 A line under the title gives the time the page is generated at. The page has counts only: it never shows finding details, messages, files or rules.
 
+### Runs
+
+Under the fleet table, a Runs section reads each repository's [run list](#run-lists) and shows one row per index entry with a valid `owner/name`:
+
+- the number of queued and in-progress runs;
+- **Failures (count)**: the listed runs that failed, were cancelled, timed out or failed to start (the bold [conclusions](#run-conclusions));
+- **Newest failed runs**: links to the newest five of them, with text such as "Run #7000000004 (timed out)", at `https://github.com/<owner>/<repo>/actions/runs/<id>`, built only from a valid repository name and a run id of digits;
+- how many runs the list holds (marked "more not shown" when the window has more than 50, in which case older runs, and their failures, are not counted), and when they were listed.
+
+"Last updated" above the table is the newest `listedAt` of the run lists. The section is refreshed with the rest of the dataset, on the caller's schedule (daily in the [template](dashboard-aggregate-template.yml)): it is not live, and a run that starts or ends after the listing appears only after the next aggregate run. A repository with no valid `runs.json` shows "not listed".
+
 To render it yourself from a clone of the dashboard repository:
 
 ```bash
@@ -104,7 +148,7 @@ python3 <eip-checkout>/.github/scripts/eip-dashboard-render.py --data data --out
 ### The page treats the dataset as untrusted
 
 - Every string from the dataset is HTML-escaped after invisible and control characters are removed. Gates, sources and risk tiers are shown only when they hold a listed value.
-- No link or markup is taken from record text. The only links are to `https://github.com/<owner>/<repo>`, built from index entries whose `repository` matches `owner/name` in the form the aggregator accepts; any other name is shown as plain text, with no link and no trend.
+- No link or markup is taken from record text. The only links are to `https://github.com/<owner>/<repo>`, built from index entries whose `repository` matches `owner/name` in the form the aggregator accepts, and to `https://github.com/<owner>/<repo>/actions/runs/<id>` for a run id of digits only from a validated run list; any other name is shown as plain text, with no link, no trend and no Runs row.
 - A Content-Security-Policy meta tag, `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, blocks scripts, fonts, frames and every network request. The style is inline and the page loads nothing.
 - Files that are symbolic links, too large, not JSON or not of the expected shape are skipped.
 
@@ -139,4 +183,4 @@ The page holds your dataset, so keep it as private as the dashboard repository.
 - **Other plans: open the file.** Open `site/index.html` from a clone of the dashboard repository, or download it from the repository on GitHub and open it in a browser.
 - **Do not publish a public Pages site.** On GitHub Free and Team plans every Pages site is public: Free offers Pages only for public repositories, and on Team a site built from a private repository is still public. A public site would publish your dataset to anyone, so do not enable Pages for the dashboard repository on those plans.
 
-Planned: a live and runs view (queued, in-progress and recent runs, with failures), and an outcomes view (findings caught, fixed and dismissed, the false-positive rate, time saved and cost, with drill-down to findings when `details` is on).
+Planned: an outcomes view (findings caught, fixed and dismissed, the false-positive rate, time saved and cost, with drill-down to findings when `details` is on).
