@@ -185,6 +185,41 @@ public static class AiResponseFormats
 /// </summary>
 public sealed record AiFallbackEntry(string Provider, string Model, string? BaseUrl = null);
 
+/// <summary>
+/// The <c>ai.autofix</c> settings of the AI fix command (<c>docs/design/ai-autofix.md</c>, The setting). <c>ReviewHost --fix</c> refuses a run unless
+/// <see cref="Enabled"/> is true, and takes its limits from here, each kept within its hard maximum.
+/// </summary>
+public sealed record AutofixConfig
+{
+    /// <summary>The most files one run may change, whatever the policy says: one review holds at most 20 suggestions.</summary>
+    public const int HardMaxFiles = 20;
+
+    /// <summary>The most changed lines one run may hold, whatever the policy says: 20 findings of at most 40 changed lines each.</summary>
+    public const int HardMaxChangedLines = 800;
+
+    /// <summary>The widest line window, whatever the policy says (the design note's open question on how far a patch may reach).</summary>
+    public const int HardMaxLineWindow = 10;
+
+    public const int DefaultMaxFiles = 5;
+    public const int DefaultMaxChangedLines = 100;
+    public const int DefaultLineWindow = 3;
+
+    /// <summary><c>ai.autofix.enabled</c>: false unless the policy sets it to a recognised true value.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary><c>ai.autofix.maxFiles</c>, within 1 to <see cref="HardMaxFiles"/>.</summary>
+    public int MaxFiles { get; init; } = DefaultMaxFiles;
+
+    /// <summary><c>ai.autofix.maxChangedLines</c> (added plus removed lines per run), within 1 to <see cref="HardMaxChangedLines"/>.</summary>
+    public int MaxChangedLines { get; init; } = DefaultMaxChangedLines;
+
+    /// <summary><c>ai.autofix.lineWindow</c>: lines either side of the finding's line that its patch may change, within 0 to <see cref="HardMaxLineWindow"/>.</summary>
+    public int LineWindow { get; init; } = DefaultLineWindow;
+
+    /// <summary><c>ai.autofix.ciFiles</c>: globs of files that run in CI. Null (unset, null or not a list) keeps the built-in list; an empty list turns the denial off.</summary>
+    public IReadOnlyList<string>? CiFiles { get; init; }
+}
+
 /// <summary>AI code review plugin configuration.</summary>
 public sealed record AIConfig
 {

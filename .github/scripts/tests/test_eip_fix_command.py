@@ -288,7 +288,8 @@ class ArtefactTests(unittest.TestCase):
 
 
 def prepare_env(fix_dir, eip_policy):
-    return {"EIP_REPOSITORY": REPO, "EIP_HEAD_SHA": HEAD, "EIP_POLICY_SHA": DEFAULT_SHA, "EIP_EIP_POLICY_SOURCE": str(eip_policy), "EIP_ARTIFACT_PREFIX": "eip",
+    return {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_RUN_ID": "900", "EIP_SELECTION_KEY": fix.selection_key([FP]),
+            "EIP_HEAD_SHA": HEAD, "EIP_POLICY_SHA": DEFAULT_SHA, "EIP_RELEASE_BASE_POLICY": str(eip_policy), "EIP_ARTIFACT_PREFIX": "eip",
             "EIP_FINDINGS_ARTIFACT_ID": "11", "EIP_FINDINGS_SHA256": hashlib.sha256(findings_bytes()).hexdigest(),
             "EIP_REVIEW_RUN_ID": "5", "EIP_POLICY_REPO_PATH": ".github/eip/policy.yml", "EIP_FIX_DIR": str(fix_dir)}
 
@@ -309,7 +310,9 @@ class PrepareTests(unittest.TestCase):
                     {"11": zipped("findings.json", findings_bytes())})
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             out = fix.run_prepare(gh, prepare_env(Path(tmp) / "fix", eip_policy_file(tmp)))
-            self.assertEqual(out, {"outcome": "ready", "code": ""})
+            claim = f"eip-fix-claim-7-{HEAD}-{fix.selection_key([FP])}"
+            self.assertEqual(out, {"outcome": "ready", "code": "", "claim-name": claim})
+            self.assertEqual((Path(tmp) / "fix/claim.txt").read_text(), f"head={HEAD} set={fix.selection_key([FP])}\n")
             self.assertEqual((Path(tmp) / "fix/eip-base-policy.yml").read_text(), "secretScan:\n  patterns: []\n")
             self.assertEqual((Path(tmp) / "fix/policy.yml").read_bytes(), b"ai:\n  enabled: true\n")
             self.assertEqual((Path(tmp) / "fix/findings.json").read_bytes(), findings_bytes())
@@ -325,6 +328,65 @@ class PrepareTests(unittest.TestCase):
             out = fix.run_prepare(gh, prepare_env(Path(tmp) / "fix", Path(tmp) / "eip-repo/review-host/policy/policy.yml"))
         self.assertEqual(out, {"outcome": "refused", "code": "no-eip-base-policy"})
         self.assertEqual(gh.calls, [])
+
+
+def repeat_gh(claims=(), comments=None):
+    """A prepare FakeGh with the runs of other claims: (run id, status, path, event) per claim artefact."""
+    import base64
+    answers = {
+        ("GET", f"repos/{REPO}/actions/artifacts/11"): findings_meta(),
+        ("GET", f"repos/{REPO}/contents/.github/eip/policy.yml?ref={DEFAULT_SHA}"):
+            {"type": "file", "encoding": "base64", "size": 12, "content": base64.b64encode(b"ai:\n  enabled: true\n").decode()},
+        ("GET", f"repos/{REPO}/actions/runs/900"): {"id": 900, "status": "in_progress", "event": "issue_comment", "path": CALLER},
+        ("GET", f"repos/{REPO}/issues/7/comments"): comments or [],
+    }
+    name = f"eip-fix-claim-7-{HEAD}-{fix.selection_key([FP])}"
+    artefacts = []
+    for run_id, status, path, event, *rest in claims:
+        artefacts.append({"id": 3000 + run_id, "name": rest[0] if rest else name, "expired": False, "workflow_run": {"id": run_id}})
+        answers[("GET", f"repos/{REPO}/actions/runs/{run_id}")] = {"id": run_id, "status": status, "event": event, "path": path}
+    answers[("GET", f"repos/{REPO}/actions/artifacts?name=")] = {"artifacts": artefacts}
+    return FakeGh(answers, {"11": zipped("findings.json", findings_bytes())})
+
+
+CALLER = ".github/workflows/eip-fix-command.yml"
+
+
+class RepeatTests(unittest.TestCase):
+    """Two identical commands close together: the second one's prepare step, inside the concurrency group, asks the model nothing."""
+
+    def prepare(self, gh):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            return fix.run_prepare(gh, prepare_env(Path(tmp) / "fix", eip_policy_file(tmp)))
+
+    def test_a_claim_of_an_unfinished_run_of_the_same_workflow_is_refused_before_anything_is_downloaded(self):
+        gh = repeat_gh(claims=[(901, "in_progress", CALLER, "issue_comment")])
+        self.assertEqual(self.prepare(gh), {"outcome": "refused", "code": "already-running"})
+        self.assertFalse([c for c in gh.calls if c[0] == "DOWNLOAD"])
+        self.assertFalse([c for c in gh.calls if "/contents/" in c[1]])
+
+    def test_a_reply_posted_while_this_run_waited_is_refused(self):
+        bot = {"login": "github-actions[bot]", "type": "Bot"}
+        marker = fix.RUN_MARKER.format(head=HEAD, key=fix.selection_key([FP]))
+        gh = repeat_gh(comments=[{"user": bot, "body": marker + "\n\ntext"}])
+        self.assertEqual(self.prepare(gh), {"outcome": "refused", "code": "already-run"})
+        self.assertFalse([c for c in gh.calls if c[0] == "DOWNLOAD"])
+
+    def test_claims_that_do_not_count(self):
+        name = f"eip-fix-claim-7-{HEAD}-{fix.selection_key([FP])}"
+        for claim in ((901, "completed", CALLER, "issue_comment"),          # finished without a reply: a retry is allowed
+                      (900, "in_progress", CALLER, "issue_comment"),        # this run's own claim
+                      (902, "in_progress", ".github/workflows/other.yml", "issue_comment"),
+                      (903, "in_progress", CALLER, "pull_request"),
+                      (904, "in_progress", CALLER, "issue_comment", name + "-x")):
+            self.assertEqual(self.prepare(repeat_gh(claims=[claim]))["outcome"], "ready", claim)
+
+    def test_the_refusal_is_replied_with_a_plain_reason(self):
+        gh = reply_gh()
+        body = ReplyTests.reply(None, gh, reply_env(EIP_PROPOSE_OUTCOME="refused", EIP_PROPOSE_CODE="already-running"))
+        self.assertIn("still working, and its reply follows", body)
+        self.assertIn("(`already-running`)", body)
+        self.assertEqual(gh.posts("/pulls/7/reviews"), [])
 
 
 class ProposeTests(unittest.TestCase):
@@ -488,7 +550,7 @@ class ReplyTests(unittest.TestCase):
         data = proposals_bytes([], Status="refused", Reason="ai-disabled")
         gh = reply_gh(proposals=data)
         body = self.reply(gh, reply_env(EIP_PROPOSALS_SHA256=hashlib.sha256(data).hexdigest()))
-        self.assertIn("AI is off in the base commit's policy", body)
+        self.assertIn("AI is off in the policy", body)
         self.assertEqual(gh.posts("/pulls/7/reviews"), [])
 
     def test_propose_failures_and_refusals_get_a_reply(self):

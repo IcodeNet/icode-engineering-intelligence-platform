@@ -45,12 +45,14 @@ Usage:
        --head-sha must equal the headSha of findings.json and, when the checkout has a .git folder, the commit the checkout is at.
        --output (or EIP_OUTPUT) must be a folder outside the checkout with no symbolic link on its path.
        The policy comes from EIP_POLICY_PATH, an absolute path outside the checkout, with EIP_POLICY_SOURCE=base.
+       The effective policy must set ai.enabled and ai.autofix.enabled to true and hold secret patterns; ai.autofix.maxFiles,
+       maxChangedLines, lineWindow and ciFiles set the limits, each within its hard maximum.
        --finding takes the finding's fingerprintV2 from findings.json: an id of 32 lower-case hexadecimal characters that does not
        change when lines move. Only deterministic (rule-based) findings are eligible.
        The checkout is read as data; nothing in it is run. The model key comes from the environment.
 
-Exit codes: 0 done (the files are written, also when every finding is rejected); 1 refused (no eligible finding, AI off, a policy not read
-from the base commit, a provider, model or host the policy does not allow, an unreadable findings.json, a moved head or an unsafe output
+Exit codes: 0 done (the files are written, also when every finding is rejected); 1 refused (no eligible finding, AI or autofix off, no
+secret patterns, a policy not labelled base, a provider, model or host the policy does not allow, an unreadable findings.json, a moved head or an unsafe output
 folder; the files are written unless the output folder is the problem); 2 invalid arguments.
 """;
 

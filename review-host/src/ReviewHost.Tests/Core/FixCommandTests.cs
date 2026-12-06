@@ -25,13 +25,15 @@ public sealed class FixCommandTests : IDisposable
     private string Output => Path.Combine(_root, "out");
     private string FindingsPath => Path.Combine(_root, "run", "findings.json");
     private string PolicyPath => Path.Combine(_root, "base-policy", "policy.yml");
+    private string OrgPolicyPath => Path.Combine(_root, "org-policy", "org-policy.yml");
+    private const string EnabledPolicy = "ai:\n  enabled: true\n  provider: openai\n  model: fix-model\n  autofix:\n    enabled: true\n";
 
     public FixCommandTests()
     {
         Directory.CreateDirectory(Path.Combine(Checkout, "src", "app"));
         File.WriteAllText(Path.Combine(Checkout, "src", "app", "values.ts"), Content);
         Directory.CreateDirectory(Path.GetDirectoryName(PolicyPath)!);
-        File.WriteAllText(PolicyPath, "ai:\n  enabled: true\n  provider: openai\n  model: fix-model\n");
+        File.WriteAllText(PolicyPath, EnabledPolicy);
         var findings = new[]
         {
             new Finding { Id = "CustomRules-1", Severity = Severity.Minor, Rule = "no-magic", Message = "Name the value.", File = File1, Category = "Maintainability", Line = 10, FingerprintV2 = Id1, SourcePlugin = "CustomRules" },
@@ -57,10 +59,12 @@ public sealed class FixCommandTests : IDisposable
         }
     }
 
-    private Func<string, string?> Env(string? source = "base", string? policyPath = null) => name => name switch
+    private Func<string, string?> Env(string? source = "base", string? policyPath = null, string? orgPolicyPath = null) => name => name switch
     {
         "EIP_POLICY_SOURCE" => source,
         "EIP_POLICY_PATH" => policyPath ?? PolicyPath,
+        "EIP_ORG_POLICY_PATH" => orgPolicyPath,
+        "EIP_ORG_POLICY_SOURCE" => orgPolicyPath == null ? null : "acme-co/acme-policies@0000000000000000000000000000000000000000:eip/org-policy.yml",
         "EIP_BASE_POLICY_PATH" => Path.Combine(AppContext.BaseDirectory, "policy", "policy.yml"),
         "OPENAI_API_KEY" => "sk-test-key-never-written",
         _ => null
@@ -190,6 +194,139 @@ public sealed class FixCommandTests : IDisposable
         Assert.Equal(0, client.Calls);
         using var proposals = JsonDocument.Parse(File.ReadAllText(Path.Combine(Output, "fix-proposals.json")));
         Assert.Equal(reason, proposals.RootElement.GetProperty("Reason").GetString());
+    }
+
+    // ---------------------------------------------------------------- ai.autofix (step 3d)
+
+    private JsonElement Proposals()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Output, "fix-proposals.json")));
+        return doc.RootElement.Clone();
+    }
+
+    [Theory]
+    [InlineData("ai:\n  enabled: true\n  provider: openai\n  model: fix-model\n")]
+    [InlineData("ai:\n  enabled: true\n  provider: openai\n  model: fix-model\n  autofix:\n    enabled: false\n")]
+    [InlineData("ai:\n  enabled: true\n  provider: openai\n  model: fix-model\n  autofix:\n    enabled: sometimes\n")]
+    public void Run_RefusesBeforeAnyCall_WhenAutofixIsNotEnabled(string policy)
+    {
+        File.WriteAllText(PolicyPath, policy);
+
+        var (exit, _, err, client) = Run(null, Args("--all"));
+
+        Assert.Equal(FixCommand.ExitRefused, exit);
+        Assert.Equal(0, client.Calls);
+        Assert.Contains("ai.autofix.enabled is not true", err);
+        Assert.Equal("autofix-disabled", Proposals().GetProperty("Reason").GetString());
+    }
+
+    [Fact]
+    public void Run_WithAiOff_SaysThatAiIsOff_EvenWhenAutofixIsOff()
+    {
+        File.WriteAllText(PolicyPath, "ai:\n  enabled: false\n  autofix:\n    enabled: false\n");
+
+        var (exit, _, _, client) = Run(null, Args("--all"));
+
+        Assert.Equal(FixCommand.ExitRefused, exit);
+        Assert.Equal(0, client.Calls);
+        Assert.Equal("ai-disabled", Proposals().GetProperty("Reason").GetString());
+    }
+
+    [Theory]
+    [InlineData("secretScan:\n  enabled: true\n")]
+    [InlineData("secretScan:\n  patterns: []\n")]
+    public void Run_RefusesBeforeAnyCall_WhenTheEffectiveSecretPatternListIsEmpty(string secretScan)
+    {
+        File.WriteAllText(PolicyPath, EnabledPolicy + secretScan);
+
+        var (exit, _, err, client) = Run(null, Args("--all"));
+
+        Assert.Equal(FixCommand.ExitRefused, exit);
+        Assert.Equal(0, client.Calls);
+        Assert.Contains("no secret patterns", err);
+        Assert.Equal("no-secret-patterns", Proposals().GetProperty("Reason").GetString());
+    }
+
+    [Fact]
+    public void Run_TakesTheLimitsFromThePolicy()
+    {
+        File.WriteAllText(PolicyPath, EnabledPolicy + "    maxFiles: 2\n    maxChangedLines: 30\n    lineWindow: 1\n");
+
+        var (exit, _, _, client) = Run(null, Args("--all"));
+
+        Assert.Equal(FixCommand.ExitOk, exit);
+        Assert.Equal(1, client.Calls);
+        var limits = Proposals().GetProperty("Limits");
+        Assert.Equal(2, limits.GetProperty("MaxFiles").GetInt32());
+        Assert.Equal(30, limits.GetProperty("MaxChangedLines").GetInt32());
+        Assert.Equal(1, limits.GetProperty("LineWindow").GetInt32());
+        Assert.Equal(40, limits.GetProperty("MaxChangedLinesPerFinding").GetInt32());
+    }
+
+    [Fact]
+    public void Run_KeepsPolicyLimitsWithinTheHardMaximums()
+    {
+        File.WriteAllText(PolicyPath, EnabledPolicy + "    maxFiles: 500\n    maxChangedLines: 100000\n    lineWindow: 50\n");
+
+        Run(null, Args("--all"));
+
+        var limits = Proposals().GetProperty("Limits");
+        Assert.Equal(AutofixConfig.HardMaxFiles, limits.GetProperty("MaxFiles").GetInt32());
+        Assert.Equal(AutofixConfig.HardMaxChangedLines, limits.GetProperty("MaxChangedLines").GetInt32());
+        Assert.Equal(AutofixConfig.HardMaxLineWindow, limits.GetProperty("LineWindow").GetInt32());
+    }
+
+    [Fact]
+    public void Run_APolicyCapOfOneChangedLine_RejectsATwoLinePatch()
+    {
+        // The fake reply removes one line and adds one: two changed lines, over the policy's cap of one per run.
+        File.WriteAllText(PolicyPath, EnabledPolicy + "    maxChangedLines: 1\n");
+
+        var (exit, _, _, _) = Run(null, Args("--finding", Id1));
+
+        Assert.Equal(FixCommand.ExitOk, exit);
+        var finding = Proposals().GetProperty("Findings")[0];
+        Assert.Equal("rejected", finding.GetProperty("Status").GetString());
+        Assert.Equal("cap-exceeded", finding.GetProperty("Reason").GetString());
+    }
+
+    [Fact]
+    public void Run_UsesThePolicysCiFilesList()
+    {
+        File.WriteAllText(PolicyPath, EnabledPolicy + "    ciFiles: [\"src/app/**\"]\n");
+
+        var (exit, _, _, client) = Run(null, Args("--finding", Id1));
+
+        Assert.Equal(0, client.Calls);
+        Assert.Equal("ci-file-denied", Proposals().GetProperty("Findings")[0].GetProperty("Reason").GetString());
+        Assert.True(exit is FixCommand.ExitOk or FixCommand.ExitRefused);
+    }
+
+    [Fact]
+    public void Run_AnOrganisationLockOnAutofixEnabled_BindsTheFixRun()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(OrgPolicyPath)!);
+        File.WriteAllText(OrgPolicyPath, "locked:\n  - ai.autofix.enabled\nai:\n  autofix:\n    enabled: false\n");
+
+        var (exit, _, _, client) = Run(Env(orgPolicyPath: OrgPolicyPath), Args("--all"));
+
+        Assert.Equal(FixCommand.ExitRefused, exit);
+        Assert.Equal(0, client.Calls);
+        Assert.Equal("autofix-disabled", Proposals().GetProperty("Reason").GetString());
+    }
+
+    [Fact]
+    public void Run_AnOrganisationPolicyCanTurnAutofixOn_ForARepositoryThatDoesNotSetIt()
+    {
+        File.WriteAllText(PolicyPath, "ai:\n  enabled: true\n  provider: openai\n  model: fix-model\n");
+        Directory.CreateDirectory(Path.GetDirectoryName(OrgPolicyPath)!);
+        File.WriteAllText(OrgPolicyPath, "ai:\n  autofix:\n    enabled: true\n    maxFiles: 3\n");
+
+        var (exit, _, _, client) = Run(Env(orgPolicyPath: OrgPolicyPath), Args("--all"));
+
+        Assert.Equal(FixCommand.ExitOk, exit);
+        Assert.Equal(1, client.Calls);
+        Assert.Equal(3, Proposals().GetProperty("Limits").GetProperty("MaxFiles").GetInt32());
     }
 
     [Fact]

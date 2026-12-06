@@ -106,6 +106,8 @@ A lock freezes a value; it does not choose it. The value that applies is the org
 
 The preset does not lock `report.annotations.minSeverity`, because that key changes only which findings Code Scanning shows (see [Code Scanning annotations](Policy-cookbook.md#code-scanning-annotations)); the gate and every other artefact keep every finding. List the key under `locked` to fix it across repositories.
 
+The preset does not lock the `ai.autofix` keys of the [AI fix command](../fix-command.md), which stays off unless a policy turns it on. To keep it off across repositories, set `ai.autofix.enabled: false` in the organisation policy and list `ai.autofix.enabled` under `locked`; to stop a repository from narrowing the built-in list of files that a fix never changes, list `ai.autofix.ciFiles`. A lock on `ai.autofix` covers every key of the fix command.
+
 The preset adds to `locked`; both can be used together. `Locked` in `run-summary.json` lists the keys of the preset too. Without the preset, list each of these keys under `locked`.
 
 ### Protect the caller workflow

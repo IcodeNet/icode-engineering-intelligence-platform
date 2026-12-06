@@ -102,6 +102,12 @@ public static class FixRunReasons
 
     /// <summary>The head SHA given on the command line is not the head SHA of the <c>findings.json</c> run.</summary>
     public const string HeadMoved = "head-moved";
+
+    /// <summary><c>ai.enabled</c> is true but <c>ai.autofix.enabled</c> is not true in the effective policy, so the AI fix command is off.</summary>
+    public const string AutofixDisabled = "autofix-disabled";
+
+    /// <summary>The effective policy has no secret patterns, so redaction could not clean the code before it is sent; no call is made.</summary>
+    public const string NoSecretPatterns = "no-secret-patterns";
 }
 
 /// <summary>
