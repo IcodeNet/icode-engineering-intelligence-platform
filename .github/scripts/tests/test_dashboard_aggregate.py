@@ -35,9 +35,11 @@ SHA = "a" * 40
 RUN_CREATED, RUN_UPDATED = "2030-01-20T09:00:00Z", "2030-01-25T00:00:00Z"
 
 
-def source(run_id="101", attempt=1, created=RUN_CREATED, updated=RUN_UPDATED, sha=SHA, event="pull_request", repo=REPO):
+def source(run_id="101", attempt=1, created=RUN_CREATED, updated=RUN_UPDATED, sha=SHA, event="pull_request", repo=REPO,
+           kind="pull-request", branch="feature/x"):
     return {"repository": repo, "runId": run_id, "latestAttempt": attempt, "runCreatedAt": created,
-            "runUpdatedAt": updated, "headSha": sha, "event": event}
+            "runUpdatedAt": updated, "headSha": sha, "event": event, "kind": kind, "headRepository": repo,
+            "headBranch": branch}
 
 
 def record(run_id="101", attempt=1, repo=REPO, gate="pass", active=2, timestamp="2030-01-20T10:00:00Z", details="list"):
@@ -79,12 +81,14 @@ class FakeGh:
         self.calls = []
 
     def add(self, repo, run_id, payload, attempt=1, artefact_id=None, size=None, created="2030-01-20T10:00:00Z",
-            run_created=RUN_CREATED, run_updated=RUN_UPDATED, sha=SHA, event="pull_request"):
+            run_created=RUN_CREATED, run_updated=RUN_UPDATED, sha=SHA, event="pull_request", head_repo=None,
+            branch="feature/x", raw=False):
         artefact_id = artefact_id or str(9000 + len(self.zips))
         run = {"id": int(run_id), "run_attempt": attempt, "created_at": run_created, "updated_at": run_updated,
-               "head_sha": sha, "event": event}
+               "head_sha": sha, "event": event, "head_branch": branch,
+               "head_repository": {"full_name": head_repo or repo}}
         self.runs[repo] = [r for r in self.runs.get(repo, []) if r["id"] != int(run_id)] + [run]
-        body = zipped(payload)
+        body = payload if raw else zipped(payload)
         self.zips[artefact_id] = body
         self.artefacts.setdefault(repo, []).append((artefact_id, run_id, created, size if size is not None else len(body)))
         return artefact_id
@@ -99,6 +103,8 @@ class FakeGh:
         repo = "/".join(path.split("/")[1:3])
         if repo in self.fail:
             raise agg.AggregateError("HTTP 404: Not Found")
+        if "/actions/" not in path:
+            return {"full_name": repo, "default_branch": "main"}
         if "/runs?" in path:
             runs = self.runs.get(repo, [])
             return {"total_count": len(runs), "workflow_runs": self._page(path, runs)}
@@ -337,6 +343,74 @@ class FetchMergeTests(Base):
         self.assertEqual([r[3] for r in refusals], ["timestamp-outside-run"])
         entry = json.loads((self.out / "index.json").read_text())["repositories"][0]
         self.assertEqual((entry["lastRun"]["runId"], entry["lastGate"]["result"]), ("301", "fail"))
+
+    def index_entry(self):
+        return json.loads((self.out / "index.json").read_text())["repositories"][0]
+
+    def test_last_gate_prefers_default_branch_and_merge_queue_runs(self):
+        push = dict(record("401", gate="fail", timestamp="2030-01-10T10:05:00Z"), event="other", pullRequest=None)
+        self.gh.add(REPO, "401", push, event="push", branch="main",
+                    run_created="2030-01-10T10:00:00Z", run_updated="2030-01-10T10:10:00Z")
+        self.gh.add(REPO, "402", record("402", gate="pass", timestamp="2030-01-12T10:05:00Z"),
+                    run_created="2030-01-12T10:00:00Z", run_updated="2030-01-12T10:10:00Z")
+        side = dict(record("403", gate="pass", timestamp="2030-01-13T10:05:00Z"), event="other", pullRequest=None)
+        self.gh.add(REPO, "403", side, event="push", branch="feature/x",
+                    run_created="2030-01-13T10:00:00Z", run_updated="2030-01-13T10:10:00Z")
+        self.run_all()
+        entry = self.index_entry()
+        self.assertEqual((entry["lastGateSource"], entry["lastRun"]["runId"], entry["lastGate"]["result"]),
+                         ("default-branch", "401", "fail"))
+        queue = dict(record("404", gate="pass", timestamp="2030-01-11T10:05:00Z"), event="merge_group", pullRequest=None)
+        self.gh.add(REPO, "404", queue, event="merge_group", branch="gh-readonly-queue/main/pr-1",
+                    run_created="2030-01-11T10:00:00Z", run_updated="2030-01-11T10:10:00Z")
+        self.run_all()
+        entry = self.index_entry()
+        self.assertEqual((entry["lastGateSource"], entry["lastRun"]["runId"]), ("merge-queue", "404"))
+        stored = json.loads((self.out / "acme-co" / "acme-orders-web" / "404-1.json").read_text())["source"]
+        self.assertEqual((stored["kind"], stored["headBranch"], stored["headRepository"]),
+                         ("merge-queue", "gh-readonly-queue/main/pr-1", REPO))
+
+    def test_last_gate_falls_back_to_pull_requests_and_forks_are_apart(self):
+        self.gh.add(REPO, "501", record("501", gate="pass", active=1, timestamp="2030-01-10T10:05:00Z"),
+                    run_created="2030-01-10T10:00:00Z", run_updated="2030-01-10T10:10:00Z")
+        self.gh.add(REPO, "502", record("502", gate="fail", active=50, timestamp="2030-01-12T10:05:00Z"),
+                    head_repo="someone/acme-orders-web", run_created="2030-01-12T10:00:00Z",
+                    run_updated="2030-01-12T10:10:00Z")
+        self.run_all()
+        entry = self.index_entry()
+        self.assertEqual((entry["lastGateSource"], entry["lastRun"]["runId"]), ("pull-request", "501"))
+        self.assertEqual((entry["records"], entry["forkRecords"]), (2, 1))
+        self.assertEqual((entry["totals"]["gateFail"], entry["totals"]["activeFindings"]), (0, 1))
+
+    def test_only_fork_records_give_no_last_run(self):
+        self.gh.add(REPO, "601", record("601"), head_repo="someone/acme-orders-web")
+        self.run_all()
+        entry = self.index_entry()
+        self.assertIsNone(entry["lastRun"])
+        self.assertIsNone(entry["lastGateSource"])
+
+    def test_pull_request_target_refused_with_reason(self):
+        self.gh.add(REPO, "701", record("701"), event="pull_request_target", sha="b" * 40)
+        counts, refusals = self.fetch()
+        self.assertEqual([r[3] for r in refusals], ["pull-request-target-unsupported"])
+        self.assertFalse(any(c.endswith("/zip") for c in self.gh.calls))
+
+    def test_record_near_the_cap_passes_fetch_and_merge(self):
+        rec = record("801")
+        base = rec["details"][0]
+        rec["details"] = [dict(base, id="f{}".format(i), message="x" * 3000) for i in range(600)]
+        room, i = agg.RECORD_CAP - 100 - len(agg.compact(rec)), 0
+        while room > 0:
+            extra = min(room, agg.MAX_STRING - 3000)
+            rec["details"][i]["message"] += "x" * extra
+            room, i = room - extra, i + 1
+        payload = json.dumps(rec, separators=(",", ":")).encode("utf-8")
+        self.assertGreater(len(payload), agg.RECORD_CAP - 200)
+        self.assertGreater(len(agg.encode(rec)), agg.RECORD_CAP)
+        self.gh.add(REPO, "801", zipped(payload), raw=True)
+        counts, refusals, merged = self.run_all()
+        self.assertEqual((counts["accepted"], refusals, merged["written"]), (1, [], 1))
+        self.assertEqual(self.index_entry()["records"], 1)
 
     def test_listing_cap_is_reported(self):
         for i in range(agg.PAGE_SIZE * agg.MAX_PAGES):
