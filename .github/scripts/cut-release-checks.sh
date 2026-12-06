@@ -165,7 +165,10 @@ if [[ "${final}" == "true" ]]; then
   if ! gh api -H "Accept: application/vnd.github.raw" "repos/${repo}/contents/CHANGELOG.md?ref=${sha}" > "${work}/CHANGELOG.md"; then
     error "cannot read CHANGELOG.md at ${sha}"
   fi
-  if ! tr -d '\r' < "${work}/CHANGELOG.md" | grep -Eq "^## \[${version//./\\.}\]([[:space:]]|$)"; then
+  # Strip carriage returns into a file first: with pipefail, `tr | grep -q` fails when grep stops at an early
+  # match while tr is still writing a changelog larger than the pipe buffer.
+  tr -d '\r' < "${work}/CHANGELOG.md" > "${work}/CHANGELOG.lf.md"
+  if ! grep -Eq "^## \[${version//./\\.}\]([[:space:]]|$)" "${work}/CHANGELOG.lf.md"; then
     error "CHANGELOG.md at ${sha} has no '## [${version}]' section. The release commit renames [Unreleased] to [${version}]."
   fi
   if ! bash "${here}/extract-release-notes.sh" "${work}/CHANGELOG.md" "${version}" "${work}/notes.md" > /dev/null 2>&1; then

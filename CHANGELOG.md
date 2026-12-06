@@ -10,6 +10,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 - **AI fix evaluation cases.** The first step of the planned AI autofix, offline only. `FixPromptBuilder` builds the `fix-v1` prompt for one finding: it refuses `SecretScan` and secret findings, findings near a secret line, `Blocker`, `Security`, ingested and AI findings and findings in denied or CI files before any prompt is built, redacts the code and the finding text first and puts them in delimited data blocks. `FixProposal` reads the reply strictly as JSON per-finding unified diffs and rejects a patch, with the reason codes of the design note, when it touches another file, adds, deletes or renames a file, reaches outside the finding's line plus 3 lines, touches a denied or CI path, carries a redaction marker or an unsafe character, exceeds 40 lines per finding, 5 files and 100 lines per run or one fix per file, or does not apply exactly; unchanged lines keep their line endings. Fifteen synthetic cases under `eval/ai/fix/` with hand-written recordings run in CI and write `fix-scorecard.json` and `fix-scorecard.md`. Nothing in the CLI or the workflows uses the contract. See [Fix cases](docs/ai-evaluation.md#fix-cases).
 
+### Fixed
+
+- **Cut release reads a large changelog.** The preflight of `cut-release.yml` finds the `## [X.Y.Z]` section in a `CHANGELOG.md` larger than the pipe buffer: it strips carriage returns into a file before searching it.
+
 ## [1.7.0]
 
 For what an adopter must or may change, see [Upgrade to 1.7](docs/upgrade-to-1.7.md).
