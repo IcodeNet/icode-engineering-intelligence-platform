@@ -85,11 +85,15 @@ public static class RepositoryPolicyGuard
             // A policy outside the checkout (a path under the runner's temporary directory) is not part of the pull request, unless a link leads it there.
             if (!PathContainment.IsInside(repositoryPolicyPath, root))
                 return null;
+            // A .. component that leads into the checkout is refused outright: the two readings of .. can name different files, so the file the checks
+            // below would see may not be the file the loaders open.
+            if (hasParent)
+                return ParentComponentReason;
             // The checkout reached through another name for its directory: the components inside the checkout are checked as usual.
-            // Any other way in (a link outside the checkout to a file or directory inside it, or a .. component inside the checkout) is refused.
+            // Any other way in (a link outside the checkout to a file or directory inside it) is refused.
             var rest = PathContainment.RelativeToRoot(repositoryPolicyPath, root);
             if (rest == null || !PathContainment.TryRealPath(root, out var realRoot))
-                return hasParent ? ParentComponentReason : SymbolicLinkReason;
+                return SymbolicLinkReason;
             root = realRoot;
             relative = rest;
         }

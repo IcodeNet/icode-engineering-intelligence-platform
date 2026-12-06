@@ -256,6 +256,29 @@ public class RepositoryPolicyGuardTests : IDisposable
     }
 
     [SymlinkFact]
+    public void HeadMode_ADotDotBeforeAnAliasOfTheCheckout_IsRefused()
+    {
+        Write(_root, "policy.yml", Policy);
+        Directory.CreateDirectory(Path.Combine(_outside, "d"));
+        var alias = Path.Combine(_outside, "alias");
+        Directory.CreateSymbolicLink(alias, _root);
+        // Both readings of .. reach the checkout through the alias, but the path is refused without checking the rest, because the readings can differ.
+        var path = Path.Combine(_outside, "d", "..", "alias", "policy.yml");
+
+        var resolved = RepositoryPolicyGuard.Resolve(_root, path, "head", out var note, advisoryOnly: false);
+
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows and the .NET file APIs remove .. by spelling, so the path is the alias path and its components are checked as usual.
+            Assert.Equal(path, resolved);
+            return;
+        }
+        Assert.Equal("", resolved);
+        Assert.Contains("'..'", note);
+        Assert.True(RepositoryPolicyGuard.FailsRun(note, advisoryOnly: false));
+    }
+
+    [SymlinkFact]
     public void HeadMode_ALinkToTheCheckoutInsideIt_ReachedThroughAnAlias_IsRefused()
     {
         Write(_root, "policy.yml", Policy);
