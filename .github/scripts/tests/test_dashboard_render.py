@@ -46,7 +46,7 @@ def run_file(repo, run_id, gate, kind, created, attempt=1):
     event = {"merge-queue": "merge_group", "pull-request": "pull_request", "fork": "pull_request"}.get(kind, "other")
     return {"record": {"repository": repo, "runId": str(run_id), "runAttempt": attempt, "event": event,
                        "gate": {"result": gate, "gatePassed": gate != "fail"}, "riskTier": "Low",
-                       "details": [{"rule": "SECRET-RULE-ID", "file": "src/hidden-file.ts",
+                       "details": [{"rule": "ARCH-DETAIL-RULE", "file": "src/detail-only-file.ts",
                                     "message": "finding detail text"}]},
             "source": {"repository": repo, "runId": str(run_id), "latestAttempt": attempt, "runCreatedAt": created,
                        "runUpdatedAt": created, "headSha": "a" * 40, "event": event, "kind": kind,
@@ -128,7 +128,7 @@ class RenderTests(Base):
     def test_no_finding_details(self):
         self.fixture()
         page = self.page()
-        for text in ("SECRET-RULE-ID", "hidden-file", "finding detail text", "activeFindings", ">9<", ">12<"):
+        for text in ("ARCH-DETAIL-RULE", "detail-only-file", "finding detail text", "activeFindings", ">9<", ">12<"):
             self.assertNotIn(text, page)
 
     def test_csp_present(self):
