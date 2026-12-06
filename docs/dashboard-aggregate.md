@@ -52,6 +52,7 @@ data/
 
 - `data/<owner>/<repo>/<runId>-<attempt>.json` holds `record`, one validated record, and `source`, what the Actions API says about its run (`repository`, `runId`, `latestAttempt`, `runCreatedAt`, `runUpdatedAt`, `headSha`, `event`, `headRepository`, `headBranch` and `kind`), written as sorted, indented JSON. A record that is already there is left as it is, so a re-run gives the same files. Records are never deleted; a record that leaves the window stays in the dataset.
 - `kind` sorts runs by how far their result can be trusted, from the run's event, head repository and head branch and the repository's default branch (read through the API): `default-branch` (a push to the default branch), `merge-queue`, `pull-request` (a pull request from the same repository), `fork` (the head repository is another one, or unknown) or `other`.
+  A tag named like the default branch also gives a `push` run with that name as its head branch, so a review caller that triggers on every `push` could have such a tag's run classed as `default-branch`. Give the `push` trigger of the review caller a `branches:` filter, as the [workflow template](workflow-template.yml) does (`push: branches: [<default-branch>]`).
 - `data/index.json` holds `schemaVersion` (`1.0`) and `repositories`, one entry per listed repository and per repository folder in the dataset, sorted by name:
 
 | Property | What it holds |
@@ -62,6 +63,8 @@ data/
 | `lastGateSource` | The `kind` of that run (`default-branch`, `merge-queue` or `pull-request`), or `null` |
 | `eipVersion`, `lastGate`, `lastRiskTier` | The EIP version, the gate (`result` and `gatePassed`) and the risk tier of that record, or `null` |
 | `totals` | Over all records except fork records: `gatePass`, `gateFail` and `gateAdvisory` runs, and the sums of `activeFindings`, `totalFindings` and `suppressedFindings` |
+
+A `default-branch` or `merge-queue` run outranks newer pull request runs however old it is, so read `lastRun.runCreatedAt` to judge how current `lastGate` is.
 
 The index has no generation time, so an unchanged dataset gives an unchanged index.
 

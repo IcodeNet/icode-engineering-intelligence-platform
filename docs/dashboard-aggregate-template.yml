@@ -1,6 +1,8 @@
 # Copy this file to your private dashboard repository as .github/workflows/eip-dashboard.yml.
 # Replace placeholders: EIP_REF (the full commit SHA of a release tag) and the repository list.
 # See docs/dashboard-aggregate.md.
+# In each listed repository, give a `push` trigger of the review caller a `branches:` filter, so that a tag named
+# like the default branch is never counted as a default-branch run.
 
 name: EIP Dashboard
 
