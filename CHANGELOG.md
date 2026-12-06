@@ -12,7 +12,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Fixed
 
-- **Cut release reads a large changelog.** The preflight of `cut-release.yml` no longer reports a missing `## [X.Y.Z]` section when `CHANGELOG.md` is larger than the pipe buffer: the check strips carriage returns into a file before searching it.
+- **Cut release reads a large changelog.** The preflight of `cut-release.yml` finds the `## [X.Y.Z]` section in a `CHANGELOG.md` larger than the pipe buffer: it strips carriage returns into a file before searching it.
 
 ## [1.7.0]
 
