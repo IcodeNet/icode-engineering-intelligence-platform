@@ -86,7 +86,7 @@ public static class BaselineDecisions
             var full = Path.GetFullPath(path.Trim());
             var root = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (full.StartsWith(root, cmp))
+            if (full.StartsWith(root, cmp) || PathContainment.IsInside(full, repoRoot))
                 return NotRead("the file is inside the pull request checkout and is refused; it must be the copy of the base commit");
             if (!File.Exists(full))
                 return NotRead("the file was not found");

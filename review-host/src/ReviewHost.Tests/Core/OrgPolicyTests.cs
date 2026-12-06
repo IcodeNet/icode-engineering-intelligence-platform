@@ -503,6 +503,18 @@ public class OrgPolicyTests : IDisposable
         Assert.Contains("symbolic link", OrgPolicyLayer.Load(_checkout, link, out _));
     }
 
+    [SymlinkFact]
+    public void Load_ADirectoryLinkIntoTheCheckout_IsRefused()
+    {
+        Directory.CreateDirectory(Path.Combine(_checkout, "org"));
+        File.WriteAllText(Path.Combine(_checkout, "org", "policy.yml"), "gate:\n  failThreshold: Blocker\n");
+        var linkDir = Path.Combine(_outside, "org");
+        Directory.CreateSymbolicLink(linkDir, Path.Combine(_checkout, "org"));
+
+        Assert.Contains("inside the pull request checkout", OrgPolicyLayer.Load(_checkout, Path.Combine(linkDir, "policy.yml"), out var document));
+        Assert.Null(document);
+    }
+
     // --- Messages, findings and run decisions ---
 
     [Fact]

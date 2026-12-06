@@ -51,7 +51,7 @@ public static class BaselineStore
             {
                 var root = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                if (full.StartsWith(root, cmp)) { error = "is inside the checkout and is refused; the baseline must come from the default branch run artefact"; return null; }
+                if (full.StartsWith(root, cmp) || PathContainment.IsInside(full, repoRoot)) { error = "is inside the checkout and is refused; the baseline must come from the default branch run artefact"; return null; }
             }
             if (!File.Exists(full)) { error = "file not found"; return null; }
             if (HasLinkComponent(full)) { error = "path contains a symbolic link"; return null; }
