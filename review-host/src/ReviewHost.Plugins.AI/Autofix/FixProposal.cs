@@ -154,7 +154,7 @@ public static class FixProposal
         if (hunks.Any(h => h.Lines.Any(l => l.Kind == '+' && l.Text.Contains(RedactionMarker, StringComparison.Ordinal))))
             return Reject(FixReasons.RedactionMarker, "an added line holds a redaction marker", changed);
         if (hunks.Any(h => h.Lines.Any(l => l.Kind == '+' && IsUnsafe(l.Text))))
-            return Reject(FixReasons.UnsafeCharacter, "an added line holds a NUL, a carriage return, a line or paragraph separator, a next line or an invisible character", changed);
+            return Reject(FixReasons.UnsafeCharacter, "an added line holds a control character, a line or paragraph separator, a Hangul filler or an invisible character", changed);
 
         var line = finding.Line ?? 0;
         var low = line - limits.LineWindow;
@@ -180,11 +180,13 @@ public static class FixProposal
     }
 
     /// <summary>
-    /// True when an added line holds a NUL, a carriage return, a character that C# or JavaScript reads as a line terminator (U+2028, U+2029 and, in C#, U+0085),
-    /// which would end a comment and hide the code after it, or a character that <see cref="TextNormaliser.StripInvisibleCharacters"/> removes (format and bidirectional controls).
+    /// True when an added line holds a control character other than tab (NUL, carriage return, escape, backspace, delete, the C1 controls and U+0085, which C#
+    /// reads as a line terminator), U+2028 or U+2029 (which C# and JavaScript read as line terminators, so they can end a comment and hide the code after it),
+    /// a Hangul filler (U+115F, U+1160, U+3164, U+FFA0) or a character that <see cref="TextNormaliser.StripInvisibleCharacters"/> removes (format and
+    /// bidirectional controls).
     /// </summary>
     private static bool IsUnsafe(string text) =>
-        text.Contains('\0') || text.Contains('\r') || text.Contains('\u0085') || text.Contains('\u2028') || text.Contains('\u2029')
+        text.Any(c => (char.IsControl(c) && c != '\t') || c is '\u2028' or '\u2029' or '\u115F' or '\u1160' or '\u3164' or '\uFFA0')
         || !string.Equals(TextNormaliser.StripInvisibleCharacters(text), text, StringComparison.Ordinal);
 
     private static bool OnlyProperties(JsonElement element, params string[] names)

@@ -44,7 +44,10 @@ public static class FixReasons
 
     public const string OutsideFindingRange = "outside-finding-range";
 
-    /// <summary>An added line holds a NUL, a carriage return, a line terminator of C# or JavaScript (U+0085, U+2028, U+2029), or an invisible or bidirectional control character.</summary>
+    /// <summary>
+    /// An added line holds a control character other than tab (NUL, carriage return, escape, the C1 controls among them), a line terminator (C# reads U+0085,
+    /// U+2028 and U+2029 as line terminators and JavaScript reads U+2028 and U+2029), a Hangul filler, or an invisible or bidirectional control character.
+    /// </summary>
     public const string UnsafeCharacter = "unsafe-character";
 
     /// <summary>Another finding of the same run already has an accepted fix in the file; one fix per file per run.</summary>
