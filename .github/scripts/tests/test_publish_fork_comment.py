@@ -21,6 +21,8 @@ SPEC.loader.exec_module(pub)
 
 REPO = "acme-co/acme-orders-web"
 FIXTURE = HERE.parent / "fixtures" / "fork-comment" / "report.md"
+REVIEW_DETAILS = (HERE.parents[2] / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
+                  / "case-51-review-details-lists-files-and-reasons" / "expected_review_details.md")
 
 
 def san(text, max_chars):
@@ -242,6 +244,17 @@ class SanitiseTests(unittest.TestCase):
         self.assertIn("[`src/Config.cs` (line 12)](https://github.com/acme-co/acme-orders-web/blob/aaaaaaaa/src/Config.cs#L12)", out)
         self.assertIn("&lt;Data&gt;", out)
         self.assertNotRegex(out, r"@(?![\u200b])")
+
+    def test_the_review_details_block_keeps_its_layout(self):
+        # The block that the Review Host writes at the end of report.md (pinned by golden case 51): every summary is the bold form, so none is escaped.
+        block = (REVIEW_DETAILS).read_text(encoding="utf-8")
+        out = san(block, 100000)
+        self.assertNotIn("&lt;summary", out)
+        self.assertNotIn("&lt;details", out)
+        self.assertNotIn("&lt;/details", out)
+        for title in ("Review details", "Commits", "Files reviewed (3)", "Files skipped (8)", "Run configuration"):
+            self.assertIn(f"**{title}**", out)
+        self.assertIn("- `data/seed.sql` (too large)", out)
 
     def test_marker_cannot_be_spoofed(self):
         out = san(f"before {pub.MARKER} after\n<!--\nREVIEW_HOST_REPORT\n-->", 10000)

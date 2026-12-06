@@ -108,6 +108,8 @@ configWarnings.AddRange(PolicyLoader.LoadSecretScan(effectivePolicyPath).Warning
 var reportAnnotations = PolicyLoader.LoadReportAnnotations(effectivePolicyPath);
 configWarnings.AddRange(reportAnnotations.Warnings);
 context = PathExclusion.Apply(context, pathsConfig.Exclude);
+// The Review details block names every path the file filter leaves out; one that paths.exclude also matches shows the policy reason.
+var filterSkippedFiles = skippedFiles;
 // A binary or oversize file that paths.exclude removes is not named in the walkthrough either.
 skippedFiles = PathExclusion.RemoveExcluded(skippedFiles, pathsConfig.Exclude);
 var excludedFileCount = context.AllChangedFiles.Count - context.ChangedFiles.Count;
@@ -324,9 +326,43 @@ var relatedPullRequests = PolicyLoader.LoadReportRelatedPullRequests(effectivePo
 // The links point at the GitHub server of the run (GITHUB_SERVER_URL, validated; https://github.com when it is missing or not a plain https server address).
 if (relatedPullRequests != null)
     relatedPullRequests = relatedPullRequests with { ServerUrl = RelatedPullRequestsMarkdown.ServerUrl(Environment.GetEnvironmentVariable("GITHUB_SERVER_URL")) };
+// report.reviewDetails.enabled (default on): the collapsed "Review details" block at the bottom of report.md: commits, files reviewed and skipped, run configuration.
+// File names are untrusted: each is normalised and redacted with the secret patterns of the policy and the built-in PII patterns, then escaped when written.
+ReviewDetails? reviewDetails = null;
+if (PolicyLoader.LoadReportReviewDetails(effectivePolicyPath).Enabled)
+{
+    var detailPatterns = PolicyLoader.LoadSecretScan(effectivePolicyPath).Patterns;
+    var detailBudget = new RedactionBudget(TimeSpan.FromSeconds(5));
+    var aiOn = aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview);
+    var excludedPaths = context.AllChangedFiles.Except(context.ChangedFiles, StringComparer.Ordinal).ToList();
+    reviewDetails = ReviewHost.Skills.Dimensions.ReviewDetailsBuilder.Build(
+        baseSha?.Trim(),
+        headSha?.Trim(),
+        context.ChangedFiles,
+        filterSkippedFiles,
+        excludedPaths,
+        context.FullUnifiedDiff,
+        new ReviewRunConfiguration
+        {
+            EipVersion = metadata.Stamp?.Eip.Version,
+            EipCommit = metadata.Stamp?.Eip.Commit,
+            PolicySource = policySource,
+            RepositoryPolicyRead = !string.IsNullOrEmpty(fullRepoPolicyPath) && File.Exists(fullRepoPolicyPath),
+            OrgPolicyApplied = orgPolicy != null,
+            AiEnabled = aiOn,
+            AiStatus = aiAudit.Status,
+            AiReason = aiAudit.Reason,
+            AiProvider = aiAudit.Provider ?? aiAuditConfig.Provider,
+            AiModel = aiAudit.Model ?? aiAuditConfig.Model,
+            Gate = gate,
+            RunId = metadata.RunId
+        },
+        pathsConfig.Exclude,
+        path => SecretRedactionService.RedactCounted(path, detailPatterns, SecretRedactionService.DefaultMatchTimeout, detailBudget).Text);
+}
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

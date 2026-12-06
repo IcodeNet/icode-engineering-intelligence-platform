@@ -173,9 +173,10 @@ public static class WalkthroughMarkdown
     /// <summary>
     /// An untrusted path as a code span inside a table cell, as the comment's <c>code()</c> helper writes it: format characters (such as a right-to-left
     /// override) go, control characters and runs of white space fold to one space, backticks go, the text is cut to <paramref name="max"/> characters with
-    /// an ellipsis, and a pipe is escaped so that it cannot end the cell. An empty result is a dash.
+    /// an ellipsis, and a pipe is escaped so that it cannot end the cell (<paramref name="escapePipe"/>; outside a table the pipe stays as it is, because a
+    /// backslash shows literally inside a code span). An empty result is a dash.
     /// </summary>
-    public static string PathSpan(string? text, int max = PathMax)
+    public static string PathSpan(string? text, int max = PathMax, bool escapePipe = true)
     {
         var sb = new StringBuilder();
         var space = false;
@@ -204,7 +205,7 @@ public static class WalkthroughMarkdown
         }
         if (flat.Length == 0)
             return "—";
-        return "`" + flat.Replace("|", "\\|", StringComparison.Ordinal) + "`";
+        return "`" + (escapePipe ? flat.Replace("|", "\\|", StringComparison.Ordinal) : flat) + "`";
     }
 
     private static string AreaCell(WalkthroughArea area)

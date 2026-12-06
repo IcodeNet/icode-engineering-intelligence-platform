@@ -138,6 +138,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithExpectedReviewDetails_MatchesThem()
+    {
+        // A case with expected_review_details.md must produce exactly that "Review details" block of report.md (an empty file: no block).
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedReviewDetails(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).ReviewDetails);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: review details differ.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 2, $"Only {checkedCases} golden case(s) carry expected review details.");
+        Assert.False(failures.Count > 0, "Golden review details mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EveryGoldenCase_NamesOnlyKnownSkills()
     {
         foreach (var name in GoldenTestRunner.DiscoverCaseNames())

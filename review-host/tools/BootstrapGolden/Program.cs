@@ -124,6 +124,21 @@ internal static class Program
                     }
                 }
 
+                // A case with expected_review_details.md also pins the "Review details" block of report.md; a case without one does not.
+                var detailsPath = Path.Combine(caseDir, "expected_review_details.md");
+                var detailsOk = true;
+                if (File.Exists(detailsPath))
+                {
+                    if (!check)
+                        File.WriteAllText(detailsPath, NormaliseSnapshot(output.ReviewDetails));
+                    else if (NormaliseSnapshot(File.ReadAllText(detailsPath)) != NormaliseSnapshot(output.ReviewDetails))
+                    {
+                        detailsOk = false;
+                        Console.WriteLine("  [{0}] REVIEW DETAILS MISMATCH. Actual:", name);
+                        Console.WriteLine(output.ReviewDetails);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -135,7 +150,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk || !callViewOk || !relatedOk)
+                if (!walkthroughOk || !callViewOk || !relatedOk || !detailsOk)
                 {
                     mismatches++;
                 }

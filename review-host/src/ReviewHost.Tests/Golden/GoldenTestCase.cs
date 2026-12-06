@@ -13,7 +13,7 @@ public sealed class GoldenCaseInput
 
     /// <summary>
     /// Optional paths that the host's file filter (<c>DiffService.Filter</c>) leaves out of <see cref="ChangedFiles"/>, each with its reason
-    /// (<c>Binary</c>, <c>OverSizeLimit</c>, <c>Missing</c> or <c>Unreadable</c>). Only the walkthrough reads them.
+    /// (<c>Binary</c>, <c>OverSizeLimit</c>, <c>Missing</c> or <c>Unreadable</c>). The walkthrough and the review details read them.
     /// </summary>
     public GoldenSkippedFile[] SkippedFiles { get; set; } = [];
 
