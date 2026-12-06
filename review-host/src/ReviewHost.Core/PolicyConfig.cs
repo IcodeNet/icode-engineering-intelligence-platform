@@ -319,6 +319,13 @@ public sealed record ReportRelatedPullRequestsConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>report.reviewDetails</c> key: whether <c>report.md</c>, and so the pull request comment, ends with the collapsed "Review details" block. On by default.</summary>
+public sealed record ReportReviewDetailsConfig
+{
+    /// <summary><c>report.reviewDetails</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>One forbidden crossing rule (path or layer).</summary>
 public sealed record CrossRepoForbiddenCrossing(string? FromLayer, string? ToLayer, string? FromPrefix, string? ToPrefix);
 

@@ -255,6 +255,8 @@ public static class PolicyLoader
             Check(walkthrough, "report.walkthrough.", "enabled", true);
         if (GetSection(root, "report") is { } relatedReport && AsMap(relatedReport, "relatedPullRequests") is { } related)
             Check(related, "report.relatedPullRequests.", "enabled", true);
+        if (GetSection(root, "report") is { } detailsReport)
+            Check(detailsReport, "report.", "reviewDetails", true);
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
@@ -1509,6 +1511,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "walkthrough") is not { } walkthrough)
             return new ReportWalkthroughConfig();
         return new ReportWalkthroughConfig { Enabled = GetBool(walkthrough, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.reviewDetails</c>: whether <c>report.md</c> ends with the "Review details" block. On when the file, section or key is missing;
+    /// off only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportReviewDetailsConfig LoadReportReviewDetails(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportReviewDetailsConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null)
+            return new ReportReviewDetailsConfig();
+        return new ReportReviewDetailsConfig { Enabled = GetBool(report, "reviewDetails", true) };
     }
 
     /// <summary>
