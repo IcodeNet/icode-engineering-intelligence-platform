@@ -34,8 +34,8 @@ def walk(schema, path):
 
 
 class ArtefactSchemaStructureTests(unittest.TestCase):
-    def test_the_five_schemas_are_published(self):
-        self.assertEqual([p.name for p in SCHEMAS], ["baseline-decisions.schema.json", "baseline.schema.json", "findings.schema.json", "routing.schema.json", "run-summary.schema.json"])
+    def test_the_six_schemas_are_published(self):
+        self.assertEqual([p.name for p in SCHEMAS], ["baseline-decisions.schema.json", "baseline.schema.json", "dashboard-record.schema.json", "findings.schema.json", "routing.schema.json", "run-summary.schema.json"])
 
     def test_the_decisions_schema_is_strict_for_an_entry(self):
         data = json.loads((REPO / "schemas" / "baseline-decisions.schema.json").read_text(encoding="utf-8"))

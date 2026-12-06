@@ -51,7 +51,7 @@ inputs:
     required: false
     default: "false"
   artifact-prefix:
-    description: "Prefix of the uploaded artefacts: <prefix>-findings, -report, -routing, -run-summary and -sarif. Letters, digits, '.', '_' and '-', at most 64 characters."
+    description: "Prefix of the uploaded artefacts: <prefix>-findings, -report, -routing, -run-summary, -dashboard-record and -sarif. Letters, digits, '.', '_' and '-', at most 64 characters."
     required: false
     default: eip
   upload-artifacts:
@@ -112,6 +112,9 @@ outputs:
   run-summary-path:
     description: "Path of run-summary.json. Empty when the host did not write it."
     value: ${{ steps.outputs.outputs.run-summary-path }}
+  dashboard-record-path:
+    description: "Path of dashboard-record.json. Empty when the host did not write it."
+    value: ${{ steps.outputs.outputs.dashboard-record-path }}
   comment-path:
     description: "Path of the pull request comment body (it starts with the marker <!-- REVIEW_HOST_REPORT -->). Empty unless build-comment is true and a report exists."
     value: ${{ steps.comment.outputs.comment-path }}
@@ -381,6 +384,15 @@ runs:
       with:
         name: ${{ inputs.artifact-prefix }}-run-summary
         path: ${{ steps.outputs.outputs.run-summary-path }}
+        retention-days: 14
+        if-no-files-found: ignore
+
+    - name: Upload dashboard-record artefact
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.outputs.outputs.dashboard-record-path != '' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-prefix }}-dashboard-record
+        path: ${{ steps.outputs.outputs.dashboard-record-path }}
         retention-days: 14
         if-no-files-found: ignore
 

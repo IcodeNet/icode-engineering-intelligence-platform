@@ -1,0 +1,350 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/dashboard-record.schema.json",
+  "title": "EIP dashboard-record.json",
+  "description": "dashboard-record.json: one compact record of a run for an organisation-wide dashboard, a stable projection of run-summary.json and findings.json. Property names are lower camel case. A property that does not apply is written as null, not left out. It never carries the pull request title, description or author, and a secret finding has no message. Every string is on one line, with invisible and control characters removed. Schema version note: this schema describes dashboard-record.json at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-record.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.0",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Schema version of this file. Currently \"1.0\". Match on the major part only.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "repository": {
+      "description": "owner/name of the repository under review (run-summary.json Repository); null when unknown.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pullRequest": {
+      "description": "Pull request number (findings.json pullRequest); null outside a pull request.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "headSha": {
+      "description": "Head commit of the diff (run-summary.json HeadSha).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "baseRef": {
+      "description": "Base branch of the pull request, read from GITHUB_BASE_REF; null outside a pull request. At most 255 characters.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "eipVersion": {
+      "description": "Version of the EIP build that ran (run-summary.json Eip.Version); null when the host has no run stamp.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "runId": {
+      "description": "CI run id (run-summary.json RunId); null outside CI.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "runAttempt": {
+      "description": "Attempt of the workflow run, read from GITHUB_RUN_ATTEMPT; null outside CI. A re-run has the same runId and a higher runAttempt.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "timestamp": {
+      "description": "UTC time of the run, ISO 8601 (run-summary.json Timestamp).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "policySource": {
+      "description": "Where the repository policy was read from (run-summary.json Policy.Source), for example base or head; null when the host has no run stamp.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "gate": {
+      "$ref": "#/$defs/gate",
+      "description": "The gate of the run."
+    },
+    "riskTier": {
+      "description": "Risk tier of the run (run-summary.json PrRiskMetrics.RiskTier): Low, Medium, High or Critical.",
+      "type": "string"
+    },
+    "riskScore": {
+      "description": "Risk score from 0 to 100 (run-summary.json PrRiskMetrics.RiskScore); null when no score was computed.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "counts": {
+      "$ref": "#/$defs/counts",
+      "description": "Finding counts of the run; they agree with findings.json."
+    },
+    "ai": {
+      "$ref": "#/$defs/ai",
+      "description": "The AI usage of the run, taken from the run-summary.json Ai audit."
+    },
+    "reviewEffort": {
+      "$ref": "#/$defs/reviewEffort",
+      "description": "Score and minutes of the review effort estimate (run-summary.json ReviewEffort); null when the estimate is off or the run had no diff."
+    },
+    "details": {
+      "description": "One entry per finding, suppressed ones included, sorted by file (findings without a file last), line, rule, fingerprint and id. null when the policy sets dashboard.details to false, so the record has counts only.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "timestamp",
+    "gate",
+    "riskTier",
+    "counts",
+    "ai"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "gate": {
+      "description": "The gate of the run.",
+      "type": "object",
+      "properties": {
+        "result": {
+          "description": "pass or fail from the gate decision, or advisory when the run cannot block a merge (gate.advisoryOnly in the policy, or the advisory-only input). A reader treats another value as unknown.",
+          "type": "string"
+        },
+        "gatePassed": {
+          "description": "The gate decision (run-summary.json GatePassed).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "result",
+        "gatePassed"
+      ],
+      "additionalProperties": true
+    },
+    "counts": {
+      "description": "Finding counts. The countsBy maps count active findings, are sorted by key, and leave out a key with none.",
+      "type": "object",
+      "properties": {
+        "totalFindings": {
+          "description": "All findings, suppressed ones included (run-summary.json TotalFindings).",
+          "type": "integer"
+        },
+        "activeFindings": {
+          "description": "Findings that are not suppressed (run-summary.json ActiveFindings).",
+          "type": "integer"
+        },
+        "suppressedFindings": {
+          "description": "Suppressed findings, dismissed ones included (run-summary.json SuppressedFindings).",
+          "type": "integer"
+        },
+        "dismissedFindings": {
+          "description": "Findings suppressed by a recorded dismissal (findings.json SuppressionSource decision).",
+          "type": "integer"
+        },
+        "newFindings": {
+          "description": "Active findings whose findings.json status is new; every finding is new without a baseline.",
+          "type": "integer"
+        },
+        "existingFindings": {
+          "description": "Active findings whose findings.json status is existing (in the baseline).",
+          "type": "integer"
+        },
+        "countsBySeverity": {
+          "description": "Active findings by severity name (Info, Minor, Major, Blocker), as run-summary.json CountsBySeverity.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "countsByPlugin": {
+          "description": "Active findings by findings.json sourcePlugin; host and configuration findings, which have none, count under Host.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "countsByCategory": {
+          "description": "Active findings by findings.json Category, for example Security or Architecture.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "totalFindings",
+        "activeFindings",
+        "suppressedFindings"
+      ],
+      "additionalProperties": true
+    },
+    "ai": {
+      "description": "The part of the run-summary.json Ai audit that a dashboard aggregates. It never holds an endpoint, a key or prompt content.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "The value of ai.enabled in the effective policy.",
+          "type": "boolean"
+        },
+        "status": {
+          "description": "disabled, skipped, completed or failed (run-summary.json Ai.Status).",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider that served the call; null when none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "The model or deployment name that was called; null when none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputTokens": {
+          "description": "Input tokens from the response usage; null when none.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outputTokens": {
+          "description": "Output tokens from the response usage; null when none.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimatedCost": {
+          "description": "Estimated cost of the call from the policy rates; null unless both rates are set and the response reported usage.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "currency": {
+          "description": "Currency of estimatedCost; null when the cost is null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "status"
+      ],
+      "additionalProperties": true
+    },
+    "reviewEffort": {
+      "description": "Score and minutes of the review effort estimate.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "score": {
+          "description": "1 to 5.",
+          "type": "integer"
+        },
+        "minutes": {
+          "description": "Estimated review time in minutes, a multiple of 5 from 5 to 240.",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "finding": {
+      "description": "One finding of the run, projected from findings.json.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The finding id (findings.json Id).",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The v2 fingerprint (findings.json fingerprintV2), or the v1 Fingerprint when there is no v2; null when neither.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "Rule id (findings.json Rule).",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Info, Minor, Major or Blocker.",
+          "type": "string"
+        },
+        "file": {
+          "description": "Repository-relative path; null when the finding names no file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "Line in the file at the pull request head; null when none.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "new or existing against the baseline (findings.json status).",
+          "type": "string"
+        },
+        "suppression": {
+          "description": "null for an active finding; otherwise the findings.json SuppressionSource (policy, inline or decision, which is a dismissal).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourcePlugin": {
+          "description": "The plugin that produced the finding (findings.json sourcePlugin); null for host and configuration findings.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "The redacted message, the same text as findings.json Message on one line; null for a secret finding (a SecretScan finding or an ingested secret-scanner result).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "rule",
+        "severity",
+        "status"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

@@ -11,7 +11,7 @@ On every pull request:
 - **A sticky PR comment** with the findings and a link to the run. One comment, updated in place.
 - **A risk label**, one of `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`.
 - **Code Scanning annotations** on the diff, from `results.sarif`.
-- **Run artefacts**, named from `artifact-prefix`: `<prefix>-findings`, `<prefix>-report`, `<prefix>-routing`, `<prefix>-run-summary`, `<prefix>-sarif` and `<prefix>-setup-status`. A run on the default branch with `publish-baseline: true` uploads `<prefix>-baseline` as well.
+- **Run artefacts**, named from `artifact-prefix`: `<prefix>-findings`, `<prefix>-report`, `<prefix>-routing`, `<prefix>-run-summary`, `<prefix>-dashboard-record`, `<prefix>-sarif` and `<prefix>-setup-status`. A run on the default branch with `publish-baseline: true` uploads `<prefix>-baseline` as well.
 
 ## Where each topic lives
 

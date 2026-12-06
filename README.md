@@ -284,8 +284,9 @@ Each PR run produces:
 * `routing.json`: reviewers suggested from CODEOWNERS, written on every run (`suggestedReviewers` is empty when nothing matches)
 * `baseline.json`: fingerprints of the active findings; the reusable workflow uploads it from the default branch as `eip-baseline` (`publish-baseline`) and gives it to pull requests (`use-baseline`)
 * `run-summary.json`: lightweight per-run digest for dashboards and integrations (schema 1.8, with an `Ai` audit block, a `Baseline` comparison, the `Limits` of the analysis, the `Cost` of the run and the `ReviewEffort` estimate)
+* `dashboard-record.json`: one compact record of the run for dashboards: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding (schema 1.0, [docs/dashboard-record.md](docs/dashboard-record.md))
 
-`findings.json`, `run-summary.json`, `routing.json` and `baseline.json` have published JSON Schemas in [`schemas/`](schemas/findings.schema.json); see [docs/artefact-schemas.md](docs/artefact-schemas.md) for the versioning rules and how a consumer matches versions.
+`findings.json`, `run-summary.json`, `routing.json`, `baseline.json` and `dashboard-record.json` have published JSON Schemas in [`schemas/`](schemas/findings.schema.json); see [docs/artefact-schemas.md](docs/artefact-schemas.md) for the versioning rules and how a consumer matches versions.
 
 These artefacts provide:
 

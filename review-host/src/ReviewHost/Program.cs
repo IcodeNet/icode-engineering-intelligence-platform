@@ -420,6 +420,15 @@ var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enab
     : null;
 var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort);
 RunSummaryWriter.Write(outputDir, runSummary);
+// dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
+// adds one entry per finding. GITHUB_BASE_REF and GITHUB_RUN_ATTEMPT are set by the runner on every step.
+DashboardRecordWriter.Write(outputDir, DashboardRecordWriter.Build(
+    runSummary,
+    findings,
+    advisory: advisoryRun || gate.AdvisoryOnly,
+    includeDetails: PolicyLoader.LoadDashboard(effectivePolicyPath).Details,
+    baseRef: Environment.GetEnvironmentVariable(DashboardRecordWriter.BaseRefVariable),
+    runAttempt: Environment.GetEnvironmentVariable(DashboardRecordWriter.RunAttemptVariable)));
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present
 var persistenceConfig = PolicyLoader.LoadPersistenceConfig(effectivePolicyPath);
@@ -474,5 +483,5 @@ var suppressedCount = findings.Count(f => f.IsSuppressed);
 var suppressedNote = suppressedCount > 0 ? $"; {suppressedCount} suppressed" : "";
 var analysedNote = $", {context.ChangedFiles.Count} analysed" + (excludedFileCount > 0 ? $" ({excludedFileCount} excluded by paths.exclude)" : "");
 var routingNote = routing.SuggestedReviewers.Count > 0 ? $"; routing.json ({routing.SuggestedReviewers.Count} suggested reviewer(s))" : "";
-Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to {outputDir}; {changedFiles.Count} changed file(s){analysedNote}; {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
+Console.WriteLine($"EIP Review Host ({EipVersion.Informational}): wrote findings.json, report.md, results.sarif, run-summary.json, dashboard-record.json, routing.json to {outputDir}; {changedFiles.Count} changed file(s){analysedNote}; {findings.Count} finding(s){suppressedNote}; gate passed{routingNote}.");
 return 0;

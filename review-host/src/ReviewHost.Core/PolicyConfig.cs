@@ -305,6 +305,13 @@ public sealed record ReportReviewEffortConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>dashboard</c> section: what <c>dashboard-record.json</c> carries. <c>details</c> is on by default; off, the record has counts only.</summary>
+public sealed record DashboardConfig
+{
+    /// <summary><c>dashboard.details</c>; true when absent.</summary>
+    public bool Details { get; init; } = true;
+}
+
 /// <summary>The <c>report.walkthrough</c> key: whether <c>report.md</c>, and so the pull request comment, carries the walkthrough table of the changed files by area. On by default.</summary>
 public sealed record ReportWalkthroughConfig
 {

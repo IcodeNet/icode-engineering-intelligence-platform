@@ -18,7 +18,7 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | `.github/scripts/` | Helpers for the PR comment, baseline, ingest, outcome payload and the composite action |
 | `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
 | `tools/integrations/` | `findings-to-issues.sh` opens GitHub issues from `findings.json`; `findings-to-boards.sh` runs `.github/scripts/create-ado-work-items.sh` for Azure Boards |
-| `schemas/` | JSON Schemas of `findings.json`, `run-summary.json`, `routing.json` and `baseline.json` (`docs/artefact-schemas.md`), and of the baseline decisions file (`docs/baseline-decisions.md`) |
+| `schemas/` | JSON Schemas of `findings.json`, `run-summary.json`, `routing.json`, `baseline.json` and `dashboard-record.json` (`docs/artefact-schemas.md`), and of the baseline decisions file (`docs/baseline-decisions.md`) |
 | `PRD-Consolidated.md` | A pointer to the pages that describe the product; it holds no requirements, so change the code and `docs/` instead |
 | `docs/` | Onboarding, integrations, AI providers, Azure AI setup, AI evaluation, roadmap, workflow template, and the wiki pages under `docs/wiki/` |
 
@@ -41,7 +41,7 @@ python3 .github/scripts/check-doc-facts.py   # docs agree with the code: schema 
 
 Warnings are errors in the .NET build. Run the golden drift check whenever plugin output or golden cases change.
 
-The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/workflows/eip-pr-review.yml` from the same pull request with the fixture policy `.github/eip-self-test/policy.yml`, builds the Review Host from the PR head and asserts that `findings.json` and `run-summary.json` are uploaded and parse. It runs on PRs that touch the workflow, its scripts, `review-host/` or the fixture, and skips fork PRs and Dependabot PRs, whose tokens are read-only. The same file self-tests the composite action (`uses: ./`, building from the PR head) and asserts its outputs and artefacts. Consumer repositories that call the workflow exercise it further. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
+The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/workflows/eip-pr-review.yml` from the same pull request with the fixture policy `.github/eip-self-test/policy.yml`, builds the Review Host from the PR head and asserts that `findings.json`, `run-summary.json` and `dashboard-record.json` are uploaded and parse. It runs on PRs that touch the workflow, its scripts, `review-host/` or the fixture, and skips fork PRs and Dependabot PRs, whose tokens are read-only. The same file self-tests the composite action (`uses: ./`, building from the PR head) and asserts its outputs and artefacts. Consumer repositories that call the workflow exercise it further. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
 
 ## Rules
 
@@ -49,7 +49,7 @@ The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/wo
 - **Small PRs.** Keep each PR small and focused on one change.
 - **Pin actions.** Pin every third-party GitHub Action to a full commit SHA and add the version as a comment, for example `uses: owner/action@<full-sha> # v1.2.3`.
 - **No secrets.** Never commit secrets, tokens, keys, connection strings or personal email addresses. Credentials are read from environment variables or CI secrets only, and are never logged or written to artefacts.
-- **Contracts need tests.** A change to the findings schema or to an artefact (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `run-summary.json`) needs tests, an entry in `review-host/VERIFICATION.md` and, for `findings.json`, `run-summary.json`, `routing.json` and `baseline.json`, the matching file in `schemas/` (a new property is described there and raises the minor version).
+- **Contracts need tests.** A change to the findings schema or to an artefact (`findings.json`, `report.md`, `results.sarif`, `routing.json`, `run-summary.json`, `dashboard-record.json`) needs tests, an entry in `review-host/VERIFICATION.md` and, for `findings.json`, `run-summary.json`, `routing.json`, `baseline.json` and `dashboard-record.json`, the matching file in `schemas/` (a new property is described there and raises the minor version).
 - **Evaluation data.** A change to the built-in AI prompt changes `AICodeReviewPlugin.PromptVersion`, and the recordings under `eval/ai/recordings` are refreshed in the same PR (`docs/ai-evaluation.md`). Cases, recordings and fixtures hold no secret-shaped value: seeded secrets are `{{canary:name}}` tokens that the test code expands.
 - **Roadmap.** When a candidate capability is delivered, update `docs/roadmap.md` in the same PR.
 

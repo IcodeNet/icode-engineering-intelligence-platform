@@ -63,7 +63,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
 
     def test_every_review_upload_uses_the_retention_input(self):
         uploads = [s for s in REVIEW["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-        self.assertEqual(len(uploads), 6)
+        self.assertEqual(len(uploads), 7)
         for step in uploads:
             self.assertEqual(step["with"]["retention-days"], "${{ inputs.artifact-retention-days }}", step["name"])
 
