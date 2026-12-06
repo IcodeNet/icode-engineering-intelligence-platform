@@ -11,12 +11,13 @@ Every Review Host run writes `dashboard-record.json` next to `run-summary.json`.
 | Property | From |
 |----------|------|
 | `schemaVersion` | The record's own version, `1.0` |
-| `repository`, `pullRequest`, `headSha` | The repository, pull request number and head commit of the run |
-| `baseRef`, `runAttempt` | The base branch (`GITHUB_BASE_REF`) and the attempt of the workflow run (`GITHUB_RUN_ATTEMPT`); `null` outside a pull request or CI |
+| `event` | The kind of run, from `GITHUB_EVENT_NAME`: `pull_request` (also `pull_request_target`), `merge_group` for a merge queue run, or `other` |
+| `repository`, `pullRequest`, `headSha` | The repository, pull request number and head commit of the run; `pullRequest` is `null` on a `merge_group` run |
+| `baseRef`, `runAttempt` | The base branch (`GITHUB_BASE_REF`) and the attempt of the workflow run (`GITHUB_RUN_ATTEMPT`); `null` outside a pull request or CI; `baseRef` is `null` on a `merge_group` run |
 | `eipVersion`, `runId`, `timestamp`, `policySource` | The EIP build, the CI run id, the time of the run and where the repository policy was read from |
 | `gate` | `result` is `pass` or `fail`, or `advisory` when the run cannot block a merge (`gate.advisoryOnly` or the advisory-only input); `gatePassed` is the gate decision |
 | `riskTier`, `riskScore` | The PR risk tier and score |
-| `counts` | Total, active, suppressed and dismissed findings; active findings that are new or existing against the baseline; active findings by severity, by plugin (`sourcePlugin`, `Host` for host and configuration findings) and by category |
+| `counts` | Total, active, suppressed and dismissed findings; `baselineProvided`, and `newFindings` and `existingFindings` as in `run-summary.json` `Baseline` (active findings, EIP-Config and AI findings not counted), both `null` when no baseline was given; active findings by severity, by plugin (`sourcePlugin`, `Host` for host and configuration findings) and by category |
 | `ai` | `enabled`, `status`, `provider`, `model`, `inputTokens`, `outputTokens`, `estimatedCost` and `currency` from the `Ai` audit |
 | `reviewEffort` | `score` and `minutes` of the review effort estimate, or `null` |
 | `details` | One entry per finding, or `null` (see below) |

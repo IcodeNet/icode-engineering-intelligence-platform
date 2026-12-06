@@ -18,6 +18,7 @@ public static class DashboardRecordWriter
     public const string FileName = "dashboard-record.json";
     public const string RunAttemptVariable = "GITHUB_RUN_ATTEMPT";
     public const string BaseRefVariable = "GITHUB_BASE_REF";
+    public const string EventNameVariable = "GITHUB_EVENT_NAME";
 
     /// <summary>The length a base ref is cut to; a Git ref name is far shorter in practice.</summary>
     private const int MaxRefLength = 255;
@@ -45,10 +46,13 @@ public static class DashboardRecordWriter
         bool advisory,
         bool includeDetails,
         string? baseRef = null,
-        string? runAttempt = null)
+        string? runAttempt = null,
+        string? eventName = null)
     {
         var active = findings.Where(f => !f.IsSuppressed).ToList();
         var ai = summary.Ai ?? AiAuditBuilder.Disabled;
+        // New and existing follow run-summary.json Baseline (active findings less EIP-Config and AI findings); null without a baseline.
+        var baseline = summary.Baseline is { Provided: true } b ? b : null;
         return new DashboardRecord
         {
             SchemaVersion = SchemaVersion,
@@ -57,6 +61,7 @@ public static class DashboardRecordWriter
             HeadSha = Clean(summary.HeadSha),
             BaseRef = Cut(Clean(baseRef)),
             EipVersion = Clean(summary.Eip?.Version),
+            Event = Event(eventName),
             RunId = Clean(summary.RunId),
             RunAttempt = int.TryParse(runAttempt?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var attempt) && attempt > 0 ? attempt : null,
             Timestamp = summary.Timestamp,
@@ -74,8 +79,9 @@ public static class DashboardRecordWriter
                 ActiveFindings = active.Count,
                 SuppressedFindings = findings.Count - active.Count,
                 DismissedFindings = findings.Count(f => f.IsSuppressed && f.SuppressionSource == BaselineDecisions.SuppressionSource),
-                NewFindings = active.Count(f => (f.Status ?? FindingStatus.New) == FindingStatus.New),
-                ExistingFindings = active.Count(f => f.Status == FindingStatus.Existing),
+                BaselineProvided = baseline != null,
+                NewFindings = baseline?.NewFindings,
+                ExistingFindings = baseline?.ExistingFindings,
                 CountsBySeverity = CountBy(active, f => f.Severity.ToString()),
                 CountsByPlugin = CountBy(active, f => Clean(f.SourcePlugin) ?? HostPlugin),
                 CountsByCategory = CountBy(active, f => Clean(f.Category) ?? "")
@@ -95,6 +101,14 @@ public static class DashboardRecordWriter
             Details = includeDetails ? Details(findings) : null
         };
     }
+
+    /// <summary><c>pull_request</c> for a pull request run (<c>pull_request</c> or <c>pull_request_target</c>), <c>merge_group</c> for a merge queue run, <c>other</c> for anything else.</summary>
+    public static string Event(string? eventName) => eventName?.Trim() switch
+    {
+        "pull_request" or "pull_request_target" => "pull_request",
+        "merge_group" => "merge_group",
+        _ => "other"
+    };
 
     /// <summary>The key of <c>countsByPlugin</c> for host and configuration findings, which have no <c>sourcePlugin</c>.</summary>
     public const string HostPlugin = "Host";
@@ -162,6 +176,8 @@ public sealed record DashboardRecord
     /// <summary>The base branch of the pull request (<c>GITHUB_BASE_REF</c>); null outside a pull request.</summary>
     public string? BaseRef { get; init; }
     public string? EipVersion { get; init; }
+    /// <summary>The kind of run, from <c>GITHUB_EVENT_NAME</c>: <c>pull_request</c>, <c>merge_group</c> or <c>other</c>.</summary>
+    public required string Event { get; init; }
     public string? RunId { get; init; }
     /// <summary>The attempt of the workflow run (<c>GITHUB_RUN_ATTEMPT</c>); null outside CI.</summary>
     public int? RunAttempt { get; init; }
@@ -191,8 +207,12 @@ public sealed record DashboardCounts
     public int ActiveFindings { get; init; }
     public int SuppressedFindings { get; init; }
     public int DismissedFindings { get; init; }
-    public int NewFindings { get; init; }
-    public int ExistingFindings { get; init; }
+    /// <summary>True when the run compared with a baseline (run-summary.json <c>Baseline.Provided</c>).</summary>
+    public bool BaselineProvided { get; init; }
+    /// <summary>run-summary.json <c>Baseline.NewFindings</c>; null without a baseline.</summary>
+    public int? NewFindings { get; init; }
+    /// <summary>run-summary.json <c>Baseline.ExistingFindings</c>; null without a baseline.</summary>
+    public int? ExistingFindings { get; init; }
     public SortedDictionary<string, int> CountsBySeverity { get; init; } = new(StringComparer.Ordinal);
     public SortedDictionary<string, int> CountsByPlugin { get; init; } = new(StringComparer.Ordinal);
     public SortedDictionary<string, int> CountsByCategory { get; init; } = new(StringComparer.Ordinal);

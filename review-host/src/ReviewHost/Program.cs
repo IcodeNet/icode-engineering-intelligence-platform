@@ -421,14 +421,15 @@ var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enab
 var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort);
 RunSummaryWriter.Write(outputDir, runSummary);
 // dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
-// adds one entry per finding. GITHUB_BASE_REF and GITHUB_RUN_ATTEMPT are set by the runner on every step.
+// adds one entry per finding. GITHUB_BASE_REF, GITHUB_RUN_ATTEMPT and GITHUB_EVENT_NAME are set by the runner on every step.
 DashboardRecordWriter.Write(outputDir, DashboardRecordWriter.Build(
     runSummary,
     findings,
     advisory: advisoryRun || gate.AdvisoryOnly,
     includeDetails: PolicyLoader.LoadDashboard(effectivePolicyPath).Details,
     baseRef: Environment.GetEnvironmentVariable(DashboardRecordWriter.BaseRefVariable),
-    runAttempt: Environment.GetEnvironmentVariable(DashboardRecordWriter.RunAttemptVariable)));
+    runAttempt: Environment.GetEnvironmentVariable(DashboardRecordWriter.RunAttemptVariable),
+    eventName: Environment.GetEnvironmentVariable(DashboardRecordWriter.EventNameVariable)));
 
 // Persist to Azure Blob Storage: only when the policy enables persistence and a connection string is present
 var persistenceConfig = PolicyLoader.LoadPersistenceConfig(effectivePolicyPath);

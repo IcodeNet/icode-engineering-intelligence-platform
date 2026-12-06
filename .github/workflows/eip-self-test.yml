@@ -54,6 +54,13 @@ jobs:
                     "level": "warning",
                     "message": { "text": "Synthetic result for the ingest-artifacts self-test." },
                     "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "README.md" }, "region": { "startLine": 1 } } } ]
+                  },
+                  {
+                    "ruleId": "SELFTEST-0002",
+                    "level": "warning",
+                    "message": { "text": "Synthetic secret-scanner result for the dashboard record self-test." },
+                    "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "README.md" }, "region": { "startLine": 2 } } } ],
+                    "properties": { "tags": [ "secret" ] }
                   }
                 ]
               }
@@ -308,12 +315,15 @@ jobs:
           # dashboard-record.json: a projection of run-summary.json and findings.json (docs/dashboard-record.md).
           record = json.load(open("artefacts/dashboard-record.json"))
           assert record["schemaVersion"] == "1.0", record["schemaVersion"]
+          assert record["event"] == "pull_request" and record["pullRequest"] is not None and record["baseRef"], record
           assert record["headSha"] == summary["HeadSha"] and record["runId"] == summary["RunId"], record
           assert record["eipVersion"] == summary["Eip"]["Version"] and record["policySource"] == "base", record
           assert record["gate"]["gatePassed"] == summary["GatePassed"] and record["gate"]["result"] in ("pass", "fail", "advisory"), record["gate"]
           counts = record["counts"]
           assert counts["totalFindings"] == len(findings["findings"]) == summary["TotalFindings"], counts
           assert counts["activeFindings"] == summary["ActiveFindings"] and counts["countsBySeverity"] == summary["CountsBySeverity"], counts
+          # No baseline is passed, so new and existing are null, as Baseline.Provided is false in run-summary.json.
+          assert counts["baselineProvided"] is False and counts["newFindings"] is None and counts["existingFindings"] is None, counts
           assert isinstance(record["runAttempt"], int) and record["runAttempt"] >= 1, record["runAttempt"]
           assert record["ai"]["enabled"] is False and record["ai"]["status"] == "disabled", record["ai"]
           assert record["reviewEffort"] == {"score": effort["Score"], "minutes": effort["Minutes"]}, record["reviewEffort"]
@@ -501,6 +511,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FINDINGS_PATH: ${{ steps.eip.outputs.findings-path }}
+          DASHBOARD_PATH: ${{ steps.eip.outputs.dashboard-record-path }}
         run: |
           set -euo pipefail
           gh api -H "Accept: application/vnd.github.raw" \
@@ -515,6 +526,17 @@ jobs:
           ingested = [f for f in findings if f.get("sourcePlugin") == "SarifIngest"]
           assert ingested, "no SarifIngest finding: ingest-dir did not reach the Review Host"
           print(f"{len(ingested)} SarifIngest finding(s) from ingest-dir")
+          # The secret-tagged result is a secret finding: findings.json marks it, and the dashboard record lists it with no message.
+          secrets = [f for f in ingested if f.get("secret") is True]
+          assert secrets, "no ingested secret finding: the secret-tagged synthetic result did not reach the Review Host"
+          details = {d["id"]: d for d in json.load(open(os.environ["DASHBOARD_PATH"]))["details"]}
+          for f in ingested:
+              entry = details[f["Id"]]
+              if f.get("secret") is True:
+                  assert entry["message"] is None, entry
+              else:
+                  assert entry["message"] == f["Message"], (entry, f["Message"])
+          print(f"{len(secrets)} ingested secret finding(s) in the dashboard record without a message")
           PY
 
   # The action uploads its artefacts under the artifact-prefix; findings.json, run-summary.json and dashboard-record.json must be among them.

@@ -36,6 +36,8 @@ patterns, then compared with what the Markdown pages state:
   8. The version table of docs/schema-versioning.md: one row per versioned
      artefact (including outcomes.json, delivery.json and the policy file) with
      the version that the code writes.
+  9. The artefact table of docs/artefact-schemas.md: one row per run artefact
+     with a published schema, with the version that its writer stamps.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
@@ -67,6 +69,7 @@ TREND_OUTCOMES = "reporting/trend/outcomes.py"
 TREND_DELIVERY = "reporting/trend/delivery.py"
 POLICY_STARTER = "review-host/src/ReviewHost/PolicyStarter.cs"
 VERSIONING_DOC = "docs/schema-versioning.md"
+SCHEMAS_DOC = "docs/artefact-schemas.md"
 SCHEMA_FILES = {
     "findings.json": "schemas/findings.schema.json",
     "run-summary.json": "schemas/run-summary.schema.json",
@@ -657,7 +660,29 @@ def check_versioning_page(root, problems):
         problems.append(f"{VERSIONING_DOC}: the version table has no row for {name}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+def check_schemas_page(root, problems):
+    """The artefact table of docs/artefact-schemas.md: the schema version of each run artefact against the constant of its writer."""
+    truth = {name: value for name, value in schema_file_versions(root).items() if name in SCHEMA_FILES and name != "baseline-decisions.json"}
+    lines = read_lines(root, SCHEMAS_DOC)
+    seen = set()
+    for heading, header, rows in tables(lines):
+        if not header or header[0] != "Artefact" or "Schema version" not in header:
+            continue
+        column = header.index("Schema version")
+        for number, cells in rows:
+            names = ticks(cells[0])
+            if not names or len(cells) <= column or names[0] not in truth:
+                continue
+            seen.add(names[0])
+            expected, source = truth[names[0]]
+            stated = cells[column].strip().strip("`")
+            if stated != expected:
+                problems.append(f"{SCHEMAS_DOC}:{number}: {names[0]} is listed as schema version {stated}; {source} writes {expected}")
+    for name in sorted(set(truth) - seen):
+        problems.append(f"{SCHEMAS_DOC}: the artefact table has no row for {name}")
+
+
+CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):

@@ -41,7 +41,7 @@ public class DashboardRecordWriterTests : IDisposable
     };
 
     private static DashboardRecord Build(IReadOnlyList<Finding> findings, bool details = true, bool advisory = false, bool gatePassed = false) =>
-        DashboardRecordWriter.Build(RunSummaryWriter.Build(findings, Metadata(), gatePassed), findings, advisory, details, baseRef: "main", runAttempt: "2");
+        DashboardRecordWriter.Build(RunSummaryWriter.Build(findings, Metadata(), gatePassed), findings, advisory, details, baseRef: "main", runAttempt: "2", eventName: "pull_request");
 
     private JsonDocument WriteAndRead(DashboardRecord record)
     {
@@ -66,6 +66,7 @@ public class DashboardRecordWriterTests : IDisposable
         Assert.Equal("1.2.0+abc123", root.GetProperty("eipVersion").GetString());
         Assert.Equal("base", root.GetProperty("policySource").GetString());
         Assert.Equal("fail", root.GetProperty("gate").GetProperty("result").GetString());
+        Assert.Equal("pull_request", root.GetProperty("event").GetString());
         Assert.Equal("disabled", root.GetProperty("ai").GetProperty("status").GetString());
     }
 
@@ -116,8 +117,9 @@ public class DashboardRecordWriterTests : IDisposable
         Assert.Equal(active.Count, counts.GetProperty("activeFindings").GetInt32());
         Assert.Equal(all.Count - active.Count, counts.GetProperty("suppressedFindings").GetInt32());
         Assert.Equal(all.Count(f => f.GetProperty("SuppressionSource").GetString() == "decision"), counts.GetProperty("dismissedFindings").GetInt32());
-        Assert.Equal(active.Count(f => f.GetProperty("status").GetString() == "new"), counts.GetProperty("newFindings").GetInt32());
-        Assert.Equal(active.Count(f => f.GetProperty("status").GetString() == "existing"), counts.GetProperty("existingFindings").GetInt32());
+        Assert.False(counts.GetProperty("baselineProvided").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, counts.GetProperty("newFindings").ValueKind);
+        Assert.Equal(JsonValueKind.Null, counts.GetProperty("existingFindings").ValueKind);
         foreach (var group in active.GroupBy(f => f.GetProperty("severity").GetString()!))
             Assert.Equal(group.Count(), counts.GetProperty("countsBySeverity").GetProperty(group.Key).GetInt32());
         foreach (var group in active.GroupBy(f => f.GetProperty("sourcePlugin").GetString() ?? DashboardRecordWriter.HostPlugin))
@@ -125,6 +127,42 @@ public class DashboardRecordWriterTests : IDisposable
         foreach (var group in active.GroupBy(f => f.GetProperty("Category").GetString()!))
             Assert.Equal(group.Count(), counts.GetProperty("countsByCategory").GetProperty(group.Key).GetInt32());
         Assert.Equal(all.Count, doc.RootElement.GetProperty("details").GetArrayLength());
+    }
+
+    [Fact]
+    public void NewAndExisting_FollowTheRunSummaryBaseline_WithoutConfigAndAiFindings()
+    {
+        var findings = SyntheticRun().Append(F("AI-1", Severity.Minor, "AI-NullCheck", "src/orders.ts", 2, "AICodeReview")).ToList();
+        var baseline = new HashSet<string>(StringComparer.Ordinal) { "Custom-no-console-log-v2" };
+        var (statusFindings, baselineSummary) = BaselineStore.Apply(findings, baseline);
+        var summary = RunSummaryWriter.Build(statusFindings, Metadata(), false, baseline: baselineSummary);
+        var record = DashboardRecordWriter.Build(summary, statusFindings, false, true);
+
+        Assert.True(record.Counts.BaselineProvided);
+        Assert.Equal(summary.Baseline!.NewFindings, record.Counts.NewFindings);
+        Assert.Equal(summary.Baseline.ExistingFindings, record.Counts.ExistingFindings);
+        var counted = statusFindings.Where(f => !f.IsSuppressed && BaselineStore.IsBaselined(f)).ToList();
+        Assert.Equal(counted.Count(f => f.Status == FindingStatus.Existing), record.Counts.ExistingFindings);
+        Assert.Equal(1, record.Counts.ExistingFindings);
+        // The EIP-Config and AI findings are active and new but are not counted, as in run-summary.json.
+        Assert.Equal(record.Counts.ActiveFindings - 3, record.Counts.NewFindings);
+
+        var noBaseline = DashboardRecordWriter.Build(RunSummaryWriter.Build(statusFindings, Metadata(), false, baseline: BaselineStore.Apply(findings, null).Summary), statusFindings, false, true);
+        Assert.False(noBaseline.Counts.BaselineProvided);
+        Assert.Null(noBaseline.Counts.NewFindings);
+        Assert.Null(noBaseline.Counts.ExistingFindings);
+    }
+
+    [Theory]
+    [InlineData("pull_request", "pull_request")]
+    [InlineData("pull_request_target", "pull_request")]
+    [InlineData("merge_group", "merge_group")]
+    [InlineData("push", "other")]
+    [InlineData(null, "other")]
+    public void Event_IsPullRequestMergeGroupOrOther(string? eventName, string expected)
+    {
+        var findings = SyntheticRun();
+        Assert.Equal(expected, DashboardRecordWriter.Build(RunSummaryWriter.Build(findings, Metadata(), true), findings, false, false, eventName: eventName).Event);
     }
 
     [Fact]

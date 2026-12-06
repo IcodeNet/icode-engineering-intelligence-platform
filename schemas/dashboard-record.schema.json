@@ -11,6 +11,10 @@
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
+    "event": {
+      "description": "The kind of run, from GITHUB_EVENT_NAME: pull_request (pull_request or pull_request_target), merge_group (a merge queue run) or other. A reader treats another value as unknown.",
+      "type": "string"
+    },
     "repository": {
       "description": "owner/name of the repository under review (run-summary.json Repository); null when unknown.",
       "type": [
@@ -19,7 +23,7 @@
       ]
     },
     "pullRequest": {
-      "description": "Pull request number (findings.json pullRequest); null outside a pull request.",
+      "description": "Pull request number (findings.json pullRequest); null outside a pull request, including a merge_group run.",
       "type": [
         "integer",
         "null"
@@ -33,7 +37,7 @@
       ]
     },
     "baseRef": {
-      "description": "Base branch of the pull request, read from GITHUB_BASE_REF; null outside a pull request. At most 255 characters.",
+      "description": "Base branch of the pull request, read from GITHUB_BASE_REF; null outside a pull request, including a merge_group run. At most 255 characters.",
       "type": [
         "string",
         "null"
@@ -112,6 +116,7 @@
   },
   "required": [
     "schemaVersion",
+    "event",
     "timestamp",
     "gate",
     "riskTier",
@@ -159,13 +164,23 @@
           "description": "Findings suppressed by a recorded dismissal (findings.json SuppressionSource decision).",
           "type": "integer"
         },
+        "baselineProvided": {
+          "description": "True when the run compared its findings with a baseline (run-summary.json Baseline.Provided).",
+          "type": "boolean"
+        },
         "newFindings": {
-          "description": "Active findings whose findings.json status is new; every finding is new without a baseline.",
-          "type": "integer"
+          "description": "Active findings that are not in the baseline, as run-summary.json Baseline.NewFindings (EIP-Config and AI findings are not counted); null when no baseline was provided.",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "existingFindings": {
-          "description": "Active findings whose findings.json status is existing (in the baseline).",
-          "type": "integer"
+          "description": "Active findings that are in the baseline, as run-summary.json Baseline.ExistingFindings (EIP-Config and AI findings are not counted); null when no baseline was provided.",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "countsBySeverity": {
           "description": "Active findings by severity name (Info, Minor, Major, Blocker), as run-summary.json CountsBySeverity.",
@@ -192,7 +207,8 @@
       "required": [
         "totalFindings",
         "activeFindings",
-        "suppressedFindings"
+        "suppressedFindings",
+        "baselineProvided"
       ],
       "additionalProperties": true
     },
