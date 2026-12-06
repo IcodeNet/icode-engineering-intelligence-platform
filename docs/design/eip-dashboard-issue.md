@@ -48,14 +48,14 @@ The body would be rebuilt in full on every publishing run, in this order. Every 
 
 ### Which records count
 
-The review job of `eip-pr-review.yml` runs only for `pull_request` and `merge_group` events. A push to the default branch runs only the `publish-baseline` job, which uploads `<artifact-prefix>-baseline` and no dashboard record. So no default-branch record exists to read, and the rule is:
+The review job of `eip-pr-review.yml` runs only for pull request events (`pull_request`, and `pull_request_target`, whose runs are refused as above) and `merge_group` events. A push to the default branch runs only the `publish-baseline` job, which uploads `<artifact-prefix>-baseline` and no dashboard record. So no default-branch record exists to read, and the rule is:
 
 - **With a merge queue,** the source set is the `merge-queue` runs. They are the trusted data: each reviews the commit that lands on the default branch.
 - **Without a merge queue,** the source set is the newest same-repository `pull_request` runs, bound as the aggregate binds them. The issue would label these sections as pull request data, which reviews proposed commits, not the default branch.
 
 Fully trusted default-branch data needs a merge queue. A later step could make a push run on the default branch write a dashboard record too; it is listed under [Open questions for the owner](#open-questions-for-the-owner). The kind comes from the Actions API, never from the record.
 
-**Redaction.** The issue would hold counts only. It would never copy `details`, a finding message, a file path, a pull request title or a login from a record. The record schema has no pattern for the keys of `countsByPlugin` and `countsByCategory`, so the controls would be those of the aggregate's normalisation, applied here too: invisible, bidirectional and control characters removed, and at most 500 keys per map. Every string in the issue would then be escaped for Markdown. Links would be built only from validated repository names, run ids and pull request numbers.
+**Redaction.** The issue would hold counts only. It would never copy `details`, a finding message, a file path, a pull request title or a login from a record. The record schema has no pattern for the keys of `countsByPlugin` and `countsByCategory`, so the controls would be those of the aggregate, applied here too: its normalisation, which removes invisible, bidirectional and control characters, and its cap of at most 500 keys per map. Every string in the issue would then be escaped for Markdown. Links would be built only from validated repository names, run ids and pull request numbers.
 
 ## Version currency and setup checks
 
@@ -80,21 +80,21 @@ A check that the run's token cannot read would show "unknown" with the reason, n
 
 A later step would add a **Controls** section of checkboxes, each with a fixed id in a hidden marker:
 
-- `rerun-health`: re-run this dashboard build (dispatch of the repo health caller);
+- `rerun-health`: re-run this dashboard build (dispatch of the dashboard issue caller);
 - `refresh-baseline`: dispatch the review caller on the default branch, so its `publish-baseline` job reviews the current head and publishes a new baseline. A re-run is not used: it reuses the original commit, which gives a stale baseline, and runs older than 30 days cannot be re-run. The box would be shown only when the review caller declares `workflow_dispatch` and sets `publish-baseline: true`;
 - `upgrade`: open a pull request that moves every EIP pin to the latest release, with the version read from the releases API, never from the issue text.
 
 **Safety rules.**
 
-- A separate reusable workflow, `eip-dashboard-controls.yml`, with its own caller, would listen to `issues: edited` only, and act only on the issue with the label and the marker that the github-actions app opened. Its job would use a concurrency group per repository and issue, without cancelling a running job, so two edits are handled one after the other.
+- A separate reusable workflow, `eip-dashboard-controls.yml`, with its own caller, would listen to `issues: edited` only, and act only on the issue with the label and the marker that the github-actions app opened. Its job would use a concurrency group per repository and issue, without cancelling a running job, so two edits are handled one after the other. GitHub keeps one running and one pending job per group, and a newer pending run replaces the older one, so the job re-reads the issue just before it rebuilds the body and acts on every box ticked at that moment; a tick from a replaced run is not lost.
 - An `edited` event without `changes.body` (a title edit) would be ignored.
 - The sender must be a user, not a bot or an app, with `permission` `write` or `admin` from the REST collaborators permission endpoint (the maintain role reports `write`).
-- The job would rebuild the body from data, with every box unticked, and compare the new body with it, not with `changes.body.from`, which an earlier forged edit may have written. It would act only on a box that is ticked in the new body and whose id is in the fixed list. Any other edit would be ignored.
+- The job would rebuild the body from data, with every box unticked, and compare the new body with it, not with `changes.body.from`, which an earlier forged edit may have written. It would act only on a box that is ticked in the edited body, whose id is in the fixed list and that the rebuilt body itself shows, so a forged line cannot tick a box that is hidden, such as `upgrade` without the App token or `refresh-baseline` without `workflow_dispatch`. Any other edit would be ignored.
 - A tick would only dispatch an existing workflow or open a pull request. Nothing from the issue would be run, evaluated or passed as a parameter.
 - Each action would be idempotent: an open upgrade pull request for the same release, or a run of the same workflow already queued, would be linked rather than repeated.
 - After acting, the job would rebuild the body from data, so every box is unticked and forged edits do not stick, and add one comment naming who ticked which box, when, and the run or pull request it started. Edits made with the run's token start no new workflow run, so the rebuild cannot loop.
 
-**Tokens.** Dispatch and re-run need `actions: write`. The run's token cannot push a change under `.github/workflows/`, and a pull request it opens starts no workflow runs, so the upgrade control would need a GitHub App token with the workflows permission, passed as an optional secret; without it the box would not be shown.
+**Tokens.** Dispatch needs `actions: write`. The run's token cannot push a change under `.github/workflows/`, and a pull request it opens starts no workflow runs, so the upgrade control would need a GitHub App token with the workflows permission, passed as an optional secret; without it the box would not be shown.
 
 ## Steps
 
