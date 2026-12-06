@@ -83,6 +83,7 @@ Deeper signal and the data to act on it.
 - Walkthrough table: `report.md` and the pull request comment group the changed files by module, with files, lines and what changed per area, from the diff and not by AI; see [Walkthrough](wiki/Policy-cookbook.md#walkthrough)
 - Related pull requests: `report.md` and the pull request comment list up to five merged pull requests of the last 90 days that touched the same files or modules, from the local git history and not by AI; see [Related pull requests](wiki/Policy-cookbook.md#related-pull-requests)
 - Review details: `report.md` and the pull request comment end with a collapsed block of the commits reviewed, the files reviewed, the files skipped with their reasons and the run configuration; see [Review details](wiki/Policy-cookbook.md#review-details)
+- Prompt for AI agents: `report.md` and the pull request comment carry a collapsed code block of the active findings, grouped by file and line, with a preamble that marks them as untrusted data, to paste into an AI coding agent; see [Prompt for AI agents](wiki/Policy-cookbook.md#prompt-for-ai-agents)
 - Composite action at the repository root (`uses: IcodeNet/icode-engineering-intelligence-platform@<ref>`): runs the verified prebuilt Review Host as a step and exposes the gate result and artefact paths as outputs; see [Use as a step](cross-repo-consumption.md#13-use-as-a-step). Listing it on GitHub Marketplace is a repository setting
 
 ---

@@ -249,6 +249,8 @@ public static class PolicyLoader
             Check(checksMap, "report.preMergeChecks.", "enabled", true);
         if (GetSection(root, "report") is { } detailsReport && AsMap(detailsReport, "reviewDetails") is { } detailsMap)
             Check(detailsMap, "report.reviewDetails.", "enabled", true);
+        if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
+            Check(promptMap, "report.agentPrompt.", "enabled", true);
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
@@ -1531,6 +1533,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "reviewDetails") is not { } details)
             return new ReportReviewDetailsConfig();
         return new ReportReviewDetailsConfig { Enabled = GetBool(details, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.agentPrompt.enabled</c>: whether <c>report.md</c> carries the "Prompt for AI agents" block. On when the file, section or key is missing;
+    /// off only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportAgentPromptConfig LoadReportAgentPrompt(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportAgentPromptConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "agentPrompt") is not { } prompt)
+            return new ReportAgentPromptConfig();
+        return new ReportAgentPromptConfig { Enabled = GetBool(prompt, "enabled", true) };
     }
 
     /// <summary>

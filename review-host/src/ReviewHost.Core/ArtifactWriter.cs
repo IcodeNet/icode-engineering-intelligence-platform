@@ -26,7 +26,8 @@ public static class ArtifactWriter
         ChangeWalkthrough? walkthrough = null,
         CallViewDiagram? callView = null,
         RelatedPullRequestList? relatedPullRequests = null,
-        ReviewDetails? reviewDetails = null)
+        ReviewDetails? reviewDetails = null,
+        AgentPromptOptions? agentPrompt = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -39,7 +40,7 @@ public static class ArtifactWriter
         var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt);
         SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -143,7 +144,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -236,6 +237,9 @@ public static class ArtifactWriter
             }
             lines.Add("</details>");
         }
+
+        // The findings as one code block to paste into an AI coding agent (report.agentPrompt): just before the review details.
+        AgentPromptMarkdown.AppendSection(lines, findings, agentPrompt);
 
         // What the run reviewed (report.reviewDetails): the last block of report.md, so the comment ends with it too.
         ReviewDetailsMarkdown.AppendSection(lines, reviewDetails);
