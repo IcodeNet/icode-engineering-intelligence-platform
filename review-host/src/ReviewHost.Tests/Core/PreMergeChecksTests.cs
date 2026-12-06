@@ -228,7 +228,7 @@ public class PreMergeChecksTests : IDisposable
         Assert.Contains("https\\://", row);
         Assert.Contains("www\\.", row);
         Assert.Contains("\\[link\\]", row);
-        Assert.DoesNotContain("\u200B", row);
+        Assert.DoesNotContain("\u200B", row, StringComparison.Ordinal);
         Assert.DoesNotContain("\n", row);
         Assert.Contains("…", row);
         Assert.DoesNotContain(new string('z', 400), row);
