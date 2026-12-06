@@ -4,6 +4,7 @@
   "provider": "openai-compatible",
   "model": "synthetic-fix",
   "promptVersion": "fix-v1",
+  "promptSha256": "afe001fcd75b16799be1455ce33c4db265a4dfaa0eafcfed06b59ae894248afd",
   "synthetic": true,
   "rates": {
     "inputPerMillion": 0.5,

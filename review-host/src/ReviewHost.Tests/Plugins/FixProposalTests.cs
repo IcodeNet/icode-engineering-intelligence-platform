@@ -74,8 +74,16 @@ public class FixProposalTests
     [InlineData("{\"fixes\": [{\"findingId\": \"a\", \"patch\": \"x\"}, {\"findingId\": \"a\", \"patch\": \"y\"}]}")]
     [InlineData("{\"fixes\": {}}")]
     [InlineData("[]")]
+    [InlineData("{\"fixes\": [{\"findingId\": \"\\ud800\", \"patch\": \"x\"}]}")]
+    [InlineData("{\"fixes\": [{\"findingId\": \"a\", \"patch\": \"x\\udc00y\"}]}")]
+    [InlineData("{\"fixes\": [{\"\\ud800\": \"a\", \"patch\": \"x\"}]}")]
+    [InlineData("{\"\\udfff\": []}")]
+    [InlineData("{\"fixes\": [{\"findingId\": \"LONE\", \"patch\": \"x\"}]}")]
+    [InlineData("{\"fixes\": [{\"LONE\": \"a\", \"patch\": \"x\"}]}")]
     public void Reply_IsReadStrictly(string reply)
     {
+        // LONE stands for a raw lone surrogate, which an attribute argument cannot carry.
+        reply = reply.Replace("LONE", "\uD800", StringComparison.Ordinal);
         Assert.False(FixProposal.ParseReply(reply).IsValid);
 
         var outcome = FixProposal.Evaluate(new[] { new FixTarget(NewFinding(), Content) }, reply).Single();
@@ -126,6 +134,11 @@ public class FixProposalTests
     [InlineData("src/Acme.Orders/Acme.Orders.csproj", FixReasons.CiFileDenied)]
     [InlineData("src/app/values.test.ts", FixReasons.CiFileDenied)]
     [InlineData("scripts/release.sh", FixReasons.CiFileDenied)]
+    [InlineData("azure-pipelines.yml", FixReasons.CiFileDenied)]
+    [InlineData("Jenkinsfile", FixReasons.CiFileDenied)]
+    [InlineData(".gitlab-ci.yml", FixReasons.CiFileDenied)]
+    [InlineData("web/vite.config.ts", FixReasons.CiFileDenied)]
+    [InlineData("jest.config.js", FixReasons.CiFileDenied)]
     [InlineData("../outside/values.ts", FixReasons.PathOutsideCheckout)]
     [InlineData("/etc/values.ts", FixReasons.PathOutsideCheckout)]
     public void PathRules_ApplyToEverySectionOfThePatch(string path, string reason)
@@ -151,6 +164,69 @@ public class FixProposalTests
     {
         AssertRejected(FixReasons.Binary, One("diff --git a/src/app/values.ts b/src/app/values.ts\nGIT binary patch\nliteral 0\n"));
         AssertRejected(FixReasons.Binary, One(Header() + GoodHunk, Content.Replace("line 3", "line\0 3")));
+    }
+
+    [Fact]
+    public void Crlf_KeepsEveryLineEnding_AndAddsLinesWithTheFileEnding()
+    {
+        var crlf = Content.Replace("\n", "\r\n");
+        Assert.Equal(crlf.Replace("line 10\r\n", "line ten\r\n"), One(Header() + GoodHunk, crlf).PatchedContent);
+
+        var mixed = Content.Replace("line 2\n", "line 2\r\n").Replace("line 15\n", "line 15\r\n");
+        var outcome = One(Header() + "@@ -9,3 +9,4 @@\n line 9\n-line 10\n+line ten\n+line ten b\n line 11\n", mixed);
+        Assert.Equal(mixed.Replace("line 10\n", "line ten\nline ten b\n"), outcome.PatchedContent);
+        Assert.Equal(3, outcome.ChangedLines);
+    }
+
+    [Fact]
+    public void Crlf_FileWithoutAFinalLineBreak_KeepsItsEndings()
+    {
+        var content = Content.Replace("\n", "\r\n").TrimEnd('\r', '\n');
+        var patch = Header() + "@@ -19,2 +19,2 @@\n line 19\n-line 20\n\\ No newline at end of file\n+line twenty\n\\ No newline at end of file\n";
+
+        Assert.Equal(content.Replace("line 20", "line twenty"), One(patch, content, finding: NewFinding(line: 20)).PatchedContent);
+    }
+
+    [Fact]
+    public void ApplyCheckFailed_ForAnInsertAfterALastLineWithoutALineBreak()
+    {
+        var content = Content.TrimEnd('\n');
+        AssertRejected(FixReasons.ApplyCheckFailed, One(Header() + "@@ -20,0 +21,1 @@\n+line 21\n", content, finding: NewFinding(line: 19)));
+        Assert.Equal(FixOutcome.Accepted, One(Header() + "@@ -20,0 +21,1 @@\n+line 21\n", finding: NewFinding(line: 19)).Status);
+    }
+
+    [Theory]
+    [InlineData("line\u0000 ten")]
+    [InlineData("line\r ten")]
+    [InlineData("line \u202Eten")]
+    [InlineData("line\u200B ten")]
+    [InlineData("line \u2066ten")]
+    public void UnsafeCharacter_InAnAddedLine(string added)
+    {
+        var patch = JsonSerializer.Serialize(new { fixes = new[] { new { findingId = Id, patch = Header() + "@@ -9,3 +9,3 @@\n line 9\n-line 10\n+" + added + "\n line 11\n" } } });
+
+        AssertRejected(FixReasons.UnsafeCharacter, FixProposal.Evaluate(new[] { new FixTarget(NewFinding(), Content) }, patch).Single());
+    }
+
+    [Fact]
+    public void OneFixPerFile_InARun()
+    {
+        var second = NewFinding(id: "fedcba9876543210fedcba9876543210", line: 12);
+        var targets = new[] { new FixTarget(NewFinding(), Content), new FixTarget(second, Content) };
+        var reply = Reply((Id, Header() + GoodHunk), (second.Id, Header() + "@@ -12,1 +12,1 @@\n-line 12\n+line twelve\n"));
+
+        var outcomes = FixProposal.Evaluate(targets, reply);
+
+        Assert.Equal(FixOutcome.Accepted, outcomes[0].Status);
+        AssertRejected(FixReasons.OneFixPerFile, outcomes[1]);
+        Assert.Null(outcomes[1].Patch);
+    }
+
+    [Fact]
+    public void FindingFile_IsTrimmed()
+    {
+        Assert.Equal(FixOutcome.Accepted, One(Header() + GoodHunk, finding: NewFinding(file: " " + File + " ")).Status);
+        Assert.Equal(FixReasons.PathDenied, FixPaths.Check(" .github/workflows/ci.yml ", new FixLimits()));
     }
 
     [Fact]
@@ -197,6 +273,7 @@ public class FixProposalTests
         var byFiles = FixProposal.Evaluate(targets, reply, new FixLimits { MaxFiles = 1 });
         Assert.Equal(FixOutcome.Accepted, byFiles[0].Status);
         AssertRejected(FixReasons.CapExceeded, byFiles[1]);
+        Assert.Null(byFiles[1].Patch);
 
         var byLines = FixProposal.Evaluate(targets, reply, new FixLimits { MaxChangedLines = 3 });
         Assert.Equal(FixOutcome.Accepted, byLines[0].Status);

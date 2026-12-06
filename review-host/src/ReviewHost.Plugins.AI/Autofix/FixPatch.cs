@@ -111,52 +111,67 @@ internal static class FixPatch
 
     /// <summary>
     /// Applies the hunks to <paramref name="content"/> exactly: every context and removed line must equal the line at its number, hunks must be in order
-    /// and must not overlap. No fuzz and no whitespace fix-up. Returns null when the patch does not apply. Line breaks are compared after <c>\r\n</c> is normalised.
+    /// and must not overlap, and a "No newline at end of file" marker must stand exactly where the file has no final line break. No fuzz and no whitespace
+    /// fix-up. Every unchanged line keeps its own line ending (<c>\n</c> or <c>\r\n</c>); an added line takes the ending of the file's first line.
+    /// Returns null when the patch does not apply.
     /// </summary>
     public static string? Apply(string content, IReadOnlyList<FixHunk> hunks)
     {
-        var normalised = content.Replace("\r\n", "\n");
-        var finalNewline = normalised.Length == 0 || normalised.EndsWith('\n');
-        var lines = FixPromptBuilder.SplitLines(normalised);
-        var output = new List<string>();
+        var lines = SplitKeepingEndings(content);
+        var eol = lines.Count > 0 && lines[0].End == "\r\n" ? "\r\n" : "\n";
+        var output = new List<(string Text, string End)>();
         var cursor = 0;
-        bool? newFinalNewline = null;
 
         foreach (var hunk in hunks)
         {
             var index = hunk.OldCount == 0 ? hunk.OldStart : hunk.OldStart - 1;
             if (index < cursor || index > lines.Count)
                 return null;
+            // An insertion after a last line that has no line break would have to change that line.
+            if (hunk.OldCount == 0 && index == lines.Count && lines.Count > 0 && lines[^1].End.Length == 0)
+                return null;
             output.AddRange(lines.Skip(cursor).Take(index - cursor));
-            FixHunkLine? lastNew = null;
-            var oldMarker = false;
             foreach (var line in hunk.Lines)
             {
-                if (line.Kind != '+')
+                if (line.Kind == '+')
                 {
-                    if (index >= lines.Count || !string.Equals(lines[index], line.Text, StringComparison.Ordinal))
-                        return null;
-                    oldMarker |= line.NoNewline;
-                    if (line.NoNewline && (index != lines.Count - 1 || finalNewline))
-                        return null;
-                    index++;
+                    output.Add((line.Text, line.NoNewline ? "" : eol));
+                    continue;
                 }
-                if (line.Kind != '-')
-                {
-                    output.Add(line.Text);
-                    lastNew = line;
-                }
+                if (index >= lines.Count || !string.Equals(lines[index].Text, line.Text, StringComparison.Ordinal) || line.NoNewline != (lines[index].End.Length == 0))
+                    return null;
+                if (line.Kind == ' ')
+                    output.Add(lines[index]);
+                index++;
             }
-            if (index == lines.Count && hunk.OldCount > 0 && !finalNewline && !oldMarker)
-                return null;
             cursor = index;
-            newFinalNewline = cursor == lines.Count ? !(lastNew?.NoNewline ?? !finalNewline) : null;
         }
 
         output.AddRange(lines.Skip(cursor));
-        var result = string.Join("\n", output);
-        var endsWithNewline = cursor == lines.Count && newFinalNewline.HasValue ? newFinalNewline.Value : finalNewline;
-        return output.Count > 0 && endsWithNewline ? result + "\n" : result;
+        // Only the last line of a file can lack a line break.
+        if (output.Take(Math.Max(0, output.Count - 1)).Any(line => line.End.Length == 0))
+            return null;
+        return string.Concat(output.Select(line => line.Text + line.End));
+    }
+
+    /// <summary>The lines of <paramref name="content"/>, each with its own ending: <c>\r\n</c>, <c>\n</c>, or empty for a last line without a line break.</summary>
+    internal static List<(string Text, string End)> SplitKeepingEndings(string content)
+    {
+        var lines = new List<(string Text, string End)>();
+        var start = 0;
+        while (start < content.Length)
+        {
+            var newline = content.IndexOf('\n', start);
+            if (newline < 0)
+            {
+                lines.Add((content[start..], ""));
+                break;
+            }
+            var crlf = newline > start && content[newline - 1] == '\r';
+            lines.Add((content[start..(crlf ? newline - 1 : newline)], crlf ? "\r\n" : "\n"));
+            start = newline + 1;
+        }
+        return lines;
     }
 
     private static string HeaderPath(string line)

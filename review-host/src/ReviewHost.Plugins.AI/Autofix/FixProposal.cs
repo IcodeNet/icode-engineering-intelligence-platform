@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ReviewHost.Contracts;
+using ReviewHost.Core;
 
 namespace ReviewHost.Plugins.Autofix;
 
@@ -61,15 +62,16 @@ public static class FixProposal
             }
             return new FixReply(patches, null);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
+            // A lone surrogate, escaped or raw, in a string or a property name ends up here: the reply is refused, never thrown.
             return new FixReply(empty, "not JSON");
         }
     }
 
     /// <summary>
     /// Validates the reply for every target. Ineligible findings are refused before the reply is read; each patch is then checked alone, and the run caps
-    /// (<see cref="FixLimits.MaxFiles"/> and <see cref="FixLimits.MaxChangedLines"/>) are applied to the accepted patches in the order of the targets.
+    /// (<see cref="FixLimits.MaxFiles"/> and <see cref="FixLimits.MaxChangedLines"/>) and the rule of one fix per file are applied to the accepted patches in the order of the targets.
     /// A patch for a finding id that is not a target is ignored.
     /// </summary>
     public static IReadOnlyList<FixOutcome> Evaluate(IReadOnlyList<FixTarget> targets, string? reply, FixLimits? limits = null)
@@ -102,10 +104,12 @@ public static class FixProposal
             var outcome = Validate(target, patch, limits);
             if (outcome.Status == FixOutcome.Accepted)
             {
+                // Each patch is checked against the file as the pull request has it, so a second fix to the same file in one run is not applied on top of the first.
                 var file = target.Finding.File.Trim();
-                var addsFile = !files.Contains(file);
-                if ((addsFile && files.Count + 1 > limits.MaxFiles) || total + outcome.ChangedLines > limits.MaxChangedLines)
-                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.CapExceeded, Detail = "run cap", PatchedContent = null };
+                if (files.Contains(file))
+                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.OneFixPerFile, Detail = "another finding of the run fixes this file", Patch = null, PatchedContent = null };
+                else if (files.Count + 1 > limits.MaxFiles || total + outcome.ChangedLines > limits.MaxChangedLines)
+                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.CapExceeded, Detail = "run cap", Patch = null, PatchedContent = null };
                 else
                 {
                     files.Add(file);
@@ -117,8 +121,8 @@ public static class FixProposal
         return outcomes;
     }
 
-    /// <summary>Validates one finding's patch against its file content. The finding is assumed eligible (see <see cref="FixEligibility"/>).</summary>
-    public static FixOutcome Validate(FixTarget target, string patch, FixLimits limits)
+    /// <summary>Validates one finding's patch against its file content. The finding is assumed eligible: only <see cref="Evaluate"/>, which checks <see cref="FixEligibility"/> first, calls it.</summary>
+    internal static FixOutcome Validate(FixTarget target, string patch, FixLimits limits)
     {
         var finding = target.Finding;
         FixOutcome Reject(string reason, string detail, int changed = 0) => new(finding.Id, FixOutcome.Rejected, reason, detail, changed, null, null);
@@ -145,6 +149,8 @@ public static class FixProposal
             return Reject(FixReasons.NoPatch, "the patch changes nothing");
         if (hunks.Any(h => h.Lines.Any(l => l.Kind == '+' && l.Text.Contains(RedactionMarker, StringComparison.Ordinal))))
             return Reject(FixReasons.RedactionMarker, "an added line holds a redaction marker", changed);
+        if (hunks.Any(h => h.Lines.Any(l => l.Kind == '+' && IsUnsafe(l.Text))))
+            return Reject(FixReasons.UnsafeCharacter, "an added line holds a NUL, a carriage return or an invisible character", changed);
 
         var line = finding.Line ?? 0;
         var low = line - limits.LineWindow;
@@ -168,6 +174,10 @@ public static class FixProposal
             return Reject(FixReasons.ApplyCheckFailed, "the patch does not apply cleanly", changed);
         return new FixOutcome(finding.Id, FixOutcome.Accepted, null, null, changed, patch, patched);
     }
+
+    /// <summary>True when an added line holds a NUL, a carriage return or a character that <see cref="TextNormaliser.StripInvisibleCharacters"/> removes (format and bidirectional controls).</summary>
+    private static bool IsUnsafe(string text) =>
+        text.Contains('\0') || text.Contains('\r') || !string.Equals(TextNormaliser.StripInvisibleCharacters(text), text, StringComparison.Ordinal);
 
     private static bool OnlyProperties(JsonElement element, params string[] names)
     {

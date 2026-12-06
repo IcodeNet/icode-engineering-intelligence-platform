@@ -43,6 +43,12 @@ public static class FixReasons
     public const string NoPatch = "no-patch";
 
     public const string OutsideFindingRange = "outside-finding-range";
+
+    /// <summary>An added line holds a NUL, a carriage return, or an invisible or bidirectional control character.</summary>
+    public const string UnsafeCharacter = "unsafe-character";
+
+    /// <summary>Another finding of the same run already has an accepted fix in the file; one fix per file per run.</summary>
+    public const string OneFixPerFile = "one-fix-per-file";
 }
 
 /// <summary>The limits of one fix run. The defaults are those of the design note: a window of 3 lines, 5 files and 100 lines per run, 40 lines per finding.</summary>
@@ -77,7 +83,8 @@ public static class FixPaths
         "**/Directory.Build.*", "**/Directory.Packages.props", "**/NuGet.config", "**/global.json", "**/*.sh", "**/*.ps1", "**/*.bat", "**/*.cmd",
         "**/conftest.py", "**/setup.py", "**/setup.cfg", "**/pyproject.toml", "**/tox.ini", "**/noxfile.py", "**/pytest.ini",
         "**/Dockerfile", "**/*.dockerfile", "**/docker-compose*.yml", "**/build.gradle*", "**/settings.gradle*", "**/pom.xml", "**/Rakefile",
-        "**/Gemfile", "**/Taskfile.yml", "**/justfile", ".husky/**", "**/scripts/**", "**/tools/**",
+        "**/Gemfile", "**/Taskfile.yml", "**/justfile", "**/azure-pipelines.yml", "**/Jenkinsfile", "**/.gitlab-ci.yml", "**/*.config.js", "**/*.config.ts",
+        ".husky/**", "**/scripts/**", "**/tools/**",
         "**/test/**", "**/tests/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*"
     ];
 
@@ -90,6 +97,7 @@ public static class FixPaths
     /// <summary>The reason a fix may not change <paramref name="path"/>, or null when it may.</summary>
     public static string? Check(string path, FixLimits limits)
     {
+        path = path.Trim();
         if (!IsContained(path))
             return FixReasons.PathOutsideCheckout;
         if (IsDenied(path))

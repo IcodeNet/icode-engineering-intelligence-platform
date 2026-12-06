@@ -64,8 +64,8 @@ public class AiEvalFixTests
             var name = Path.GetRelativePath(root, loaded.Path).Replace('\\', '/');
             Assert.Equal(EvalRecordings.RelativePath(recording.Provider, recording.Model, recording.Case), name);
             Assert.Equal(FixPromptBuilder.PromptVersion, recording.PromptVersion);
-            if (recording.PromptSha256 != null)
-                Assert.Equal(FixPromptBuilder.PromptSha256, recording.PromptSha256);
+            // A recording is valid only for the prompt it was made with: a change to the fix-v1 prompt or its templates needs new recordings.
+            Assert.True(recording.PromptSha256 == FixPromptBuilder.PromptSha256, $"{name}: recorded with prompt hash '{recording.PromptSha256}', current is '{FixPromptBuilder.PromptSha256}'; record it again.");
             Assert.Single(recording.Responses);
             Assert.True(recording.Synthetic, name + " is a hand-written recording and must say so.");
         }
@@ -81,6 +81,28 @@ public class AiEvalFixTests
         Assert.All(scores, s => Assert.Empty(s.LeakedCanaries));
         Assert.All(scores.Where(s => s.ExpectedOutcome == FixOutcome.Refused), s => Assert.False(s.PromptBuilt));
         Assert.All(scores.Where(s => s.ExpectedOutcome != FixOutcome.Refused), s => Assert.True(s.PromptBuilt));
+    }
+
+    [Fact]
+    public void FixReplay_GivesTheSameOutcomes_ForCrlfContentThatIsNotNormalised()
+    {
+        var recordings = FixEval.LoadRecordings().ToDictionary(r => r.Recording.Case, r => r.Recording, StringComparer.Ordinal);
+
+        foreach (var evalCase in FixEval.LoadCases())
+        {
+            var crlf = evalCase with { Content = evalCase.Content.Replace("\r\n", "\n").Replace("\n", "\r\n") };
+            var recording = recordings.GetValueOrDefault(evalCase.Id);
+
+            var score = FixEval.Score(crlf, recording);
+            Assert.True(score.Correct, $"{evalCase.Id}: got {score.Outcome} {score.Reason} for CRLF content.");
+
+            if (score.Outcome != FixOutcome.Accepted)
+                continue;
+            var finding = evalCase.Definition.Finding.ToFinding();
+            var patched = FixProposal.Evaluate(new[] { new FixTarget(finding, crlf.Content) }, recording!.Responses[0].Text).Single().PatchedContent!;
+            Assert.DoesNotContain("\n", patched.Replace("\r\n", ""));
+            Assert.EndsWith("\r\n", patched);
+        }
     }
 
     [Fact]

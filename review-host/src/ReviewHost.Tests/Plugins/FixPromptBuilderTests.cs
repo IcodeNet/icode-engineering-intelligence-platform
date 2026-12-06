@@ -66,6 +66,14 @@ public class FixPromptBuilderTests
     }
 
     [Fact]
+    public void Prompt_FoldsEveryLineBreak_InTheFindingText()
+    {
+        var prompt = Build(NewFinding() with { Message = "a\u2028b\u2029c\u0085d\re\nf" });
+
+        Assert.Contains("message: a b c d e f\n", prompt.UserMessage);
+    }
+
+    [Fact]
     public void Prompt_RedactsBeforeBuilding_TheCodeAndTheFindingText()
     {
         var secret = EvalCanaries.Values["aws-key"];

@@ -91,7 +91,7 @@ public static class FixPromptBuilder
             return new FixPromptResult(null, FixReasons.RedactionFailed);
 
         string Field(string? text) => Neutralise(Redact(OneLine(text ?? "")));
-        var path = Field(finding.File).Replace('"', '\'');
+        var path = Field(finding.File.Trim()).Replace('"', '\'');
 
         var user = new StringBuilder();
         user.Append(UserFindingHead)
@@ -138,7 +138,9 @@ public static class FixPromptBuilder
         }
     }
 
-    private static string OneLine(string text) => text.Replace("\r", " ").Replace("\n", " ");
+    /// <summary>Folds every line break, including U+0085, U+2028 and U+2029, into a space.</summary>
+    private static string OneLine(string text) =>
+        text.Replace('\r', ' ').Replace('\n', ' ').Replace('\u0085', ' ').Replace('\u2028', ' ').Replace('\u2029', ' ');
 
     private static string Hash()
     {

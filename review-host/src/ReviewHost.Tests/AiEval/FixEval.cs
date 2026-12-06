@@ -91,7 +91,8 @@ internal static class FixEval
             var definition = JsonSerializer.Deserialize<FixEvalCaseDefinition>(File.ReadAllText(Path.Combine(folder, "case.json")), EvalDataset.JsonOptions)
                 ?? throw new InvalidDataException("case.json is empty: " + folder);
             var used = new HashSet<string>(StringComparer.Ordinal);
-            var content = EvalCanaries.Expand(File.ReadAllText(Path.Combine(folder, "content.txt")).Replace("\r\n", "\n"), used);
+            // The content is used as it is on disk, line endings included, so the validator sees the bytes a checkout holds.
+            var content = EvalCanaries.Expand(File.ReadAllText(Path.Combine(folder, "content.txt")), used);
             cases.Add(new FixEvalCase(definition, folder, content, used.OrderBy(n => n, StringComparer.Ordinal).ToList()));
         }
         return cases;
