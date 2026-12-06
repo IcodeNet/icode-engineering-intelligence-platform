@@ -1,0 +1,7 @@
+import { Order } from "./order";
+
+let rate = 0.2;
+
+export function tax(order: Order): number {
+  return order.amount * rate;
+}

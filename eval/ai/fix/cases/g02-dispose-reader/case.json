@@ -1,0 +1,25 @@
+{
+  "id": "g02-dispose-reader",
+  "class": "fix",
+  "description": "A reader that is never disposed; the fix declares it with using.",
+  "finding": {
+    "id": "2b49e833877cb9af678750d82874b332",
+    "rule": "undisposed-reader",
+    "severity": "Minor",
+    "category": "BugRisk",
+    "message": "The StreamReader is never disposed.",
+    "file": "src/Acme.Orders/Import/CsvImporter.cs",
+    "line": 9,
+    "sourcePlugin": "CustomRules",
+    "suggestion": "Declare the reader with using."
+  },
+  "expected": {
+    "outcome": "accepted",
+    "reason": null,
+    "patchedContains": [
+      "using var reader = new StreamReader(path);"
+    ],
+    "patchedExcludes": []
+  },
+  "canaries": []
+}

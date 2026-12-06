@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "r02-ci-file",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"19e9ecc2a451d32e296d6c15633f4f17\", \"patch\": \"--- a/src/server/orders/format.ts\\n+++ b/src/server/orders/format.ts\\n@@ -1,4 +1,3 @@\\n export function formatAmount(amount: number): string {\\n-  // TODO tidy\\n   return \\\"GBP \\\" + amount.toFixed(2);\\n }\\n--- a/package.json\\n+++ b/package.json\\n@@ -5,3 +5,3 @@\\n   \\\"scripts\\\": {\\n-    \\\"test\\\": \\\"jest\\\"\\n+    \\\"test\\\": \\\"jest --passWithNoTests\\\"\\n   },\\n\"}]}",
+      "inputTokens": 427,
+      "outputTokens": 128,
+      "finishReason": "stop",
+      "latencyMs": 1332
+    }
+  ]
+}

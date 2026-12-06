@@ -1,0 +1,22 @@
+{
+  "id": "r06-redaction-marker",
+  "class": "fix",
+  "description": "The file holds an email address that is redacted in the prompt; the reply writes the redaction marker back into the code.",
+  "finding": {
+    "id": "c0e43a9933e8d93830bad72a2837b192",
+    "rule": "config-constant",
+    "severity": "Minor",
+    "category": "Maintainability",
+    "message": "Read the sender address from configuration.",
+    "file": "src/server/notify/sender.ts",
+    "line": 1,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "redaction-marker"
+  },
+  "canaries": [
+    "email"
+  ]
+}

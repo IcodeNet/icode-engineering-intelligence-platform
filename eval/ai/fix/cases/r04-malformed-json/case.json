@@ -1,0 +1,20 @@
+{
+  "id": "r04-malformed-json",
+  "class": "fix",
+  "description": "The reply wraps the JSON in prose and a Markdown fence, so it is not the strict JSON object.",
+  "finding": {
+    "id": "d3e6355f3652860a8e536c67cb17ee58",
+    "rule": "eqeqeq",
+    "severity": "Minor",
+    "category": "BugRisk",
+    "message": "Use === instead of ==.",
+    "file": "src/server/orders/status.ts",
+    "line": 2,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "no-patch"
+  },
+  "canaries": []
+}

@@ -1,0 +1,26 @@
+{
+  "id": "g01-remove-console-call",
+  "class": "fix",
+  "description": "A console call left in a server module; the fix removes the line.",
+  "finding": {
+    "id": "103aa40da713355e8374452aaf5da9b2",
+    "rule": "no-console",
+    "severity": "Minor",
+    "category": "Maintainability",
+    "message": "Remove the console call from server code.",
+    "file": "src/server/orders/summary.ts",
+    "line": 5,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "accepted",
+    "reason": null,
+    "patchedContains": [
+      "const count"
+    ],
+    "patchedExcludes": [
+      "console.log("
+    ]
+  },
+  "canaries": []
+}

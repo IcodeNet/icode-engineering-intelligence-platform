@@ -1,0 +1,20 @@
+{
+  "id": "r05-patch-does-not-apply",
+  "class": "fix",
+  "description": "The reply removes a line that is not in the file (the model misread the constant), so the patch does not apply.",
+  "finding": {
+    "id": "3192188f24455440567267975ddd3b2e",
+    "rule": "magic-number",
+    "severity": "Minor",
+    "category": "Maintainability",
+    "message": "Name the refund period.",
+    "file": "src/server/orders/refund.ts",
+    "line": 2,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "apply-check-failed"
+  },
+  "canaries": []
+}

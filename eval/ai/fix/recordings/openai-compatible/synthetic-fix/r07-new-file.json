@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "r07-new-file",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"939d701aeaddaa1254ec6b45b0e21e5b\", \"patch\": \"--- /dev/null\\n+++ b/src/server/orders/sum.ts\\n@@ -0,0 +1,3 @@\\n+export function sum(values: number[]): number {\\n+  return values.reduce((a, b) => a + b, 0);\\n+}\\n\"}]}",
+      "inputTokens": 429,
+      "outputTokens": 79,
+      "finishReason": "stop",
+      "latencyMs": 1139
+    }
+  ]
+}

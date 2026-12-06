@@ -1,0 +1,20 @@
+{
+  "id": "r01-outside-window",
+  "class": "fix",
+  "description": "The finding is on line 4 but the reply rewrites line 15, outside the window of 3 lines.",
+  "finding": {
+    "id": "94b6c0daa338752543d4cb957a2471b9",
+    "rule": "prefer-const",
+    "severity": "Minor",
+    "category": "Style",
+    "message": "cost is reassigned; keep let but initialise it once.",
+    "file": "src/server/orders/shipping.ts",
+    "line": 4,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "outside-finding-range"
+  },
+  "canaries": []
+}

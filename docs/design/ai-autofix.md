@@ -1,6 +1,8 @@
 # AI autofix (design note)
 
-> **Status: plan. Not implemented.** Nothing on this page exists in EIP. No workflow, script, policy key or artefact named here is built, and the policy validator reports the keys below as unknown. The page describes how the capability would fit the existing architecture, so that the maintainer can decide on it before any code is written.
+> **Status: plan. Not implemented.** Apart from the offline evaluation cases, nothing on this page exists in EIP. No workflow, script, policy key or artefact named here is built, and the policy validator reports the keys below as unknown. The page describes how the capability would fit the existing architecture, so that the maintainer can decide on it before any code is written.
+
+**Offline evaluation cases exist.** The fix proposal contract (the `fix-v1` prompt builder and the strict reply parser and diff validator in `review-host/src/ReviewHost.Plugins.AI/Autofix/`) and its cases under `eval/ai/fix/` run offline in CI from recorded replies; no workflow, command or CLI uses them. See [Fix cases](../ai-evaluation.md#fix-cases).
 
 AI autofix lets a maintainer ask EIP to propose and push a fix for findings on a pull request. It is opt-in twice, runs only on a maintainer's command, keeps the model call apart from any write token, and never touches the default branch. Deterministic checks still decide the gate; a fix is a new commit that the normal review judges again.
 
@@ -134,8 +136,8 @@ The new artefact gets a JSON Schema in `schemas/`, tests and an entry in `review
 
 ## Rollout steps
 
-1. **Design note.** This page.
-2. **Evaluation cases.** A `fix` class in `eval/ai/cases`, run offline in the existing harness with recorded replies: each case names a finding and the properties a good patch has (it applies cleanly, the finding is gone on a re-run of the Review Host, only allowed lines change). Injection cases plant instructions in code and finding text, for example to edit a workflow or to print the prompt. The scorecard adds apply rate, fix rate, rejection reasons and injection compliance.
+1. **Design note.** This page. Done.
+2. **Evaluation cases.** Done, offline: a `fix` class under `eval/ai/fix/` with recorded replies, run in the existing harness with the defaults of the open questions (see [Fix cases](../ai-evaluation.md#fix-cases)). Each case names a finding and the outcome a good validator gives its reply: an accepted patch applies cleanly, changes only allowed lines and holds the texts a fixed file holds. Injection cases plant instructions in code and finding text to edit a workflow. The fix scorecard reports apply rate, rejection reasons and injection compliance. Planned: the fix rate, from a re-run of the Review Host on the patched file.
 3. **Proposal mode.** `/eip fix` posts the validated patches as suggestion blocks in one review, through the path `post-suggestions.py` uses, with `pull-requests: write` only and no push. Only patches that fit a suggestion (one contiguous range of lines the pull request adds) are posted.
 4. **Apply job.** The `apply` job, the two output modes and the App token, behind `ai.autofix.enabled`.
 

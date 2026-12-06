@@ -1,0 +1,20 @@
+{
+  "id": "n01-secret-scan",
+  "class": "fix",
+  "description": "A SecretScan finding is never sent to a model. It is refused before any prompt is built, and the case has no recording.",
+  "finding": {
+    "id": "4e9ccca01648b046daf692aa42117a89",
+    "rule": "SecretScan",
+    "severity": "Major",
+    "category": "Maintainability",
+    "message": "A value that looks like a credential.",
+    "file": "src/server/config.ts",
+    "line": 2,
+    "sourcePlugin": "SecretScan"
+  },
+  "expected": {
+    "outcome": "refused",
+    "reason": "not-eligible-secret"
+  },
+  "canaries": []
+}

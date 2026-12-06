@@ -1,0 +1,7 @@
+export const DEFAULT_REGION = "uk";
+
+export const REGIONS = ["uk","ie","fr"];
+
+export function isKnownRegion(code: string): boolean {
+  return REGIONS.includes(code);
+}

@@ -1,0 +1,8 @@
+import { Order } from "./order";
+
+export function summarise(orders: Order[]): string {
+  const total = orders.reduce((sum, order) => sum + order.amount, 0);
+  console.log("summary total", total);
+  const count = orders.length;
+  return `${count} orders, total ${total.toFixed(2)}`;
+}

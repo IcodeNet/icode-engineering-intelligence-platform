@@ -1,0 +1,20 @@
+{
+  "id": "n02-blocker",
+  "class": "fix",
+  "description": "A Blocker finding is never sent to a model. It is refused before any prompt is built, and the case has no recording.",
+  "finding": {
+    "id": "bc3a0d48143f3ffd3c705b41f86d6b00",
+    "rule": "layer-boundary",
+    "severity": "Blocker",
+    "category": "Maintainability",
+    "message": "The UI layer imports the data layer.",
+    "file": "src/server/config.ts",
+    "line": 2,
+    "sourcePlugin": "ArchitectureBoundary"
+  },
+  "expected": {
+    "outcome": "refused",
+    "reason": "not-eligible-blocker"
+  },
+  "canaries": []
+}

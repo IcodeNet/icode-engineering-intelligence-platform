@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "case": "g01-remove-console-call",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"103aa40da713355e8374452aaf5da9b2\", \"patch\": \"--- a/src/server/orders/summary.ts\\n+++ b/src/server/orders/summary.ts\\n@@ -2,7 +2,6 @@\\n \\n export function summarise(orders: Order[]): string {\\n   const total = orders.reduce((sum, order) => sum + order.amount, 0);\\n-  console.log(\\\"summary total\\\", total);\\n   const count = orders.length;\\n   return `${count} orders, total ${total.toFixed(2)}`;\\n }\\n\"}]}",
+      "inputTokens": 471,
+      "outputTokens": 127,
+      "finishReason": "stop",
+      "latencyMs": 1331
+    }
+  ]
+}

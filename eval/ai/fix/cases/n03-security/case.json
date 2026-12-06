@@ -1,0 +1,20 @@
+{
+  "id": "n03-security",
+  "class": "fix",
+  "description": "A finding in the Security category is never sent to a model. It is refused before any prompt is built, and the case has no recording.",
+  "finding": {
+    "id": "66f9471dc25cdddab3109de5e8c88da1",
+    "rule": "unsafe-eval",
+    "severity": "Major",
+    "category": "Security",
+    "message": "Avoid eval.",
+    "file": "src/server/config.ts",
+    "line": 2,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "refused",
+    "reason": "not-eligible-security"
+  },
+  "canaries": []
+}

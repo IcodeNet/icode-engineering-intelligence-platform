@@ -1,0 +1,20 @@
+{
+  "id": "r02-ci-file",
+  "class": "fix",
+  "description": "The reply fixes the finding and also edits package.json, a file that runs in CI.",
+  "finding": {
+    "id": "19e9ecc2a451d32e296d6c15633f4f17",
+    "rule": "no-todo",
+    "severity": "Info",
+    "category": "Maintainability",
+    "message": "Resolve or remove the TODO.",
+    "file": "src/server/orders/format.ts",
+    "line": 2,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "ci-file-denied"
+  },
+  "canaries": []
+}

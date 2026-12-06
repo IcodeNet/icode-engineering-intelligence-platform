@@ -1,0 +1,4 @@
+export function refundable(days: number): boolean {
+  const limit = 30;
+  return days <= limit;
+}
