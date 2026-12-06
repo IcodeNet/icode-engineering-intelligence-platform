@@ -90,8 +90,9 @@ public static class FixPromptBuilder
         if (code == SecretRedactionService.TimeoutMarker || codeLines.Length != excerpt.Split('\n').Length)
             return new FixPromptResult(null, FixReasons.RedactionFailed);
 
-        // Redact before folding line breaks, so that a pattern that spans a line break still matches.
-        string Field(string? text) => Neutralise(OneLine(Redact(text ?? "")));
+        // Redact before folding line breaks, so that a pattern that spans a line break still matches, and again after, so that a pattern that
+        // matches only the folded text (a space where a line break stood) matches too.
+        string Field(string? text) => Neutralise(Redact(OneLine(Redact(text ?? ""))));
         var path = Field(finding.File.Trim()).Replace('"', '\'');
 
         var user = new StringBuilder();
