@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/fix-summary.schema.json",
+  "title": "EIP fix-summary.json",
+  "description": "fix-summary.json: the record of one ReviewHost --fix run (docs/design/ai-autofix.md, Records): the outcome per finding id with its reason code and the AI record, with no pull request content (no rule, path, message, code or patch). It never holds the endpoint, the key or the prompt. Property names are PascalCase. A property that does not apply is written as null. Schema version note: this schema describes fix-summary.json at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of SchemaVersion and ignore properties you do not know. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.0",
+  "type": "object",
+  "properties": {
+    "SchemaVersion": {
+      "description": "Schema version of this file. Currently \"1.0\". Match on the major part only.",
+      "type": "string"
+    },
+    "Mode": {
+      "description": "The output mode: proposal (step 3: proposals only, no contents write and no push).",
+      "type": "string"
+    },
+    "Status": {
+      "description": "completed, or refused when the run stopped before any call (see Reason).",
+      "type": "string"
+    },
+    "Reason": {
+      "description": "Why the run was refused: no-eligible-finding, ai-disabled, policy-not-base, findings-unreadable, head-moved, or an Ai.Reason code of a governance refusal (provider-not-allowed, model-not-allowed, host-not-allowed, governance-invalid, cost-rates-missing, not-configured); null when completed.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "Repository": {
+      "description": "owner/name from findings.json; null when unknown.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "PullRequest": {
+      "description": "The pull request number from findings.json; null when unknown.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "HeadSha": {
+      "description": "The head commit of the review run whose findings.json was read.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "RequestedBy": {
+      "description": "The login of the maintainer who asked for the fix, when the caller passes one; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "Result": {
+      "description": "The commit or pull request that a push made; always null in proposal mode.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "Ai": {
+      "$ref": "#/$defs/ai",
+      "description": "The AI record of the fix run, as in fix-proposals.json."
+    },
+    "Accepted": {
+      "description": "Findings with an accepted patch.",
+      "type": "integer"
+    },
+    "Rejected": {
+      "description": "Findings rejected, ineligible ones included.",
+      "type": "integer"
+    },
+    "Findings": {
+      "description": "One entry per requested finding, with no rule, path, detail or patch.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "FindingId": {
+            "description": "The v2 fingerprint of the finding.",
+            "type": "string"
+          },
+          "Status": {
+            "description": "accepted or rejected.",
+            "type": "string"
+          },
+          "Reason": {
+            "description": "The reason code of a rejected finding, as in fix-proposals.json; null when accepted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ChangedLines": {
+            "description": "Added plus removed lines of the patch; 0 when no patch was read.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "FindingId",
+          "Status",
+          "ChangedLines"
+        ]
+      }
+    }
+  },
+  "required": [
+    "SchemaVersion",
+    "Mode",
+    "Status",
+    "Ai",
+    "Accepted",
+    "Rejected",
+    "Findings"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "ai": {
+      "description": "The AI record of the fix run, with the meaning of the fields of the Ai block of run-summary.json. It never holds the endpoint, the key or the prompt.",
+      "type": "object",
+      "properties": {
+        "Status": {
+          "description": "disabled (ai.enabled is false), skipped (no call was made), completed (at least one call returned a reply) or failed (every call failed).",
+          "type": "string"
+        },
+        "Reason": {
+          "description": "An Ai.Reason code (docs/wiki/Troubleshooting.md): why no call was made (for example provider-not-allowed, cost-rates-missing, not-configured), why calls stopped (cost-cap, deadline) or why the last call failed (timeout, provider-error, http-<status>); null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Provider": {
+          "description": "The provider label, for example azure-openai. Never an endpoint URL or a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Model": {
+          "description": "The model or deployment name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "PromptVersion": {
+          "description": "The version of the fix prompt, for example fix-v1.",
+          "type": "string"
+        },
+        "PromptSha256": {
+          "description": "SHA-256 (lower-case hex) of the fix prompt's system prompt and user-message templates, not of the pull request content.",
+          "type": "string"
+        },
+        "Calls": {
+          "description": "Requests sent to the provider, failed ones included; one per eligible finding at most.",
+          "type": "integer"
+        },
+        "InputTokens": {
+          "description": "Input tokens summed over the calls; null when no call reported usage.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "OutputTokens": {
+          "description": "Output tokens summed over the calls; null when no call reported usage.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "EstimatedCost": {
+          "description": "Tokens times the policy rates, divided by one million; null unless both rates are set and usage was reported.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "Currency": {
+          "description": "The currency of EstimatedCost (ai.costCurrency); null when the cost is null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "Redactions": {
+          "description": "Values replaced in the finding texts and code excerpts before any request was built.",
+          "type": "integer"
+        },
+        "Chain": {
+          "description": "Always null: the fix run calls only the provider of the policy and does not try ai.fallback entries.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "Status",
+        "PromptVersion",
+        "PromptSha256",
+        "Calls",
+        "Redactions"
+      ]
+    }
+  }
+}
