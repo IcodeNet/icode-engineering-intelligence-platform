@@ -18,6 +18,9 @@ internal static class FixPatch
 {
     private static readonly string[] ModePrefixes = ["old mode ", "new mode ", "new file mode ", "deleted file mode "];
 
+    // A link mode at the end of a mode or index line, with optional leading zeros and plus sign ("120000", "0120000", "+120000") and trailing white space.
+    private static readonly Regex LinkMode = new(@"\s\+?0*120000\s*$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     private static readonly Regex HunkHeader = new(@"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public static FixPatchParse Parse(string patch) => Parse(patch, HunkHeader.Match);
@@ -45,10 +48,11 @@ internal static class FixPatch
         FixPatchParse Fail(string reason, string detail) => new(files, reason, detail);
 
         // A symbolic link or a binary patch is named for what it is, wherever its header line stands.
-        // An edit of an existing link carries its mode only on the index line ("index <a>..<b> 120000"); trailing white space and a carriage return are ignored.
+        // An edit of an existing link carries its mode only on the index line ("index <a>..<b> 120000"); leading zeros, a plus sign, trailing white space and a
+        // carriage return are ignored.
         // This reads only what the patch claims. The apply step checks the real file mode in the checkout before it writes.
         if (lines.Any(l => (ModePrefixes.Any(prefix => l.StartsWith(prefix, StringComparison.Ordinal)) || l.StartsWith("index ", StringComparison.Ordinal))
-                && l.TrimEnd().EndsWith(" 120000", StringComparison.Ordinal)))
+                && LinkMode.IsMatch(l)))
             return Fail(FixReasons.Symlink, "symbolic link");
         if (lines.Any(l => l.StartsWith("GIT binary patch", StringComparison.Ordinal) || l.StartsWith("Binary files ", StringComparison.Ordinal)))
             return Fail(FixReasons.Binary, "binary patch");

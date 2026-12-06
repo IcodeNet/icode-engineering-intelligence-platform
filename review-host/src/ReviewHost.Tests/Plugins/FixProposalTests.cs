@@ -211,11 +211,29 @@ public class FixProposalTests
     [InlineData("// note\u2028evil();")]
     [InlineData("// note\u2029evil();")]
     [InlineData("// note\u0085evil();")]
+    [InlineData("line \u001B[2Kten")]
+    [InlineData("line\u0008 ten")]
+    [InlineData("line\u007F ten")]
+    [InlineData("line\u0080 ten")]
+    [InlineData("line\u009B ten")]
+    [InlineData("line\u009F ten")]
+    [InlineData("line\u0001 ten")]
+    [InlineData("line\u001F ten")]
+    [InlineData("var \u115F = 1;")]
+    [InlineData("var \u1160 = 1;")]
+    [InlineData("var \u3164 = 1;")]
+    [InlineData("var \uFFA0 = 1;")]
     public void UnsafeCharacter_InAnAddedLine(string added)
     {
         var patch = JsonSerializer.Serialize(new { fixes = new[] { new { findingId = Id, patch = Header() + "@@ -9,3 +9,3 @@\n line 9\n-line 10\n+" + added + "\n line 11\n" } } });
 
         AssertRejected(FixReasons.UnsafeCharacter, FixProposal.Evaluate(new[] { new FixTarget(NewFinding(), Content) }, patch).Single());
+    }
+
+    [Fact]
+    public void Tab_InAnAddedLine_IsAccepted()
+    {
+        Assert.Equal(FixOutcome.Accepted, One(Header() + "@@ -9,3 +9,3 @@\n line 9\n-line 10\n+\tline ten\n line 11\n").Status);
     }
 
     [Fact]
@@ -275,11 +293,27 @@ public class FixProposalTests
     }
 
     [Theory]
+    [InlineData("index 1111111..2222222 1120000\n")]
+    [InlineData("index 1111111..2222222 0100644\n")]
+    [InlineData("index 1111111..2222222 +100644\n")]
+    [InlineData("index 1111111..2120000\n")]
+    public void Symlink_NotForOtherModesOrIds(string indexLine)
+    {
+        Assert.Equal(FixOutcome.Accepted, One("diff --git a/src/app/values.ts b/src/app/values.ts\n" + indexLine + Header() + GoodHunk).Status);
+    }
+
+    [Theory]
     [InlineData("index 1111111..2222222 120000 \n")]
     [InlineData("index 1111111..2222222 120000\t \n")]
     [InlineData("index 1111111..2222222 120000\r\r\n")]
     [InlineData("index 1111111..2222222 120000\r\n")]
     [InlineData("new mode 120000 \r\r\n")]
+    [InlineData("index 1111111..2222222 0120000\n")]
+    [InlineData("index 1111111..2222222 000120000\n")]
+    [InlineData("index 1111111..2222222 +120000\n")]
+    [InlineData("index 1111111..2222222 +0120000 \r\n")]
+    [InlineData("new mode 0120000\n")]
+    [InlineData("old mode +120000\n")]
     public void Symlink_IgnoresTrailingWhiteSpaceAndACarriageReturn_OnTheModeLine(string modeLine)
     {
         AssertRejected(FixReasons.Symlink, One("diff --git a/src/app/values.ts b/src/app/values.ts\n" + modeLine + Header() + GoodHunk));
