@@ -14,30 +14,30 @@ patterns, then compared with what the Markdown pages state:
      secret is documented, no documented one is missing from the workflow, and
      the deprecated inputs are the ones the page calls deprecated. The `with:`
      and `secrets:` keys of every workflow call in the docs must exist.
-  2b. The inputs and secrets of eip-findings-to-workitems.yml against the tables
+  3. The inputs and secrets of eip-findings-to-workitems.yml against the tables
      of section 14 of the same page, and the `with:` and `secrets:` keys of every
      call of that workflow in the docs.
-  3. Composite action inputs and outputs (action.yml) against the tables of the
+  4. Composite action inputs and outputs (action.yml) against the tables of the
      "Use as a step" section, and the `with:` keys of every action call in the docs.
-  4. AI audit reason codes (`AiAuditReasons` in AiAudit.cs) against the
+  5. AI audit reason codes (`AiAuditReasons` in AiAudit.cs) against the
      `Ai.Reason` tables of docs/wiki/Troubleshooting.md.
-  5. Policy top-level sections (policy.schema.json) against the list in the
+  6. Policy top-level sections (policy.schema.json) against the list in the
      overlay section of docs/wiki/Policy-cookbook.md.
-  6. Provider names and key variables (AiClientFactory.cs) against the
+  7. Provider names and key variables (AiClientFactory.cs) against the
      provider tables of docs/ai-providers.md, and every `ai.provider: <name>`
      written in the docs.
-  7. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
+  8. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
      of each file against the version its writer stamps (findings.json and
      routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
      `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`;
      dashboard-record.json: `DashboardRecordWriter.SchemaVersion`; the
      baseline decisions file: `SCHEMA_VERSION` of eip-baseline-command.py), and
      each `$id` against the file's path in the repository.
-  8. The version table of docs/schema-versioning.md: one row per versioned
+  9. The version table of docs/schema-versioning.md: one row per versioned
      artefact (including outcomes.json, delivery.json and the policy file) with
      the version that the code writes.
-  9. The artefact table of docs/artefact-schemas.md: one row per run artefact
-     with a published schema, with the version that its writer stamps.
+  10. The artefact table of docs/artefact-schemas.md: one row per run artefact
+      with a published schema, with the version that its writer stamps.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
