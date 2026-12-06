@@ -1,0 +1,64 @@
+# Self-test for the reusable dashboard issue workflow: calls .github/workflows/eip-dashboard-issue.yml from this
+# repository in dry-run mode, so a pull request runs its own version end to end against EIP's own checkout without
+# writing an issue. The assert job checks the uploaded body and the workflow's outputs.
+name: EIP dashboard issue self-test
+
+on:
+  # No branch filter, so a pull request based on another pull request's branch is tested too.
+  pull_request:
+    paths:
+      - .github/workflows/eip-dashboard-issue.yml
+      - .github/workflows/eip-dashboard-issue-self-test.yml
+      - .github/scripts/eip-dashboard-issue.py
+      - .github/scripts/eip_markdown.py
+      - reporting/repo-health/default_report.py
+
+# A called workflow gets at most the permissions its caller grants, and the job of eip-dashboard-issue.yml
+# requests these two. The dry run writes nothing.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dashboard:
+    name: Reusable dashboard issue (self-test, dry run)
+    # Fork PRs and Dependabot PRs get a read-only token; they are skipped like the review self-test.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    uses: ./.github/workflows/eip-dashboard-issue.yml
+    with:
+      eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      dry-run: true
+
+  assert:
+    name: Assert dashboard issue body
+    needs: dashboard
+    if: ${{ needs.dashboard.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Download the body
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eip-dashboard-issue
+          path: ${{ runner.temp }}/dashboard
+
+      - name: Check the marker, the layout, the size and that no checkbox is left
+        env:
+          ISSUE_URL: ${{ needs.dashboard.outputs.issue-url }}
+          DRY_RUN: ${{ needs.dashboard.outputs.dry-run }}
+        run: |
+          set -euo pipefail
+          body="${RUNNER_TEMP}/dashboard/body.md"
+          [[ -s "${body}" && -s "${RUNNER_TEMP}/dashboard/full.md" ]] || { echo "::error::body.md or full.md is missing"; exit 1; }
+          [[ "$(head -n 1 "${body}")" == "<!-- eip-dashboard v1 -->" ]] || { echo "::error::line 1 is not the marker"; exit 1; }
+          grep -qx '## Needs you now' "${body}" || { echo "::error::no Needs you now section"; exit 1; }
+          grep -Eq '^<summary><b>Repo health: [0-9]+/100</b>' "${body}" || { echo "::error::no repo health summary line"; exit 1; }
+          if grep -Eq '^\s*([-*+]|[0-9]+[.)])\s+\[[ xX]\]' "${body}"; then echo "::error::the body has a checkbox"; exit 1; fi
+          [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::the body is over 60000 bytes"; exit 1; }
+          [[ "${DRY_RUN}" == "true" && -z "${ISSUE_URL}" ]] || { echo "::error::a dry run wrote an issue: ${ISSUE_URL}"; exit 1; }
+          echo "ok: $(wc -c < "${body}") bytes"

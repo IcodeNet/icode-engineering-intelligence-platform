@@ -40,7 +40,9 @@ patterns, then compared with what the Markdown pages state:
       with a published schema, with the version that its writer stamps.
   11. The inputs of eip-repo-health.yml against the Inputs table of
       reporting/repo-health/README.md, and the `with:` keys of every call of
-      that workflow in the docs and in docs/repo-health-template.yml.
+      that workflow in the docs and in docs/repo-health-template.yml; the same
+      for eip-dashboard-issue.yml, docs/dashboard-issue.md and
+      docs/dashboard-issue-template.yml.
   12. The release pins of the caller templates: the version comment of the
       `uses:` line in docs/repo-health-template.yml, in the set-up block of
       reporting/repo-health/README.md, in docs/dashboard-aggregate-template.yml,
@@ -97,6 +99,9 @@ REPO_HEALTH_WORKFLOW = ".github/workflows/eip-repo-health.yml"
 REPO_HEALTH_DOC = "reporting/repo-health/README.md"
 REPO_HEALTH_TEMPLATE = "docs/repo-health-template.yml"
 DASHBOARD_TEMPLATE = "docs/dashboard-aggregate-template.yml"
+DASHBOARD_ISSUE_WORKFLOW = ".github/workflows/eip-dashboard-issue.yml"
+DASHBOARD_ISSUE_DOC = "docs/dashboard-issue.md"
+DASHBOARD_ISSUE_TEMPLATE = "docs/dashboard-issue-template.yml"
 BASELINE_COMMAND_TEMPLATE = "docs/baseline-command-template.yml"
 BASELINE_DECISIONS_DOC = "docs/baseline-decisions.md"
 CHANGELOG = "CHANGELOG.md"
@@ -519,13 +524,14 @@ def check_workitems_workflow(root, problems):
                 problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {WORKITEMS_WORKFLOW} does not define")
 
 
-def check_repo_health_workflow(root, problems):
-    lines = read_lines(root, REPO_HEALTH_WORKFLOW)
+def check_called_inputs(root, problems, workflow, doc_path, template):
+    """The inputs of a called workflow against the Inputs table of its page, and every call of it in the docs."""
+    lines = read_lines(root, workflow)
     call = next((i for i, line in enumerate(lines) if re.match(r"^  workflow_call:\s*$", line)), None)
     if call is None:
-        fail(REPO_HEALTH_WORKFLOW, None, "the workflow_call trigger")
-    inputs = yaml_block_keys(lines[call:], REPO_HEALTH_WORKFLOW, r"^    inputs:\s*$", 6)
-    doc = doc_lines(root, REPO_HEALTH_DOC)
+        fail(workflow, None, "the workflow_call trigger")
+    inputs = yaml_block_keys(lines[call:], workflow, r"^    inputs:\s*$", 6)
+    doc = doc_lines(root, doc_path)
     documented = {}
     for heading, header, rows in tables(doc):
         if heading == "Inputs" and header and header[0].lower() == "input":
@@ -533,19 +539,28 @@ def check_repo_health_workflow(root, problems):
                 for name in ticks(cells[0]):
                     documented[name] = number
     if not documented:
-        fail(REPO_HEALTH_DOC, None, "the input table under the '## Inputs' heading")
+        fail(doc_path, None, "the input table under the '## Inputs' heading")
     for name, info in inputs.items():
         if name not in documented:
-            problems.append(f"{REPO_HEALTH_WORKFLOW}:{info['line'] + call}: workflow input `{name}` is not in the Inputs table of {REPO_HEALTH_DOC}")
+            problems.append(f"{workflow}:{info['line'] + call}: workflow input `{name}` is not in the Inputs table of {doc_path}")
     for name, number in documented.items():
         if name not in inputs:
-            problems.append(f"{REPO_HEALTH_DOC}:{number}: documents workflow input `{name}`, which {REPO_HEALTH_WORKFLOW} does not define")
-    for path in doc_files(root) + [Path(root) / REPO_HEALTH_TEMPLATE]:
+            problems.append(f"{doc_path}:{number}: documents workflow input `{name}`, which {workflow} does not define")
+    called = re.escape(workflow.rsplit("/", 1)[-1])
+    for path in doc_files(root) + [Path(root) / template]:
         text = path.read_text(encoding="utf-8").splitlines()
-        for section_name, key, number in called_keys(text, r"eip-repo-health\.yml"):
+        for section_name, key, number in called_keys(text, called):
             if section_name == "secrets" or key not in inputs:
                 if IGNORE_MARKER not in text[number - 1]:
-                    problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {REPO_HEALTH_WORKFLOW} does not define")
+                    problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {workflow} does not define")
+
+
+def check_repo_health_workflow(root, problems):
+    check_called_inputs(root, problems, REPO_HEALTH_WORKFLOW, REPO_HEALTH_DOC, REPO_HEALTH_TEMPLATE)
+
+
+def check_dashboard_issue_workflow(root, problems):
+    check_called_inputs(root, problems, DASHBOARD_ISSUE_WORKFLOW, DASHBOARD_ISSUE_DOC, DASHBOARD_ISSUE_TEMPLATE)
 
 
 def latest_release(root):
@@ -764,7 +779,7 @@ def check_schemas_page(root, problems):
         problems.append(f"{SCHEMAS_DOC}: the artefact table has no row for {name}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_repo_health_workflow, check_template_pins, check_action, check_reasons, check_policy_sections, check_providers)
+CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_repo_health_workflow, check_dashboard_issue_workflow, check_template_pins, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):

@@ -1,0 +1,20 @@
+# EIP dashboard issue: one living status issue per repository. Copy to .github/workflows/eip-dashboard-issue.yml,
+# replace both <sha> with the full commit SHA of the first EIP release tag that contains eip-dashboard-issue.yml (or
+# a later one) and put that tag in the comment, commit, then run it once from the Actions tab.
+# See docs/dashboard-issue.md.
+name: EIP dashboard issue
+
+on:
+  schedule:
+    - cron: "23 5 * * *" # daily at 05:23 UTC, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read # check out the repository
+  issues: write  # create the label, create, edit, reopen and pin the issue
+
+jobs:
+  dashboard:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # <release tag>
+    with:
+      eip-ref: <sha>
