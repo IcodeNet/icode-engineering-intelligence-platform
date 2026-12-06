@@ -55,7 +55,7 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
 
     def test_job_permissions_are_least_privilege(self):
         self.assertEqual(list(JOBS), ["check", "record", "reply-rejected", "explain"])
-        self.assertEqual(JOBS["check"]["permissions"], {"actions": "read", "pull-requests": "read"})
+        self.assertEqual(JOBS["check"]["permissions"], {"actions": "read", "contents": "read", "pull-requests": "read"})
         self.assertEqual(JOBS["record"]["permissions"], {"contents": "write", "pull-requests": "write"})
         self.assertEqual(JOBS["reply-rejected"]["permissions"], {"pull-requests": "write"})
         self.assertEqual(JOBS["explain"]["permissions"], {"pull-requests": "write"})

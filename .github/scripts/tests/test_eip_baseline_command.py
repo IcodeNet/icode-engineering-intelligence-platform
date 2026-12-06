@@ -85,7 +85,16 @@ def review_run(**extra):
     return run
 
 
-def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_repo=None, runs=None):
+WORKFLOW_BLOB = "d" * 40
+CONTENTS = f"repos/{REPO}/contents/.github/workflows/eip-review.yml?ref="
+
+
+def blob(sha=WORKFLOW_BLOB):
+    return {"type": "file", "path": ".github/workflows/eip-review.yml", "sha": sha}
+
+
+def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_repo=None, runs=None,
+             head_blob=None, default_blob=None):
     if permission is None:
         permission = {"permission": "write", "role_name": "write"}
     if head_repo is None:
@@ -100,7 +109,10 @@ def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_
                                  {"Rule": "Arch", "fingerprintV2": OTHER_FP}])
     return FakeGh({
         ("GET", f"repos/{REPO}/collaborators/"): permission,
-        ("GET", f"repos/{REPO}/pulls/7"): {"state": state, "head": {"sha": HEAD, "repo": head_repo}},
+        ("GET", f"repos/{REPO}/pulls/7"): {"state": state, "head": {"sha": HEAD, "repo": head_repo},
+                                           "base": {"ref": "main", "repo": {"full_name": REPO, "default_branch": "main"}}},
+        ("GET", CONTENTS + HEAD): blob() if head_blob is None else head_blob,
+        ("GET", CONTENTS + "main"): blob() if default_blob is None else default_blob,
         ("GET", f"repos/{REPO}/actions/runs?head_sha={HEAD}"): {"workflow_runs": runs},
         ("GET", f"repos/{REPO}/actions/runs/5/artifacts"): {"artifacts": artefacts},
     }, artefact)
@@ -229,7 +241,7 @@ class CheckModeTests(unittest.TestCase):
         gh = check_gh()
         run_check(gh, check_env(f"/eip accept {FP}"))
         paths = [c[1] for c in gh.calls]
-        self.assertIn(f"repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&status=completed&per_page=100", paths)
+        self.assertIn(f"repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&status=completed&per_page=100&page=1", paths)
         self.assertIn(f"repos/{REPO}/actions/runs/5/artifacts?name=eip-findings&per_page=100", paths)
         self.assertFalse([p for p in paths if p.startswith(f"repos/{REPO}/actions/artifacts?")])
 
@@ -248,7 +260,9 @@ class CheckModeTests(unittest.TestCase):
     def test_forged_artefact_from_another_workflow_is_refused(self):
         # A workflow added on the pull request's branch runs on the head commit and uploads its own eip-findings.
         for path in (".github/workflows/forge.yml", ".github/workflows/eip-review.yml.bak", "eip-review.yml",
-                     ".github/workflows/sub/eip-review.yml", None, 5):
+                     ".github/workflows/sub/eip-review.yml", ".github/workflows/eip-review.yml@evil.yml",
+                     ".github/workflows/eip-review.yml@refs/heads/feature-x", ".github/workflows/eip-review.yml ",
+                     ".GITHUB/workflows/eip-review.yml", None, 5):
             gh = check_gh(runs=[review_run(path=path)])
             out = run_check(gh, check_env(f"/eip dismiss {FP} reason"))
             self.assertEqual((out["outcome"], out["code"]), ("rejected", "no-review-run"), path)
@@ -277,15 +291,17 @@ class CheckModeTests(unittest.TestCase):
         for conclusion in ("success", "failure"):
             out = run_check(check_gh(runs=[review_run(conclusion=conclusion)]), check_env(f"/eip accept {FP}"))
             self.assertEqual((out["outcome"], out["head-sha"]), ("accepted", HEAD), conclusion)
-        out = run_check(check_gh(runs=[review_run(path=".github/workflows/eip-review.yml@refs/heads/feature-x")]), check_env(f"/eip accept {FP}"))
-        self.assertEqual(out["outcome"], "accepted")
 
     def test_review_workflow_input_selects_the_run(self):
         runs = [review_run(path=".github/workflows/quality.yaml")]
         env = {**check_env(f"/eip accept {FP}"), "EIP_REVIEW_WORKFLOW": ".github/workflows/quality.yaml"}
-        self.assertEqual(run_check(check_gh(runs=runs), env)["outcome"], "accepted")
+        gh = check_gh(runs=runs)
+        gh.answers[("GET", f"repos/{REPO}/contents/.github/workflows/quality.yaml?ref=")] = blob()
+        self.assertEqual(run_check(gh, env)["outcome"], "accepted")
         # A run of the default path is then refused.
-        self.assertEqual(run_check(check_gh(), env)["code"], "no-review-run")
+        gh = check_gh()
+        gh.answers[("GET", f"repos/{REPO}/contents/.github/workflows/quality.yaml?ref=")] = blob()
+        self.assertEqual(run_check(gh, env)["code"], "no-review-run")
         # An empty value means the default.
         self.assertEqual(run_check(check_gh(), {**env, "EIP_REVIEW_WORKFLOW": ""})["outcome"], "accepted")
 
@@ -294,6 +310,55 @@ class CheckModeTests(unittest.TestCase):
                       ".github/workflows/a b.yml", ".github/workflows/x.yml\n"):
             with self.assertRaises(cmd.ConfigError, msg=value):
                 run_check(check_gh(), {**check_env(f"/eip accept {FP}"), "EIP_REVIEW_WORKFLOW": value})
+
+    def test_identical_review_workflow_blob_is_accepted(self):
+        gh = check_gh()
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["outcome"], "accepted")
+        paths = [c[1] for c in gh.calls]
+        self.assertIn(CONTENTS + HEAD, paths)
+        self.assertIn(CONTENTS + "main", paths)
+
+    def test_changed_review_workflow_is_refused_before_any_artefact_is_read(self):
+        # The pull request edits its own copy of the review workflow, which a pull_request run uses before any review.
+        gh = check_gh(head_blob=blob("e" * 40))
+        out = run_check(gh, check_env(f"/eip dismiss {FP} reason"))
+        self.assertEqual((out["outcome"], out["code"]), ("rejected", "review-workflow-changed"))
+        self.assertFalse([c for c in gh.calls if "actions/" in c[1] or c[0] == "DOWNLOAD"])
+        self.assertEqual(gh.writes(), [])
+
+    def test_missing_review_workflow_is_refused(self):
+        not_a_file = {"type": "dir", "sha": WORKFLOW_BLOB}
+        for head_blob, default_blob in ((False, None), (None, False), (not_a_file, None), (blob("x"), None), (blob(None), blob(None))):
+            # False stands for a 404 (get_optional answers None).
+            gh = check_gh(head_blob=head_blob, default_blob=default_blob)
+            for key, value in ((CONTENTS + HEAD, head_blob), (CONTENTS + "main", default_blob)):
+                if value is False:
+                    del gh.answers[("GET", key)]
+            out = run_check(gh, check_env(f"/eip accept {FP}"))
+            self.assertEqual(out["code"], "review-workflow-changed", (head_blob, default_blob))
+
+    def test_missing_default_branch_is_refused(self):
+        gh = check_gh()
+        gh.answers[("GET", f"repos/{REPO}/pulls/7")] = {"state": "open", "head": {"sha": HEAD, "repo": {"full_name": REPO}}}
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "review-workflow-changed")
+
+    def test_changed_review_workflow_reply_says_why(self):
+        body = cmd.run_reply(FakeGh(), {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "review-workflow-changed",
+                                        "EIP_VERB": "accept", "EIP_FINGERPRINT": FP})
+        self.assertIn("is not the same file as on the default branch", body)
+
+    def test_runs_are_read_across_pages(self):
+        filler = [review_run(id=100 + n, path=".github/workflows/other.yml") for n in range(cmd.RUNS_PAGE_SIZE)]
+        gh = check_gh()
+        runs_key = ("GET", f"repos/{REPO}/actions/runs?head_sha={HEAD}")
+        del gh.answers[runs_key]
+        prefix = f"repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&status=completed&per_page={cmd.RUNS_PAGE_SIZE}&page="
+        gh.answers = {("GET", prefix + "1"): {"workflow_runs": filler}, ("GET", prefix + "2"): {"workflow_runs": [review_run()]}, **gh.answers}
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["outcome"], "accepted")
+        # The page loop stops at a cap.
+        gh = check_gh(runs=filler)
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-review-run")
+        self.assertEqual(len([c for c in gh.calls if "/actions/runs?" in c[1]]), cmd.RUNS_MAX_PAGES)
 
     def test_artefact_of_another_run_is_not_used(self):
         artefacts = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": 500,

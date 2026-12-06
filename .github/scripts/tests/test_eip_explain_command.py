@@ -139,6 +139,12 @@ class ExplainCheckTests(unittest.TestCase):
         self.assertEqual((out["outcome"], out["code"]), ("rejected", "no-review-run"))
         self.assertFalse([c for c in gh.calls if c[0] == "DOWNLOAD"])
 
+    def test_changed_review_workflow_is_not_explained(self):
+        gh = explain_gh(head_blob=base.blob("e" * 40))
+        out = base.run_check(gh, base.check_env(f"/eip explain {FP}"))
+        self.assertEqual((out["outcome"], out["code"], out["verb"]), ("rejected", "review-workflow-changed", "explain"))
+        self.assertFalse([c for c in gh.calls if c[0] == "DOWNLOAD"])
+
     def test_outputs_are_one_line_each(self):
         out = base.run_check(explain_gh([finding(Message=HOSTILE_MESSAGE + "\nsecond line\r\n::warning::x", File="a\nb")]),
                              base.check_env(f"/eip explain {FP}"))

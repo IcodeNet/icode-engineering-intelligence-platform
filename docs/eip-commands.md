@@ -66,8 +66,8 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 - On a public repository the endpoint reports `read` for any GitHub user who is not a collaborator, so anyone on GitHub can run `/eip explain` on a pull request from a branch of the repository. The reply holds only what the public repository already shows: the finding from its findings artefact and texts from these docs.
 - Bots and apps get no reply.
 - The pull request must be open and come from a branch of this repository. On a fork pull request the findings artefact comes from a run whose files the fork controls, so it is refused with a reply that says so, as for a dismissal.
-- The findings come only from a completed `pull_request` run of the review workflow (the `review-workflow` input) on the head commit, as for a dismissal; an artefact that another workflow uploads is never read.
-- An id that is not in the findings of the head commit, text after the id, a closed pull request no matching review run or a missing artefact gets a short reply that says why.
+- The findings come only from a completed `pull_request` run of the review workflow (the `review-workflow` input) on the head commit, and only when that workflow file on the head commit is the same file as on the default branch, as for a dismissal; an artefact that another workflow uploads is never read.
+- An id that is not in the findings of the head commit, text after the id, a closed pull request, no matching review run, a changed review workflow or a missing artefact gets a short reply that says why.
 
 ## Trust boundary of explain
 
@@ -77,7 +77,7 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 - **Inputs.** The comment reaches the script through an environment variable and must match `/eip explain <32 hex>` exactly.
 - **Allow-lists and the sanitiser.** From the finding, the reading job passes on only a catalogue key (an exact catalogue entry, a family name or `fallback`), a severity from the four levels, a status of `new` or `existing`, a path of letters, digits, `.`, `_`, `-` and `/`, a line number, two flags and the message through the sanitiser (no `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$`, `::`, links or `GH-` issue references). The reply job checks every value again before it renders the template, and a value that fails a check is left out.
 - **Links.** Every link in the reply is the EIP repository's address followed by a `docs/` path from the catalogue, which the script and a test check.
-- **Least privilege.** The reading job has `actions: read` and `pull-requests: read`; the explain reply job has `pull-requests: write` only and never `contents: write`.
+- **Least privilege.** The reading job has `actions: read`, `contents: read` and `pull-requests: read`; the explain reply job has `pull-requests: write` only and never `contents: write`.
 - **Pinned actions.** Every action is pinned to a full commit SHA.
 - **One reply per comment.** The caller's concurrency group is keyed on the comment id, and each accepted command gets exactly one reply. The reusable workflow sets no concurrency group of its own, so no pending reply is cancelled: one reply per comment.
 
