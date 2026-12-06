@@ -8,12 +8,18 @@ comment each instead of replacing each other's:
     is found and updated after an upgrade;
   - a key of letters, digits and '-', at most 40 characters: `<!-- REVIEW_HOST_REPORT:<key> -->`.
 
-Neither marker contains the other, so a review only ever finds its own comment. build-pr-comment.sh and
-upsert-sticky-comment.js build the same markers. Standard library only.
+A comment belongs to a review only when github-actions[bot] wrote it and its body starts with that review's marker; with no
+key, a bot comment of the oldest layout counts too, which carries LEGACY_SIGNATURE and no marker of any review (MARKER_PREFIX).
+No marker is a prefix of another, so a review never finds the comment of a review with another key, and a person's comment
+that quotes a marker is never edited. A keyed comment never carries LEGACY_SIGNATURE (build-pr-comment.sh and
+publish-fork-comment.py reword it), because EIP 1.7.0 and earlier claim any bot comment with that text as their own.
+build-pr-comment.sh and upsert-sticky-comment.js build the same markers. Standard library only.
 """
 import re
 
 DEFAULT_MARKER = "<!-- REVIEW_HOST_REPORT -->"
+MARKER_PREFIX = "<!-- REVIEW_HOST_REPORT"
+LEGACY_SIGNATURE = "EIP Review Report"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9-]{1,40}")
 
 
@@ -28,3 +34,13 @@ def marker(key=""):
     if not valid_key(key):
         raise ValueError("the comment key must be letters, digits and '-', at most 40 characters")
     return DEFAULT_MARKER if key == "" else f"<!-- REVIEW_HOST_REPORT:{key} -->"
+
+
+def without_legacy_signature(text, key):
+    """For a keyed comment: the report title line `# EIP Review Report` becomes `# EIP review (<key>)`, and any other
+    LEGACY_SIGNATURE becomes `EIP review report`. With no key the text is returned as it is."""
+    if not key:
+        return text
+    marker(key)  # validates the key
+    lines = [f"# EIP review ({key})" if line.rstrip("\r") == "# " + LEGACY_SIGNATURE else line for line in text.split("\n")]
+    return "\n".join(lines).replace(LEGACY_SIGNATURE, "EIP review report")

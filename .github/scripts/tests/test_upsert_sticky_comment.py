@@ -57,8 +57,38 @@ console.log(JSON.stringify(out));
 """
 
 
+# The comment rule of EIP 1.7.0, copied unchanged from .github/workflows/eip-pr-review.yml at the v1.7.0 tag commit
+# ee6d29104b661cd4f525cf352383602bd8030d89 (lines 1204, 1205 and 1234). That release cannot change, and a review that pins it
+# runs next to the self-test, so a keyed comment must not match it.
+V170_SOURCE_SHA = "ee6d29104b661cd4f525cf352383602bd8030d89"
+V170_IS_EIP = """
+const marker = "<!-- REVIEW_HOST_REPORT -->";
+const legacySignature = "EIP Review Report";
+const isEip = (c) => c.body && (c.body.includes(marker) || (c.user && c.user.type === "Bot" && c.body.includes(legacySignature)));
+const comments = JSON.parse(process.argv[1]);
+console.log(JSON.stringify(comments.map((c) => !!isEip(c))));
+"""
+
+# A report.md as the Review Host writes it: the title line "# EIP Review Report" (ArtifactWriter.cs) and sections below.
+REPORT = ("# EIP Review Report\n\n**Gate:** passed\n\n<details>\n<summary><strong>Findings (1)</strong></summary>\n\n"
+          "- **Minor** `PrRisk` src/orders/view.tsx:12: Hotspot detected.\n\n</details>\n")
+
+
 def bot(cid, body):
     return {"id": cid, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": body}
+
+
+def human(cid, body):
+    return {"id": cid, "user": {"login": "dev-user", "type": "User"}, "body": body}
+
+
+def built_comment(key):
+    """The full comment body that build-pr-comment.sh writes for REPORT with this key."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pathlib.Path(tmp, "report.md").write_text(REPORT, encoding="utf-8")
+        env = {"PATH": os.environ["PATH"], "EIP_COMMENT_KEY": key}
+        subprocess.run(["bash", str(SCRIPTS / "build-pr-comment.sh")], cwd=tmp, env=env, check=True, capture_output=True)
+        return pathlib.Path(tmp, "pr-comment.md").read_text(encoding="utf-8")
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -106,6 +136,37 @@ class UpsertStickyCommentTests(unittest.TestCase):
         self.assertIn("comment key", out["error"])
         self.assertEqual(out["calls"], [])
 
+    def test_the_default_review_leaves_a_real_keyed_comment_alone(self):
+        keyed = built_comment("self-test")
+        out = self.run_script([bot(5, keyed), bot(7, built_comment(""))])
+        self.assertEqual([c[:2] for c in out["calls"]], [["update", 7]])
+        out = self.run_script([bot(5, keyed)])
+        self.assertEqual([c[:2] for c in out["calls"]], [["create", 42]])
+
+    def test_a_keyed_review_leaves_a_real_default_comment_alone(self):
+        out = self.run_script([bot(5, built_comment("")), bot(6, built_comment("other"))], key="self-test")
+        self.assertEqual([c[:2] for c in out["calls"]], [["create", 42]])
+
+    def test_a_person_quoting_a_marker_is_never_edited_or_deleted(self):
+        for key in ("", "self-test"):
+            quoted = human(2, marker_module.marker(key) + "\nI copied the EIP Review Report here.")
+            out = self.run_script([quoted, bot(9, marker_module.marker(key) + "\nx")], key=key)
+            self.assertEqual([c[:2] for c in out["calls"]], [["update", 9]], key)
+            self.assertNotIn(["delete", 2], out["calls"])
+
+    def test_a_bot_comment_that_only_quotes_the_marker_is_not_taken(self):
+        out = self.run_script([bot(2, "see " + DEFAULT), {"id": 3, "user": {"login": "other-app[bot]", "type": "Bot"}, "body": DEFAULT}])
+        self.assertEqual([c[:2] for c in out["calls"]], [["create", 42]])
+
+    def test_eip_1_7_0_does_not_claim_a_keyed_comment(self):
+        keyed, default = built_comment("self-test"), built_comment("")
+        self.assertNotIn(marker_module.LEGACY_SIGNATURE, keyed)
+        self.assertIn("# EIP review (self-test)", keyed)
+        comments = [bot(1, keyed), bot(2, default), bot(3, REPORT)]
+        done = subprocess.run([NODE, "-e", V170_IS_EIP, "--", json.dumps(comments)], capture_output=True, text=True, check=True)
+        # The keyed comment is not EIP 1.7.0's; its own comment and an oldest-layout comment are (the rule is unchanged).
+        self.assertEqual(json.loads(done.stdout), [False, True, True], V170_SOURCE_SHA)
+
     def test_javascript_and_python_build_the_same_markers(self):
         keys = VALID + INVALID
         done = subprocess.run([NODE, "-e", MARKERS, "--", str(SCRIPT), json.dumps(keys)], capture_output=True, text=True, check=True)
@@ -121,6 +182,11 @@ class MarkerRuleTests(unittest.TestCase):
             self.assertFalse(marker_module.valid_key(key), repr(key))
             with self.assertRaises(ValueError):
                 marker_module.marker(key)
+
+    def test_the_default_comment_text_is_unchanged(self):
+        self.assertIn("# EIP Review Report", built_comment(""))
+        self.assertEqual(marker_module.without_legacy_signature(REPORT, ""), REPORT)
+        self.assertEqual(marker_module.without_legacy_signature(REPORT, "k").splitlines()[0], "# EIP review (k)")
 
     def test_no_marker_contains_another(self):
         markers = [marker_module.marker(k) for k in ("", "a", "a-b", "ab", "self-test")]

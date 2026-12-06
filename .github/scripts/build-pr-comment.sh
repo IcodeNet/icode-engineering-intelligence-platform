@@ -547,6 +547,13 @@ PY
   fi
   echo ""
 } > pr-comment.md
+# A keyed comment carries no "EIP Review Report": EIP 1.7.0 and earlier take any bot comment with that text for their own
+# comment, so a review of such a release would overwrite or delete it. The report title line becomes "# EIP review (<key>)",
+# and any other occurrence becomes "EIP review report" (eip_comment_marker.without_legacy_signature does the same). The key is
+# validated above (letters, digits and '-'), so it is safe in the sed replacement.
+if [[ -n "${comment_key}" ]]; then
+  sed -i -e "s/^# EIP Review Report\r\{0,1\}\$/# EIP review (${comment_key})/" -e 's/EIP Review Report/EIP review report/g' pr-comment.md
+fi
 # Keep the comment under the GitHub comment limit: a long Findings list is cut at a whole finding, with one line that counts the
 # rest (eip_comment_budget.py). A comment within the budget is left as it is, and report.md is never changed.
 if [[ -n "$python_bin" ]]; then

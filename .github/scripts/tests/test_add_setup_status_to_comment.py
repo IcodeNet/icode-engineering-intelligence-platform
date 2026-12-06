@@ -39,7 +39,7 @@ class FirstComment(unittest.TestCase):
         self.assertTrue(text.endswith(BLOCK))
 
     def test_existing_eip_comment_by_marker_or_legacy_signature(self):
-        for existing in ({"userType": "Bot", "body": MARKER + " old"}, {"userType": "Bot", "body": "EIP Review Report"}):
+        for existing in ({"userType": "Bot", "login": "github-actions[bot]", "body": MARKER + " old"}, {"userType": "Bot", "login": "github-actions[bot]", "body": "EIP Review Report"}):
             self.assertEqual(run([existing])[0], BODY)
         # a human quoting the legacy text is not an EIP comment
         self.assertTrue(run([{"userType": "User", "body": "EIP Review Report"}])[0].endswith(BLOCK))
@@ -60,20 +60,31 @@ class CommentKey(unittest.TestCase):
     KEYED_BODY = KEYED + "\n## EIP\nWhat is EIP?\n"
 
     def test_the_default_key_counts_the_comment_of_an_earlier_release(self):
-        self.assertEqual(run([{"userType": "Bot", "body": MARKER + " old"}], key="")[0], BODY)
+        self.assertEqual(run([{"userType": "Bot", "login": "github-actions[bot]", "body": MARKER + " old"}], key="")[0], BODY)
 
     def test_a_keyed_review_counts_only_its_own_comment(self):
         # The comment of another review (default marker or the oldest layout) does not stop the first keyed comment.
-        others = [{"userType": "Bot", "body": MARKER + " released review"}, {"userType": "Bot", "body": "EIP Review Report"}]
+        others = [{"userType": "Bot", "login": "github-actions[bot]", "body": MARKER + " released review"}, {"userType": "Bot", "login": "github-actions[bot]", "body": "EIP Review Report"}]
         text, _ = run(others, body=self.KEYED_BODY, key="self-test")
         self.assertTrue(text.endswith(BLOCK))
-        self.assertEqual(run([{"userType": "Bot", "body": self.KEYED + " old"}], body=self.KEYED_BODY, key="self-test")[0], self.KEYED_BODY)
+        self.assertEqual(run([{"userType": "Bot", "login": "github-actions[bot]", "body": self.KEYED + " old"}], body=self.KEYED_BODY, key="self-test")[0], self.KEYED_BODY)
 
     def test_a_default_review_ignores_a_keyed_comment(self):
-        self.assertTrue(run([{"userType": "Bot", "body": self.KEYED + " x"}], key="")[0].endswith(BLOCK))
+        self.assertTrue(run([{"userType": "Bot", "login": "github-actions[bot]", "body": self.KEYED + " x"}], key="")[0].endswith(BLOCK))
 
     def test_the_body_must_carry_the_marker_of_its_key(self):
         self.assertEqual(run([], body=BODY, key="self-test")[0], BODY)
+
+    def test_a_keyed_report_with_the_old_title_is_not_the_default_reviews_comment(self):
+        # A keyed comment carries a marker, so the oldest-layout rule does not apply to it even if a title slipped through.
+        keyed = {"userType": "Bot", "login": "github-actions[bot]", "body": self.KEYED + "\n# EIP Review Report\n"}
+        self.assertTrue(run([keyed], key="")[0].endswith(BLOCK))
+
+    def test_only_github_actions_comments_that_start_with_the_marker_count(self):
+        for other in ({"userType": "User", "login": "dev-user", "body": MARKER + " quoted"},
+                      {"userType": "Bot", "login": "other-app[bot]", "body": MARKER + " x"},
+                      {"userType": "Bot", "login": "github-actions[bot]", "body": "quote: " + MARKER}):
+            self.assertTrue(run([other], key="")[0].endswith(BLOCK), other)
 
     def test_an_invalid_key_adds_nothing(self):
         text, out = run([], key="a b")
