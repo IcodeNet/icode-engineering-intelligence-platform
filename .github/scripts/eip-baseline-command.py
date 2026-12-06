@@ -335,7 +335,26 @@ def check_review_workflow_unchanged(gh, repo, review_workflow, head_sha, default
 
 
 def fetch_findings(gh, repo, artefact_name, head_sha, work_dir, review_workflow, pr_number, default_branch, default_blob):
-    """The bytes of findings.json from the newest unexpired `<prefix>-findings` artefact of a matching review run.
+    """The bytes of findings.json from the newest unexpired `<prefix>-findings` artefact of a matching review run
+    (`find_findings_artefact`). Raises Rejected("bad-artefact") when the artefact cannot be read."""
+    artefact = find_findings_artefact(gh, repo, artefact_name, head_sha, review_workflow, pr_number, default_branch, default_blob)
+    return download_findings(gh, repo, artefact["id"], work_dir)
+
+
+def download_findings(gh, repo, artefact_id, work_dir):
+    """The bytes of the one findings.json member of the artefact `artefact_id`, within the size caps."""
+    dest = Path(work_dir) / f"{artefact_id}.zip"
+    gh.download(f"repos/{repo}/actions/artifacts/{artefact_id}/zip", str(dest))
+    if dest.stat().st_size > ZIP_CAP:
+        raise Rejected("bad-artefact")
+    try:
+        return read_expected_member(dest, FINDINGS_NAME, FINDINGS_CAP)
+    except Refused:
+        raise Rejected("bad-artefact")
+
+
+def find_findings_artefact(gh, repo, artefact_name, head_sha, review_workflow, pr_number, default_branch, default_blob):
+    """The newest unexpired `<prefix>-findings` artefact (the REST artefact object) of a matching review run.
 
     The runs of the head commit are listed first (`actions/runs?head_sha=`), then only the runs that `is_review_run`
     accepts, and whose base commit holds the same review workflow blob as the default branch (`default_blob`), are asked
@@ -379,14 +398,7 @@ def fetch_findings(gh, repo, artefact_name, head_sha, work_dir, review_workflow,
     size, artefact_id = artefact.get("size_in_bytes"), artefact.get("id")
     if type(size) is not int or size < 0 or size > ZIP_CAP or type(artefact_id) is not int:
         raise Rejected("bad-artefact")
-    dest = Path(work_dir) / f"{artefact_id}.zip"
-    gh.download(f"repos/{repo}/actions/artifacts/{artefact_id}/zip", str(dest))
-    if dest.stat().st_size > ZIP_CAP:
-        raise Rejected("bad-artefact")
-    try:
-        return read_expected_member(dest, FINDINGS_NAME, FINDINGS_CAP)
-    except Refused:
-        raise Rejected("bad-artefact")
+    return artefact
 
 
 # ---------------------------------------------------------------------------------------------------------------------

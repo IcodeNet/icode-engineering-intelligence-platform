@@ -1,0 +1,49 @@
+name: EIP Fix Command
+
+# Copy to .github/workflows/eip-fix-command.yml in your repository. Pin the full commit SHA of an EIP release tag that
+# includes eip-fix-command.yml (a release after 1.7.0), with the version in a comment, for uses: and eip-ref, and set
+# eip-version to that tag. The commit SHA and the version below are placeholders. See docs/fix-command.md.
+on:
+  issue_comment:
+    types: [created]
+
+# The most the called workflow's jobs may use. Its check job narrows this to actions: read, contents: read and
+# pull-requests: read; the propose job to contents: read and actions: read; the reply job to actions: read and
+# pull-requests: write. No job gets contents: write.
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+# One group per comment; the called workflow's propose job adds one group per pull request, so AI runs on one pull request take turns.
+concurrency:
+  group: eip-fix-command-caller-${{ github.event.comment.id }}
+
+jobs:
+  fix-command:
+    name: EIP fix command
+    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip fix') }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-fix-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.8.0
+    with:
+      eip-ref: 0123456789abcdef0123456789abcdef01234567
+      eip-version: v1.8.0
+      artifact-prefix: eip
+      # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
+      # pull_request run of this workflow on the pull request's head commit is read.
+      review-workflow: .github/workflows/eip-review.yml
+      # Read from the default branch's head commit only. It must set ai.enabled: true and the provider's allow-lists.
+      policy-path: .github/eip/policy.yml
+      # Optional organisation policy, as for the review workflow; its locked keys bind the fix run too.
+      # org-policy-repo: acme-co/eip-policy
+      # org-policy-ref: 0123456789abcdef0123456789abcdef01234567
+    secrets:
+      # Only the key of the provider that the base policy names is needed. They reach the Review Host step only.
+      azure-ai-endpoint: ${{ secrets.AZURE_AI_ENDPOINT }}
+      azure-ai-key: ${{ secrets.AZURE_AI_KEY }}
+      azure-ai-deployment: ${{ secrets.AZURE_AI_DEPLOYMENT }}
+      # openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+      # ai-api-key: ${{ secrets.EIP_AI_API_KEY }}
+      # anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+      # org-policy-token: ${{ secrets.EIP_ORG_POLICY_TOKEN }}
+      # Only when EIP is private or in another organisation that this repository's token cannot read:
+      # eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
