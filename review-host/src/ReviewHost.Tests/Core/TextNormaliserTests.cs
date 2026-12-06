@@ -22,7 +22,7 @@ public class TextNormaliserTests
     [Fact]
     public void StripInvisibleCharacters_KeepsTheNeighboursOfTheC1Range()
     {
-        const string text = "~ ¡é";
+        const string text = "~\u00A0\u00A1\u00E9";
 
         Assert.Same(text, TextNormaliser.StripInvisibleCharacters(text));
     }
@@ -36,8 +36,8 @@ public class TextNormaliserTests
     [Fact]
     public void StripUnsafeCharacters_DropsFormatCharactersAndSeparators_AndKeepsOtherText()
     {
-        Assert.Equal("abcdef", TextNormaliser.StripUnsafeCharacters("a​b‮c﻿d e f"));
-        Assert.Equal("café  x", TextNormaliser.StripUnsafeCharacters("café  x"));
+        Assert.Equal("abcdef", TextNormaliser.StripUnsafeCharacters("a\u200Bb\u202Ec\uFEFFd\u2028e\u2029f"));
+        Assert.Equal("caf\u00E9 \u00A0x", TextNormaliser.StripUnsafeCharacters("caf\u00E9 \u00A0x"));
     }
 
     [Fact]
@@ -59,12 +59,12 @@ public class TextNormaliserTests
     [InlineData('\u0000', true)]
     [InlineData('\u007F', true)]
     [InlineData('\u0085', true)]
-    [InlineData('​', true)]
-    [InlineData(' ', true)]
-    [InlineData(' ', true)]
+    [InlineData('\u200B', true)]
+    [InlineData('\u2028', true)]
+    [InlineData('\u2029', true)]
     [InlineData('a', false)]
     [InlineData(' ', false)]
-    [InlineData(' ', false)]
+    [InlineData('\u00A0', false)]
     public void IsUnsafeForMessage_MatchesControlFormatAndSeparatorCharacters(char c, bool unsafeForMessage)
     {
         Assert.Equal(unsafeForMessage, TextNormaliser.IsUnsafeForMessage(c));
@@ -73,7 +73,7 @@ public class TextNormaliserTests
     [Fact]
     public void PolicyMessages_UseTheSharedClasses()
     {
-        Assert.Equal("a?b?c", PolicyLoader.SanitiseForMessage("a\u0085b​c"));
+        Assert.Equal("a?b?c", PolicyLoader.SanitiseForMessage("a\u0085b\u200Bc"));
     }
 
     [Fact]
