@@ -88,6 +88,17 @@ A later step would add the **controls issue**, created only when the caller enab
 - `refresh-baseline`: dispatch the review caller on the default branch, so its `publish-baseline` job reviews the current head and publishes a new baseline. A re-run is not used: it reuses the original commit, which gives a stale baseline, and runs older than 30 days cannot be re-run. The box would be shown only when the review caller declares `workflow_dispatch` and sets `publish-baseline: true`;
 - `upgrade`: open a pull request that moves every EIP pin to the latest release, with the version read from the releases API, never from the issue text.
 
+**Config controls.** The controls issue would also show the current policy of the default branch, read from the policy file there, as a short block of fixed choices, each stated in plain words with its effect, for example "AI review on, model X, at most 0.25 USD per run":
+
+- `ai.enabled`: AI review on or off;
+- `ai.provider` and `ai.model`: one choice per model in `ai.allowedModels`;
+- `ai.maxCostPerRun`: a fixed list of presets;
+- advisory or gating (`gate.advisoryOnly`);
+- `gate.newFindingsOnly`: gate only on findings that are new against the baseline;
+- `dashboard.details`: finding details in the dashboard record on or off.
+
+A tick opens a pull request that makes that one change to the policy file and nothing else. The pull request gets the usual review, CI and the EIP review; because a pull request run reads the policy from its base branch, the change takes effect only after a person merges it. The choices come only from the fixed list that the job renders from the default-branch policy and its allow-lists, never from free text, and the tamper check and every rule of the controls below apply to them. Secrets, such as AI keys and endpoints, are never set from the issue: the block shows only whether each one is present, with a link to the repository's secrets settings.
+
 A control that records a decision EIP already records, such as dismissing or accepting a finding, would go through the existing `/eip` command path and its decisions file, never through a path of its own.
 
 **Safety rules.**
@@ -114,7 +125,7 @@ A control that records a decision EIP already records, such as dismissing or acc
 1. **Living status issue, repo health only.** (Delivered: [EIP dashboard issue](../dashboard-issue.md).) The new `eip-dashboard-issue.yml` and its caller template, granting only `contents: read` and `issues: write` at this step. It would find or create the status issue under the ownership rules, reopen it when closed, add a missing label, pin it, edit it only when the content changes, fold the sections, apply the body hygiene and never close issues. `eip-repo-health.yml` stays unchanged. Tests would cover create, edit, no edit when only the build time differs, duplicates, a closed issue, a missing label, a forged marker or the same title on a person's issue, relative links, an escaped stray checkbox, truncation next to a link, a code span and bold text, and the size budget.
 2. **EIP dimensions.** Record download, validation, binding and normalisation shared with the dashboard aggregate script rather than copied, sections 3 to 10, the extra permissions `actions: read` and `pull-requests: read` added to the template with an upgrade note, and the refusal list in the job summary.
 3. **Version currency and setup checks.** Sections 11 and 12, each check with a synthetic fixture, and the "Needs you now" lines that depend on them.
-4. **Controls.** The optional controls issue, `eip-dashboard-controls.yml` and its caller, the fixed control list, the sender, permission, transition and tamper checks, the act job without a concurrency group, the replay and record-file rules, and the optional App token for upgrades. Tests would cover a tick by a bot, an app and a reader, a box ticked before the edit, a relabelled control, a forged line behind CRLF, a lone `\r`, `\x85`, U+2028 and U+2029, two ticks in quick succession, and a repeated tick while its pull request is open.
+4. **Controls.** The optional controls issue, `eip-dashboard-controls.yml` and its caller, the fixed control list, the sender, permission, transition and tamper checks, the act job without a concurrency group, the replay and record-file rules, the optional App token for upgrades, and the config controls (the policy block rendered from the default-branch policy and its allow-lists, one-change policy pull requests, secrets shown only as present or missing). Tests would cover a tick by a bot, an app and a reader, a box ticked before the edit, a relabelled control, a config choice that is not in the rendered list, a policy pull request that changes more than one value, a forged line behind CRLF, a lone `\r`, `\x85`, U+2028 and U+2029, two ticks in quick succession, and a repeated tick while its pull request is open.
 
 ## Defaults and options
 
@@ -137,6 +148,8 @@ A control that records a decision EIP already records, such as dismissing or acc
 
 ## Open questions for the owner
 
+- Which presets should `ai.maxCostPerRun` offer as config controls, and should the list be configurable per repository?
+- Should a config control pull request also need an approval from a code owner of the policy file, beyond the usual review?
 - Should the dashboard issue replace the weekly repo health issue in a later minor release, with the weekly issue kept as an option?
 - Should a push run on the default branch also write a dashboard record, so that repositories without a merge queue get trusted default-branch data? It would need a record writer in the `publish-baseline` job or a new job.
 - Should the issue list the top rules by active count, which come from code and policy rather than from findings, or stay at severity, plugin and category?

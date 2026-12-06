@@ -16,7 +16,7 @@ GitHub Issues must be turned on, and the Actions policy of the repository and it
 
 The issue is titled **EIP dashboard** and carries the label `eip-dashboard`. GitHub issues have no tabs, so the body is folded to stay readable on a phone:
 
-1. **Needs you now** is always open. In step 1 it reads "Nothing needs you now", because the items it lists (a failing gate, an outdated EIP pin, failing setup checks, expired dismissals) come with the planned steps. It ends with the time of the build and a link to the workflow run that built it.
+1. **Needs you now** is always open. In step 1 it reads "No checks yet; they arrive in later steps.", because the items it lists (a failing gate, an outdated EIP pin, failing setup checks, expired dismissals) come with the planned steps. It ends with a "Built on" line: the time of the last content change and a link to the workflow run that made it. A run that finds nothing new leaves the issue as it is, so this is not the time of the latest run; the Actions tab lists every run.
 2. **Repo health** is a closed `<details>` block whose summary line holds the overall score and each category score, for example **Repo health: 69/100** (Documentation 25/100, CI 50/100, Testing 100/100, Hygiene 100/100). Inside are a short explanation of the scores, a category table with the checks passed, and the per-check tables in a nested `<details>` block.
 
 Each score runs from 0 to 100: a category score is the share of its checks that pass (a skipped check does not count), and the overall score is the average of the category scores. The checks are those of the [weekly repo health report](../reporting/repo-health/README.md#what-the-issue-looks-like), run by the same `default_report.py`.
@@ -53,7 +53,7 @@ The github-actions app owns the issue. The script lists the issues that `github-
 - With more than one, it uses the oldest and adds one comment to each other that links it; it closes none.
 - A closed issue is reopened, never duplicated, so the issue keeps its history and its link.
 - A missing label is added again.
-- The body is edited only when it differs from the one on the issue in more than the build time and the run links. A run with nothing new makes no edit and sends no notification.
+- The body is edited only when it differs from the one on the issue in more than the "Built on" line and the run links. A run with nothing new makes no edit and sends no notification.
 
 Lines are compared after carriage return and line feed pairs become line feeds, and are split on line feeds only.
 
