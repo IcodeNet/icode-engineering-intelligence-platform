@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Act on `/eip fix` in a pull request comment: propose AI fixes for findings and post them as suggestions.
 
-Step 3c of the AI autofix design (docs/design/ai-autofix.md). Written for the planned reusable workflow
-eip-fix-command.yml, which an `issue_comment` caller starts and which runs one mode per job or step. A maintainer
+Step 3c of the AI autofix design (docs/design/ai-autofix.md). Runs in the reusable workflow eip-fix-command.yml, which
+an `issue_comment` caller starts and which runs one mode per job or step (docs/fix-command.md). A maintainer
 comments `/eip fix` (every eligible finding) or `/eip fix <finding id> ...` on a pull request. Nothing of the pull request
 is built or run: the prebuilt Review Host reads its files as data, and the only output is one review of suggestion
 comments and one reply.
