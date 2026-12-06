@@ -342,6 +342,8 @@ runs:
         GITHUB_RUN_ID: ${{ github.run_id }}
         EIP_ACTION_PATH: ${{ github.action_path }}
         EIP_CALLER_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
+        # The action's comment body always carries the default marker; a key set in the caller's job env does not reach it.
+        EIP_COMMENT_KEY: ""
       run: |
         set -euo pipefail
         bash "${EIP_ACTION_PATH}/.github/scripts/build-pr-comment.sh"

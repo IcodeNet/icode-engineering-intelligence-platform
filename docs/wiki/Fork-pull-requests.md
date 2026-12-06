@@ -15,7 +15,7 @@ It reports no check and never gates.
 
 ## Caller template
 
-Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, and use the same `artifact-prefix` as the review workflow. The script checks that `eip-ref` is a 40-character SHA or a release tag that starts with `v` and a digit. The checkout has already fetched the ref by then, so this is a consistency check on a trusted caller input, not a guard.
+Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, and use the same `artifact-prefix` as the review workflow. When the review workflow sets `comment-key`, set the same `comment-key` here, so the fork comment carries the review's marker. The script checks that `eip-ref` is a 40-character SHA or a release tag that starts with `v` and a digit. The checkout has already fetched the ref by then, so this is a consistency check on a trusted caller input, not a guard.
 
 ```yaml
 name: EIP Fork Comment
@@ -40,6 +40,8 @@ jobs:
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
       artifact-prefix: eip
+      # Only when the review workflow sets comment-key (the name of its sticky comment): the same key.
+      # comment-key: <key>
     # Only when EIP is private or in another organisation that this repository's token cannot read:
     # secrets:
     #   eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
@@ -61,7 +63,7 @@ A `workflow_run` workflow runs from the default branch of your repository, so it
 | Pull request | No open pull request of this repository has head commit equal to the run's head commit and a head repository with the run's head repository id, or more than one has (the lookup is `GET /repos/<owner>/<repo>/commits/<sha>/pulls`, and the open pull requests of the fork's head branch). A pull request whose head moved on is a stale run and is refused |
 | Artefact | The name is not exactly `<artifact-prefix>-report` or `<artifact-prefix>-run-summary` for the triggering run and commit, it has expired, or its zip is larger than 2 MB (checked before the download and again after it) |
 | Zip content | The zip holds anything other than the one expected file: another name, a second entry, a directory, a path separator or `..`, an absolute path, a symbolic link or other special file, an encrypted entry, or a file over the cap (512 KB for the report, 256 KB for the summary). Nothing is extracted to disk and there is no `unzip` |
-| Existing comments | Only a comment written by `github-actions[bot]` that carries the sticky marker is updated. A comment of a person or another app that copies the marker is ignored |
+| Existing comments | Only a comment written by `github-actions[bot]` that starts with the sticky marker of this review is updated: `<!-- REVIEW_HOST_REPORT -->`, or `<!-- REVIEW_HOST_REPORT:<key> -->` with `comment-key`. A comment of a person or another app that copies the marker is ignored |
 
 **What the publisher does to the report.** It neutralises the active parts and leaves the rest as it is:
 

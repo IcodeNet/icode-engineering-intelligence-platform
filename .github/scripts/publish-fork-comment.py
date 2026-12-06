@@ -33,8 +33,12 @@ from pathlib import Path
 _BUDGET_SPEC = importlib.util.spec_from_file_location("eip_comment_budget", Path(__file__).resolve().parent / "eip_comment_budget.py")
 budget_module = importlib.util.module_from_spec(_BUDGET_SPEC)
 _BUDGET_SPEC.loader.exec_module(budget_module)
+# The marker rule, shared with add-setup-status-to-comment.py: EIP_COMMENT_KEY (the comment-key input) names the review in the marker.
+_MARKER_SPEC = importlib.util.spec_from_file_location("eip_comment_marker", Path(__file__).resolve().parent / "eip_comment_marker.py")
+marker_module = importlib.util.module_from_spec(_MARKER_SPEC)
+_MARKER_SPEC.loader.exec_module(marker_module)
 
-MARKER = "<!-- REVIEW_HOST_REPORT -->"
+MARKER = marker_module.DEFAULT_MARKER
 BOT_LOGIN = "github-actions[bot]"
 ZIP_CAP = 2 * 1024 * 1024          # bytes of one downloaded artefact zip
 REPORT_CAP = 512 * 1024            # bytes of report.md after extraction
@@ -218,10 +222,10 @@ def gate_line(summary_bytes):
 DOC_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/wiki/Fork-pull-requests.md"
 
 
-def build_body(report_text, summary_bytes, run_url, head_sha):
+def build_body(report_text, summary_bytes, run_url, head_sha, marker=MARKER):
     """The comment body: the sticky marker once, a fixed header, the reported gate line, then the report in a block quote."""
     lines = [
-        MARKER,
+        marker,
         "# iCode Engineering Intelligence Platform (EIP) Report",
         "",
         f"**Fork pull request.** Published by a separate workflow from the review run [`{run_url.rsplit('/', 1)[-1]}`]({run_url}) "
@@ -259,7 +263,7 @@ def build_body(report_text, summary_bytes, run_url, head_sha):
         if len(body) <= BODY_CAP:
             break
         budget -= len(body) - BODY_CAP + 200
-    if not body.startswith(MARKER) or body.count(MARKER) != 1 or len(body) > BODY_CAP:
+    if not body.startswith(marker) or body.count(marker) != 1 or len(body) > BODY_CAP:
         raise Refused("the comment body failed its own checks")
     return body
 
@@ -386,14 +390,17 @@ def fetch_artefact_member(gh, ctx, artefact_name, member_name, max_bytes, work_d
 # The sticky comment
 # ---------------------------------------------------------------------------------------------------------------------
 
-def upsert_comment(gh, repo, number, body):
-    """Update the oldest marker comment that github-actions[bot] wrote, or create one. Returns "updated" or "created"."""
+def upsert_comment(gh, repo, number, body, marker=MARKER):
+    """Update the oldest comment that github-actions[bot] wrote and that starts with this review's marker, or create one.
+
+    Returns "updated" or "created". The default marker and a keyed marker never match each other's comments.
+    """
     own = []
     for page in range(1, MAX_COMMENT_PAGES + 1):
         comments = gh.api(f"repos/{repo}/issues/{number}/comments?per_page=100&page={page}") or []
         for comment in comments:
             user = comment.get("user") or {}
-            if user.get("login") == BOT_LOGIN and user.get("type") == "Bot" and (comment.get("body") or "").startswith(MARKER):
+            if user.get("login") == BOT_LOGIN and user.get("type") == "Bot" and (comment.get("body") or "").startswith(marker):
                 own.append(comment)
         if len(comments) < 100:
             break
@@ -434,6 +441,7 @@ _ENV = {
     "artifact_prefix": "EIP_ARTIFACT_PREFIX",
     "server_url": "EIP_SERVER_URL",
     "eip_ref": "EIP_REF",
+    "comment_key": "EIP_COMMENT_KEY",
 }
 
 
@@ -442,6 +450,9 @@ def read_context(environ):
     for key, pattern in _PATTERNS.items():
         if not re.fullmatch(pattern, ctx[key]):
             raise ConfigError(f"{_ENV[key]} is missing or malformed")
+    if not marker_module.valid_key(ctx["comment_key"]):
+        raise ConfigError("EIP_COMMENT_KEY must be empty or letters, digits and '-', at most 40 characters")
+    ctx["marker"] = marker_module.marker(ctx["comment_key"])
     if not re.fullmatch(_REF, ctx["eip_ref"]):
         raise ConfigError("EIP_REF must be a full 40-character commit SHA or a release tag such as v1.2.0")
     if not re.fullmatch(_OWNER, ctx["head_owner"]):
@@ -467,8 +478,10 @@ def run(environ, gh, work_dir):
     except Refused as err:
         print(f"::warning::{err}; the comment has no gate line")
     run_url = f"{ctx['server_url']}/{ctx['repository']}/actions/runs/{ctx['run_id']}"
-    body = build_body(report_bytes.decode("utf-8", "replace"), summary_bytes, run_url, ctx["head_sha"])
-    action = upsert_comment(gh, ctx["repository"], number, body)
+    # A keyed comment carries no "EIP Review Report", which EIP 1.7.0 and earlier take for their own comment.
+    report_text = marker_module.without_legacy_signature(report_bytes.decode("utf-8", "replace"), ctx["comment_key"])
+    body = build_body(report_text, summary_bytes, run_url, ctx["head_sha"], ctx["marker"])
+    action = upsert_comment(gh, ctx["repository"], number, body, ctx["marker"])
     message = f"EIP fork comment {action} on pull request #{number}."
     print(message)
     summary_file = environ.get("GITHUB_STEP_SUMMARY")

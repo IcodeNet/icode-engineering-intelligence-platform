@@ -4,7 +4,7 @@
 # findings table match their snapshot (an Id column shows only an exact v2 fingerprint), the table stops at 20 rows, and a run with no active finding has no table; the
 # collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
 # older run summaries; the walkthrough section of report.md moves to after the findings table, and only a whole-line pair
-# of markers moves anything.
+# of markers moves anything; the comment key names the review in the marker, and an invalid key fails.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,6 +62,31 @@ banner_case() { # banner_case <name> <expect-banner: yes|no> <setup: file|link|n
 banner_case banner-present yes file
 banner_case banner-symlink-ignored no link
 banner_case banner-absent no none
+
+# The comment key names the review in the marker (eip_comment_marker.py): no key gives the marker of every earlier release,
+# a key of letters, digits and '-' gives <!-- REVIEW_HOST_REPORT:<key> -->, and any other key fails with no comment written.
+key_case() { # key_case <name> <key> <expected first line, or "error">
+  local dir="${root}/$1"
+  mkdir -p "${dir}"
+  printf '# Report\n' > "${dir}/report.md"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  local rc=0
+  (cd "${dir}" && EIP_COMMENT_KEY="$2" bash "${script}" >/dev/null 2>&1) || rc=$?
+  if [[ "$3" == error && "${rc}" != 0 && ! -e "${dir}/pr-comment.md" ]] \
+     || [[ "$3" != error && "${rc}" == 0 && "$(sed -n 1p "${dir}/pr-comment.md")" == "$3" ]]; then
+    echo "ok   - $1"
+  else
+    echo "FAIL - $1"
+    failures=$((failures + 1))
+  fi
+}
+
+key_case key-empty '' '<!-- REVIEW_HOST_REPORT -->'
+key_case key-self-test 'self-test' '<!-- REVIEW_HOST_REPORT:self-test -->'
+key_case key-space 'a b' error
+key_case key-trailing-newline $'a\n' error
+key_case key-comment-close '-->' error
+key_case key-too-long "$(printf 'x%.0s' {1..41})" error
 
 # Snapshot of the header line, run link and findings table: active findings only, ordered by severity, then file and
 # line; untrusted text escaped (a pipe, a backtick and "@" cannot break the table or mention anyone).

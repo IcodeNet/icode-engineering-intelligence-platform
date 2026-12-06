@@ -53,6 +53,11 @@ on:
         required: false
         default: eip
         type: string
+      comment-key:
+        description: "Names this review in the hidden marker of its sticky pull request comment, so two EIP reviews of one pull request (for example two callers with different policies) keep a comment each instead of replacing each other's. Empty (default): the marker is <!-- REVIEW_HOST_REPORT -->, as in every earlier release, so an existing comment is found and updated. A key gives the marker <!-- REVIEW_HOST_REPORT:<key> -->, and the review updates only comments with that marker; changing the key leaves the old comment in place. Letters, digits and '-', at most 40 characters; any other value fails the run early. Needs engine reviewhost."
+        required: false
+        default: ""
+        type: string
       eip-ref:
         description: "EIP repo ref that supplies the Review Host (a commit SHA, tag or branch). The commit SHA of a release tag is the recommended pin. Required with engine reviewhost (the default), where an empty value fails the run. Must be empty with engine bootstrap."
         required: false
@@ -288,6 +293,25 @@ jobs:
           # Code from a repository other than upstream runs with the job's token: it is pinned to one commit, not to a tag or branch that can move.
           if [[ "${EIP_REPOSITORY}" != "${EIP_UPSTREAM}" && ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error title=eip-ref must be a commit SHA::with an eip-repository other than the upstream repository, eip-ref must be a full 40-character lower-case commit SHA"
+            exit 1
+          fi
+
+      # comment-key reaches the script through env only and is never echoed, so a malformed one cannot inject a workflow command.
+      - name: Validate comment-key
+        shell: bash
+        env:
+          EIP_COMMENT_KEY: ${{ inputs.comment-key }}
+          EIP_ENGINE: ${{ inputs.engine }}
+        run: |
+          set -euo pipefail
+          [[ -z "${EIP_COMMENT_KEY}" ]] && exit 0
+          # The "." keeps a trailing newline in the key from being dropped by the command substitution, so it is refused too.
+          if (( ${#EIP_COMMENT_KEY} > 40 )) || [[ "$(printf '%s' "${EIP_COMMENT_KEY}" | LC_ALL=C tr -d 'A-Za-z0-9-'; echo .)" != "." ]]; then
+            echo "::error title=comment-key is not valid::comment-key must be letters, digits and '-', at most 40 characters"
+            exit 1
+          fi
+          if [[ "${EIP_ENGINE}" != "reviewhost" ]]; then
+            echo "::error title=comment-key needs the Review Host::comment-key needs engine 'reviewhost'; the deprecated bootstrap engine writes the default marker only"
             exit 1
           fi
 
@@ -1030,6 +1054,7 @@ jobs:
         shell: bash
         env:
           EIP_CALLER_BANNER_PATH: ${{ runner.temp }}/eip-caller-banner.md
+          EIP_COMMENT_KEY: ${{ inputs.comment-key }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: bash .eip-repo/.github/scripts/build-pr-comment.sh
@@ -1188,71 +1213,22 @@ jobs:
           EIP_SS_COMMENT_PATH: pr-comment.md
           EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md
           EIP_SS_NEEDS_ATTENTION: ${{ steps.setupstatus.outputs.needs-attention }}
+          EIP_SS_COMMENT_KEY: ${{ inputs.comment-key }}
         run: python3 -I .eip-repo/.github/scripts/add-setup-status-to-comment.py
       # --- end Setup status ---
 
       # Fork-safe: skip posting comment when PR is from a fork (no write access to fork PRs).
-      # Single sticky comment: update the oldest EIP comment and delete any others so only one remains.
+      # Single sticky comment: update the oldest comment with this review's marker (comment-key) and delete any others so only one
+      # remains. The script runs from the EIP checkout, not from the pull request.
       - name: Upsert sticky PR comment
         if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && always() }}
         env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
+          EIP_COMMENT_KEY: ${{ inputs.comment-key }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
         with:
           script: |
-            const fs = require("fs");
-            const marker = "<!-- REVIEW_HOST_REPORT -->";
-            const legacySignature = "EIP Review Report";
-            const pr = context.payload.pull_request;
-            console.log("Sticky comment upsert: head.repo.fork =", pr.head.repo.fork, "| repo =", context.repo.owner + "/" + context.repo.repo, "| PR #", pr.number);
-            if (!fs.existsSync("pr-comment.md")) {
-              console.log("No pr-comment.md; skipping sticky comment.");
-              return;
-            }
-            const body = fs.readFileSync("pr-comment.md", "utf8");
-            if (!body.includes(marker)) {
-              console.log("Comment body missing marker; skipping.");
-              return;
-            }
-            if (!body.includes("What is EIP?")) {
-              console.log("Comment body missing 'What is EIP?'; skipping to avoid posting minimal report.");
-              return;
-            }
-            const runId = process.env.GITHUB_RUN_ID || context.runId || "";
-            const hasOldFooter = body.includes("**Artifacts:**") && body.trimEnd().endsWith("report.md`");
-            console.log("Comment body length:", body.length, "| Run ID in body:", runId, "| Has old Artifacts footer:", hasOldFooter);
-            const { owner, repo } = context.repo;
-            const issue_number = pr.number;
-
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number,
-              per_page: 100
-            });
-
-            const isEip = (c) => c.body && (c.body.includes(marker) || (c.user && c.user.type === "Bot" && c.body.includes(legacySignature)));
-            const eipComments = comments.filter(isEip).sort((a, b) => a.id - b.id);
-            const toUpdate = eipComments[0];
-            const toDelete = eipComments.slice(1);
-
-            try {
-              if (toUpdate) {
-                await github.rest.issues.updateComment({ owner, repo, comment_id: toUpdate.id, body });
-                console.log("Updated existing EIP comment (id " + toUpdate.id + "). New Run link in comment points to this run.");
-              } else {
-                await github.rest.issues.createComment({ owner, repo, issue_number, body });
-                console.log("Created new EIP comment.");
-              }
-              for (const c of toDelete) {
-                await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
-                console.log("Deleted duplicate EIP comment (id " + c.id + ").");
-              }
-            } catch (err) {
-              console.error("Upsert failed:", err.message);
-              if (err.response) console.error("Status:", err.response.status, "data:", JSON.stringify(err.response.data));
-              throw err;
-            }
+            const upsert = require(process.env.GITHUB_WORKSPACE + "/.eip-repo/.github/scripts/upsert-sticky-comment.js");
+            await upsert({ github, context, core, key: process.env.EIP_COMMENT_KEY, bodyPath: "pr-comment.md" });
 
       # Opt-in (suggestions input and review.suggestions.enabled in the base policy). Posts the fixes in findings.json as suggestion comments in
       # one review. The script runs from the EIP checkout, not from the pull request, and reads the host's findings.json. It posts nothing for a fork
