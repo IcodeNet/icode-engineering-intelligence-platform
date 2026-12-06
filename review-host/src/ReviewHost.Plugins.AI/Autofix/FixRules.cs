@@ -52,6 +52,21 @@ public static class FixReasons
 
     /// <summary>Another finding of the same run already has an accepted fix in the file; one fix per file per run.</summary>
     public const string OneFixPerFile = "one-fix-per-file";
+
+    /// <summary>The requested finding id is not in the <c>findings.json</c> of the run.</summary>
+    public const string FindingNotFound = "finding-not-found";
+
+    /// <summary>The finding's file in the checkout is not a regular file or is over the size limit, so it is not read.</summary>
+    public const string FileUnreadable = "file-unreadable";
+
+    /// <summary><c>ai.maxCostPerRun</c> would be exceeded by the call for this finding, so it and every later call are not made.</summary>
+    public const string CostCap = "cost-cap";
+
+    /// <summary>The call for this finding failed or timed out; the detail is the <c>AiAuditReasons</c> code.</summary>
+    public const string CallFailed = "call-failed";
+
+    /// <summary>No call was made for this finding: AI is off, the policy's governance refused the provider, the client could not be set up, or the run's deadline had passed.</summary>
+    public const string NotCalled = "not-called";
 }
 
 /// <summary>The limits of one fix run. The defaults are those of the design note: a window of 3 lines, 5 files and 100 lines per run, 40 lines per finding.</summary>

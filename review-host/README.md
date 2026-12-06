@@ -58,6 +58,26 @@ ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
 | 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, or a locked key set under `lockViolation: block` in a gating run |
 | 2 | Invalid arguments; the usage text is printed |
 
+### Fix proposal command
+
+`--fix` proposes AI fixes for findings of a review run and exits. It is step 3a of the planned [AI autofix](../docs/design/ai-autofix.md). No workflow calls it, and it pushes nothing, posts nothing and runs nothing from the checkout.
+
+```bash
+ReviewHost --fix --findings <findings.json> (--all | --finding <id> [--finding <id> ...]) [--checkout <dir>] [--output <dir>] [--head-sha <sha>] [--requested-by <login>]
+```
+
+- `--findings` is the `findings.json` of the head commit's review run. `--finding` takes a v2 fingerprint (`fingerprintV2`, 32 lower-case hexadecimal characters); `--all` takes every finding of the run.
+- `--checkout` is the head checkout, read as data (default `GITHUB_WORKSPACE`, else the current directory). `--output` defaults to `EIP_OUTPUT`, else `.eip/out` under the checkout. `--head-sha`, when given, must equal the `headSha` of `findings.json`. `--requested-by` is recorded in `fix-summary.json`.
+- The policy is composed as in a run (`EIP_POLICY_PATH`, `EIP_BASE_POLICY_PATH`, `EIP_ORG_POLICY_PATH`, `EIP_ORG_POLICY_SOURCE`, `EIP_POLICY_OVERLAY`), and `EIP_POLICY_SOURCE` must be `base`, so a pull request cannot turn AI on or change its settings for itself. `ai.enabled` must be true; the provider, model, allow-lists, `ai.maxCostPerRun`, `ai.timeoutSeconds` (one deadline for the run) and the secret patterns come from that policy, and the model key from the environment. Only the provider of the policy is called; `ai.fallback` entries are not tried.
+- Only deterministic findings are eligible, with the rules of [Never in scope](../docs/design/ai-autofix.md#never-in-scope); a run with no eligible finding is refused before any call. Each eligible finding gets one call with the redacted `fix-v1` prompt, and the reply goes through the fix contract ([Fix cases](../docs/ai-evaluation.md#fix-cases)). The caps are 5 files and 100 changed lines per run, 40 changed lines per finding, one fix per file and at most 20 calls.
+- It writes `fix-proposals.json` (per finding `accepted` with its validated patch, or `rejected` with a reason code, plus the AI record) and `fix-summary.json` (the same outcomes and AI record, with no rule, path, code or patch). Neither holds the endpoint, the key or the prompt. Schemas: [`schemas/fix-proposals.schema.json`](../schemas/fix-proposals.schema.json) and [`schemas/fix-summary.schema.json`](../schemas/fix-summary.schema.json).
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | The files are written, also when every finding is rejected |
+| 1 | Refused, with the reason in both files: `no-eligible-finding`, `ai-disabled`, `policy-not-base`, `findings-unreadable`, `head-moved`, or a governance reason such as `provider-not-allowed`, `cost-rates-missing` or `not-configured` |
+| 2 | Invalid arguments; the usage text is printed |
+
 ### Where the host writes artefacts
 
 Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:
