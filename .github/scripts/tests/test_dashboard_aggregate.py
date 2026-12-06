@@ -5,6 +5,7 @@ invisible characters removed, unknown properties dropped, details null kept null
 pagination, a repository with no runs, a failed listing, the output folder check and the workflow permissions,
 pins and inputs.
 """
+import contextlib
 import copy
 import datetime
 import importlib.util
@@ -301,7 +302,7 @@ class FetchMergeTests(Base):
         self.assertEqual((counts["accepted"], counts["refused"], refusals), (2, 0, []))
         self.assertEqual(merged["written"], 2)
         folder = self.out / "acme-co" / "acme-orders-web"
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["101-1.json", "102-2.json"])
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["101-1.json", "102-2.json", "runs.json"])
         stored = json.loads((folder / "102-2.json").read_text())
         self.assertIsNone(stored["record"]["details"])
         self.assertEqual(stored["source"], source("102", attempt=2))
@@ -327,7 +328,7 @@ class FetchMergeTests(Base):
         self.assertEqual(reasons, ["archive-too-large", "repository-mismatch", "schema-version"])
         self.assertEqual(counts["refused"], 3)
         self.assertFalse(any(c.endswith("/zip") and "9002" in c for c in self.gh.calls), "oversized not downloaded")
-        self.assertFalse((self.out / "acme-co" / "acme-orders-web").exists())
+        self.assertEqual([p.name for p in (self.out / "acme-co" / "acme-orders-web").iterdir()], ["runs.json"])
         summary = self.root / "summary.md"
         agg.write_summary(str(summary), "t", counts, refusals)
         self.assertIn("| acme-co/acme-orders-web | 201 |", summary.read_text())
@@ -436,7 +437,7 @@ class FetchMergeTests(Base):
         _, _, merged = self.run_all()
         self.assertEqual(self.snapshot(), first)
         self.assertEqual((merged["written"], merged["unchanged"]), (0, 1))
-        self.assertEqual(len([p for p in self.out.rglob("*.json")]), 2)
+        self.assertEqual(sorted(p.name for p in self.out.rglob("*.json")), ["101-1.json", "index.json", "runs.json"])
         self.assertFalse(list(self.out.rglob("*.tmp")))
 
     def test_pagination_reads_every_page(self):
@@ -482,6 +483,109 @@ class FetchMergeTests(Base):
                 agg.fetch([REPO], prefix, workflow, days, self.staged, self.gh, SCHEMA, now=NOW)
 
 
+def api_run(run_id, status="completed", conclusion="success", created="2030-01-20T09:00:00Z", attempt=1):
+    return {"id": run_id, "run_attempt": attempt, "status": status, "conclusion": conclusion, "created_at": created,
+            "updated_at": created, "head_sha": SHA, "event": "pull_request", "head_branch": "feature/x",
+            "head_repository": {"full_name": REPO}}
+
+
+class RecentRunsTests(Base):
+    """The run list: the newest runs of the review workflow in any status, written to runs.json."""
+
+    def runs_file(self, root=None):
+        return (root or self.out) / "acme-co" / "acme-orders-web" / agg.RUNS_FILE
+
+    def test_statuses_conclusions_and_order(self):
+        self.gh.runs[REPO] = [api_run(301, "queued", None, "2030-01-30T09:00:00Z"),
+                              api_run(302, "in_progress", None, "2030-01-30T10:00:00Z"),
+                              api_run(303, "completed", "failure", "2030-01-29T09:00:00Z", attempt=2),
+                              api_run(304, "completed", "success", "2030-01-28T09:00:00Z"),
+                              api_run(305, "waiting", None, "2030-01-30T11:00:00Z"),
+                              api_run(306, "completed", "timed_out", "2030-01-27T09:00:00+02:00")]
+        counts, refusals, merged = self.run_all()
+        self.assertEqual((counts["runsListed"], counts["runsDropped"], refusals, merged["runLists"]), (6, 0, [], 1))
+        doc = json.loads(self.runs_file().read_text())
+        self.assertEqual((doc["schemaVersion"], doc["repository"], doc["listedAt"], doc["days"], doc["capped"]),
+                         ("1.0", REPO, "2030-01-31T12:00:00Z", 30, False))
+        self.assertEqual([(r["id"], r["status"], r["conclusion"]) for r in doc["runs"]],
+                         [("305", "queued", None), ("302", "in_progress", None), ("301", "queued", None),
+                          ("303", "completed", "failure"), ("304", "completed", "success"),
+                          ("306", "completed", "timed_out")])
+        self.assertEqual(doc["runs"][3]["attempt"], 2)
+        self.assertEqual(doc["runs"][5]["createdAt"], "2030-01-27T07:00:00Z")
+        self.assertTrue(any("/runs?created=" in c and "per_page={}".format(agg.MAX_RECENT_RUNS) in c
+                            and "status=" not in c for c in self.gh.calls))
+
+    def test_hostile_api_values_are_dropped(self):
+        hostile = [api_run("307"), api_run(True), api_run(10 ** 20), api_run(-1), api_run(0), api_run(3.0),
+                   api_run(308, attempt=0), api_run(309, attempt=agg.MAX_ATTEMPT + 1), api_run(310, attempt="1"),
+                   api_run(311, status="exploded"), api_run(312, status=["queued"]),
+                   api_run(313, status="in_progress\u200b"), api_run(314, created="yesterday"),
+                   api_run(315, created=None), "not-an-object", None, [1]]
+        self.gh.runs[REPO] = hostile + [api_run(316, "queued", "failure"), api_run(317, "completed", "exploded"),
+                                        api_run(318, "completed", ["failure"]), api_run(10 ** 20 - 1)]
+        counts, _, _ = self.run_all()
+        self.assertEqual((counts["runsListed"], counts["runsDropped"]), (4, len(hostile)))
+        runs = {r["id"]: r for r in json.loads(self.runs_file().read_text())["runs"]}
+        self.assertEqual(sorted(runs), sorted(["316", "317", "318", str(10 ** 20 - 1)]))
+        self.assertIsNone(runs["316"]["conclusion"])   # a conclusion only for a completed run
+        self.assertIsNone(runs["317"]["conclusion"])   # an unknown conclusion is not kept
+        self.assertIsNone(runs["318"]["conclusion"])
+
+    def test_cap_keeps_the_newest_and_is_flagged(self):
+        self.gh.runs[REPO] = [api_run(400 + i, created="2030-01-{:02d}T09:00:00Z".format(1 + i % 28))
+                              for i in range(agg.MAX_RECENT_RUNS + 10)]
+        self.gh.runs[REPO].append(dict(api_run(400), status="queued"))   # a duplicate id
+        counts, _, _ = self.run_all()
+        doc = json.loads(self.runs_file().read_text())
+        self.assertEqual((len(doc["runs"]), doc["capped"]), (agg.MAX_RECENT_RUNS, True))
+        self.assertEqual(len({r["id"] for r in doc["runs"]}), agg.MAX_RECENT_RUNS)
+        self.assertEqual(doc["runs"], sorted(doc["runs"], key=lambda r: (r["createdAt"], int(r["id"])), reverse=True))
+
+    def test_listing_failure_keeps_the_previous_list(self):
+        self.gh.runs[REPO] = [api_run(501, "queued", None)]
+        self.run_all()
+        before = self.runs_file().read_bytes()
+        self.gh.fail.add(REPO)
+        self.staged = self.root / "staged-2"
+        counts, refusals, merged = self.run_all()
+        self.assertEqual((counts["repositoriesFailed"], merged["runLists"]), (1, 0))
+        self.assertEqual(self.runs_file().read_bytes(), before)
+
+    def test_merge_refuses_tampered_run_lists(self):
+        self.gh.runs[REPO] = [api_run(601, "in_progress", None)]
+        self.run_all()
+        good = json.loads(self.runs_file(self.staged).read_text())
+        before = self.runs_file().read_bytes()
+        run = good["runs"][0]
+        tampered = [
+            dict(good, repository=REPO + "\u200b"), dict(good, repository=OTHER), dict(good, schemaVersion="2.0"),
+            dict(good, extra=1), dict(good, days=91), dict(good, days=True), dict(good, capped="no"),
+            dict(good, listedAt="soon"), dict(good, runs=[dict(run, id=str(700 + i)) for i in range(agg.MAX_RECENT_RUNS + 1)]),
+            dict(good, runs=[run, run]), dict(good, runs=[dict(run, id="12ab")]), dict(good, runs=[dict(run, id=601)]),
+            dict(good, runs=[dict(run, id="0")]), dict(good, runs=[dict(run, attempt=10 ** 12)]),
+            dict(good, runs=[dict(run, status="in_progress\u202e")]), dict(good, runs=[dict(run, conclusion="failure")]),
+            dict(good, runs=[dict(run, createdAt="2030-01-20T09:00:00+01:00")]), dict(good, runs=[dict(run, url="x")]),
+            dict(good, runs=[dict(run, id="1" * 21)]), dict(good, runs={"0": run})]
+        for doc in tampered:
+            self.runs_file(self.staged).write_text(json.dumps(doc))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                merged = agg.merge(self.staged, self.out, [REPO], SCHEMA)
+            self.assertEqual(merged["runLists"], 0, doc)
+            self.assertIn("runs.json is not used", out.getvalue())
+            self.assertEqual(self.runs_file().read_bytes(), before)
+        for raw in (b'{"schemaVersion": "1.0", "schemaVersion": "1.0"}', b"NaN", b"\xff", b" " * (agg.RUNS_CAP + 1)):
+            self.runs_file(self.staged).write_bytes(raw)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(agg.merge(self.staged, self.out, [REPO], SCHEMA)["runLists"], 0)
+        self.runs_file(self.staged).unlink()
+        elsewhere = self.root / "elsewhere.json"
+        elsewhere.write_text(json.dumps(good))
+        self.runs_file(self.staged).symlink_to(elsewhere)
+        self.assertIsNone(agg.load_runs(self.runs_file(self.staged), REPO, quiet=True))
+        self.assertEqual(agg.validate_runs(good, REPO.upper())["repository"], REPO.upper())
+
+
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.wf = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -514,6 +618,10 @@ class WorkflowTests(unittest.TestCase):
         for job in self.wf["jobs"].values():
             for step in job["steps"]:
                 self.assertNotIn("${{", step.get("run", ""), step.get("name"))
+
+    def test_accepted_count_excludes_run_lists(self):
+        step = [s for s in self.wf["jobs"]["fetch"]["steps"] if s.get("id") == "fetch"][0]
+        self.assertIn("! -name runs.json", step["run"])
 
     def test_inputs_documented_and_template_matches(self):
         trigger = self.wf.get("on", self.wf.get(True))["workflow_call"]
