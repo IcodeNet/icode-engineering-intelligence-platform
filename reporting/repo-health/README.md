@@ -1,46 +1,63 @@
 # Weekly repo health report
 
-A GitHub Actions workflow template, part of the EIP Reporting module. Each week it runs a report script and opens a GitHub issue with the scores. It then posts one comment per category with the detailed findings. It never blocks a pull request.
+Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, scores the repository, opens a GitHub issue with the scores and posts one comment per category with the detailed findings. It closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
 
-## Two ways to produce the report
+## Set up in two minutes
 
-- **Default generator, no pnpm.** `default_report.py` is a dependency-free Python 3 script that inspects the repository and prints the report. Render the workflow with `./render.py --default`. This variant uses `repo-health-default.template.yml` and `params-default.json`.
-- **Your own pnpm script.** Keep `repo-health.template.yml` and `params.json`, and supply a `REPORT_SCRIPT` as described below.
+1. Copy [`docs/repo-health-template.yml`](../../docs/repo-health-template.yml) into your repository as `.github/workflows/repo-health.yml`:
 
-## Files
+   ```yaml
+   name: Repo health report
 
-- `repo-health.template.yml`: the workflow, with `{{PLACEHOLDER}}` values.
-- `params.json`: the value for each placeholder. Edit this.
-- `repo-health-default.template.yml` and `params-default.json`: the variant that runs `REPORT_COMMAND` (no pnpm, no setup action, no build step). Render it with `./render.py --default [params.json]`.
-- `default_report.py`: the default report generator (see below).
-- `sample-report.json`: a synthetic sample of the generator's JSON output.
-- `render.py`: fills in the placeholders and prints the finished workflow. It writes `WORKFLOW_NAME` and `JOB_NAME` as quoted YAML strings, so characters such as `"` or `: ` are safe. It stops with a clear error, and prints nothing, if the params file is missing or invalid, if a value is missing (it names them), or if a value spans more than one line.
+   on:
+     schedule:
+       - cron: "17 6 * * 1" # Mondays at 06:17 UTC, off the hour
+     workflow_dispatch:
 
-## Set up
+   permissions:
+     contents: read # check out the repository
+     issues: write  # create the label, open the issue, close last week's issue
 
-1. Edit `params.json` so each value matches the target repository (see the table below).
-2. Render the workflow:
+   jobs:
+     repo-health:
+       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # vX.Y.Z
+       with:
+         eip-ref: <sha>
+   ```
 
-       cd reporting/repo-health
-       ./render.py > repo-health.yml
+2. Pin the SHA: replace both `<sha>` with the full commit SHA of an EIP release tag, and `vX.Y.Z` with that tag. To look it up: `git ls-remote https://github.com/IcodeNet/icode-engineering-intelligence-platform refs/tags/vX.Y.Z`.
+3. Commit and push to the default branch.
+4. Run it once: **Actions** tab → **Repo health report** → **Run workflow**. There is no need to wait for Monday.
 
-   To keep your values elsewhere, pass the file: `./render.py my-params.json > repo-health.yml`.
+That is all. The workflow creates the `repo-health` label when the repository does not have it, and runs EIP's own dependency-free generator, `default_report.py`, against your checkout, so nothing else is copied into your repository. GitHub Issues must be turned on.
 
-3. Copy `repo-health.yml` into the target repository at `.github/workflows/repo-health.yml`.
-4. Create the issue label. `gh issue create --label` fails if the label does not exist yet:
+## What the issue looks like
 
-       gh label create repo-health
+The issue title is the report's first line, and the body is the score table. For the invented repository `acme-orders-web` (the synthetic sample in [`sample-report.json`](sample-report.json)), the issue is titled **Repo health: acme-orders-web (69/100)** and its body reads:
 
-5. (Optional) Add the scanner secrets under **Settings → Secrets and variables → Actions**. Without them, the scanner category reads "unavailable".
-6. Commit and push. Then run it once by hand: **Actions** tab → the workflow → **Run workflow**. There is no need to wait for Sunday.
+```markdown
+Overall score: 69/100
 
-## Default generator
+| Category | Score |
+| --- | --- |
+| Documentation | 25/100 |
+| CI | 50/100 |
+| Testing | 100/100 |
+| Hygiene | 100/100 |
 
-Copy `default_report.py` into the target repository (for example to `tools/default_report.py`) and set `REPORT_COMMAND` in `params-default.json` to match, for example `python3 tools/default_report.py --details-dir health-details`. The workflow has no extra checkout of EIP, so the copy is the only file the consumer needs.
+Each category has a detail comment below. Checks are deterministic and run on the checked-out files only.
+```
 
-    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
+Then one comment per category lists its checks, for example:
 
-It uses the Python 3 standard library only, makes no network calls, and always exits 0. The Markdown report goes to standard output with the title on line 1. `--details-dir` writes one numbered file per category (`01-documentation.md` and so on). `--format json` prints the same report as structured data.
+```markdown
+## CI: 50/100
+
+| Check | Result | Detail |
+| --- | --- | --- |
+| CI workflows present | pass | 1 workflow file(s) |
+| Third-party actions pinned to full SHAs | FAIL | unpinned: ci.yml:8 actions/setup-python@v5 |
+```
 
 Each category score is the percentage of its checks that pass. The overall score is the mean of the category scores. A check marked `skipped` is left out of the score.
 
@@ -53,70 +70,78 @@ Each category score is the percentage of its checks that pass. The overall score
 
 `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `bin` and `obj` are not scanned.
 
+## Inputs
+
+Every input except `eip-ref` is optional.
+
+| Input | Default | What it does |
+|-------|---------|--------------|
+| `eip-ref` | (required) | The full commit SHA of an EIP release tag, the same SHA as the `uses:` line. It supplies the generator and the publish script. |
+| `eip-repository` | `IcodeNet/icode-engineering-intelligence-platform` | Where `eip-ref` is read from, for a mirror or a fork. |
+| `issue-label` | `repo-health` | The label on each weekly issue, created when missing. An existing label keeps its colour and description. |
+| `close-previous` | `true` | After the new issue is open, close the open issues with `issue-label` that the github-actions app opened, each with a comment that links the new issue. Issues opened by people are never closed. |
+| `report-command` | empty | Advanced: your own generator (see below). Empty runs the built-in `default_report.py`. |
+| `details-dir` | empty | The folder, relative to the repository root, that holds the detail files. Empty uses a folder outside the checkout. |
+| `dry-run` | `false` | Build the report and write it to the job summary, and upload it as the `repo-health-report` artefact, instead of opening an issue. |
+
+The workflow has two outputs: `title` (the issue title) and `issue-url` (empty in a dry run).
+
+## How it works
+
+1. **Trigger.** Your caller runs on its schedule or by hand. The reusable workflow has no `pull_request` trigger, and a call from a pull request event always runs as a dry run, so it never opens issues from a pull request.
+2. **Permissions.** The job requests `contents: read` and `issues: write`, nothing else, so it cannot touch pull requests or code.
+3. **Set-up.** It checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs.
+4. **Generate.** It runs `default_report.py` (or your `report-command`) and saves the report outside the checkout.
+5. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order, then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text.
+
+The report itself always succeeds: a low score never fails the run.
+
+## Advanced: your own generator
+
+Set `report-command` to a shell command that runs from the root of your checkout and:
+
+- prints the report as Markdown to standard output, with the title on line 1 in the form `# Title`;
+- writes one Markdown file per category into the folder named by the `REPO_HEALTH_DETAILS_DIR` environment variable, named `01-xxx.md`, `02-xxx.md` and so on (the numbers set the comment order).
+
+`GH_TOKEN` is set for the command, so it can read last week's issue to build a trend. Install any tools it needs inside the command, for example:
+
+```yaml
+    with:
+      eip-ref: <sha>
+      report-command: corepack enable && pnpm install --frozen-lockfile && pnpm run --silent report:repo-health
+      details-dir: health-details
+```
+
+Set `details-dir` when the command always writes to a fixed folder; `REPO_HEALTH_DETAILS_DIR` then names that folder.
+
+To run the built-in generator locally:
+
+    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
+
+It uses the Python 3 standard library only, makes no network calls, and always exits 0. `--format json` prints the same report as structured data.
+
 ### Sample output
 
 `sample-report.json` is a **synthetic sample**. It is the JSON output of `default_report.py` run against the invented fixture `reporting/tests/fixtures/acme-orders-web/`, and it does not describe a real repository. A test fails if the file differs from what the generator produces. To refresh it:
 
     python3 default_report.py --repo ../tests/fixtures/acme-orders-web --format json > sample-report.json
 
-## What the target repository must already have (pnpm variant)
+## Legacy route: render a workflow from a template
 
-The pnpm template does not include a report script. The target repository needs all of these:
+The templates and `render.py` keep working for repositories that already use them. New adopters use the reusable workflow above.
 
-- A pnpm workspace with a package named `REPORT_PACKAGE`, built by `turbo`.
-- A pnpm script named `REPORT_SCRIPT` in that package or at the root. It must:
-  - print the report as Markdown to standard output, with the title on line 1 in the form `# Title`;
-  - write one Markdown file per category into `DETAILS_DIR`, named `01-xxx.md`, `02-xxx.md` and so on. The numbers set the comment order.
-- A local action at `SETUP_ACTION_PATH` that installs Node, pnpm and the dependencies.
-- GitHub Issues turned on for the repository.
+- `repo-health-default.template.yml` with `params-default.json` runs a `REPORT_COMMAND`, for example a copy of `default_report.py` in your repository. Render it with `./render.py --default [params.json]`.
+- `repo-health.template.yml` with `params.json` runs a pnpm script (`REPORT_SCRIPT` in the workspace package `REPORT_PACKAGE`, built by `turbo`, after a local setup action at `SETUP_ACTION_PATH`), with optional scanner secrets named by `SCANNER_ID_VAR` and `SCANNER_SECRET_VAR`. Render it with `./render.py [params.json]`.
 
-## Parameters
+`render.py` fills in each `{{PLACEHOLDER}}` from the params file and prints the workflow. It writes `WORKFLOW_NAME` and `JOB_NAME` as quoted YAML strings, and it stops with a clear error, printing nothing, when the params file is missing or invalid, a value is missing (it names them) or a value spans more than one line. The other parameters are `CRON` and `CRON_NOTE` (the schedule and a comment above it), `ISSUE_REF` (a comment only), `REPORT_FILE`, `DETAILS_DIR` and `ISSUE_LABEL`. A rendered workflow needs the label to exist (`gh label create <label>`).
 
-Each parameter is a key in `params.json`. The "Example" is the default shipped in the file. Every example is a placeholder or a dummy value.
-
-### Names shown in GitHub
-
-- `WORKFLOW_NAME`: the name in the Actions tab and in status lists. Any text. Example: `Repo health report`.
-- `JOB_NAME`: the name of the single job inside the run. Any text. Example: `Repo Health`.
-
-### Schedule
-
-- `CRON`: when the workflow runs, as a cron expression (five fields: minute, hour, day of month, month, day of week). GitHub uses UTC. Example: `15 22 * * 0` is Sunday at 22:15 UTC. Pick a minute off the hour, because GitHub delays many jobs that start on the hour.
-- `CRON_NOTE`: one line of text placed in a comment above the schedule. It only helps the next reader and has no effect on behaviour. Example: `Sundays at 22:15 UTC, off the hour to avoid the on-the-hour cron pile-up.`
-
-### Comment only
-
-- `ISSUE_REF`: a reference named in the header comment, to say why the report lives here. It has no effect on behaviour. Use your own issue, or a short text. Example: `see <tracking-issue>` (a placeholder; replace it).
-
-### Build and run
-
-- `SETUP_ACTION_PATH`: the path to a local action (a reusable set of steps stored in your repository) that installs Node, pnpm and the dependencies. It must start with `./` and point to a folder that holds an `action.yml`. Example: `./.github/actions/setup-pnpm`.
-- `REPORT_PACKAGE`: the name of the workspace package that holds the report script. It is passed to `turbo run build --filter=...`, so only that package (and what it needs) is built. It must match the `name` field in that package's `package.json`. Example: `@acme/report-tools` (a dummy name; replace it).
-- `REPORT_SCRIPT`: the pnpm script that produces the report. It runs as `pnpm run --silent <script>`. It must exist in the root `package.json` or be reachable from the root. Example: `report:repo-health`.
-
-### Output files
-
-- `REPORT_FILE`: the file that the report's standard output is saved to. The first line becomes the issue title and the whole file becomes the issue body. Any file name ending in `.md`. Example: `repo-health-report.md`.
-- `DETAILS_DIR`: the folder where the script writes the detail files. Each `*.md` file in it becomes one comment on the issue, in file-name order. The script must create this folder, and it must be relative to the repository root. Example: `health-details`.
-
-### Issue label
-
-- `ISSUE_LABEL`: the label put on each weekly issue. The label must already exist in the repository (create it with `gh label create <label>`). If your report script looks up last week's issue by label to build the trend, it must use the same label; if the two differ, the trend shows "no previous data". Example: `repo-health`.
-
-### Optional scanner secrets
-
-- `SCANNER_ID_VAR` and `SCANNER_SECRET_VAR`: the names of two environment variables. The workflow fills them from repository secrets of the same name, so your report script can sign in to a security-scanning service. They are optional: if the secrets are not set, the scanner category reads "unavailable" and the run still passes. The names here must match the names your script reads, and the secrets must exist under **Settings → Secrets and variables → Actions**. Example: `SCANNER_CLIENT_ID` and `SCANNER_CLIENT_SECRET`.
-
-## How it works
-
-1. **Trigger.** It runs on the cron schedule, or when you start it by hand (`workflow_dispatch`).
-2. **Permissions.** It can read code and write issues. Nothing else, so it cannot touch pull requests.
-3. **Set-up.** It checks out the repository without keeping the token in `.git/config`, runs the setup action and builds only the report package.
-4. **Generate.** It runs the report script and saves standard output to `REPORT_FILE`. `--silent` stops pnpm printing its own banner, so line 1 stays the title. `GH_TOKEN` lets the script read last week's issue for the trend; without it, the trend says "no previous data" and the run still passes.
-5. **Publish.** It takes the title from line 1 and opens an issue with the report as the body. Then it posts each file in `DETAILS_DIR` as a comment, in file-name order.
+    cd reporting/repo-health
+    ./render.py > repo-health.yml
 
 ## Tests
 
-`reporting/tests/test_render.py` checks that `render.py` fails cleanly on a missing parameter, a missing params file or a multi-line value; that names containing `"` or `: ` stay valid YAML; and that the shipped `params.json` renders a valid workflow with pinned actions and a loop that tolerates an empty details folder.
-
-`reporting/tests/test_default_report.py` checks the generator against the fixture (categories, scores, numbered detail files), the large-file, TODO and empty-repository cases, the exit code, that the rendered `--default` workflow is valid and has no pnpm step, and that `sample-report.json` matches the generator output.
+- `.github/scripts/tests/test_repo_health_workflow.py` checks the reusable workflow's trigger, inputs, permissions, pinned actions, checkouts without credentials, that no `run:` script holds a `${{ }}` expression, the label creation and close-previous order, the dry run, and that the caller template is valid YAML that calls the workflow.
+- `.github/scripts/tests/test-publish-repo-health.sh` runs the publish script with a stubbed `gh`: the title, label creation only when missing, comment order, closing last week's issues, the dry run and shell syntax in the title.
+- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line and detail files.
+- `reporting/tests/test_default_report.py` checks the generator against the fixture, its edge cases, the rendered `--default` workflow and that `sample-report.json` matches the generator output; `reporting/tests/test_repo_health_docs.py` keeps this page's template block and sample in step with the files.
+- `reporting/tests/test_render.py` checks `render.py`.

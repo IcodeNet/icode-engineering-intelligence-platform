@@ -1,0 +1,67 @@
+# Self-test for the reusable repo health workflow: calls .github/workflows/eip-repo-health.yml from this
+# repository in dry-run mode, so a pull request runs its own version end to end against EIP's own checkout
+# without opening an issue. The assert job checks the uploaded report and the workflow's title output.
+name: EIP repo health self-test
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - .github/workflows/eip-repo-health.yml
+      - .github/workflows/eip-repo-health-self-test.yml
+      - .github/scripts/publish-repo-health.sh
+      - reporting/repo-health/**
+
+# A called workflow gets at most the permissions its caller grants, and the job of
+# eip-repo-health.yml requests these two. The dry run writes nothing.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  health:
+    name: Reusable repo health (self-test, dry run)
+    # Fork PRs and Dependabot PRs get a read-only token; they are skipped like the review self-test.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    uses: ./.github/workflows/eip-repo-health.yml
+    with:
+      eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      dry-run: true
+
+  assert:
+    name: Assert repo health report
+    needs: health
+    if: ${{ needs.health.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Download the report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: repo-health-report
+          path: ${{ runner.temp }}/health
+
+      - name: Check the report file, its title line and the detail files
+        env:
+          TITLE: ${{ needs.health.outputs.title }}
+          ISSUE_URL: ${{ needs.health.outputs.issue-url }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/health"
+          find "${dir}" -type f | sort
+          report="${dir}/report.md"
+          [[ -s "${report}" ]] || { echo "::error::report.md is missing or empty"; exit 1; }
+          first="$(head -n 1 "${report}")"
+          expected="^# Repo health: ${REPO_NAME//./\\.} \([0-9]+/100\)$"
+          [[ "${first}" =~ ${expected} ]] || { echo "::error::unexpected title line: ${first}"; exit 1; }
+          [[ "${TITLE}" == "${first#\# }" ]] || { echo "::error::title output '${TITLE}' does not match line 1"; exit 1; }
+          [[ -z "${ISSUE_URL}" ]] || { echo "::error::a dry run opened an issue: ${ISSUE_URL}"; exit 1; }
+          count="$(find "${dir}/details" -maxdepth 1 -name '0*.md' | wc -l)"
+          [[ "${count}" -eq 4 ]] || { echo "::error::expected 4 detail files, found ${count}"; exit 1; }
+          echo "ok: ${first} with ${count} detail files"

@@ -1,0 +1,19 @@
+# Weekly repo health report from EIP. Copy to .github/workflows/repo-health.yml, replace both <sha> with the
+# full commit SHA of an EIP release tag and vX.Y.Z with that tag, commit, then run it once from the Actions tab.
+# See reporting/repo-health/README.md.
+name: Repo health report
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays at 06:17 UTC, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read # check out the repository
+  issues: write  # create the label, open the issue, close last week's issue
+
+jobs:
+  repo-health:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # vX.Y.Z
+    with:
+      eip-ref: <sha>

@@ -175,7 +175,7 @@ See [docs/integrations.md](docs/integrations.md).
 
 The [Reporting module](reporting/README.md) holds scheduled reports that run in a target repository and never block a PR:
 
-* **Weekly repo health report** ([reporting/repo-health](reporting/repo-health/README.md)): a workflow rendered from a template that opens a scored GitHub issue, with one comment per category.
+* **Weekly repo health report** ([reporting/repo-health](reporting/repo-health/README.md)): a reusable workflow, `eip-repo-health.yml`, called from a short caller file ([docs/repo-health-template.yml](docs/repo-health-template.yml)), that opens a scored GitHub issue each week, with one comment per category, and closes last week's.
 * **Daily delivery digest** ([reporting/daily-delivery-digest](reporting/daily-delivery-digest/README.md)): PRs merged in the last 24 hours, enriched with Azure DevOps work items and AI summaries for product managers, posted as a Teams Adaptive Card through Power Automate.
 * **Playbook** ([reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md](reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md)): how to wire GitHub Actions to Power Automate and Teams.
 

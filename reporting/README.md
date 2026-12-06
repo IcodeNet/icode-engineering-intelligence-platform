@@ -6,7 +6,7 @@ It has five parts.
 
 | Part | Folder | What it does |
 |------|--------|--------------|
-| **Weekly repo health report** | [`repo-health/`](repo-health/) | A workflow rendered from a template. Each week it runs your report script or the bundled dependency-free `default_report.py`, opens a scored GitHub issue, and posts one comment per category with the detailed findings. |
+| **Weekly repo health report** | [`repo-health/`](repo-health/) | A reusable workflow, `eip-repo-health.yml`, called from one small caller file. Each week it runs the bundled dependency-free `default_report.py` (or your own generator), opens a scored GitHub issue, posts one comment per category with the detailed findings and closes last week's issue. |
 | **Daily delivery digest** | [`daily-delivery-digest/`](daily-delivery-digest/) | A ready-to-copy workflow. Each day it lists the PRs merged in the last 24 hours, adds Azure DevOps work items and AI summaries for product managers, and posts a Teams Adaptive Card through Power Automate. |
 | **Trend report** | [`trend/`](trend/) | A Python aggregator, Markdown and HTML renderers and an artefact fetcher, run by the reusable `eip-trend-report.yml` workflow. It reads the run summaries and findings of recent EIP runs and reports gate results by week, rules, files, risk tiers, suppressions and AI status. See [Trend report](../docs/wiki/Trend-report.md). |
 | **Delivery metrics** | [`trend/delivery.py`](trend/delivery.py) | Pull request lead time, time to first review, size, merge rate, gate pass rate, suppression rate and findings per pull request from the GitHub REST API and the run summaries, run by the reusable `eip-delivery-metrics.yml` workflow. Adds deployment frequency and change failure rate from events you supply, and states which DORA keys it covers. See [Delivery metrics](../docs/wiki/Delivery-metrics.md). |
@@ -35,7 +35,7 @@ Every value that identifies a company is a placeholder. Replace them with your o
 
 ## Quick start
 
-1. **Weekly repo health:** edit `repo-health/params.json`, run `repo-health/render.py > repo-health.yml`, copy the result to `.github/workflows/` in the target repository, and create the issue label. See [repo-health/README.md](repo-health/README.md).
+1. **Weekly repo health:** copy [`docs/repo-health-template.yml`](../docs/repo-health-template.yml) to `.github/workflows/repo-health.yml` in the target repository, pin the EIP commit SHA, commit and click **Run workflow**. See [repo-health/README.md](repo-health/README.md).
 2. **Daily delivery digest:** copy `daily-delivery-digest/daily-delivery-digest.yml` to `.github/workflows/` in the target repository and set its secrets and variables. See [daily-delivery-digest/README.md](daily-delivery-digest/README.md).
 3. **Teams wiring:** follow the 30-minute quick start in the [playbook](WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md).
 

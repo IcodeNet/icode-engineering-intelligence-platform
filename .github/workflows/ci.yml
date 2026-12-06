@@ -115,6 +115,9 @@ jobs:
       - name: Test prepare-org-policy.sh (inputs, pinned commit, links, size, gating and advisory failures)
         run: bash .github/scripts/tests/test-prepare-org-policy.sh
 
+      - name: Test publish-repo-health.sh (stubbed gh, label creation, detail comments, close-previous, dry run, title as data)
+        run: bash .github/scripts/tests/test-publish-repo-health.sh
+
       - name: Test findings-to-issues.sh and findings-to-boards.sh (stubbed gh and az, filters, fingerprint dedupe, cap, escaping)
         run: bash .github/scripts/tests/test-findings-to-issues.sh
 

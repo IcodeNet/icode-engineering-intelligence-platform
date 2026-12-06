@@ -1,0 +1,182 @@
+# Weekly repo health report (Reporting module), as a reusable workflow.
+#
+# A caller needs one small file: docs/repo-health-template.yml. It runs the caller on a schedule and by hand
+# (workflow_dispatch), and this workflow checks out the caller repository, builds the report with EIP's
+# dependency-free default_report.py (or the caller's own report-command), opens an issue with the report as
+# its body, posts one comment per category detail file and closes last week's report issue.
+#
+# Informational only: there is no pull_request trigger, the report never fails on a bad score, and a call
+# from a pull request event builds the report in dry-run mode, so it never opens issues from a pull request
+# and never blocks one.
+#
+# The calling workflow grants these permissions:
+#   contents: read   checks out the repository
+#   issues: write    creates the label, opens the issue, posts the comments, closes last week's issue
+name: EIP Repo Health (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP commit that supplies the report generator and the publish script: the full commit SHA of a release tag, the same SHA as the uses: line of the caller. EIP is checked out under the runner's temporary folder, outside the caller's checkout."
+        required: true
+        type: string
+      eip-repository:
+        description: "Repository (<owner>/<name>) that eip-ref is read from. Default: the upstream EIP repository. Set it to a mirror or a fork."
+        required: false
+        default: IcodeNet/icode-engineering-intelligence-platform
+        type: string
+      issue-label:
+        description: "Label put on each weekly issue (at most 50 characters). The workflow creates it when the repository does not have it; an existing label keeps its colour and description. close-previous closes only open issues with this label."
+        required: false
+        default: repo-health
+        type: string
+      report-command:
+        description: "Advanced. A shell command, run from the root of the caller's checkout, that prints the report as Markdown with the title on line 1 (# Title) and writes one Markdown file per category into the folder named by REPO_HEALTH_DETAILS_DIR. GH_TOKEN is set for it. Empty (default) runs EIP's built-in default_report.py against the caller's checkout."
+        required: false
+        default: ""
+        type: string
+      details-dir:
+        description: "Folder, relative to the root of the caller's repository, that the detail files are written to and read from; each *.md file in it becomes one comment, in file-name order. Empty (default) uses a folder outside the checkout. Set it when a report-command writes to a fixed folder."
+        required: false
+        default: ""
+        type: string
+      close-previous:
+        description: "If true (default), after the new issue is open, close the open issues with issue-label that the github-actions app opened, each with a comment that links the new issue, so report issues do not pile up. Issues opened by people are never closed."
+        required: false
+        default: true
+        type: boolean
+      dry-run:
+        description: "If true, build the report and write it to the job summary, and upload it as the repo-health-report artefact, instead of opening an issue. No label, issue or comment is written. A call from a pull request event always runs as a dry run."
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      title:
+        description: "Title of the report: line 1 of the report without the leading '# '."
+        value: ${{ jobs.health.outputs.title }}
+      issue-url:
+        description: "URL of the issue that was opened; empty in a dry run."
+        value: ${{ jobs.health.outputs.issue-url }}
+
+permissions: {}
+
+jobs:
+  health:
+    name: Repo health report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    # Two overlapping publishing runs could each close the other's issue; a dry run never waits.
+    concurrency:
+      group: eip-repo-health-${{ github.repository }}-${{ (inputs.dry-run || startsWith(github.event_name, 'pull_request')) && github.run_id || 'publish' }}
+      cancel-in-progress: false
+    outputs:
+      title: ${{ steps.publish.outputs.title }}
+      issue-url: ${{ steps.publish.outputs.issue-url }}
+    steps:
+      # Every input reaches the script through env only.
+      - name: Check inputs
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          ISSUE_LABEL: ${{ inputs.issue-label }}
+          DETAILS_DIR: ${{ inputs.details-dir }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          [[ -n "${EIP_REF}" ]] || { echo "::error title=eip-ref is empty::set eip-ref to the full commit SHA of an EIP release"; exit 1; }
+          if [[ ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning title=eip-ref is not a commit SHA::pin eip-ref (and the uses: line) to the full commit SHA of an EIP release, so the code that runs cannot change under you"
+          fi
+          [[ "${EIP_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::eip-repository must look like owner/name"; exit 1; }
+          if [[ -z "${ISSUE_LABEL}" || "${#ISSUE_LABEL}" -gt 50 || "${ISSUE_LABEL}" == *$'\n'* ]]; then
+            echo "::error::issue-label must be one line of 1 to 50 characters"; exit 1
+          fi
+          if [[ -n "${DETAILS_DIR}" ]]; then
+            if [[ ! "${DETAILS_DIR}" =~ ^[A-Za-z0-9._/-]+$ || "${DETAILS_DIR}" == /* || "/${DETAILS_DIR}/" == */../* ]]; then
+              echo "::error::details-dir must be a relative path inside the repository (letters, digits, '.', '_', '-' and '/', no '..')"; exit 1
+            fi
+            echo "REPO_HEALTH_DETAILS_DIR=${GITHUB_WORKSPACE}/${DETAILS_DIR}" >> "${GITHUB_ENV}"
+          else
+            echo "REPO_HEALTH_DETAILS_DIR=${RUNNER_TEMP}/eip-repo-health/details" >> "${GITHUB_ENV}"
+          fi
+          dry="${DRY_RUN}"
+          if [[ "${EVENT_NAME}" == pull_request* && "${dry}" != "true" ]]; then
+            echo "::notice title=Repo health dry run::called from a ${EVENT_NAME} event, so the report is built without opening an issue"
+            dry=true
+          fi
+          echo "REPO_HEALTH_DRY_RUN=${dry}" >> "${GITHUB_ENV}"
+          mkdir -p "${RUNNER_TEMP}/eip-repo-health"
+
+      # actions/checkout writes only inside the workspace, so EIP lands there first and moves to the runner's
+      # temporary folder before the caller's repository is checked out; the caller's files cannot reach it.
+      - name: Checkout EIP
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ inputs.eip-repository }}
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo-health
+          persist-credentials: false
+
+      - name: Move EIP outside the workspace
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-repo-health "${EIP_DIR}"
+          echo "EIP commit SHA: $(git -C "${EIP_DIR}" rev-parse HEAD)"
+
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false # nothing here pushes
+
+      - name: Generate report (built-in generator)
+        if: ${{ inputs.report-command == '' }}
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" \
+            --details-dir "${REPO_HEALTH_DETAILS_DIR}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
+
+      # The caller supplies this command in its own workflow file, which a pull request cannot change for this
+      # run: there is no pull_request trigger, and a pull request event runs as a dry run.
+      - name: Generate report (report-command)
+        if: ${{ inputs.report-command != '' }}
+        env:
+          REPORT_COMMAND: ${{ inputs.report-command }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${REPO_HEALTH_DETAILS_DIR}"
+          bash -c "${REPORT_COMMAND}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
+
+      - name: Open issue, post detail comments, close last week's issue
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          ISSUE_LABEL: ${{ inputs.issue-label }}
+          CLOSE_PREVIOUS: ${{ inputs.close-previous }}
+        run: |
+          set -euo pipefail
+          REPORT_FILE="${RUNNER_TEMP}/eip-repo-health/report.md" DETAILS_DIR="${REPO_HEALTH_DETAILS_DIR}" \
+            DRY_RUN="${REPO_HEALTH_DRY_RUN}" bash "${EIP_DIR}/.github/scripts/publish-repo-health.sh"
+
+      - name: Upload the report (dry run)
+        if: ${{ env.REPO_HEALTH_DRY_RUN == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: repo-health-report
+          path: |
+            ${{ runner.temp }}/eip-repo-health/report.md
+            ${{ env.REPO_HEALTH_DETAILS_DIR }}/*.md
+          if-no-files-found: error
+          retention-days: 1

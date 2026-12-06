@@ -18,6 +18,7 @@ facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 
 COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
+          facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC,
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
           facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
@@ -101,6 +102,19 @@ class FactsGuardTests(unittest.TestCase):
         tree = Tree(self)
         tree.edit("docs/integrations.md", "      target: issues\n", "      target: issues\n      bogus-input: x\n")
         self.assertTrue(any("passes with `bogus-input`" in p for p in tree.problems()))
+
+    def test_repo_health_input_missing_from_its_inputs_table_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_DOC, "| `close-previous` |", "| `close-old` |")
+        problems = tree.problems()
+        self.assertTrue(any("workflow input `close-previous` is not in the Inputs table" in p for p in problems), problems)
+        self.assertTrue(any("documents workflow input `close-old`" in p for p in problems), problems)
+
+    def test_a_call_of_the_repo_health_workflow_with_an_unknown_key_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.REPO_HEALTH_TEMPLATE, "      eip-ref: <sha>\n", "      eip-ref: <sha>\n      no-such-input: x\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith("docs/repo-health-template.yml:") and "passes with `no-such-input`" in p for p in problems), problems)
 
     def test_ignore_marker_silences_a_historical_line(self):
         tree = Tree(self)
