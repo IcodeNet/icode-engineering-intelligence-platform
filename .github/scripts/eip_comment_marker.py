@@ -12,7 +12,9 @@ A comment belongs to a review only when github-actions[bot] wrote it and its bod
 key, a bot comment of the oldest layout counts too, which carries LEGACY_SIGNATURE and no marker of any review (MARKER_PREFIX).
 No marker is a prefix of another, so a review never finds the comment of a review with another key, and a person's comment
 that quotes a marker is never edited. A keyed comment never carries LEGACY_SIGNATURE (build-pr-comment.sh and
-publish-fork-comment.py reword it), because EIP 1.7.0 and earlier claim any bot comment with that text as their own.
+publish-fork-comment.py reword it), and no default or other marker after its first line (build-pr-comment.sh writes
+`&lt;!-- REVIEW_HOST_REPORT`; publish-fork-comment.py escapes every `<`), because EIP 1.7.0 and earlier claim any bot comment
+with that text, and any comment with the default marker, as their own.
 build-pr-comment.sh and upsert-sticky-comment.js build the same markers. Standard library only.
 """
 import re

@@ -82,10 +82,10 @@ def human(cid, body):
     return {"id": cid, "user": {"login": "dev-user", "type": "User"}, "body": body}
 
 
-def built_comment(key):
-    """The full comment body that build-pr-comment.sh writes for REPORT with this key."""
+def built_comment(key, report=REPORT):
+    """The full comment body that build-pr-comment.sh writes for a report with this key."""
     with tempfile.TemporaryDirectory() as tmp:
-        pathlib.Path(tmp, "report.md").write_text(REPORT, encoding="utf-8")
+        pathlib.Path(tmp, "report.md").write_text(report, encoding="utf-8")
         env = {"PATH": os.environ["PATH"], "EIP_COMMENT_KEY": key}
         subprocess.run(["bash", str(SCRIPTS / "build-pr-comment.sh")], cwd=tmp, env=env, check=True, capture_output=True)
         return pathlib.Path(tmp, "pr-comment.md").read_text(encoding="utf-8")
@@ -166,6 +166,18 @@ class UpsertStickyCommentTests(unittest.TestCase):
         done = subprocess.run([NODE, "-e", V170_IS_EIP, "--", json.dumps(comments)], capture_output=True, text=True, check=True)
         # The keyed comment is not EIP 1.7.0's; its own comment and an oldest-layout comment are (the rule is unchanged).
         self.assertEqual(json.loads(done.stdout), [False, True, True], V170_SOURCE_SHA)
+
+    def test_eip_1_7_0_does_not_claim_a_keyed_comment_whose_report_names_a_marker_file(self):
+        # A pull request can add a file named after a marker; report.md writes the path as a code span that keeps "<".
+        report = REPORT.replace("src/orders/view.tsx", "`<!-- REVIEW_HOST_REPORT -->.cs` and `<!-- REVIEW_HOST_REPORT:other -->.cs`")
+        keyed = built_comment("self-test", report)
+        self.assertTrue(keyed.startswith("<!-- REVIEW_HOST_REPORT:self-test -->\n"))
+        self.assertEqual(keyed.count(marker_module.MARKER_PREFIX), 1)
+        self.assertIn("&lt;!-- REVIEW_HOST_REPORT -->.cs", keyed)
+        done = subprocess.run([NODE, "-e", V170_IS_EIP, "--", json.dumps([bot(1, keyed)])], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(done.stdout), [False], V170_SOURCE_SHA)
+        # The default comment is left as it is.
+        self.assertIn("`<!-- REVIEW_HOST_REPORT -->.cs`", built_comment("", report))
 
     def test_javascript_and_python_build_the_same_markers(self):
         keys = VALID + INVALID
