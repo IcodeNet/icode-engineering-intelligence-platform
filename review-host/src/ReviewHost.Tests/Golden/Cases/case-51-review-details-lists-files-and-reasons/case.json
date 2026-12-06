@@ -1,0 +1,56 @@
+{
+  "description": "acme-orders-web: the Review details block of report.md (expected_review_details.md). Files reviewed are the analysed files after the default paths.exclude list, sorted: a file name with a backtick, a pipe and an angle bracket is normalised and written as one code span, and a name shaped like an e-mail address is redacted. Files skipped name their reason: binary, too large, deleted (the diff deletes it), not a regular file (missing without a deletion), and for paths.exclude generated, vendored and excluded by policy; a binary file under node_modules shows the policy reason first. The commits, EIP version and run id are fixed by the engine. PR hygiene has no rule on, so there is no finding.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/orders/checkout.ts",
+    "src/orders/odd`name|x<b>.ts",
+    "docs/owner@example.com.md",
+    "src/generated/ordersClient.ts",
+    "vendor/acme-ui/button.js",
+    "package-lock.json"
+  ],
+  "skippedFiles": [
+    {
+      "path": "docs/diagram.png",
+      "reason": "Binary"
+    },
+    {
+      "path": "data/seed.sql",
+      "reason": "OverSizeLimit"
+    },
+    {
+      "path": "src/legacy/oldExport.ts",
+      "reason": "Missing"
+    },
+    {
+      "path": "libs/acme-shared",
+      "reason": "Missing"
+    },
+    {
+      "path": "web/node_modules/acme-icons/logo.png",
+      "reason": "Binary"
+    }
+  ],
+  "unifiedDiff": [
+    "diff --git a/src/orders/checkout.ts b/src/orders/checkout.ts",
+    "index 1111111..2222222 100644",
+    "--- a/src/orders/checkout.ts",
+    "+++ b/src/orders/checkout.ts",
+    "@@ -1,2 +1,3 @@",
+    " export function checkout(total: number) {",
+    "+  if (total < 0) throw new Error('negative total');",
+    "   return total;",
+    "diff --git a/src/legacy/oldExport.ts b/src/legacy/oldExport.ts",
+    "deleted file mode 100644",
+    "index 3333333..0000000",
+    "--- a/src/legacy/oldExport.ts",
+    "+++ /dev/null",
+    "@@ -1,2 +0,0 @@",
+    "-export const oldExport = true;",
+    "-export default oldExport;"
+  ],
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}

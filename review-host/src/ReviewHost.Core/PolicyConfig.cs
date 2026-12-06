@@ -322,7 +322,7 @@ public sealed record ReportRelatedPullRequestsConfig
 /// <summary>The <c>report.reviewDetails</c> key: whether <c>report.md</c>, and so the pull request comment, ends with the collapsed "Review details" block. On by default.</summary>
 public sealed record ReportReviewDetailsConfig
 {
-    /// <summary><c>report.reviewDetails</c>; true when absent.</summary>
+    /// <summary><c>report.reviewDetails.enabled</c>; true when absent.</summary>
     public bool Enabled { get; init; } = true;
 }
 

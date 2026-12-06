@@ -46,10 +46,10 @@ public class ReviewDetailsTests
         Assert.Equal(5, CountOf(lines, "<details>"));
         Assert.Equal(5, CountOf(lines, "</details>"));
         Assert.DoesNotContain(lines, l => l.Contains("open", StringComparison.Ordinal) && l.StartsWith("<details", StringComparison.Ordinal));
-        Assert.Contains("<summary>Commits</summary>", lines);
-        Assert.Contains("<summary>Files reviewed (1)</summary>", lines);
-        Assert.Contains("<summary>Files skipped (1)</summary>", lines);
-        Assert.Contains("<summary>Run configuration</summary>", lines);
+        Assert.Contains("<summary><strong>Commits</strong></summary>", lines);
+        Assert.Contains("<summary><strong>Files reviewed (1)</strong></summary>", lines);
+        Assert.Contains("<summary><strong>Files skipped (1)</strong></summary>", lines);
+        Assert.Contains("<summary><strong>Run configuration</strong></summary>", lines);
         Assert.Equal("</details>", lines[^2]);
         Assert.Equal("", lines[^1]);
     }
@@ -94,21 +94,66 @@ public class ReviewDetailsTests
         var files = Enumerable.Range(0, 130).Select(i => $"src/orders/file{i:D3}.ts").ToList();
         var lines = Section(Details(reviewed: files));
 
-        Assert.Contains("<summary>Files reviewed (130)</summary>", lines);
+        Assert.Contains("<summary><strong>Files reviewed (130)</strong></summary>", lines);
         Assert.Equal(100, lines.Count(l => l.StartsWith("- `src/orders/file", StringComparison.Ordinal)));
         Assert.Contains("- … and 30 more", lines);
     }
 
     [Fact]
-    public void FileLists_StayWithinTheCharacterBudget()
+    public void FileLists_ShareOneCharacterBudget()
     {
         var files = Enumerable.Range(0, 100).Select(i => $"src/{new string('a', 190)}{i:D3}.ts").ToList();
         var lines = Section(Details(reviewed: files));
         var listed = lines.Where(l => l.StartsWith("- `src/", StringComparison.Ordinal)).ToList();
 
-        Assert.True(listed.Sum(l => l.Length + 1) <= ReviewDetailsMarkdown.MaxListChars);
-        Assert.True(listed.Count < 100);
+        // No file is skipped, so the reviewed list may use the whole shared budget.
+        Assert.True(listed.Sum(l => l.Length + 1) <= ReviewDetailsMarkdown.MaxFileListChars);
+        Assert.True(listed.Sum(l => l.Length + 1) > ReviewDetailsMarkdown.MaxFileListChars / 2);
         Assert.Contains($"- … and {100 - listed.Count} more", lines);
+    }
+
+    [Fact]
+    public void ASmallList_LeavesItsShareToTheOther_AndTwoLargeListsSplitTheBudget()
+    {
+        var longNames = Enumerable.Range(0, 100).Select(i => $"src/{new string('b', 190)}{i:D3}.ts").ToList();
+        var oneSkipped = new List<ReviewDetailsSkippedFile> { new("docs/diagram.png", ReviewDetailsSkipReason.Binary) };
+        var small = Section(Details(reviewed: longNames, skipped: oneSkipped));
+        Assert.Contains("- `docs/diagram.png` (binary)", small);
+        Assert.True(small.Count(l => l.StartsWith("- `src/", StringComparison.Ordinal)) > 30);
+
+        var manySkipped = longNames.Select(p => new ReviewDetailsSkippedFile(p.Replace("src/", "lib/", StringComparison.Ordinal), ReviewDetailsSkipReason.TooLarge)).ToList();
+        var both = Section(Details(reviewed: longNames, skipped: manySkipped));
+        var reviewedChars = both.Where(l => l.StartsWith("- `src/", StringComparison.Ordinal)).Sum(l => l.Length + 1);
+        var skippedChars = both.Where(l => l.StartsWith("- `lib/", StringComparison.Ordinal)).Sum(l => l.Length + 1);
+        Assert.True(reviewedChars <= ReviewDetailsMarkdown.MaxFileListChars / 2);
+        Assert.True(skippedChars <= ReviewDetailsMarkdown.MaxFileListChars - ReviewDetailsMarkdown.MaxFileListChars / 2);
+        Assert.True(reviewedChars > 0 && skippedChars > 0);
+    }
+
+    [Fact]
+    public void WholeBlock_AtWorstCase_StaysWithinNineThousandCharacters()
+    {
+        // Two lists of far more than 100 names of the longest length that is shown, and the longest configuration values.
+        var name = new string('x', 300);
+        var reviewed = Enumerable.Range(0, 5_000).Select(i => $"src/{i:D5}{name}").ToList();
+        var skipped = Enumerable.Range(0, 5_000).Select(i => new ReviewDetailsSkippedFile($"lib/{i:D5}{name}", ReviewDetailsSkipReason.NotARegularFile)).ToList();
+        var config = Config(ai: true) with
+        {
+            AiProvider = name,
+            AiModel = name,
+            AiStatus = "failed",
+            AiReason = name,
+            RunId = name,
+            EipVersion = name,
+            OrgPolicyApplied = true,
+            PolicySource = "head-fallback",
+            Gate = new GateConfig { FailThreshold = Severity.Blocker, AdvisoryOnly = true, NewFindingsOnly = true }
+        };
+        var block = string.Join("\n", Section(Details(reviewed: reviewed, skipped: skipped, config: config)));
+
+        Assert.True(block.Length <= 9_000, $"The block is {block.Length} characters.");
+        Assert.Contains("<summary><strong>Files reviewed (5000)</strong></summary>", block);
+        Assert.Contains("<summary><strong>Files skipped (5000)</strong></summary>", block);
     }
 
     [Fact]
@@ -125,7 +170,7 @@ public class ReviewDetailsTests
         };
         var lines = Section(Details(skipped: skipped));
 
-        Assert.Contains("<summary>Files skipped (6)</summary>", lines);
+        Assert.Contains("<summary><strong>Files skipped (6)</strong></summary>", lines);
         Assert.Contains("- `src/generated/client.ts` (generated)", lines);
         Assert.Contains("- `vendor/lib.js` (vendored)", lines);
         Assert.Contains("- `docs/diagram.png` (binary)", lines);
@@ -144,6 +189,11 @@ public class ReviewDetailsTests
     [InlineData("src/zero​width.ts", "- `src/zerowidth.ts`")]
     [InlineData("src/@acme-co/team.ts", "- `src/@acme-co/team.ts`")]
     [InlineData("src/https://example.invalid/x.ts", "- `src/https://example.invalid/x.ts`")]
+    [InlineData("src/carriage\rreturn.ts", "- `src/carriage return.ts`")]
+    [InlineData("src/line\u2028separator.ts", "- `src/line separator.ts`")]
+    [InlineData("src/owner&#64;acme-co.ts", "- `src/owner&#64;acme-co.ts`")]
+    [InlineData("src/<https://example.invalid>.ts", "- `src/<https://example.invalid>.ts`")]
+    [InlineData("src/```fence```.ts", "- `src/fence.ts`")]
     public void HostileFileNames_StayInsideOneCodeSpan(string path, string expected)
     {
         var lines = Section(Details(reviewed: [path]));
@@ -167,7 +217,10 @@ public class ReviewDetailsTests
         };
         var excluded = new[] { "src/generated/client.ts", "src/Api.g.cs", "web/node_modules/pkg/index.js", "vendor/lib.js", "package-lock.json" };
 
-        var details = ReviewDetailsBuilder.Build(BaseSha, HeadSha, ["src/orders/checkout.ts"], filter, excluded, diff, Config());
+        // web/node_modules/pkg/logo.png is binary and also matches paths.exclude: the policy reason comes first.
+        filter.Add(new("web/node_modules/pkg/logo.png", ReviewSkipReason.Binary));
+        filter.Add(new("web/dist/bundle.js", ReviewSkipReason.OverSizeLimit));
+        var details = ReviewDetailsBuilder.Build(BaseSha, HeadSha, ["src/orders/checkout.ts"], filter, excluded, diff, Config(), PathExclusion.DefaultExclude);
         var reasons = details.SkippedFiles.ToDictionary(f => f.Path, f => f.Reason);
 
         Assert.Equal(ReviewDetailsSkipReason.Binary, reasons["docs/diagram.png"]);
@@ -180,6 +233,8 @@ public class ReviewDetailsTests
         Assert.Equal(ReviewDetailsSkipReason.Vendored, reasons["web/node_modules/pkg/index.js"]);
         Assert.Equal(ReviewDetailsSkipReason.Vendored, reasons["vendor/lib.js"]);
         Assert.Equal(ReviewDetailsSkipReason.ExcludedByPolicy, reasons["package-lock.json"]);
+        Assert.Equal(ReviewDetailsSkipReason.Vendored, reasons["web/node_modules/pkg/logo.png"]);
+        Assert.Equal(ReviewDetailsSkipReason.ExcludedByPolicy, reasons["web/dist/bundle.js"]);
         Assert.Equal(new[] { "src/orders/checkout.ts" }, details.ReviewedFiles);
     }
 
@@ -194,11 +249,36 @@ public class ReviewDetailsTests
             ["docs/someone​@example.com.md"],
             [new ReviewSkippedFile("assets/someone@example.com.png", ReviewSkipReason.Binary)],
             ["vendor/someone@example.com/lib.js"],
-            null, Config(), Redact);
+            null, Config(), redact: Redact);
 
         Assert.Equal("docs/[REDACTED:email]", Assert.Single(details.ReviewedFiles));
         Assert.All(details.SkippedFiles, f => Assert.DoesNotContain("example.com", f.Path, StringComparison.Ordinal));
         Assert.DoesNotContain(Section(details), l => l.Contains("someone", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Builder_RemovesBackticksAndFoldsWhiteSpace_BeforeRedacting()
+    {
+        // A pattern that matches only the joined text: a secret split by a backtick or a line break is joined before redaction, so it cannot be re-joined in the output.
+        var patterns = new List<SecretPattern> { new("acme-sample", "ACMESAMPLE[0-9]{6}") };
+        string Redact(string p) => SecretRedactionService.Redact(p, patterns);
+
+        var details = ReviewDetailsBuilder.Build(BaseSha, HeadSha, ["src/ACME`SAMPLE123456.ts", "src/\r\n  spaced \u2028 name.ts"], [], [], null, Config(), redact: Redact);
+
+        Assert.Contains("src/[REDACTED:acme-sample].ts", details.ReviewedFiles);
+        Assert.Contains("src/ spaced name.ts", details.ReviewedFiles);
+    }
+
+    [Fact]
+    public void RunConfiguration_ShowsTheAiStatus_WhenTheStepWasSkippedOrFailed()
+    {
+        Assert.Contains("- AI review: on (provider `anthropic`, model `synthetic-model-1`)", ReviewDetailsMarkdown.ConfigurationLines(Config(ai: true) with { AiStatus = "completed" }));
+        Assert.Contains("- AI review: on, skipped (provider `anthropic`, model `synthetic-model-1`; reason `provider-not-allowed`)",
+            ReviewDetailsMarkdown.ConfigurationLines(Config(ai: true) with { AiStatus = "skipped", AiReason = "provider-not-allowed" }));
+        Assert.Contains("- AI review: on, failed (provider `anthropic`, model `synthetic-model-1`; reason `timeout`)",
+            ReviewDetailsMarkdown.ConfigurationLines(Config(ai: true) with { AiStatus = "failed", AiReason = "timeout" }));
+        Assert.Contains("- AI review: on, failed (provider `anthropic`, model `synthetic-model-1`)",
+            ReviewDetailsMarkdown.ConfigurationLines(Config(ai: true) with { AiStatus = "failed" }));
     }
 
     [Fact]
@@ -295,17 +375,18 @@ public class ReviewDetailsPolicyTests : IDisposable
         Assert.True(PolicyLoader.LoadReportReviewDetails(Path.Combine(_dir, "missing.yml")).Enabled);
         Assert.True(PolicyLoader.LoadReportReviewDetails(Write("gate:\n  failThreshold: Major\n")).Enabled);
         Assert.True(PolicyLoader.LoadReportReviewDetails(Write("report:\n  walkthrough:\n    enabled: false\n")).Enabled);
-        Assert.True(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails: true\n")).Enabled);
-        Assert.False(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails: false\n")).Enabled);
-        Assert.False(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails: off\n")).Enabled);
+        Assert.True(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails: {}\n")).Enabled);
+        Assert.True(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails:\n    enabled: true\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails:\n    enabled: false\n")).Enabled);
+        Assert.False(PolicyLoader.LoadReportReviewDetails(Write("report:\n  reviewDetails:\n    enabled: off\n")).Enabled);
     }
 
     [Fact]
     public void AnUnrecognisedValue_StaysOn_WithOneWarning_AndTheKeyIsKnown()
     {
-        var path = Write("report:\n  reviewDetails: maybe\n");
+        var path = Write("report:\n  reviewDetails:\n    enabled: maybe\n");
         Assert.True(PolicyLoader.LoadReportReviewDetails(path).Enabled);
-        Assert.Equal("report.reviewDetails: 'maybe' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
-        Assert.Empty(ReviewHost.PolicyDiagnostics.StructureWarnings(Write("report:\n  reviewDetails: false\n")));
+        Assert.Equal("report.reviewDetails.enabled: 'maybe' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
+        Assert.Empty(ReviewHost.PolicyDiagnostics.StructureWarnings(Write("report:\n  reviewDetails:\n    enabled: false\n")));
     }
 }

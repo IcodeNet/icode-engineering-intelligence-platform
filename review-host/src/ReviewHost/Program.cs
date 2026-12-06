@@ -108,7 +108,7 @@ configWarnings.AddRange(PolicyLoader.LoadSecretScan(effectivePolicyPath).Warning
 var reportAnnotations = PolicyLoader.LoadReportAnnotations(effectivePolicyPath);
 configWarnings.AddRange(reportAnnotations.Warnings);
 context = PathExclusion.Apply(context, pathsConfig.Exclude);
-// The Review details block names every path the file filter leaves out, with its reason, including those that paths.exclude also matches.
+// The Review details block names every path the file filter leaves out; one that paths.exclude also matches shows the policy reason.
 var filterSkippedFiles = skippedFiles;
 // A binary or oversize file that paths.exclude removes is not named in the walkthrough either.
 skippedFiles = PathExclusion.RemoveExcluded(skippedFiles, pathsConfig.Exclude);
@@ -326,7 +326,7 @@ var relatedPullRequests = PolicyLoader.LoadReportRelatedPullRequests(effectivePo
 // The links point at the GitHub server of the run (GITHUB_SERVER_URL, validated; https://github.com when it is missing or not a plain https server address).
 if (relatedPullRequests != null)
     relatedPullRequests = relatedPullRequests with { ServerUrl = RelatedPullRequestsMarkdown.ServerUrl(Environment.GetEnvironmentVariable("GITHUB_SERVER_URL")) };
-// report.reviewDetails (default on): the collapsed "Review details" block at the bottom of report.md: commits, files reviewed and skipped, run configuration.
+// report.reviewDetails.enabled (default on): the collapsed "Review details" block at the bottom of report.md: commits, files reviewed and skipped, run configuration.
 // File names are untrusted: each is normalised and redacted with the secret patterns of the policy and the built-in PII patterns, then escaped when written.
 ReviewDetails? reviewDetails = null;
 if (PolicyLoader.LoadReportReviewDetails(effectivePolicyPath).Enabled)
@@ -350,11 +350,14 @@ if (PolicyLoader.LoadReportReviewDetails(effectivePolicyPath).Enabled)
             RepositoryPolicyRead = !string.IsNullOrEmpty(fullRepoPolicyPath) && File.Exists(fullRepoPolicyPath),
             OrgPolicyApplied = orgPolicy != null,
             AiEnabled = aiOn,
+            AiStatus = aiAudit.Status,
+            AiReason = aiAudit.Reason,
             AiProvider = aiAudit.Provider ?? aiAuditConfig.Provider,
             AiModel = aiAudit.Model ?? aiAuditConfig.Model,
             Gate = gate,
             RunId = metadata.RunId
         },
+        pathsConfig.Exclude,
         path => SecretRedactionService.RedactCounted(path, detailPatterns, SecretRedactionService.DefaultMatchTimeout, detailBudget).Text);
 }
 // Every check has finished: the limits of the run go to report.md and run-summary.json.

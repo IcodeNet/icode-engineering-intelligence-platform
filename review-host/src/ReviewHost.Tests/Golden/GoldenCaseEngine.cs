@@ -87,7 +87,51 @@ public static class GoldenCaseEngine
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
         return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath, Skipped(input)), CallView(ctx, policyPath),
-            RelatedPullRequests(input, ctx, policyPath, tempPaths));
+            RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate));
+    }
+
+    /// <summary>The base commit of the review details of a case: a fixed synthetic commit id, so output does not depend on the run.</summary>
+    public const string ReviewDetailsBaseSha = "1111111111111111111111111111111111111111";
+
+    /// <summary>The head commit of the review details of a case.</summary>
+    public const string ReviewDetailsHeadSha = "2222222222222222222222222222222222222222";
+
+    /// <summary>
+    /// The "Review details" block as <c>report.md</c> carries it (report.reviewDetails.enabled), or empty when the policy turns it off. The commits, the
+    /// EIP version (<see cref="EipVersion.DevVersion"/>) and the run id are fixed; the files, the skip reasons, the AI provider and model and the gate come from the
+    /// case and its policy, and every path is redacted with the policy's secret patterns as in the host. Compared with <c>expected_review_details.md</c> when a case has that file.
+    /// </summary>
+    public static string ReviewDetails(GoldenCaseInput input, ReviewContext ctx, string policyPath, GateConfig gate)
+    {
+        if (!PolicyLoader.LoadReportReviewDetails(policyPath).Enabled)
+            return "";
+        var patterns = PolicyLoader.LoadSecretScan(policyPath).Patterns;
+        var ai = PolicyLoader.LoadAIConfig(policyPath);
+        var excludeGlobs = PolicyLoader.LoadPaths(policyPath).Exclude;
+        var excluded = ctx.AllChangedFiles.Except(ctx.ChangedFiles, StringComparer.Ordinal).ToList();
+        var details = ReviewHost.Skills.Dimensions.ReviewDetailsBuilder.Build(
+            ReviewDetailsBaseSha,
+            ReviewDetailsHeadSha,
+            ctx.ChangedFiles,
+            Skipped(input),
+            excluded,
+            ctx.FullUnifiedDiff,
+            new ReviewRunConfiguration
+            {
+                EipVersion = EipVersion.DevVersion,
+                PolicySource = input.PolicySource,
+                RepositoryPolicyRead = true,
+                AiEnabled = ai.Enabled,
+                AiProvider = ai.Provider,
+                AiModel = ai.Model,
+                Gate = gate,
+                RunId = "1001"
+            },
+            excludeGlobs,
+            path => SecretRedactionService.Redact(path, patterns));
+        var lines = new List<string>();
+        ReviewDetailsMarkdown.AppendSection(lines, details);
+        return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
     }
 
     /// <summary>
@@ -294,4 +338,4 @@ public static class GoldenCaseEngine
 /// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
 /// <remarks><see cref="Walkthrough"/> is the walkthrough section of <c>report.md</c> (see <see cref="GoldenCaseEngine.Walkthrough"/>); <see cref="CallView"/> is the
 /// call view section and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "");
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "", string ReviewDetails = "");

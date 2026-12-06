@@ -55,6 +55,12 @@ public sealed record ReviewRunConfiguration
     /// <summary>True when the AI review is on for the run.</summary>
     public bool AiEnabled { get; init; }
 
+    /// <summary>The status of the AI step from the AI audit (<c>completed</c>, <c>skipped</c> or <c>failed</c>); null shows no status.</summary>
+    public string? AiStatus { get; init; }
+
+    /// <summary>The reason code of the AI audit when the step was skipped or failed.</summary>
+    public string? AiReason { get; init; }
+
     /// <summary>The AI provider, shown when <see cref="AiEnabled"/>.</summary>
     public string? AiProvider { get; init; }
 
@@ -82,15 +88,19 @@ public sealed record ReviewDetails(
 /// <summary>
 /// Writes the "Review details" block of <c>report.md</c>: one collapsed <c>&lt;details&gt;</c> with four nested collapsed sections. File names are untrusted:
 /// each one is a code span (<see cref="WalkthroughMarkdown.PathSpan"/> without the table escape), so it cannot form a link, a mention or HTML, and cannot end the block.
-/// Each file list is capped by <see cref="MaxListedFiles"/> and <see cref="MaxListChars"/>, so the block stays within the size budget of the comment.
+/// Each file list shows at most <see cref="MaxListedFiles"/> entries, and the two lists share one budget of <see cref="MaxFileListChars"/> characters,
+/// so the block stays within the size budget of the comment.
 /// </summary>
 public static class ReviewDetailsMarkdown
 {
     /// <summary>At most this many files are listed in each of the two file lists; the rest are counted.</summary>
     public const int MaxListedFiles = 100;
 
-    /// <summary>A file list stops before an entry that would take its text past this many characters; the rest are counted.</summary>
-    public const int MaxListChars = 10_000;
+    /// <summary>
+    /// The characters the two file lists share. A list that needs less than half leaves the rest to the other; otherwise each gets half. A list stops
+    /// before an entry that would take it past its share, and the rest are counted.
+    /// </summary>
+    public const int MaxFileListChars = 7_000;
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
     private static readonly Regex CommitId = new("^[0-9a-f]{7,40}$", RegexOptions.CultureInvariant, MatchTimeout);
@@ -112,14 +122,17 @@ public static class ReviewDetailsMarkdown
         lines.Add($"- Head: {ShortSha(details.HeadSha)}");
         Close(lines);
 
-        var reviewed = details.ReviewedFiles.OrderBy(p => p, StringComparer.Ordinal).ToList();
+        var reviewed = details.ReviewedFiles.OrderBy(p => p, StringComparer.Ordinal).Select(p => "- " + Span(p)).ToList();
+        var skipped = details.SkippedFiles.OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Reason)
+            .Select(f => $"- {Span(f.Path)} ({ReasonText(f.Reason)})").ToList();
+        var (reviewedShare, skippedShare) = Shares(Needed(reviewed), Needed(skipped));
+
         Open(lines, string.Create(CultureInfo.InvariantCulture, $"Files reviewed ({reviewed.Count})"));
-        AppendList(lines, reviewed.Select(p => "- " + Span(p)).ToList(), "No file was reviewed.");
+        AppendList(lines, reviewed, reviewedShare, "No file was reviewed.");
         Close(lines);
 
-        var skipped = details.SkippedFiles.OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Reason).ToList();
         Open(lines, string.Create(CultureInfo.InvariantCulture, $"Files skipped ({skipped.Count})"));
-        AppendList(lines, skipped.Select(f => $"- {Span(f.Path)} ({ReasonText(f.Reason)})").ToList(), "No file was skipped.");
+        AppendList(lines, skipped, skippedShare, "No file was skipped.");
         Close(lines);
 
         Open(lines, "Run configuration");
@@ -153,9 +166,7 @@ public static class ReviewDetailsMarkdown
             version += $" ({Span(commit[..7])})";
         lines.Add($"- EIP version: {version}");
         lines.Add($"- Policy: {PolicyText(config)}");
-        lines.Add("- AI review: " + (config.AiEnabled
-            ? $"on (provider {Span(config.AiProvider)}, model {Span(config.AiModel)})"
-            : "off"));
+        lines.Add("- AI review: " + AiText(config));
         var gate = config.Gate;
         var gateText = gate.AdvisoryOnly
             ? $"advisory only (findings of {gate.FailThreshold} or above are reported, the check does not fail)"
@@ -165,6 +176,19 @@ public static class ReviewDetailsMarkdown
         lines.Add($"- Gate: {gateText}");
         lines.Add($"- Run id: {(string.IsNullOrWhiteSpace(config.RunId) ? "—" : Span(config.RunId))}");
         return lines;
+    }
+
+    // on (provider, model); on, skipped (provider, model; reason r); on, failed (provider, model; reason r); or off.
+    private static string AiText(ReviewRunConfiguration config)
+    {
+        if (!config.AiEnabled)
+            return "off";
+        var status = config.AiStatus?.Trim().ToLowerInvariant();
+        var which = $"provider {Span(config.AiProvider)}, model {Span(config.AiModel)}";
+        if (status is not ("skipped" or "failed"))
+            return $"on ({which})";
+        var reason = string.IsNullOrWhiteSpace(config.AiReason) ? "" : $"; reason {Span(config.AiReason)}";
+        return $"on, {status} ({which}{reason})";
     }
 
     private static string PolicyText(ReviewRunConfiguration config)
@@ -182,10 +206,11 @@ public static class ReviewDetailsMarkdown
         return config.OrgPolicyApplied ? text + ", with the organisation policy" : text;
     }
 
+    // Every summary is <summary><strong>…</strong></summary>, the one form the fork comment publisher turns into plain bold text.
     private static void Open(List<string> lines, string title)
     {
         lines.Add("<details>");
-        lines.Add($"<summary>{title}</summary>");
+        lines.Add($"<summary><strong>{title}</strong></summary>");
         lines.Add("");
     }
 
@@ -196,8 +221,22 @@ public static class ReviewDetailsMarkdown
         lines.Add("");
     }
 
-    // Lists entries up to MaxListedFiles and MaxListChars, then counts the rest in one line.
-    private static void AppendList(List<string> lines, IReadOnlyList<string> entries, string empty)
+    // The characters a list would use with every entry it may show (at most MaxListedFiles), one line break each.
+    private static int Needed(IReadOnlyList<string> entries) => entries.Take(MaxListedFiles).Sum(e => e.Length + 1);
+
+    // A list that needs no more than half of the budget keeps what it needs and leaves the rest to the other; otherwise each gets half.
+    internal static (int First, int Second) Shares(int firstNeeds, int secondNeeds)
+    {
+        const int half = MaxFileListChars / 2;
+        if (firstNeeds <= half)
+            return (firstNeeds, MaxFileListChars - firstNeeds);
+        if (secondNeeds <= half)
+            return (MaxFileListChars - secondNeeds, secondNeeds);
+        return (half, MaxFileListChars - half);
+    }
+
+    // Lists entries up to MaxListedFiles and the share of characters, then counts the rest in one line.
+    private static void AppendList(List<string> lines, IReadOnlyList<string> entries, int share, string empty)
     {
         if (entries.Count == 0)
         {
@@ -208,7 +247,7 @@ public static class ReviewDetailsMarkdown
         var shown = 0;
         foreach (var entry in entries)
         {
-            if (shown >= MaxListedFiles || chars + entry.Length + 1 > MaxListChars)
+            if (shown >= MaxListedFiles || chars + entry.Length + 1 > share)
                 break;
             lines.Add(entry);
             chars += entry.Length + 1;

@@ -4,8 +4,9 @@ namespace ReviewHost.Skills.Dimensions;
 
 /// <summary>
 /// Builds the "Review details" block of <c>report.md</c> (<see cref="ReviewDetails"/>) from the file filter of the host, the files that <c>paths.exclude</c> removes,
-/// the diff headers and the run configuration. Every path is normalised (<see cref="TextNormaliser.StripInvisibleCharacters"/>) and then redacted before it is stored;
-/// <see cref="ReviewDetailsMarkdown"/> escapes it when it is written. The order on every path is normalise, redact, escape.
+/// the diff headers and the run configuration. Every path is normalised (<see cref="Normalise"/>: invisible characters and backticks go, control characters and
+/// white space fold to one space) and then redacted before it is stored; <see cref="ReviewDetailsMarkdown"/> escapes it when it is written. The order on every
+/// path is normalise, redact, escape, so a secret split by a backtick or a line break is joined before the patterns run.
 /// </summary>
 public static class ReviewDetailsBuilder
 {
@@ -14,8 +15,9 @@ public static class ReviewDetailsBuilder
     /// <summary>
     /// The review details of a run. <paramref name="reviewed"/> are the files the checks analyse; <paramref name="filterSkipped"/> are the paths that
     /// <see cref="DiffService.Filter"/> leaves out, with their reasons; <paramref name="excluded"/> are the paths that <c>paths.exclude</c> removes from the analysed files.
-    /// <paramref name="unifiedDiff"/> (the whole diff, before <c>paths.exclude</c>) tells a deleted file from a path that is not a regular file. <paramref name="redact"/>
-    /// redacts one normalised path; null keeps it as it is after normalisation.
+    /// <paramref name="unifiedDiff"/> (the whole diff, before <c>paths.exclude</c>) tells a deleted file from a path that is not a regular file. The policy reason comes
+    /// first: a path of <paramref name="filterSkipped"/> that <paramref name="excludeGlobs"/> (<c>paths.exclude</c>) matches is shown as generated, vendored or
+    /// excluded by policy, not as binary or too large. <paramref name="redact"/> redacts one normalised path; null keeps it as it is after normalisation.
     /// </summary>
     public static ReviewDetails Build(
         string? baseSha,
@@ -25,22 +27,52 @@ public static class ReviewDetailsBuilder
         IReadOnlyList<string> excluded,
         string? unifiedDiff,
         ReviewRunConfiguration configuration,
+        IReadOnlyList<string>? excludeGlobs = null,
         Func<string, string>? redact = null)
     {
         string Clean(string path)
         {
-            var normalised = TextNormaliser.StripInvisibleCharacters(path);
+            var normalised = Normalise(path);
             return redact == null ? normalised : redact(normalised);
         }
 
         var deleted = new HashSet<string>(ChangeWalkthroughBuilder.AddedAndDeleted(unifiedDiff).Deleted, StringComparer.Ordinal);
         var skipped = new List<ReviewDetailsSkippedFile>();
+        var globs = excludeGlobs ?? Array.Empty<string>();
         foreach (var file in filterSkipped)
-            skipped.Add(new ReviewDetailsSkippedFile(Clean(file.Path), FilterReason(file, deleted)));
+        {
+            var reason = PathExclusion.IsExcluded(globs, file.Path) ? ExcludedReason(file.Path) : FilterReason(file, deleted);
+            skipped.Add(new ReviewDetailsSkippedFile(Clean(file.Path), reason));
+        }
         foreach (var path in excluded)
             skipped.Add(new ReviewDetailsSkippedFile(Clean(path), ExcludedReason(path)));
 
         return new ReviewDetails(baseSha, headSha, reviewed.Select(Clean).ToList(), skipped, configuration);
+    }
+
+    /// <summary>
+    /// A path on one line before it is redacted: invisible characters go (<see cref="TextNormaliser.StripInvisibleCharacters"/>), backticks go, and control
+    /// characters and runs of white space (line and paragraph separators included) fold to one space, with none at the ends.
+    /// </summary>
+    internal static string Normalise(string path)
+    {
+        var sb = new System.Text.StringBuilder(path.Length);
+        var space = false;
+        foreach (var c in TextNormaliser.StripInvisibleCharacters(path))
+        {
+            if (c == '`')
+                continue;
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                space = sb.Length > 0;
+                continue;
+            }
+            if (space)
+                sb.Append(' ');
+            space = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     /// <summary>The reason for a path that the file filter leaves out. A missing path is deleted when the diff deletes it, else it is not a regular file.</summary>
