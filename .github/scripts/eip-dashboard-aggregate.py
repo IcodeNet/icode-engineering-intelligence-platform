@@ -75,9 +75,11 @@ CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}\Z")
 SEVERITIES = ("Info", "Minor", "Major", "Blocker")
 # Outcome of a caught finding, judged from the last run of its pull request; the order is the order of precedence when
 # the last run lists the same fingerprint more than once.
-OUTCOMES = ("open", "dismissed", "silenced", "fixed")
-OUTCOME_COUNTS = ("pullRequests", "pullRequestsWithoutDetails", "caught", "fixed", "dismissed", "silenced", "open",
-                  "noFingerprint", "reviewEstimates", "reviewMinutes", "aiRuns", "aiCostUnknown")
+OUTCOMES = ("open", "dismissed", "silenced", "other", "fixed")
+# The record's suppression values and the outcome each gives; a value outside this map counts as "other".
+SUPPRESSION_OUTCOMES = {None: "open", "decision": "dismissed", "policy": "silenced", "inline": "silenced"}
+OUTCOME_COUNTS = ("pullRequests", "pullRequestsWithoutDetails", "caught", "fixed", "dismissed", "silenced", "other",
+                  "open", "noFingerprint", "reviewEstimates", "reviewMinutes", "aiRuns", "aiCostUnknown")
 
 
 class AggregateError(Exception):
@@ -683,7 +685,7 @@ def outcomes(entries, cutoff):
     it with status new and either active or dismissed; it is matched across runs by fingerprint and counted once per
     pull request. Its outcome comes from the last run: absent (fixed), active (open), suppressed by a decision
     (dismissed) or by the policy or an inline comment (silenced). A pull request whose last run has no details takes no
-    part in these counts. Review minutes come from the last run of each pull request; the AI cost from every record."""
+    part in these counts. A suppression value outside SUPPRESSION_OUTCOMES gives "other". Review minutes come from the last run of each pull request; the AI cost from every record."""
     out = {key: 0 for key in OUTCOME_COUNTS}
     out["aiCost"], findings = {}, []
     window = [e for e in entries if e["source"]["kind"] != "fork" and parse_time(e["source"]["runCreatedAt"]) >= cutoff]
@@ -731,8 +733,9 @@ def outcomes(entries, cutoff):
                 if detail.get("status") == "new" and detail.get("suppression") in (None, "decision"):
                     out["noFingerprint"] += 1
                 continue
-            state = "open" if detail.get("suppression") is None else \
-                "dismissed" if detail.get("suppression") == "decision" else "silenced"
+            suppression = detail.get("suppression")
+            state = SUPPRESSION_OUTCOMES.get(suppression, "other") if suppression is None or \
+                isinstance(suppression, str) else "other"
             if fingerprint not in final or OUTCOMES.index(state) < OUTCOMES.index(final[fingerprint]):
                 final[fingerprint] = state
         for fingerprint, detail in caught.items():
@@ -748,8 +751,11 @@ def outcomes(entries, cutoff):
 
 
 def fleet_outcomes(entries, days):
-    """Fleet totals of the per-repository outcomes (counts and cost by currency, no findings)."""
-    total = {"days": days, "aiCost": {}}
+    """Fleet totals of the per-repository outcomes (counts and cost by currency, no findings).
+
+    aiCostUnknown stays a count of runs; a repository's currency sum that does not fit the fleet's currency cap is
+    counted apart in aiCostSumsDropped."""
+    total = {"days": days, "aiCost": {}, "aiCostSumsDropped": 0}
     total.update({key: 0 for key in OUTCOME_COUNTS})
     for entry in entries:
         result = entry["outcomes"]
@@ -757,7 +763,7 @@ def fleet_outcomes(entries, days):
             total[key] += result[key]
         for currency in sorted(result["aiCost"]):
             if not _add_cost(total["aiCost"], currency, result["aiCost"][currency]):
-                total["aiCostUnknown"] += 1
+                total["aiCostSumsDropped"] += 1
     return total
 
 

@@ -662,15 +662,18 @@ class OutcomesTests(Base):
         first = [detail("A"), detail("B"), detail("F"), detail("C", status="existing"),
                  detail("D", suppression="policy")]
         last = [detail("A", line=9), detail("E", suppression="decision"), detail("F", suppression="inline"),
-                detail(None), detail("D", suppression="policy")]
+                detail(None), detail("D", suppression="policy"), detail("G", suppression="baseline-v9")]
+        first.append(detail("G"))
         result = agg.outcomes([outcome_entry(101, first, created="2030-01-20T09:00:00Z"),
                                outcome_entry(102, last, created="2030-01-21T09:00:00Z", minutes=20)], CUTOFF)
+        self.assertEqual(result["other"], 1)   # an unknown suppression value is not counted as silenced
         self.assertEqual({k: result[k] for k in ("pullRequests", "caught", "fixed", "dismissed", "silenced", "open",
                                                   "noFingerprint", "reviewEstimates", "reviewMinutes")},
-                         {"pullRequests": 1, "caught": 4, "fixed": 1, "dismissed": 1, "silenced": 1, "open": 1,
+                         {"pullRequests": 1, "caught": 5, "fixed": 1, "dismissed": 1, "silenced": 1, "open": 1,
                           "noFingerprint": 1, "reviewEstimates": 1, "reviewMinutes": 20})
         outcome = {f["id"]: f["outcome"] for f in result["findings"]}
-        self.assertEqual(outcome, {"f-A": "open", "f-B": "fixed", "f-E": "dismissed", "f-F": "silenced"})
+        self.assertEqual(outcome, {"f-A": "open", "f-B": "fixed", "f-E": "dismissed", "f-F": "silenced",
+                                   "f-G": "other"})
         self.assertEqual([f["line"] for f in result["findings"] if f["id"] == "f-A"], [9])  # the latest place
 
     def test_last_run_follows_api_time_and_highest_attempt(self):
@@ -732,6 +735,13 @@ class OutcomesTests(Base):
         self.assertTrue(result["findingsTruncated"])
         self.assertEqual(result["findings"][0]["pullRequest"], 10)
         self.assertEqual([f["line"] for f in result["findings"][:6]], [1, 2, 3, 4, 5, 6])
+
+    def test_fleet_counts_runs_and_dropped_currency_totals_apart(self):
+        repos = [{"outcomes": dict({k: 0 for k in agg.OUTCOME_COUNTS}, aiCostUnknown=2,
+                                   aiCost={"C" + chr(65 + i) + chr(65 + r): 1.0 for i in range(10)})}
+                 for r in range(2)]
+        fleet = agg.fleet_outcomes(repos, 30)
+        self.assertEqual((fleet["aiCostUnknown"], fleet["aiCostSumsDropped"], len(fleet["aiCost"])), (4, 10, 10))
 
     def test_merge_writes_outcomes_and_fleet_totals(self):
         rec = record("101")

@@ -172,7 +172,9 @@ jobs:
       # The fleet view: one static page with an inline style, no script and no network request.
       - name: Render the fleet view
         if: inputs.render
-        run: python3 -I .eip-repo/.github/scripts/eip-dashboard-render.py --data "${EIP_OUTPUT_DIR}" --out site/index.html
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+        run: python3 -I .eip-repo/.github/scripts/eip-dashboard-render.py --data "${EIP_OUTPUT_DIR}" --out site/index.html --eip-ref "${EIP_REF}"
 
       # Only the output folder and the fleet view are staged, so the EIP checkout is never committed.
       # A push needs a branch; a run on a tag commits nothing.

@@ -44,15 +44,20 @@ FAILURE_LABELS = {"failure": "failed", "cancelled": "cancelled", "timed_out": "t
                   "startup_failure": "failed to start"}
 GENERATED = re.compile(r'<p class="generated">[^<]*</p>')
 CATALOGUE_PATH = HERE / "eip-rule-explanations.json"
-DOCS_BASE = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/"
+DOCS_REPO = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/"
+# Docs links point at the EIP ref the workflow pins (eip-ref), so a reader sees the docs of the version that ran;
+# master when the page is rendered by hand without --eip-ref.
+DEFAULT_EIP_REF = "master"
+REF_PATTERN = re.compile(r"^(?![./-])(?!.*\.\.)[A-Za-z0-9._/-]{1,100}\Z")
 DOC_PATH = re.compile(r"^docs/[A-Za-z0-9._/-]{1,200}\.md(#[a-z0-9-]{1,100})?\Z")
 # Plain words for the codes of the Outcomes section; the codes stay in the data only.
 OUTCOME_LABELS = {"fixed": "Fixed: gone from the latest run", "dismissed": "Dismissed with /eip dismiss",
                   "silenced": "Silenced by the policy or an inline eip-ignore comment",
+                  "other": "Suppressed for a reason this page does not know",
                   "open": "Still open: in the latest run"}
 SEVERITY_LABELS = {"Info": "Info (for information only)", "Minor": "Minor (low impact)",
                    "Major": "Major (high impact)", "Blocker": "Blocker (most severe)"}
-OUTCOME_COLUMNS = ("caught", "fixed", "dismissed", "silenced", "open")
+OUTCOME_COLUMNS = ("caught", "fixed", "dismissed", "silenced", "other", "open")
 
 STYLE = """
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:2rem;color:#1f2328;background:#fff}
@@ -287,21 +292,29 @@ def render_runs(entries, data):
             '</table>').format(note, "".join('<th scope="col">{}</th>'.format(esc(h)) for h in head), "\n".join(rows))
 
 
-def load_catalogue(path=CATALOGUE_PATH):
-    """The rule catalogue of /eip explain, or an empty one when it cannot be read."""
+def docs_base(ref):
+    """The base URL of the EIP docs at ref; refuses a ref that is not a plain tag, branch or commit name."""
+    if not isinstance(ref, str) or not REF_PATTERN.match(ref):
+        raise RenderError("--eip-ref must be a tag, branch or commit SHA of the EIP repository, such as v1.8.0")
+    return DOCS_REPO + ref + "/"
+
+
+def load_catalogue(path=CATALOGUE_PATH, ref=DEFAULT_EIP_REF):
+    """The rule catalogue of /eip explain with the docs base of ref, or an empty one when it cannot be read."""
+    base = docs_base(ref)
     doc = load_json(Path(path), 1024 * 1024)
     if not isinstance(doc, dict) or doc.get("kind") != "eip-rule-explanations":
-        return {"rules": {}, "families": [], "fallback": {}}
+        return {"rules": {}, "families": [], "fallback": {}, "base": base}
     rules, families, fallback = doc.get("rules"), doc.get("families"), doc.get("fallback")
     return {"rules": rules if isinstance(rules, dict) else {},
             "families": [f for f in families if isinstance(f, dict)] if isinstance(families, list) else [],
-            "fallback": fallback if isinstance(fallback, dict) else {}}
+            "fallback": fallback if isinstance(fallback, dict) else {}, "base": base}
 
 
-def doc_link(text, doc):
+def doc_link(text, doc, base):
     """text as a link to an EIP docs page when doc is a docs path from the catalogue, else plain text."""
     if isinstance(doc, str) and DOC_PATH.match(doc):
-        return '<a href="{}" rel="noreferrer">{}</a>'.format(esc(DOCS_BASE + doc), esc(text))
+        return '<a href="{}" rel="noreferrer">{}</a>'.format(esc(base + doc), esc(text))
     return esc(text)
 
 
@@ -313,15 +326,15 @@ def rule_html(finding, catalogue):
     for value in (fid, rule):
         entry = catalogue["rules"].get(value) if isinstance(value, str) else None
         if isinstance(entry, dict) and isinstance(entry.get("title"), str):
-            return "{} {}".format(code, doc_link(entry["title"], entry.get("doc")))
+            return "{} {}".format(code, doc_link(entry["title"], entry.get("doc"), catalogue["base"]))
     for family in catalogue["families"]:
         prefix, value = (family.get("rulePrefix"), rule) if family.get("rulePrefix") else (family.get("idPrefix"), fid)
         if isinstance(prefix, str) and prefix and isinstance(value, str) and value.startswith(prefix) \
                 and isinstance(family.get("label"), str):
-            return "{} {}".format(code, doc_link(family["label"].capitalize(), family.get("doc")))
+            return "{} {}".format(code, doc_link(family["label"].capitalize(), family.get("doc"), catalogue["base"]))
     fallback = catalogue["fallback"]
     label = fallback.get("label") if isinstance(fallback.get("label"), str) else "a rule outside the built-in list"
-    return "{} {}".format(code, doc_link(label.capitalize(), fallback.get("doc")))
+    return "{} {}".format(code, doc_link(label.capitalize(), fallback.get("doc"), catalogue["base"]))
 
 
 def pull_url(repo, number):
@@ -350,7 +363,7 @@ def fmt_cost(costs):
 def outcome_cells(result):
     """The count cells of one Outcomes row; result is a repository's or the fleet's outcomes, or None."""
     if not isinstance(result, dict):
-        return '<td class="num"><span class="none">-</span></td>' * 8 + '<td><span class="none">-</span></td>' * 2
+        return '<td class="num"><span class="none">-</span></td>' * 9 + '<td><span class="none">-</span></td>' * 2
     nums = {k: count(result.get(k)) for k in agg.OUTCOME_COUNTS}
     cells = [cell_num(nums["pullRequests"]), cell_num(nums["pullRequestsWithoutDetails"])] + \
         [cell_num(nums[k]) for k in OUTCOME_COLUMNS]
@@ -371,6 +384,9 @@ def outcome_cells(result):
         text = "{} over {} AI {}".format(cost or "no cost reported", runs, "run" if runs == 1 else "runs")
         if unknown:
             text += ", {} without a cost".format(unknown)
+        dropped = count(result.get("aiCostSumsDropped"))
+        if dropped:
+            text += ", {} currency {} not shown".format(dropped, "total" if dropped == 1 else "totals")
         cells.append("<td>{}</td>".format(esc(text)))
     else:
         cells.append('<td><span class="none">no AI runs</span></td>')
@@ -414,10 +430,10 @@ def render_outcomes(entries, fleet, catalogue):
     terms = [
         ("Pull requests", "Pull requests of the same repository with a review run in {window}, by the time GitHub "
                           "created the run. Runs from forks never count."),
-        ("Without details", "Pull requests whose latest run has no finding list, because the repository sets "
-                            "dashboard.details to false. They count for review time and cost, not for findings."),
-        ("Caught", "Findings that EIP raised on a pull request and that were not already known (on the baseline) "
-                   "or switched off by the policy or an inline comment. A finding is matched across runs by its "
+        ("Without details", "Pull requests whose latest run has no finding list, because the repository turns "
+                            "the list off with {details}. They count for review time and cost, not for findings."),
+        ("Caught", "Findings that EIP raised on a pull request and that, when first raised, were not already known "
+                   "(on the baseline) or switched off by the policy or an inline comment. A finding is matched across runs by its "
                    "fingerprint, a code that stays the same when lines move, and counted once per pull request."),
         ("Fixed", "Caught findings that an earlier run reported and the latest run of the pull request does not. "
                   "The finding may also have gone because its code was deleted."),
@@ -425,6 +441,8 @@ def render_outcomes(entries, fleet, catalogue):
                       "latest run."),
         ("Silenced", "Caught findings that the latest run reports as switched off by the policy or by an inline "
                      "eip-ignore comment."),
+        ("Other", "Caught findings that the latest run reports as suppressed in a way this page does not know, "
+                  "for example by a later EIP version. They are not counted as silenced."),
         ("Still open", "Caught findings that the latest run still reports. The records do not say whether the pull "
                        "request was merged."),
         ("False-positive rate", "Dismissed divided by caught: the share of caught findings people said were not "
@@ -440,8 +458,10 @@ def render_outcomes(entries, fleet, catalogue):
             'The list of findings under the table appears only for repositories whose records carry details, and '
             'shows at most {cap} per repository, newest pull request first.</p>').format(
                 window=esc(window), cap=agg.MAX_OUTCOME_FINDINGS)
+    details = '<a href="{}" rel="noreferrer">the policy setting dashboard.details</a>'.format(
+        esc(catalogue["base"] + "docs/dashboard-record.md#details"))
     dl = '<dl class="terms">{}</dl>'.format("".join("<dt>{}</dt><dd>{}</dd>".format(
-        esc(t), esc(d.format(window=window))) for t, d in terms))
+        esc(t), esc(d.replace("{details}", "@@DETAILS@@").format(window=window)).replace("@@DETAILS@@", details)) for t, d in terms))
     rows, drill = [], []
     for entry in entries:
         repo = entry.get("repository")
@@ -453,14 +473,14 @@ def render_outcomes(entries, fleet, catalogue):
     if not rows:
         return '<h2>Outcomes</h2>\n{}\n{}\n<p class="empty">No repositories in the dataset yet.</p>'.format(note, dl)
     head = ["Repository", "Pull requests", "Without details", "Caught", "Fixed", "Dismissed", "Silenced",
-            "Still open", "False-positive rate", "Estimated review time", "AI cost (estimate)"]
+            "Other", "Still open", "False-positive rate", "Estimated review time", "AI cost (estimate)"]
     fleet_row = '<tr class="fleet"><th scope="row">All repositories</th>{}</tr>'.format(outcome_cells(fleet))
     return ('<h2>Outcomes</h2>\n{}\n{}\n<table class="outcomes">\n<thead><tr>{}</tr></thead>\n<tbody>\n{}\n{}\n'
             '</tbody>\n</table>\n{}').format(note, dl, "".join('<th scope="col">{}</th>'.format(esc(h)) for h in head),
                                               fleet_row, "\n".join(rows), "\n".join(d for d in drill if d))
 
 
-def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS):
+def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS, eip_ref=DEFAULT_EIP_REF):
     """Return the page as a string. now is an aware datetime; the output depends only on the dataset and now."""
     entries, fleet = load_index_doc(data)
     entries.sort(key=lambda e: (agg.clean(str(e.get("repository"))).lower(), agg.clean(str(e.get("repository")))))
@@ -473,7 +493,7 @@ def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS):
     else:
         body = '<p class="empty">No repositories in the dataset yet.</p>'
     body += "\n" + render_runs(entries, data)
-    body += "\n" + render_outcomes(entries, fleet, load_catalogue())
+    body += "\n" + render_outcomes(entries, fleet, load_catalogue(ref=eip_ref))
     generated = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     return """<!DOCTYPE html>
 <html lang="en">
@@ -524,6 +544,8 @@ def main(argv=None):
                         help="days after which the last trusted run is stale (default 14)")
     parser.add_argument("--trend-runs", type=int, default=DEFAULT_TREND_RUNS,
                         help="trusted runs in the trend (default 20)")
+    parser.add_argument("--eip-ref", default=DEFAULT_EIP_REF,
+                        help="EIP tag, branch or commit the docs links point at (default master)")
     parser.add_argument("--now", default="", help="time the page is generated at (default: the current time)")
     args = parser.parse_args(argv)
     try:
@@ -537,7 +559,7 @@ def main(argv=None):
                               "folder outside {}, such as data".format(agg.clean(args.data)[:100],
                                                                       agg.clean(str(Path(args.out).parent))[:100],
                                                                       agg.clean(str(Path(args.out).parent))[:100]))
-        page = render(args.data, parse_now(args.now), args.stale_days, args.trend_runs)
+        page = render(args.data, parse_now(args.now), args.stale_days, args.trend_runs, args.eip_ref)
         changed = write_page(page, args.out)
     except (RenderError, agg.AggregateError) as error:
         print("::error title=EIP dashboard::{}".format(agg.clean(str(error))[:300]))

@@ -144,20 +144,24 @@ The merge step computes what happened to the findings of each repository from th
 
 They are stored in `index.json`, not in a file of their own, because, like the rest of the index, they come only from the records: they change when the records change or when a record leaves the window, and the page reads one file. The list of findings is capped at 50 per repository, so the index stays small.
 
-Fork records never count. Pull request figures use the runs of the `pull-request` [kind](#dataset), grouped by the record's `pullRequest` number, with the highest attempt of each run, ordered by the API's creation time; the newest is the pull request's **latest run**. A pull request whose latest run has `details: null` (the repository sets `dashboard.details: false`) is counted in `pullRequestsWithoutDetails` and takes no part in the finding figures.
+Fork records never count. Pull request figures use the runs of the `pull-request` [kind](#dataset), grouped by the record's `pullRequest` number, with the highest attempt of each run, ordered by the API's creation time; the newest is the pull request's **latest run**. A pull request whose latest run has `details: null` (the repository turns the list off with the policy setting [`dashboard.details`](dashboard-record.md#details)) is counted in `pullRequestsWithoutDetails` and takes no part in the finding figures.
 
 | Property | Shown as | How it is computed |
 |----------|----------|--------------------|
 | `pullRequests` | Pull requests | Pull requests with at least one run in the window |
 | `pullRequestsWithoutDetails` | Without details | Pull requests whose latest run has no `details` |
-| `caught` | Caught | Distinct findings, by `fingerprint` (the v2 fingerprint, which does not change when lines move), that any run of the pull request lists with `status` `new` (not on the baseline) and either active (`suppression` `null`) or dismissed (`suppression` `decision`); counted once per pull request, so the same finding in two pull requests counts twice. It equals fixed + dismissed + silenced + still open |
+| `caught` | Caught | Distinct findings, by `fingerprint` (the v2 fingerprint, which does not change when lines move), that any run of the pull request lists, when it first raises them, with `status` `new` (not on the baseline) and either active (`suppression` `null`) or dismissed (`suppression` `decision`); counted once per pull request, so the same finding in two pull requests counts twice. A finding that was caught and is later switched off still counts as caught (as silenced). It equals fixed + dismissed + silenced + other + still open |
 | `fixed` | Fixed | Caught findings that an earlier run of the pull request lists and its latest run does not list at all |
 | `dismissed` | Dismissed | Caught findings that the latest run lists with `suppression` `decision`, a dismissal recorded with `/eip dismiss` ([Baseline decisions](baseline-decisions.md)) |
 | `silenced` | Silenced | Caught findings that the latest run lists with `suppression` `policy` or `inline` (an `eip-ignore` comment) |
+| `other` | Other | Caught findings that the latest run lists with any other `suppression` value, for example one that a later EIP version adds; they are not counted as silenced |
 | `open` | Still open | Caught findings that the latest run lists as active |
 | `noFingerprint` | (not shown) | Entries of a latest run that would be caught but have no fingerprint, so they cannot be matched across runs and are left out |
 | `reviewMinutes`, `reviewEstimates` | Estimated review time | The sum of `reviewEffort.minutes` of the latest run of each pull request, and how many latest runs carry one |
 | `aiCost`, `aiRuns`, `aiCostUnknown` | AI cost (estimate) | Over every record in the window, every attempt included: the runs whose `ai.status` is `completed`, the sum of `ai.estimatedCost` per three-letter `ai.currency` (at most 10 currencies), and the completed runs without a cost or with another currency |
+| `aiCostSumsDropped` | AI cost (estimate), fleet row | Fleet totals only: the repository currency totals left out because the fleet already holds 10 currencies (a count of totals, not of runs) |
+
+The latest run decides by its `suppression` value: `null` gives Still open, `decision` gives Dismissed, `policy` and `inline` give Silenced, and any other value gives Other.
 
 The **False-positive rate** on the page is dismissed divided by caught: the share of caught findings that people said were not worth fixing. It stands in for false positives; it does not measure them, because a true finding can be dismissed and a false one can be fixed or left open.
 
@@ -167,22 +171,24 @@ What the records cannot give, and the page therefore does not claim:
 - **Merged or closed.** A record does not say whether the pull request was merged, so Still open means "listed by the latest run", not "merged with the finding". The [trend report](wiki/Trend-report.md#per-finding-outcomes) reads the pull request state from the API and gives outcomes at merge.
 - **A crashed check.** A record does not say whether a plugin failed, so a latest run in which a check failed can make its findings look fixed. A finding also disappears when its code is deleted.
 - **The cost of fork runs** and of runs whose policy sets no token prices. The cost is the estimate from the policy rates, not a bill.
+- **Runs before the window.** Only runs created in the window count, so a finding that only runs before the window caught is left out, even when the latest run of its pull request is inside the window.
+- **A fingerprint change.** Findings are matched by `fingerprint`, the v2 fingerprint, or the v1 fingerprint when a finding has no v2. When EIP is upgraded in the middle of a pull request and the fingerprint of a finding changes, the old fingerprint counts as fixed and the new one as caught again.
 - **The truth of a pull request record.** Like its counts, a record's `pullRequest` number and `details` cannot be checked against the run (see [Records are untrusted](#records-are-untrusted)).
 
-Under the table, each repository with caught findings has a collapsed list of at most 50 of them, newest pull request first, then by file, line and rule: the pull request as a link to `https://github.com/<owner>/<repo>/pull/<number>` (built only from a valid repository name and a whole number), the rule id with its title from the [rule catalogue](eip-commands.md) of `/eip explain` linked to its page in the EIP docs (or the label of its family, or "a rule outside the built-in list"), the severity in words (Info, for information only; Minor, low impact; Major, high impact; Blocker, most severe), the file and line, and the outcome in words. Each list entry in `index.json` holds `pullRequest`, `id`, `rule`, `severity`, `file`, `line` and `outcome` (`fixed`, `dismissed`, `silenced` or `open`), with the rule and id cut to 200 characters and the file to 300; it never holds a message. Every value is escaped on the page, an unknown outcome or severity is not shown, and the Content-Security-Policy is the same.
+Under the table, each repository with caught findings has a collapsed list of at most 50 of them, newest pull request first, then by file, line and rule: the pull request as a link to `https://github.com/<owner>/<repo>/pull/<number>` (built only from a valid repository name and a whole number), the rule id with its title from the [rule catalogue](eip-commands.md) of `/eip explain` linked to its page in the EIP docs at the `eip-ref` the workflow pins, so the docs match the version that rendered the page (or the label of its family, or "a rule outside the built-in list"), the severity in words (Info, for information only; Minor, low impact; Major, high impact; Blocker, most severe), the file and line, and the outcome in words. Each list entry in `index.json` holds `pullRequest`, `id`, `rule`, `severity`, `file`, `line` and `outcome` (`fixed`, `dismissed`, `silenced` or `open`), with the rule and id cut to 200 characters and the file to 300; it never holds a message. Every value is escaped on the page, an unknown outcome or severity is not shown, and the Content-Security-Policy is the same. The section's explanation of Without details links the policy setting `dashboard.details` to its page in the EIP docs at the same ref.
 
 To render it yourself from a clone of the dashboard repository:
 
 ```bash
-python3 <eip-checkout>/.github/scripts/eip-dashboard-render.py --data data --out site/index.html --stale-days 14 --trend-runs 20
+python3 <eip-checkout>/.github/scripts/eip-dashboard-render.py --data data --out site/index.html --stale-days 14 --trend-runs 20 --eip-ref <eip-ref>
 ```
 
-`--now` sets the generated-at time (an ISO 8601 time with a zone), so the same dataset and time give the same page. When the page differs from `site/index.html` only in the generated-at line, the file is left as it is, so an unchanged dataset adds no commit.
+`--eip-ref` is the EIP tag, branch or commit the docs links point at (default `master`; the workflow passes its `eip-ref`). `--now` sets the generated-at time (an ISO 8601 time with a zone), so the same dataset and time give the same page. When the page differs from `site/index.html` only in the generated-at line, the file is left as it is, so an unchanged dataset adds no commit.
 
 ### The page treats the dataset as untrusted
 
 - Every string from the dataset is HTML-escaped after invisible and control characters are removed. Gates, sources and risk tiers are shown only when they hold a listed value.
-- No link or markup is taken from record text. The only links are to `https://github.com/<owner>/<repo>`, built from index entries whose `repository` matches `owner/name` in the form the aggregator accepts, and to `https://github.com/<owner>/<repo>/actions/runs/<id>` for a run id of digits only from a validated run list; any other name is shown as plain text, with no link, no trend and no Runs row.
+- No link or markup is taken from record text. The only links are to `https://github.com/<owner>/<repo>`, built from index entries whose `repository` matches `owner/name` in the form the aggregator accepts, and to `https://github.com/<owner>/<repo>/actions/runs/<id>` for a run id of digits only from a validated run list, to `https://github.com/<owner>/<repo>/pull/<number>` for a whole pull request number in the Outcomes list, and to pages under `docs/` of the EIP repository at the validated `--eip-ref`, taken from the rule catalogue and not from the dataset; any other name is shown as plain text, with no link, no trend and no Runs or Outcomes row.
 - A Content-Security-Policy meta tag, `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, blocks scripts, fonts, frames and every network request. The style is inline and the page loads nothing.
 - Files that are symbolic links, too large, not JSON or not of the expected shape are skipped.
 
