@@ -77,13 +77,21 @@ def check_env(body, login="dev-user", user_type="User"):
     }
 
 
+def review_run(**extra):
+    """A completed pull_request run of the default review workflow on HEAD, from a branch of REPO."""
+    run = {"id": 5, "head_sha": HEAD, "path": ".github/workflows/eip-review.yml", "event": "pull_request",
+           "status": "completed", "conclusion": "success", "head_repository": {"full_name": "Acme-Co/Acme-Orders-Web"}}
+    run.update(extra)
+    return run
+
+
 def check_gh(permission=None, state="open", artefacts=None, artefact=None, head_repo=None, runs=None):
     if permission is None:
         permission = {"permission": "write", "role_name": "write"}
     if head_repo is None:
         head_repo = {"full_name": "Acme-Co/Acme-Orders-Web"}
     if runs is None:
-        runs = [{"id": 5, "head_sha": HEAD, "head_repository": {"full_name": "Acme-Co/Acme-Orders-Web"}}]
+        runs = [review_run()]
     if artefacts is None:
         artefacts = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": 500,
                       "created_at": "2030-01-01T00:00:00Z", "workflow_run": {"id": 5, "head_sha": HEAD}}]
@@ -221,19 +229,85 @@ class CheckModeTests(unittest.TestCase):
         gh = check_gh()
         run_check(gh, check_env(f"/eip accept {FP}"))
         paths = [c[1] for c in gh.calls]
-        self.assertIn(f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100", paths)
+        self.assertIn(f"repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&status=completed&per_page=100", paths)
         self.assertIn(f"repos/{REPO}/actions/runs/5/artifacts?name=eip-findings&per_page=100", paths)
         self.assertFalse([p for p in paths if p.startswith(f"repos/{REPO}/actions/artifacts?")])
 
     def test_run_from_a_fork_on_the_same_commit_is_not_read(self):
         for head_repository in ({"full_name": "outsider/acme-orders-web"}, None, "acme-co/acme-orders-web"):
-            gh = check_gh(runs=[{"id": 5, "head_sha": HEAD, "head_repository": head_repository}])
-            self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-artefact", head_repository)
+            gh = check_gh(runs=[review_run(head_repository=head_repository)])
+            self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-review-run", head_repository)
             self.assertFalse([c for c in gh.calls if "/runs/5/artifacts" in c[1]])
 
     def test_run_of_another_commit_is_not_read(self):
-        gh = check_gh(runs=[{"id": 5, "head_sha": "c" * 40}])
-        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-artefact")
+        gh = check_gh(runs=[review_run(head_sha="c" * 40)])
+        out = run_check(gh, check_env(f"/eip accept {FP}"))
+        self.assertEqual((out["outcome"], out["code"]), ("rejected", "no-review-run"))
+        self.assertFalse([c for c in gh.calls if "/runs/5/artifacts" in c[1] or c[0] == "DOWNLOAD"])
+
+    def test_forged_artefact_from_another_workflow_is_refused(self):
+        # A workflow added on the pull request's branch runs on the head commit and uploads its own eip-findings.
+        for path in (".github/workflows/forge.yml", ".github/workflows/eip-review.yml.bak", "eip-review.yml",
+                     ".github/workflows/sub/eip-review.yml", None, 5):
+            gh = check_gh(runs=[review_run(path=path)])
+            out = run_check(gh, check_env(f"/eip dismiss {FP} reason"))
+            self.assertEqual((out["outcome"], out["code"]), ("rejected", "no-review-run"), path)
+            self.assertFalse([c for c in gh.calls if "/artifacts" in c[1] or c[0] == "DOWNLOAD"], path)
+            self.assertEqual(gh.writes(), [])
+
+    def test_forged_run_beside_the_review_run_is_not_read(self):
+        runs = [review_run(id=9, path=".github/workflows/forge.yml"), review_run()]
+        gh = check_gh(runs=runs)
+        self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["outcome"], "accepted")
+        self.assertFalse([c for c in gh.calls if "/runs/9/" in c[1]])
+
+    def test_run_of_another_event_is_refused(self):
+        for event in ("push", "pull_request_target", "merge_group", "workflow_dispatch", "issue_comment", None):
+            gh = check_gh(runs=[review_run(event=event)])
+            self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-review-run", event)
+            self.assertFalse([c for c in gh.calls if "/artifacts" in c[1]], event)
+
+    def test_run_that_has_not_completed_is_refused(self):
+        for status in ("in_progress", "queued", "waiting", None):
+            gh = check_gh(runs=[review_run(status=status, conclusion=None)])
+            self.assertEqual(run_check(gh, check_env(f"/eip accept {FP}"))["code"], "no-review-run", status)
+
+    def test_matching_review_run_is_accepted_whatever_its_conclusion(self):
+        # A gate that fails still uploads its findings, so a failed review run counts.
+        for conclusion in ("success", "failure"):
+            out = run_check(check_gh(runs=[review_run(conclusion=conclusion)]), check_env(f"/eip accept {FP}"))
+            self.assertEqual((out["outcome"], out["head-sha"]), ("accepted", HEAD), conclusion)
+        out = run_check(check_gh(runs=[review_run(path=".github/workflows/eip-review.yml@refs/heads/feature-x")]), check_env(f"/eip accept {FP}"))
+        self.assertEqual(out["outcome"], "accepted")
+
+    def test_review_workflow_input_selects_the_run(self):
+        runs = [review_run(path=".github/workflows/quality.yaml")]
+        env = {**check_env(f"/eip accept {FP}"), "EIP_REVIEW_WORKFLOW": ".github/workflows/quality.yaml"}
+        self.assertEqual(run_check(check_gh(runs=runs), env)["outcome"], "accepted")
+        # A run of the default path is then refused.
+        self.assertEqual(run_check(check_gh(), env)["code"], "no-review-run")
+        # An empty value means the default.
+        self.assertEqual(run_check(check_gh(), {**env, "EIP_REVIEW_WORKFLOW": ""})["outcome"], "accepted")
+
+    def test_malformed_review_workflow_is_a_wiring_fault(self):
+        for value in ("../evil.yml", ".github/workflows/../x.yml", "/abs/.github/workflows/x.yml", ".github/workflows/x.txt",
+                      ".github/workflows/a b.yml", ".github/workflows/x.yml\n"):
+            with self.assertRaises(cmd.ConfigError, msg=value):
+                run_check(check_gh(), {**check_env(f"/eip accept {FP}"), "EIP_REVIEW_WORKFLOW": value})
+
+    def test_artefact_of_another_run_is_not_used(self):
+        artefacts = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": 500,
+                      "created_at": "2030-01-01T00:00:00Z", "workflow_run": {"id": 9, "head_sha": HEAD}}]
+        self.assertEqual(run_check(check_gh(artefacts=artefacts), check_env(f"/eip accept {FP}"))["code"], "no-artefact")
+
+    def test_no_matching_run_reply_says_why(self):
+        body = cmd.run_reply(FakeGh(), {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "no-review-run",
+                                        "EIP_VERB": "dismiss", "EIP_FINGERPRINT": FP})
+        self.assertTrue(body.startswith(f"EIP did not record the decision on finding `{FP}`: no completed `pull_request` run of the EIP review workflow"), body)
+        self.assertIn("`review-workflow`", body)
+        body = cmd.run_reply(FakeGh(), {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "no-review-run",
+                                        "EIP_VERB": "explain", "EIP_FINGERPRINT": FP})
+        self.assertTrue(body.startswith(f"EIP could not explain finding `{FP}`: no completed `pull_request` run"), body)
 
     def test_maintain_role_is_allowed(self):
         out = run_check(check_gh(permission={"permission": "write", "role_name": "maintain"}), check_env(f"/eip accept {FP}"))
@@ -285,7 +359,7 @@ class CheckModeTests(unittest.TestCase):
         self.assertEqual(out["code"], "no-artefact")
 
     def test_oversized_or_unexpected_artefact_is_rejected(self):
-        big = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": cmd.ZIP_CAP + 1, "workflow_run": {"head_sha": HEAD}}]
+        big = [{"id": 11, "name": "eip-findings", "expired": False, "size_in_bytes": cmd.ZIP_CAP + 1, "workflow_run": {"id": 5, "head_sha": HEAD}}]
         self.assertEqual(run_check(check_gh(artefacts=big), check_env(f"/eip accept {FP}"))["code"], "bad-artefact")
         wrong = findings_zip([{"fingerprintV2": FP}], name="../findings.json")
         self.assertEqual(run_check(check_gh(artefact=wrong), check_env(f"/eip accept {FP}"))["code"], "bad-artefact")

@@ -26,6 +26,9 @@ jobs:
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
       artifact-prefix: eip
+      # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
+      # pull_request run of this workflow on the pull request's head commit is read.
+      review-workflow: .github/workflows/eip-review.yml
       decisions-path: .github/eip/baseline-decisions.json
     # Only when EIP is private or in another organisation that this repository's token cannot read:
     # secrets:

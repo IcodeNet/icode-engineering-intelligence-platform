@@ -37,8 +37,18 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
 
     def test_inputs_and_secrets(self):
         call = on(WORKFLOW)["workflow_call"]
-        self.assertEqual(sorted(call["inputs"]), ["artifact-prefix", "decisions-path", "eip-ref"])
+        self.assertEqual(sorted(call["inputs"]), ["artifact-prefix", "decisions-path", "eip-ref", "review-workflow"])
         self.assertEqual(list(call["secrets"]), ["eip-repo-token"])
+
+    def test_review_workflow_input_is_optional_and_matches_the_caller_template(self):
+        spec = on(WORKFLOW)["workflow_call"]["inputs"]["review-workflow"]
+        self.assertFalse(spec["required"])
+        self.assertEqual(spec["default"], ".github/workflows/eip-review.yml")
+        caller = (ROOT / "docs/workflow-template.yml").read_text()
+        self.assertIn("as .github/workflows/eip-review.yml", caller)
+        self.assertEqual(TEMPLATE["jobs"]["baseline-command"]["with"]["review-workflow"], spec["default"])
+        env = JOBS["check"]["steps"][-1]["env"]
+        self.assertEqual(env["EIP_REVIEW_WORKFLOW"], "${{ inputs.review-workflow }}")
 
     def test_top_level_permissions_are_empty(self):
         self.assertEqual(WORKFLOW["permissions"], {})

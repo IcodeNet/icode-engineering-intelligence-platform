@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Security
+
+- **`/eip` commands read findings only from the review run.** The baseline command workflow reads the `<artifact-prefix>-findings` artefact only from a completed `pull_request` run of the caller's review workflow on the pull request's current head commit, from a branch of the repository. The new optional input `review-workflow` names that workflow by path (default `.github/workflows/eip-review.yml`, the name in `docs/workflow-template.yml`). A workflow added on the pull request's branch can upload an artefact of the same name, so an artefact of any other workflow, commit, event or unfinished run is never read, and `/eip dismiss`, `/eip accept` and `/eip explain` cannot act on invented finding ids or text. When no run matches, the command is refused with a reply that says so. The review workflow file is the pull request's own copy, so the check is only as strong as the protection on `.github/workflows/`. A repository whose review caller workflow has another path sets `review-workflow`. See [Baseline decisions](docs/baseline-decisions.md#who-can-run-a-command).
+
 ## [1.6.0]
 
 For what an adopter must or may change, see [Upgrade to 1.6](docs/upgrade-to-1.6.md).

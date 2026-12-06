@@ -12,7 +12,10 @@ name: EIP Baseline Command (Reusable)
 #     admin (read or more for explain), is acted on; the comment must match a strict pattern, and the reason reaches the
 #     script through env only and is reduced to a safe character set;
 #   - the pull request must come from a branch of this repository (a fork controls its own findings artefact), and the
-#     finding id must be a v2 fingerprint in the findings.json artefact of the pull request's head commit;
+#     finding id must be a v2 fingerprint in the findings.json artefact of a completed pull_request run of the caller's
+#     review workflow (review-workflow, by path) on the pull request's head commit; an artefact of any other workflow on
+#     that commit is never read. The caller's review workflow file is the pull request's own copy, so this holds only
+#     while .github/workflows/ is protected (CODEOWNERS);
 #   - explain passes only allow-listed words, numbers, a plain path and the sanitised message from the finding to the reply
 #     job, which checks them again and renders a fixed template whose links are built from repository-relative docs paths;
 #   - the job that reads has read permissions only; write permissions are on the job that opens the decisions pull
@@ -30,6 +33,11 @@ on:
         description: "The artifact-prefix of the review workflow (default eip). The finding id is validated against <artifact-prefix>-findings."
         required: false
         default: eip
+        type: string
+      review-workflow:
+        description: "Path of the caller workflow that runs the EIP review on pull requests (default .github/workflows/eip-review.yml, the name in docs/workflow-template.yml). Only the findings artefact of a completed pull_request run of this workflow on the pull request's head commit is read."
+        required: false
+        default: .github/workflows/eip-review.yml
         type: string
       decisions-path:
         description: "Path of the baseline decisions file in the repository, relative to its root (default .github/eip/baseline-decisions.json)."
@@ -100,6 +108,7 @@ jobs:
           EIP_COMMENTER: ${{ github.event.comment.user.login }}
           EIP_COMMENTER_TYPE: ${{ github.event.comment.user.type }}
           EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
         run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py check
 
   record:

@@ -66,7 +66,8 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 - On a public repository the endpoint reports `read` for any GitHub user who is not a collaborator, so anyone on GitHub can run `/eip explain` on a pull request from a branch of the repository. The reply holds only what the public repository already shows: the finding from its findings artefact and texts from these docs.
 - Bots and apps get no reply.
 - The pull request must be open and come from a branch of this repository. On a fork pull request the findings artefact comes from a run whose files the fork controls, so it is refused with a reply that says so, as for a dismissal.
-- An id that is not in the findings of the head commit, text after the id, a closed pull request or a missing artefact gets a short reply that says why.
+- The findings come only from a completed `pull_request` run of the review workflow (the `review-workflow` input) on the head commit, as for a dismissal; an artefact that another workflow uploads is never read.
+- An id that is not in the findings of the head commit, text after the id, a closed pull request no matching review run or a missing artefact gets a short reply that says why.
 
 ## Trust boundary of explain
 

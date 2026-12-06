@@ -16,7 +16,7 @@ The feature is opt-in. Nothing happens until you add the caller workflow below t
 
 ## Caller template
 
-Copy [`baseline-command-template.yml`](baseline-command-template.yml) to `.github/workflows/eip-baseline-command.yml` in your repository. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, and use the same `artifact-prefix` as the review workflow.
+Copy [`baseline-command-template.yml`](baseline-command-template.yml) to `.github/workflows/eip-baseline-command.yml` in your repository. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, use the same `artifact-prefix` as the review workflow, and set `review-workflow` to the path of your review caller workflow when it is not `.github/workflows/eip-review.yml`.
 
 ```yaml
 name: EIP Baseline Command
@@ -47,6 +47,9 @@ jobs:
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
       artifact-prefix: eip
+      # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
+      # pull_request run of this workflow on the pull request's head commit is read.
+      review-workflow: .github/workflows/eip-review.yml
       decisions-path: .github/eip/baseline-decisions.json
     # Only when EIP is private or in another organisation that this repository's token cannot read:
     # secrets:
@@ -61,6 +64,7 @@ The reusable workflow `.github/workflows/eip-baseline-command.yml` takes these i
 |-------|---------|-------------|
 | `eip-ref` | (required) | EIP ref that supplies the script: the full commit SHA of a release tag, the same as the review workflow's `eip-ref` |
 | `artifact-prefix` | `eip` | The review workflow's `artifact-prefix`; the finding id is checked against `<artifact-prefix>-findings` |
+| `review-workflow` | `.github/workflows/eip-review.yml` | Path of the caller workflow that runs the EIP review on pull requests (the name in [`workflow-template.yml`](workflow-template.yml)); only the findings artefact of a completed `pull_request` run of this workflow on the pull request's head commit is read |
 | `decisions-path` | `.github/eip/baseline-decisions.json` | Path of the decisions file in the repository, relative to its root; a `.json` file, with no `..` |
 
 and one optional secret, `eip-repo-token`, needed only when the caller's token cannot read EIP.
@@ -81,7 +85,9 @@ The workflow acts on `/eip dismiss` and `/eip accept` only when all of these hol
 - the commenter's `permission` on the repository, read from the REST collaborators permission endpoint, is `write` or `admin` (the maintain role reports `write`); `role_name` is not read, and a pull request author from a fork without that permission is ignored;
 - the comment is one line that matches `/eip dismiss <id> <reason>` or `/eip accept <id>` exactly;
 - the pull request comes from a branch of this repository, not from a fork;
-- the id is the v2 fingerprint of a finding in the `findings.json` artefact of a run on the pull request's current head commit.
+- the id is the v2 fingerprint of a finding in the `findings.json` artefact of a run that matches all of these: a run of the workflow at `review-workflow`, by path; started by a `pull_request` event; completed; on the pull request's current head commit; and from a branch of this repository. When no run matches, the command is refused with a reply that says so.
+
+Any workflow on the pull request's branch runs on its head commit and can upload an artefact named `<artifact-prefix>-findings`, so the artefact name alone proves nothing; an artefact of any other workflow, of another commit or of another event is never read. The limit: the review workflow that runs for a `pull_request` event is the pull request's own copy of `review-workflow`, so a pull request that edits that file can still shape its findings artefact. The check is only as strong as the protection on `.github/workflows/`: add it to `CODEOWNERS` and require code owner review, as for `policy-source: base`.
 
 The id check means something only for a pull request from a branch of this repository. On a fork pull request, the review run's artefacts come from a workflow run whose files the fork controls, so the fork could plant any fingerprint or rule name. A command on a fork pull request is therefore refused with the reply "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository, or add the entry to the decisions file in a pull request." Even on a pull request of this repository, the artefact shows what that run reported, not what is in the code: the decisions pull request is the review step.
 
@@ -91,7 +97,7 @@ The id check means something only for a pull request from a branch of this repos
 
 - never checks out, builds or runs anything from the pull request; the only checkout is the EIP scripts at the pinned `eip-ref`;
 - reads the comment through an environment variable and parses it with a strict pattern; the reason keeps only letters, digits, spaces and plain punctuation (no `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `[`, `]`, `$` or `::`), `//` becomes `/ /`, every `www.` becomes `www .` and `GH-` before a digit becomes `GH -` so no link or issue reference forms, it is cut to 200 characters and reaches later steps through job outputs and environment variables only;
-- refuses a pull request from a fork, and for a pull request of this repository lists the runs of its head commit from branches of this repository and reads only the v2 fingerprints and rule names from the findings artefact of those runs, each in its exact form, from a size-capped zip that must hold only `findings.json` (for `/eip dismiss` it also reads the finding's source plugin, severity and file, only to refuse a dismissal; see below);
+- refuses a pull request from a fork, and for a pull request of this repository lists the runs of its head commit and keeps only completed `pull_request` runs of the `review-workflow` from branches of this repository, then reads only the v2 fingerprints and rule names from the findings artefact of those runs, each in its exact form, from a size-capped zip that must hold only `findings.json` (for `/eip dismiss` it also reads the finding's source plugin, severity and file, only to refuse a dismissal; see below);
 - runs the checks in a job with `actions: read` and `pull-requests: read`; only the job that opens the decisions pull request has `contents: write` and `pull-requests: write`, and the reply jobs (the rejection reply and the `/eip explain` reply) have `pull-requests: write` only;
 - changes the repository only through the contents API on a new branch named `eip-baseline/<decision>-<id>-<run>-<attempt>`, and opens a pull request from it; when writing the file or opening the pull request fails, it deletes that branch again;
 - names the commenter in code spans, so no one is notified by the decisions pull request.
