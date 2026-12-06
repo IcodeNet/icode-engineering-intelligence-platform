@@ -184,6 +184,23 @@ public class AiPathNotesTests
     }
 
     [SymlinkFact]
+    public void UnsetSource_ASymlinkedWorkspace_IsFollowed()
+    {
+        using var dirs = new TempDirs();
+        var inWorkspace = dirs.File(dirs.Workspace, "other/policy.yml");
+        var workspaceLink = Path.Combine(dirs.Outside, "workspace-link");
+        Directory.CreateSymbolicLink(workspaceLink, dirs.Workspace);
+        var checkoutThroughLink = Path.Combine(workspaceLink, "repo");
+        var outside = dirs.File(dirs.Outside, "real/policy.yml");
+
+        // GITHUB_WORKSPACE and the checkout named through the link, the policy by its real path; and the other way round.
+        Assert.False(AiPathNotes.IsTrusted(null, inWorkspace, checkoutThroughLink, workspaceLink));
+        Assert.False(AiPathNotes.IsTrusted(null, Path.Combine(workspaceLink, "other", "policy.yml"), dirs.Checkout, dirs.Workspace));
+        // A policy outside the workspace stays trusted when the workspace is named through a link.
+        Assert.True(AiPathNotes.IsTrusted(null, outside, checkoutThroughLink, workspaceLink));
+    }
+
+    [SymlinkFact]
     public void UnsetSource_ALinkBetweenTwoPlacesOutsideTheCheckout_StaysTrusted()
     {
         using var dirs = new TempDirs();

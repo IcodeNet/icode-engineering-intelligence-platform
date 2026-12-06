@@ -3,7 +3,10 @@ namespace ReviewHost.Core;
 /// <summary>
 /// Decides whether a path lies inside a root by where it leads as well as by how it is spelled. Every symbolic link or reparse point in the path and in the root is
 /// followed to its final target, so a path spelled outside the pull request checkout that leads into it (a link outside the checkout, or the checkout reached
-/// through another name for its directory) counts as inside. A path whose links cannot be followed (a loop, or a link that cannot be read) counts as inside, so
+/// through another name for its directory) counts as inside. A <c>..</c> component applies to the directory that the components before it lead to, as the
+/// operating system applies it, so on Linux and macOS <c>link/../policy.yml</c> names the parent of the link's target, not the directory that holds the link; on
+/// Windows, which removes <c>..</c> by spelling before it opens a path, it is removed by spelling. A path whose links cannot be followed (a loop, a chain longer
+/// than <see cref="MaxLinks"/>, an entry that is a link or reparse point whose target cannot be read, or an entry whose type cannot be read) counts as inside, so
 /// the checks that use this fail closed.
 /// </summary>
 public static class PathContainment
@@ -30,7 +33,7 @@ public static class PathContainment
             // a link inside it is inside too.
             var links = 0;
             var visited = new List<string>();
-            Resolve(Path.GetFullPath(path), ref links, visited);
+            Resolve(Absolute(path), ref links, visited);
             return visited.Any(step => IsLexicallyInside(step, realRoot));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -49,8 +52,9 @@ public static class PathContainment
     }
 
     /// <summary>
-    /// The full path with every link component replaced by its final target, component by component from the root of the file system. Components that do not exist
-    /// are kept as spelled. False when a link cannot be followed or the chain is longer than <see cref="MaxLinks"/>.
+    /// The full path with every link component replaced by its final target, component by component from the root of the file system, with each <c>..</c> applied
+    /// to the directory reached so far. Components that do not exist are kept as spelled. False when a link cannot be followed or the chain is longer than
+    /// <see cref="MaxLinks"/>.
     /// </summary>
     public static bool TryRealPath(string path, out string realPath)
     {
@@ -58,7 +62,7 @@ public static class PathContainment
         try
         {
             var links = 0;
-            realPath = Resolve(Path.GetFullPath(path), ref links, null);
+            realPath = Resolve(Absolute(path), ref links, null);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -68,32 +72,81 @@ public static class PathContainment
     }
 
     /// <summary>
-    /// The part of <paramref name="path"/> below the deepest of its parent directories whose real path is the real path of <paramref name="root"/>, or null when no
-    /// parent resolves to the root itself. A path that names the checkout through another name for its directory gives the rest of the path, so the components inside
-    /// the checkout can still be checked one by one; a path that enters the checkout through a link to a directory or file inside it gives null.
+    /// True when <paramref name="path"/> has a <c>..</c> component that the operating system applies after following links, so its spelling alone does not say
+    /// where it leads. Always false on Windows, which removes <c>..</c> by spelling.
+    /// </summary>
+    public static bool HasParentComponent(string path) =>
+        !OperatingSystem.IsWindows() && !string.IsNullOrEmpty(path) && Split(path).Contains("..");
+
+    /// <summary>
+    /// The part of <paramref name="path"/> below the shortest of its leading parts that leads to the real directory of <paramref name="root"/>, or null. The
+    /// leading parts are resolved one at a time from the root of the file system; the result is null when one of them passes through anything under the real
+    /// root before one leads to the root itself (a link outside the checkout to a directory or file inside it, or a link inside the checkout reached on the way),
+    /// when no leading part leads to the root, when the rest is empty or has a <c>..</c> component, or when a link cannot be followed. A path that names the
+    /// checkout through another name for its directory gives the rest of the path as spelled, so every component inside the checkout, links included, can still
+    /// be checked one by one.
     /// </summary>
     public static string? RelativeToRoot(string path, string root)
     {
         if (!TryRealPath(root, out var realRoot))
             return null;
-        var full = Path.GetFullPath(path);
-        for (var parent = Path.GetDirectoryName(full); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+        try
         {
-            if (TryRealPath(parent, out var realParent) && Path.GetRelativePath(realRoot, realParent) == ".")
-                return Path.GetRelativePath(parent, full);
+            var full = Absolute(path);
+            var start = Path.GetPathRoot(full) ?? "";
+            var parts = Split(full[start.Length..]);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var links = 0;
+                var visited = new List<string>();
+                var real = Resolve(Path.Combine(start, Path.Combine(parts[..(i + 1)])), ref links, visited);
+                if (visited.Any(step => IsStrictlyInside(step, realRoot)))
+                    return null;
+                if (Path.GetRelativePath(realRoot, real) != ".")
+                    continue;
+                var rest = parts[(i + 1)..].Where(part => part != ".").ToArray();
+                return rest.Length == 0 || rest.Contains("..") ? null : Path.Combine(rest);
+            }
+            return null;
         }
-        return null;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
-    private static string Resolve(string full, ref int links, List<string>? visited)
+    private static bool IsStrictlyInside(string path, string root) =>
+        IsLexicallyInside(path, root) && Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(path)) != ".";
+
+    private static string[] Split(string path) =>
+        path.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// The absolute form of <paramref name="path"/>. On Linux and macOS no <c>..</c> component is removed by spelling, because the operating system applies it
+    /// only after the links before it are followed; Windows removes them by spelling, so <see cref="Path.GetFullPath(string)"/> matches it there.
+    /// </summary>
+    private static string Absolute(string path)
     {
-        var current = Path.GetPathRoot(full) ?? "";
-        var parts = full[current.Length..].Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
-        foreach (var part in parts)
+        if (OperatingSystem.IsWindows())
+            return Path.GetFullPath(path);
+        return Path.IsPathRooted(path) ? path : Path.Combine(Directory.GetCurrentDirectory(), path);
+    }
+
+    private static string Resolve(string path, ref int links, List<string>? visited)
+    {
+        var current = Path.GetPathRoot(path) ?? "";
+        foreach (var part in Split(path[current.Length..]))
         {
+            if (part == ".")
+                continue;
+            if (part == "..")
+            {
+                // Every link before this component is already followed, so the parent of the directory reached so far is where the operating system goes.
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
             current = Path.Combine(current, part);
-            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            var target = info.LinkTarget;
+            var target = LinkTarget(current);
             if (target == null)
             {
                 visited?.Add(current);
@@ -101,9 +154,27 @@ public static class PathContainment
             }
             if (++links > MaxLinks)
                 throw new IOException("Too many symbolic links.");
-            var targetFull = Path.GetFullPath(Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(current) ?? "", target));
-            current = Resolve(targetFull, ref links, visited);
+            // A relative target is relative to the directory that holds the link, which is already a real directory here.
+            var parent = Path.GetDirectoryName(current) ?? current;
+            current = Resolve(Absolute(Path.IsPathRooted(target) ? target : Path.Combine(parent, target)), ref links, visited);
         }
         return current;
+    }
+
+    /// <summary>
+    /// The target of the entry at <paramref name="path"/> when it is a link, or null when it is not a link or does not exist. On Linux and macOS
+    /// <see cref="FileSystemInfo.LinkTarget"/> gives null, not an exception, when the target cannot be read, so an entry whose attributes say it is a link or
+    /// reparse point but whose target is null throws, and so does an entry whose attributes cannot be read.
+    /// </summary>
+    private static string? LinkTarget(string path)
+    {
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        var target = info.LinkTarget;
+        if (target != null)
+            return target;
+        var attributes = info.Attributes;
+        if ((int)attributes != -1 && (attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("A symbolic link or reparse point cannot be read.");
+        return null;
     }
 }
