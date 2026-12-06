@@ -8,7 +8,8 @@ Subcommands:
           ``<dest>/<owner>/<repo>/<runId>-<attempt>.json``; refusals go to the job summary with a reason. It also
           lists the newest runs of the review workflow in the window, in any status, and writes them to
           ``<dest>/<owner>/<repo>/runs.json``
-  merge   validate the staged records and run lists again, copy them into the output folder and write ``index.json``
+  merge   validate the staged records and run lists again, copy them into the output folder and write ``index.json``,
+          with the outcomes of each repository and of the fleet over the records of the last ``--days`` days
 
 Records are untrusted data; docs/dashboard-aggregate.md lists the caps and checks. Nothing in a record is run,
 opened or fetched. Python 3 standard library plus ``gh`` (REST only).
@@ -66,6 +67,19 @@ CONCLUSIONS = ("success", "failure", "cancelled", "timed_out", "startup_failure"
 FAILURES = ("failure", "cancelled", "timed_out", "startup_failure")
 RUN_KEYS = ("id", "attempt", "status", "conclusion", "createdAt", "updatedAt")
 RUNS_KEYS = ("schemaVersion", "repository", "listedAt", "days", "capped", "runs")
+INDEX_VERSION = "1.1"
+DEFAULT_DAYS = 30
+MAX_OUTCOME_FINDINGS = 50
+MAX_CURRENCIES = 10
+CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}\Z")
+SEVERITIES = ("Info", "Minor", "Major", "Blocker")
+# Outcome of a caught finding, judged from the last run of its pull request; the order is the order of precedence when
+# the last run lists the same fingerprint more than once.
+OUTCOMES = ("open", "dismissed", "silenced", "other", "fixed")
+# The record's suppression values and the outcome each gives; a value outside this map counts as "other".
+SUPPRESSION_OUTCOMES = {None: "open", "decision": "dismissed", "policy": "silenced", "inline": "silenced"}
+OUTCOME_COUNTS = ("pullRequests", "pullRequestsWithoutDetails", "caught", "fixed", "dismissed", "silenced", "other",
+                  "open", "noFingerprint", "reviewEstimates", "reviewMinutes", "aiRuns", "aiCostUnknown")
 
 
 class AggregateError(Exception):
@@ -642,8 +656,124 @@ def summarise(repo, entries):
     return entry
 
 
-def merge(staged, out, repos, schema):
-    """Copy the staged records into out and write out/index.json. Returns counts."""
+def _outcome_finding(pull_request, detail, outcome):
+    """The compact drill-down entry of one caught finding; strings are already cleaned by validate_record."""
+    def text(value, cap):
+        return value[:cap] if isinstance(value, str) and value else None
+    line = detail.get("line")
+    return {"pullRequest": pull_request, "id": text(detail.get("id"), 200), "rule": text(detail.get("rule"), 200),
+            "severity": detail.get("severity") if detail.get("severity") in SEVERITIES else None,
+            "file": text(detail.get("file"), 300), "line": line if whole(line, 1, MAX_INT) else None,
+            "outcome": outcome}
+
+
+def _add_cost(costs, currency, amount):
+    """Add amount to the currency's sum; False when the currency is not a three-letter code or the map is full."""
+    if not isinstance(currency, str) or not CURRENCY_PATTERN.match(currency):
+        return False
+    if currency not in costs and len(costs) >= MAX_CURRENCIES:
+        return False
+    costs[currency] = round(costs.get(currency, 0) + amount, 6)
+    return True
+
+
+def outcomes(entries, cutoff):
+    """Outcomes of one repository's records created (by the API's time) at or after cutoff; fork records never count.
+
+    Pull request outcomes use same-repository pull request runs, grouped by pull request number, with the highest
+    attempt of each run, ordered by the API's creation time. A finding is caught when any run of the pull request lists
+    it with status new and either active or dismissed; it is matched across runs by fingerprint and counted once per
+    pull request. Its outcome comes from the last run: absent (fixed), active (open), suppressed by a decision
+    (dismissed) or by the policy or an inline comment (silenced). A pull request whose last run has no details takes no
+    part in these counts. A suppression value outside SUPPRESSION_OUTCOMES gives "other". Review minutes come from the last run of each pull request; the AI cost from every record."""
+    out = {key: 0 for key in OUTCOME_COUNTS}
+    out["aiCost"], findings = {}, []
+    window = [e for e in entries if e["source"]["kind"] != "fork" and parse_time(e["source"]["runCreatedAt"]) >= cutoff]
+    for item in window:
+        ai = item["record"]["ai"]
+        if ai.get("status") != "completed":
+            continue
+        out["aiRuns"] += 1
+        cost = ai.get("estimatedCost")
+        if not isinstance(cost, (int, float)) or isinstance(cost, bool) or not _add_cost(out["aiCost"], ai.get("currency"), cost):
+            out["aiCostUnknown"] += 1
+    groups = {}
+    for item in window:
+        record, src = item["record"], item["source"]
+        number = record.get("pullRequest")
+        if src["kind"] != "pull-request" or record["event"] != "pull_request" or not whole(number, 1, MAX_INT):
+            continue
+        runs = groups.setdefault(number, {})
+        if src["runId"] not in runs or record["runAttempt"] > runs[src["runId"]]["record"]["runAttempt"]:
+            runs[src["runId"]] = item
+    for number in sorted(groups):
+        runs = sorted(groups[number].values(), key=lambda e: (parse_time(e["source"]["runCreatedAt"]),
+                                                                int(e["source"]["runId"]), e["record"]["runAttempt"]))
+        last = runs[-1]["record"]
+        out["pullRequests"] += 1
+        effort = last.get("reviewEffort")
+        if isinstance(effort, dict) and whole(effort.get("minutes"), 0, MAX_INT):
+            out["reviewEstimates"] += 1
+            out["reviewMinutes"] += effort["minutes"]
+        if not isinstance(last.get("details"), list):
+            out["pullRequestsWithoutDetails"] += 1
+            continue
+        caught = {}
+        for run in runs:
+            details = run["record"].get("details")
+            for detail in details if isinstance(details, list) else []:
+                fingerprint = detail.get("fingerprint")
+                if detail.get("status") == "new" and detail.get("suppression") in (None, "decision") \
+                        and isinstance(fingerprint, str) and fingerprint:
+                    caught[fingerprint] = detail
+        final = {}
+        for detail in last["details"]:
+            fingerprint = detail.get("fingerprint")
+            if not isinstance(fingerprint, str) or not fingerprint:
+                if detail.get("status") == "new" and detail.get("suppression") in (None, "decision"):
+                    out["noFingerprint"] += 1
+                continue
+            suppression = detail.get("suppression")
+            state = SUPPRESSION_OUTCOMES.get(suppression, "other") if suppression is None or \
+                isinstance(suppression, str) else "other"
+            if fingerprint not in final or OUTCOMES.index(state) < OUTCOMES.index(final[fingerprint]):
+                final[fingerprint] = state
+        for fingerprint, detail in caught.items():
+            state = final.get(fingerprint, "fixed")
+            out["caught"] += 1
+            out[state] += 1
+            findings.append(_outcome_finding(number, detail, state))
+    findings.sort(key=lambda f: (-f["pullRequest"], f["file"] or "\uffff", f["line"] or 0, f["rule"] or "",
+                                 f["id"] or ""))
+    out["findings"] = findings[:MAX_OUTCOME_FINDINGS]
+    out["findingsTruncated"] = len(findings) > MAX_OUTCOME_FINDINGS
+    return out
+
+
+def fleet_outcomes(entries, days):
+    """Fleet totals of the per-repository outcomes (counts and cost by currency, no findings).
+
+    aiCostUnknown stays a count of runs; a repository's currency sum that does not fit the fleet's currency cap is
+    counted apart in aiCostSumsDropped."""
+    total = {"days": days, "aiCost": {}, "aiCostSumsDropped": 0}
+    total.update({key: 0 for key in OUTCOME_COUNTS})
+    for entry in entries:
+        result = entry["outcomes"]
+        for key in OUTCOME_COUNTS:
+            total[key] += result[key]
+        for currency in sorted(result["aiCost"]):
+            if not _add_cost(total["aiCost"], currency, result["aiCost"][currency]):
+                total["aiCostSumsDropped"] += 1
+    return total
+
+
+def merge(staged, out, repos, schema, days=DEFAULT_DAYS, now=None):
+    """Copy the staged records into out and write out/index.json. Returns counts.
+
+    The outcomes in the index cover the records created in the last days days before now."""
+    if not whole(days, 1, 90):
+        raise AggregateError("days must be a whole number from 1 to 90")
+    cutoff = (now or datetime.datetime.now(datetime.timezone.utc)) - datetime.timedelta(days=days)
     staged, out = Path(staged), Path(out)
     counts = {"written": 0, "unchanged": 0, "runLists": 0}
     for repo in repos:
@@ -668,8 +798,12 @@ def merge(staged, out, repos, schema):
     for key in sorted(known):
         repo = known[key]
         owner, name = repo.split("/")
-        entries.append(summarise(repo, load_dir(out / owner / name, schema, repo)))
-    write_if_changed(out / "index.json", encode({"schemaVersion": "1.0", "repositories": entries}), out)
+        loaded = load_dir(out / owner / name, schema, repo)
+        entry = summarise(repo, loaded)
+        entry["outcomes"] = outcomes(loaded, cutoff)
+        entries.append(entry)
+    index = {"schemaVersion": INDEX_VERSION, "outcomes": fleet_outcomes(entries, days), "repositories": entries}
+    write_if_changed(out / "index.json", encode(index), out)
     counts["repositories"] = len(entries)
     return counts
 
@@ -708,6 +842,7 @@ def main(argv=None, gh=None):
         if name == "merge":
             p.add_argument("--staged", required=True)
             p.add_argument("--out", required=True)
+            p.add_argument("--days", type=int, default=DEFAULT_DAYS)
     args = parser.parse_args(argv)
     try:
         repos = parse_repos(args.repos)
@@ -730,7 +865,7 @@ def main(argv=None, gh=None):
                 print("::warning title=EIP dashboard::{} repositories could not be listed; see the job summary".format(
                     counts["repositoriesFailed"]))
         else:
-            counts = merge(args.staged, args.out, repos, schema)
+            counts = merge(args.staged, args.out, repos, schema, args.days)
             write_summary(args.summary, "EIP dashboard: dataset", counts, [])
     except AggregateError as error:
         print("::error title=EIP dashboard::{}".format(clean(str(error))[:300]))
