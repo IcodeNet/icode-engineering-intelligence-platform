@@ -12,9 +12,11 @@ Modes (the first argument):
 
   check     Parse the comment, refuse bots, check the commenter's permission through the REST collaborators endpoint (write,
             maintain or admin for a decision; read or more for explain), and validate the finding id against the findings.json
-            artefact of the pull request's head commit. Writes `outcome` (ignored, rejected, accepted or explain) and the
+            artefact of a completed `pull_request` run of the caller's review workflow (EIP_REVIEW_WORKFLOW) on the pull
+            request's head commit, and only when that workflow file has the same blob on the head commit as on the default
+            branch. Writes `outcome` (ignored, rejected, accepted or explain) and the
             validated values to GITHUB_OUTPUT; for explain, the finding's fields reduced to allow-listed or sanitised values.
-            Needs only read access (actions: read, pull-requests: read).
+            Needs only read access (actions: read, contents: read, pull-requests: read).
   open-pr   Re-validate the values from `check`, add the decision to the decisions file on a new branch from the default
             branch through the contents API, open a pull request against the default branch and reply on the source pull
             request with a link. Needs contents: write and pull-requests: write.
@@ -98,6 +100,14 @@ ZIP_CAP = 10 * 1024 * 1024
 FINDINGS_CAP = 20 * 1024 * 1024
 DECISIONS_CAP = 1024 * 1024
 FINDINGS_NAME = "findings.json"
+# The review workflow that produces the findings artefact: the caller workflow of docs/workflow-template.yml, by path.
+DEFAULT_REVIEW_WORKFLOW = ".github/workflows/eip-review.yml"
+REVIEW_WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9._-]{1,100}\.ya?ml")
+# The events whose runs of the review workflow review a pull request's head commit. A merge_group run reviews a merge
+# group's commit, not the pull request's head, so it never matches.
+REVIEW_EVENTS = ("pull_request",)
+RUNS_PAGE_SIZE = 100
+RUNS_MAX_PAGES = 10
 DOC_BASE = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/"
 DOC_URL = DOC_BASE + "docs/baseline-decisions.md"
 COMMANDS_DOC_URL = DOC_BASE + "docs/eip-commands.md"
@@ -107,6 +117,9 @@ CATALOGUE_PATH = Path(__file__).resolve().parent / "eip-rule-explanations.json"
 REJECTIONS = {
     "not-open": "the pull request is not open",
     "fork-pr": "Decisions cannot be recorded from a fork pull request; record it from a branch of this repository, or add the entry to the decisions file in a pull request.",
+    "no-review-run": "no completed `pull_request` run of the EIP review workflow (the `review-workflow` input) exists for the pull request's head commit, so no findings can be trusted (the review may not have finished yet)",
+    "base-not-default": "the pull request does not target the default branch, so the review workflow that ran for it cannot be trusted; retarget it to the default branch",
+    "review-workflow-changed": "the review workflow file (the `review-workflow` input) on the pull request's head commit is not the same file as on the default branch, or is missing on one side, so its findings cannot be trusted",
     "no-artefact": "no findings artefact exists for the pull request's head commit (the review may not have run yet, or its artefacts expired)",
     "unknown-id": "the finding id is not in the findings of the pull request's head commit",
     "no-reason": "`/eip dismiss` needs a reason after the finding id",
@@ -247,28 +260,118 @@ def finding_ids(findings):
     return ids
 
 
-def fetch_findings(gh, repo, artefact_name, head_sha, work_dir):
-    """The bytes of findings.json from the newest unexpired `<prefix>-findings` artefact of a run on `head_sha`.
+def is_review_run(run, repo, head_sha, review_workflow, pr_number, default_branch):
+    """The base commit SHA of this pull request's entry in `run`, when `run` is a completed run of the review workflow at
+    `review_workflow`, started by a `pull_request` event for pull request `pr_number` into `default_branch`, on
+    `head_sha`, from a branch of `repo`; otherwise None.
 
-    The runs of the head commit are listed first (`actions/runs?head_sha=`), then the artefacts of each run, so the
-    lookup does not depend on how many artefacts the repository holds.
+    Any workflow on the pull request's branch runs on its head commit and can upload an artefact of any name, so the
+    artefact name alone proves nothing: only the run of the caller's review workflow counts. The run's `path` is compared
+    exactly (a file named `<review-workflow>@x.yml` is another workflow); a fork's run on the same commit is a run the fork
+    controls, so the head repository must be `repo`. Runs are listed by head commit, and another pull request on the same
+    commit can target another base, whose copy of the workflow the merge ref takes, so the run's `pull_requests` must list
+    this pull request with the default branch as its base. An empty `pull_requests` (as for a fork) is no match.
+
+    The list narrows which runs count; it does not bind a run to one pull request. The runs API reports it as it is when
+    read, so a pull request into an edited base that is retargeted to the default branch after its run, or a second pull
+    request from the same head branch into an edited base, can still yield a run that passes. A push ruleset on
+    `.github/workflows/**` closes both routes (docs/baseline-decisions.md).
+    """
+    if not isinstance(run, dict) or type(run.get("id")) is not int or run.get("head_sha") != head_sha:
+        return None
+    if run.get("path") != review_workflow:
+        return None
+    if run.get("event") not in REVIEW_EVENTS or run.get("status") != "completed":
+        return None
+    head_repository = run.get("head_repository")
+    head_name = head_repository.get("full_name") if isinstance(head_repository, dict) else None
+    if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
+        return None
+    pulls = run.get("pull_requests")
+    for entry in pulls if isinstance(pulls, list) else []:
+        if not isinstance(entry, dict) or type(entry.get("number")) is not int or entry["number"] != pr_number:
+            continue
+        base = entry.get("base") if isinstance(entry.get("base"), dict) else {}
+        base_sha = base.get("sha")
+        if base.get("ref") == default_branch and isinstance(base_sha, str) and re.fullmatch(r"[0-9a-f]{40}", base_sha):
+            return base_sha
+    return None
+
+
+def _blob_sha(gh, repo, path, ref):
+    """The blob SHA of the file at `path` on `ref`, or None when there is no such file (or it is not a regular file)."""
+    answer = gh.get_optional(f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}")
+    if not isinstance(answer, dict) or answer.get("type") != "file":
+        return None
+    sha = answer.get("sha")
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha) else None
+
+
+def default_branch_sha(gh, repo, default_branch):
+    """The commit SHA of the default branch, read through `git/ref/heads/<branch>` so a tag of the same name cannot stand in
+    for it. Raises Rejected("review-workflow-changed") when it cannot be read."""
+    ref = gh.get_optional(f"repos/{repo}/git/ref/heads/{urllib.parse.quote(default_branch)}")
+    obj = ref.get("object") if isinstance(ref, dict) else None
+    sha = obj.get("sha") if isinstance(obj, dict) else None
+    if not (isinstance(ref, dict) and ref.get("ref") == f"refs/heads/{default_branch}" and isinstance(obj, dict)
+            and obj.get("type") == "commit" and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)):
+        raise Rejected("review-workflow-changed")
+    return sha
+
+
+def check_review_workflow_unchanged(gh, repo, review_workflow, head_sha, default_sha):
+    """The blob SHA of the review workflow file on the default branch commit `default_sha`. Raises
+    Rejected("review-workflow-changed") unless the file has the same blob on the pull request's head commit.
+
+    A `pull_request` run uses the pull request's own copy of the workflow file, before anyone reviews it, so a pull request
+    that edits the file controls the run and its artefacts. Only a run of the same file as on the default branch counts.
+    A file missing on either side is refused too.
+    """
+    head_blob = _blob_sha(gh, repo, review_workflow, head_sha)
+    default_blob = _blob_sha(gh, repo, review_workflow, default_sha)
+    if head_blob is None or default_blob is None or head_blob != default_blob:
+        raise Rejected("review-workflow-changed")
+    return default_blob
+
+
+def fetch_findings(gh, repo, artefact_name, head_sha, work_dir, review_workflow, pr_number, default_branch, default_blob):
+    """The bytes of findings.json from the newest unexpired `<prefix>-findings` artefact of a matching review run.
+
+    The runs of the head commit are listed first (`actions/runs?head_sha=`), then only the runs that `is_review_run`
+    accepts, and whose base commit holds the same review workflow blob as the default branch (`default_blob`), are asked
+    for their artefacts, so the lookup does not depend on how many artefacts the repository holds and an artefact of any
+    other workflow, pull request or base is never read. Raises Rejected("no-review-run") when no run matches and
+    Rejected("review-workflow-changed") when the matching runs' base commits all hold another copy of the workflow.
     """
     query = urllib.parse.quote(artefact_name, safe="")
-    runs = (gh.api(f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100") or {}).get("workflow_runs", [])
+    matching = []
+    for page in range(1, RUNS_MAX_PAGES + 1):
+        runs = (gh.api(f"repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&status=completed"
+                       f"&per_page={RUNS_PAGE_SIZE}&page={page}") or {}).get("workflow_runs", [])
+        runs = runs if isinstance(runs, list) else []
+        matching += [(run, base_sha) for run in runs
+                     for base_sha in [is_review_run(run, repo, head_sha, review_workflow, pr_number, default_branch)] if base_sha]
+        if len(runs) < RUNS_PAGE_SIZE:
+            break
+    if not matching:
+        raise Rejected("no-review-run")
+    # The merge ref of a pull_request run takes the base's copy of the workflow, so the base commit must hold the
+    # default branch's copy too.
+    base_blobs = {}
+    for _, base_sha in matching:
+        if base_sha not in base_blobs:
+            base_blobs[base_sha] = _blob_sha(gh, repo, review_workflow, base_sha)
+    matching = [run for run, base_sha in matching if base_blobs[base_sha] == default_blob]
+    if not matching:
+        raise Rejected("review-workflow-changed")
     found = []
-    for run in runs if isinstance(runs, list) else []:
-        if not isinstance(run, dict) or type(run.get("id")) is not int or run.get("head_sha") != head_sha:
-            continue
-        # Only runs of this repository's own branches: a fork's run on the same commit is a run the fork controls.
-        head_repository = run.get("head_repository")
-        head_name = head_repository.get("full_name") if isinstance(head_repository, dict) else None
-        if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
-            continue
+    for run in matching:
         listing = gh.api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={query}&per_page=100") or {}
         found += [
             a for a in listing.get("artifacts", [])
             if isinstance(a, dict) and a.get("name") == artefact_name and not a.get("expired")
             and isinstance(a.get("workflow_run"), dict) and a["workflow_run"].get("head_sha") == head_sha
+            and a["workflow_run"].get("id") == run["id"]
         ]
     if not found:
         raise Rejected("no-artefact")
@@ -636,6 +739,9 @@ def run_check(gh, environ, work_dir):
     repo = _need(environ, "EIP_REPOSITORY", _REPO)
     pr = _need(environ, "EIP_PR_NUMBER", r"[1-9][0-9]{0,9}")
     prefix = _need(environ, "EIP_ARTIFACT_PREFIX", r"[A-Za-z0-9._-]{1,64}")
+    review_workflow = environ.get("EIP_REVIEW_WORKFLOW", "") or DEFAULT_REVIEW_WORKFLOW
+    if not REVIEW_WORKFLOW.fullmatch(review_workflow) or ".." in review_workflow:
+        raise ConfigError("EIP_REVIEW_WORKFLOW must be a workflow path such as .github/workflows/eip-review.yml")
     login = environ.get("EIP_COMMENTER", "")
     parsed = parse_command(environ.get("EIP_COMMENT_BODY", ""))
     if parsed is None:
@@ -672,7 +778,17 @@ def run_check(gh, environ, work_dir):
         head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
         if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
             raise Rejected("fork-pr")
-        parsed = parse_findings(fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir))
+        base_info = pull.get("base") if isinstance(pull.get("base"), dict) else {}
+        default_branch = (base_info.get("repo") if isinstance(base_info.get("repo"), dict) else {}).get("default_branch")
+        if not (isinstance(default_branch, str) and re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", default_branch)):
+            raise Rejected("review-workflow-changed")
+        # A pull request into another branch runs that branch's copy of the review workflow (the merge ref takes it).
+        if base_info.get("ref") != default_branch:
+            raise Rejected("base-not-default")
+        default_sha = default_branch_sha(gh, repo, default_branch)
+        default_blob = check_review_workflow_unchanged(gh, repo, review_workflow, head_sha, default_sha)
+        parsed = parse_findings(fetch_findings(gh, repo, f"{prefix}-findings", head_sha, work_dir, review_workflow,
+                                               int(pr), default_branch, default_blob))
         ids = finding_ids(parsed)
         if fingerprint not in ids:
             raise Rejected("unknown-id")

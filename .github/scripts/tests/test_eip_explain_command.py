@@ -130,7 +130,20 @@ class ExplainCheckTests(unittest.TestCase):
         self.assertEqual(base.run_check(explain_gh(), base.check_env(f"/eip explain {'1' * 32}"))["code"], "unknown-id")
         self.assertEqual(base.run_check(explain_gh(), base.check_env(f"/eip explain {FP} why"))["code"], "explain-reason")
         self.assertEqual(base.run_check(explain_gh(state="closed"), base.check_env(f"/eip explain {FP}"))["code"], "not-open")
-        self.assertEqual(base.run_check(explain_gh(runs=[]), base.check_env(f"/eip explain {FP}"))["code"], "no-artefact")
+        self.assertEqual(base.run_check(explain_gh(runs=[]), base.check_env(f"/eip explain {FP}"))["code"], "no-review-run")
+        self.assertEqual(base.run_check(explain_gh(artefacts=[]), base.check_env(f"/eip explain {FP}"))["code"], "no-artefact")
+
+    def test_forged_artefact_from_another_workflow_is_not_explained(self):
+        gh = explain_gh([finding(Message="forged text")], runs=[base.review_run(path=".github/workflows/forge.yml")])
+        out = base.run_check(gh, base.check_env(f"/eip explain {FP}"))
+        self.assertEqual((out["outcome"], out["code"]), ("rejected", "no-review-run"))
+        self.assertFalse([c for c in gh.calls if c[0] == "DOWNLOAD"])
+
+    def test_changed_review_workflow_is_not_explained(self):
+        gh = explain_gh(head_blob=base.blob("e" * 40))
+        out = base.run_check(gh, base.check_env(f"/eip explain {FP}"))
+        self.assertEqual((out["outcome"], out["code"], out["verb"]), ("rejected", "review-workflow-changed", "explain"))
+        self.assertFalse([c for c in gh.calls if c[0] == "DOWNLOAD"])
 
     def test_outputs_are_one_line_each(self):
         out = base.run_check(explain_gh([finding(Message=HOSTILE_MESSAGE + "\nsecond line\r\n::warning::x", File="a\nb")]),
