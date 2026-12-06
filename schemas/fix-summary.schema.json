@@ -19,7 +19,7 @@
       "type": "string"
     },
     "Reason": {
-      "description": "Why the run was refused: no-eligible-finding, ai-disabled, policy-not-base, findings-unreadable, head-moved, or an Ai.Reason code of a governance refusal (provider-not-allowed, model-not-allowed, host-not-allowed, governance-invalid, cost-rates-missing, not-configured); null when completed.",
+      "description": "Why the run was refused: no-eligible-finding, ai-disabled, autofix-disabled, no-secret-patterns, policy-not-base, findings-unreadable, head-moved, or an Ai.Reason code of a governance refusal (provider-not-allowed, model-not-allowed, host-not-allowed, governance-invalid, cost-rates-missing, not-configured); null when completed.",
       "type": [
         "string",
         "null"

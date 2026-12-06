@@ -8,7 +8,8 @@ on:
     types: [created]
 
 # The most the called workflow's jobs may use. Its check job narrows this to actions: read, contents: read and
-# pull-requests: read; the propose job to contents: read and actions: read; the reply job to actions: read and
+# pull-requests: read; the propose job to contents: read, actions: read and pull-requests: read (it reads the replies
+# already on the pull request, so a repeated command asks the model nothing); the reply job to actions: read and
 # pull-requests: write. No job gets contents: write.
 permissions:
   actions: read
@@ -31,13 +32,16 @@ jobs:
       # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
       # pull_request run of this workflow on the pull request's head commit is read.
       review-workflow: .github/workflows/eip-review.yml
-      # Read from the default branch's head commit only. It must set ai.enabled: true and the provider's allow-lists.
+      # Read from the default branch's head commit only, never from the pull request. The command stays off until this
+      # policy (or the organisation policy) sets both ai.enabled: true and ai.autofix.enabled: true; it also names the
+      # provider and its allow-lists, and may set the ai.autofix limits (maxFiles, maxChangedLines, lineWindow, ciFiles).
+      # See docs/fix-command.md#turn-it-on-in-the-policy.
       policy-path: .github/eip/policy.yml
       # Optional organisation policy, as for the review workflow; its locked keys bind the fix run too.
       # org-policy-repo: acme-co/eip-policy
       # org-policy-ref: 0123456789abcdef0123456789abcdef01234567
     secrets:
-      # Only the key of the provider that the base policy names is needed. They reach the Review Host step only.
+      # Only the key of the provider that the policy names is needed. They reach the Review Host step only.
       azure-ai-endpoint: ${{ secrets.AZURE_AI_ENDPOINT }}
       azure-ai-key: ${{ secrets.AZURE_AI_KEY }}
       azure-ai-deployment: ${{ secrets.AZURE_AI_DEPLOYMENT }}

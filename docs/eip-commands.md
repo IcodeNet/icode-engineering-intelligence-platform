@@ -8,7 +8,7 @@ EIP reads three commands from pull request comments. All three go through one op
 | `/eip dismiss <finding-id> <reason>` | Write, maintain or admin | A pull request that records the dismissal in the decisions file ([Baseline decisions](baseline-decisions.md)) |
 | `/eip accept <finding-id>` | Write, maintain or admin | A pull request that records the acceptance in the decisions file |
 
-A fourth command, `/eip fix [<finding-id> ...]`, asks an AI model to propose fixes that EIP posts as suggestions in one review. It runs through its own opt-in workflow, `.github/workflows/eip-fix-command.yml`, so that the three commands above never need AI secrets; see [AI fix command](fix-command.md).
+A fourth command, `/eip fix [<finding-id> ...]`, asks an AI model to propose fixes that EIP posts as suggestions in one review. It runs through its own opt-in workflow, `.github/workflows/eip-fix-command.yml`, so that the three commands above never need AI secrets, and it stays off until the policy sets `ai.autofix.enabled: true`; see [AI fix command](fix-command.md).
 
 The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line. A dismissal covers the finding's rule and normalised message in its file, not one line; see [What one dismissal covers](baseline-decisions.md#what-one-dismissal-covers).
 

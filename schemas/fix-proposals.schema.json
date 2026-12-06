@@ -19,7 +19,7 @@
       "type": "string"
     },
     "Reason": {
-      "description": "Why the run was refused: no-eligible-finding, ai-disabled, policy-not-base, findings-unreadable, head-moved, or an Ai.Reason code of a governance refusal (provider-not-allowed, model-not-allowed, host-not-allowed, governance-invalid, cost-rates-missing, not-configured); null when completed.",
+      "description": "Why the run was refused: no-eligible-finding, ai-disabled, autofix-disabled, no-secret-patterns, policy-not-base, findings-unreadable, head-moved, or an Ai.Reason code of a governance refusal (provider-not-allowed, model-not-allowed, host-not-allowed, governance-invalid, cost-rates-missing, not-configured); null when completed.",
       "type": [
         "string",
         "null"
@@ -54,7 +54,7 @@
       ]
     },
     "Limits": {
-      "description": "The caps that applied.",
+      "description": "The caps that applied: MaxFiles, MaxChangedLines and LineWindow come from ai.autofix.maxFiles, ai.autofix.maxChangedLines and ai.autofix.lineWindow of the policy, within their hard maximums; MaxChangedLinesPerFinding is fixed.",
       "type": "object",
       "properties": {
         "MaxFiles": {

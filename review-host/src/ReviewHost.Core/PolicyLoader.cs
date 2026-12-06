@@ -240,6 +240,9 @@ public static class PolicyLoader
         if (GetSection(root, "review") is { } review && review.TryGetValue("suggestions", out var suggestionsNode) && suggestionsNode is Dictionary<object, object> suggestions)
             Check(suggestions, "review.suggestions.", "enabled", false);
 
+        if (GetSection(root, "ai") is { } aiSection && AsMap(aiSection, "autofix") is { } autofix)
+            Check(autofix, "ai.autofix.", "enabled", false);
+
         if (GetSection(root, "report") is { } reportSection && AsMap(reportSection, "reviewEffort") is { } reviewEffort)
             Check(reviewEffort, "report.reviewEffort.", "enabled", true);
         if (GetSection(root, "report") is { } walkthroughReport && AsMap(walkthroughReport, "walkthrough") is { } walkthrough)
@@ -956,7 +959,45 @@ public static class PolicyLoader
         var output = GetRate(section, "costPerMillionOutputTokens");
         if (input.HasValue != output.HasValue)
             warnings.Add("ai: set both costPerMillionInputTokens and costPerMillionOutputTokens to record an estimated cost; no cost is recorded");
+
+        if (AsMap(section, "autofix") is { } autofix)
+        {
+            void Limit(string key, int low, int high)
+            {
+                if (GetInt(autofix, key) is { } value && (value < low || value > high))
+                    warnings.Add($"ai.autofix.{key}: {value.ToString(System.Globalization.CultureInfo.InvariantCulture)} is outside {low} to {high}; using {Math.Clamp(value, low, high).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            }
+            Limit("maxFiles", 1, AutofixConfig.HardMaxFiles);
+            Limit("maxChangedLines", 1, AutofixConfig.HardMaxChangedLines);
+            Limit("lineWindow", 0, AutofixConfig.HardMaxLineWindow);
+            if (GetBool(autofix, "enabled", false) && GetList(autofix, "ciFiles") is { } ciFiles && GetStringList(autofix, "ciFiles").Count == 0)
+                warnings.Add(ciFiles.Count == 0
+                    ? "ai.autofix.ciFiles: an empty list turns off the protection of files that a build, test or CI step runs, so an AI fix may change them; remove the key to keep the built-in list"
+                    : "ai.autofix.ciFiles: the list holds only blank entries, which turns off the protection of files that a build, test or CI step runs; remove the key to keep the built-in list");
+        }
         return warnings;
+    }
+
+    /// <summary>
+    /// Load <c>ai.autofix</c> (<see cref="AutofixConfig"/>). A missing section, a missing key or a value that is not a whole number gives the default; a cap outside
+    /// its range is kept within it (see <see cref="GetAIConfigWarnings"/> for the notes). <c>enabled</c> is false unless it is a recognised true value. A
+    /// <c>ciFiles</c> value that is not a list keeps the built-in list, so an unreadable value never turns the protection off.
+    /// </summary>
+    public static AutofixConfig LoadAutofix(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new AutofixConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "ai");
+        if (section == null || AsMap(section, "autofix") is not { } autofix)
+            return new AutofixConfig();
+        return new AutofixConfig
+        {
+            Enabled = GetBool(autofix, "enabled", false),
+            MaxFiles = Math.Clamp(GetInt(autofix, "maxFiles") ?? AutofixConfig.DefaultMaxFiles, 1, AutofixConfig.HardMaxFiles),
+            MaxChangedLines = Math.Clamp(GetInt(autofix, "maxChangedLines") ?? AutofixConfig.DefaultMaxChangedLines, 1, AutofixConfig.HardMaxChangedLines),
+            LineWindow = Math.Clamp(GetInt(autofix, "lineWindow") ?? AutofixConfig.DefaultLineWindow, 0, AutofixConfig.HardMaxLineWindow),
+            CiFiles = GetList(autofix, "ciFiles") != null ? GetStringList(autofix, "ciFiles") : null
+        };
     }
 
     /// <summary>Load persistence configuration (Azure Blob Storage).</summary>

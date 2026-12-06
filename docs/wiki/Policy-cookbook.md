@@ -403,6 +403,22 @@ Two limits come from what the artefacts record. The host drops the carriage retu
 
 The `suggestions` input belongs to the reusable workflow; the composite action does not post suggestions, though it still writes `fix` and `fixes` to the artefacts. A finding that is suppressed gets no comment. The comment text is escaped, and a replacement that contains backticks is placed inside a longer fence, so it cannot close the block early. If GitHub refuses the review because a line is outside the diff, the script posts the comments one by one and skips the ones GitHub refuses.
 
+### AI fixes on request
+
+A finding without a rule-based fix can get an AI-proposed one, posted as a suggestion, when a maintainer comments `/eip fix` on the pull request. The command has its own opt-in workflow and stays off until the policy on the default branch turns it on:
+
+```yaml
+ai:
+  enabled: true            # with the provider, model and allow-lists of the AI review
+  autofix:
+    enabled: true          # default false
+    maxFiles: 5            # 1 to 20
+    maxChangedLines: 100   # 1 to 800
+    lineWindow: 3          # 0 to 10
+```
+
+`ai.autofix.ciFiles` replaces the built-in list of files that a build, test or CI step runs, which a fix never changes; leave it unset unless you have a reason. The setup, the limits and every reply are in [AI fix command](../fix-command.md).
+
 ## Code Scanning annotations
 
 Code Scanning shows the findings of `results.sarif` as annotations on the diff. Too many low-value annotations hide the real ones, so the annotation budget keeps Info findings and pull request level signals out of Code Scanning by default. They stay in the sticky comment, `report.md` and `findings.json`, and the gate counts them as before.
