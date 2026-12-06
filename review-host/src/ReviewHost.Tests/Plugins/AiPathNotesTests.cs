@@ -1,6 +1,7 @@
 using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
+using ReviewHost.Tests.Skills;
 
 namespace ReviewHost.Tests.Plugins;
 
@@ -153,6 +154,44 @@ public class AiPathNotesTests
         // No repository policy file: the run reads only the EIP base and organisation layers.
         Assert.True(AiPathNotes.IsTrusted(source, "", dirs.Checkout, dirs.Workspace));
         Assert.True(AiPathNotes.IsTrusted(source, Path.Combine(dirs.Checkout, "missing.yml"), dirs.Checkout, dirs.Workspace));
+    }
+
+    [SymlinkFact]
+    public void UnsetSource_APolicyPathOutsideThatLeadsIntoTheCheckout_IsNotTrusted()
+    {
+        using var dirs = new TempDirs();
+        var inCheckout = dirs.File(dirs.Checkout, ".github/eip/policy.yml");
+        var fileLink = Path.Combine(dirs.Outside, "policy.yml");
+        System.IO.File.CreateSymbolicLink(fileLink, inCheckout);
+        var dirLink = Path.Combine(dirs.Outside, "eip");
+        Directory.CreateSymbolicLink(dirLink, Path.GetDirectoryName(inCheckout)!);
+
+        Assert.False(AiPathNotes.IsTrusted(null, fileLink, dirs.Checkout, null));
+        Assert.False(AiPathNotes.IsTrusted(null, Path.Combine(dirLink, "policy.yml"), dirs.Checkout, null));
+        Assert.False(AiPathNotes.IsTrusted(null, fileLink, dirs.Outside + "-unrelated", dirs.Workspace));
+    }
+
+    [SymlinkFact]
+    public void UnsetSource_TheCheckoutNamedThroughAnAlias_IsNotTrusted()
+    {
+        using var dirs = new TempDirs();
+        var inCheckout = dirs.File(dirs.Checkout, ".github/eip/policy.yml");
+        var alias = Path.Combine(dirs.Outside, "alias");
+        Directory.CreateSymbolicLink(alias, dirs.Checkout);
+
+        Assert.False(AiPathNotes.IsTrusted(null, inCheckout, alias, null));
+        Assert.False(AiPathNotes.IsTrusted(null, Path.Combine(alias, ".github", "eip", "policy.yml"), dirs.Checkout, null));
+    }
+
+    [SymlinkFact]
+    public void UnsetSource_ALinkBetweenTwoPlacesOutsideTheCheckout_StaysTrusted()
+    {
+        using var dirs = new TempDirs();
+        var target = dirs.File(dirs.Outside, "real/policy.yml");
+        var link = Path.Combine(dirs.Outside, "policy.yml");
+        System.IO.File.CreateSymbolicLink(link, target);
+
+        Assert.True(AiPathNotes.IsTrusted(null, link, dirs.Checkout, dirs.Workspace));
     }
 
     [Fact]

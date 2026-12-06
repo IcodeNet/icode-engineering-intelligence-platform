@@ -115,7 +115,7 @@ public static class OrgPolicyLayer
             var full = Path.GetFullPath(orgPolicyPath);
             var root = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (full.StartsWith(root, cmp))
+            if (full.StartsWith(root, cmp) || PathContainment.IsInside(full, repoRoot))
                 return "the file is inside the pull request checkout; it must come from a pinned repository outside the checkout";
             if (!File.Exists(full))
                 return "the file was not found";
