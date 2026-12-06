@@ -141,27 +141,43 @@ public class PathContainmentTests : IDisposable
         var sub = Path.Combine(Outside, "sub");
         Directory.CreateSymbolicLink(sub, Path.Combine(Checkout, ".github", "eip"));
         var path = Path.Combine(sub, "..", "policy.yml");
-        // The same .. in the relative target of a link.
+        Assert.True(PathContainment.TryRealPath(policy, out var realPolicy));
+
+        // In the relative target of a link the operating system applies .. after following sub, on Linux and macOS; Windows removes it by spelling.
         var via = Path.Combine(Outside, "via.yml");
         File.CreateSymbolicLink(via, Path.Combine("sub", "..", "policy.yml"));
+        var osOpensTheCheckoutFile = File.ReadAllText(via) == insideText;
+        Assert.Equal(!OperatingSystem.IsWindows(), osOpensTheCheckoutFile);
+        Assert.Equal(osOpensTheCheckoutFile, PathContainment.IsInside(via, Checkout));
+        Assert.Null(PathContainment.RelativeToRoot(via, Checkout));
 
+        // The same .. in the path itself: the operating system, a shell or a script takes it into the checkout, so the path is inside.
         Assert.False(PathContainment.IsLexicallyInside(path, Checkout));
-        foreach (var candidate in new[] { path, via })
-        {
-            // Linux and macOS apply .. after following sub; Windows removes it by spelling. The check agrees with the file the operating system opens.
-            var osOpensTheCheckoutFile = File.ReadAllText(candidate) == insideText;
-            Assert.Equal(!OperatingSystem.IsWindows(), osOpensTheCheckoutFile);
-            Assert.Equal(osOpensTheCheckoutFile, PathContainment.IsInside(candidate, Checkout));
-            Assert.Null(PathContainment.RelativeToRoot(candidate, Checkout));
-            if (osOpensTheCheckoutFile)
-            {
-                Assert.True(PathContainment.TryRealPath(policy, out var realPolicy));
-                Assert.True(PathContainment.TryRealPath(candidate, out var real));
-                Assert.Equal(realPolicy, real);
-            }
-        }
+        Assert.Equal(!OperatingSystem.IsWindows(), PathContainment.IsInside(path, Checkout));
+        Assert.Null(PathContainment.RelativeToRoot(path, Checkout));
         Assert.Equal(!OperatingSystem.IsWindows(), PathContainment.HasParentComponent(path));
         Assert.False(PathContainment.HasParentComponent(policy));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.True(PathContainment.TryRealPath(via, out var realVia));
+            Assert.Equal(realPolicy, realVia);
+            Assert.True(PathContainment.TryRealPath(path, out var real));
+            Assert.Equal(realPolicy, real);
+        }
+    }
+
+    [SymlinkFact]
+    public void ADotDotAfterALink_RemovedBySpelling_IsCheckedToo()
+    {
+        Write(Checkout, "policy.yml");
+        Write(Outside, "deep/x/keep.yml");
+        // Applied after the link, deep-link/../policy.yml is deep/policy.yml, outside the checkout; removed by spelling, as the .NET file APIs remove it, it is
+        // runner-temp/policy.yml, a link into the checkout.
+        Write(Outside, "deep/policy.yml");
+        Directory.CreateSymbolicLink(Path.Combine(Outside, "deep-link"), Path.Combine(Outside, "deep", "x"));
+        File.CreateSymbolicLink(Path.Combine(Outside, "policy.yml"), Path.Combine(Checkout, "policy.yml"));
+
+        Assert.True(PathContainment.IsInside(Path.Combine(Outside, "deep-link", "..", "policy.yml"), Checkout));
     }
 
     [SymlinkFact]

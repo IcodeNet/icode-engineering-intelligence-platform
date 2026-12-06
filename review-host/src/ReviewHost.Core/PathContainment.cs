@@ -5,7 +5,8 @@ namespace ReviewHost.Core;
 /// followed to its final target, so a path spelled outside the pull request checkout that leads into it (a link outside the checkout, or the checkout reached
 /// through another name for its directory) counts as inside. A <c>..</c> component applies to the directory that the components before it lead to, as the
 /// operating system applies it, so on Linux and macOS <c>link/../policy.yml</c> names the parent of the link's target, not the directory that holds the link; on
-/// Windows, which removes <c>..</c> by spelling before it opens a path, it is removed by spelling. A path whose links cannot be followed (a loop, a chain longer
+/// Windows, which removes <c>..</c> by spelling before it opens a path, it is removed by spelling. <see cref="IsInside"/> also checks the path with <c>..</c>
+/// removed by spelling, the form the .NET file APIs open. A path whose links cannot be followed (a loop, a chain longer
 /// than <see cref="MaxLinks"/>, an entry that is a link or reparse point whose target cannot be read, or an entry whose type cannot be read) counts as inside, so
 /// the checks that use this fail closed.
 /// </summary>
@@ -16,8 +17,9 @@ public static class PathContainment
 
     /// <summary>
     /// True when <paramref name="path"/> is <paramref name="root"/> or under it as spelled (<see cref="IsLexicallyInside"/>), or when the path passes through the
-    /// real directory of the root, or anything under it, at any step on the way to its final target, or when a link on the way cannot be followed. A blank root
-    /// contains nothing.
+    /// real directory of the root, or anything under it, at any step on the way to its final target, or when a link on the way cannot be followed. A path with
+    /// a <c>..</c> component is resolved twice, with <c>..</c> applied after the link before it (as the operating system does) and with <c>..</c> removed by
+    /// spelling first (as the .NET file APIs do before they open a path), and is inside when either reading is. A blank root contains nothing.
     /// </summary>
     public static bool IsInside(string path, string root)
     {
@@ -30,11 +32,17 @@ public static class PathContainment
         try
         {
             // Every directory the path passes through on the way to its final target counts, so a path that enters the checkout and leaves it again through
-            // a link inside it is inside too.
-            var links = 0;
-            var visited = new List<string>();
-            Resolve(Absolute(path), ref links, visited);
-            return visited.Any(step => IsLexicallyInside(step, realRoot));
+            // a link inside it is inside too. The .NET file APIs remove .. by spelling before they open a path, while the operating system and other tools
+            // apply it after the link before it, so the path is inside when either reading passes through the checkout.
+            foreach (var reading in new[] { Absolute(path), Path.GetFullPath(path) }.Distinct(StringComparer.Ordinal))
+            {
+                var links = 0;
+                var visited = new List<string>();
+                Resolve(reading, ref links, visited);
+                if (visited.Any(step => IsLexicallyInside(step, realRoot)))
+                    return true;
+            }
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

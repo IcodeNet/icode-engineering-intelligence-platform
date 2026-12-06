@@ -74,7 +74,8 @@ public static class RepositoryPolicyGuard
     {
         var root = Path.GetFullPath(repoRoot);
         var full = Path.GetFullPath(repositoryPolicyPath);
-        // The loaders open the path as given, so a path with a .. component is judged by where the operating system takes it, not by its spelling.
+        // A path with a .. component is judged by both readings (.. after the link before it, and .. removed by spelling), because the .NET loaders and other
+        // tools that open the path disagree on it.
         var hasParent = PathContainment.HasParentComponent(repositoryPolicyPath);
         string relative;
         if (!hasParent && PathContainment.IsLexicallyInside(full, root))
