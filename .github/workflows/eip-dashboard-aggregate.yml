@@ -138,6 +138,7 @@ jobs:
       EIP_REPOSITORIES: ${{ inputs.repositories }}
       EIP_OUTPUT_DIR: ${{ inputs.output-dir }}
       EIP_RENDER: ${{ inputs.render }}
+      EIP_DAYS: ${{ inputs.days }}
     steps:
       - name: Checkout the dashboard repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -166,12 +167,14 @@ jobs:
           set -euo pipefail
           python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py plan --output-dir "${EIP_OUTPUT_DIR}" --output /dev/null
           python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py merge \
-            --staged "${RUNNER_TEMP}/eip-dashboard/staged" --out "${EIP_OUTPUT_DIR}"
+            --staged "${RUNNER_TEMP}/eip-dashboard/staged" --out "${EIP_OUTPUT_DIR}" --days "${EIP_DAYS}"
 
-      # The fleet view: one static page with an inline style, no script and no network request. It shows counts only.
+      # The fleet view: one static page with an inline style, no script and no network request.
       - name: Render the fleet view
         if: inputs.render
-        run: python3 -I .eip-repo/.github/scripts/eip-dashboard-render.py --data "${EIP_OUTPUT_DIR}" --out site/index.html
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+        run: python3 -I .eip-repo/.github/scripts/eip-dashboard-render.py --data "${EIP_OUTPUT_DIR}" --out site/index.html --eip-ref "${EIP_REF}"
 
       # Only the output folder and the fleet view are staged, so the EIP checkout is never committed.
       # A push needs a branch; a run on a tag commits nothing.

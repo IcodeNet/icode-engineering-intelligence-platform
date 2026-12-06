@@ -62,8 +62,4 @@ The policy is YAML. The base file is [review-host/policy/policy.yml](../../revie
 
 ## Capabilities that are planned
 
-These are not built. Pages mark them as planned wherever they matter.
-
-- A leadership dashboard across repositories
-
-See the [roadmap](../roadmap.md).
+Planned work is listed in the [roadmap](../roadmap.md), and pages mark it as planned wherever it matters. The leadership dashboard across repositories is delivered: see [Dashboard aggregate](../dashboard-aggregate.md).

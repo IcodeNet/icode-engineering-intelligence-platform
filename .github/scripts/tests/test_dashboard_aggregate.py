@@ -307,7 +307,7 @@ class FetchMergeTests(Base):
         self.assertIsNone(stored["record"]["details"])
         self.assertEqual(stored["source"], source("102", attempt=2))
         index = json.loads((self.out / "index.json").read_text())
-        self.assertEqual(index["schemaVersion"], "1.0")
+        self.assertEqual(index["schemaVersion"], "1.1")
         entry = index["repositories"][0]
         self.assertEqual(entry["repository"], REPO)
         self.assertEqual(entry["records"], 2)
@@ -625,6 +625,156 @@ class RecentRunsTests(Base):
         self.runs_file(self.staged).symlink_to(elsewhere)
         self.assertIsNone(agg.load_runs(self.runs_file(self.staged), REPO, quiet=True))
         self.assertEqual(agg.validate_runs(good, REPO.upper())["repository"], REPO.upper())
+
+
+def detail(fingerprint, status="new", suppression=None, rule="ARCH001", file="src/app.ts", line=3, severity="Minor",
+           fid=None):
+    return {"id": fid or "f-" + str(fingerprint), "fingerprint": fingerprint, "rule": rule, "severity": severity,
+            "file": file, "line": line, "status": status, "suppression": suppression,
+            "sourcePlugin": "ArchitectureBoundary", "message": "Boundary crossed"}
+
+
+def outcome_entry(run_id, details, pr=7, attempt=1, created="2030-01-20T09:00:00Z", kind="pull-request", minutes=15,
+                  ai=None):
+    rec = record(str(run_id), attempt=attempt)
+    rec["pullRequest"], rec["details"] = pr, details
+    rec["reviewEffort"] = None if minutes is None else {"score": 2, "minutes": minutes}
+    if ai:
+        rec["ai"] = dict(rec["ai"], **ai)
+    if kind != "pull-request":
+        rec["event"] = "merge_group" if kind == "merge-queue" else "other" if kind != "fork" else "pull_request"
+    return {"record": rec, "source": source(str(run_id), attempt=attempt, created=created, kind=kind)}
+
+
+CUTOFF = NOW - datetime.timedelta(days=30)
+
+
+class OutcomesTests(Base):
+    def test_no_records(self):
+        result = agg.outcomes([], CUTOFF)
+        self.assertEqual({k: result[k] for k in agg.OUTCOME_COUNTS}, {k: 0 for k in agg.OUTCOME_COUNTS})
+        self.assertEqual((result["aiCost"], result["findings"], result["findingsTruncated"]), ({}, [], False))
+        fleet = agg.fleet_outcomes([], 30)
+        self.assertEqual((fleet["days"], fleet["caught"], fleet["aiCost"]), (30, 0, {}))
+        self.assertNotIn("findings", fleet)
+
+    def test_caught_fixed_dismissed_silenced_open(self):
+        first = [detail("A"), detail("B"), detail("F"), detail("C", status="existing"),
+                 detail("D", suppression="policy")]
+        last = [detail("A", line=9), detail("E", suppression="decision"), detail("F", suppression="inline"),
+                detail(None), detail("D", suppression="policy"), detail("G", suppression="baseline-v9")]
+        first.append(detail("G"))
+        result = agg.outcomes([outcome_entry(101, first, created="2030-01-20T09:00:00Z"),
+                               outcome_entry(102, last, created="2030-01-21T09:00:00Z", minutes=20)], CUTOFF)
+        self.assertEqual(result["other"], 1)   # an unknown suppression value is not counted as silenced
+        self.assertEqual({k: result[k] for k in ("pullRequests", "caught", "fixed", "dismissed", "silenced", "open",
+                                                  "noFingerprint", "reviewEstimates", "reviewMinutes")},
+                         {"pullRequests": 1, "caught": 5, "fixed": 1, "dismissed": 1, "silenced": 1, "open": 1,
+                          "noFingerprint": 1, "reviewEstimates": 1, "reviewMinutes": 20})
+        outcome = {f["id"]: f["outcome"] for f in result["findings"]}
+        self.assertEqual(outcome, {"f-A": "open", "f-B": "fixed", "f-E": "dismissed", "f-F": "silenced",
+                                   "f-G": "other"})
+        self.assertEqual([f["line"] for f in result["findings"] if f["id"] == "f-A"], [9])  # the latest place
+
+    def test_last_run_follows_api_time_and_highest_attempt(self):
+        # Run 300 has the higher id but was created first; run 200 is the last run. Attempt 2 of 200 replaces attempt 1.
+        entries = [outcome_entry(300, [detail("A"), detail("B")], created="2030-01-20T09:00:00Z"),
+                   outcome_entry(200, [detail("A"), detail("B")], created="2030-01-22T09:00:00Z"),
+                   outcome_entry(200, [detail("A")], attempt=2, created="2030-01-22T09:00:00Z")]
+        result = agg.outcomes(entries, CUTOFF)
+        self.assertEqual((result["caught"], result["fixed"], result["open"]), (2, 1, 1))
+
+    def test_single_run_has_no_fixed(self):
+        result = agg.outcomes([outcome_entry(101, [detail("A")])], CUTOFF)
+        self.assertEqual((result["caught"], result["fixed"], result["open"]), (1, 0, 1))
+
+    def test_records_without_details(self):
+        entries = [outcome_entry(101, [detail("A")], created="2030-01-20T09:00:00Z"),
+                   outcome_entry(102, None, created="2030-01-21T09:00:00Z", minutes=30)]
+        result = agg.outcomes(entries, CUTOFF)
+        self.assertEqual((result["pullRequests"], result["pullRequestsWithoutDetails"], result["caught"],
+                          result["reviewMinutes"], result["findings"]), (1, 1, 0, 30, []))
+
+    def test_forks_old_records_and_other_kinds_take_no_part(self):
+        entries = [outcome_entry(101, [detail("A")], kind="fork", ai={"status": "completed", "estimatedCost": 1.0,
+                                                                      "currency": "USD"}),
+                   outcome_entry(102, [detail("B")], created="2029-12-01T09:00:00Z"),
+                   outcome_entry(103, [detail("C")], kind="default-branch"),
+                   outcome_entry(104, [detail("D")], kind="merge-queue")]
+        result = agg.outcomes(entries, CUTOFF)
+        self.assertEqual((result["pullRequests"], result["caught"], result["aiRuns"]), (0, 0, 0))
+
+    def test_ai_cost_by_currency(self):
+        def ai(cost, currency="USD", status="completed"):
+            return {"status": status, "estimatedCost": cost, "currency": currency}
+        entries = [outcome_entry(101, [], ai=ai(0.1)), outcome_entry(102, [], ai=ai(0.2), kind="default-branch"),
+                   outcome_entry(103, [], ai=ai(None, None)), outcome_entry(104, [], ai=ai(0.5, "usd<b>")),
+                   outcome_entry(105, [], ai=ai(2, "EUR")), outcome_entry(106, [], ai=ai(9.0, status="disabled"))]
+        result = agg.outcomes(entries, CUTOFF)
+        self.assertEqual((result["aiRuns"], result["aiCostUnknown"], result["aiCost"]), (5, 2, {"EUR": 2, "USD": 0.3}))
+
+    def test_hostile_values(self):
+        hostile = [detail("A", line=True, severity="Critical", rule="R" * 500, file="f" * 900),
+                   detail("B", line=-4), {"id": "x", "rule": "R", "severity": "Minor", "status": "new"}]
+        entries = [outcome_entry(101, hostile, pr=True), outcome_entry(102, hostile, pr=0),
+                   outcome_entry(103, hostile, pr=None), outcome_entry(104, hostile, pr=9, minutes=None)]
+        result = agg.outcomes(entries, CUTOFF)
+        self.assertEqual((result["pullRequests"], result["caught"], result["noFingerprint"],
+                          result["reviewEstimates"]), (1, 2, 1, 0))
+        first = [f for f in result["findings"] if f["id"] == "f-A"][0]
+        self.assertEqual((first["line"], first["severity"], len(first["rule"]), len(first["file"])),
+                         (None, None, 200, 300))
+        self.assertIsNone([f for f in result["findings"] if f["id"] == "f-B"][0]["line"])
+
+    def test_findings_capped_newest_pull_request_first(self):
+        entries = [outcome_entry(100 + pr, [detail("P{}-{}".format(pr, i), line=i + 1) for i in range(6)], pr=pr)
+                   for pr in range(1, 11)]
+        result = agg.outcomes(entries, CUTOFF)
+        self.assertEqual(result["caught"], 60)
+        self.assertEqual(len(result["findings"]), agg.MAX_OUTCOME_FINDINGS)
+        self.assertTrue(result["findingsTruncated"])
+        self.assertEqual(result["findings"][0]["pullRequest"], 10)
+        self.assertEqual([f["line"] for f in result["findings"][:6]], [1, 2, 3, 4, 5, 6])
+
+    def test_fleet_counts_runs_and_dropped_currency_totals_apart(self):
+        repos = [{"outcomes": dict({k: 0 for k in agg.OUTCOME_COUNTS}, aiCostUnknown=2,
+                                   aiCost={"C" + chr(65 + i) + chr(65 + r): 1.0 for i in range(10)})}
+                 for r in range(2)]
+        fleet = agg.fleet_outcomes(repos, 30)
+        self.assertEqual((fleet["aiCostUnknown"], fleet["aiCostSumsDropped"], len(fleet["aiCost"])), (4, 10, 10))
+
+    def test_merge_writes_outcomes_and_fleet_totals(self):
+        rec = record("101")
+        rec["ai"] = dict(rec["ai"], status="completed", estimatedCost=0.25, currency="USD")
+        self.gh.add(REPO, "101", rec)
+        other = record("201", repo=OTHER)
+        other["ai"] = dict(other["ai"], status="completed", estimatedCost=0.5, currency="USD")
+        self.gh.add(OTHER, "201", other)
+        self.fetch((REPO, OTHER))
+        agg.merge(self.staged, self.out, [REPO, OTHER], SCHEMA, days=30, now=NOW)
+        index = json.loads((self.out / "index.json").read_text())
+        self.assertEqual(index["schemaVersion"], agg.INDEX_VERSION)
+        fleet = index["outcomes"]
+        self.assertEqual((fleet["days"], fleet["pullRequests"], fleet["caught"], fleet["open"], fleet["aiCost"],
+                          fleet["reviewMinutes"]), (30, 2, 2, 2, {"USD": 0.75}, 30))
+        entry = index["repositories"][1]
+        self.assertEqual(entry["repository"], REPO)
+        self.assertEqual(entry["outcomes"]["findings"], [
+            {"pullRequest": 7, "id": "f1", "rule": "ARCH001", "severity": "Minor", "file": "src/app.ts", "line": 3,
+             "outcome": "open"}])
+        self.assertNotIn("message", json.dumps(index))
+        # The window: the records are eleven days old, so a 1-day window leaves the outcomes empty.
+        agg.merge(self.staged, self.out, [REPO, OTHER], SCHEMA, days=1, now=NOW)
+        self.assertEqual(json.loads((self.out / "index.json").read_text())["outcomes"]["pullRequests"], 0)
+        for days in (0, 91, True, "30"):
+            with self.assertRaises(agg.AggregateError):
+                agg.merge(self.staged, self.out, [REPO], SCHEMA, days=days, now=NOW)
+
+    def test_workflow_passes_the_window_to_merge(self):
+        commit = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["commit"]
+        self.assertEqual(commit["env"]["EIP_DAYS"], "${{ inputs.days }}")
+        step = [s for s in commit["steps"] if " merge " in s.get("run", "")][0]
+        self.assertIn('--days "${EIP_DAYS}"', step["run"])
 
 
 class WorkflowTests(unittest.TestCase):
