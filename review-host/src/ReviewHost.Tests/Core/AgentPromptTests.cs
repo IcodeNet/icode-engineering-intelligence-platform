@@ -180,14 +180,14 @@ public class AgentPromptTests
         }
 
         // A secret-shaped run built at run time, split by a zero-width space: it is joined before the masker runs.
-        var run = new string('a', 20) + "​" + new string('1', 20);
+        var run = new string('a', 20) + "\u200B" + new string('1', 20);
         var content = AgentPromptMarkdown.Content(
-            [F("docs/owner" + "@acme.example.md", 3, rule: "R​-1", message: "Mail owner" + "@acme.example\nnow " + run, suggestion: "Ask‮owner" + "@acme.example")],
+            [F("docs/owner" + "@acme.example.md", 3, rule: "R\u200B-1", message: "Mail owner" + "@acme.example\nnow " + run, suggestion: "Ask\u202Eowner" + "@acme.example")],
             Redact);
         var text = string.Join("\n", content);
 
         Assert.All(seen, s => Assert.DoesNotContain('\n', s));
-        Assert.All(seen, s => Assert.DoesNotContain('​', s));
+        Assert.All(seen, s => Assert.DoesNotContain('\u200B', s));
         Assert.DoesNotContain("acme.example", text);
         Assert.Contains("File: docs/[REDACTED:email].md", content);
         Assert.Contains("    - Major | R-1: Mail [REDACTED:email] now ***", content);
@@ -201,8 +201,8 @@ public class AgentPromptTests
     [InlineData("~~~\nclosing tildes\n~~~")]
     [InlineData("cc @acme-co/admins and @octocat")]
     [InlineData("see https://acme.example/x and www.acme.example and <https://acme.example/y>")]
-    [InlineData("bidi ‮evil‬ and zero​width⁠join﻿")]
-    [InlineData("line separator paragraph\r\nbreak\u0085next")]
+    [InlineData("bidi \u202Eevil\u202C and zero\u200Bwidth\u2060join\uFEFF")]
+    [InlineData("line\u2028separator\u2029paragraph\r\nbreak\u0085next")]
     public void HostileMessagesAndPaths_StayOnOneLine_InsideTheFence(string hostile)
     {
         var lines = Section([F("src/" + hostile + ".ts", 4, rule: hostile, message: hostile, suggestion: hostile)]);
@@ -229,7 +229,7 @@ public class AgentPromptTests
 
         // No line break, bidirectional control or invisible character survives.
         var text = string.Join("\n", inside);
-        foreach (var c in new[] { '\r', ' ', ' ', '\u0085', '‮', '‬', '​', '⁠', '﻿' })
+        foreach (var c in new[] { '\r', '\u2028', '\u2029', '\u0085', '\u202E', '\u202C', '\u200B', '\u2060', '\uFEFF' })
             Assert.DoesNotContain(c, text);
     }
 
