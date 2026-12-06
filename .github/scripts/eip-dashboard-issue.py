@@ -31,7 +31,8 @@ import urllib.parse
 import urllib.request
 
 MARKER = "<!-- eip-dashboard v1 -->"
-RUN_MARKER = "<!-- eip-dashboard-run -->"  # starts every line that changes with each run
+RUN_MARKER = "<!-- eip-dashboard-run -->"  # ends every line that changes with each run; at the start of a line it
+# would open a raw HTML block, which shows the rest of the line as literal text
 DUPLICATE_MARKER = "<!-- eip-dashboard-duplicate v1 -->"
 TITLE = "EIP dashboard"
 BOT_LOGIN = "github-actions[bot]"
@@ -197,7 +198,7 @@ def _cell(text):
 
 
 def section_needs_you(build_line):
-    return ["## Needs you now", "", "Nothing needs you now.", "", build_line, ""]
+    return ["## Needs you now", "", "No checks yet; they arrive in later steps.", "", build_line, ""]
 
 
 def section_repo_health(report, eip_docs, checks_line=None):
@@ -238,12 +239,12 @@ def build_body(report, env, budget=MAX_BYTES):
     eip_base = "%s/%s/blob/%s" % (server, env.get("EIP_REPOSITORY", ""), env.get("EIP_REF", ""))
     built = env.get("BUILD_TIME") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     when = datetime.datetime.strptime(built, "%Y-%m-%dT%H:%M:%SZ").strftime("%d %b %Y at %H:%M UTC")
-    build_line = ("%sBuilt on %s by [workflow run %s](%s). [What this issue shows](%s/docs/dashboard-issue.md)."
-                  % (RUN_MARKER, when, env.get("RUN_ID", ""), run_url, eip_base))
+    build_line = ("Built on %s by [workflow run %s](%s). [What this issue shows](%s/docs/dashboard-issue.md). %s"
+                  % (when, env.get("RUN_ID", ""), run_url, eip_base, RUN_MARKER))
     head = [MARKER, ""] + section_needs_you(build_line)
     health_docs = eip_base + "/reporting/repo-health/README.md"
-    pointer = RUN_MARKER + "The %%s is in the [job summary of workflow run %s](%s), because the issue body has a size limit." % (
-        env.get("RUN_ID", ""), run_url)
+    pointer = "The %%s is in the [job summary of workflow run %s](%s), because the issue body has a size limit. %s" % (
+        env.get("RUN_ID", ""), run_url, RUN_MARKER)
 
     def render(*parts):
         return hygiene("\n".join(head + [line for part in parts for line in part]), server, repo, branch)
@@ -261,7 +262,7 @@ def build_body(report, env, budget=MAX_BYTES):
 
 def content_key(body):
     """The body without the run-specific lines (build time, run links) and trailing spaces, for change detection."""
-    lines = [line.rstrip() for line in split_lines(body or "") if not line.startswith(RUN_MARKER)]
+    lines = [line.rstrip() for line in split_lines(body or "") if not line.rstrip().endswith(RUN_MARKER)]
     return "\n".join(lines).strip()
 
 
@@ -328,8 +329,9 @@ class GitHub:
                 raise RuntimeError("GET %s answered %s" % (path.split("?")[0], status))
             items += data
             if len(data) < 100:
-                break
-        return items
+                return items
+        raise RuntimeError("GET %s has more than %d items; refusing to work from a partial list" % (
+            path.split("?")[0], MAX_PAGES * 100))
 
     def graphql(self, query, variables):
         return self.request("POST", self.graphql_url, {"query": query, "variables": variables})
@@ -346,7 +348,7 @@ def duplicate_comment(url):
 def publish(gh, repo, body, label, pin, notes):
     """Applies the plan; returns (issue URL, action). notes collects lines for the job summary."""
     base = "/repos/" + repo
-    issues = gh.pages(base + "/issues?state=all&creator=" + urllib.parse.quote(BOT_LOGIN))
+    issues = gh.pages(base + "/issues?state=all&sort=created&direction=asc&creator=" + urllib.parse.quote(BOT_LOGIN))
     status, _ = gh.request("GET", "%s/labels/%s" % (base, urllib.parse.quote(label, safe="")))
     if status == 404:
         gh.request("POST", base + "/labels", {"name": label, "color": "0e8a16",
@@ -362,10 +364,14 @@ def publish(gh, repo, body, label, pin, notes):
                 raise RuntimeError("creating the issue answered %s" % status)
             action, pin_now = "created", True
         elif step == "reopen":
-            gh.request("PATCH", "%s/issues/%d" % (base, number), {"state": "open", "state_reason": "reopened"})
+            status, _ = gh.request("PATCH", "%s/issues/%d" % (base, number), {"state": "open", "state_reason": "reopened"})
+            if status != 200:
+                raise RuntimeError("reopening the issue answered %s" % status)
             action, pin_now = "reopened", True
         elif step == "label":
-            gh.request("POST", "%s/issues/%d/labels" % (base, number), {"labels": [label]})
+            status, _ = gh.request("POST", "%s/issues/%d/labels" % (base, number), {"labels": [label]})
+            if status != 200:
+                raise RuntimeError("adding the label answered %s" % status)
             action = "updated" if action == "unchanged" else action
         elif step == "edit":
             status, _ = gh.request("PATCH", "%s/issues/%d" % (base, number), {"body": body})
