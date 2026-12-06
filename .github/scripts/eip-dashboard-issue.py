@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Builds and maintains the EIP dashboard issue for eip-dashboard-issue.yml (steps 1 and 2 of docs/design/eip-dashboard-issue.md).
+"""Builds and maintains the EIP dashboard issue for eip-dashboard-issue.yml (steps 1 to 3 of docs/design/eip-dashboard-issue.md).
 
   collect  reads the dashboard records of the review workflow's runs in a lookback window (step 2), with the listing,
-           validation, run binding and normalisation of eip-dashboard-aggregate.py, and the open pull requests
+           validation, run binding and normalisation of eip-dashboard-aggregate.py, the open pull requests and, with
+           DEFAULT_BRANCH and EIP_REPOSITORY, the EIP version currency and setup checks (step 3, eip_dashboard_setup.py)
   build    reads the repo health report (default_report.py --format json) and, with --records, the records document,
            and writes the issue body and the full text
   publish  finds or creates the one status issue that the github-actions app owns and edits it only when its content changes
@@ -46,6 +47,7 @@ MAX_BYTES = 60000  # the budget of publish-repo-health.sh, under the GitHub limi
 MAX_PAGES = 10
 PUBLISHING_EVENTS = ("schedule", "workflow_dispatch")
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+BRANCH_PATTERN = r"[^\x00-\x20~^:?*\[\\]{1,255}"
 RESULT_WORDS = {"pass": "pass", "fail": "**fail**", "skipped": "skipped"}
 
 
@@ -58,6 +60,17 @@ def _load_markdown():
 
 
 md_escape = _load_markdown()
+
+
+def _load_setup():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eip_dashboard_setup.py")
+    spec = importlib.util.spec_from_file_location("eip_dashboard_setup", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+setup_checks = _load_setup()
 
 
 def split_lines(text):
@@ -265,6 +278,10 @@ def build_body(report, env, budget=MAX_BYTES, records=None):
         days = _whole(records.get("days"), 1, 90) or DEFAULT_DAYS
         items = needs_you(records, all_records, chosen, kind, run_link, pull_link,
                           eip_base + "/docs/dashboard-issue.md#how-the-issue-reads-review-records")
+        setup = setup_checks.clean_setup(records.get("setup"))
+        links = setup_checks.Links(server, env.get("EIP_REPOSITORY", ""), env.get("EIP_REF", ""))
+        if setup is not None:
+            items += setup_checks.needs_you_items(setup, days, links)
         head = [MARKER, "", "## Needs you now", ""] + (["- " + i for i in items] or ["Nothing needs you now."]) + [
             "", coverage_line(records, all_records, kind) + " " + RUN_MARKER, "", build_line, ""]  # the coverage moves
         # with the clock, so a day with no new record changes no content
@@ -277,6 +294,9 @@ def build_body(report, env, budget=MAX_BYTES, records=None):
                          ("AI usage and cost section", section_ai(chosen, kind, days))]
         sections += [("review effort section", section_effort(all_records, days)),
                      ("open pull requests section", section_pulls(records, pull_link))]
+        if setup is not None:
+            sections += [("EIP version section", setup_checks.section_currency(setup, links)),
+                         ("setup checks section", setup_checks.section_checks(setup, days, links))]
 
     def render():
         return hygiene("\n".join(head + [line for _, lines in sections for line in lines]), server, repo, branch)
@@ -311,7 +331,7 @@ MAX_RECORDS = 200
 TREND_RUNS = 20
 MAX_OPEN_PULLS = 30
 MAX_ROWS = 25
-RECORDS_VERSION = "1.0"
+RECORDS_VERSION = "1.1"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGITS = re.compile(r"[0-9]{1,20}")
 UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
@@ -486,9 +506,10 @@ def _read_record(gh, repo, artefact, source, schema):
     return agg.validate_record(agg.extract_member(archive), source, schema)
 
 
-def collect(gh, repo, workflow, prefix, days, schema, now=None):
+def collect(gh, repo, workflow, prefix, days, schema, now=None, branch=None, eip_repository=None):
     """Reads the dashboard records of the review workflow's runs in the window, with the aggregate's listing, validation,
-    binding and normalisation. Returns the records document that build reads; refusals carry a reason code."""
+    binding and normalisation. Returns the records document that build reads; refusals carry a reason code. With branch
+    and eip_repository it also reads the setup part (version currency and setup checks), which never fails the run."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cutoff = now - datetime.timedelta(days=days)
     doc = {"schemaVersion": RECORDS_VERSION, "repository": repo, "reviewWorkflow": workflow, "days": days,
@@ -521,6 +542,8 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None):
         doc["openPullRequests"] = open_pulls(gh, repo, workflow, {r["runId"]: r for r in doc["records"]}, cutoff)
     except agg.AggregateError as error:
         doc["pullRequestsError"] = agg.clean(str(error))[:200]
+    if branch and eip_repository:
+        doc["setup"] = setup_checks.read_setup(gh, repo, branch, eip_repository, prefix, days, now)
     return doc
 
 
@@ -951,7 +974,13 @@ def run_collect(args, env, repo, gh=None):
         raise SystemExit("::error::SERVER_URL is malformed")
     with open(str(agg.SCHEMA_PATH), encoding="utf-8") as handle:
         schema = json.load(handle)
-    doc = collect(gh or agg.GhClient(), repo, workflow, prefix, days, schema)
+    branch, eip_repository = env.get("DEFAULT_BRANCH") or "", env.get("EIP_REPOSITORY") or ""
+    if branch and not re.fullmatch(BRANCH_PATTERN, branch):
+        raise SystemExit("::error::DEFAULT_BRANCH is malformed")
+    if eip_repository and (not REPO_PATTERN.match(eip_repository) or set(eip_repository.split("/")) & {".", ".."}):
+        raise SystemExit("::error::EIP_REPOSITORY must look like owner/name")
+    doc = collect(gh or agg.GhClient(), repo, workflow, prefix, days, schema, branch=branch or None,
+                  eip_repository=eip_repository or None)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(doc, handle, indent=2, sort_keys=True)
     append(env.get("GITHUB_STEP_SUMMARY"), collect_summary(doc, server))
@@ -981,7 +1010,7 @@ def main(argv=None, env=None):
         return run_collect(args, env, repo)
     if args.command == "build":
         checks = (("RUN_ID", r"[0-9]{1,20}"), ("EIP_REPOSITORY", REPO_PATTERN.pattern[1:-1]), ("EIP_REF", r"[A-Za-z0-9._/-]{1,255}"),
-                  ("SERVER_URL", r"https://[A-Za-z0-9.-]+(:[0-9]+)?"), ("DEFAULT_BRANCH", r"[^\x00-\x20~^:?*\[\\]{1,255}"))
+                  ("SERVER_URL", r"https://[A-Za-z0-9.-]+(:[0-9]+)?"), ("DEFAULT_BRANCH", BRANCH_PATTERN))
         for name, pattern in checks:
             if not re.fullmatch(pattern, env.get(name, "")):
                 raise SystemExit("::error::%s is missing or malformed" % name)

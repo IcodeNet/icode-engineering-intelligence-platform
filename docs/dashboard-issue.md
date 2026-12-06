@@ -2,7 +2,7 @@
 
 The EIP dashboard issue is one living GitHub issue per repository that EIP keeps up to date, instead of opening a new issue on every run. A reusable workflow, `eip-dashboard-issue.yml`, rebuilds it on a schedule and edits it in place only when something changed, so a quiet day sends no notification. It is informational only: it never blocks a pull request and never fails on a bad score.
 
-This page describes steps 1 and 2 of the [design note](design/eip-dashboard-issue.md): the issue carries the repo health scores and the EIP dimensions read from your EIP reviews (gate trend, risk, findings, baseline debt, suppressions, AI usage and cost, review effort and open pull requests). Version currency, setup checks, the counts from the baseline decisions file and the optional controls issue are planned steps, listed in the design note.
+This page describes steps 1 to 3 of the [design note](design/eip-dashboard-issue.md): the issue carries the repo health scores, the EIP dimensions read from your EIP reviews (gate trend, risk, findings, baseline debt, suppressions, AI usage and cost, review effort and open pull requests), the EIP version you run against the latest release, and setup checks. The counts from the baseline decisions file and the optional controls issue are planned steps, listed in the design note.
 
 ## Set up
 
@@ -24,9 +24,11 @@ The issue is titled **EIP dashboard** and carries the label `eip-dashboard`. Git
    - the EIP gate failed on the newest merge queue run (trusted data, see [Which records count](#which-records-count)); without a merge queue, a failing pull request shows in the next line instead;
    - open pull requests whose gate fails on their current commit;
    - no valid review record in the lookback window, so the review sections are empty;
-   - the review runs could not be listed.
+   - the review runs could not be listed;
+   - the EIP version you run is a minor release or more behind the latest release, or a newer release fixes a security problem (see [Version currency](#version-currency));
+   - each [setup check](#setup-checks) that fails, with what is wrong in plain words.
 
-   When nothing needs attention it reads "Nothing needs you now.". A "Review data" line says how many records were read, how many days of the window they cover (with a retention hint when they cover less) and how many were refused; the job summary of the run lists each refusal with its reason. It ends with a "Built on" line: the time of the last content change and a link to the workflow run that made it. A run that finds nothing new leaves the issue as it is, so this is not the time of the latest run; the Actions tab lists every run. An outdated EIP pin, failing setup checks and expired dismissals join this list with the planned steps.
+   When nothing needs attention it reads "Nothing needs you now.". A "Review data" line says how many records were read, how many days of the window they cover (with a retention hint when they cover less) and how many were refused; the job summary of the run lists each refusal with its reason. It ends with a "Built on" line: the time of the last content change and a link to the workflow run that made it. A run that finds nothing new leaves the issue as it is, so this is not the time of the latest run; the Actions tab lists every run. Expired dismissals join this list with a planned step.
 2. **Repo health** is a closed `<details>` block whose summary line holds the overall score and each category score, for example **Repo health: 69/100** (Documentation 25/100, CI 50/100, Testing 100/100, Hygiene 100/100). Inside are a short explanation of the scores, a category table with the checks passed, and the per-check tables in a nested `<details>` block. Each repo health score runs from 0 to 100: a category score is the share of its checks that pass (a skipped check does not count), and the overall score is the average of the category scores. The checks are those of the [weekly repo health report](../reporting/repo-health/README.md#what-the-issue-looks-like), run by the same `default_report.py`.
 3. **Gate trend.** Pass, fail and advisory over the last 20 runs of the source set, oldest first, each linked to its workflow run. Pass means the deterministic checks found nothing that blocks a merge, fail that they did, and advisory that the run reports without blocking.
 4. **Risk.** The risk tier (Low, Medium, High or Critical) and score (0 to 100) of the newest run, and the runs per tier in the window.
@@ -36,8 +38,10 @@ The issue is titled **EIP dashboard** and carries the label `eip-dashboard`. Git
 8. **AI usage and cost.** Over the window: runs with AI review on, runs by AI status, input and output tokens, and the estimated cost summed per currency, never mixed across currencies. The cost is an estimate from the policy's token rates, not a bill.
 9. **Review effort.** The median and highest review effort score (1 to 5) and minutes of the same-repository pull request runs in the window, labelled as pull request data.
 10. **Open pull requests.** Up to 30, newest first: the number, a link and the gate of the newest review run on its current commit (pass, fail, advisory, still running, no run yet, older than the window, no valid record, or from a fork and not read). No title or author: anyone who opens a pull request writes them.
+11. **EIP version.** The EIP release your review workflow pins, the latest release and how many releases lie between, for example "You run EIP 1.7.0 (in `.github/workflows/eip-review.yml`, commit 0123abc); 1.8.0 is out, 1 release newer (upgrade guide)". A table lists every workflow file on the default branch that calls an EIP workflow, the workflow it calls, the pinned commit (linked) and its release. See [Version currency](#version-currency).
+12. **Setup checks.** A table of the [setup checks](#setup-checks), each with pass, fail, unknown or not used, and what it found in plain words.
 
-Sections 2 to 10 are closed `<details>` blocks whose summary line holds the headline, for example **Gate trend: 18 pass, 1 fail, 1 advisory over the last 20 merge queue runs**. Every section shows counts, scores and links only, explains its terms in words, and names its source. Sections 3 to 8 appear once at least one valid record is read.
+Sections 2 to 12 are closed `<details>` blocks whose summary line holds the headline, for example **Gate trend: 18 pass, 1 fail, 1 advisory over the last 20 merge queue runs**. Every section shows counts, scores and links only, explains its terms in words, and names its source. Sections 3 to 8 appear once at least one valid record is read.
 
 The issue has no checkboxes. A tick on a checkbox saves an edit against the body that the person loaded, and GitHub refuses it when the issue was rebuilt in between, so checkboxes stay off an issue that refreshes often.
 
@@ -62,7 +66,7 @@ The workflow has two outputs: `issue-url` (empty in a dry run) and `dry-run`.
 
 1. **Trigger and permissions.** Only `schedule` and `workflow_dispatch` runs write to the issue; a call from any other event, such as `pull_request` or `push`, builds the body as a dry run. The job requests `contents: read`, `issues: write`, `actions: read` (to list the review runs and download their records) and `pull-requests: read` (to list the open pull requests) and nothing else. A called job's permissions are fixed, so these cannot depend on an input. Publishing runs of one repository share a concurrency group, so two runs never edit the issue at the same time.
 2. **Set-up.** EIP is checked out at `eip-ref` and moved to the runner's temporary folder before your repository is checked out with `persist-credentials: false`, so your repository's files cannot change the EIP code that runs. Every input reaches the scripts through environment variables.
-3. **Read the records.** `.github/scripts/eip-dashboard-issue.py collect` reads the review records and the open pull requests, as described under [How the issue reads review records](#how-the-issue-reads-review-records), and writes them to `records.json`. A failed listing is shown in the issue and does not fail the run.
+3. **Read the records.** `.github/scripts/eip-dashboard-issue.py collect` reads the review records and the open pull requests, as described under [How the issue reads review records](#how-the-issue-reads-review-records), and the caller workflow files, EIP releases, baseline artefacts and push rulesets, as described under [Version currency](#version-currency) and [Setup checks](#setup-checks), and writes them to `records.json`. A failed listing is shown in the issue and does not fail the run.
 4. **Build.** `default_report.py` scores the checkout and `.github/scripts/eip-dashboard-issue.py build` writes the body. Every value from the report is escaped for Markdown, every relative link becomes an absolute link to the file on your default branch (a relative link in an issue does not resolve against the repository), and every task list checkbox (`- [ ]`, `- [x]`) is escaped.
 5. **Size.** GitHub refuses an issue body over 65,536 characters, so the body is kept under 60,000 bytes. When it would be larger, the per-check tables go first, then whole sections from the end of the order (open pull requests first, repo health last), each replaced by a line that points to the job summary of the run. A cut never splits a link, a code span or bold text. The job summary and the uploaded `eip-dashboard-issue` artefact always hold the full text; the artefact also holds `records.json`.
 6. **Publish.** The script finds the issue, creates it when there is none, and edits it as described below.
@@ -94,6 +98,41 @@ The issue lists up to 30 open pull requests, newest first. For each one from a b
 
 Every value in the issue is a whole number, a listed value or escaped text, and links are built only from run ids and pull request numbers. The "Review data" line moves with the clock, so it is left out of the change check: a day with no new record makes no edit.
 
+### Version currency
+
+The issue reads every workflow file in `.github/workflows/` on your default branch through the contents API (at most 50 files of up to 256 KiB each) and finds each line that calls a workflow of `eip-repository`, such as:
+
+```yaml
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<sha> # v1.8.0
+    with:
+      eip-ref: <sha>
+      eip-version: v1.8.0
+```
+
+`<sha>` is the full 40-character commit SHA (the id of a commit) of the release tag, and `# v1.8.0` is the version comment that names the release. The files are read line by line, not with a YAML parser: only a `uses:` line of this form counts, with the `eip-ref`, `eip-version`, `publish-baseline` and `use-baseline` lines that follow it in the same job (before the next `uses:` line and before a line indented less than `uses:`), and each value must match a strict pattern (a 40-character SHA, a version such as `v1.8.0`, `true` or `false`). Lines inside a block scalar, such as the script of `run: |`, are data and never count. A `uses:` line that names `eip-repository` but is not of this form, for example because it holds a non-ASCII character (even in the comment) or is written in YAML flow style, is counted, and the checks it could change show unknown instead of pass. A value set by an expression is not read. No other text from a file reaches the issue: file names, versions and SHAs are shown only in those checked forms.
+
+The pinned release is the release whose tag points at the pinned commit, from every tag of `eip-repository` (the matching-refs endpoint, which lists them all; an annotated tag is resolved to its commit, for at most 50 such tags), so a comment that names another release never decides it. The latest release is the highest version among the 30 newest releases that are neither drafts nor prereleases (a version with a suffix such as `-rc.1` never counts). When your review workflow calls `eip-pr-review.yml` from more than one file, the oldest release counts. The section says how far behind it is:
+
+- **the latest release:** nothing to do;
+- **a patch behind** (same minor version, for example 1.8.0 against 1.8.1): shown in the section only, unless a newer release's notes have a Security heading, which also puts it in "Needs you now";
+- **a minor release or more behind** (for example 1.7.0 against 1.8.0): in "Needs you now", with a link to the upgrade guide of the latest release (`docs/upgrade-to-<major>.<minor>.md`) when that page exists.
+
+When `eip-repository` names a private mirror whose releases or tags the run's token cannot read, the version shows "unknown"; a repository without releases shows "has no releases"; a pinned commit that matches no release tag shows "not a release".
+
+### Setup checks
+
+Each check shows pass, fail, unknown or not used. Unknown means that the run's token cannot read what the check needs, or that the files do not say; it is never shown as a failure. Only a failed check appears in "Needs you now".
+
+| Check | Passes when |
+|-------|-------------|
+| Pins are full commit SHAs with a matching version comment | Every EIP `uses:` line pins a full 40-character commit SHA with a version comment, the comment names the release whose tag points at that commit, `eip-ref` (when set) is the same SHA, and `eip-version` (when set) is the same version as the comment. Unknown when the EIP tags cannot be read. |
+| Every EIP workflow call pins the same release | Every workflow that calls EIP, including the review, the dashboard issue and any other caller, pins the same release. |
+| The review caller grants the template's permissions | The caller of `eip-pr-review.yml` grants exactly `contents: read`, `pull-requests: write`, `issues: write` and `security-events: write`, as the [workflow template](workflow-template.yml) does: its job's `permissions` block, or the file's top-level block when the job has none. Missing scopes and scopes beyond the template fail, in words such as "grants `contents: write`; the template grants `contents: read`". A file without a `permissions` block is unknown, because the repository's default token permissions then apply and the run cannot read them. |
+| A baseline is published | With `publish-baseline: true`, an unexpired `<artifact-prefix>-baseline` artefact from the last `lookback-days` days exists (an artefact without a valid time shows unknown). `use-baseline: true` without `publish-baseline` fails, because there is no baseline to use. Without either it shows "not used". |
+| Workflow files are protected by a push ruleset | An active push ruleset (`GET /repos/<org>/<repo>/rulesets?targets=push`, then each ruleset's file path restrictions) restricts `.github/workflows/**`, `.github/**` or every path. Without one it shows unknown, never fail: classic branch protection or code owner review may protect the files, and the run's token cannot read those. |
+
+The checks need no permission beyond the four the workflow already has: the contents API reads the workflow files with `contents: read`, the baseline artefacts are listed with `actions: read`, and the rulesets and EIP's public releases and tags are readable with any token.
+
 ### Which issue is the dashboard
 
 The github-actions app owns the issue. The script lists the issues that `github-actions[bot]` created, in every state, and counts one only when its body starts with the hidden line `<!-- eip-dashboard v1 -->` or, when that line is missing, its title is exactly `EIP dashboard`. An issue that a person or another app opened with the same label, title or hidden line is ignored and never edited.
@@ -108,4 +147,4 @@ Lines are compared after carriage return and line feed pairs become line feeds, 
 
 ## Tests
 
-`.github/scripts/tests/test_dashboard_issue.py` covers ownership, the edit plan, body hygiene, truncation and line splitting against a fake GitHub client; `.github/scripts/tests/test_dashboard_issue_records.py` covers record selection and run binding with hostile data, the open pull requests, the review sections, escaping, the "Needs you now" rules and the size budget; `.github/scripts/tests/test_dashboard_issue_workflow.py` checks the workflow, the caller template and the self-test. `.github/workflows/eip-dashboard-issue-self-test.yml` calls the workflow from EIP's own pull requests in dry-run mode and checks the uploaded body.
+`.github/scripts/tests/test_dashboard_issue.py` covers ownership, the edit plan, body hygiene, truncation and line splitting against a fake GitHub client; `.github/scripts/tests/test_dashboard_issue_records.py` covers record selection and run binding with hostile data, the open pull requests, the review sections, escaping, the "Needs you now" rules and the size budget; `.github/scripts/tests/test_dashboard_issue_setup.py` covers the version currency and the setup checks: hostile workflow lines, several callers, a missing or mismatched version comment, the permission comparison, the version comparison with prereleases left out, the reading against a fake GitHub client, the rendered sections and the "Needs you now" lines; `.github/scripts/tests/test_dashboard_issue_workflow.py` checks the workflow, the caller template and the self-test. `.github/workflows/eip-dashboard-issue-self-test.yml` calls the workflow from EIP's own pull requests in dry-run mode and checks the uploaded body.
