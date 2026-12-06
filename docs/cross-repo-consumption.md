@@ -218,7 +218,8 @@ jobs:
       comment-key: advisory
 ```
 
-- **What each review finds.** A review with no key updates only comments with the default marker (and the bot comments of the oldest layout, which carry the title "EIP Review Report" and no marker). A review with a key updates only comments with its own keyed marker. Neither marker contains the other, so the two never touch each other's comment.
+- **What each review finds.** A review updates or deletes only comments that `github-actions[bot]` wrote and whose first line is its own marker. A review with no key also takes over a bot comment of the oldest layout, which carries the title "EIP Review Report" and no marker at all. No marker is a prefix of another, so two reviews with different keys never touch each other's comment, and a person's comment that quotes a marker is left alone.
+- **Next to EIP 1.7.0 or earlier.** Those releases take any bot comment that contains "EIP Review Report" for their own. A keyed comment therefore never contains that text: its report title reads `# EIP review (<key>)`, and any other occurrence reads "EIP review report". A review of an older release, which has no key, then leaves the keyed comment alone.
 - **Changing the key.** A review that changes its key starts a new comment and leaves the comment with the old marker in place; delete that one by hand.
 - **Keep the rest apart too.** Give each caller its own `artifact-prefix`, so the artefacts of the two runs keep their names, and set the same key on the [fork comment publisher](#fork-pull-requests) of each review. Both reviews still apply the one `eip-risk-*` label and upload SARIF in the one `eip-review` Code Scanning category, so the review that finishes last sets them.
 

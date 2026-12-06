@@ -18,7 +18,7 @@ The log line `Sticky comment upsert: head.repo.fork = ...` shows which branch th
 
 ## Two reviews overwrite one comment
 
-Two EIP reviews of one pull request (two jobs that call the workflow, or two caller workflows) find the same sticky comment by its hidden marker, `<!-- REVIEW_HOST_REPORT -->`, so the comment shows whichever review finished last. Set a different `comment-key` on one of them (letters, digits and `-`); its comment then carries `<!-- REVIEW_HOST_REPORT:<key> -->` and each review keeps its own. A review that changes its key leaves the old comment in place; delete it by hand. See [Two reviews on one pull request](../cross-repo-consumption.md#two-reviews-on-one-pull-request).
+Two EIP reviews of one pull request (two jobs that call the workflow, or two caller workflows) find the same sticky comment by its hidden marker, `<!-- REVIEW_HOST_REPORT -->`, so the comment shows whichever review finished last. Set a different `comment-key` on one of them (letters, digits and `-`); its comment then carries `<!-- REVIEW_HOST_REPORT:<key> -->` and the report title `# EIP review (<key>)`, and each review keeps its own, also next to a review of EIP 1.7.0 or earlier. A review that changes its key leaves the old comment in place; delete it by hand. See [Two reviews on one pull request](../cross-repo-consumption.md#two-reviews-on-one-pull-request).
 
 ## The risk label is missing
 

@@ -565,6 +565,13 @@ class RunTests(unittest.TestCase):
         self.assertTrue(body.startswith("<!-- REVIEW_HOST_REPORT:self-test -->\n"))
         self.assertNotIn(pub.MARKER, body)
 
+    def test_a_keyed_fork_comment_carries_no_legacy_title(self):
+        gh = self.gh(report=b"# EIP Review Report\n\nEIP Review Report body")
+        self.run_it(gh, EIP_COMMENT_KEY="self-test")
+        body = gh.calls[-1][2]["body"]
+        self.assertNotIn("EIP Review Report", body)
+        self.assertIn("> # EIP review (self-test)", body)
+
     def test_no_comment_key_keeps_the_default_marker(self):
         gh = self.gh()
         self.run_it(gh, EIP_COMMENT_KEY="")

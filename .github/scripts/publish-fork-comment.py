@@ -478,7 +478,9 @@ def run(environ, gh, work_dir):
     except Refused as err:
         print(f"::warning::{err}; the comment has no gate line")
     run_url = f"{ctx['server_url']}/{ctx['repository']}/actions/runs/{ctx['run_id']}"
-    body = build_body(report_bytes.decode("utf-8", "replace"), summary_bytes, run_url, ctx["head_sha"], ctx["marker"])
+    # A keyed comment carries no "EIP Review Report", which EIP 1.7.0 and earlier take for their own comment.
+    report_text = marker_module.without_legacy_signature(report_bytes.decode("utf-8", "replace"), ctx["comment_key"])
+    body = build_body(report_text, summary_bytes, run_url, ctx["head_sha"], ctx["marker"])
     action = upsert_comment(gh, ctx["repository"], number, body, ctx["marker"])
     message = f"EIP fork comment {action} on pull request #{number}."
     print(message)

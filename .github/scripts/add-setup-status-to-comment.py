@@ -2,7 +2,7 @@
 """Append the Setup status block to pr-comment.md when this is the first EIP comment on the pull request.
 
 Values arrive through the environment:
-  EIP_SS_COMMENTS_PATH     JSON list of the pull request's comments, each {"userType": ..., "body": ...}
+  EIP_SS_COMMENTS_PATH     JSON list of the pull request's comments, each {"userType": ..., "login": ..., "body": ...}
   EIP_SS_COMMENT_PATH      the comment body that the sticky step posts (pr-comment.md)
   EIP_SS_MD_PATH           the Setup status block (setup-status.md)
   EIP_SS_NEEDS_ATTENTION   number of rows that need attention
@@ -26,6 +26,7 @@ _MARKER_SPEC.loader.exec_module(marker_module)
 
 MARKER = marker_module.DEFAULT_MARKER
 LEGACY_SIGNATURE = "EIP Review Report"
+BOT_LOGIN = "github-actions[bot]"
 MAX_BODY = 60000
 
 
@@ -34,10 +35,15 @@ def env(name):
 
 
 def has_eip_comment(comments, marker=MARKER):
-    """True when a comment carries this review's marker; with the default marker, also an oldest-layout bot comment."""
+    """True when github-actions[bot] wrote a comment that starts with this review's marker; with the default marker, also an
+    oldest-layout bot comment, which carries the legacy title and no marker of any review (the rule of upsert-sticky-comment.js)."""
     for comment in comments:
         body = comment.get("body") or ""
-        if marker in body or (marker == MARKER and comment.get("userType") == "Bot" and LEGACY_SIGNATURE in body):
+        if comment.get("userType") != "Bot" or comment.get("login") != BOT_LOGIN:
+            continue
+        if body.startswith(marker):
+            return True
+        if marker == MARKER and marker_module.MARKER_PREFIX not in body and LEGACY_SIGNATURE in body:
             return True
     return False
 
@@ -48,7 +54,7 @@ def decide(comments, needs_attention, comment_text, block, marker=MARKER):
         return None, "no row needs attention"
     if has_eip_comment(comments, marker):
         return None, "an EIP comment exists; Setup status stays in the job summary"
-    if marker not in comment_text:
+    if not comment_text.startswith(marker):
         return None, "the comment has no report marker"
     if len(comment_text) + len(block) > MAX_BODY:
         return None, "the comment is too long"

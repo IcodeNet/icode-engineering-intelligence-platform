@@ -4,14 +4,18 @@
 //   await upsert({ github, context, core, key: process.env.EIP_COMMENT_KEY, bodyPath: "pr-comment.md" });
 // The comment key (the comment-key input) names the review in the marker, so two reviews of one pull request keep a comment
 // each. With no key the marker is <!-- REVIEW_HOST_REPORT -->, the marker of every earlier comment, so an existing comment is
-// found and updated after an upgrade; the bot comments of the oldest layout, which carry "EIP Review Report" and no marker, are
-// found too. A key of letters, digits and '-' (at most 40 characters) gives <!-- REVIEW_HOST_REPORT:<key> -->, and only
-// comments with that marker are this review's. Neither marker contains the other. eip_comment_marker.py has the same rule.
+// found and updated after an upgrade. A key of letters, digits and '-' (at most 40 characters) gives
+// <!-- REVIEW_HOST_REPORT:<key> -->. A comment is this review's only when github-actions[bot] wrote it and its body starts with
+// this review's marker. With no key, a bot comment of the oldest layout also counts: one that carries "EIP Review Report" and no
+// "<!-- REVIEW_HOST_REPORT" marker of any review. So a comment of a person that quotes a marker, and the comment of a review with
+// another key, are never edited or deleted. eip_comment_marker.py has the same rule.
 "use strict";
 const fs = require("fs");
 
 const DEFAULT_MARKER = "<!-- REVIEW_HOST_REPORT -->";
+const MARKER_PREFIX = "<!-- REVIEW_HOST_REPORT";
 const LEGACY_SIGNATURE = "EIP Review Report";
+const BOT_LOGIN = "github-actions[bot]";
 const KEY_PATTERN = /^[A-Za-z0-9-]{1,40}$/;
 
 function markerFor(key) {
@@ -21,12 +25,15 @@ function markerFor(key) {
   return `<!-- REVIEW_HOST_REPORT:${k} -->`;
 }
 
-// True when the comment belongs to the review of this key.
+// True when the comment belongs to the review of this key: written by github-actions[bot], and its body starts with this
+// review's marker (or, with no key, it is an oldest-layout comment with no marker of any review).
 function isOwnComment(comment, key) {
+  const marker = markerFor(key);
   const body = (comment && comment.body) || "";
-  if (!body) return false;
-  if (body.includes(markerFor(key))) return true;
-  return !key && !!comment.user && comment.user.type === "Bot" && body.includes(LEGACY_SIGNATURE);
+  const user = (comment && comment.user) || {};
+  if (!body || user.login !== BOT_LOGIN || user.type !== "Bot") return false;
+  if (body.startsWith(marker)) return true;
+  return !key && !body.includes(MARKER_PREFIX) && body.includes(LEGACY_SIGNATURE);
 }
 
 async function upsertStickyComment({ github, context, key, bodyPath }) {
@@ -38,7 +45,7 @@ async function upsertStickyComment({ github, context, key, bodyPath }) {
     return "skipped";
   }
   const body = fs.readFileSync(bodyPath, "utf8");
-  if (!body.includes(marker)) {
+  if (!body.startsWith(marker)) {
     console.log("Comment body missing marker; skipping.");
     return "skipped";
   }
