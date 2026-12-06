@@ -42,4 +42,4 @@ A value that is not a boolean is reported as an Info `EIP-Config` finding and th
 - **No pull request text or people.** The record has no pull request title, description, author or reviewer login.
 - **Normalised strings.** Every string has invisible, bidirectional and control characters removed and stays on one line.
 
-Planned: a later release aggregates these records into an organisation-wide dashboard.
+The reusable [dashboard aggregate](dashboard-aggregate.md) workflow gathers these records across an organisation's repositories into one dataset in a private repository of the organisation.

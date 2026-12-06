@@ -1,0 +1,77 @@
+# Dashboard aggregate
+
+The reusable workflow `.github/workflows/eip-dashboard-aggregate.yml` gathers the [dashboard records](dashboard-record.md) of many repositories into one dataset in a private repository of your organisation. A static dashboard reads that dataset.
+
+## What stays inside your GitHub
+
+- The workflow runs in **your** private dashboard repository, on **your** runners, with **your** GitHub App.
+- It reads the `<artifact-prefix>-dashboard-record` artefacts of your repositories through the GitHub REST API and commits the dataset to your dashboard repository. Nothing is sent anywhere else, and no EIP service receives data.
+- The only thing it takes from the public EIP repository is the script and the schema, at the `eip-ref` you pin.
+
+## Set it up
+
+1. **Create a private repository** for the dataset, for example `acme-co/eip-dashboard`.
+2. **Create a GitHub App** owned by the organisation, with the repository permission **Actions: Read** (Metadata: Read is added by GitHub). It needs no write permission and no webhook. Install it on the repositories you want on the dashboard. The workflow mints a token with Actions read only, for the listed repositories only, and the token is revoked when the job ends.
+3. **Add the secrets** to the dashboard repository: `EIP_DASHBOARD_APP_CLIENT_ID` (the App's client ID) and `EIP_DASHBOARD_APP_PRIVATE_KEY` (a private key of the App).
+4. **Add a caller workflow** on a schedule: copy [dashboard-aggregate-template.yml](dashboard-aggregate-template.yml) to `.github/workflows/eip-dashboard.yml`, set the repository list and pin `EIP_REF` to the commit SHA of a release tag. The calling job grants `contents: write`, which the workflow uses with the run's own `GITHUB_TOKEN` to commit to the dashboard repository only.
+
+If a ruleset protects the default branch of the dashboard repository, allow the workflow to push to it, or run the caller on another branch.
+
+## Inputs and secrets
+
+| Input | Default | What it does |
+|-------|---------|--------------|
+| `repositories` | (required) | Repositories to read, one `owner/name` per line, all with the same owner (the account the App is installed on), at most 100. `#` starts a comment |
+| `artifact-prefix` | `eip` | The `artifact-prefix` the review workflow runs with in those repositories |
+| `review-workflow` | `eip-review.yml` | File name of the caller workflow that runs the EIP review in those repositories |
+| `days` | `30` | Lookback window in days, 1 to 90. Artefacts are kept for the retention the review workflow sets, so a longer window finds only the records that remain |
+| `output-dir` | `data` | Folder of the dashboard repository that holds the dataset; relative, without `..` or a leading `.` |
+| `eip-ref` | empty | Tag or commit SHA of the EIP repository to take the script and schema from; use the same value as in the `uses:` line |
+
+| Secret | What it is |
+|--------|------------|
+| `app-client-id` | Client ID of the GitHub App |
+| `app-private-key` | Private key of the GitHub App |
+
+The output `records-accepted` is the number of records accepted in the run.
+
+## What it does
+
+The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and commits it with the message `Update EIP dashboard data`. When nothing changed, it commits nothing.
+
+## Dataset
+
+```text
+data/
+  index.json
+  acme-co/
+    acme-orders-web/
+      7000000001-1.json
+      7000000002-2.json
+```
+
+- `data/<owner>/<repo>/<runId>-<attempt>.json` is one validated record, written as sorted, indented JSON. A record that is already there is left as it is, so a re-run gives the same files. Records are never deleted; a record that leaves the window stays in the dataset.
+- `data/index.json` holds `schemaVersion` (`1.0`) and `repositories`, one entry per listed repository and per repository folder in the dataset, sorted by name:
+
+| Property | What it holds |
+|----------|---------------|
+| `repository` | `owner/name` |
+| `records` | Number of records in the dataset |
+| `lastRun` | `runId`, `runAttempt`, `timestamp`, `event`, `pullRequest` and `headSha` of the newest record by timestamp, or `null` when there is none |
+| `eipVersion`, `lastGate`, `lastRiskTier` | The EIP version, the gate (`result` and `gatePassed`) and the risk tier of that record, or `null` |
+| `totals` | Over all records: `gatePass`, `gateFail` and `gateAdvisory` runs, and the sums of `activeFindings`, `totalFindings` and `suppressedFindings` |
+
+The index has no generation time, so an unchanged dataset gives an unchanged index.
+
+## Records are untrusted
+
+A record comes from a run in another repository, so the workflow treats it as data:
+
+- **Caps.** At most 200 records per repository and 2,000 per run, newest first; an archive of at most 2 MiB plus zip overhead, holding exactly one member, `dashboard-record.json`, which is not a symbolic link and at most 2 MiB; strings of at most 4,000 characters, at most 10,000 `details` entries and 500 keys per count map.
+- **Strict validation.** Strict UTF-8 JSON with no duplicate keys, `NaN` or `Infinity`; `schemaVersion` with major version 1; every type, required property, pattern and date-time of [the schema](../schemas/dashboard-record.schema.json). The record must name the repository it was downloaded from (or none), the run it came from, and an attempt no higher than the run's.
+- **Refusals.** A record that fails is not written. The job summary lists each refusal with the repository, run, artefact and a reason, for example `too-large`, `unexpected-members`, `not-json`, `schema-version`, `schema:$.gate:required`, `repository-mismatch` or `run-mismatch`. A repository that cannot be listed is reported as `listing-failed` and the other repositories go on.
+- **Normalised.** Properties the schema does not describe are dropped, and every string and map key has invisible, bidirectional and control characters removed again.
+- **Never run or followed.** Nothing in a record is executed, and no link or path in it is opened or fetched.
+- **Details as written.** `details` is kept as the record has it: a list stays a list, and `null` (when the repository sets `dashboard.details: false`) stays `null`.
+
+Planned: dashboard views over the dataset (risk, quality and trend views across repositories).
