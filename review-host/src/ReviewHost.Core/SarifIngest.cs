@@ -551,10 +551,13 @@ public static class SarifIngest
     private static List<SarifResult> KeepMostSevere(List<SarifResult> list, Func<string, Severity> severityOf) =>
         list.OrderByDescending(r => severityOf(r.Level)).Take(IngestLimits.MaxResultsPerFile).ToList();
 
-    /// <summary>True when <c>properties.tags</c> of a SARIF rule or result holds a tag that contains <c>secret</c>. Non-string tags are ignored.</summary>
+    /// <summary>
+    /// True when <c>properties.tags</c> of a SARIF rule or result holds a tag that contains <c>secret</c> once normalised (letters and digits, lower-case). Non-string tags are ignored.
+    /// Every tag is read: the size of the SARIF file is already bounded, so the total work is too, and a secret tag placed after many other tags still counts.
+    /// </summary>
     private static bool HasSecretTag(JsonElement element) =>
         TryGet(element, "properties", out var properties) && TryGet(properties, "tags", out var tags) && tags.ValueKind == JsonValueKind.Array
-        && SecretFindings.HasSecretTag(tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).Take(64));
+        && SecretFindings.HasSecretTag(tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!));
 
     private static bool TryGet(JsonElement element, string name, out JsonElement value)
     {
@@ -583,10 +586,20 @@ public static class SarifIngest
         return $"{source}.{sb}";
     }
 
-    /// <summary>Makes scanner text safe to report: control, bidirectional and zero-width characters are removed or replaced, lone surrogates become U+FFFD, and the text is cut at <paramref name="max"/> characters.</summary>
+    /// <summary>
+    /// Makes scanner text safe to report, in this order: invisible characters are removed (<see cref="TextNormaliser.StripInvisibleCharacters"/>) and other control,
+    /// bidirectional and zero-width characters are removed or replaced; the text is taken back to a whitespace break within <see cref="IngestLimits.MaxMaskInputLength"/>
+    /// characters (or <paramref name="max"/>, when that is larger), so matching a long text costs a bounded amount; credential shapes are hidden by
+    /// <see cref="PolicySecretMasker.Hide"/>; lone surrogates become U+FFFD; and the text is cut at <paramref name="max"/> characters. The mask runs before the cut,
+    /// so a secret that straddles the cut is hidden whole. A text longer than the bound that has no whitespace to break at is replaced by the mask.
+    /// The rule id does not go through this method: it is part of the finding fingerprint and is only made a valid rule id by <see cref="BuildRule"/>.
+    /// </summary>
     internal static string Clean(string? value, int max)
     {
-        var text = PolicyLoader.StripUnsafeCharacters(value).Trim();
+        var stripped = PolicyLoader.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(value)).Trim();
+        var bounded = SarifWriter.BoundInput(stripped, Math.Max(max, IngestLimits.MaxMaskInputLength));
+        var cutBeforeMask = bounded.Length < stripped.Length;
+        var text = (cutBeforeMask && bounded.Length == 0 ? PolicySecretMasker.Mask : PolicySecretMasker.Hide(bounded)).Trim();
         var sb = new StringBuilder(Math.Min(text.Length, max));
         for (var i = 0; i < text.Length && sb.Length < max; i++)
         {
@@ -608,13 +621,14 @@ public static class SarifIngest
             }
         }
         var cleaned = sb.ToString();
-        return cleaned.Length < text.Length ? cleaned.TrimEnd() + "..." : cleaned;
+        return cleaned.Length < text.Length || cutBeforeMask ? cleaned.TrimEnd() + "..." : cleaned;
     }
 
     /// <summary>
     /// Turns a SARIF artefact URI into a repository-relative path with forward slashes. A <c>file:</c> URI or an absolute path
     /// counts only when it lies under <paramref name="repoRoot"/>. Percent-encoding is decoded first, and a path with a <c>..</c>
-    /// segment, a control character, a drive-relative form or another scheme is refused. Any <c>uriBaseId</c> is read as the repository root.
+    /// segment, a control character, a drive-relative form or another scheme is refused, and so is a URI with a query or a fragment (a literal <c>?</c> or <c>#</c>);
+    /// a percent-encoded <c>%3F</c> or <c>%23</c> is part of a file name and is kept. Any <c>uriBaseId</c> is read as the repository root.
     /// </summary>
     internal static LocationKind NormalizeLocation(string? uri, string repoRoot, out string file)
     {
@@ -623,6 +637,8 @@ public static class SarifIngest
             return LocationKind.None;
         var text = uri.Trim();
         if (text.Length > IngestLimits.MaxPathLength)
+            return LocationKind.Refused;
+        if (text.IndexOfAny(['?', '#']) >= 0)
             return LocationKind.Refused;
 
         if (text.StartsWith("file:", StringComparison.OrdinalIgnoreCase))

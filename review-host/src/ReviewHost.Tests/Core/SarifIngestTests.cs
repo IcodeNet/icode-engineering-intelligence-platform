@@ -12,6 +12,7 @@ public class SarifIngestTests
     [InlineData("src\\a.cs", "src/a.cs")]
     [InlineData("src//a.cs", "src/a.cs")]
     [InlineData("src/my%20dir/a.cs", "src/my dir/a.cs")]
+    [InlineData("src/c%23/a%3F.cs", "src/c#/a?.cs")]
     public void NormalizeLocation_RelativePaths(string uri, string expected)
     {
         var kind = SarifIngest.NormalizeLocation(uri, Root, out var file);
@@ -43,11 +44,25 @@ public class SarifIngestTests
     [InlineData("C:/Windows/system.ini")]
     [InlineData("C:relative.txt")]
     [InlineData("src/a\u0000.cs")]
+    [InlineData("src/a.cs?token=abc")]
+    [InlineData("src/a.cs#L10")]
+    [InlineData("?src/a.cs")]
+    [InlineData("file:///src/a.cs#frag")]
     public void NormalizeLocation_RefusesPathsThatEscape(string uri)
     {
         var kind = SarifIngest.NormalizeLocation(uri, Root, out var file);
         Assert.Equal(SarifIngest.LocationKind.Refused, kind);
         Assert.Equal("", file);
+    }
+
+    [Fact]
+    public void NormalizeLocation_AnAbsolutePathUnderTheRootWithAQueryOrAFragment_IsRefused()
+    {
+        var absolute = Root.Replace('\\', '/') + "/src/a.cs";
+        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation(absolute + "?x=1", Root, out var query));
+        Assert.Equal("", query);
+        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation(absolute + "#L1", Root, out var fragment));
+        Assert.Equal("", fragment);
     }
 
     [Theory]

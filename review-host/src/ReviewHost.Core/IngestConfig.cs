@@ -26,6 +26,8 @@ public static class IngestLimits
     public const int MaxCandidatesPerSource = 20000;
     /// <summary>Longest message kept, in characters; longer text is cut.</summary>
     public const int MaxMessageLength = 500;
+    /// <summary>Longest message text, in characters, that the credential masker reads before the message is cut; longer text is taken back to a whitespace break first.</summary>
+    public const int MaxMaskInputLength = 2000;
     /// <summary>Longest artefact path accepted, in characters.</summary>
     public const int MaxPathLength = 1024;
     /// <summary>Deepest JSON nesting accepted in a SARIF file.</summary>

@@ -212,14 +212,18 @@ public static class SarifWriter
     /// so a cut text is taken back to the last whitespace, which drops the partial word at the end; a text with no whitespace in the bound gives an empty text.
     /// A text that ends at the bound, or whose next character is whitespace, is not cut inside a word.
     /// </summary>
-    internal static string BoundInput(string reason)
+    internal static string BoundInput(string reason) => BoundInput(reason, MaxJustificationInput);
+
+    /// <summary><see cref="BoundInput(string)"/> for any bound: <paramref name="text"/> cut to <paramref name="max"/> characters at whitespace (any Unicode whitespace, including U+00A0 and U+3000), so a cut never leaves the front of a word.</summary>
+    internal static string BoundInput(string text, int max)
     {
-        if (reason.Length <= MaxJustificationInput)
+        var reason = text;
+        if (reason.Length <= max)
             return reason;
-        if (char.IsWhiteSpace(reason[MaxJustificationInput]))
-            return reason[..MaxJustificationInput];
+        if (char.IsWhiteSpace(reason[max]))
+            return reason[..max];
         var lastBreak = -1;
-        for (var i = MaxJustificationInput - 1; i >= 0; i--)
+        for (var i = max - 1; i >= 0; i--)
         {
             if (char.IsWhiteSpace(reason[i]))
             {
