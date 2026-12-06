@@ -7,9 +7,14 @@ The `differential` job of the self-test runs the pull request's code once more w
 (.github/eip/policy.yml, read from the base commit), so both runs judge the change by the same rules, and this script compares
 the two `findings.json` files by their version 2 fingerprint (the finding id that does not change when lines move):
 
-  only released   the released version reports the finding and the pull request's version does not: a possible regression,
-                  because a changed check no longer reports it (or the change fixed what the finding pointed at);
-  only candidate  only the pull request's version reports the finding: a new check, or a false positive of a changed one.
+  only released   the released version reports the finding and the pull request's version does not: no longer reported
+                  since the release (a fix, or a check that misses it);
+  only candidate  only the pull request's version reports the finding: new since the release (a new check, or a false
+                  positive of a changed one).
+
+The pull request's version is the default branch plus the pull request, so a difference can come from any unreleased change
+on the default branch since the pinned release, not only from the pull request. The summary names both sides: the release
+version and commit (read from the released findings.json, kept only in their exact forms) and the pull request's head commit.
 
 Modes (the first argument):
 
@@ -50,6 +55,9 @@ DEFAULT_ARTEFACT = "eip-released-findings"
 ARTEFACT = re.compile(r"[A-Za-z0-9._-]{1,64}")
 WAIT_MAX = 3600
 NO_ARTEFACT_RETRIES = 2
+API_FAILED_RETRIES = 3                  # consecutive API failures before the lookup gives up
+VERSION = re.compile(r"v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[A-Za-z0-9.]{1,40})?(?:\+[0-9a-f]{7,40})?")
+COMMIT = re.compile(r"[0-9a-f]{40}")
 DOC_BASE = bc.DOC_BASE
 HOW_TO_READ = DOC_BASE + "docs/releasing.md#the-differential-signal"
 
@@ -72,6 +80,18 @@ REASONS = {
     "too-large": "The findings file is larger than the size limit, so it was not read.",
     "unreadable": "The findings file is not a findings.json file that can be read.",
 }
+# One plain line per reason code for the run's notice.
+SHORT_REASONS = {
+    "no-review-run": "the released review run was not found before the wait ran out",
+    "no-artefact": "the released review run uploaded no findings",
+    "review-workflow-changed": "this pull request changes the released review workflow",
+    "base-not-default": "this pull request does not target the default branch",
+    "bad-artefact": "the released review's findings could not be read",
+    "api-failed": "the GitHub API did not answer",
+    "missing": "a findings file was not found",
+    "too-large": "a findings file is over the size limit",
+    "unreadable": "a findings file could not be read",
+}
 SIDES = {"released": "the released version", "candidate": "this pull request's version"}
 
 
@@ -83,8 +103,23 @@ class ConfigError(Exception):
 # Reading one findings.json
 # ---------------------------------------------------------------------------------------------------------------------
 
+def read_stamp(path):
+    """(version, commit) of the EIP build that wrote the findings file, each None unless in its exact form."""
+    try:
+        p = Path(path)
+        if not p.is_file() or p.stat().st_size > FINDINGS_CAP:
+            return None, None
+        doc = json.loads(p.read_bytes().decode("utf-8"), parse_constant=bc._pub._reject_constant)
+    except (OSError, ValueError, RecursionError, UnicodeDecodeError, TypeError):
+        return None, None
+    eip = doc.get("eip") if isinstance(doc, dict) else None
+    eip = eip if isinstance(eip, dict) else {}
+    return _plain(eip.get("version"), VERSION), _plain(eip.get("commit"), COMMIT)
+
+
 def read_findings(path):
     """(records by fingerprint, not compared count, partial, None) for a readable file, or (None, 0, False, reason code).
+    `read_stamp` reads the file's `eip` block: (version, commit), each None unless it has its exact form.
 
     A record holds only values in their exact forms: the fingerprint, the rule id (or None), the finding id (only to look up
     the catalogue), the severity (or None), the file (or None) and the line (or None). Suppressed findings are left out, as
@@ -174,9 +209,13 @@ def _sort_key(item):
     return (order.get(item["severity"], 4), item["file"] or "", item["line"] or 0, item["rule"] or "", item["fingerprint"])
 
 
-def compare(released_path, candidate_path, catalogue, released_reason=None):
-    """The JSON summary of the two files. `released_reason` is the reason code that the fetch mode wrote, if any."""
+def compare(released_path, candidate_path, catalogue, released_reason=None, head_sha=None):
+    """The JSON summary of the two files. `released_reason` is the reason code that the fetch mode wrote, if any;
+    `head_sha` is the pull request's head commit from the trusted event."""
+    version, commit = read_stamp(released_path) if released_reason not in REASONS else (None, None)
     summary = {"kind": KIND, "schemaVersion": SCHEMA_VERSION, "status": "compared", "reason": None, "side": None,
+               "released": {"version": version, "commit": commit},
+               "candidate": {"headSha": head_sha if isinstance(head_sha, str) and COMMIT.fullmatch(head_sha) else None},
                "counts": None, "partial": [], "onlyReleased": [], "onlyCandidate": [],
                "truncated": {"onlyReleased": False, "onlyCandidate": False}}
     sides = {}
@@ -219,15 +258,34 @@ def _entry_line(item):
     return f"- {rule}: {title}. Severity: {item['severityWords']}. {where[:1].upper() + where[1:]}."
 
 
+def side_names(summary):
+    """Plain names of the two sides, with the release version and the commits when they are known."""
+    rel = summary.get("released") or {}
+    version, commit = rel.get("version"), rel.get("commit")
+    released = "the released version" + (f" {version.split('+')[0]}" if version else "")
+    if commit:
+        released += f" (commit `{commit[:12]}`)"
+    head = (summary.get("candidate") or {}).get("headSha")
+    candidate = "this pull request's version" + (f" (head commit `{head[:12]}`)" if head else "")
+    return released, candidate
+
+
 def render_markdown(summary):
+    released, candidate = side_names(summary)
     out = ["## EIP differential signal", ""]
-    out.append("Compares the findings of the newest EIP release (`EIP review (released)`) with the findings of this pull "
-               "request's own code, both reviewing this pull request with EIP's own policy (`.github/eip/policy.yml`, read from "
-               "the base commit). Findings are matched by their version 2 fingerprint, the finding id that stays the same when "
-               "lines move. This is advisory: a difference never fails the run.")
+    out.append(f"Compares the findings of {released}, run by `EIP review (released)`, with the findings of {candidate}, "
+               "both reviewing this pull request with EIP's own policy (`.github/eip/policy.yml`, read from the base commit). "
+               "Findings are matched by their version 2 fingerprint, the finding id that stays the same when lines move. This "
+               "is advisory: a difference never fails the run.")
+    out.append("")
+    out.append("> **Read the differences as \"since the release\", not \"caused by this pull request\".** This pull request's "
+               "version is the default branch plus this pull request, so the differences include every change to the checks "
+               "that the default branch holds and the release does not. A difference comes from this pull request only when "
+               "it changes the check that reports the rule (its plugin under `review-host/src/`, or the policy defaults); the "
+               "same difference on another open pull request points at the default branch.")
     out.append("")
     if summary["status"] != "compared":
-        side = SIDES.get(summary["side"], "one side")
+        side = {"released": released, "candidate": candidate}.get(summary["side"], "one side")
         out.append(f"> **Not compared.** The findings of {side} are not available. {REASONS[summary['reason']]}")
         out += ["", f"How to read this: [The differential signal]({HOW_TO_READ}).", ""]
         return "\n".join(out)
@@ -235,23 +293,23 @@ def render_markdown(summary):
     out += [
         "| What | Number of findings |",
         "|------|-------------------:|",
-        f"| Reported by the released version | {c['released']} |",
-        f"| Reported by this pull request's version | {c['candidate']} |",
+        f"| Reported by {released} | {c['released']} |",
+        f"| Reported by {candidate} | {c['candidate']} |",
         f"| Reported by both | {c['both']} |",
-        f"| Possible regression: the released version reports these and the changed checks no longer do | {c['onlyReleased']} |",
-        f"| New in this change: a new check or a false positive | {c['onlyCandidate']} |",
+        f"| No longer reported since the release: the released version reports these, this pull request's version does not | {c['onlyReleased']} |",
+        f"| New since the release: only this pull request's version reports these | {c['onlyCandidate']} |",
         f"| Not compared, because they carry no version 2 fingerprint (released, this pull request) | {c['notComparedReleased']}, {c['notComparedCandidate']} |",
         "",
     ]
     for side in summary["partial"]:
         out += [f"> The findings file of {SIDES[side]} holds more than {FINDINGS_MAX:,} findings; only the first {FINDINGS_MAX:,} were compared.", ""]
     sections = (
-        ("onlyReleased", "Possible regression: the changed checks no longer report these",
-         "The released version reports these findings and this pull request's version does not. Either the pull request "
-         "fixes what they point at, or a changed check misses them; check which before merging."),
-        ("onlyCandidate", "New in this change: a new check or a false positive",
-         "Only this pull request's version reports these findings. Either the pull request adds or sharpens a check, or a "
-         "changed check reports something it should not."),
+        ("onlyReleased", "No longer reported since the release",
+         "The released version reports these findings and this pull request's version does not. Either the code they point "
+         "at is fixed, or a check changed since the release misses them; check which before merging."),
+        ("onlyCandidate", "New since the release",
+         "Only this pull request's version reports these findings. Either a check added or sharpened since the release "
+         "reports them, or a changed check reports something it should not."),
     )
     for key, heading, intro in sections:
         if not c[key]:
@@ -300,7 +358,7 @@ def fetch(gh, environ, out_path, sleep=time.sleep, clock=time.monotonic):
     deadline = clock() + wait
     work_dir = Path(out_path).parent
     work_dir.mkdir(parents=True, exist_ok=True)
-    default_blob, no_artefact = None, 0
+    default_blob, no_artefact, api_failed = None, 0, 0
     while True:
         try:
             if default_blob is None:
@@ -310,6 +368,7 @@ def fetch(gh, environ, out_path, sleep=time.sleep, clock=time.monotonic):
             Path(out_path).write_bytes(data)
             return None
         except bc.Rejected as err:
+            api_failed = 0
             code = err.code
             if code == "no-artefact":
                 no_artefact += 1
@@ -319,6 +378,9 @@ def fetch(gh, environ, out_path, sleep=time.sleep, clock=time.monotonic):
                 return code if code in REASONS else "bad-artefact"
         except (RuntimeError, ValueError, OSError):
             code = "api-failed"
+            api_failed += 1
+            if api_failed >= API_FAILED_RETRIES:
+                return code
         if clock() + poll > deadline:
             return code
         sleep(poll)
@@ -341,6 +403,7 @@ def main(argv=None, environ=None, gh=None):
     c.add_argument("--released-status", default="")
     c.add_argument("--markdown", required=True)
     c.add_argument("--json", required=True)
+    c.add_argument("--head-sha", default="")
     args = parser.parse_args(argv)
     try:
         if args.mode == "fetch":
@@ -355,15 +418,15 @@ def main(argv=None, environ=None, gh=None):
             except OSError:
                 text = ""
             reason = text if text in REASONS else None
-        summary = compare(args.released, args.candidate, bc.load_catalogue(), reason)
+        summary = compare(args.released, args.candidate, bc.load_catalogue(), reason, args.head_sha)
         Path(args.json).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         Path(args.markdown).write_text(render_markdown(summary), encoding="utf-8")
         if summary["status"] == "compared":
             counts = summary["counts"]
-            print(f"::notice title=EIP differential signal::{counts['onlyReleased']} possible regression(s), "
-                  f"{counts['onlyCandidate']} new in this change, {counts['both']} reported by both.")
+            print(f"::notice title=EIP differential signal::Since the release: {counts['onlyReleased']} no longer reported, "
+                  f"{counts['onlyCandidate']} new, {counts['both']} reported by both.")
         else:
-            print(f"::notice title=EIP differential signal::Not compared ({summary['reason']}).")
+            print(f"::notice title=EIP differential signal::Not compared: {SHORT_REASONS[summary['reason']]}.")
         return 0
     except (ConfigError, bc.ConfigError, OSError) as err:
         print(f"::error title=EIP differential signal::{err}", file=sys.stderr)

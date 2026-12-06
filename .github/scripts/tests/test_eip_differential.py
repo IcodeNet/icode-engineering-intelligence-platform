@@ -42,12 +42,15 @@ class Files:
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
 
-    def write(self, name, findings=None, raw=None):
+    def write(self, name, findings=None, raw=None, eip=None):
         path = self.dir / name
         if raw is not None:
             path.write_bytes(raw if isinstance(raw, bytes) else raw.encode("utf-8"))
         else:
-            path.write_text(json.dumps({"schemaVersion": "1.6", "findings": findings}), encoding="utf-8")
+            doc = {"schemaVersion": "1.6", "findings": findings}
+            if eip is not None:
+                doc["eip"] = eip
+            path.write_text(json.dumps(doc), encoding="utf-8")
         return str(path)
 
 
@@ -164,13 +167,44 @@ class CompareTests(unittest.TestCase):
         s = self.run_compare([finding(1, rule="SecretScan", file="", line=None, severity="Blocker")],
                              [finding(2, rule="Arch", file="src/core/a.cs", line=None, severity="Info")])
         md = diff.render_markdown(s)
-        self.assertIn("Possible regression: the changed checks no longer report these", md)
-        self.assertIn("New in this change: a new check or a false positive", md)
+        self.assertIn("### No longer reported since the release", md)
+        self.assertIn("### New since the release", md)
+        self.assertNotIn("Possible regression", md)
         self.assertIn("version 2 fingerprint, the finding id that stays the same when lines move", md)
         self.assertIn("No file (the finding is about the whole pull request)", md)
         self.assertIn("(no line: the finding is about the whole file)", md)
         self.assertIn("Info (for information only)", md)
         self.assertIn(diff.HOW_TO_READ, md)
+
+
+class SideNameTests(unittest.TestCase):
+    def setUp(self):
+        self.files = Files()
+        self.addCleanup(self.files.tmp.cleanup)
+
+    def test_summary_names_the_release_and_the_head_commit_and_says_since_the_release(self):
+        commit = "ee6d29104b661cd4f525cf352383602bd8030d89"
+        r = self.files.write("r.json", [finding(1)], eip={"version": "1.7.0+ee6d29104b66", "commit": commit})
+        c = self.files.write("c.json", [finding(2)])
+        s = diff.compare(r, c, CATALOGUE, None, HEAD)
+        self.assertEqual(s["released"], {"version": "1.7.0+ee6d29104b66", "commit": commit})
+        self.assertEqual(s["candidate"], {"headSha": HEAD})
+        md = diff.render_markdown(s)
+        self.assertIn("the released version 1.7.0 (commit `ee6d29104b66`)", md)
+        self.assertIn(f"this pull request's version (head commit `{HEAD[:12]}`)", md)
+        self.assertIn("every change to the checks that the default branch holds and the release does not", md)
+
+    def test_hostile_or_missing_stamps_are_left_out(self):
+        r = self.files.write("r.json", [finding(1)], eip={"version": "1.7.0`<img src=x>", "commit": "@admin"})
+        s = diff.compare(r, self.files.write("c.json", []), CATALOGUE, None, "not-a-sha")
+        self.assertEqual((s["released"], s["candidate"]), ({"version": None, "commit": None}, {"headSha": None}))
+        md = diff.render_markdown(s)
+        self.assertNotIn("<img", md)
+        self.assertNotIn("@admin", md)
+        self.assertIn("the released version, run by", md)
+        self.assertIn("this pull request's version, both", md)
+        s = diff.compare(str(self.files.dir / "none.json"), self.files.write("c.json", []), CATALOGUE, None, HEAD)
+        self.assertIn("not available", diff.render_markdown(s))
 
 
 class FakeGh:
@@ -295,8 +329,15 @@ class FetchTests(unittest.TestCase):
     def test_another_base_branch_and_api_failures(self):
         reason, _, clock = self.fetch(fake_gh(), dict(ENV, EIP_BASE_REF="release/1.x"))
         self.assertEqual((reason, clock.sleeps), ("base-not-default", []))
-        reason, _, _ = self.fetch(fake_gh(runs=lambda: RuntimeError("boom")))
+        reason, _, clock = self.fetch(fake_gh(runs=lambda: RuntimeError("boom")))
         self.assertEqual(reason, "api-failed")
+        self.assertEqual(len(clock.sleeps), diff.API_FAILED_RETRIES - 1)  # gives up after consecutive failures
+
+    def test_a_single_api_failure_is_retried(self):
+        answers = iter([RuntimeError("boom"), {"workflow_runs": [released_run()]}])
+        reason, data, clock = self.fetch(fake_gh(runs=lambda: next(answers)))
+        self.assertIsNone(reason)
+        self.assertEqual(clock.sleeps, [10])
 
     def test_wiring_faults(self):
         for name, value in (("EIP_HEAD_SHA", "main"), ("EIP_PR_NUMBER", "0"), ("EIP_REVIEW_WORKFLOW", "../x.yml"),
@@ -315,7 +356,7 @@ class MainTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             code = diff.main(["compare", "--released", r, "--candidate", c, "--markdown", str(md), "--json", str(js)])
         self.assertEqual(code, 0)
-        self.assertIn("1 possible regression(s), 1 new in this change", out.getvalue())
+        self.assertIn("Since the release: 1 no longer reported, 1 new, 0 reported by both.", out.getvalue())
         self.assertEqual(json.loads(js.read_text())["kind"], "eip-differential")
         self.assertTrue(md.read_text().startswith("## EIP differential signal"))
 
@@ -325,10 +366,11 @@ class MainTests(unittest.TestCase):
         status = files.dir / "status.txt"
         status.write_text("no-artefact\n")
         md, js = files.dir / "s.md", files.dir / "s.json"
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as out:
             code = diff.main(["compare", "--released", str(files.dir / "none.json"), "--candidate", str(files.dir / "none.json"),
                               "--released-status", str(status), "--markdown", str(md), "--json", str(js)])
         self.assertEqual(code, 0)
+        self.assertIn("Not compared: the released review run uploaded no findings.", out.getvalue())
         self.assertEqual(json.loads(js.read_text())["reason"], "no-artefact")
 
     def test_fetch_writes_the_status(self):

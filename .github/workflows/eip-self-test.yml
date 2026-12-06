@@ -652,6 +652,7 @@ jobs:
         shell: bash
         env:
           CANDIDATE: ${{ steps.eip.outputs.findings-path }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           d="${RUNNER_TEMP}/eip-differential"
@@ -660,7 +661,8 @@ jobs:
             --released-status "${d}/released-status.txt" \
             --candidate "${CANDIDATE}" \
             --markdown "${d}/differential.md" \
-            --json "${d}/differential.json"
+            --json "${d}/differential.json" \
+            --head-sha "${HEAD_SHA}"
           cat "${d}/differential.md" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload the differential summary
