@@ -5,10 +5,22 @@
 # signals) and "What is EIP?", then the rest of report.md. A comment over the size budget has its Findings list cut (eip_comment_budget.py).
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
+# EIP_COMMENT_KEY (optional) names the review in the marker, so two reviews of one pull request keep a sticky comment each:
+# empty gives the default marker <!-- REVIEW_HOST_REPORT -->, a key of letters, digits and '-' (at most 40 characters) gives
+# <!-- REVIEW_HOST_REPORT:<key> --> (the same rule as eip_comment_marker.py). Any other key fails the script. The "." after
+# the filter keeps a trailing newline in the key from being dropped by the command substitution, so it is refused too.
 set -euo pipefail
+comment_key="${EIP_COMMENT_KEY:-}"
+if [[ -z "${comment_key}" ]]; then
+  marker='<!-- REVIEW_HOST_REPORT -->'
+elif (( ${#comment_key} <= 40 )) && [[ "$(printf '%s' "${comment_key}" | LC_ALL=C tr -d 'A-Za-z0-9-'; echo .)" == "." ]]; then
+  marker="<!-- REVIEW_HOST_REPORT:${comment_key} -->"
+else
+  echo "::error title=EIP comment key::the comment key must be letters, digits and '-', at most 40 characters" >&2
+  exit 1
+fi
 [[ -f report.md ]] || exit 0
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-marker='<!-- REVIEW_HOST_REPORT -->'
 # report_part <block|rest>: the walkthrough section of report.md (the lines between its start and end markers), or report.md
 # without it. Only a whole-line start marker followed by a whole-line end marker makes a section; otherwise block is empty
 # and rest is report.md as it is. A trailing carriage return is ignored when the markers are matched.
@@ -535,6 +547,16 @@ PY
   fi
   echo ""
 } > pr-comment.md
+# A keyed comment carries no "EIP Review Report": EIP 1.7.0 and earlier take any bot comment with that text for their own
+# comment, so a review of such a release would overwrite or delete it. The report title line becomes "# EIP review (<key>)",
+# and any other occurrence becomes "EIP review report" (eip_comment_marker.without_legacy_signature does the same). The key is
+# validated above (letters, digits and '-'), so it is safe in the sed replacement. Those releases also take any comment that
+# contains the default marker, and a finding's file path reaches report.md as a code span that keeps "<", so after the first
+# line every "<!-- REVIEW_HOST_REPORT" (the default marker and the marker of any key) becomes "&lt;!-- REVIEW_HOST_REPORT".
+if [[ -n "${comment_key}" ]]; then
+  sed -i -e "s/^# EIP Review Report\r\{0,1\}\$/# EIP review (${comment_key})/" -e 's/EIP Review Report/EIP review report/g' \
+    -e '2,$ s/<!-- REVIEW_HOST_REPORT/\&lt;!-- REVIEW_HOST_REPORT/g' pr-comment.md
+fi
 # Keep the comment under the GitHub comment limit: a long Findings list is cut at a whole finding, with one line that counts the
 # rest (eip_comment_budget.py). A comment within the budget is left as it is, and report.md is never changed.
 if [[ -n "$python_bin" ]]; then

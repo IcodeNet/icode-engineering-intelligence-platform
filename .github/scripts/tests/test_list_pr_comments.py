@@ -51,17 +51,17 @@ class ListPrCommentsTests(unittest.TestCase):
         self.assertEqual(info["calls"][0]["params"],
                          {"owner": "acme-co", "repo": "acme-orders-web", "issue_number": 42, "per_page": 100})
 
-    def test_keeps_only_the_author_type_and_the_body(self):
+    def test_keeps_only_the_author_type_login_and_the_body(self):
         _, written = self.run_script([
             {"id": 1, "html_url": "https://github.example/c/1", "user": {"login": "someone", "type": "User"}, "body": "hello"},
             {"id": 2, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": "<!-- REVIEW_HOST_REPORT -->"},
         ])
-        self.assertEqual(written, [{"userType": "User", "body": "hello"},
-                                   {"userType": "Bot", "body": "<!-- REVIEW_HOST_REPORT -->"}])
+        self.assertEqual(written, [{"userType": "User", "login": "someone", "body": "hello"},
+                                   {"userType": "Bot", "login": "github-actions[bot]", "body": "<!-- REVIEW_HOST_REPORT -->"}])
 
     def test_a_deleted_author_and_an_empty_body_become_empty_strings(self):
         _, written = self.run_script([{"user": None, "body": None}, {"body": "x"}])
-        self.assertEqual(written, [{"userType": "", "body": ""}, {"userType": "", "body": "x"}])
+        self.assertEqual(written, [{"userType": "", "login": "", "body": ""}, {"userType": "", "login": "", "body": "x"}])
 
     def test_no_comments_writes_an_empty_list(self):
         _, written = self.run_script([])

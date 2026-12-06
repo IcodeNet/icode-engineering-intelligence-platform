@@ -167,6 +167,7 @@ A pull request from a fork has a read-only token, so the review job skips the co
 |-----------------|---------|--------|
 | `eip-ref` | none (required) | EIP ref that supplies the publisher script; use the pin of the review workflow |
 | `artifact-prefix` | `eip` | The `artifact-prefix` of the review workflow: the report and run summary are read from `<prefix>-report` and `<prefix>-run-summary` |
+| `comment-key` | empty | The `comment-key` of the review workflow, so the fork comment carries the same marker and updates only that review's comment (see [Two reviews on one pull request](#two-reviews-on-one-pull-request)) |
 | `eip-repo-token` (secret) | none | Read access to a private EIP repository, as for the review workflow |
 
 - **Permissions.** The caller grants `actions: read` and `pull-requests: write` and nothing else; the called workflow requests the same two. There is no contents write, no checks and no secret.
@@ -193,6 +194,38 @@ jobs:
 - **Why use it.** A self-hosted runner can reach a model server on the same machine, for example Ollama (see [Ollama](ai-providers.md#ollama-local-models)), so the redacted diff stays on that machine.
 - **Security.** GitHub advises against self-hosted runners for public repositories, because a pull request from a fork can run code on the runner. The review job checks the pull request out as data and runs only the Review Host that it builds or downloads from `eip-ref` outside the workspace, but the runner itself still takes the job. On a self-hosted runner the job holds the `GITHUB_TOKEN` and, when set, the AI keys (pull request runs only), `baseline-token`, the storage connection string and `azure-devops-pat`, so a compromised runner exposes them. A persistent runner keeps files, caches and processes between jobs, so one run can influence the next. Use ephemeral runners (a fresh machine or container for each job) that are dedicated to the repository, in a runner group that only trusted repositories can use, with no credentials on the machine beyond the job. Prefer self-hosted runners for private repositories.
 - **Coverage.** Covered by structure tests of the input and the expression; no run on a self-hosted runner is part of CI ([Verification status](verification-status.md)).
+
+### Two reviews on one pull request
+
+Each review keeps one sticky comment, which it finds again by a hidden marker (an HTML comment that GitHub does not show) on the comment's first line. Two callers of the workflow on the same pull request, for example a gating review and an advisory review with another policy, would find the same comment and replace each other's report on every run. Give each caller its own `comment-key` and each keeps its own comment.
+
+| Input | Default | Effect |
+|-------|---------|--------|
+| `comment-key` | empty | Names this review in the marker. Empty: `<!-- REVIEW_HOST_REPORT -->`, the marker of every earlier release, so an existing comment is found and updated after an upgrade. A key: `<!-- REVIEW_HOST_REPORT:<key> -->`. Letters, digits and `-`, at most 40 characters; any other value fails the run early. Needs `engine: reviewhost`. |
+| `sarif-category` | `eip-review` | Code Scanning category of the SARIF upload (SARIF is the results file format that Code Scanning reads; the upload shows the findings as annotations on the diff). Code Scanning keeps one analysis per category and commit, so two reviews in one category replace each other's annotations. Letters, digits, `.`, `_`, `-` and `/`, at most 100 characters; any other value fails the run early. An input of the reusable workflow only; the composite action uploads nothing, and the upload step in [Use as a step](#13-use-as-a-step) shows `eip-review`, which the caller can change. |
+| `risk-label` | `true` | `false` skips the `eip-risk-*` label. A pull request carries one such label, so set `false` on the review whose risk tier should not decide it. |
+
+```yaml
+jobs:
+  eip:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<ref>
+    with:
+      eip-ref: <ref>
+  eip-advisory:
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<ref>
+    with:
+      eip-ref: <ref>
+      policy-path: .github/eip/advisory-policy.yml
+      artifact-prefix: eip-advisory
+      comment-key: advisory
+      sarif-category: eip-advisory
+      risk-label: false
+```
+
+- **What each review finds.** A review updates or deletes only comments that `github-actions[bot]` wrote and whose first line is its own marker. A review with no key also takes over a bot comment of the oldest layout, which carries the title "EIP Review Report" and no marker at all. No marker is a prefix of another, so two reviews with different keys never touch each other's comment, and a person's comment that quotes a marker is left alone.
+- **Next to EIP 1.7.0 or earlier.** Those releases take any bot comment that contains "EIP Review Report" for their own. They also take any comment that contains the default marker. A keyed comment therefore contains neither: its report title reads `# EIP review (<key>)`, any other occurrence reads "EIP review report", and a marker after the first line (for example in a file name) is written `&lt;!-- REVIEW_HOST_REPORT`. A review of an older release, which has no key, then leaves the keyed comment alone.
+- **Changing the key.** A review that changes its key starts a new comment and leaves the comment with the old marker in place; delete that one by hand.
+- **Keep the rest apart too.** Give each caller its own `artifact-prefix`, so the artefacts of the two runs keep their names, and set the same key on the [fork comment publisher](#fork-pull-requests) of each review. Give each its own `sarif-category`, so each keeps its Code Scanning annotations, and set `risk-label: false` on all but one, so one review decides the label; with the defaults, the review that finishes last sets both.
 
 ---
 
