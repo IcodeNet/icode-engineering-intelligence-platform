@@ -27,13 +27,16 @@ public static class PolicySecretMasker
         new(@"github_pat_[A-Za-z0-9_]{20,}", RegexOptions.CultureInvariant, MatchTimeout),
         new(@"xox[abprs]-[A-Za-z0-9-]{10,}", RegexOptions.CultureInvariant, MatchTimeout),
         new(@"-----BEGIN [A-Z ]*PRIVATE KEY-----", RegexOptions.CultureInvariant, MatchTimeout),
-        new(@"sk-[A-Za-z0-9_-]{16,}", RegexOptions.CultureInvariant, MatchTimeout),
+        new(@"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}", RegexOptions.CultureInvariant, MatchTimeout),
         new(@"bearer\s+[A-Za-z0-9._~+/=-]{8,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout),
         new(@"(accountkey|sharedaccesskey|password|pwd|secret)\s*=\s*[^;\s]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout),
         new(@"(?<=://)[^/@\s]+(?=@)", RegexOptions.CultureInvariant, MatchTimeout),
-        new(@"(?<=[?&](token|access_token|key|apikey|api_key|sig|signature|code|password)=)[^&\s#]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout),
-        new(@"(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}", RegexOptions.CultureInvariant, MatchTimeout)
+        new(@"(?<=[?&](token|access_token|key|apikey|api_key|sig|signature|code|password)=)[^&\s#]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout)
     ];
+
+    // A long run of letters and digits is hidden when it holds at least one of each. The run is matched on its own and the mix is checked in code, so the work is linear in the
+    // length of the text; lookaheads that scan the rest of the run from every start position would make it quadratic.
+    private static readonly Regex LongRun = new(@"[A-Za-z0-9]{32,}", RegexOptions.CultureInvariant, MatchTimeout);
 
     private static readonly Regex KeyLike = new(
         @"(secret|passw(or)?d|credential|connectionstring|api[-_]?key|access[-_]?key|private[-_]?key|(token|key|pat)$)",
@@ -61,12 +64,12 @@ public static class PolicySecretMasker
         }
     }
 
-    /// <summary>A note or message with control characters stripped and credential shapes hidden; the text is not cut.</summary>
+    /// <summary>A note or message with invisible and control characters stripped (<see cref="TextNormaliser.StripInvisibleCharacters"/> first) and credential shapes hidden; the text is not cut.</summary>
     public static string Hide(string text)
     {
         try
         {
-            return ReplaceShapes(PolicyLoader.StripUnsafeCharacters(text));
+            return ReplaceShapes(PolicyLoader.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(text)));
         }
         catch (RegexMatchTimeoutException)
         {
@@ -78,6 +81,21 @@ public static class PolicySecretMasker
     {
         foreach (var shape in Shapes)
             text = shape.Replace(text, Mask);
-        return text;
+        return LongRun.Replace(text, match => IsMixed(match.ValueSpan) ? Mask : match.Value);
+    }
+
+    private static bool IsMixed(ReadOnlySpan<char> run)
+    {
+        bool digit = false, letter = false;
+        foreach (var c in run)
+        {
+            if (char.IsAsciiDigit(c))
+                digit = true;
+            else
+                letter = true;
+            if (digit && letter)
+                return true;
+        }
+        return false;
     }
 }

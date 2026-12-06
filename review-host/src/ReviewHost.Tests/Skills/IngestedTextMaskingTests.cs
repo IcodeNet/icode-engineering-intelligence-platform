@@ -8,7 +8,8 @@ namespace ReviewHost.Tests.Skills;
 
 /// <summary>
 /// Text carried from scanner SARIF into findings is stripped of invisible characters, masked and only then cut, so a credential that a secret scanner
-/// echoes in a message or a snippet reaches no artefact. Secret tags are matched on their letters and digits, lower-case, and every tag is read.
+/// echoes in a message or a snippet reaches no artefact. The rule id is kept as the scanner wrote it, because it is part of the finding fingerprint. Secret tags are
+/// matched on their letters and digits, lower-case, and every tag is read.
 /// </summary>
 public class IngestedTextMaskingTests : IDisposable
 {
@@ -124,22 +125,103 @@ public class IngestedTextMaskingTests : IDisposable
     [Fact]
     public void ALongTextWithNoWhitespace_BecomesTheMask()
     {
-        var cleaned = SarifIngest.Clean(new string('a', IngestLimits.MaxMessageLength * 10 + 1), IngestLimits.MaxMessageLength);
+        var cleaned = SarifIngest.Clean(new string('a', IngestLimits.MaxMaskInputLength + 1), IngestLimits.MaxMessageLength);
         Assert.Equal(PolicySecretMasker.Mask + "...", cleaned);
+    }
+
+    [Fact]
+    public void ALongText_IsTakenBackToTheMaskInputBoundBeforeMasking()
+    {
+        Assert.Equal(2000, IngestLimits.MaxMaskInputLength);
+        // A key placed after the bound is dropped with the rest of the text, not masked and then cut.
+        var text = string.Concat(Enumerable.Repeat("word ", IngestLimits.MaxMaskInputLength / 5)) + FakeKey;
+        var cleaned = SarifIngest.Clean(text, IngestLimits.MaxMessageLength);
+        Assert.DoesNotContain("AKIA", cleaned);
+        Assert.EndsWith("...", cleaned);
+        Assert.True(cleaned.Length <= IngestLimits.MaxMessageLength + 3);
+    }
+
+    [Fact]
+    public void TheRuleId_IsNotMasked_SoTheFingerprintIsStable()
+    {
+        // A rule id that looks like a long mixed run is kept: masking it would change the finding rule and its fingerprint.
+        var ruleId = "rule-" + string.Concat(Enumerable.Repeat("a1", 20));
+        var finding = Assert.Single(Ingest(Sarif("semgrep", "Possible issue", ruleId: ruleId), "deps"));
+        Assert.Equal("deps." + ruleId, finding.Rule);
+        Assert.Equal(SarifIngest.BuildRule("deps", ruleId), finding.Rule);
+    }
+
+    [Fact]
+    public void ARuleIdUsedAsTheMessage_IsMaskedInTheMessageOnly()
+    {
+        var ruleId = "rule-" + string.Concat(Enumerable.Repeat("a1", 20));
+        var sarif = Sarif("semgrep", "", ruleId: ruleId).Replace("\"message\":{\"text\":\"\"}", "\"message\":{}").Replace(",\"shortDescription\":{\"text\":\"Description \"}", "");
+        Assert.DoesNotContain("shortDescription", sarif);
+        var finding = Assert.Single(Ingest(sarif, "deps"));
+        Assert.Equal("deps." + ruleId, finding.Rule);
+        Assert.DoesNotContain("a1a1a1a1", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("src/web/config.ts?token=abc")]
+    [InlineData("src/web/config.ts#L3")]
+    public void AnArtifactUriWithAQueryOrAFragment_IsRefused(string uri)
+    {
+        var plain = Sarif("semgrep", "Possible issue");
+        Assert.Contains(Ingest(plain, "deps"), f => f.Rule == "deps.generic-api-key");
+
+        var sarif = plain.Replace("\"uri\":\"src/web/config.ts\"", $"\"uri\":\"{uri}\"");
+        Assert.Contains(uri, sarif);
+        Assert.DoesNotContain(Ingest(sarif, "deps"), f => f.Rule == "deps.generic-api-key");
+    }
+
+    [Fact]
+    public void Hide_IsLinearOnLongInput()
+    {
+        // Each case would take seconds (or hit the match timeout and return the mask) if the long-run shape scanned the rest of the run from every start position.
+        var letters = new string('a', 100_000);
+        var words = string.Concat(Enumerable.Repeat(new string('b', 31) + " ", 3_000));
+        var mixed = letters + "1";
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(letters, PolicySecretMasker.Hide(letters));
+        Assert.Equal(words, PolicySecretMasker.Hide(words));
+        Assert.Equal(PolicySecretMasker.Mask, PolicySecretMasker.Hide(mixed));
+        watch.Stop();
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"Hide took {watch.Elapsed.TotalMilliseconds} ms");
+    }
+
+    [Fact]
+    public void Hide_MasksALongMixedRunAndKeepsAnUnmixedOne()
+    {
+        var digits = new string('7', 40);
+        var mixed = string.Concat(Enumerable.Repeat("a1", 16));
+        Assert.Equal($"id {digits} and ***.", PolicySecretMasker.Hide($"id {digits} and {mixed}."));
+        Assert.Equal("short a1b2c3", PolicySecretMasker.Hide("short a1b2c3"));
+    }
+
+    [Fact]
+    public void Hide_MasksAnSkKeyOnlyAtAWordStart()
+    {
+        var tail = new string('a', 20);
+        Assert.Equal("key ***", PolicySecretMasker.Hide("key sk-" + tail));
+        Assert.Equal("(***)", PolicySecretMasker.Hide("(sk-" + tail + ")"));
+        Assert.Equal("risk-" + tail, PolicySecretMasker.Hide("risk-" + tail));
+        Assert.Equal("task-" + tail, PolicySecretMasker.Hide("task-" + tail));
     }
 
     [Fact]
     public void InvisibleCharactersInsideAKey_AreStrippedBeforeMasking()
     {
-        var split = FakeKey[..8] + "​" + FakeKey[8..];
+        var split = FakeKey[..8] + "\u200B" + FakeKey[8..];
         Assert.DoesNotContain("AKIA", SarifIngest.Clean($"found {split} here", IngestLimits.MaxMessageLength));
     }
 
     [Theory]
-    [InlineData("sec​ret")]
+    [InlineData("sec\u200Bret")]
     [InlineData("SeCrEt")]
     [InlineData("a-sec.ret-scan")]
-    [InlineData("s­ecrets")]
+    [InlineData("s\u00ADecrets")]
     public void ASecretTag_IsRecognisedWhateverSeparatesItsLetters(string tag)
     {
         var tags = JsonSerializer.Serialize(new[] { "security", tag });
@@ -153,7 +235,7 @@ public class IngestedTextMaskingTests : IDisposable
         Assert.Equal(65, tags.Count);
         Assert.True(Assert.Single(Ingest(Sarif("scan", "Possible credential", tagsJson: JsonSerializer.Serialize(tags)), "deps")).IsSecret);
 
-        var many = Enumerable.Range(0, 5000).Select(i => "junk" + i).Append("sec​ret").ToList();
+        var many = Enumerable.Range(0, 5000).Select(i => "junk" + i).Append("sec\u200Bret").ToList();
         Assert.True(Assert.Single(Ingest(Sarif("scan", "Possible credential", tagsJson: JsonSerializer.Serialize(many)), "deps")).IsSecret);
     }
 
