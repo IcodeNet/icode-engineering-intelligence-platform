@@ -5,8 +5,10 @@ Subcommands:
   plan    check the repository list and print the owner and the repository names for the App token
   fetch   for each repository, list the completed runs of the review workflow in the window, download only the
           ``<prefix>-dashboard-record`` artefacts of those runs, validate each record and write the accepted ones to
-          ``<dest>/<owner>/<repo>/<runId>-<attempt>.json``; refusals go to the job summary with a reason
-  merge   validate the staged records again, copy them into the output folder and write ``index.json``
+          ``<dest>/<owner>/<repo>/<runId>-<attempt>.json``; refusals go to the job summary with a reason. It also
+          lists the newest runs of the review workflow in the window, in any status, and writes them to
+          ``<dest>/<owner>/<repo>/runs.json``
+  merge   validate the staged records and run lists again, copy them into the output folder and write ``index.json``
 
 Records are untrusted data; docs/dashboard-aggregate.md lists the caps and checks. Nothing in a record is run,
 opened or fetched. Python 3 standard library plus ``gh`` (REST only).
@@ -54,6 +56,16 @@ ENUMS = {"event": ("pull_request", "merge_group", "other"), "riskTier": ("Low", 
 GATE_RESULTS = {"pass": True, "fail": False, "advisory": None}
 KINDS = ("default-branch", "merge-queue", "pull-request", "fork", "other")
 FILE_CAP = 4 * RECORD_CAP
+RUNS_FILE = "runs.json"
+MAX_RECENT_RUNS = 50
+RUNS_CAP = 256 * 1024
+RUN_STATUSES = {"queued": "queued", "requested": "queued", "pending": "queued", "waiting": "queued",
+                "in_progress": "in_progress", "completed": "completed"}
+CONCLUSIONS = ("success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped",
+               "action_required", "stale")
+FAILURES = ("failure", "cancelled", "timed_out", "startup_failure")
+RUN_KEYS = ("id", "attempt", "status", "conclusion", "createdAt", "updatedAt")
+RUNS_KEYS = ("schemaVersion", "repository", "listedAt", "days", "capped", "runs")
 
 
 class AggregateError(Exception):
@@ -375,6 +387,116 @@ def list_records(gh, repo, prefix, runs, capped):
     return found
 
 
+def utc(value):
+    """An ISO 8601 time with a zone as a canonical UTC string, or None."""
+    when = parse_time(value)
+    return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if when else None
+
+
+def whole(value, low, high):
+    """True for an int (not a bool) from low to high."""
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def run_entry(run):
+    """Return a stored run list entry when it has exactly the expected shape, else None."""
+    if not isinstance(run, dict) or set(run) != set(RUN_KEYS):
+        return None
+    run_id, status, conclusion = run["id"], run["status"], run["conclusion"]
+    if not isinstance(run_id, str) or not ID_PATTERN.match(run_id) or int(run_id) == 0:
+        return None
+    if not whole(run["attempt"], 1, MAX_ATTEMPT) or status not in ("queued", "in_progress", "completed"):
+        return None
+    if conclusion is not None and (status != "completed" or not isinstance(conclusion, str)
+                                   or conclusion not in CONCLUSIONS):
+        return None
+    created, updated = utc(run["createdAt"]), utc(run["updatedAt"])
+    if created is None or updated is None or created != run["createdAt"] or updated != run["updatedAt"]:
+        return None
+    return {k: run[k] for k in RUN_KEYS}
+
+
+def run_from_api(item):
+    """Project one workflow run of the Actions API onto a run list entry, or None when a field is invalid."""
+    if not isinstance(item, dict):
+        return None
+    raw_id, status, conclusion = item.get("id"), item.get("status"), item.get("conclusion")
+    if not whole(raw_id, 1, 10 ** 20 - 1):
+        return None
+    status = RUN_STATUSES.get(status) if isinstance(status, str) else None
+    if status != "completed" or not isinstance(conclusion, str) or conclusion not in CONCLUSIONS:
+        conclusion = None
+    return run_entry({"id": str(raw_id), "attempt": item.get("run_attempt"), "status": status,
+                      "conclusion": conclusion, "createdAt": utc(item.get("created_at")),
+                      "updatedAt": utc(item.get("updated_at"))})
+
+
+def newest_runs(runs):
+    """Distinct runs, newest first by creation time and id, at most MAX_RECENT_RUNS."""
+    seen, out = set(), []
+    for run in sorted(runs, key=lambda r: (r["createdAt"], int(r["id"])), reverse=True):
+        if run["id"] not in seen:
+            seen.add(run["id"])
+            out.append(run)
+    return out[:MAX_RECENT_RUNS]
+
+
+def list_recent_runs(gh, repo, workflow, cutoff, days, now):
+    """Return (run list document, number of runs dropped as invalid) for the newest runs created since cutoff."""
+    path = "repos/{}/actions/workflows/{}/runs?created=%3E%3D{}&per_page={}&page=1".format(
+        repo, workflow, cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"), MAX_RECENT_RUNS)
+    data = gh.get_json(path)
+    items = data.get("workflow_runs") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise AggregateError("the listing has no workflow_runs")
+    total = data.get("total_count")
+    # The window holds more runs than the list keeps: the API's total_count says so, or the answer itself is longer.
+    capped = (whole(total, 0, MAX_INT) and total > MAX_RECENT_RUNS) or len(items) > MAX_RECENT_RUNS
+    items = items[:MAX_RECENT_RUNS]
+    runs = [r for r in (run_from_api(i) for i in items) if r is not None]
+    doc = {"schemaVersion": "1.0", "repository": repo,
+           "listedAt": now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": days,
+           "capped": bool(capped), "runs": newest_runs(runs)}
+    return doc, len(items) - len(runs)
+
+
+def validate_runs(doc, repo):
+    """Return the run list document of repo in canonical form, or raise Refused with a reason code."""
+    if not isinstance(doc, dict) or set(doc) != set(RUNS_KEYS):
+        raise Refused("runs-shape")
+    if doc["schemaVersion"] != "1.0":
+        raise Refused("schema-version")
+    if not isinstance(doc["repository"], str) or doc["repository"].lower() != repo.lower():
+        raise Refused("repository-mismatch")
+    if utc(doc["listedAt"]) is None or not whole(doc["days"], 1, 90) or not isinstance(doc["capped"], bool):
+        raise Refused("runs-shape")
+    runs = doc["runs"]
+    if not isinstance(runs, list) or len(runs) > MAX_RECENT_RUNS:
+        raise Refused("runs-too-many")
+    entries = [run_entry(r) for r in runs]
+    if any(e is None for e in entries) or len({e["id"] for e in entries}) != len(entries):
+        raise Refused("runs-invalid")
+    return {"schemaVersion": "1.0", "repository": repo, "listedAt": utc(doc["listedAt"]), "days": doc["days"],
+            "capped": doc["capped"], "runs": newest_runs(entries)}
+
+
+def load_runs(path, repo, quiet=False):
+    """Return the validated run list in path (a regular file, not a symbolic link, at most RUNS_CAP bytes), or None."""
+    path = Path(path)
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            raw = handle.read(RUNS_CAP + 1)
+        if len(raw) > RUNS_CAP:
+            raise Refused("too-large")
+        return validate_runs(json.loads(raw, object_pairs_hook=_no_duplicates, parse_constant=_no_constants), repo)
+    except (Refused, ValueError, RecursionError, OSError) as reason:
+        if not quiet:
+            print("::warning title=EIP dashboard::{}/{} is not used ({})".format(repo, RUNS_FILE, reason))
+        return None
+
+
 def write_if_changed(path, data, root):
     """Write data unless the file already holds it. Returns True when the file changed.
 
@@ -409,11 +531,23 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
         raise AggregateError("review-workflow must be a workflow file name such as eip-review.yml")
     if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 90:
         raise AggregateError("days must be a whole number from 1 to 90")
-    cutoff = (now or datetime.datetime.now(datetime.timezone.utc)) - datetime.timedelta(days=days)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=days)
     counts = {"repositories": len(repos), "accepted": 0, "refused": 0, "repositoriesFailed": 0, "overLimit": 0,
-              "listingsCapped": 0}
+              "listingsCapped": 0, "runsListed": 0, "runsDropped": 0, "runListsFailed": 0}
     refusals = []
     for repo in repos:
+        owner, name = repo.split("/")
+        # The run list has its own failure: it never stops the records of the repository, nor they it.
+        try:
+            recent, dropped = list_recent_runs(gh, repo, workflow, cutoff, days, now)
+        except AggregateError as error:
+            counts["runListsFailed"] += 1
+            refusals.append((repo, "-", "-", "runs-listing-failed: " + clean(str(error))[:120]))
+        else:
+            write_if_changed(Path(dest) / owner / name / RUNS_FILE, encode(recent), dest)
+            counts["runsListed"] += len(recent["runs"])
+            counts["runsDropped"] += dropped
         capped = []
         try:
             runs = list_runs(gh, repo, workflow, cutoff, capped)
@@ -445,7 +579,6 @@ def fetch(repos, prefix, workflow, days, dest, gh, schema, now=None):
                 counts["refused"] += 1
                 refusals.append((repo, artefact["run"], artefact["id"], str(reason)))
                 continue
-            owner, name = repo.split("/")
             target = Path(dest) / owner / name / "{}-{}.json".format(artefact["run"], record["runAttempt"])
             write_if_changed(target, encode({"record": record, "source": source}), dest)
             counts["accepted"] += 1
@@ -512,9 +645,13 @@ def summarise(repo, entries):
 def merge(staged, out, repos, schema):
     """Copy the staged records into out and write out/index.json. Returns counts."""
     staged, out = Path(staged), Path(out)
-    counts = {"written": 0, "unchanged": 0}
+    counts = {"written": 0, "unchanged": 0, "runLists": 0}
     for repo in repos:
         owner, name = repo.split("/")
+        recent = load_runs(staged / owner / name / RUNS_FILE, repo)
+        if recent is not None:
+            write_if_changed(out / owner / name / RUNS_FILE, encode(recent), out)
+            counts["runLists"] += 1
         for entry in load_dir(staged / owner / name, schema, repo):
             if write_if_changed(out / owner / name / entry["name"], encode({"record": entry["record"],
                                                                              "source": entry["source"]}), out):

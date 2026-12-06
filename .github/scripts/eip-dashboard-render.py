@@ -4,10 +4,12 @@
 Reads ``<data>/index.json`` and ``<data>/<owner>/<repo>/<runId>-<attempt>.json`` (written by
 eip-dashboard-aggregate.py) and writes ``site/index.html``: one row per repository with the EIP version, the last
 run, the last gate and where it came from, the risk tier, record and gate counts, fork records, a gate trend over the
-last trusted runs and a stale badge. The page shows counts only, never finding details.
+last trusted runs and a stale badge. A Runs section reads ``<data>/<owner>/<repo>/runs.json`` and shows, per
+repository, the queued and in-progress runs and the failed runs of the review workflow, with the time the runs
+were listed. The page shows counts only, never finding details.
 
 The dataset is untrusted: every string is escaped, no link or markup is taken from it, links to GitHub are built only
-from repository names that match ``owner/name``, and the page carries a Content-Security-Policy that blocks scripts,
+from repository names that match ``owner/name`` and run ids that are digits only, and the page carries a Content-Security-Policy that blocks scripts,
 fonts and every network request. Python 3 standard library only; nothing is fetched.
 """
 import argparse
@@ -33,6 +35,10 @@ GATES = ("pass", "fail", "advisory")
 SOURCES = ("default-branch", "merge-queue", "pull-request")
 TIERS = ("Low", "Medium", "High", "Critical")
 TOTALS = ("gatePass", "gateFail", "gateAdvisory")
+MAX_FAILURE_LINKS = 5
+# Plain words for the conclusions that count as failures; the codes stay in the data only.
+FAILURE_LABELS = {"failure": "failed", "cancelled": "cancelled", "timed_out": "timed out",
+                  "startup_failure": "failed to start"}
 GENERATED = re.compile(r'<p class="generated">[^<]*</p>')
 
 STYLE = """
@@ -47,6 +53,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .pass{background:#dafbe1;color:#116329}.fail{background:#ffebe9;color:#a40e26}
 .advisory{background:#fff8c5;color:#7d4e00}.stale{background:#eaeef2;color:#59636e;margin-left:.4em}
 .none{color:#59636e}
+h2{font-size:1.1rem;margin:2rem 0 .25rem}
 svg.trend rect.pass{fill:#1a7f37}svg.trend rect.fail{fill:#cf222e}svg.trend rect.advisory{fill:#bf8700}
 """.strip()
 
@@ -196,6 +203,68 @@ def render_row(entry, data, now, stale_days, limit):
     return "<tr>" + "".join(cells) + "</tr>"
 
 
+def run_url(repo, run_id):
+    """The Actions page of a run, built only from a validated repository name and an id of digits; else None."""
+    if not valid_repo(repo) or not isinstance(run_id, str) or not agg.ID_PATTERN.match(run_id):
+        return None
+    return "https://github.com/{}/actions/runs/{}".format(repo, run_id)
+
+
+def render_runs_row(repo, doc):
+    name = esc(repo)
+    if doc is None:
+        return ('<tr><td>{}</td><td class="num"><span class="none">-</span></td>'
+                '<td class="num"><span class="none">-</span></td><td class="num"><span class="none">-</span></td>'
+                '<td><span class="none">not listed</span></td><td class="num"><span class="none">-</span></td>'
+                '<td><span class="none">none</span></td></tr>').format(name)
+    runs = doc["runs"]
+    queued = sum(1 for r in runs if r["status"] == "queued")
+    running = sum(1 for r in runs if r["status"] == "in_progress")
+    failures = [r for r in runs if r["status"] == "completed" and r["conclusion"] in agg.FAILURES]
+    links = []
+    for run in failures[:MAX_FAILURE_LINKS]:
+        url = run_url(repo, run["id"])
+        if url:
+            links.append('<a href="{}" rel="noreferrer">Run #{} ({})</a>'.format(
+                esc(url), esc(run["id"]), esc(FAILURE_LABELS[run["conclusion"]])))
+    links_html = ", ".join(links) if links else '<span class="none">none</span>'
+    listed = len(runs)
+    listed_html = "{}{}".format(listed, " (more not shown)" if doc["capped"] else "")
+    _, when_html = fmt_time(doc["listedAt"])
+    return ('<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td>{}</td>'
+            '<td class="num">{}</td><td>{}</td></tr>').format(name, queued, running, len(failures), links_html,
+                                                             esc(listed_html), when_html)
+
+
+def render_runs(entries, data):
+    """The Runs section: one row per index entry with a valid repository name."""
+    rows, newest = [], None
+    for entry in entries:
+        repo = entry.get("repository")
+        if not valid_repo(repo):
+            continue
+        owner, name = repo.split("/")
+        doc = None if Path(data, owner).is_symlink() else agg.load_runs(Path(data) / owner / name / agg.RUNS_FILE,
+                                                                        repo, quiet=True)
+        if doc is not None:
+            when = agg.parse_time(doc["listedAt"])
+            newest = when if newest is None or when > newest else newest
+        rows.append(render_runs_row(repo, doc))
+    _, updated = fmt_time(newest.strftime("%Y-%m-%dT%H:%M:%SZ") if newest else None)
+    note = ('<p class="note">Last updated {updated}: when the runs were last read from GitHub. This section is '
+            'refreshed with the rest of the dashboard data (daily by default); it is not live. For each repository it '
+            'lists the newest {cap} runs of the review workflow started in the lookback window; where there are more '
+            '(&quot;more not shown&quot;), older runs are not counted. Failures counts the listed runs that failed, '
+            'were cancelled, timed out or failed to start (stopped before any job began). Newest failed runs links '
+            'the newest {links} of them to their page on GitHub.</p>').format(
+                updated=updated, cap=agg.MAX_RECENT_RUNS, links=MAX_FAILURE_LINKS)
+    if not rows:
+        return '<h2>Runs</h2>\n{}\n<p class="empty">No repositories in the dataset yet.</p>'.format(note)
+    head = ["Repository", "Queued", "In progress", "Failures (count)", "Newest failed runs", "Runs listed", "Listed at"]
+    return ('<h2>Runs</h2>\n{}\n<table class="runs">\n<thead><tr>{}</tr></thead>\n<tbody>\n{}\n</tbody>\n'
+            '</table>').format(note, "".join('<th scope="col">{}</th>'.format(esc(h)) for h in head), "\n".join(rows))
+
+
 def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS):
     """Return the page as a string. now is an aware datetime; the output depends only on the dataset and now."""
     entries = load_index(data)
@@ -208,6 +277,7 @@ def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS):
             "\n".join(render_row(e, data, now, stale_days, limit) for e in entries))
     else:
         body = '<p class="empty">No repositories in the dataset yet.</p>'
+    body += "\n" + render_runs(entries, data)
     generated = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     return """<!DOCTYPE html>
 <html lang="en">
