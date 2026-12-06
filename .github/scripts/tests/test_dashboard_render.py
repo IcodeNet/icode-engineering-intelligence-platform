@@ -25,7 +25,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "eip-dashboard-aggregate.yml"
 DOC = ROOT / "docs" / "dashboard-aggregate.md"
 
 NOW = datetime.datetime(2030, 1, 31, 12, 0, 0, tzinfo=datetime.timezone.utc)
-ORDERS, BILLING = "acme-co/acme-orders-web", "acme-co/acme-billing-api"
+ORDERS, CATALOG = "acme-co/acme-orders-web", "acme-co/acme-catalog-api"
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
 
@@ -93,12 +93,12 @@ class Base(unittest.TestCase):
         return re.findall(r"<tr>(.*?)</tr>", page.split("<tbody>")[1], re.S) if "<tbody>" in page else []
 
     def fixture(self):
-        self.write_index([index_entry(ORDERS), index_entry(BILLING, created="2030-01-01T09:00:00Z", gate="fail",
+        self.write_index([index_entry(ORDERS), index_entry(CATALOG, created="2030-01-01T09:00:00Z", gate="fail",
                                                            source="pull-request", tier="High", fork=2)])
         self.add_run(ORDERS, 101, "pass", "default-branch", "2030-01-28T09:00:00Z")
         self.add_run(ORDERS, 102, "fail", "merge-queue", "2030-01-29T09:00:00Z")
         self.add_run(ORDERS, 103, "advisory", "default-branch", "2030-01-30T09:00:00Z")
-        self.add_run(BILLING, 201, "fail", "pull-request", "2030-01-01T09:00:00Z")
+        self.add_run(CATALOG, 201, "fail", "pull-request", "2030-01-01T09:00:00Z")
 
 
 class RenderTests(Base):
@@ -112,7 +112,7 @@ class RenderTests(Base):
                                  "Records", "Pass", "Fail", "Advisory", "Fork records", "Gate trend"])
         rows = self.rows(page)
         self.assertEqual(len(rows), 2)
-        self.assertIn(">acme-co/acme-billing-api</a>", rows[0])   # sorted by name
+        self.assertIn(">acme-co/acme-catalog-api</a>", rows[0])   # sorted by name
         orders = rows[1]
         self.assertIn("1.6.0", orders)
         self.assertIn('<time datetime="2030-01-30T09:00:00Z">2030-01-30 09:00 UTC</time>', orders)
@@ -164,18 +164,18 @@ class RenderTests(Base):
         page = self.page()
         parser = Links()
         parser.feed(page)
-        self.assertEqual(sorted(parser.hrefs), ["https://github.com/" + BILLING, "https://github.com/" + ORDERS])
+        self.assertEqual(sorted(parser.hrefs), ["https://github.com/" + CATALOG, "https://github.com/" + ORDERS])
         urls = set(re.findall(r"[a-z][a-z0-9+.-]*://[^\s\"'<>]+", page, re.I))
-        self.assertEqual(urls, {"https://github.com/" + BILLING, "https://github.com/" + ORDERS})
+        self.assertEqual(urls, {"https://github.com/" + CATALOG, "https://github.com/" + ORDERS})
         self.assertNotIn("//", page.replace("https://github.com/", ""))
 
     def test_stale_badge(self):
         self.write_index([index_entry(ORDERS, created="2030-01-20T12:00:00Z"),
-                          index_entry(BILLING, created="2030-01-10T12:00:00Z"),
+                          index_entry(CATALOG, created="2030-01-10T12:00:00Z"),
                           index_entry("acme-co/acme-none", created=None, gate=None, source=None)])
         rows = self.rows(self.page())
         stale = [("badge stale" in r) for r in rows]
-        self.assertEqual(stale, [True, False, False])    # billing, none, orders
+        self.assertEqual(stale, [True, False, False])    # catalog, none, orders
         rows = self.rows(self.page(stale_days=7))
         self.assertEqual([("badge stale" in r) for r in rows], [True, False, True])
         self.assertIn("older than 7 days", rows[2])
@@ -189,8 +189,8 @@ class RenderTests(Base):
         self.assertEqual(render.trend_runs(self.data, ORDERS, 20), ["fail", "fail", "advisory"])
         self.assertEqual(render.trend_runs(self.data, ORDERS, 2), ["fail", "advisory"])
         # Pull request runs only when there is no default-branch or merge-queue run; forks never count.
-        self.add_run(BILLING, 202, "pass", "fork", "2030-01-02T09:00:00Z")
-        self.assertEqual(render.trend_runs(self.data, BILLING, 20), ["fail"])
+        self.add_run(CATALOG, 202, "pass", "fork", "2030-01-02T09:00:00Z")
+        self.assertEqual(render.trend_runs(self.data, CATALOG, 20), ["fail"])
         self.assertEqual(render.trend_runs(self.data, "acme-co/acme-missing", 20), [])
         rows = self.rows(self.page())
         svg = re.search(r"<svg.*?</svg>", rows[1]).group(0)
