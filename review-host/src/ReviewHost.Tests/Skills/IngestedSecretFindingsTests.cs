@@ -113,6 +113,9 @@ public class IngestedSecretFindingsTests : IDisposable
 
         var marked = SuppressionEngine.Apply(findings, _ws.Repo, ["src/web/config.ts"], []);
         Assert.False(marked.Single(f => f.Rule == "gitleaks.generic-api-key").IsSuppressed);
+        var note = Assert.Single(marked, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(Severity.Info, note.Severity);
+        Assert.Contains("ingested secret-scanner finding", note.Message);
 
         var byPolicy = SuppressionEngine.Apply(findings, _ws.Repo, ["src/web/config.ts"],
             [new PolicySuppression { Rule = "gitleaks.generic-api-key", FileGlob = "src/**", Reason = "Test fixture key" }]);

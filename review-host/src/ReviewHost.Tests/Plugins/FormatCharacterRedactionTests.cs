@@ -236,6 +236,25 @@ public class FormatCharacterRedactionTests : IDisposable
     }
 
     [Fact]
+    public void AnOutputRedactionTimeout_AfterASlowModelReply_ReachesTheAiAudit()
+    {
+        // The reply takes longer than the whole redaction budget, so the input redaction is long done; the output budget starts after the reply and the hostile message uses it up.
+        var context = new ReviewContext { RepoRoot = ".", UnifiedDiff = TwoLineDiff };
+        var stub = new StubChatClient(Reply(ModelFinding(new string('a', 60) + "!")), TimeSpan.FromMilliseconds(500));
+        IReadOnlyList<SecretPattern> slow = [new SecretPattern("slow", "^(a|aa)+$")];
+
+        var findings = new AICodeReviewPlugin().Review(context, new AIConfig { Enabled = true }, "gpt-test", slow, stub, TimeSpan.FromMilliseconds(300));
+
+        Assert.DoesNotContain(SecretRedactionService.TimeoutMarker, stub.LastUserMessage);
+        var finding = Assert.Single(findings);
+        Assert.Equal(SecretRedactionService.TimeoutMarker, finding.Message);
+        var call = context.AiAudit.Call!;
+        Assert.Equal(AiAuditStatus.Completed, call.Status);
+        Assert.True(call.Redactions.Timeouts >= 1);
+        Assert.Equal(0, call.Redactions.Diff);
+    }
+
+    [Fact]
     public void OutputRedactionTimeouts_AreCountedInTheAuditAndReplaceTheTextWhole()
     {
         var (findings, timeouts) = AICodeReviewPlugin.RedactFindingText(
@@ -307,6 +326,10 @@ public class FormatCharacterRedactionTests : IDisposable
     [InlineData(0x0001)]
     [InlineData(0x001B)]
     [InlineData(0x007F)]
+    [InlineData(0x0080)]
+    [InlineData(0x0085)]
+    [InlineData(0x009B)]
+    [InlineData(0x009F)]
     public void InvisibleCharactersOutsideCf_AreStripped_AndRedactionAndTheSecretScanSeeTheKey(int codePoint)
     {
         var sep = char.ConvertFromUtf32(codePoint);
@@ -314,6 +337,14 @@ public class FormatCharacterRedactionTests : IDisposable
         var split = string.Join(sep, FakeKey.Select(c => c.ToString()));
         Assert.Equal("[REDACTED:aws-key]", SecretRedactionService.Redact(split, Patterns));
         Assert.Single(ScanDiff(split));
+    }
+
+    [Fact]
+    public void EveryC1ControlCharacter_IsStripped()
+    {
+        for (var c = '\u0080'; c <= '\u009F'; c++)
+            Assert.Equal("xy", TextNormaliser.StripInvisibleCharacters($"x{c}y"));
+        Assert.Equal("\u007E\u00A0\u00A1", TextNormaliser.StripInvisibleCharacters("\u007E\u00A0\u00A1"));
     }
 
     [Fact]

@@ -196,7 +196,7 @@ public static class SarifWriter
             properties["eip/source"] = PolicyLoader.SanitiseForMessage(f.SuppressionSource);
         if (!string.IsNullOrWhiteSpace(f.DecidedBy))
         {
-            var login = PolicyLoader.StripUnsafeCharacters(f.DecidedBy).Trim();
+            var login = TextNormaliser.StripUnsafeCharacters(f.DecidedBy).Trim();
             properties["eip/decidedBy"] = login.Length <= MaxLoginLength ? login : login[..MaxLoginLength];
         }
         if (properties.Count > 0)
@@ -244,7 +244,7 @@ public static class SarifWriter
             return "";
         // The input is bounded before the credential patterns run, so a very long reason costs a bounded amount of matching.
         // Control and format characters go first: control characters become spaces and format characters vanish, so the bound is measured on the text that is masked and cut at a real break.
-        var text = PolicySecretMasker.Hide(BoundInput(PolicyLoader.StripUnsafeCharacters(reason))).Trim();
+        var text = PolicySecretMasker.Hide(BoundInput(TextNormaliser.StripUnsafeCharacters(reason))).Trim();
         if (text.Length <= MaxJustificationLength)
             return text;
         var cut = 0;

@@ -640,6 +640,75 @@ public class SuppressionEngineTests : IDisposable
     }
 
     [Fact]
+    public void FileMarker_NamingAnIngestedSecretRule_HasNoEffect_AndIsReported()
+    {
+        var secret = MakeFinding("gitleaks.generic-api-key", "src/a.ts", 2) with { IsSecret = true, Category = "Ingest" };
+        var findings = new[] { secret, MakeFinding("TestExpectation", "src/a.ts") };
+
+        var result = ApplyFile("// eip-ignore-file: gitleaks.generic-api-key, TestExpectation\n", findings);
+
+        Assert.False(result.First(f => f.Rule == "gitleaks.generic-api-key").IsSuppressed);
+        Assert.True(result.First(f => f.Rule == "TestExpectation").IsSuppressed);
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Equal(Severity.Info, note.Severity);
+        Assert.Equal("", note.File);
+        Assert.Contains("1 eip-ignore-file entry(ies) named the rule of an ingested secret-scanner finding", note.Message);
+        Assert.Contains("no effect", note.Message);
+        Assert.Contains("policy suppression", note.Message);
+        Assert.DoesNotContain("gitleaks.generic-api-key", note.Message);
+    }
+
+    [Fact]
+    public void FileMarker_NamingAnIngestedSecretRule_CountsEachFileAndRuleOnce()
+    {
+        var findings = new[]
+        {
+            MakeFinding("gitleaks.aws-key", "src/a.ts", 2) with { IsSecret = true },
+            MakeFinding("gitleaks.aws-key", "src/a.ts", 3) with { IsSecret = true },
+            MakeFinding("gitleaks.jwt", "src/a.ts", 4) with { IsSecret = true }
+        };
+
+        var result = ApplyFile("// eip-ignore-file: GITLEAKS.AWS-KEY, gitleaks.jwt\n", findings);
+
+        Assert.All(result.Where(f => f.Rule != GateLogic.ConfigurationRule), f => Assert.False(f.IsSuppressed));
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Contains("2 eip-ignore-file entry(ies) named the rule of an ingested secret-scanner finding", note.Message);
+    }
+
+    [Fact]
+    public void FileMarker_NamingAnIngestedSecretRule_InAnotherFile_ProducesNoNote()
+    {
+        WriteFile("src/b.ts", "const b = 1;\n");
+        var secret = MakeFinding("gitleaks.aws-key", "src/b.ts", 1) with { IsSecret = true };
+
+        WriteFile("src/a.ts", "// eip-ignore-file: gitleaks.aws-key\n");
+        var result = SuppressionEngine.Apply([secret], _repoRoot, ["src/a.ts", "src/b.ts"], []);
+
+        Assert.DoesNotContain(result, f => f.Rule == GateLogic.ConfigurationRule);
+    }
+
+    [Fact]
+    public void FileMarker_NamingTheRuleOfAFindingThatIsNotASecret_ProducesNoNote()
+    {
+        var result = ApplyFile("// eip-ignore-file: semgrep.no-eval\n", [MakeFinding("semgrep.no-eval", "src/a.ts", 2)]);
+
+        Assert.True(result.Single().IsSuppressed);
+        Assert.DoesNotContain(result, f => f.Rule == GateLogic.ConfigurationRule);
+    }
+
+    [Fact]
+    public void FileMarker_NamingAnIngestedSecretRule_IsNotReportedWhenInlineSuppressionsAreDisabled()
+    {
+        var secret = MakeFinding("gitleaks.aws-key", "src/a.ts", 2) with { IsSecret = true };
+
+        var result = ApplyFile("// eip-ignore-file: gitleaks.aws-key\n", [secret], allowInline: false);
+
+        var note = Assert.Single(result, f => f.Rule == GateLogic.ConfigurationRule);
+        Assert.Contains("Inline suppressions are disabled", note.Message);
+        Assert.DoesNotContain("secret-scanner", note.Message);
+    }
+
+    [Fact]
     public void FileMarker_DroppedEntry_IsReportedWithAHintAboutTheReason()
     {
         var result = ApplyFile("// eip-ignore-file: TestExpectation because the module is a prototype\n", [MakeFinding("TestExpectation", "src/a.ts")]);

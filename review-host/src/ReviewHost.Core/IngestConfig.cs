@@ -288,7 +288,7 @@ public static class IngestPolicy
 
     private static string NormalisePattern(string? value)
     {
-        var text = PolicyLoader.StripUnsafeCharacters(value).Trim().Replace('\\', '/');
+        var text = TextNormaliser.StripUnsafeCharacters(value).Trim().Replace('\\', '/');
         while (text.StartsWith("./", StringComparison.Ordinal))
             text = text[2..];
         return text;
