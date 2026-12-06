@@ -319,6 +319,13 @@ public sealed record ReportRelatedPullRequestsConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>report.preMergeChecks</c> key: whether <c>report.md</c>, and so the pull request comment, carries the collapsed "Pre-merge checks" table of the enabled <c>prHygiene</c> rules. On by default.</summary>
+public sealed record ReportPreMergeChecksConfig
+{
+    /// <summary><c>report.preMergeChecks.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>The <c>report.reviewDetails</c> key: whether <c>report.md</c>, and so the pull request comment, ends with the collapsed "Review details" block. On by default.</summary>
 public sealed record ReportReviewDetailsConfig
 {

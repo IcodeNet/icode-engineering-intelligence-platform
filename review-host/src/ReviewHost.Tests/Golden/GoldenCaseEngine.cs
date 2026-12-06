@@ -87,7 +87,25 @@ public static class GoldenCaseEngine
         var gatePassed = GateLogic.Passes(applied, gate, advisoryOnly);
 
         return new GoldenRunOutput(active, gatePassed, applied.Count - active.Count, Walkthrough(ctx, policyPath, Skipped(input)), CallView(ctx, policyPath),
-            RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate));
+            RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate))
+        {
+            PreMergeChecks = PreMergeChecks(input, applied, policyPath, gate, advisoryOnly, skills.Contains("PrHygiene"))
+        };
+    }
+
+    /// <summary>
+    /// The "Pre-merge checks" block as <c>report.md</c> carries it (report.preMergeChecks.enabled), built from every finding of the run (suppressed ones included),
+    /// or empty when the policy turns it off or no prHygiene rule is on. The PrHygiene plugin counts as run with <c>success</c> when the case names it.
+    /// Compared with <c>expected_pre_merge_checks.md</c> when a case has that file.
+    /// </summary>
+    public static string PreMergeChecks(GoldenCaseInput input, IReadOnlyList<Finding> findings, string policyPath, GateConfig gate, IReadOnlySet<string>? advisoryOnly, bool hygieneRan)
+    {
+        if (!PolicyLoader.LoadReportPreMergeChecks(policyPath).Enabled)
+            return "";
+        var checks = PreMergeChecksBuilder.Build(PolicyLoader.LoadPrHygiene(policyPath), findings, input.PrTitle, hygieneRan ? "success" : null, gate, advisoryOnly);
+        var lines = new List<string>();
+        PreMergeChecksMarkdown.AppendSection(lines, checks);
+        return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
     }
 
     /// <summary>The base commit of the review details of a case: a fixed synthetic commit id, so output does not depend on the run.</summary>
@@ -338,4 +356,8 @@ public static class GoldenCaseEngine
 /// <remarks><see cref="Findings"/> holds the active findings; <see cref="SuppressedCount"/> counts those removed by suppressions.</remarks>
 /// <remarks><see cref="Walkthrough"/> is the walkthrough section of <c>report.md</c> (see <see cref="GoldenCaseEngine.Walkthrough"/>); <see cref="CallView"/> is the
 /// call view section and its analysis limit lines (see <see cref="GoldenCaseEngine.CallView"/>).</remarks>
-public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "", string ReviewDetails = "");
+public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GatePassed, int SuppressedCount = 0, string Walkthrough = "", string CallView = "", string RelatedPullRequests = "", string ReviewDetails = "")
+{
+    /// <summary>The "Pre-merge checks" block of <c>report.md</c> (see <see cref="GoldenCaseEngine.PreMergeChecks"/>).</summary>
+    public string PreMergeChecks { get; init; } = "";
+}

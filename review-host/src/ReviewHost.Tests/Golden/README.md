@@ -63,7 +63,9 @@
 | `case-49-related-prs-off-by-policy` | PrHygiene, related pull requests | The history of case 48 with `report.relatedPullRequests.enabled: false`: no section (an empty `expected_related_prs.md`). |
 | `case-50-dismissal-takes-effect` | CustomRules, baseline decisions | The decisions file (`decisions`) dismisses the finding in one file, so it is suppressed; the dismissal of the finding in the other file has passed its `expires` date, so that finding stays active and the run adds one Info `EIP-Config` note; an accepted entry has no effect, and the Major gate fails. |
 | `case-51-review-details-lists-files-and-reasons` | PrHygiene, review details | The "Review details" block of `report.md` (`expected_review_details.md`): the files reviewed after the default `paths.exclude`, sorted, with a hostile name normalised and an e-mail-shaped name redacted, and the files skipped with each reason (binary, too large, deleted, not a regular file, generated, vendored, excluded by policy), where a binary file under `node_modules` shows the policy reason first. |
-| `case-52-review-details-off-by-policy` | PrHygiene, review details | `report.reviewDetails.enabled: false` leaves the block out (an empty `expected_review_details.md`). |
+| `case-52-review-details-off-by-policy` | PrHygiene, review details, pre-merge checks | `report.reviewDetails.enabled: false` leaves the block out (an empty `expected_review_details.md`); with no `prHygiene` rule on there is no Pre-merge checks block either (an empty `expected_pre_merge_checks.md`). |
+| `case-55-pre-merge-checks-mixed-results` | PrHygiene, pre-merge checks | The "Pre-merge checks" block of `report.md` (`expected_pre_merge_checks.md`) with three rules on: a hostile title that misses the title pattern fails the Minor gate (fail), a short description with severity Info is below the gate (warning), and a referenced work item passes. No pull request text appears in the block. |
+| `case-56-pre-merge-checks-off-by-policy` | PrHygiene, pre-merge checks | The change and rules of case 55 with `report.preMergeChecks.enabled: false`: no block (an empty `expected_pre_merge_checks.md`), and the rule findings still fail the gate. |
 
 ## Case format
 
@@ -95,6 +97,8 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 **`expected_related_prs.md`** (optional): the related pull requests section of `report.md` that the case must produce from its `gitHistory`, followed by its `Report.RelatedPullRequests` analysis limit lines; an empty file means neither. A case without the file does not check it.
 
 **`expected_review_details.md`** (optional): the "Review details" block of `report.md` that the case must produce; an empty file means no block. The engine fixes the commits (`1111111…` and `2222222…`), the EIP version (`0.0.0-dev`) and the run id (`1001`); the rest comes from the case and its policy. A case without the file does not check it.
+
+**`expected_pre_merge_checks.md`** (optional): the "Pre-merge checks" block of `report.md` that the case must produce; an empty file means no block. The PrHygiene plugin counts as run with `success` when the case names it in `skills`. A case without the file does not check it.
 
 **`expected_findings.json`**: an array of `{ "Id": "...", "File": "..." | null, "Line": n | null }`, each with an optional `"Fix": { "StartLine": n, "EndLine": n, "ReplacementText": "..." }` for the expected patch. Matching is one-to-one by `Id`; `File`, `Line` and `Fix` are checked when not null (a `Fix` must equal the finding's patch).
 
