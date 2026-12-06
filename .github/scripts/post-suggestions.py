@@ -67,13 +67,20 @@ def suggestion_block(text):
 
     The host drops the trailing carriage return of every line it reads and findings.json does not record the file's line
     ending, so the block always uses line feeds; applying a suggestion to a line of a CRLF file can turn that line to LF.
+    An empty text is an empty block, which deletes the lines.
     """
     text = text.replace("\r", "")
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return suggestion_block_lines([] if text == "" else text.split("\n"))
+
+
+def suggestion_block_lines(lines):
+    """A suggestion block of the given lines: no line deletes the lines, one empty line replaces them with a blank line."""
+    lines = [line.replace("\r", "") for line in lines]
+    longest = max((len(run) for line in lines for run in re.findall(r"`+", line)), default=0)
     fence = "`" * max(3, longest + 1)
-    if text == "":
+    if not lines:
         return f"{fence}suggestion\n{fence}"
-    return f"{fence}suggestion\n{text}\n{fence}"
+    return f"{fence}suggestion\n" + "\n".join(lines) + f"\n{fence}"
 
 
 def safe_path(path):
@@ -225,9 +232,16 @@ def own_suggestion_comments(comments, authors):
     return own
 
 
+def comment_marker(body):
+    """The marker (head sha, key) on the first line of a comment body, or None. Only the first line counts, because the
+    rest of the comment holds the suggested text, which can contain anything."""
+    match = MARKER_PATTERN.fullmatch(body.split("\n", 1)[0].strip()) if isinstance(body, str) else None
+    return (match.group(1).lower(), match.group(2)) if match else None
+
+
 def markers_in_comments(comments, authors):
     """Markers (head sha, key) of EIP suggestion comments written by one of `authors`; a marker in anyone else's comment is ignored."""
-    return {(m.group(1).lower(), m.group(2)) for c in own_suggestion_comments(comments, authors) for m in MARKER_PATTERN.finditer(c["body"])}
+    return {m for m in (comment_marker(c["body"]) for c in own_suggestion_comments(comments, authors)) if m}
 
 
 def existing_markers(repo, number):

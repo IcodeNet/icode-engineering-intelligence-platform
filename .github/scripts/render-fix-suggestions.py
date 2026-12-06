@@ -13,7 +13,10 @@ Inputs:
   --proposals          fix-proposals.json from `ReviewHost --fix`. Untrusted: it holds model output. It is refused as a
                        whole when it is over 2 MB, not JSON, does not match schemas/fix-proposals.schema.json, is not of
                        schema major 1, is not a completed proposal run or names another head commit.
-  --findings           findings.json of the same review run: the secret guard and the deterministic fixes come from it.
+  --findings           findings.json of the same review run: the secret guard, the deterministic fixes and the rule of
+                       each finding come from it, and an entry whose finding id it does not hold is ignored. The script
+                       trusts it as the review run's own file: the command workflow (step 3c) must download it by
+                       artefact id and check its SHA-256 and run before it passes it here.
   --pr-files           the pull request's file list at the head commit, as `gh api repos/<owner>/<repo>/pulls/<n>/files
                        --paginate --slurp` returns it (one array, or an array of pages): filename, status and patch.
   --existing-comments  optional: the pull request's review comments, as `pulls/<n>/comments` returns them. Only comments
@@ -41,6 +44,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -56,6 +60,14 @@ KIND = "eip-fix-suggestions"
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # Control characters other than tab, and the characters some languages read as line terminators (as FixProposal refuses them).
 UNSAFE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u115f\u1160\u3164\uffa0]")
+SECRET_MARGIN = 1
+
+
+def unsafe(text):
+    """True when the text holds a control or line-terminator character of UNSAFE, or an invisible format character
+    (Unicode category Cf: bidirectional overrides, zero-width characters, the byte order mark, the soft hyphen), as
+    FixProposal refuses them."""
+    return bool(UNSAFE.search(text)) or any(unicodedata.category(c) == "Cf" for c in text)
 
 
 def _load(name, filename):
@@ -74,7 +86,7 @@ REASONS = {
     "secret-line": "A secret finding flags a line or file this patch touches, so EIP never suggests it.",
     "overlaps": "Another suggestion already covers some of these lines.",
     "already-posted": "The same suggestion is already on the pull request for this commit.",
-    "over-cap": "One review holds a limited number of suggestions, and this one did not fit.",
+    "over-cap": "One review holds at most 20 suggestions (fewer when a lower limit is set), and this one did not fit.",
     "invalid-entry": "The entry in fix-proposals.json is malformed, so EIP ignored it.",
 }
 
@@ -283,12 +295,12 @@ def fit(entry, added):
             return None, "not-a-suggestion", f"line {line} is not a line the pull request adds"
         if in_pr[line] != text:
             return None, "not-a-suggestion", f"line {line} differs from the pull request's head"
-    if any(UNSAFE.search(text) for text in replacement):
-        return None, "invalid-entry", "a patched line holds a control or line-terminator character"
-    text = "\n".join(replacement)
-    if not post.within_caps(start, end, text):
+    if any(unsafe(text) for text in replacement):
+        return None, "invalid-entry", "a patched line holds a control, line-terminator or invisible character"
+    if not post.within_caps(start, end, "\n".join(replacement)):
         return None, "not-a-suggestion", f"a suggestion holds at most {post.MAX_FIX_LINES} lines and {post.MAX_FIX_LENGTH} characters"
-    return (path, start, end, text), None, None
+    # The lines, not their joined text: no line deletes the replaced lines, one empty line leaves a blank line.
+    return (path, start, end, replacement), None, None
 
 
 def rule_label(finding, rule, catalogue):
@@ -308,12 +320,12 @@ def finding_text(fid, rule, finding, catalogue):
     return f"finding `{shown}` ({rule_label(finding, rule, catalogue)})"
 
 
-def comment_body(sha, key, fid, rule, finding, catalogue, text):
+def comment_body(sha, key, fid, rule, finding, catalogue, lines):
     return "\n\n".join([
         post.COMMENT_MARKER.format(sha=sha, key=key),
         f"**EIP AI fix** for {finding_text(fid, rule, finding, catalogue)}.",
         "An AI model proposed this change and EIP checked it. It is advisory: read it before you commit it.",
-        post.suggestion_block(text),
+        post.suggestion_block_lines(lines),
     ])
 
 
@@ -328,7 +340,7 @@ def render(proposals, findings_doc, added, comments, authors, sha, cap, catalogu
 
     taken = [(post.normalise(f["file"]).lower(), f["start"], f["end"]) for f in post.select_fixes(findings_doc, post.DEFAULT_MAX)[0]]
     for c in post.own_suggestion_comments(comments, authors):
-        if not post.MARKER_PATTERN.search(c["body"]) or not post.safe_path(c.get("path")):
+        if not post.comment_marker(c["body"]) or not post.safe_path(c.get("path")):
             continue
         line, start = c.get("line"), c.get("start_line")
         if isinstance(line, int) and not isinstance(line, bool):
@@ -350,7 +362,7 @@ def render(proposals, findings_doc, added, comments, authors, sha, cap, catalogu
             continue
         fid, rule, path = entry["FindingId"], entry.get("Rule"), entry.get("File")
         if not command.FINGERPRINT.fullmatch(fid):
-            skip(entry, "invalid-entry", "the finding id is not a v2 fingerprint")
+            skip(entry, "invalid-entry", "the finding's id is not in the expected format (32 lower-case hexadecimal characters, its v2 fingerprint)")
             continue
         if rule is not None and not command.RULE.fullmatch(rule):
             skip(entry, "invalid-entry", "the rule is not a plain rule name")
@@ -362,6 +374,9 @@ def render(proposals, findings_doc, added, comments, authors, sha, cap, catalogu
             skip(entry, "invalid-entry", "the patch is missing or too large")
             continue
         finding = by_id.get(fid)
+        if finding is None:
+            skip(entry, "invalid-entry", "the finding is not in this run's findings")
+            continue
         if rule == post.SECRET_RULE or (finding is not None and post.is_secret_finding(finding)):
             skip(entry, "secret-line", "the finding is a secret finding")
             continue
@@ -369,28 +384,32 @@ def render(proposals, findings_doc, added, comments, authors, sha, cap, catalogu
         if result is None:
             skip(entry, reason, detail)
             continue
-        file, start, end, text = result
+        file, start, end, lines = result
         key = post.normalise(file).lower()
-        if key in secret_files or any((key, n) in secret_lines for n in range(start, end + 1)):
+        # One line of margin either side, so a patch next to a flagged line (part of a multi-line secret) is not suggested either.
+        if key in secret_files or any((key, n) in secret_lines for n in range(start - SECRET_MARGIN, end + SECRET_MARGIN + 1)):
             skip(entry, "secret-line")
             continue
         if post.overlaps(taken, key, start, end):
             skip(entry, "overlaps")
             continue
-        fix = {"file": file, "start": start, "end": end, "text": text, "rule": f"ai-fix:{fid}"}
+        fix = {"file": file, "start": start, "end": end, "text": json.dumps(lines), "lines": lines, "rule": f"ai-fix:{fid}"}
         marker_key = post.fix_key(fix)
         if (sha, marker_key) in markers:
             skip(entry, "already-posted")
             continue
-        taken.append((key, start, end))
         if len(picked) >= cap:
+            # A patch left out claims no lines, so a later one is reported as over the cap too, not as overlapping.
             skip(entry, "over-cap", f"at most {cap} suggestions per review")
             continue
+        taken.append((key, start, end))
         picked.append((entry, fix, marker_key, finding))
 
     comments_out, suggested = [], []
     for entry, fix, marker_key, finding in picked:
-        body = comment_body(sha, marker_key, entry["FindingId"], entry.get("Rule"), finding, catalogue, fix["text"])
+        # The rule shown comes from findings.json (the run's own file), not from fix-proposals.json.
+        rule = finding.get("Rule") if isinstance(finding.get("Rule"), str) and command.RULE.fullmatch(finding["Rule"]) else None
+        body = comment_body(sha, marker_key, entry["FindingId"], rule, finding, catalogue, fix["lines"])
         comment = post.review_comment(sha, fix, body)
         comments_out.append(comment)
         suggested.append({"findingId": entry["FindingId"], "path": fix["file"], "startLine": fix["start"], "line": fix["end"]})

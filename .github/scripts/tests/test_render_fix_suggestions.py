@@ -167,7 +167,14 @@ class RenderTests(unittest.TestCase):
     def test_a_deletion_of_added_lines_fits_with_an_empty_suggestion(self):
         text = patch("-var duty = 0;", start=21)
         comment = self.payload(proposals([entry(text, line=21)]))["review"]["comments"][0]
-        self.assertIn("```suggestion\n```", comment["body"])
+        self.assertTrue(comment["body"].endswith("```suggestion\n```"))
+
+    def test_a_line_turned_into_one_blank_line_keeps_a_blank_line(self):
+        text = patch("-var duty = 0;", "+", start=21)
+        comment = self.payload(proposals([entry(text, line=21)]))["review"]["comments"][0]
+        self.assertTrue(comment["body"].endswith("```suggestion\n\n```"))
+        deletion = self.payload(proposals([entry(patch("-var duty = 0;", start=21), line=21)]))["review"]["comments"][0]
+        self.assertNotEqual(comment["body"].split("\n", 1)[0], deletion["body"].split("\n", 1)[0])
 
     def test_crlf_patch_and_crlf_pull_request_diff_fit_and_no_carriage_return_reaches_the_block(self):
         text = SIMPLE.replace("\n", "\r\n")
@@ -242,6 +249,13 @@ class RenderTests(unittest.TestCase):
         skip = self.only_skip(self.payload(proposals([entry()]), comments=existing))
         self.assertEqual(skip["reason"], "overlaps")
 
+    def test_a_marker_inside_a_suggested_line_is_not_read_as_a_marker(self):
+        first = self.payload(proposals([entry()]))["review"]["comments"][0]
+        marker = first["body"].split("\n", 1)[0]
+        posted = [{"user": {"login": "github-actions[bot]"}, "path": "src/orders/elsewhere.ts", "line": 1,
+                   "body": "<!-- eip-suggestion:" + SHA + ":ffffffffffffffff -->\n\n```suggestion\n" + marker + "\n```"}]
+        self.assertEqual(len(self.payload(proposals([entry()]), comments=posted)["review"]["comments"]), 1)
+
     def test_a_suggestion_marker_by_another_user_neither_overlaps_nor_suppresses(self):
         existing = [{"user": {"login": "someone"}, "path": FILE, "line": 4,
                      "body": f"<!-- eip-suggestion:{SHA}:0123456789abcdef -->"}]
@@ -253,7 +267,8 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(skip["reason"], "overlaps")
 
     def test_overlap_between_two_patches_keeps_the_first(self):
-        result = self.payload(proposals([entry(), entry(patch("-  var sum = 0;", "+  const sum = 0;"), fid=FID2)]))
+        result = self.payload(proposals([entry(), entry(patch("-  var sum = 0;", "+  const sum = 0;"), fid=FID2)]),
+                              findings=findings_doc([finding(), finding(fid=FID2)]))
         self.assertEqual(len(result["review"]["comments"]), 1)
         self.assertEqual((result["skipped"][0]["findingId"], result["skipped"][0]["reason"]), (FID2, "overlaps"))
 
@@ -267,9 +282,18 @@ class RenderTests(unittest.TestCase):
 
     def test_the_cap_limits_suggestions_per_review(self):
         entries = [entry(), entry(patch("-var vat = rate;", "+const vat = rate;", start=20), fid=FID2, line=20)]
-        result = self.payload(proposals(entries), extra=["--max-suggestions", "1"])
+        result = self.payload(proposals(entries), findings=findings_doc([finding(), finding(fid=FID2, line=20)]),
+                              extra=["--max-suggestions", "1"])
         self.assertEqual(len(result["review"]["comments"]), 1)
         self.assertEqual(result["skipped"][0]["reason"], "over-cap")
+
+    def test_a_patch_left_out_by_the_cap_claims_no_lines(self):
+        fid3 = "1" * 32
+        entries = [entry(), entry(patch("-var vat = rate;", "+const vat = rate;", start=20), fid=FID2, line=20),
+                   entry(patch("-var vat = rate;", "+let vat = rate;", start=20), fid=fid3, line=20)]
+        result = self.payload(proposals(entries), findings=findings_doc([finding(), finding(fid=FID2, line=20), finding(fid=fid3, line=20)]),
+                              extra=["--max-suggestions", "1"])
+        self.assertEqual([s["reason"] for s in result["skipped"]], ["over-cap", "over-cap"])
 
     def test_a_cap_above_twenty_is_a_usage_error(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
@@ -287,6 +311,13 @@ class RenderTests(unittest.TestCase):
         flagged = finding(fid=FID2, rule="gitleaks", line=None, secret=True)
         skip = self.only_skip(self.payload(proposals([entry()]), findings=findings_doc([finding(), flagged])))
         self.assertEqual(skip["reason"], "secret-line")
+
+    def test_a_patch_next_to_a_flagged_line_is_never_suggested(self):
+        flagged = finding(fid=FID2, rule="SecretScan", line=5, sourcePlugin="SecretScan")
+        skip = self.only_skip(self.payload(proposals([entry()]), findings=findings_doc([finding(), flagged])))
+        self.assertEqual(skip["reason"], "secret-line")
+        far = finding(fid=FID2, rule="SecretScan", line=6, sourcePlugin="SecretScan")
+        self.assertEqual(len(self.payload(proposals([entry()]), findings=findings_doc([finding(), far]))["review"]["comments"]), 1)
 
     def test_an_entry_for_a_secret_finding_is_never_suggested(self):
         skip = self.only_skip(self.payload(proposals([entry(rule="SecretScan")])))
@@ -394,11 +425,20 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(body.endswith("\n`````"))
         self.assertEqual(body.count("`````"), 2)
 
-    def test_control_characters_in_patched_lines_are_ignored(self):
-        for char in ("\x1b", " ", "\x00", "\r"):
+    def test_control_and_invisible_characters_in_patched_lines_are_ignored(self):
+        for char in ("\x1b", "\u2028", "\x00", "\r", "\u202e", "\u200b", "\ufeff", "\u00ad"):
             with self.subTest(char=repr(char)):
                 text = patch("-  var sum = 0;", f"+  let sum = 0;{char}// hidden")
                 self.assertEqual(self.only_skip(self.payload(proposals([entry(text)])))["reason"], "invalid-entry")
+
+    def test_an_entry_whose_finding_is_not_in_this_runs_findings_is_ignored(self):
+        skip = self.only_skip(self.payload(proposals([entry(fid=FID2)])))
+        self.assertEqual((skip["reason"], skip["detail"]), ("invalid-entry", "the finding is not in this run's findings"))
+
+    def test_the_rule_shown_comes_from_findings_json(self):
+        comment = self.payload(proposals([entry(rule="Other-rule")]))["review"]["comments"][0]
+        self.assertIn("`Custom-no-var`", comment["body"])
+        self.assertNotIn("Other-rule", comment["body"])
 
     def test_rejected_entries_are_not_rendered(self):
         result = self.payload(proposals([entry(Status="rejected", Reason="no-patch", Patch=None)]))

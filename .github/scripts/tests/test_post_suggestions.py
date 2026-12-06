@@ -197,6 +197,14 @@ class PostSuggestionsTests(unittest.TestCase):
         self.run_script(doc)
         self.assertEqual(len(self.reviews()), 2)
 
+    def test_a_marker_below_the_first_line_of_a_bot_comment_does_not_count(self):
+        doc = document([finding()])
+        self.run_script(doc)
+        marker = self.reviews()[0]["comments"][0]["body"].split("\n", 1)[0]
+        self.put_comments("<!-- eip-suggestion:" + SHA + ":ffffffffffffffff -->\n\n```suggestion\n" + marker + "\n```")
+        self.run_script(doc)
+        self.assertEqual(len(self.reviews()), 2)
+
     def test_a_marker_from_the_tokens_user_counts_as_the_bots(self):
         doc = document([finding()])
         self.run_script(doc)

@@ -150,11 +150,13 @@ The step 3b suggestion renderer (`.github/scripts/render-fix-suggestions.py`) li
 | Code | Label shown to people |
 |------|-----------------------|
 | `not-a-suggestion` | The patch does not fit a suggestion: a suggestion replaces one block of lines that the pull request adds. A short detail written by EIP says why, for example "line 7 is not a line the pull request adds" |
-| `secret-line` | A secret finding flags a line or file this patch touches, so EIP never suggests it |
+| `secret-line` | A secret finding flags a line or file this patch touches, so EIP never suggests it. A line next to a flagged line counts too, so a patch beside a multi-line secret is not suggested |
 | `overlaps` | Another suggestion already covers some of these lines: a deterministic fix in `findings.json`, an EIP suggestion already on the pull request, or an earlier patch |
 | `already-posted` | The same suggestion is already on the pull request for this commit |
-| `over-cap` | One review holds a limited number of suggestions (at most 20), and this one did not fit |
-| `invalid-entry` | The entry in `fix-proposals.json` is malformed (a finding id that is not a v2 fingerprint, a rule that is not a plain name, a path that is not a plain relative path, a patch for another file, or a control character in a patched line), so EIP ignored it |
+| `over-cap` | One review holds at most 20 suggestions (fewer when a lower limit is set), and this one did not fit. A patch left out claims no lines, so it never makes a later patch count as overlapping |
+| `invalid-entry` | The entry in `fix-proposals.json` is malformed (the finding's id is not in the expected format, the finding is not in this run's `findings.json`, a rule that is not a plain name, a path that is not a plain relative path, a patch for another file, or a control, line-terminator or invisible format character in a patched line), so EIP ignored it |
+
+The renderer treats `fix-proposals.json` as untrusted and `findings.json` as the review run's own file: the rule shown and the secret guard come from `findings.json`. That trust comes from step 3c, whose `reply` job must download both by artefact id and check the SHA-256 and the run before it calls the renderer. A suggestion's marker is read only from the first line of a bot comment, because the rest of the comment holds suggested text.
 
 The schemas are [`schemas/fix-proposals.schema.json`](../../schemas/fix-proposals.schema.json) and [`schemas/fix-summary.schema.json`](../../schemas/fix-summary.schema.json).
 
