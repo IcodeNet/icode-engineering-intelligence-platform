@@ -490,6 +490,26 @@ class UpsertTests(unittest.TestCase):
         pub.upsert_comment(gh, REPO, 7, "B")
         self.assertNotIn("DELETE", [c[0] for c in gh.calls])
 
+    KEYED = "<!-- REVIEW_HOST_REPORT:self-test -->"
+
+    def test_the_default_marker_still_finds_an_existing_comment(self):
+        # An adopter that sets no comment key upgrades onto the comment that earlier releases wrote.
+        gh = FakeGh(comments=[self.comment(9, body="<!-- REVIEW_HOST_REPORT -->\n# iCode Engineering Intelligence Platform (EIP) Report")])
+        self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B"), "updated")
+        self.assertTrue(gh.calls[-1][1].endswith("/issues/comments/9"))
+
+    def test_the_default_marker_ignores_a_keyed_comment(self):
+        gh = FakeGh(comments=[self.comment(4, body=self.KEYED + " x")])
+        self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B"), "created")
+
+    def test_a_keyed_marker_finds_only_its_own_comment(self):
+        gh = FakeGh(comments=[self.comment(3), self.comment(8, body=self.KEYED + " x"),
+                              self.comment(6, body="<!-- REVIEW_HOST_REPORT:self-test-2 --> x")])
+        self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B", self.KEYED), "updated")
+        self.assertTrue(gh.calls[-1][1].endswith("/issues/comments/8"))
+        gh = FakeGh(comments=[self.comment(3)])
+        self.assertEqual(pub.upsert_comment(gh, REPO, 7, "B", self.KEYED), "created")
+
 
 class RunTests(unittest.TestCase):
     ENV = {
@@ -536,6 +556,24 @@ class RunTests(unittest.TestCase):
     def test_other_events_are_refused(self):
         with self.assertRaises(pub.Refused):
             self.run_it(self.gh(), EIP_RUN_EVENT="push")
+
+    def test_the_comment_key_names_the_marker_of_the_body_and_the_lookup(self):
+        gh = self.gh()
+        gh.comments = [{"id": 3, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": pub.MARKER + " other review"}]
+        self.assertEqual(self.run_it(gh, EIP_COMMENT_KEY="self-test"), "created")
+        body = gh.calls[-1][2]["body"]
+        self.assertTrue(body.startswith("<!-- REVIEW_HOST_REPORT:self-test -->\n"))
+        self.assertNotIn(pub.MARKER, body)
+
+    def test_no_comment_key_keeps_the_default_marker(self):
+        gh = self.gh()
+        self.run_it(gh, EIP_COMMENT_KEY="")
+        self.assertTrue(gh.calls[-1][2]["body"].startswith(pub.MARKER + "\n"))
+
+    def test_an_invalid_comment_key_is_a_configuration_error(self):
+        for key in ("a b", "a\n", "-->", "x" * 41, "caf\u00e9", "a_b"):
+            with self.assertRaises(pub.ConfigError, msg=repr(key)):
+                pub.read_context({**self.ENV, "EIP_COMMENT_KEY": key})
 
     def test_malformed_environment_is_a_configuration_error(self):
         for key, value in (("EIP_HEAD_SHA", "abc"), ("EIP_RUN_ID", "1; rm"), ("EIP_ARTIFACT_PREFIX", "a b"), ("EIP_SERVER_URL", "http://x"),

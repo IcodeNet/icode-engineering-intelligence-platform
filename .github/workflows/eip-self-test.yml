@@ -94,10 +94,12 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip-self-test
+      # Its own sticky comment (marker <!-- REVIEW_HOST_REPORT:self-test -->), apart from a review with the default marker.
+      comment-key: self-test
 
   # The same workflow with a one-commit checkout: the review needs only the base and head commits, which the
   # workflow fetches one commit deep. It runs after the first review so that the two runs do not race to update
-  # the one sticky comment.
+  # the one sticky comment that both share (comment-key self-test).
   review-shallow:
     name: Reusable review, shallow checkout (self-test)
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
@@ -110,6 +112,7 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip-shallow-selftest
+      comment-key: self-test
 
   assert-shallow:
     name: Assert shallow-checkout artefacts
@@ -205,6 +208,22 @@ jobs:
           if grep -Eq '^(\.github/workflows/|\.github/eip/)' pr-files.txt || grep -Fxq '.github/eip-self-test/policy.yml' pr-files.txt; then expected=true; fi
           echo "caller-workflow-changed=${CALLER_CHANGED} expected=${expected}"
           test "${CALLER_CHANGED}" = "${expected}" || { echo "::error::expected caller-workflow-changed=${expected}, got '${CALLER_CHANGED}'"; exit 1; }
+
+      # The review sets comment-key self-test, so its sticky comment starts with the keyed marker: exactly one comment of
+      # github-actions[bot] does. A comment with the default marker belongs to another review and is not counted.
+      - name: Check the keyed sticky comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          count="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith("<!-- REVIEW_HOST_REPORT:self-test -->")))] | length' \
+            | awk '{ n += $1 } END { print n + 0 }')"
+          echo "sticky comments with the self-test marker: ${count}"
+          test "${count}" = 1 || { echo "::error::expected one sticky comment with the marker <!-- REVIEW_HOST_REPORT:self-test -->, found ${count}"; exit 1; }
 
       - name: Check artefacts exist and parse
         shell: bash

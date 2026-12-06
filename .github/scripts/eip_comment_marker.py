@@ -1,0 +1,30 @@
+"""The hidden marker that finds the sticky EIP comment of a pull request.
+
+Each review keeps one sticky comment, found again by the marker on its first line. The comment key names the review, so two
+reviews of one pull request (for example a review with a released EIP and a self-test of the pull request's own code) keep a
+comment each instead of replacing each other's:
+
+  - no key (the default): `<!-- REVIEW_HOST_REPORT -->`, the marker every earlier comment carries, so an existing comment
+    is found and updated after an upgrade;
+  - a key of letters, digits and '-', at most 40 characters: `<!-- REVIEW_HOST_REPORT:<key> -->`.
+
+Neither marker contains the other, so a review only ever finds its own comment. build-pr-comment.sh and
+upsert-sticky-comment.js build the same markers. Standard library only.
+"""
+import re
+
+DEFAULT_MARKER = "<!-- REVIEW_HOST_REPORT -->"
+KEY_PATTERN = re.compile(r"[A-Za-z0-9-]{1,40}")
+
+
+def valid_key(key):
+    """True for an empty key (the default marker) and for a key of letters, digits and '-', at most 40 characters."""
+    return key == "" or (isinstance(key, str) and KEY_PATTERN.fullmatch(key) is not None)
+
+
+def marker(key=""):
+    """The marker of the comment key; raises ValueError for a key that valid_key refuses."""
+    key = key or ""
+    if not valid_key(key):
+        raise ValueError("the comment key must be letters, digits and '-', at most 40 characters")
+    return DEFAULT_MARKER if key == "" else f"<!-- REVIEW_HOST_REPORT:{key} -->"

@@ -103,8 +103,14 @@ class ForkCommentWorkflowTests(unittest.TestCase):
             self.assertIn("name: ${{ inputs.artifact-prefix }}-" + suffix, review)
             self.assertIn("-" + suffix + '"', script)
             self.assertIn(member, script)
-        self.assertIn('MARKER = "<!-- REVIEW_HOST_REPORT -->"', script)
-        self.assertIn('const marker = "<!-- REVIEW_HOST_REPORT -->";', review)
+        # The publisher and the review job build the marker by the same rule (eip_comment_marker.py, upsert-sticky-comment.js).
+        self.assertIn("MARKER = marker_module.DEFAULT_MARKER", script)
+        self.assertIn("upsert-sticky-comment.js", review)
+
+    def test_the_comment_key_reaches_the_publisher(self):
+        inputs = on()["workflow_call"]["inputs"]
+        self.assertEqual(inputs["comment-key"]["default"], "")
+        self.assertIn("EIP_COMMENT_KEY: ${{ inputs.comment-key }}", TEXT)
 
 
 class CallerTemplateTests(unittest.TestCase):
