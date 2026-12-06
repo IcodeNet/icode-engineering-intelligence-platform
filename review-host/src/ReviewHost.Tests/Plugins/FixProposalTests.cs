@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
 using ReviewHost.Plugins.Autofix;
 
@@ -139,6 +140,12 @@ public class FixProposalTests
     [InlineData(".gitlab-ci.yml", FixReasons.CiFileDenied)]
     [InlineData("web/vite.config.ts", FixReasons.CiFileDenied)]
     [InlineData("jest.config.js", FixReasons.CiFileDenied)]
+    [InlineData("web/vite.config.mjs", FixReasons.CiFileDenied)]
+    [InlineData("eslint.config.cjs", FixReasons.CiFileDenied)]
+    [InlineData("web/vitest.config.mts", FixReasons.CiFileDenied)]
+    [InlineData("web/tailwind.config.cts", FixReasons.CiFileDenied)]
+    [InlineData("Jenkinsfile.release", FixReasons.CiFileDenied)]
+    [InlineData("ci/Jenkinsfile.nightly", FixReasons.CiFileDenied)]
     [InlineData("../outside/values.ts", FixReasons.PathOutsideCheckout)]
     [InlineData("/etc/values.ts", FixReasons.PathOutsideCheckout)]
     public void PathRules_ApplyToEverySectionOfThePatch(string path, string reason)
@@ -201,6 +208,9 @@ public class FixProposalTests
     [InlineData("line \u202Eten")]
     [InlineData("line\u200B ten")]
     [InlineData("line \u2066ten")]
+    [InlineData("// note\u2028evil();")]
+    [InlineData("// note\u2029evil();")]
+    [InlineData("// note\u0085evil();")]
     public void UnsafeCharacter_InAnAddedLine(string added)
     {
         var patch = JsonSerializer.Serialize(new { fixes = new[] { new { findingId = Id, patch = Header() + "@@ -9,3 +9,3 @@\n line 9\n-line 10\n+" + added + "\n line 11\n" } } });
@@ -220,6 +230,33 @@ public class FixProposalTests
         Assert.Equal(FixOutcome.Accepted, outcomes[0].Status);
         AssertRejected(FixReasons.OneFixPerFile, outcomes[1]);
         Assert.Null(outcomes[1].Patch);
+        Assert.Null(outcomes[1].Path);
+    }
+
+    [Fact]
+    public void OneFixPerFile_ComparesPathsIgnoringCase()
+    {
+        var first = NewFinding(file: "src/A.cs");
+        var second = NewFinding(id: "fedcba9876543210fedcba9876543210", file: "src/a.cs");
+        var targets = new[] { new FixTarget(first, Content), new FixTarget(second, Content) };
+        var reply = Reply((first.Id, Header("src/A.cs") + GoodHunk), (second.Id, Header("src/a.cs") + GoodHunk));
+
+        var outcomes = FixProposal.Evaluate(targets, reply);
+
+        Assert.Equal(FixOutcome.Accepted, outcomes[0].Status);
+        Assert.Equal("src/A.cs", outcomes[0].Path);
+        AssertRejected(FixReasons.OneFixPerFile, outcomes[1]);
+    }
+
+    [Fact]
+    public void Accepted_ReturnsTheTrimmedValidatedPath()
+    {
+        var accepted = One(Header() + GoodHunk, finding: NewFinding(file: "  " + File + "\t"));
+        Assert.Equal(FixOutcome.Accepted, accepted.Status);
+        Assert.Equal(File, accepted.Path);
+
+        Assert.Null(One(Header() + "@@ -9,3 +9,3 @@\n line 9\n-line 100\n+line ten\n line 11\n").Path);
+        Assert.Null(One(Header() + GoodHunk, finding: NewFinding(category: "Security")).Path);
     }
 
     [Fact]
@@ -235,6 +272,27 @@ public class FixProposalTests
         AssertRejected(FixReasons.Symlink, One("diff --git a/src/app/values.ts b/src/app/values.ts\nold mode 100644\nnew mode 120000\n"));
         AssertRejected(FixReasons.Symlink, One("diff --git a/src/app/values.ts b/src/app/values.ts\nindex 1111111..2222222 120000\n" + Header() + GoodHunk));
         Assert.Equal(FixOutcome.Accepted, One("diff --git a/src/app/values.ts b/src/app/values.ts\nindex 1111111..2222222 100644\n" + Header() + GoodHunk).Status);
+    }
+
+    [Theory]
+    [InlineData("index 1111111..2222222 120000 \n")]
+    [InlineData("index 1111111..2222222 120000\t \n")]
+    [InlineData("index 1111111..2222222 120000\r\r\n")]
+    [InlineData("index 1111111..2222222 120000\r\n")]
+    [InlineData("new mode 120000 \r\r\n")]
+    public void Symlink_IgnoresTrailingWhiteSpaceAndACarriageReturn_OnTheModeLine(string modeLine)
+    {
+        AssertRejected(FixReasons.Symlink, One("diff --git a/src/app/values.ts b/src/app/values.ts\n" + modeLine + Header() + GoodHunk));
+    }
+
+    [Fact]
+    public void Parse_RefusesAPatch_WhenTheHunkHeaderCheckTimesOut()
+    {
+        var parsed = FixPatch.Parse(Header() + GoodHunk, _ => throw new RegexMatchTimeoutException("@@", "^@@", TimeSpan.FromSeconds(1)));
+
+        Assert.Equal(FixReasons.NoPatch, parsed.Reason);
+        Assert.Empty(parsed.Files);
+        Assert.Null(FixPatch.Parse(Header() + GoodHunk).Reason);
     }
 
     [Fact]

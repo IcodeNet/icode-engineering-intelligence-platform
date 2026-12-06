@@ -100,6 +100,22 @@ public class FixPromptBuilderTests
     }
 
     [Fact]
+    public void Prompt_RedactsAFindingText_AfterFoldingItsLineBreaks()
+    {
+        // The pattern holds a space, so it matches only the folded message, never the original with its line or paragraph separator.
+        var patterns = new[] { new SecretPattern("folded-value", "credential= synthetic-value") };
+
+        foreach (var message in new[] { "credential=\nsynthetic-value", "credential=\u2028synthetic-value" })
+        {
+            var prompt = FixPromptBuilder.Build(NewFinding() with { Message = message }, Content, patterns).Prompt!;
+
+            Assert.DoesNotContain("synthetic-value", prompt.UserMessage);
+            Assert.Contains("message: [REDACTED:folded-value]\n", prompt.UserMessage);
+            Assert.Equal(1, prompt.Redactions);
+        }
+    }
+
+    [Fact]
     public void Prompt_IsNotBuilt_WhenTheCodeCannotBeRedactedInTime()
     {
         var result = FixPromptBuilder.Build(NewFinding(), Content, EvalPaths.SecretPatterns(), redactionBudget: TimeSpan.Zero);

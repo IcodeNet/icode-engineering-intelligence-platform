@@ -44,7 +44,7 @@ public static class FixReasons
 
     public const string OutsideFindingRange = "outside-finding-range";
 
-    /// <summary>An added line holds a NUL, a carriage return, or an invisible or bidirectional control character.</summary>
+    /// <summary>An added line holds a NUL, a carriage return, a line terminator of C# or JavaScript (U+0085, U+2028, U+2029), or an invisible or bidirectional control character.</summary>
     public const string UnsafeCharacter = "unsafe-character";
 
     /// <summary>Another finding of the same run already has an accepted fix in the file; one fix per file per run.</summary>
@@ -83,7 +83,8 @@ public static class FixPaths
         "**/Directory.Build.*", "**/Directory.Packages.props", "**/NuGet.config", "**/global.json", "**/*.sh", "**/*.ps1", "**/*.bat", "**/*.cmd",
         "**/conftest.py", "**/setup.py", "**/setup.cfg", "**/pyproject.toml", "**/tox.ini", "**/noxfile.py", "**/pytest.ini",
         "**/Dockerfile", "**/*.dockerfile", "**/docker-compose*.yml", "**/build.gradle*", "**/settings.gradle*", "**/pom.xml", "**/Rakefile",
-        "**/Gemfile", "**/Taskfile.yml", "**/justfile", "**/azure-pipelines.yml", "**/Jenkinsfile", "**/.gitlab-ci.yml", "**/*.config.js", "**/*.config.ts",
+        "**/Gemfile", "**/Taskfile.yml", "**/justfile", "**/azure-pipelines.yml", "**/Jenkinsfile", "**/Jenkinsfile.*", "**/.gitlab-ci.yml",
+        "**/*.config.js", "**/*.config.ts", "**/*.config.mjs", "**/*.config.cjs", "**/*.config.mts", "**/*.config.cts",
         ".husky/**", "**/scripts/**", "**/tools/**",
         "**/test/**", "**/tests/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*"
     ];

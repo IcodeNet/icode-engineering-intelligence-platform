@@ -20,16 +20,35 @@ internal static class FixPatch
 
     private static readonly Regex HunkHeader = new(@"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    public static FixPatchParse Parse(string patch)
+    public static FixPatchParse Parse(string patch) => Parse(patch, HunkHeader.Match);
+
+    /// <summary>
+    /// Parses with <paramref name="matchHunkHeader"/> as the hunk header reader; tests pass a reader that times out. A regular expression that times out
+    /// refuses the patch as <see cref="FixReasons.NoPatch"/> and is never thrown.
+    /// </summary>
+    internal static FixPatchParse Parse(string patch, Func<string, Match> matchHunkHeader)
+    {
+        try
+        {
+            return ParseCore(patch, matchHunkHeader);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return new FixPatchParse(Array.Empty<FixFilePatch>(), FixReasons.NoPatch, "the hunk header check timed out");
+        }
+    }
+
+    private static FixPatchParse ParseCore(string patch, Func<string, Match> matchHunkHeader)
     {
         var lines = FixPromptBuilder.SplitLines(patch);
         var files = new List<FixFilePatch>();
         FixPatchParse Fail(string reason, string detail) => new(files, reason, detail);
 
         // A symbolic link or a binary patch is named for what it is, wherever its header line stands.
-        // An edit of an existing link carries its mode only on the index line ("index <a>..<b> 120000").
+        // An edit of an existing link carries its mode only on the index line ("index <a>..<b> 120000"); trailing white space and a carriage return are ignored.
+        // This reads only what the patch claims. The apply step checks the real file mode in the checkout before it writes.
         if (lines.Any(l => (ModePrefixes.Any(prefix => l.StartsWith(prefix, StringComparison.Ordinal)) || l.StartsWith("index ", StringComparison.Ordinal))
-                && l.EndsWith("120000", StringComparison.Ordinal)))
+                && l.TrimEnd().EndsWith(" 120000", StringComparison.Ordinal)))
             return Fail(FixReasons.Symlink, "symbolic link");
         if (lines.Any(l => l.StartsWith("GIT binary patch", StringComparison.Ordinal) || l.StartsWith("Binary files ", StringComparison.Ordinal)))
             return Fail(FixReasons.Binary, "binary patch");
@@ -69,7 +88,7 @@ internal static class FixPatch
             var hunks = new List<FixHunk>();
             while (i < lines.Count && lines[i].StartsWith("@@", StringComparison.Ordinal))
             {
-                var header = HunkHeader.Match(lines[i]);
+                var header = matchHunkHeader(lines[i]);
                 if (!header.Success)
                     return Fail(FixReasons.NoPatch, "malformed hunk header");
                 var oldStart = Number(header.Groups[1]);

@@ -22,6 +22,9 @@ public sealed record FixOutcome(string FindingId, string Status, string? Reason,
     public const string Accepted = "accepted";
     public const string Rejected = "rejected";
     public const string Refused = "refused";
+
+    /// <summary>The trimmed path that the patch was validated against, set only on an accepted outcome; a writer uses exactly this path.</summary>
+    public string? Path { get; init; }
 }
 
 /// <summary>
@@ -80,7 +83,8 @@ public static class FixProposal
         var runFindings = targets.Select(t => t.Finding).ToList();
         var parsed = ParseReply(reply);
         var outcomes = new List<FixOutcome>();
-        var files = new HashSet<string>(StringComparer.Ordinal);
+        // Paths compare ignoring case, as in FixEligibility, so that src/A.cs and src/a.cs count as one file on a case-insensitive file system.
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var total = 0;
         foreach (var target in targets)
         {
@@ -105,11 +109,11 @@ public static class FixProposal
             if (outcome.Status == FixOutcome.Accepted)
             {
                 // Each patch is checked against the file as the pull request has it, so a second fix to the same file in one run is not applied on top of the first.
-                var file = target.Finding.File.Trim();
+                var file = outcome.Path!;
                 if (files.Contains(file))
-                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.OneFixPerFile, Detail = "another finding of the run fixes this file", Patch = null, PatchedContent = null };
+                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.OneFixPerFile, Detail = "another finding of the run fixes this file", Patch = null, PatchedContent = null, Path = null };
                 else if (files.Count + 1 > limits.MaxFiles || total + outcome.ChangedLines > limits.MaxChangedLines)
-                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.CapExceeded, Detail = "run cap", Patch = null, PatchedContent = null };
+                    outcome = outcome with { Status = FixOutcome.Rejected, Reason = FixReasons.CapExceeded, Detail = "run cap", Patch = null, PatchedContent = null, Path = null };
                 else
                 {
                     files.Add(file);
@@ -150,7 +154,7 @@ public static class FixProposal
         if (hunks.Any(h => h.Lines.Any(l => l.Kind == '+' && l.Text.Contains(RedactionMarker, StringComparison.Ordinal))))
             return Reject(FixReasons.RedactionMarker, "an added line holds a redaction marker", changed);
         if (hunks.Any(h => h.Lines.Any(l => l.Kind == '+' && IsUnsafe(l.Text))))
-            return Reject(FixReasons.UnsafeCharacter, "an added line holds a NUL, a carriage return or an invisible character", changed);
+            return Reject(FixReasons.UnsafeCharacter, "an added line holds a NUL, a carriage return, a line or paragraph separator, a next line or an invisible character", changed);
 
         var line = finding.Line ?? 0;
         var low = line - limits.LineWindow;
@@ -172,12 +176,16 @@ public static class FixProposal
             return Reject(FixReasons.CapExceeded, "finding cap", changed);
         if (FixPatch.Apply(target.Content, hunks) is not { } patched)
             return Reject(FixReasons.ApplyCheckFailed, "the patch does not apply cleanly", changed);
-        return new FixOutcome(finding.Id, FixOutcome.Accepted, null, null, changed, patch, patched);
+        return new FixOutcome(finding.Id, FixOutcome.Accepted, null, null, changed, patch, patched) { Path = parsed.Files.Single().Path };
     }
 
-    /// <summary>True when an added line holds a NUL, a carriage return or a character that <see cref="TextNormaliser.StripInvisibleCharacters"/> removes (format and bidirectional controls).</summary>
+    /// <summary>
+    /// True when an added line holds a NUL, a carriage return, a character that C# or JavaScript reads as a line terminator (U+2028, U+2029 and, in C#, U+0085),
+    /// which would end a comment and hide the code after it, or a character that <see cref="TextNormaliser.StripInvisibleCharacters"/> removes (format and bidirectional controls).
+    /// </summary>
     private static bool IsUnsafe(string text) =>
-        text.Contains('\0') || text.Contains('\r') || !string.Equals(TextNormaliser.StripInvisibleCharacters(text), text, StringComparison.Ordinal);
+        text.Contains('\0') || text.Contains('\r') || text.Contains('\u0085') || text.Contains('\u2028') || text.Contains('\u2029')
+        || !string.Equals(TextNormaliser.StripInvisibleCharacters(text), text, StringComparison.Ordinal);
 
     private static bool OnlyProperties(JsonElement element, params string[] names)
     {
