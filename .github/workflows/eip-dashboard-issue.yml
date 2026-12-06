@@ -1,9 +1,11 @@
-# EIP dashboard issue (step 1 of docs/design/eip-dashboard-issue.md), as a reusable workflow.
+# EIP dashboard issue (steps 1 and 2 of docs/design/eip-dashboard-issue.md), as a reusable workflow.
 #
 # A caller needs one small file: docs/dashboard-issue-template.yml. It runs on a schedule and by hand
 # (workflow_dispatch). This workflow checks out EIP at eip-ref outside the caller's checkout, scores the caller
-# repository with EIP's default_report.py and keeps ONE living status issue up to date with
-# .github/scripts/eip-dashboard-issue.py: found or created under the ownership rules, reopened when closed, its label
+# repository with EIP's default_report.py, reads the dashboard records of the review caller's runs in a lookback window
+# (validated and bound to their runs as the dashboard aggregate does) and the open pull requests, and keeps ONE living
+# status issue up to date with .github/scripts/eip-dashboard-issue.py: found or created under the ownership rules,
+# reopened when closed, its label
 # added again when missing, edited only when its content changes, pinned when created or reopened (best effort).
 # It never closes an issue and the issue has no checkboxes.
 #
@@ -11,9 +13,13 @@
 # workflow_dispatch runs write to the issue; a call from any other event builds the body in dry-run mode, writes it
 # to the job summary and uploads it as an artefact.
 #
-# The calling workflow grants these permissions:
-#   contents: read   checks out the repository
-#   issues: write    creates the label, creates, edits, reopens and pins the issue, comments on duplicates
+# The calling workflow grants these permissions. A called workflow's job permissions are fixed: a job that asks for
+# more than its caller grants fails the whole run at startup, even when an input or an `if` would skip it, so the four
+# scopes below cannot be made optional and the caller template grants all four:
+#   contents: read        checks out the repository
+#   issues: write         creates the label, creates, edits, reopens and pins the issue, comments on duplicates
+#   actions: read         lists the review workflow's runs and downloads their dashboard-record artefacts
+#   pull-requests: read   lists the open pull requests
 name: EIP Dashboard Issue (Reusable)
 
 on:
@@ -38,6 +44,21 @@ on:
         required: false
         default: true
         type: boolean
+      review-workflow:
+        description: "Path of the caller's review workflow, whose runs' dashboard records feed the review sections. A run counts only when its workflow path is exactly this path."
+        required: false
+        default: .github/workflows/eip-review.yml
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix input of the review workflow; the records are read from the <artifact-prefix>-dashboard-record artefacts."
+        required: false
+        default: eip
+        type: string
+      lookback-days:
+        description: "Days of review runs to read, a whole number from 1 to 90. The review workflow keeps its artefacts for its artifact-retention-days (14 by default), so set that to this value or more to fill the window."
+        required: false
+        default: 30
+        type: number
       dry-run:
         description: "If true, build the body, write it to the job summary and upload it as the eip-dashboard-issue artefact, and write nothing to the repository. Every run whose event is not schedule or workflow_dispatch is a dry run whatever this input says."
         required: false
@@ -61,6 +82,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: read
+      pull-requests: read
     # One publishing run per repository at a time, so two runs never edit the issue together; a dry run never waits.
     concurrency:
       group: eip-dashboard-issue-${{ github.repository }}-${{ (inputs.dry-run || (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')) && github.run_id || 'publish' }}
@@ -107,6 +130,24 @@ jobs:
         with:
           persist-credentials: false # nothing here pushes
 
+      # Records are untrusted: eip-dashboard-issue.py collect validates each one and binds it to its run with the code
+      # of eip-dashboard-aggregate.py, and lists every refusal in the job summary. A failed listing does not fail the run.
+      - name: Read the review records
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          LOOKBACK_DAYS: ${{ inputs.lookback-days }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" collect --out "${RUNNER_TEMP}/eip-dashboard-issue/records.json"
+
       - name: Build the issue body
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
@@ -121,7 +162,7 @@ jobs:
           out="${RUNNER_TEMP}/eip-dashboard-issue"
           python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" --format json > "${out}/repo-health.json"
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" build --report "${out}/repo-health.json" \
-            --body "${out}/body.md" --full "${out}/full.md"
+            --records "${out}/records.json" --body "${out}/body.md" --full "${out}/full.md"
 
       - name: Find or create the issue, edit it when the content changes
         id: publish
@@ -138,7 +179,8 @@ jobs:
           out="${RUNNER_TEMP}/eip-dashboard-issue"
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" publish --body "${out}/body.md" --full "${out}/full.md"
 
-      # The full text is always kept, so a section that the size budget moved out of the issue can still be read.
+      # The full text is always kept, so a section that the size budget moved out of the issue can still be read; the
+      # records document (counts only) shows what the review sections were built from.
       - name: Upload the issue body and the full text
         if: ${{ always() && steps.publish.conclusion != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -147,5 +189,6 @@ jobs:
           path: |
             ${{ runner.temp }}/eip-dashboard-issue/body.md
             ${{ runner.temp }}/eip-dashboard-issue/full.md
+            ${{ runner.temp }}/eip-dashboard-issue/records.json
           if-no-files-found: error
           retention-days: 7

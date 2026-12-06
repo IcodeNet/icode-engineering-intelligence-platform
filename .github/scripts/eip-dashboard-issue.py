@@ -3,7 +3,8 @@
 
   collect  reads the dashboard records of the review workflow's runs in a lookback window (step 2), with the listing,
            validation, run binding and normalisation of eip-dashboard-aggregate.py, and the open pull requests
-  build    reads the repo health report (default_report.py --format json) and writes the issue body and the full text
+  build    reads the repo health report (default_report.py --format json) and, with --records, the records document,
+           and writes the issue body and the full text
   publish  finds or creates the one status issue that the github-actions app owns and edits it only when its content changes
 
 Every value comes from the environment, never from the command line text of the workflow:
@@ -236,8 +237,10 @@ def section_repo_health(report, eip_docs, checks_line=None):
     return out
 
 
-def build_body(report, env, budget=MAX_BYTES):
-    """Returns (issue body, full text). The full text always holds every section; the body fits the budget."""
+def build_body(report, env, budget=MAX_BYTES, records=None):
+    """Returns (issue body, full text). The full text always holds every section; the body fits the budget.
+
+    records is the document that collect writes; without it the issue carries the repo health section only."""
     server = env.get("SERVER_URL") or "https://github.com"
     repo, branch = env["EIP_REPO"], env.get("DEFAULT_BRANCH") or "main"
     run_url = "%s/%s/actions/runs/%s" % (server, repo, env.get("RUN_ID", ""))
@@ -246,22 +249,49 @@ def build_body(report, env, budget=MAX_BYTES):
     when = datetime.datetime.strptime(built, "%Y-%m-%dT%H:%M:%SZ").strftime("%d %b %Y at %H:%M UTC")
     build_line = ("Built on %s by [workflow run %s](%s). [What this issue shows](%s/docs/dashboard-issue.md). %s"
                   % (when, env.get("RUN_ID", ""), run_url, eip_base, RUN_MARKER))
-    head = [MARKER, ""] + section_needs_you(build_line)
     health_docs = eip_base + "/reporting/repo-health/README.md"
     pointer = "The %%s is in the [job summary of workflow run %s](%s), because the issue body has a size limit. %s" % (
         env.get("RUN_ID", ""), run_url, RUN_MARKER)
+    sections = [("repo health section", section_repo_health(report, health_docs))]
+    if records is None:
+        head = [MARKER, ""] + section_needs_you(build_line)
+    else:
+        def run_link(run_id):
+            return "%s/%s/actions/runs/%s" % (server, repo, run_id or env.get("RUN_ID", ""))
 
-    def render(*parts):
-        return hygiene("\n".join(head + [line for part in parts for line in part]), server, repo, branch)
+        def pull_link(number):
+            return "%s/%s/pull/%d" % (server, repo, number)
+        all_records, (chosen, kind) = review_data(records)
+        days = _whole(records.get("days"), 1, 90) or DEFAULT_DAYS
+        items = needs_you(records, all_records, chosen, kind, run_link, pull_link,
+                          eip_base + "/docs/dashboard-issue.md#how-the-issue-reads-review-records")
+        head = [MARKER, "", "## Needs you now", ""] + (["- " + i for i in items] or ["Nothing needs you now."]) + [
+            "", coverage_line(records, all_records, kind) + " " + RUN_MARKER, "", build_line, ""]  # the coverage moves
+        # with the clock, so a day with no new record changes no content
+        if chosen:
+            sections += [("gate trend section", section_gate_trend(chosen, kind, run_link)),
+                         ("risk section", section_risk(chosen, kind, days)),
+                         ("active findings section", section_findings(chosen, kind)),
+                         ("baseline debt section", section_baseline(chosen, kind)),
+                         ("suppressions and dismissals section", section_suppressions(chosen, kind)),
+                         ("AI usage and cost section", section_ai(chosen, kind, days))]
+        sections += [("review effort section", section_effort(all_records, days)),
+                     ("open pull requests section", section_pulls(records, pull_link))]
 
-    full = render(section_repo_health(report, health_docs))
-    attempts = (lambda: full,
-                lambda: render(section_repo_health(report, health_docs, pointer % "table of checks by category")),
-                lambda: render([pointer % "repo health section", ""]))
-    for attempt in attempts:
-        body = attempt()
-        if len(body.encode("utf-8")) <= budget:
-            return body, full
+    def render():
+        return hygiene("\n".join(head + [line for _, lines in sections for line in lines]), server, repo, branch)
+
+    full = body = render()
+    if len(body.encode("utf-8")) > budget:  # the longest tables go first: the checks by category
+        sections[0] = (sections[0][0], section_repo_health(report, health_docs, pointer % "table of checks by category"))
+        body = render()
+    index = len(sections) - 1
+    while len(body.encode("utf-8")) > budget and index >= 0:  # then whole sections, from the end of the order
+        sections[index] = (sections[index][0], [pointer % sections[index][0], ""])
+        body = render()
+        index -= 1
+    if len(body.encode("utf-8")) <= budget:
+        return body, full
     return safe_truncate(body, budget, pointer % "rest of this issue"), full
 
 
@@ -287,7 +317,7 @@ DIGITS = re.compile(r"[0-9]{1,20}")
 UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 USED_KINDS = ("merge-queue", "pull-request")
 GATES = ("pass", "fail", "advisory")
-PR_GATES = GATES + ("running", "no-run", "no-record", "fork", "unknown")
+PR_GATES = GATES + ("running", "no-run", "older", "no-record", "fork", "unknown")
 TIERS = ("Low", "Medium", "High", "Critical")
 SEVERITIES = ("Blocker", "Major", "Minor", "Info")
 AI_STATUSES = ("completed", "failed", "skipped", "disabled")
@@ -295,6 +325,7 @@ CURRENCY = re.compile(r"[A-Z]{3}")
 GATE_WORDS = {"pass": "pass", "fail": "**fail**", "advisory": "advisory (reported, does not block)"}
 PR_GATE_WORDS = dict(GATE_WORDS, **{
     "running": "review still running", "no-run": "no review run on this commit yet",
+    "older": "review older than the window, so its record was not read",
     "no-record": "review finished, but no valid record was read", "fork": "from a fork, not read",
     "unknown": "could not be read"})
 SEVERITY_WORDS = {"Blocker": "Blocker (most severe)", "Major": "Major (high impact)", "Minor": "Minor (low impact)",
@@ -388,7 +419,7 @@ def _is_review_run(run, repo, workflow, sha):
             and isinstance(head, dict) and str(head.get("full_name", "")).lower() == repo.lower())
 
 
-def _pull_gate(gh, repo, workflow, sha, records_by_run):
+def _pull_gate(gh, repo, workflow, sha, records_by_run, cutoff):
     """The gate of the newest run of the review workflow (exact path) on a pull request's current head commit."""
     data = gh.get_json("repos/%s/actions/workflows/%s/runs?head_sha=%s&event=pull_request&per_page=20&page=1"
                        % (repo, workflow.rsplit("/", 1)[1], sha))
@@ -402,7 +433,10 @@ def _pull_gate(gh, repo, workflow, sha, records_by_run):
     if newest.get("status") != "completed":
         return "running"
     record = records_by_run.get(str(newest["id"]))
-    return record["gate"] if record else "no-record"
+    if record:
+        return record["gate"]
+    created = agg.parse_time(newest.get("created_at"))
+    return "older" if created is not None and created < cutoff else "no-record"
 
 
 def _pull_head(item, repo):
@@ -416,7 +450,7 @@ def _pull_head(item, repo):
     return number, sha, str(head_repo.get("full_name", "")).lower() == repo.lower()
 
 
-def open_pulls(gh, repo, workflow, records_by_run):
+def open_pulls(gh, repo, workflow, records_by_run, cutoff):
     """Up to 30 open pull requests, newest first: number and the gate on the current head commit. No title, no author."""
     data = gh.get_json("repos/%s/pulls?state=open&sort=created&direction=desc&per_page=%d&page=1" % (repo, MAX_OPEN_PULLS))
     if not isinstance(data, list):
@@ -425,21 +459,24 @@ def open_pulls(gh, repo, workflow, records_by_run):
     for head in filter(None, (_pull_head(item, repo) for item in data[:MAX_OPEN_PULLS])):
         number, sha, same_repo = head
         try:
-            gate = _pull_gate(gh, repo, workflow, sha, records_by_run) if same_repo else "fork"
+            gate = _pull_gate(gh, repo, workflow, sha, records_by_run, cutoff) if same_repo else "fork"
         except agg.AggregateError:
             gate = "unknown"
         out.append({"number": number, "gate": gate})
     return out
 
 
-def _read_record(gh, repo, artefact, source, schema):
-    """The validated record of one artefact, or Refused with the reason code. The run kind comes from the Actions API."""
+def kind_refusal(source):
+    """The reason code that refuses a run by its kind (from the Actions API) before any download, or None."""
     if source["kind"] == "pull-request-target":
-        raise agg.Refused("pull-request-target-unsupported")
+        return "pull-request-target-unsupported"
     if source["kind"] == "fork":
-        raise agg.Refused("fork-run")
-    if source["kind"] not in USED_KINDS:
-        raise agg.Refused("not-a-review-run")
+        return "fork-run"
+    return None if source["kind"] in USED_KINDS else "not-a-review-run"
+
+
+def _read_record(gh, repo, artefact, source, schema):
+    """The validated record of one artefact of a run of a used kind, or Refused with the reason code."""
     if artefact["size"] > agg.RECORD_CAP + agg.ZIP_OVERHEAD:
         raise agg.Refused("archive-too-large")
     try:
@@ -465,9 +502,15 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None):
     newest = {}
     for artefact in artefacts:  # newest first; the newest artefact of a run stands for the run
         newest.setdefault(artefact["run"], artefact)
-    chosen = list(newest.values())
-    doc["overLimit"] = max(0, len(chosen) - MAX_RECORDS)
-    for artefact in chosen[:MAX_RECORDS]:
+    eligible = []
+    for artefact in newest.values():  # refused by kind before they count toward the cap
+        reason = kind_refusal(runs[artefact["run"]])
+        if reason:
+            doc["refusals"].append({"run": artefact["run"], "reason": reason})
+        else:
+            eligible.append(artefact)
+    doc["overLimit"] = max(0, len(eligible) - MAX_RECORDS)
+    for artefact in eligible[:MAX_RECORDS]:
         try:
             record = _read_record(gh, repo, artefact, runs[artefact["run"]], schema)
         except agg.Refused as reason:
@@ -475,7 +518,7 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None):
             continue
         doc["records"].append(project(record, runs[artefact["run"]]))
     try:
-        doc["openPullRequests"] = open_pulls(gh, repo, workflow, {r["runId"]: r for r in doc["records"]})
+        doc["openPullRequests"] = open_pulls(gh, repo, workflow, {r["runId"]: r for r in doc["records"]}, cutoff)
     except agg.AggregateError as error:
         doc["pullRequestsError"] = agg.clean(str(error))[:200]
     return doc
@@ -503,6 +546,242 @@ def collect_summary(doc, server):
     if doc["pullRequestsError"]:
         lines += ["The open pull requests could not be listed: %s" % md_escape(doc["pullRequestsError"]), ""]
     return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- review sections
+
+def _record_ok(entry):
+    """True for a records-document entry of the shape project() writes; anything else is skipped."""
+    return (isinstance(entry, dict) and isinstance(entry.get("runId"), str) and DIGITS.fullmatch(entry["runId"])
+            and entry.get("kind") in USED_KINDS and isinstance(entry.get("createdAt"), str)
+            and UTC_TIME.fullmatch(entry["createdAt"]) and entry.get("gate") in GATES
+            and isinstance(entry.get("counts"), dict) and isinstance(entry.get("ai"), dict))
+
+
+def review_data(doc):
+    """The validated records, the source set (merge queue runs when there are any, else pull request runs), oldest
+    first, and its kind."""
+    records = [r for r in (doc.get("records") or []) if _record_ok(r)]
+    records.sort(key=lambda r: (r["createdAt"], int(r["runId"])))
+    queue = [r for r in records if r["kind"] == "merge-queue"]
+    return records, (queue, "merge-queue") if queue else ([r for r in records if r["kind"] == "pull-request"], "pull-request")
+
+
+def _n(value):
+    return "%d" % value if _whole(value) is not None else "unknown"
+
+
+def _when(created):
+    return datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").strftime("%d %b %Y %H:%M UTC")
+
+
+def _median(values):
+    values = sorted(values)
+    if not values:
+        return None
+    middle = len(values) // 2
+    return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2.0
+
+
+def _num(value):
+    return ("%.1f" % value).rstrip("0").rstrip(".") if isinstance(value, float) else "%d" % value
+
+
+def _folded(summary, body):
+    return ["<details>", "<summary><b>%s</b></summary>" % summary, ""] + body + ["</details>", ""]
+
+
+def _count_table(title, counts, words=None, order=None):
+    """A two-column table sorted by count (or by order), at most MAX_ROWS rows; keys are escaped."""
+    keys = [k for k in order if k in counts] + sorted(k for k in counts if k not in order) if order else \
+        sorted(counts, key=lambda k: (-counts[k], k))
+    rows = ["| %s | Active findings |" % title, "| --- | --- |"]
+    rows += ["| %s | %d |" % ((words or {}).get(k) or _cell(k), counts[k]) for k in keys[:MAX_ROWS]]
+    if len(keys) > MAX_ROWS:
+        rows.append("| %d more | %d |" % (len(keys) - MAX_ROWS, sum(counts[k] for k in keys[MAX_ROWS:])))
+    return rows + [""]
+
+
+def section_gate_trend(chosen, kind, run_url):
+    recent = chosen[-TREND_RUNS:]
+    totals = {g: sum(1 for r in recent if r["gate"] == g) for g in GATES}
+    summary = "Gate trend: %d pass, %d fail, %d advisory over the last %d %s" % (
+        totals["pass"], totals["fail"], totals["advisory"], len(recent), SOURCE_WORDS[kind][0])
+    body = [SOURCE_WORDS[kind][1], "",
+            "The gate is EIP's merge check. Pass: the deterministic checks found nothing that blocks a merge. Fail: they "
+            "found something that does. Advisory: the run reports its findings without blocking (advisory mode). Oldest "
+            "run first.", "", "| Workflow run | Started | Gate |", "| --- | --- | --- |"]
+    body += ["| [%s](%s) | %s | %s |" % (r["runId"], run_url(r["runId"]), _when(r["createdAt"]), GATE_WORDS[r["gate"]])
+             for r in recent]
+    return _folded(summary, body + [""])
+
+
+def section_risk(chosen, kind, days):
+    newest = chosen[-1]
+    tier = newest.get("riskTier") if newest.get("riskTier") in TIERS else "unknown"
+    score = _whole(newest.get("riskScore"), 0, 100)
+    score_text = "" if score is None else " (score %d of 100)" % score
+    counts = {t: sum(1 for r in chosen if r.get("riskTier") == t) for t in TIERS}
+    body = [SOURCE_WORDS[kind][1], "",
+            "The risk tier (Low, Medium, High or Critical) and the risk score (0 to 100) are EIP's estimate of how risky a "
+            "change is to merge. It combines the number of files touched, the components they belong to, the conditional "
+            "and branching logic and the cyclomatic complexity (the number of paths through the code) of the change, its "
+            "data and API dependencies, its test impact, and how much of it EIP could not measure.", "",
+            "The newest run is %s%s. Runs per risk tier over the last %d days:" % (tier, score_text, days), "",
+            "| Risk tier | Runs |", "| --- | --- |"] + ["| %s | %d |" % (t, counts[t]) for t in TIERS] + [""]
+    return _folded("Risk: %s%s on the newest run" % (tier, score_text), body)
+
+
+def section_findings(chosen, kind):
+    newest = chosen[-1]
+    counts = newest["counts"]
+    body = [SOURCE_WORDS[kind][1], "",
+            "From the newest run. Active findings are the findings that are not suppressed or dismissed. A plugin is the "
+            "EIP check that reported the finding (Host means EIP itself, for example a configuration problem); a category "
+            "is the kind of problem, for example Security or Architecture.", ""]
+    body += _count_table("Severity", _counts_map(counts.get("countsBySeverity")), SEVERITY_WORDS, SEVERITIES)
+    body += _count_table("Plugin", _counts_map(counts.get("countsByPlugin")))
+    body += _count_table("Category", _counts_map(counts.get("countsByCategory")))
+    return _folded("Active findings: %s on the newest run" % _n(counts.get("activeFindings")), body)
+
+
+def section_baseline(chosen, kind):
+    counts = chosen[-1]["counts"]
+    explain = ("The baseline is the set of findings recorded for the default branch. New findings are not in it; "
+               "existing findings were already there, which is debt carried from earlier work. Configuration "
+               "(EIP-Config) and AI findings are not counted.")
+    if counts.get("baselineProvided") is not True:
+        return _folded("Baseline debt: no baseline", [SOURCE_WORDS[kind][1], "", explain, "",
+                                                      "The newest run had no baseline to compare with.", ""])
+    return _folded("Baseline debt: %s new, %s existing" % (_n(counts.get("newFindings")), _n(counts.get("existingFindings"))),
+                   [SOURCE_WORDS[kind][1], "", explain, "", "| Findings | Count |", "| --- | --- |",
+                    "| New (not in the baseline) | %s |" % _n(counts.get("newFindings")),
+                    "| Existing (baseline debt) | %s |" % _n(counts.get("existingFindings")), ""])
+
+
+def section_suppressions(chosen, kind):
+    counts = chosen[-1]["counts"]
+    return _folded("Suppressions and dismissals: %s suppressed, %s dismissed" % (
+        _n(counts.get("suppressedFindings")), _n(counts.get("dismissedFindings"))),
+        [SOURCE_WORDS[kind][1], "",
+         "From the newest run. A suppressed finding is hidden from the gate by the policy, by an inline `eip-ignore` "
+         "comment or by a recorded dismissal. Dismissed findings are the suppressed findings that a maintainer dismissed "
+         "with the `/eip dismiss` command.", "", "| Findings | Count |", "| --- | --- |",
+         "| Suppressed (dismissed ones included) | %s |" % _n(counts.get("suppressedFindings")),
+         "| Dismissed with `/eip dismiss` | %s |" % _n(counts.get("dismissedFindings")), ""])
+
+
+def _money(amount, currency):
+    """An amount with two decimals; a cost above zero but under one hundredth reads "< 0.01", never "0.00"."""
+    return "< 0.01 %s" % currency if 0 < amount < 0.005 else "%.2f %s" % (amount, currency)
+
+
+def section_ai(chosen, kind, days):
+    enabled = sum(1 for r in chosen if r["ai"].get("enabled") is True)
+    statuses = {s: sum(1 for r in chosen if r["ai"].get("status") == s) for s in AI_STATUSES}
+    inputs = sum(_whole(r["ai"].get("inputTokens")) or 0 for r in chosen)
+    outputs = sum(_whole(r["ai"].get("outputTokens")) or 0 for r in chosen)
+    costs, unknown = {}, 0
+    for r in chosen:
+        if r["ai"].get("status") != "completed":
+            continue
+        cost, currency = r["ai"].get("estimatedCost"), r["ai"].get("currency")
+        if (isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost <= 10 ** 9
+                and isinstance(currency, str) and CURRENCY.fullmatch(currency)
+                and (currency in costs or len(costs) < agg.MAX_CURRENCIES)):
+            costs[currency] = costs.get(currency, 0) + cost
+        else:
+            unknown += 1
+    cost_text = ", ".join(_money(costs[c], c) for c in sorted(costs)) or "no cost reported"
+    body = [SOURCE_WORDS[kind][1], "",
+            "Over the %d %s of the last %d days. AI review is advisory and never blocks a merge. The cost is an estimate "
+            "from the token rates in the policy, not a bill, and each currency is summed apart." % (
+                len(chosen), SOURCE_WORDS[kind][0], days), "",
+            "| AI status | Runs |", "| --- | --- |"] + ["| %s | %d |" % (AI_WORDS[s], statuses[s]) for s in AI_STATUSES]
+    body += ["", "| Measure | Total |", "| --- | --- |", "| Runs with AI review on | %d |" % enabled,
+             "| Input tokens (text sent to the model) | %d |" % inputs,
+             "| Output tokens (text the model wrote) | %d |" % outputs, "| Estimated cost | %s |" % cost_text,
+             "| Completed AI runs with no cost reported | %d |" % unknown, ""]
+    return _folded("AI usage and cost: %d of %d runs with AI on, %s" % (enabled, len(chosen), cost_text), body)
+
+
+def section_effort(records, days):
+    runs = [r for r in records if r["kind"] == "pull-request" and isinstance(r.get("reviewEffort"), dict)]
+    scores = [s for s in (_whole(r["reviewEffort"].get("score"), 1, 5) for r in runs) if s is not None]
+    minutes = [m for m in (_whole(r["reviewEffort"].get("minutes"), 0, 240) for r in runs) if m is not None]
+    explain = ("Review effort is EIP's estimate of the time a person needs to review a pull request: a score from 1 "
+               "(quick) to 5 (long) and a number of minutes. This is **pull request data**: same-repository pull "
+               "request runs of the last %d days, whatever the source of the other sections." % days)
+    if not scores or not minutes:
+        return _folded("Review effort: no estimate in the window", [explain, "", "No run in the window has an estimate.", ""])
+    summary = "Review effort: median %s of 5 (%s minutes), highest %d of 5 (%d minutes)" % (
+        _num(_median(scores)), _num(_median(minutes)), max(scores), max(minutes))
+    return _folded(summary, [explain, "", "| Measure | Median | Highest |", "| --- | --- | --- |",
+                             "| Score (1 to 5) | %s | %d |" % (_num(_median(scores)), max(scores)),
+                             "| Minutes | %s | %d |" % (_num(_median(minutes)), max(minutes)),
+                             "| Runs with an estimate | %d | |" % len(runs), ""])
+
+
+def section_pulls(doc, pull_url):
+    pulls = [p for p in (doc.get("openPullRequests") or [])
+             if isinstance(p, dict) and _whole(p.get("number"), 1) is not None and p.get("gate") in PR_GATES][:MAX_OPEN_PULLS]
+    failing = sum(1 for p in pulls if p["gate"] == "fail")
+    body = ["Up to %d open pull requests, newest first, with the gate of the newest review run on each one's current "
+            "commit. Titles and authors are not shown, because anyone who opens a pull request writes them; follow the "
+            "link to read them." % MAX_OPEN_PULLS, ""]
+    if doc.get("pullRequestsError"):
+        body += ["The open pull requests could not be listed; the job summary of the run says why.", ""]
+    elif not pulls:
+        body += ["There are no open pull requests.", ""]
+    else:
+        body += ["| Pull request | Gate on its current commit |", "| --- | --- |"]
+        body += ["| [#%d](%s) | %s |" % (p["number"], pull_url(p["number"]), PR_GATE_WORDS[p["gate"]]) for p in pulls]
+        body.append("")
+    return _folded("Open pull requests: %d open, %d with a failing gate" % (len(pulls), failing), body)
+
+
+def needs_you(doc, records, chosen, kind, run_url, pull_url, docs_url):
+    """The items of "Needs you now", each one line in plain English with a link."""
+    items = []
+    if doc.get("error"):
+        items.append("EIP could not read the review runs of `%s`, so the review sections are missing. The [job summary "
+                     "of this run](%s) says why." % (md_escape(doc.get("reviewWorkflow", "")), run_url(None)))
+    elif not records:
+        items.append("No valid EIP review record was found in the last %d days, so the review sections are empty. Check "
+                     "that `%s` reviews pull requests and keeps its artefacts long enough ([how the issue reads "
+                     "records](%s))." % (_whole(doc.get("days"), 1, 90) or DEFAULT_DAYS,
+                                         md_escape(doc.get("reviewWorkflow", "")), docs_url))
+    if kind == "merge-queue" and chosen and chosen[-1]["gate"] == "fail":  # pull request data: the failing-PR line
+        newest = chosen[-1]
+        items.append("The EIP gate failed on the newest %s, [workflow run %s](%s): its checks found %s active findings, "
+                     "and a failing gate blocks a merge." % ("merge queue run", newest["runId"],
+                                                              run_url(newest["runId"]), _n(newest["counts"].get("activeFindings"))))
+    failing = [p["number"] for p in (doc.get("openPullRequests") or [])
+               if isinstance(p, dict) and _whole(p.get("number"), 1) is not None and p.get("gate") == "fail"]
+    if failing:
+        items.append("%d open pull request%s fail%s the EIP gate on the current commit: %s." % (
+            len(failing), "" if len(failing) == 1 else "s", "s" if len(failing) == 1 else "",
+            ", ".join("[#%d](%s)" % (n, pull_url(n)) for n in failing[:10]) + (" and more" if len(failing) > 10 else "")))
+    return items
+
+
+def coverage_line(doc, records, kind):
+    """States how much of the window the records cover, and how many were refused."""
+    days = _whole(doc.get("days"), 1, 90) or DEFAULT_DAYS
+    refused = len(doc.get("refusals") or [])
+    refused_text = (" %d record%s refused; the job summary of the run lists why." % (refused, " was" if refused == 1 else "s were")
+                    if refused else "")
+    if not records:
+        return "Review data: none in the last %d days.%s" % (days, refused_text)
+    collected = datetime.datetime.strptime(doc["collectedAt"], "%Y-%m-%dT%H:%M:%SZ") if UTC_TIME.fullmatch(
+        str(doc.get("collectedAt"))) else None
+    oldest = datetime.datetime.strptime(records[0]["createdAt"], "%Y-%m-%dT%H:%M:%SZ")
+    covered = min(days, max(1, (collected - oldest).days + 1)) if collected else days
+    retention = (" Review artefacts are kept 14 days unless the review caller sets `artifact-retention-days`; set it to %d "
+                 "or more to fill the window." % days if covered < days else "")
+    return ("Review data: %d record%s (the `dashboard-record.json` file each EIP review uploads) covering the last %d of %d "
+            "days, read from %s.%s%s" % (len(records), "" if len(records) == 1 else "s", covered, days,
+                                         SOURCE_WORDS[kind][0], retention, refused_text))
 
 
 # ---------------------------------------------------------------- ownership
@@ -688,6 +967,7 @@ def main(argv=None, env=None):
     b.add_argument("--report", required=True)
     b.add_argument("--body", required=True)
     b.add_argument("--full", required=True)
+    b.add_argument("--records", help="the records document that collect wrote; without it, repo health only")
     c = sub.add_parser("collect")
     c.add_argument("--out", required=True)
     p = sub.add_parser("publish")
@@ -707,7 +987,13 @@ def main(argv=None, env=None):
                 raise SystemExit("::error::%s is missing or malformed" % name)
         with open(args.report, encoding="utf-8") as handle:
             report = json.load(handle)
-        body, full = build_body(report, env)
+        records = None
+        if args.records:
+            with open(args.records, encoding="utf-8") as handle:
+                records = json.load(handle)
+            if not isinstance(records, dict):
+                raise SystemExit("::error::the records document is not a JSON object")
+        body, full = build_body(report, env, records=records)
         for path, text in ((args.body, body), (args.full, full)):
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(text)
