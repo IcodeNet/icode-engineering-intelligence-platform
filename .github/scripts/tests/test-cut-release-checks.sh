@@ -104,6 +104,8 @@ fails "a release candidate ref that is not rc.N is not accepted" "no release can
 fails "a release without its changelog section fails" "has no '## \[1.5.0\]' section" v1.5.0 "${sha}" STUB_CHANGELOG="${root}/CHANGELOG-unreleased.md"
 printf '# Changelog\n\n## [1.5.0]\n\n## [1.4.0]\n\n- Earlier.\n' > "${root}/CHANGELOG-empty.md"
 fails "a release with an empty changelog section fails" "is empty" v1.5.0 "${sha}" STUB_CHANGELOG="${root}/CHANGELOG-empty.md"
+{ cat "${root}/CHANGELOG.md"; for _ in $(seq 1 3000); do printf -- '- An earlier change with a long line of padding text.\n'; done; } > "${root}/CHANGELOG-large.md"
+passes "a release whose changelog is larger than the pipe buffer passes" v1.5.0 "${sha}" STUB_CHANGELOG="${root}/CHANGELOG-large.md"
 fails "a failed check run fails" "EIP CI / dotnet (failure)" v1.5.0-rc.2 "${sha}" STUB_RUNS="${ci}"'EIP CI / dotnet\tcompleted\tfailure\n'
 fails "a pending check run fails" "EIP CI / scripts (in_progress)" v1.5.0-rc.2 "${sha}" STUB_RUNS="${ci}"'EIP CI / scripts\tin_progress\t\n'
 fails "a cancelled check run fails" "(cancelled)" v1.5.0-rc.2 "${sha}" STUB_RUNS="${ci}"'EIP CI / dotnet\tcompleted\tcancelled\n'
