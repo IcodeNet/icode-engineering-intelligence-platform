@@ -2,7 +2,7 @@
 # Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
 # severity, gate result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
 # table that report.md carries between its markers, the collapsed risk rationale (a plain-English paragraph and the triggered
-# signals) and "What is EIP?", then the rest of report.md.
+# signals) and "What is EIP?", then the rest of report.md. A comment over the size budget has its Findings list cut (eip_comment_budget.py).
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 set -euo pipefail
@@ -535,3 +535,8 @@ PY
   fi
   echo ""
 } > pr-comment.md
+# Keep the comment under the GitHub comment limit: a long Findings list is cut at a whole finding, with one line that counts the
+# rest (eip_comment_budget.py). A comment within the budget is left as it is, and report.md is never changed.
+if [[ -n "$python_bin" ]]; then
+  "$python_bin" -I "${script_dir}/eip_comment_budget.py" pr-comment.md
+fi

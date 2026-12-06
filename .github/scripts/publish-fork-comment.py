@@ -11,12 +11,14 @@ and the REST answers of this repository's API.
 
 Steps: validate the environment, resolve the pull request from the trusted head commit (refuse unless it is a pull request
 of this repository from the same head repository and commit), download the two artefacts of the triggering run (size
-checked first), read exactly the two expected files from the zips in memory, sanitise the report, add a gate line from a
+checked first), read exactly the two expected files from the zips in memory, cut a long Findings list at a whole finding
+(eip_comment_budget.py beside this script), sanitise the report, add a gate line from a
 strictly validated run-summary.json and update or create the sticky comment that github-actions[bot] owns.
 
 Uses the `gh` CLI for REST calls (GH_TOKEN in the environment). Standard library only. Exit codes: 0 done or refused
 (a refusal logs a ::warning:: and posts nothing), 1 an unexpected failure (API or I/O error).
 """
+import importlib.util
 import json
 import os
 import re
@@ -26,6 +28,11 @@ import sys
 import urllib.parse
 import zipfile
 from pathlib import Path
+
+# The comment size budget, shared with build-pr-comment.sh: a long Findings list is cut at a whole finding before sanitising.
+_BUDGET_SPEC = importlib.util.spec_from_file_location("eip_comment_budget", Path(__file__).resolve().parent / "eip_comment_budget.py")
+budget_module = importlib.util.module_from_spec(_BUDGET_SPEC)
+_BUDGET_SPEC.loader.exec_module(budget_module)
 
 MARKER = "<!-- REVIEW_HOST_REPORT -->"
 BOT_LOGIN = "github-actions[bot]"
@@ -230,8 +237,24 @@ def build_body(report_text, summary_bytes, run_url, head_sha):
         lines += [gate, ""]
     header = "\n".join(lines) + "\n"
     budget = BODY_CAP - len(header) - 400
+    body = None
+    report = report_text
+    # Whole findings go first: the Findings list is cut at a whole finding, with one line that counts the rest. Sanitising and
+    # quoting change the length, so the budget of the raw report shrinks until the body fits.
     for _ in range(6):
-        text, note = sanitise_report(report_text, budget)
+        report, _dropped = budget_module.trim_findings(report_text, budget)
+        if budget_module.size(report) > budget:
+            break  # no Findings list to cut, or too little: the line cut below decides
+        text, _note = sanitise_report(report, len(report) * 8 + 1)
+        candidate = header + quote_block(text) + "\n"
+        if budget_module.size(candidate) <= BODY_CAP:
+            body = candidate
+            break
+        budget -= budget_module.size(candidate) - BODY_CAP + 200
+    # The backstop: a cut at a line boundary, with an open code fence closed.
+    budget = BODY_CAP - len(header) - 400
+    for _ in range(6 if body is None else 0):
+        text, note = sanitise_report(report, budget)
         body = header + quote_block(text) + ("\n\n" + note if note else "") + "\n"
         if len(body) <= BODY_CAP:
             break

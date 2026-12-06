@@ -105,6 +105,63 @@ public class AgentPromptTests
     }
 
     [Fact]
+    public void Findings_ThatDifferOnlyBySuggestion_SortBySuggestion_WhateverTheInputOrder()
+    {
+        var findings = new[]
+        {
+            F("src/a.ts", 4, suggestion: "Use the structured logger."),
+            F("src/a.ts", 4, suggestion: "Remove the call."),
+            F("src/a.ts", 4),
+        };
+        var expected = new[]
+        {
+            "File: src/a.ts",
+            "  Line 4",
+            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "      Suggestion: Remove the call.",
+            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "      Suggestion: Use the structured logger.",
+        };
+        var forward = AgentPromptMarkdown.Content(findings).Skip(AgentPromptMarkdown.Preamble.Count + 1).ToList();
+        var backward = AgentPromptMarkdown.Content(Enumerable.Reverse(findings).ToList()).Skip(AgentPromptMarkdown.Preamble.Count + 1).ToList();
+        Assert.Equal(expected, forward);
+        Assert.Equal(expected, backward);
+    }
+
+    [Fact]
+    public void LinesThatAreNotPositive_CountAsTheWholeFile_ForGroupingAndSorting()
+    {
+        var content = AgentPromptMarkdown.Content(
+        [
+            F("src/a.ts", 7, rule: "R-line"),
+            F("src/a.ts", 0, rule: "R-zero"),
+            F("src/a.ts", null, rule: "R-null"),
+            F("src/a.ts", -3, rule: "R-negative"),
+        ]).Skip(AgentPromptMarkdown.Preamble.Count + 1).ToList();
+
+        Assert.Equal(new[]
+        {
+            "File: src/a.ts",
+            "  Whole file",
+            "    - Major | R-negative: console.log is not allowed.",
+            "    - Major | R-null: console.log is not allowed.",
+            "    - Major | R-zero: console.log is not allowed.",
+            "  Line 7",
+            "    - Major | R-line: console.log is not allowed.",
+        }, content);
+        Assert.Single(content, l => l == "  Whole file");
+    }
+
+    [Fact]
+    public void LineOf_IsTheLine_WhenPositive_OtherwiseZero()
+    {
+        Assert.Equal(0, AgentPromptMarkdown.LineOf(F("src/a.ts", -1)));
+        Assert.Equal(0, AgentPromptMarkdown.LineOf(F("src/a.ts", null)));
+        Assert.Equal(5, AgentPromptMarkdown.LineOf(F("src/a.ts", 5)));
+    }
+
+    [Fact]
     public void Sorting_DoesNotDependOnTheCulture()
     {
         var findings = new[] { F("src/i.ts", 1), F("src/I.ts", 1), F("src/ı.ts", 1), F("src/İ.ts", 1), F("src/z.ts", 1), F("src/Z.ts", 1) };

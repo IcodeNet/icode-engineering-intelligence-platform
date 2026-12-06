@@ -96,6 +96,8 @@ This holds for every pull request, not only for forks; see [Caution: a pull requ
 - The comment appears after the review run completes, as the `workflow_run` workflow starts later than the review.
 - A fork that renames or edits its review workflow so that it no longer matches `workflows:` gets no comment.
 - Bare URLs and Markdown links in the report stay clickable, as in every EIP comment.
+- The sanitiser shows `<` and `&` inside the "Prompt for AI agents" code block as `&lt;` and `&amp;`, because a code block shows character references literally; `report.md` is unaffected.
+- A long Findings list is cut at a whole finding so the comment stays under 60,000 characters, and one line says how many findings are in the `report.md` artefact, `results.sarif` and Code Scanning.
 - After a re-run of the review run, the artefact listing can hold more than one artefact of the same name. The publisher refuses that and posts nothing. This path has not been checked live.
 
 ## Verification
