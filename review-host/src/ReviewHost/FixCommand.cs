@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
 using ReviewHost.Plugins.Autofix;
