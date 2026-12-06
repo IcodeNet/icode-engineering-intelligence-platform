@@ -361,14 +361,24 @@ def run_kind(repo, item, default_branch):
     return "pull-request" if event == "pull_request" else "other"
 
 
-def list_runs(gh, repo, workflow, cutoff, capped):
-    """Return {run id: source} of the completed review workflow runs created since cutoff."""
+def on_path(item, workflow_path):
+    """True when no exact path is asked for, or the run's workflow path is exactly that path."""
+    return workflow_path is None or item.get("path") == workflow_path
+
+
+def list_runs(gh, repo, workflow, cutoff, capped, workflow_path=None):
+    """Return {run id: source} of the completed review workflow runs created since cutoff.
+
+    With workflow_path (for example .github/workflows/eip-review.yml), a run counts only when its path is exactly that
+    path; the dashboard issue passes it, the aggregate does not."""
     info = gh.get_json("repos/{}".format(repo))
     default_branch = info.get("default_branch") if isinstance(info, dict) else None
     path = "repos/{}/actions/workflows/{}/runs?status=completed&created=%3E%3D{}".format(
         repo, workflow, cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"))
     runs = {}
     for item in list_pages(gh, path, "workflow_runs", capped):
+        if not on_path(item, workflow_path):
+            continue
         source = {"repository": repo, "runId": str(item.get("id")), "latestAttempt": item.get("run_attempt"),
                   "runCreatedAt": item.get("created_at"), "runUpdatedAt": item.get("updated_at"),
                   "headSha": item.get("head_sha"), "event": run_event(item.get("event")),
