@@ -54,6 +54,13 @@ jobs:
                     "level": "warning",
                     "message": { "text": "Synthetic result for the ingest-artifacts self-test." },
                     "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "README.md" }, "region": { "startLine": 1 } } } ]
+                  },
+                  {
+                    "ruleId": "SELFTEST-0002",
+                    "level": "warning",
+                    "message": { "text": "Synthetic secret-scanner result for the dashboard record self-test." },
+                    "locations": [ { "physicalLocation": { "artifactLocation": { "uri": "README.md" }, "region": { "startLine": 2 } } } ],
+                    "properties": { "tags": [ "secret" ] }
                   }
                 ]
               }
@@ -204,7 +211,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l artefacts
-          for f in findings.json run-summary.json; do
+          for f in findings.json run-summary.json dashboard-record.json; do
             test -s "artefacts/${f}" || { echo "::error::artefacts/${f} is missing or empty"; exit 1; }
             python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"
@@ -305,6 +312,25 @@ jobs:
               assert f["status"] in ("new", "existing"), f"finding {f['Id']}: status {f['status']!r}"
           assert summary["Baseline"]["Provided"] is False, "run-summary.json Baseline.Provided should be false without EIP_BASELINE_PATH"
           print("fingerprint v2, status and baseline summary present")
+          # dashboard-record.json: a projection of run-summary.json and findings.json (docs/dashboard-record.md).
+          record = json.load(open("artefacts/dashboard-record.json"))
+          assert record["schemaVersion"] == "1.0", record["schemaVersion"]
+          assert record["event"] == "pull_request" and record["pullRequest"] is not None and record["baseRef"], record
+          assert record["headSha"] == summary["HeadSha"] and record["runId"] == summary["RunId"], record
+          assert record["eipVersion"] == summary["Eip"]["Version"] and record["policySource"] == "base", record
+          assert record["gate"]["gatePassed"] == summary["GatePassed"] and record["gate"]["result"] in ("pass", "fail", "advisory"), record["gate"]
+          counts = record["counts"]
+          assert counts["totalFindings"] == len(findings["findings"]) == summary["TotalFindings"], counts
+          assert counts["activeFindings"] == summary["ActiveFindings"] and counts["countsBySeverity"] == summary["CountsBySeverity"], counts
+          # No baseline is passed, so new and existing are null, as Baseline.Provided is false in run-summary.json.
+          assert counts["baselineProvided"] is False and counts["newFindings"] is None and counts["existingFindings"] is None, counts
+          assert isinstance(record["runAttempt"], int) and record["runAttempt"] >= 1, record["runAttempt"]
+          assert record["ai"]["enabled"] is False and record["ai"]["status"] == "disabled", record["ai"]
+          assert record["reviewEffort"] == {"score": effort["Score"], "minutes": effort["Minutes"]}, record["reviewEffort"]
+          # The fixture policy leaves dashboard.details on: one entry per finding, and no message on a secret finding.
+          assert len(record["details"]) == len(findings["findings"]), record["details"]
+          assert all(d["message"] is None for d in record["details"] if d["rule"] == "SecretScan" or d["sourcePlugin"] == "SecretScan"), record["details"]
+          print("dashboard-record.json agrees with run-summary.json and findings.json")
           PY
 
       # The workflow outputs come from run-summary.json.
@@ -485,6 +511,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FINDINGS_PATH: ${{ steps.eip.outputs.findings-path }}
+          DASHBOARD_PATH: ${{ steps.eip.outputs.dashboard-record-path }}
         run: |
           set -euo pipefail
           gh api -H "Accept: application/vnd.github.raw" \
@@ -499,9 +526,20 @@ jobs:
           ingested = [f for f in findings if f.get("sourcePlugin") == "SarifIngest"]
           assert ingested, "no SarifIngest finding: ingest-dir did not reach the Review Host"
           print(f"{len(ingested)} SarifIngest finding(s) from ingest-dir")
+          # The secret-tagged result is a secret finding: findings.json marks it, and the dashboard record lists it with no message.
+          secrets = [f for f in ingested if f.get("secret") is True]
+          assert secrets, "no ingested secret finding: the secret-tagged synthetic result did not reach the Review Host"
+          details = {d["id"]: d for d in json.load(open(os.environ["DASHBOARD_PATH"]))["details"]}
+          for f in ingested:
+              entry = details[f["Id"]]
+              if f.get("secret") is True:
+                  assert entry["message"] is None, entry
+              else:
+                  assert entry["message"] == f["Message"], (entry, f["Message"])
+          print(f"{len(secrets)} ingested secret finding(s) in the dashboard record without a message")
           PY
 
-  # The action uploads its artefacts under the artifact-prefix; findings.json and run-summary.json must be among them.
+  # The action uploads its artefacts under the artifact-prefix; findings.json, run-summary.json and dashboard-record.json must be among them.
   action-assert:
     name: Assert action artefacts
     needs: action
@@ -518,12 +556,12 @@ jobs:
           merge-multiple: true
           path: artefacts
 
-      - name: Check findings.json and run-summary.json exist and parse
+      - name: Check findings.json, run-summary.json and dashboard-record.json exist and parse
         shell: bash
         run: |
           set -euo pipefail
           ls -l artefacts
-          for f in findings.json run-summary.json; do
+          for f in findings.json run-summary.json dashboard-record.json; do
             test -s "artefacts/${f}" || { echo "::error::artefacts/${f} is missing or empty"; exit 1; }
             python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"

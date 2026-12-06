@@ -53,4 +53,5 @@ path_of() { # path_of <file name> -> the path when the host wrote a non-empty re
   echo "sarif-path=$(path_of results.sarif)"
   echo "routing-path=$(path_of routing.json)"
   echo "run-summary-path=$(path_of run-summary.json)"
+  echo "dashboard-record-path=$(path_of dashboard-record.json)"
 } >> "${out}"

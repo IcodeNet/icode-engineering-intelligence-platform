@@ -19,7 +19,7 @@ for name in ("eip-version", "eip-ref", "eip-repo-token", "policy-path", "policy-
     if name not in doc["inputs"]:
         errors.append(f"missing input {name}")
 for name in ("gate-passed", "risk-tier", "active-findings", "policy-source-used", "eip-commit", "output-dir", "findings-path",
-             "report-path", "sarif-path", "routing-path", "run-summary-path", "comment-path", "risk-label", "caller-workflow-changed"):
+             "report-path", "sarif-path", "routing-path", "run-summary-path", "dashboard-record-path", "comment-path", "risk-label", "caller-workflow-changed"):
     if name not in doc["outputs"]:
         errors.append(f"missing output {name}")
 for name, spec in doc["inputs"].items():

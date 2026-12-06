@@ -29,12 +29,15 @@ patterns, then compared with what the Markdown pages state:
   7. The published JSON Schemas (schemas/*.schema.json): the `x-eip-schemaVersion`
      of each file against the version its writer stamps (findings.json and
      routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
-     `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`; the
+     `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`;
+     dashboard-record.json: `DashboardRecordWriter.SchemaVersion`; the
      baseline decisions file: `SCHEMA_VERSION` of eip-baseline-command.py), and
      each `$id` against the file's path in the repository.
   8. The version table of docs/schema-versioning.md: one row per versioned
      artefact (including outcomes.json, delivery.json and the policy file) with
      the version that the code writes.
+  9. The artefact table of docs/artefact-schemas.md: one row per run artefact
+     with a published schema, with the version that its writer stamps.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
 fails the run with the file and line to look at, so a check is never silently
@@ -58,6 +61,7 @@ DOC_ROOTS = ["README.md", "AGENTS.md", "docs", "review-host", "reporting"]
 
 ARTIFACT_WRITER = "review-host/src/ReviewHost.Core/ArtifactWriter.cs"
 RUN_SUMMARY_WRITER = "review-host/src/ReviewHost.Core/RunSummaryWriter.cs"
+DASHBOARD_WRITER = "review-host/src/ReviewHost.Core/DashboardRecordWriter.cs"
 BASELINE_STORE = "review-host/src/ReviewHost.Core/Baseline.cs"
 DECISIONS_WRITER = ".github/scripts/eip-baseline-command.py"
 TREND_AGGREGATE = "reporting/trend/aggregate.py"
@@ -65,12 +69,14 @@ TREND_OUTCOMES = "reporting/trend/outcomes.py"
 TREND_DELIVERY = "reporting/trend/delivery.py"
 POLICY_STARTER = "review-host/src/ReviewHost/PolicyStarter.cs"
 VERSIONING_DOC = "docs/schema-versioning.md"
+SCHEMAS_DOC = "docs/artefact-schemas.md"
 SCHEMA_FILES = {
     "findings.json": "schemas/findings.schema.json",
     "run-summary.json": "schemas/run-summary.schema.json",
     "routing.json": "schemas/routing.schema.json",
     "baseline.json": "schemas/baseline.schema.json",
     "baseline-decisions.json": "schemas/baseline-decisions.schema.json",
+    "dashboard-record.json": "schemas/dashboard-record.schema.json",
 }
 SCHEMA_ID_BASE = "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/"
 AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
@@ -113,6 +119,7 @@ def schema_versions(root):
     for file, rel, pattern in (
         ("findings.json", ARTIFACT_WRITER, r'public\s+const\s+string\s+SchemaVersion\s*=\s*"(\d+\.\d+)"'),
         ("run-summary.json", RUN_SUMMARY_WRITER, r'\bSchemaVersion\s*=\s*"(\d+\.\d+)"'),
+        ("dashboard-record.json", DASHBOARD_WRITER, r'public\s+const\s+string\s+SchemaVersion\s*=\s*"(\d+\.\d+)"'),
     ):
         lines = read_lines(root, rel)
         hits = [(n, m.group(1)) for n, line in enumerate(lines, 1) for m in [re.search(pattern, line)] if m]
@@ -342,7 +349,7 @@ def mentioned(lines, name):
 
 # ---------------------------------------------------------------- checks
 
-ARTIFACT_NAME = re.compile(r"(findings\.json|run-summary\.json|baseline-decisions\.json|baseline\.json|outcomes\.json|trend-report\.json|"
+ARTIFACT_NAME = re.compile(r"(findings\.json|run-summary\.json|dashboard-record\.json|baseline-decisions\.json|baseline\.json|outcomes\.json|trend-report\.json|"
                            r"routing\.json|results\.sarif|report\.md|policy\.ya?ml|run-meta\.json)")
 VERSION_MENTION = re.compile(r"(?:\bschema(?:\s+version)?\s+v?|\bschemaVersion[\"']?:\s*[\"'])(\d+\.\d+)")
 
@@ -653,7 +660,29 @@ def check_versioning_page(root, problems):
         problems.append(f"{VERSIONING_DOC}: the version table has no row for {name}")
 
 
-CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
+def check_schemas_page(root, problems):
+    """The artefact table of docs/artefact-schemas.md: the schema version of each run artefact against the constant of its writer."""
+    truth = {name: value for name, value in schema_file_versions(root).items() if name in SCHEMA_FILES and name != "baseline-decisions.json"}
+    lines = read_lines(root, SCHEMAS_DOC)
+    seen = set()
+    for heading, header, rows in tables(lines):
+        if not header or header[0] != "Artefact" or "Schema version" not in header:
+            continue
+        column = header.index("Schema version")
+        for number, cells in rows:
+            names = ticks(cells[0])
+            if not names or len(cells) <= column or names[0] not in truth:
+                continue
+            seen.add(names[0])
+            expected, source = truth[names[0]]
+            stated = cells[column].strip().strip("`")
+            if stated != expected:
+                problems.append(f"{SCHEMAS_DOC}:{number}: {names[0]} is listed as schema version {stated}; {source} writes {expected}")
+    for name in sorted(set(truth) - seen):
+        problems.append(f"{SCHEMAS_DOC}: the artefact table has no row for {name}")
+
+
+CHECKS = (check_schema_versions, check_schema_files, check_versioning_page, check_schemas_page, check_workflow, check_workitems_workflow, check_action, check_reasons, check_policy_sections, check_providers)
 
 
 def run(root):

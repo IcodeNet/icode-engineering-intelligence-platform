@@ -10,6 +10,7 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 | `run-summary.json` | `1.8` | Review Host (`RunSummaryWriter`) | PascalCase at every level, `SchemaVersion` included |
 | `routing.json` | `1.6` | Review Host, with the constant of `findings.json` | lower camel case |
 | `baseline.json` | `1.0` | Review Host (`BaselineStore.SchemaVersion`) | lower camel case |
+| `dashboard-record.json` | `1.0` | Review Host (`DashboardRecordWriter.SchemaVersion`) | lower camel case |
 | `baseline-decisions.json` | `1.1` | Baseline command workflow (`SCHEMA_VERSION` in `.github/scripts/eip-baseline-command.py`); read by the Review Host (`BaselineDecisions`) | lower camel case |
 | `outcomes.json` | `1.0` | Reporting module (`reporting/trend/outcomes.py`) | lower camel case |
 | `trend-report.json` | `1.2` | Reporting module (`reporting/trend/aggregate.py`) | lower camel case |

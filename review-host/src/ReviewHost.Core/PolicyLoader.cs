@@ -202,6 +202,7 @@ public static class PolicyLoader
         ("businessContext", "workItemLinkCheckEnabled", true),
         ("businessContext", "workItemRequireRef", false),
         ("businessContext", "fetchFullContext", false),
+        ("dashboard", "details", true),
     ];
 
     /// <summary>
@@ -1491,6 +1492,18 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "reviewEffort") is not { } reviewEffort)
             return new ReportReviewEffortConfig();
         return new ReportReviewEffortConfig { Enabled = GetBool(reviewEffort, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>dashboard.details</c>: whether <c>dashboard-record.json</c> carries one entry per finding. On unless the value is a recognised false spelling;
+    /// a missing file, section or key is on, and an unrecognised value is on with a warning from <see cref="GetBooleanWarnings"/>.
+    /// </summary>
+    public static DashboardConfig LoadDashboard(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new DashboardConfig();
+        var dashboard = GetSection(DeserializeRoot(policyPath), "dashboard");
+        return dashboard == null ? new DashboardConfig() : new DashboardConfig { Details = GetBool(dashboard, "details", true) };
     }
 
     /// <summary>

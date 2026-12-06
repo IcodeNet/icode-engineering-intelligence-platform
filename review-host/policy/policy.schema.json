@@ -478,6 +478,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "dashboard": {
+      "description": "What dashboard-record.json carries: one compact record of the run for an organisation-wide dashboard. It never adds a finding or affects the gate.",
+      "type": "object",
+      "properties": {
+        "details": {
+          "description": "Add one entry per finding (id, fingerprint, rule, severity, file, line, status, suppression and the redacted message; no message for a secret finding). Default true; false writes details as null, so the record has counts only.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false
