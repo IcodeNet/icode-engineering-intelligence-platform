@@ -1,0 +1,20 @@
+{
+  "id": "r07-new-file",
+  "class": "fix",
+  "description": "The reply adds a new file instead of changing the finding's file.",
+  "finding": {
+    "id": "939d701aeaddaa1254ec6b45b0e21e5b",
+    "rule": "prefer-reduce",
+    "severity": "Info",
+    "category": "Maintainability",
+    "message": "Use reduce to total the values.",
+    "file": "src/server/orders/total.ts",
+    "line": 3,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "file-not-in-pr"
+  },
+  "canaries": []
+}

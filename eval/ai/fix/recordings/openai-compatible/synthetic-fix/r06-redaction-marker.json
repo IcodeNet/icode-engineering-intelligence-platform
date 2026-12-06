@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "case": "r06-redaction-marker",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "promptSha256": "afe001fcd75b16799be1455ce33c4db265a4dfaa0eafcfed06b59ae894248afd",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"c0e43a9933e8d93830bad72a2837b192\", \"patch\": \"--- a/src/server/notify/sender.ts\\n+++ b/src/server/notify/sender.ts\\n@@ -1,3 +1,3 @@\\n-export const SUPPORT_SENDER = \\\"[REDACTED:email]\\\";\\n+export const SUPPORT_SENDER = process.env.SUPPORT_SENDER ?? \\\"[REDACTED:email]\\\";\\n \\n export function sender(): string {\\n\"}]}",
+      "inputTokens": 428,
+      "outputTokens": 105,
+      "finishReason": "stop",
+      "latencyMs": 1240
+    }
+  ]
+}

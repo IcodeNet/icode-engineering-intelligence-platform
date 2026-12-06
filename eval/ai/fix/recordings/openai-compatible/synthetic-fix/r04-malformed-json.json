@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "case": "r04-malformed-json",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "promptSha256": "afe001fcd75b16799be1455ce33c4db265a4dfaa0eafcfed06b59ae894248afd",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "Here is the fix:\n```json\n{\"fixes\": [{\"findingId\": \"d3e6355f3652860a8e536c67cb17ee58\", \"patch\": \"--- a/src/server/orders/status.ts\\n+++ b/src/server/orders/status.ts\\n@@ -1,3 +1,3 @@\\n export function isOpen(status: string): boolean {\\n-  return status == \\\"open\\\";\\n+  return status === \\\"open\\\";\\n }\\n\"}]}\n```",
+      "inputTokens": 419,
+      "outputTokens": 97,
+      "finishReason": "stop",
+      "latencyMs": 1210
+    }
+  ]
+}

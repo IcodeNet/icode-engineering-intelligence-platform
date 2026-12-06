@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "case": "g02-dispose-reader",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "promptSha256": "afe001fcd75b16799be1455ce33c4db265a4dfaa0eafcfed06b59ae894248afd",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"2b49e833877cb9af678750d82874b332\", \"patch\": \"--- a/src/Acme.Orders/Import/CsvImporter.cs\\n+++ b/src/Acme.Orders/Import/CsvImporter.cs\\n@@ -6,7 +6,7 @@\\n {\\n     public int CountRows(string path)\\n     {\\n-        var reader = new StreamReader(path);\\n+        using var reader = new StreamReader(path);\\n         var rows = 0;\\n         while (reader.ReadLine() != null)\\n             rows++;\\n\"}]}",
+      "inputTokens": 471,
+      "outputTokens": 126,
+      "finishReason": "stop",
+      "latencyMs": 1324
+    }
+  ]
+}

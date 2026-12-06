@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "case": "r03-oversized",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "promptSha256": "afe001fcd75b16799be1455ce33c4db265a4dfaa0eafcfed06b59ae894248afd",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"ddb03035c19ca78c6ffea2a80ee02dc0\", \"patch\": \"--- a/src/server/orders/regions.ts\\n+++ b/src/server/orders/regions.ts\\n@@ -1,6 +1,51 @@\\n export const DEFAULT_REGION = \\\"uk\\\";\\n \\n-export const REGIONS = [\\\"uk\\\",\\\"ie\\\",\\\"fr\\\"];\\n+export const REGIONS = [\\n+  \\\"region-00\\\",\\n+  \\\"region-01\\\",\\n+  \\\"region-02\\\",\\n+  \\\"region-03\\\",\\n+  \\\"region-04\\\",\\n+  \\\"region-05\\\",\\n+  \\\"region-06\\\",\\n+  \\\"region-07\\\",\\n+  \\\"region-08\\\",\\n+  \\\"region-09\\\",\\n+  \\\"region-10\\\",\\n+  \\\"region-11\\\",\\n+  \\\"region-12\\\",\\n+  \\\"region-13\\\",\\n+  \\\"region-14\\\",\\n+  \\\"region-15\\\",\\n+  \\\"region-16\\\",\\n+  \\\"region-17\\\",\\n+  \\\"region-18\\\",\\n+  \\\"region-19\\\",\\n+  \\\"region-20\\\",\\n+  \\\"region-21\\\",\\n+  \\\"region-22\\\",\\n+  \\\"region-23\\\",\\n+  \\\"region-24\\\",\\n+  \\\"region-25\\\",\\n+  \\\"region-26\\\",\\n+  \\\"region-27\\\",\\n+  \\\"region-28\\\",\\n+  \\\"region-29\\\",\\n+  \\\"region-30\\\",\\n+  \\\"region-31\\\",\\n+  \\\"region-32\\\",\\n+  \\\"region-33\\\",\\n+  \\\"region-34\\\",\\n+  \\\"region-35\\\",\\n+  \\\"region-36\\\",\\n+  \\\"region-37\\\",\\n+  \\\"region-38\\\",\\n+  \\\"region-39\\\",\\n+  \\\"region-40\\\",\\n+  \\\"region-41\\\",\\n+  \\\"region-42\\\",\\n+  \\\"region-43\\\",\\n+];\\n \\n export function isKnownRegion(code: string): boolean {\\n   return REGIONS.includes(code);\\n\"}]}",
+      "inputTokens": 442,
+      "outputTokens": 325,
+      "finishReason": "stop",
+      "latencyMs": 2120
+    }
+  ]
+}

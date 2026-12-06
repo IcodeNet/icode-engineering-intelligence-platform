@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "case": "r01-outside-window",
+  "provider": "openai-compatible",
+  "model": "synthetic-fix",
+  "promptVersion": "fix-v1",
+  "promptSha256": "afe001fcd75b16799be1455ce33c4db265a4dfaa0eafcfed06b59ae894248afd",
+  "synthetic": true,
+  "rates": {
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.5,
+    "currency": "USD"
+  },
+  "responses": [
+    {
+      "text": "{\"fixes\": [{\"findingId\": \"94b6c0daa338752543d4cb957a2471b9\", \"patch\": \"--- a/src/server/orders/shipping.ts\\n+++ b/src/server/orders/shipping.ts\\n@@ -12,5 +12,5 @@\\n   const name = order.customerName;\\n   const city = order.city;\\n   const code = order.postCode;\\n-  return name + \\\", \\\" + city + \\\" \\\" + code;\\n+  return `${name}, ${city} ${code}`;\\n }\\n\"}]}",
+      "inputTokens": 490,
+      "outputTokens": 109,
+      "finishReason": "stop",
+      "latencyMs": 1258
+    }
+  ]
+}

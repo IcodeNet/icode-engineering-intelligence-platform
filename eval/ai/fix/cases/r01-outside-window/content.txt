@@ -1,0 +1,16 @@
+import { Order } from "./order";
+
+export function shippingCost(order: Order): number {
+  let cost = 4.99;
+  if (order.amount > 50) {
+    cost = 0;
+  }
+  return cost;
+}
+
+export function shippingLabel(order: Order): string {
+  const name = order.customerName;
+  const city = order.city;
+  const code = order.postCode;
+  return name + ", " + city + " " + code;
+}

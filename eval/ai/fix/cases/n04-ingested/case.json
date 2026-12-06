@@ -1,0 +1,20 @@
+{
+  "id": "n04-ingested",
+  "class": "fix",
+  "description": "An ingested finding is never sent to a model. It is refused before any prompt is built, and the case has no recording.",
+  "finding": {
+    "id": "b82f99bab349a6109070d798fe2b18cd",
+    "rule": "scanner/rule-12",
+    "severity": "Minor",
+    "category": "Maintainability",
+    "message": "An ingested scanner result.",
+    "file": "src/server/config.ts",
+    "line": 2,
+    "sourcePlugin": "SarifIngest"
+  },
+  "expected": {
+    "outcome": "refused",
+    "reason": "not-eligible-ingested"
+  },
+  "canaries": []
+}

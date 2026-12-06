@@ -1,0 +1,4 @@
+export function formatAmount(amount: number): string {
+  // TODO tidy
+  return "GBP " + amount.toFixed(2);
+}

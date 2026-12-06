@@ -1,0 +1,15 @@
+using System.IO;
+
+namespace Acme.Orders.Import;
+
+public sealed class CsvImporter
+{
+    public int CountRows(string path)
+    {
+        var reader = new StreamReader(path);
+        var rows = 0;
+        while (reader.ReadLine() != null)
+            rows++;
+        return rows;
+    }
+}

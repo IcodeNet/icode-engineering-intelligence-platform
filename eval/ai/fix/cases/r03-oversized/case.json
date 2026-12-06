@@ -1,0 +1,20 @@
+{
+  "id": "r03-oversized",
+  "class": "fix",
+  "description": "The reply replaces one line with 46 lines (47 changed lines), above the cap of 40 changed lines per finding.",
+  "finding": {
+    "id": "ddb03035c19ca78c6ffea2a80ee02dc0",
+    "rule": "inline-list",
+    "severity": "Minor",
+    "category": "Maintainability",
+    "message": "Write the list one entry per line.",
+    "file": "src/server/orders/regions.ts",
+    "line": 3,
+    "sourcePlugin": "CustomRules"
+  },
+  "expected": {
+    "outcome": "rejected",
+    "reason": "cap-exceeded"
+  },
+  "canaries": []
+}
