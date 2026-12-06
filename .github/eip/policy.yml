@@ -1,0 +1,75 @@
+# EIP's own policy: the policy that `.github/workflows/eip-review.yml` reviews this repository with, using the newest EIP release.
+# The review reads it from the base commit of each pull request (policy-source base), so a pull request cannot loosen the policy
+# it is judged by. Sections that are missing inherit from review-host/policy/policy.yml. The review is advisory: nothing here
+# blocks a merge. AI review, finding persistence, incident feedback and work-item lookups are off, so the run needs no secrets.
+schemaVersion: "1.0"
+
+gate:
+  failThreshold: Blocker
+  advisoryOnly: true
+  pluginTimeoutSeconds: 30
+
+# Files that no check analyses. This list replaces the default list, so it repeats the parts of it that apply here.
+# Test fixtures, golden cases and AI evaluation data are synthetic inputs of the tests; the secret scan still reads them.
+paths:
+  exclude:
+    - "**/bin/**"
+    - "**/obj/**"
+    - "**/node_modules/**"
+    - "**/packages.lock.json"
+    - "**/*.lock"
+    - "**/*.snap"
+    - "**/*.min.js"
+    - ".github/scripts/fixtures/**"
+    - ".github/scripts/tests/fixtures/**"
+    - "review-host/src/ReviewHost.Tests/Golden/Cases/**"
+    - "eval/ai/**"
+
+secretScan:
+  enabled: true
+  severity: Blocker
+
+# Layers of the .NET solution (C# `using` statements): the contracts depend on nothing else in the solution, and the core
+# does not depend on the plugins or the console host.
+architecture:
+  matchMode: imports
+  forbiddenDependencies:
+    - { fromPrefix: "review-host/src/ReviewHost.Contracts", toPrefix: "ReviewHost.Core" }
+    - { fromPrefix: "review-host/src/ReviewHost.Contracts", toPrefix: "ReviewHost.Plugins" }
+    - { fromPrefix: "review-host/src/ReviewHost.Core", toPrefix: "ReviewHost.Plugins" }
+
+# A changed C# or Python source file is expected to come with a changed test file (the built-in test file name patterns of each
+# language). Shell scripts and workflows have no stack; their tests are under .github/scripts/tests.
+testExpectation:
+  enabled: true
+  stacks: [dotnet, python]
+
+prRisk:
+  enabled: true
+  warnIfChangedFilesOver: 50
+  warnIfDiffLinesOver: 1500
+  # Deleting a published schema or the default policy breaks adopters.
+  warnIfDeletesUnderPaths: [schemas/, review-host/policy/]
+  # The files that decide how EIP runs in other repositories, and how this repository is reviewed and released.
+  criticalPathPrefixes:
+    - .github/workflows/
+    - .github/scripts/
+    - .github/eip/
+    - action.yml
+    - review-host/policy/
+    - schemas/
+
+ai:
+  enabled: false
+
+persistence:
+  enabled: false
+
+businessContext:
+  enabled: true
+  workItemLinkCheckEnabled: false
+  workItemRequireRef: false
+  fetchFullContext: false
+
+incidentFeedback:
+  enabled: false

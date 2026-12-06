@@ -216,8 +216,33 @@ These steps need repository settings or an approval in the `release` environment
      --source-ref refs/tags/v<x.y.z>-rc.1
    ```
 3. **Release.** Cut `v<x.y.z>` on that same release commit the same way. The workflow publishes a full release. A release cannot be changed after it is published: a fix needs a new tag.
+4. **Bump the self-review pin.** Open a pull request that moves `.github/workflows/eip-review.yml` to the new release; see [EIP reviews itself with its newest release](#eip-reviews-itself-with-its-newest-release).
 
 A failed run before the publish step leaves at most a draft release. Run the workflow again for the same tag (`gh workflow run release.yml --ref <tag> -f tag=<tag>`); it reuses the draft and replaces its assets. When the `attest` job succeeded and the `upload` job failed, the attestations of that run stay in place for an archive that is not published; the new run attests its own archive.
+
+## EIP reviews itself with its newest release
+
+Every pull request of this repository is reviewed twice:
+
+| Workflow | Which EIP runs | Sticky comment marker |
+|----------|----------------|-----------------------|
+| `EIP review (released)` (`.github/workflows/eip-review.yml`) | The newest release: the prebuilt Review Host of the pinned tag, its checksum and build provenance verified | `<!-- REVIEW_HOST_REPORT -->` (the default) |
+| `EIP reusable workflow self-test` (`.github/workflows/eip-self-test.yml`) | The pull request's own code, built from its head commit | `<!-- REVIEW_HOST_REPORT:self-test -->` (`comment-key: self-test`) |
+
+The self-test shows that the changed workflow and Review Host still work end to end. It cannot judge the change fairly, because a change that weakens a check also weakens the self-test of that change. The released review is a caller exactly like [the workflow template](workflow-template.yml): it runs on every pull request to `master` (no path filter) and in the merge queue, is advisory only, uploads its artefacts as `eip-released-*` and reads EIP's own policy, `.github/eip/policy.yml`, from the base commit, so a pull request cannot change the release or the policy it is reviewed by without that change showing in the diff. The two reviews keep a sticky comment each: the pinned release predates the `comment-key` input and writes the default marker, and the self-test sets its own key.
+
+### Bump the pin after a release
+
+The pin is moved by hand, in a pull request after each full release (step 4 of [Owner steps](#owner-steps)). Pre-releases (`v<x.y.z>-rc.N`) are not pinned. In `.github/workflows/eip-review.yml`:
+
+1. Look up the commit of the tag: `gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v<x.y.z> --jq .object.sha` (a lightweight tag points at the commit itself).
+2. Set that full 40-character SHA in `uses: ...eip-pr-review.yml@<sha> # v<x.y.z>` and in `eip-ref`, and the tag in `eip-version` and in the version comment.
+
+A guard test (`.github/scripts/tests/test_eip_review_workflow.py`) fails when the `uses:` pin is not a full SHA with a `# v<x.y.z>` comment, when that version has no `## [X.Y.Z]` section in `CHANGELOG.md`, or when `eip-ref` and `eip-version` disagree with the pin. It does not demand the newest release, because the release commit carries the new `## [X.Y.Z]` section before its tag exists.
+
+### Protect the reviewer
+
+A pull request runs its own copy of `.github/workflows/eip-review.yml`, so it can move the pin to another commit or remove the review. A push ruleset that restricts changes to `.github/workflows/**` (or `CODEOWNERS` on that path with required code owner review) is recommended, so that a pull request cannot rewrite its own reviewer.
 
 ## Verify a published release
 
