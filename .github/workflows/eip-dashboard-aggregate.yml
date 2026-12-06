@@ -33,6 +33,11 @@ on:
         required: false
         default: data
         type: string
+      render:
+        description: "Also write and commit the fleet view, site/index.html, from the dataset."
+        required: false
+        default: true
+        type: boolean
       eip-ref:
         description: "Tag or commit SHA of the EIP repository to take the script and schema from. Use the same value as in the caller's uses: line."
         required: true
@@ -131,6 +136,7 @@ jobs:
     env:
       EIP_REPOSITORIES: ${{ inputs.repositories }}
       EIP_OUTPUT_DIR: ${{ inputs.output-dir }}
+      EIP_RENDER: ${{ inputs.render }}
     steps:
       - name: Checkout the dashboard repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -161,7 +167,12 @@ jobs:
           python3 -I .eip-repo/.github/scripts/eip-dashboard-aggregate.py merge \
             --staged "${RUNNER_TEMP}/eip-dashboard/staged" --out "${EIP_OUTPUT_DIR}"
 
-      # Only the output folder is staged, so the EIP checkout is never committed.
+      # The fleet view: one static page with an inline style, no script and no network request. It shows counts only.
+      - name: Render the fleet view
+        if: inputs.render
+        run: python3 -I .eip-repo/.github/scripts/eip-dashboard-render.py --data "${EIP_OUTPUT_DIR}" --out site/index.html
+
+      # Only the output folder and the fleet view are staged, so the EIP checkout is never committed.
       # A push needs a branch; a run on a tag commits nothing.
       - name: Commit the dataset
         if: github.ref_type == 'branch'
@@ -171,6 +182,9 @@ jobs:
         run: |
           set -euo pipefail
           git add -- "${EIP_OUTPUT_DIR}"
+          if [ "${EIP_RENDER}" = "true" ]; then
+            git add -- site/index.html
+          fi
           if git diff --cached --quiet; then
             echo "The dataset is unchanged; nothing to commit." >> "${GITHUB_STEP_SUMMARY}"
             exit 0

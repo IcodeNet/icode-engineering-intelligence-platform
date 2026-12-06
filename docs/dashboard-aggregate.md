@@ -1,6 +1,6 @@
 # Dashboard aggregate
 
-The reusable workflow `.github/workflows/eip-dashboard-aggregate.yml` gathers the [dashboard records](dashboard-record.md) of many repositories into one dataset in a private repository of your organisation. A static dashboard reads that dataset.
+The reusable workflow `.github/workflows/eip-dashboard-aggregate.yml` gathers the [dashboard records](dashboard-record.md) of many repositories into one dataset in a private repository of your organisation, and renders a static [fleet view](#fleet-view) of it.
 
 ## What stays inside your GitHub
 
@@ -26,6 +26,7 @@ If a ruleset protects the default branch of the dashboard repository, allow the 
 | `review-workflow` | `eip-review.yml` | File name of the caller workflow that runs the EIP review in those repositories |
 | `days` | `30` | Lookback window in days, 1 to 90. Artefacts are kept for the retention the review workflow sets, so a longer window finds only the records that remain |
 | `output-dir` | `data` | Folder of the dashboard repository that holds the dataset; relative, without `..` or a leading `.` |
+| `render` | `true` | Also write and commit the [fleet view](#fleet-view), `site/index.html` |
 | `eip-ref` | (required) | Tag or commit SHA of the EIP repository to take the script and schema from; use the same value as in the `uses:` line, so no unpinned code runs with write access |
 
 | Secret | What it is |
@@ -37,7 +38,7 @@ The output `records-accepted` is the number of records accepted in the run.
 
 ## What it does
 
-The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and commits it with the message `Update EIP dashboard data`. When nothing changed, or the caller runs on a tag rather than a branch, it commits nothing.
+The **fetch** job, with the App token, lists the completed runs of `review-workflow` created in the window in each repository, lists the `<artifact-prefix>-dashboard-record` artefacts of those runs and downloads only those. Each record is validated and the accepted ones are staged as a short-lived artefact of the run. The **commit** job, with the run's `GITHUB_TOKEN` and no App credential, validates the staged records again, writes the dataset and, when `render` is true, the fleet view, and commits them with the message `Update EIP dashboard data`. When nothing changed, or the caller runs on a tag rather than a branch, it commits nothing.
 
 ## Dataset
 
@@ -81,4 +82,61 @@ A record comes from a run in another repository, so the workflow treats it as da
 - **Never run or followed.** Nothing in a record is executed, and no link or path in it is opened or fetched.
 - **Details as written.** `details` is kept as the record has it: a list stays a list, and `null` (when the repository sets `dashboard.details: false`) stays `null`.
 
-Planned: dashboard views over the dataset (risk, quality and trend views across repositories).
+## Fleet view
+
+With `render: true` (the default), the commit job runs `.github/scripts/eip-dashboard-render.py`, which reads the dataset and writes `site/index.html`, one self-contained page. The page shows one row per repository:
+
+- the repository, as a link to `https://github.com/<owner>/<repo>`, the EIP version, the time of the last run (`lastRun.runCreatedAt`) and the last gate with the `kind` it came from (`lastGateSource`), and the risk tier, all from `index.json`;
+- the number of records, the `pass`, `fail` and `advisory` totals and the fork records;
+- a small trend of the gate over the last 20 trusted runs, oldest first, read from the per-run files with the rules of the index: `default-branch` and `merge-queue` runs, or `pull-request` runs when a repository has none, ordered by the API's creation time, with the highest attempt of each run;
+- a `stale` badge when that last run is more than 14 days older than the time the page is generated.
+
+A line under the title gives the time the page is generated at. The page has counts only: it never shows finding details, messages, files or rules.
+
+To render it yourself from a clone of the dashboard repository:
+
+```bash
+python3 <eip-checkout>/.github/scripts/eip-dashboard-render.py --data data --out site/index.html --stale-days 14 --trend-runs 20
+```
+
+`--now` sets the generated-at time (an ISO 8601 time with a zone), so the same dataset and time give the same page. When the page differs from `site/index.html` only in the generated-at line, the file is left as it is, so an unchanged dataset adds no commit.
+
+### The page treats the dataset as untrusted
+
+- Every string from the dataset is HTML-escaped after invisible and control characters are removed. Gates, sources and risk tiers are shown only when they hold a listed value.
+- No link or markup is taken from record text. The only links are to `https://github.com/<owner>/<repo>`, built from index entries whose `repository` matches `owner/name` in the form the aggregator accepts; any other name is shown as plain text, with no link and no trend.
+- A Content-Security-Policy meta tag, `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, blocks scripts, fonts, frames and every network request. The style is inline and the page loads nothing.
+- Files that are symbolic links, too large, not JSON or not of the expected shape are skipped.
+
+### View the page
+
+The page holds your dataset, so keep it as private as the dashboard repository.
+
+- **GitHub Enterprise Cloud: Pages with private visibility.** Private Pages sites are visible only to people who can read the repository. In the dashboard repository, open **Settings → Pages**, set **Source** to **GitHub Actions** and **Visibility** to **Private**. Then add a job to the caller workflow that publishes `site/` after the aggregate job. It checks out the branch, not the triggering commit, so that it picks up the commit the aggregate job pushed:
+
+  ```yaml
+    pages:
+      needs: aggregate
+      runs-on: ubuntu-latest
+      permissions:
+        contents: read
+        pages: write      # deploy to Pages
+        id-token: write   # verify the deployment
+      environment:
+        name: github-pages
+      steps:
+        - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+          with:
+            ref: ${{ github.ref_name }}
+            persist-credentials: false
+        - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+          with:
+            path: site
+        - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+  ```
+
+  The aggregate job keeps its own permissions; only this job can deploy to Pages.
+- **Other plans: open the file.** Open `site/index.html` from a clone of the dashboard repository, or download it from the repository on GitHub and open it in a browser.
+- **Do not publish a public Pages site.** On GitHub Free and Team plans every Pages site is public: Free offers Pages only for public repositories, and on Team a site built from a private repository is still public. A public site would publish your dataset to anyone, so do not enable Pages for the dashboard repository on those plans.
+
+Planned: a per-repository page with its run history, and risk and quality views across repositories, read from the same dataset.
