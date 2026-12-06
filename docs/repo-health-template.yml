@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   repo-health:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.7.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.8.0
     with:
       eip-ref: <sha>

@@ -46,8 +46,9 @@ patterns, then compared with what the Markdown pages state:
   12. The release pins of the caller templates: the version comment of the
       `uses:` line in docs/repo-health-template.yml, in the set-up block of
       reporting/repo-health/README.md, in docs/dashboard-aggregate-template.yml,
-      in docs/baseline-command-template.yml and in the caller example of
-      docs/baseline-decisions.md against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
+      in docs/baseline-command-template.yml, in the caller example of
+      docs/baseline-decisions.md, in docs/dashboard-issue-template.yml and in
+      docs/fix-command-template.yml against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
       release being prepared or the latest release.
 
 A fact that cannot be extracted (a pattern no longer matches after a refactor)
@@ -104,6 +105,7 @@ DASHBOARD_ISSUE_DOC = "docs/dashboard-issue.md"
 DASHBOARD_ISSUE_TEMPLATE = "docs/dashboard-issue-template.yml"
 BASELINE_COMMAND_TEMPLATE = "docs/baseline-command-template.yml"
 BASELINE_DECISIONS_DOC = "docs/baseline-decisions.md"
+FIX_COMMAND_TEMPLATE = "docs/fix-command-template.yml"
 CHANGELOG = "CHANGELOG.md"
 # Caller templates whose `uses:` line pins the latest release: (file, called workflow).
 TEMPLATE_PINS = (
@@ -112,6 +114,8 @@ TEMPLATE_PINS = (
     (DASHBOARD_TEMPLATE, "eip-dashboard-aggregate.yml"),
     (BASELINE_COMMAND_TEMPLATE, "eip-baseline-command.yml"),
     (BASELINE_DECISIONS_DOC, "eip-baseline-command.yml"),
+    (DASHBOARD_ISSUE_TEMPLATE, "eip-dashboard-issue.yml"),
+    (FIX_COMMAND_TEMPLATE, "eip-fix-command.yml"),
 )
 ACTION = "action.yml"
 CONSUMPTION_DOC = "docs/cross-repo-consumption.md"

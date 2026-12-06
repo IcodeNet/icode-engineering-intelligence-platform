@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag to create (v1.7.0 or v1.7.0-rc.1). A release needs its release candidate on the same commit first.
+        description: Version tag to create (v1.8.0 or v1.8.0-rc.1). A release needs its release candidate on the same commit first.
         required: true
         type: string
       sha:

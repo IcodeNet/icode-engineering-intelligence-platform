@@ -185,6 +185,24 @@ class FactsGuardTests(unittest.TestCase):
         problems = tree.problems()
         self.assertTrue(any(p.startswith(f"{facts.BASELINE_DECISIONS_DOC}:") and "names v1.0.0" in p for p in problems), problems)
 
+    def test_a_stale_dashboard_issue_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_ISSUE_TEMPLATE, f"eip-dashboard-issue.yml@<sha> # v{self.latest()}\n", "eip-dashboard-issue.yml@<sha> # v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.DASHBOARD_ISSUE_TEMPLATE}:") and "eip-dashboard-issue.yml names v1.0.0" in p for p in problems), problems)
+
+    def test_a_placeholder_in_the_dashboard_issue_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_ISSUE_TEMPLATE, f"eip-dashboard-issue.yml@<sha> # v{self.latest()}\n", "eip-dashboard-issue.yml@<sha> # <release tag>\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.DASHBOARD_ISSUE_TEMPLATE}:") and "has no release version comment" in p for p in problems), problems)
+
+    def test_a_stale_fix_command_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.FIX_COMMAND_TEMPLATE, f"# v{self.latest()}\n", "# v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.FIX_COMMAND_TEMPLATE}:") and "eip-fix-command.yml names v1.0.0" in p for p in problems), problems)
+
     def test_a_new_release_heading_requires_new_template_pins(self):
         tree = Tree(self)
         tree.edit("CHANGELOG.md", "## [Unreleased]\n", "## [Unreleased]\n\n## [99.0.0]\n")

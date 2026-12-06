@@ -2,7 +2,7 @@
 
 1.7.0 adds `dashboard-record.json`, a compact record of each run, with the reusable dashboard aggregate workflow and its fleet view that gather those records across an organisation, and a reusable repo health workflow with a one-file caller. It binds the `/eip` commands to the run of the review workflow. The `findings.json` and `routing.json` schemas stay at 1.6 and the `run-summary.json` schema stays at 1.8. No input, permission or secret of the review workflow or the composite action changes. Most callers change only the pin. One change can refuse `/eip` commands that worked before; the row marked **Breaking** says who is affected and what to do. This page lists what changes, who must act and how to switch each new part off.
 
-[Changelog](../CHANGELOG.md) | [Upgrade to 1.6](upgrade-to-1.6.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
+[Changelog](../CHANGELOG.md) | [Upgrade to 1.8](upgrade-to-1.8.md) | [Upgrade to 1.6](upgrade-to-1.6.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
 ## Who must act
 
