@@ -99,6 +99,7 @@ These are not scheduled. They are ordered by theme, not priority; each organisat
 | **Repository skills as AI context** | Optionally read `.agents/skills/**` (and `AGENTS.md`) into the AI review prompt, within a character budget. See [plan-repo-skills-context.md](plan-repo-skills-context.md). |
 | **MCP work-item provider** | An alternative `IWorkItemContextProvider` that uses MCP when available, with the same context shape. |
 | **AI review precision** | Raise the precision of AI review, measured by the [live scorecard](ai-evaluation.md#live-results), through the prompt or a severity floor. |
+| **AI autofix** | Planned: an opt-in `/eip fix` command that proposes a patch for eligible findings in a read-only job and pushes it from a separate job, as a pull request into the pull request's branch by default. See [the design note](design/ai-autofix.md). |
 | **AI human-review flag** | An optional human-review-required flag for AI findings, recorded in the AI audit block of `run-summary.json`. |
 
 ### Signal quality and visibility
