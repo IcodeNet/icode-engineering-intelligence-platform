@@ -94,8 +94,11 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip-self-test
-      # Its own sticky comment (marker <!-- REVIEW_HOST_REPORT:self-test -->), apart from a review with the default marker.
+      # Its own sticky comment (marker <!-- REVIEW_HOST_REPORT:self-test -->), its own Code Scanning category and no risk label,
+      # so the review of this repository with the newest release (eip-review.yml) keeps its comment, annotations and label.
       comment-key: self-test
+      sarif-category: eip-self-test
+      risk-label: false
 
   # The same workflow with a one-commit checkout: the review needs only the base and head commits, which the
   # workflow fetches one commit deep. It runs after the first review so that the two runs do not race to update
@@ -113,6 +116,8 @@ jobs:
       advisory-only: true
       artifact-prefix: eip-shallow-selftest
       comment-key: self-test
+      sarif-category: eip-self-test-shallow
+      risk-label: false
 
   assert-shallow:
     name: Assert shallow-checkout artefacts

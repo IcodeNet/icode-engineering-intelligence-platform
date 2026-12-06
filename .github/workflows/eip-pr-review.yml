@@ -58,6 +58,16 @@ on:
         required: false
         default: ""
         type: string
+      sarif-category:
+        description: "Code Scanning category of the SARIF upload (SARIF is the results file format that Code Scanning reads; the upload shows the findings as annotations on the diff). Code Scanning keeps one analysis per category and commit, so two reviews of one pull request that upload in the same category replace each other's annotations; give each its own. Default eip-review. Letters, digits, '.', '_', '-' and '/', at most 100 characters; any other value fails the run early."
+        required: false
+        default: eip-review
+        type: string
+      risk-label:
+        description: "If true (default), apply the eip-risk-low, eip-risk-medium or eip-risk-high label to the pull request. A pull request carries one such label, so when two reviews run on it, set false on the one whose tier should not decide the label."
+        required: false
+        default: true
+        type: boolean
       eip-ref:
         description: "EIP repo ref that supplies the Review Host (a commit SHA, tag or branch). The commit SHA of a release tag is the recommended pin. Required with engine reviewhost (the default), where an empty value fails the run. Must be empty with engine bootstrap."
         required: false
@@ -312,6 +322,20 @@ jobs:
           fi
           if [[ "${EIP_ENGINE}" != "reviewhost" ]]; then
             echo "::error title=comment-key needs the Review Host::comment-key needs engine 'reviewhost'; the deprecated bootstrap engine writes the default marker only"
+            exit 1
+          fi
+
+      # sarif-category reaches the script through env only and is never echoed.
+      - name: Validate sarif-category
+        shell: bash
+        env:
+          EIP_SARIF_CATEGORY: ${{ inputs.sarif-category }}
+        run: |
+          set -euo pipefail
+          # The "." keeps a trailing newline in the value from being dropped by the command substitution, so it is refused too.
+          if [[ -z "${EIP_SARIF_CATEGORY}" ]] || (( ${#EIP_SARIF_CATEGORY} > 100 )) \
+             || [[ "$(printf '%s' "${EIP_SARIF_CATEGORY}" | LC_ALL=C tr -d 'A-Za-z0-9._/-'; echo .)" != "." ]]; then
+            echo "::error title=sarif-category is not valid::sarif-category must be letters, digits, '.', '_', '-' and '/', at most 100 characters"
             exit 1
           fi
 
@@ -992,7 +1016,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: results.sarif
-          category: eip-review
+          category: ${{ inputs.sarif-category }}
           wait-for-processing: false  # Skip GET /actions/runs call that needs actions:read (org policy caps it)
         continue-on-error: true  # Code Scanning may be disabled for the repo
 
@@ -1060,8 +1084,9 @@ jobs:
         run: bash .eip-repo/.github/scripts/build-pr-comment.sh
 
       # Apply EIP risk label so it appears in PR list (not only in comment)
+      # risk-label false (two reviews on one pull request) leaves the label to the other review.
       - name: Apply EIP risk label to PR
-        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && inputs.risk-label && always() }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
         with:
           script: |

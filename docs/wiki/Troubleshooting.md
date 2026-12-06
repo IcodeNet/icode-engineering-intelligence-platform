@@ -18,7 +18,7 @@ The log line `Sticky comment upsert: head.repo.fork = ...` shows which branch th
 
 ## Two reviews overwrite one comment
 
-Two EIP reviews of one pull request (two jobs that call the workflow, or two caller workflows) find the same sticky comment by its hidden marker, `<!-- REVIEW_HOST_REPORT -->`, so the comment shows whichever review finished last. Set a different `comment-key` on one of them (letters, digits and `-`); its comment then carries `<!-- REVIEW_HOST_REPORT:<key> -->` and the report title `# EIP review (<key>)`, and each review keeps its own, also next to a review of EIP 1.7.0 or earlier. A review that changes its key leaves the old comment in place; delete it by hand. See [Two reviews on one pull request](../cross-repo-consumption.md#two-reviews-on-one-pull-request).
+Two EIP reviews of one pull request (two jobs that call the workflow, or two caller workflows) find the same sticky comment by its hidden marker, `<!-- REVIEW_HOST_REPORT -->`, so the comment shows whichever review finished last. Set a different `comment-key` on one of them (letters, digits and `-`); its comment then carries `<!-- REVIEW_HOST_REPORT:<key> -->` and the report title `# EIP review (<key>)`, and each review keeps its own, also next to a review of EIP 1.7.0 or earlier. Give it its own `sarif-category` and `risk-label: false` too, so the two do not replace each other's Code Scanning annotations or risk label. A review that changes its key leaves the old comment in place; delete it by hand. See [Two reviews on one pull request](../cross-repo-consumption.md#two-reviews-on-one-pull-request).
 
 ## The risk label is missing
 
@@ -34,7 +34,7 @@ The `Upload SARIF to Code Scanning` step runs only when `eip-ref` is set and the
 | `Resource not accessible by integration` | The caller does not grant `security-events: write`, or the token is read-only. |
 | Code Scanning is not enabled | Enable Code Scanning for the repository. Private repositories need the GitHub feature that provides it for your plan. |
 | Warnings about `actions:read` | Harmless. The upload needs only `security-events: write`, and the step does not wait for processing. |
-| No annotations on the diff | Check the **Security** tab for the `eip-review` category, then check that the changed lines have findings in `results.sarif`. Code Scanning receives findings of Minor and above that name a file; Info findings and pull request level signals stay in the comment and `report.md` (`report.annotations.minSeverity`, see [Code Scanning annotations](Policy-cookbook.md#code-scanning-annotations)). The run property `eip/annotationBudget` in `results.sarif` gives the minimum and the number of findings held back. |
+| No annotations on the diff | Check the **Security** tab for the `eip-review` category (or the caller's `sarif-category`), then check that the changed lines have findings in `results.sarif`. Code Scanning receives findings of Minor and above that name a file; Info findings and pull request level signals stay in the comment and `report.md` (`report.annotations.minSeverity`, see [Code Scanning annotations](Policy-cookbook.md#code-scanning-annotations)). The run property `eip/annotationBudget` in `results.sarif` gives the minimum and the number of findings held back. |
 
 The SARIF file is always available as the `eip-sarif` artefact, so you can inspect it or upload it by another route.
 
