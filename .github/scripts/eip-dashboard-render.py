@@ -103,11 +103,15 @@ def trend_runs(data, repo, limit):
     folder = Path(data) / owner / name
     if not folder.is_dir() or folder.is_symlink() or Path(data, owner).is_symlink():
         return []
-    runs = {}
-    for path in sorted(folder.iterdir())[:agg.MAX_RECORDS]:
+    files = []
+    for path in folder.iterdir():
         match = agg.FILE_PATTERN.match(path.name)
-        if not match:
-            continue
+        if match:
+            files.append((int(match.group(1)), int(match.group(2)), path, match))
+    # Newest first by run id and attempt, so that the cap drops the oldest runs.
+    files.sort(key=lambda f: (f[0], f[1]), reverse=True)
+    runs = {}
+    for _, _, path, match in files[:agg.MAX_RECORDS]:
         entry = load_json(path, agg.FILE_CAP)
         if not isinstance(entry, dict) or not isinstance(entry.get("source"), dict) or not isinstance(entry.get("record"), dict):
             continue
@@ -263,7 +267,10 @@ def main(argv=None):
             raise RenderError("--trend-runs must be a whole number from 1 to 100")
         data, out = Path(args.data).resolve(), Path(args.out).resolve()
         if out.parent == data or data in out.parents or out.parent in data.parents:
-            raise RenderError("the page must not be written into the dataset folder or above it")
+            raise RenderError("the dataset folder ({}) and the page's folder ({}) overlap; set output-dir to a "
+                              "folder outside {}, such as data".format(agg.clean(args.data)[:100],
+                                                                      agg.clean(str(Path(args.out).parent))[:100],
+                                                                      agg.clean(str(Path(args.out).parent))[:100]))
         page = render(args.data, parse_now(args.now), args.stale_days, args.trend_runs)
         changed = write_page(page, args.out)
     except (RenderError, agg.AggregateError) as error:

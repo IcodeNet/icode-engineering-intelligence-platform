@@ -5,12 +5,15 @@ and versions, no external URL except validated GitHub repository links, the Cont
 details, the stale badge, the trend from trusted runs only, an empty dataset, determinism with an injected time, an
 unchanged page left as it is, the CLI checks and the workflow input and step.
 """
+import contextlib
 import datetime
 import importlib.util
+import io
 import json
 import re
 import tempfile
 import unittest
+from unittest import mock
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -212,6 +215,31 @@ class RenderTests(Base):
         (folder / "105-1.json").symlink_to(target)
         self.assertEqual(render.trend_runs(self.data, ORDERS, 20), ["pass"])
 
+    def test_trend_keeps_newest_runs_over_the_file_cap(self):
+        self.write_index([index_entry(ORDERS)])
+        # Run ids 8 to 15: by name "10-1.json" sorts before "8-1.json", by number it is newer.
+        for run_id in range(8, 16):
+            self.add_run(ORDERS, run_id, "pass" if run_id < 13 else "fail", "default-branch",
+                         "2030-01-{:02d}T09:00:00Z".format(run_id))
+        with mock.patch.object(render.agg, "MAX_RECORDS", 4):
+            self.assertEqual(render.trend_runs(self.data, ORDERS, 20), ["pass", "fail", "fail", "fail"])
+            self.assertEqual(render.trend_runs(self.data, ORDERS, 2), ["fail", "fail"])
+        self.assertEqual(len(render.trend_runs(self.data, ORDERS, 20)), 8)
+
+    def test_trend_ignores_symlinked_folders(self):
+        self.write_index([index_entry(ORDERS), index_entry(CATALOG)])
+        elsewhere = self.root / "elsewhere"
+        self.add_run(ORDERS, 101, "pass", "default-branch", "2030-01-28T09:00:00Z")
+        real = self.data / "acme-co"
+        real.rename(elsewhere)
+        (self.data / "acme-co").symlink_to(elsewhere, target_is_directory=True)
+        self.assertEqual(render.trend_runs(self.data, ORDERS, 20), [])   # owner folder is a link
+        (self.data / "acme-co").unlink()
+        (self.data / "acme-co").mkdir()
+        (self.data / "acme-co" / "acme-orders-web").symlink_to(elsewhere / "acme-orders-web", target_is_directory=True)
+        self.assertEqual(render.trend_runs(self.data, ORDERS, 20), [])   # repository folder is a link
+        self.assertIn("no trusted runs", self.rows(self.page())[1])
+
     def test_empty_dataset(self):
         page = self.page()
         self.assertIn("No repositories in the dataset yet.", page)
@@ -250,6 +278,17 @@ class CliTests(Base):
                       ["--out", str(self.data / "index.html")]):
             self.assertEqual(render.main(["--data", str(self.data), "--out", out] + extra), 1, extra)
 
+    def test_refuses_dataset_overlapping_the_site_folder(self):
+        site = self.root / "site"
+        for data in (site, site / "data"):
+            data.mkdir(parents=True, exist_ok=True)
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = render.main(["--data", str(data), "--out", str(site / "index.html")])
+            self.assertEqual(code, 1, data)
+            self.assertIn("overlap; set output-dir to a folder outside", buffer.getvalue())
+            self.assertFalse((site / "index.html").exists())
+
     def test_refuses_symlinked_page(self):
         (self.root / "site").mkdir()
         (self.root / "other").mkdir()
@@ -281,13 +320,28 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(names.index("Write the dataset"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index(push["name"]))
 
-    def test_doc_warns_about_public_pages(self):
+    def test_doc_matches_the_page_and_pins_the_pages_job(self):
         doc = DOC.read_text(encoding="utf-8")
-        self.assertIn("## Fleet view", doc)
-        self.assertIn("**Visibility** to **Private**", doc)
-        self.assertIn("Do not publish a public Pages site", doc)
-        self.assertIn(CSP, doc)
-
+        section = doc.split("## Fleet view", 1)[1]
+        self.assertIn(render.CSP, section)
+        self.assertIn("last {} trusted runs".format(render.DEFAULT_TREND_RUNS), section)
+        self.assertIn("more than {} days".format(render.DEFAULT_STALE_DAYS), section)
+        warning = [line for line in section.splitlines() if "Do not publish a public Pages site" in line]
+        self.assertEqual(len(warning), 1)
+        for word in ("Free", "Team", "public", "do not enable Pages"):
+            self.assertIn(word, warning[0])
+        snippet = re.search(r"```yaml\n(.*?)```", section, re.S).group(1)
+        job = yaml.safe_load(snippet)["pages"]
+        self.assertEqual(job["needs"], "aggregate")
+        self.assertEqual(job["permissions"], {"contents": "read", "pages": "write", "id-token": "write"})
+        uses = [step["uses"] for step in job["steps"]]
+        self.assertEqual([u.split("@")[0] for u in uses],
+                         ["actions/checkout", "actions/upload-pages-artifact", "actions/deploy-pages"])
+        for line in snippet.splitlines():
+            if "uses:" in line:
+                self.assertRegex(line, r"uses: [\w./-]+@[0-9a-f]{40} # v\d")
+        self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.ref_name }}")
+        self.assertEqual(job["steps"][1]["with"]["path"], "site")
 
 if __name__ == "__main__":
     unittest.main()

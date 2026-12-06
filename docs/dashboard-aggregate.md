@@ -25,7 +25,7 @@ If a ruleset protects the default branch of the dashboard repository, allow the 
 | `artifact-prefix` | `eip` | The `artifact-prefix` the review workflow runs with in those repositories |
 | `review-workflow` | `eip-review.yml` | File name of the caller workflow that runs the EIP review in those repositories |
 | `days` | `30` | Lookback window in days, 1 to 90. Artefacts are kept for the retention the review workflow sets, so a longer window finds only the records that remain |
-| `output-dir` | `data` | Folder of the dashboard repository that holds the dataset; relative, without `..` or a leading `.` |
+| `output-dir` | `data` | Folder of the dashboard repository that holds the dataset; relative, without `..` or a leading `.`. With `render` on, it must not be `site` or a folder inside it, because the fleet view writes `site/index.html` |
 | `render` | `true` | Also write and commit the [fleet view](#fleet-view), `site/index.html` |
 | `eip-ref` | (required) | Tag or commit SHA of the EIP repository to take the script and schema from; use the same value as in the `uses:` line, so no unpinned code runs with write access |
 
@@ -139,4 +139,4 @@ The page holds your dataset, so keep it as private as the dashboard repository.
 - **Other plans: open the file.** Open `site/index.html` from a clone of the dashboard repository, or download it from the repository on GitHub and open it in a browser.
 - **Do not publish a public Pages site.** On GitHub Free and Team plans every Pages site is public: Free offers Pages only for public repositories, and on Team a site built from a private repository is still public. A public site would publish your dataset to anyone, so do not enable Pages for the dashboard repository on those plans.
 
-Planned: a per-repository page with its run history, and risk and quality views across repositories, read from the same dataset.
+Planned: a live and runs view (queued, in-progress and recent runs, with failures), and an outcomes view (findings caught, fixed and dismissed, the false-positive rate, time saved and cost, with drill-down to findings when `details` is on).
