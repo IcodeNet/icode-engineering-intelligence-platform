@@ -13,7 +13,7 @@ The reusable workflow `.github/workflows/eip-dashboard-aggregate.yml` gathers th
 1. **Create a private repository** for the dataset, for example `acme-co/eip-dashboard`.
 2. **Create a GitHub App** owned by the organisation, with the repository permission **Actions: Read** (Metadata: Read is added by GitHub). It needs no write permission and no webhook. Install it on the repositories you want on the dashboard. The workflow mints a token with Actions read only, for the listed repositories only, and the token is revoked when the job ends.
 3. **Add the secrets** to the dashboard repository: `EIP_DASHBOARD_APP_CLIENT_ID` (the App's client ID) and `EIP_DASHBOARD_APP_PRIVATE_KEY` (a private key of the App).
-4. **Add a caller workflow** on a schedule: copy [dashboard-aggregate-template.yml](dashboard-aggregate-template.yml) to `.github/workflows/eip-dashboard.yml`, set the repository list and pin `EIP_REF` to the commit SHA of a release tag. The calling job grants `contents: write`, which the workflow uses with the run's own `GITHUB_TOKEN` to commit to the dashboard repository only.
+4. **Add a caller workflow** on a schedule: copy [dashboard-aggregate-template.yml](dashboard-aggregate-template.yml) to `.github/workflows/eip-dashboard.yml`, set the repository list and pin `EIP_REF` to the commit SHA of the release tag in the `uses:` comment (or of a later release tag, with the comment set to that tag). The calling job grants `contents: write`, which the workflow uses with the run's own `GITHUB_TOKEN` to commit to the dashboard repository only.
 
 If a ruleset protects the default branch of the dashboard repository, allow the workflow to push to it, or run the caller on another branch.
 

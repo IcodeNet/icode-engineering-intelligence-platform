@@ -13,7 +13,7 @@ A release carries the same four assets for each of two architectures, `linux-x64
 - An SBOM attestation per architecture: the archive of that architecture is the subject and its SBOM is the predicate (predicate type `https://cyclonedx.org/bom`), signed by the release workflow and bound to the tag like the provenance attestation.
 - Release notes: the tag's section of `CHANGELOG.md` when it has one, else generated notes.
 
-A tag with a suffix after the version (`v1.6.0-rc.1`) is published as a pre-release. A tag without one is a full release.
+A tag with a suffix after the version (`v1.7.0-rc.1`) is published as a pre-release. A tag without one is a full release.
 
 ### The architectures
 
@@ -90,12 +90,12 @@ diff <(gh attestation verify eip-review-host-linux-x64.tar.gz --repo IcodeNet/ic
 
 The tag names the version, and the binary reports it.
 
-| Where | Value for the tag `v1.6.0` |
+| Where | Value for the tag `v1.7.0` |
 |-------|----------------------------|
-| `ReviewHost --version` | `EIP Review Host 1.6.0+<first 12 characters of the tag commit>` |
-| Run banner | `EIP Review Host (1.6.0+<commit>): wrote findings.json, ...` |
-| `results.sarif`, `runs[0].tool.driver.version` | `1.6.0` |
-| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.6.0+<commit>` |
+| `ReviewHost --version` | `EIP Review Host 1.7.0+<first 12 characters of the tag commit>` |
+| Run banner | `EIP Review Host (1.7.0+<commit>): wrote findings.json, ...` |
+| `results.sarif`, `runs[0].tool.driver.version` | `1.7.0` |
+| `findings.json` `eip.version` and `run-summary.json` `Eip.Version` | `1.7.0+<commit>` |
 
 `EipVersion` (in `ReviewHost.Core`) reads the informational version of its assembly: `Current` is the version without the `+<commit>` metadata, `Build` is the metadata and `Informational` is the whole string. A build without a version reports `0.0.0-dev`. A build from source in the reusable workflow or the composite action (`eip-ref`) reports `0.0.0-dev+<first 12 characters of the EIP commit>`. `review-host/Directory.Build.props` sets the default `Version`, and `.github/scripts/build-release.sh` passes `-p:Version` and `-p:InformationalVersion` for a release.
 

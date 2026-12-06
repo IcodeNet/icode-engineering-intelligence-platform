@@ -1,5 +1,6 @@
 # Weekly repo health report from EIP. Copy to .github/workflows/repo-health.yml, replace both <sha> with the
-# full commit SHA of an EIP release tag and vX.Y.Z with that tag, commit, then run it once from the Actions tab.
+# full commit SHA of the EIP release tag in the comment (or of a later release tag, with the comment set to that
+# tag), commit, then run it once from the Actions tab.
 # See reporting/repo-health/README.md.
 name: Repo health report
 
@@ -14,6 +15,6 @@ permissions:
 
 jobs:
   repo-health:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # vX.Y.Z
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.7.0
     with:
       eip-ref: <sha>

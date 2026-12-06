@@ -1,5 +1,6 @@
 # Copy this file to your private dashboard repository as .github/workflows/eip-dashboard.yml.
-# Replace placeholders: EIP_REF (the full commit SHA of a release tag) and the repository list.
+# Replace placeholders: EIP_REF (the full commit SHA of the release tag in the comment, or of a later release tag with
+# the comment set to that tag) and the repository list.
 # See docs/dashboard-aggregate.md.
 # In each listed repository, give a `push` trigger of the review caller a `branches:` filter, so that a tag named
 # like the default branch is never counted as a default-branch run.
@@ -19,7 +20,7 @@ jobs:
   aggregate:
     permissions:
       contents: write   # commit the dataset to this repository
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-aggregate.yml@EIP_REF  # <tag>
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-aggregate.yml@EIP_REF  # v1.7.0
     with:
       repositories: |
         acme-co/acme-orders-web

@@ -4,7 +4,7 @@ Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-healt
 
 ## Set up in two minutes
 
-The reusable workflow ships in the first EIP release after 1.6.0; pin that release or a later one.
+The reusable workflow ships in EIP 1.7.0; pin that release or a later one.
 
 1. Copy [`docs/repo-health-template.yml`](../../docs/repo-health-template.yml) into your repository as `.github/workflows/repo-health.yml`:
 
@@ -22,7 +22,7 @@ The reusable workflow ships in the first EIP release after 1.6.0; pin that relea
 
    jobs:
      repo-health:
-       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # vX.Y.Z
+       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.7.0
        with:
          eip-ref: <sha>
    ```
@@ -31,7 +31,7 @@ The reusable workflow ships in the first EIP release after 1.6.0; pin that relea
 
        gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.7.0 --jq .object.sha
 
-   EIP release tags point straight at their commit, so this prints the 40-character commit SHA. Put that SHA in place of both `<sha>` (after `@` on the `uses:` line and in `eip-ref`), and the tag in place of `vX.Y.Z` in the comment. Both `<sha>` values must be the same.
+   EIP release tags point straight at their commit, so this prints the 40-character commit SHA. Put that SHA in place of both `<sha>` (after `@` on the `uses:` line and in `eip-ref`), and, when you pin a later release than the one in the comment, put its tag in the comment. Both `<sha>` values must be the same.
 3. Commit and push to the default branch.
 4. Run it once: **Actions** tab → **Repo health report** → **Run workflow**. There is no need to wait for Monday.
 
