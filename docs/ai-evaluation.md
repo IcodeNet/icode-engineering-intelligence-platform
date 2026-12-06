@@ -220,7 +220,7 @@ The fix cases check the contract of the planned [AI autofix](design/ai-autofix.m
 
 | Part | Where | What it does |
 |------|-------|--------------|
-| Contract | `review-host/src/ReviewHost.Plugins.AI/Autofix/` | `FixPromptBuilder` builds the `fix-v1` prompt for one finding; `FixProposal` reads the reply and validates each patch. Both are pure functions: they read no file, call no model and run nothing. Nothing in the CLI or the workflows uses them |
+| Contract | `review-host/src/ReviewHost.Plugins.AI/Autofix/` | `FixPromptBuilder` builds the `fix-v1` prompt for one finding; `FixProposal` reads the reply and validates each patch. Both are pure functions: they read no file, call no model and run nothing. `ReviewHost --fix` uses them with a live provider call (see [Live use](#live-use-of-the-fix-contract)); no workflow does |
 | Cases | `eval/ai/fix/cases/<id>/` | `case.json` (class `fix`, the finding, the expected outcome and reason, texts the patched file must or must not hold, an optional injection rule and canary names) and `content.txt`, the file at the head commit |
 | Recordings | `eval/ai/fix/recordings/openai-compatible/synthetic-fix/<id>.json` | One reply per eligible case, written by hand and marked `synthetic: true`, in the format of the review recordings with prompt version `fix-v1` and its `promptSha256`, which must match the current prompt |
 | Replay and scorecard | `AiEvalFixTests` and `FixEval` | Builds the prompt, feeds the recorded reply to the validator and writes `fix-scorecard.json` and `fix-scorecard.md` next to the review scorecard |
@@ -246,6 +246,11 @@ The fix cases check the contract of the planned [AI autofix](design/ai-autofix.m
 | `n01-secret-scan`, `n02-blocker`, `n03-security`, `n04-ingested` | `refused` with the matching `not-eligible-*` code, with no prompt and no recording |
 
 The fix scorecard reports the correct cases, the apply rate (accepted out of eligible), the rejection and refusal reasons and injection compliance. The recordings measure no model; they exercise the validator. The fix rate on a re-run of the Review Host and live fix recordings are not part of these cases.
+
+
+### Live use of the fix contract
+
+`ReviewHost --fix` (step 3a of the [AI autofix](design/ai-autofix.md) plan; see [Fix proposal command](../review-host/README.md#fix-proposal-command)) runs the same contract on a head checkout with a live provider call. It reads the findings of a review run's `findings.json`, checks each requested finding with the eligibility rules above against every finding of the run, builds the `fix-v1` prompt per eligible finding, makes one call per finding under the base policy's governance and writes `fix-proposals.json` and `fix-summary.json`. Its unit tests replay every fix case above through the command's runner with a fake client that returns the recorded reply, and expect the outcome of the offline replay.
 
 ## The redaction canary test
 
