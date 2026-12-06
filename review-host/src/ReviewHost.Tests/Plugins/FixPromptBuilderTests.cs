@@ -133,6 +133,14 @@ public class FixPromptBuilderTests
     }
 
     [Fact]
+    public void Prompt_KeepsAnEmptyLastLineOfTheExcerpt()
+    {
+        var prompt = Build(NewFinding(), Content.Replace("const value21 = 21;", ""));
+
+        Assert.EndsWith("20| const value20 = 20;\n21| \n</code>", prompt.UserMessage);
+    }
+
+    [Fact]
     public void Limits_ClampTheWindow()
     {
         Assert.Equal(10, new FixLimits { LineWindow = 50 }.LineWindow);

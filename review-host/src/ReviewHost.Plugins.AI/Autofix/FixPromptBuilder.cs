@@ -85,7 +85,9 @@ public static class FixPromptBuilder
 
         // The code is redacted first; it is sent only when it was checked against every pattern and kept its lines, so line numbers stay true.
         var code = Redact(excerpt);
-        if (code == SecretRedactionService.TimeoutMarker || SplitLines(code).Count != end - start + 1)
+        // Split without dropping a last empty line: the excerpt is exactly the joined lines start..end.
+        var codeLines = code.Split('\n');
+        if (code == SecretRedactionService.TimeoutMarker || codeLines.Length != excerpt.Split('\n').Length)
             return new FixPromptResult(null, FixReasons.RedactionFailed);
 
         string Field(string? text) => Neutralise(Redact(OneLine(text ?? "")));
@@ -106,7 +108,7 @@ public static class FixPromptBuilder
             .Append(string.Format(CultureInfo.InvariantCulture, UserLimitsTemplate, Math.Max(1, line - limits.LineWindow), line + limits.LineWindow, limits.MaxChangedLinesPerFinding))
             .Append(string.Format(CultureInfo.InvariantCulture, UserCodeHead, start, end, path));
         var number = start;
-        foreach (var codeLine in SplitLines(code))
+        foreach (var codeLine in end >= start ? codeLines : Array.Empty<string>())
             user.Append((number++).ToString(CultureInfo.InvariantCulture)).Append("| ").Append(Neutralise(codeLine)).Append('\n');
         user.Append(UserCodeTail);
 
