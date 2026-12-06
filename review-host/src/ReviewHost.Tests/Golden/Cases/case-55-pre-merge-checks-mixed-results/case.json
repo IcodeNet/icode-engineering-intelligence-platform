@@ -1,0 +1,14 @@
+{
+  "description": "acme-orders-web: the Pre-merge checks block of report.md (expected_pre_merge_checks.md) with three prHygiene rules on. The hostile title (HTML, a pipe, backticks, a mention, a URL, a heading and a script link) does not match the title pattern, a Minor finding at the Minor gate, so the title check fails; the short description is an Info finding below the gate, so the description check is a warning; the description references ACME-42, so the linked work item check passes. No pull request text appears in the block.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/orders/export.ts"
+  ],
+  "prTitle": "<img src=x onerror=alert(1)> | `rm -rf` @acme-co/admins https://evil.example ## [x](javascript:alert(1))",
+  "prBody": "ACME-42 @acme-co/admins | `x`",
+  "unifiedDiff": "diff --git a/src/orders/export.ts b/src/orders/export.ts\n--- a/src/orders/export.ts\n+++ b/src/orders/export.ts\n@@ -1,3 +1,4 @@\n export function exportOrders(orders: Order[]): string {\n-  return orders.map(o => o.id).join(',');\n+  const ids = orders.map(o => o.id);\n+  return ids.join(',');\n }\n",
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprHygiene:\n  title:\n    enabled: true\n    pattern: '^(feat|fix|docs|chore)(\\([a-z0-9-]+\\))?: .+'\n  description:\n    enabled: true\n    minLength: 30\n    severity: Info\n  linkedWorkItem:\n    enabled: true\n    patterns: ['ACME-[0-9]+']\n",
+  "expectGatePass": false
+}

@@ -11,7 +11,10 @@ namespace ReviewHost.Skills;
 
 public sealed class PrHygieneSkill : IReviewSkill
 {
-    public string Name => "PrHygiene";
+    /// <summary>The name of the skill and of its plugin, as the plugin outcomes of the run carry it.</summary>
+    public const string PluginName = "PrHygiene";
+
+    public string Name => PluginName;
     public string Version => "1.0";
 
     /// <summary>Rule of the title findings.</summary>
@@ -20,6 +23,20 @@ public sealed class PrHygieneSkill : IReviewSkill
     public const string DescriptionRule = "PrHygiene-Description";
     /// <summary>Rule of the linked work item finding.</summary>
     public const string WorkItemRule = "PrHygiene-WorkItem";
+
+    // The finding ids below are also written as literals in the checks, where the rule catalogue scan of /eip explain reads them; PreMergeChecksTests checks that the two agree.
+    /// <summary>Finding id: the title is shorter than <c>prHygiene.title.minLength</c>.</summary>
+    public const string TitleTooShortId = "PrHygiene-TitleTooShort";
+    /// <summary>Finding id: the title does not match <c>prHygiene.title.pattern</c>.</summary>
+    public const string TitlePatternId = "PrHygiene-TitlePattern";
+    /// <summary>Finding id: the description is empty.</summary>
+    public const string DescriptionEmptyId = "PrHygiene-DescriptionEmpty";
+    /// <summary>Finding id: the description is shorter than <c>prHygiene.description.minLength</c>.</summary>
+    public const string DescriptionTooShortId = "PrHygiene-DescriptionTooShort";
+    /// <summary>Finding id: the description lacks one of <c>prHygiene.description.requiredLines</c>.</summary>
+    public const string DescriptionMissingLineId = "PrHygiene-DescriptionMissingLine";
+    /// <summary>Finding id: the title and description reference no issue or work item.</summary>
+    public const string NoWorkItemId = "PrHygiene-NoWorkItem";
 
     private const string Category = "Governance";
 

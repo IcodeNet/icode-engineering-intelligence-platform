@@ -145,6 +145,13 @@ public static class GoldenTestRunner
         return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
     }
 
+    /// <summary>The expected pre-merge checks of a case (<c>expected_pre_merge_checks.md</c>, line breaks normalised), or null when the case has none.</summary>
+    public static string? LoadExpectedPreMergeChecks(string caseName)
+    {
+        var path = Path.Combine(GetGoldenBasePath(), caseName, "expected_pre_merge_checks.md");
+        return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
+    }
+
     /// <summary>Line breaks as <c>\n</c> and one final line break, so a file saved on any platform compares equal.</summary>
     public static string NormaliseSnapshot(string text)
     {

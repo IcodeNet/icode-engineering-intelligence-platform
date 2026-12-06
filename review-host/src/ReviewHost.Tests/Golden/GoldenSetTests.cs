@@ -180,6 +180,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithExpectedPreMergeChecks_MatchesThem()
+    {
+        // A case with expected_pre_merge_checks.md must produce exactly that "Pre-merge checks" block of report.md (an empty file: no block).
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedPreMergeChecks(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).PreMergeChecks);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: pre-merge checks differ.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 2, $"Only {checkedCases} golden case(s) carry expected pre-merge checks.");
+        Assert.False(failures.Count > 0, "Golden pre-merge checks mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EveryGoldenCase_NamesOnlyKnownSkills()
     {
         foreach (var name in GoldenTestRunner.DiscoverCaseNames())

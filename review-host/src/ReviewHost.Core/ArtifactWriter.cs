@@ -170,6 +170,9 @@ public static class ArtifactWriter
             lines.Add($"**PR:** #{metadata.PullRequestNumber}");
         lines.Add("");
 
+        // The enabled prHygiene rules as a table (report.preMergeChecks.enabled), right after the header. Display-only: the rule findings decide the gate.
+        PreMergeChecksMarkdown.AppendSection(lines, metadata?.PreMergeChecks);
+
         // The walkthrough of the changed files by area (report.walkthrough.enabled), between markers so that the comment can show it after the findings table.
         WalkthroughMarkdown.AppendSection(lines, walkthrough);
 
@@ -353,6 +356,8 @@ public sealed record ArtifactMetadata
     public RunStamp? Stamp { get; init; }
     /// <summary>True when the effective policy sets <c>review.suggestions.enabled</c>; <c>findings.json</c> then has <c>suggestions: { enabled: true }</c>.</summary>
     public bool SuggestionsEnabled { get; init; }
+    /// <summary>The rows of the "Pre-merge checks" block of <c>report.md</c> (<c>report.preMergeChecks.enabled</c>); null leaves the block out. Not written to any JSON artefact.</summary>
+    public PreMergeCheckList? PreMergeChecks { get; init; }
 }
 
 public sealed record PrRiskMetricsSummary

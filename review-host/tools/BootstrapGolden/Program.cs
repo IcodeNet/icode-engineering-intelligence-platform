@@ -124,6 +124,21 @@ internal static class Program
                     }
                 }
 
+                // A case with expected_pre_merge_checks.md also pins the "Pre-merge checks" block of report.md; a case without one does not.
+                var checksPath = Path.Combine(caseDir, "expected_pre_merge_checks.md");
+                var checksOk = true;
+                if (File.Exists(checksPath))
+                {
+                    if (!check)
+                        File.WriteAllText(checksPath, NormaliseSnapshot(output.PreMergeChecks));
+                    else if (NormaliseSnapshot(File.ReadAllText(checksPath)) != NormaliseSnapshot(output.PreMergeChecks))
+                    {
+                        checksOk = false;
+                        Console.WriteLine("  [{0}] PRE-MERGE CHECKS MISMATCH. Actual:", name);
+                        Console.WriteLine(output.PreMergeChecks);
+                    }
+                }
+
                 // A case with expected_review_details.md also pins the "Review details" block of report.md; a case without one does not.
                 var detailsPath = Path.Combine(caseDir, "expected_review_details.md");
                 var detailsOk = true;
@@ -165,7 +180,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk || !callViewOk || !relatedOk || !detailsOk || !promptOk)
+                if (!walkthroughOk || !callViewOk || !relatedOk || !checksOk || !detailsOk || !promptOk)
                 {
                     mismatches++;
                 }

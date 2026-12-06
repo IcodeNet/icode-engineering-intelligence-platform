@@ -245,6 +245,8 @@ public static class PolicyLoader
             Check(walkthrough, "report.walkthrough.", "enabled", true);
         if (GetSection(root, "report") is { } relatedReport && AsMap(relatedReport, "relatedPullRequests") is { } related)
             Check(related, "report.relatedPullRequests.", "enabled", true);
+        if (GetSection(root, "report") is { } checksReport && AsMap(checksReport, "preMergeChecks") is { } checksMap)
+            Check(checksMap, "report.preMergeChecks.", "enabled", true);
         if (GetSection(root, "report") is { } detailsReport && AsMap(detailsReport, "reviewDetails") is { } detailsMap)
             Check(detailsMap, "report.reviewDetails.", "enabled", true);
         if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
@@ -1503,6 +1505,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "walkthrough") is not { } walkthrough)
             return new ReportWalkthroughConfig();
         return new ReportWalkthroughConfig { Enabled = GetBool(walkthrough, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.preMergeChecks.enabled</c>: whether <c>report.md</c> carries the "Pre-merge checks" block. On when the file, section or key is missing;
+    /// off only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportPreMergeChecksConfig LoadReportPreMergeChecks(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportPreMergeChecksConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "preMergeChecks") is not { } checks)
+            return new ReportPreMergeChecksConfig();
+        return new ReportPreMergeChecksConfig { Enabled = GetBool(checks, "enabled", true) };
     }
 
     /// <summary>

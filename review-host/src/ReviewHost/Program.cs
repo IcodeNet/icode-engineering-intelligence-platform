@@ -299,6 +299,21 @@ metadata = metadata with
 // optional routing.json from CODEOWNERS + changed files
 var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChangedFiles);
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
+// report.preMergeChecks.enabled (default on): one row per enabled prHygiene rule near the top of report.md, from the findings, the PrHygiene plugin outcome
+// and the gate. Display-only; the pull request title and description are never shown in it.
+if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
+{
+    metadata = metadata with
+    {
+        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(
+            PolicyLoader.LoadPrHygiene(effectivePolicyPath),
+            findings,
+            prTitle,
+            pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status,
+            gate,
+            advisoryOnlyPlugins)
+    };
+}
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)

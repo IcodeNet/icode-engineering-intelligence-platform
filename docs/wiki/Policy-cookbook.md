@@ -33,6 +33,7 @@ Defaults that matter when you write a section:
 | `report` | `reviewEffort.enabled` | On: the run writes the [review effort](#review-effort) estimate |
 | `report` | `walkthrough.enabled` | On: `report.md` and the comment carry the [walkthrough](#walkthrough) table |
 | `report` | `relatedPullRequests.enabled` | On: `report.md` and the comment list [related pull requests](#related-pull-requests) |
+| `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
@@ -866,6 +867,27 @@ How the rules read the pull request:
 - **Overlay.** A `prHygiene` section in your repository policy replaces the whole base section, so list every rule you want in your file. The base policy has no `prHygiene` section.
 
 `businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
+
+### Pre-merge checks
+
+When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`; a rule that is off has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them, adds no finding and is on by default.
+
+```yaml
+report:
+  preMergeChecks:
+    enabled: false   # default true
+```
+
+| Result | When |
+|--------|------|
+| `pass` | The rule ran and reported nothing. |
+| `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only, not exempt under `gate.newFindingsOnly`) and its severity is at or above `gate.failThreshold`. |
+| `warning` | The rule reported a problem that does not block the merge: below the threshold, under an advisory-only gate or plugin, or suppressed. |
+| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene: false`), failed or timed out. |
+
+- **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
+- **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
+- **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the table on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the table stays on.
 
 ## AI reviewer notes per path
 

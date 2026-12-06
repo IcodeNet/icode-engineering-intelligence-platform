@@ -28,17 +28,20 @@ public static class GateLogic
         if (gate.AdvisoryOnly)
             return true;
 
-        var activeFindings = findings
-            .Where(f => !f.IsSuppressed && IsGating(f, advisoryOnlyPluginNames))
-            .Where(f => !gate.NewFindingsOnly || f.Status != FindingStatus.Existing || SecretFindings.IsSecret(f) || f.AlwaysGates)
-            .ToList();
-
-        if (activeFindings.Count == 0)
-            return true;
-
-        var worst = WorstSeverity(activeFindings);
-        return (int)worst < (int)gate.FailThreshold;
+        return !findings.Any(f => Blocks(f, gate, advisoryOnlyPluginNames));
     }
+
+    /// <summary>
+    /// Returns true when the finding alone fails the gate: the gate is not advisory only, the finding is not suppressed, it counts by its source
+    /// (<see cref="IsGating"/>), <see cref="GateConfig.NewFindingsOnly"/> does not exempt it, and its severity is at or above <see cref="GateConfig.FailThreshold"/>.
+    /// <see cref="Passes"/> fails exactly when one finding blocks, and the "Pre-merge checks" block of report.md uses the same test, so they cannot drift.
+    /// </summary>
+    public static bool Blocks(Finding finding, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames = null) =>
+        !gate.AdvisoryOnly
+        && !finding.IsSuppressed
+        && IsGating(finding, advisoryOnlyPluginNames)
+        && (!gate.NewFindingsOnly || finding.Status != FindingStatus.Existing || SecretFindings.IsSecret(finding) || finding.AlwaysGates)
+        && (int)finding.Severity >= (int)gate.FailThreshold;
 
     /// <summary>
     /// Returns true when the finding can count towards the gate by its source: it is not from an AI plugin,

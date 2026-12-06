@@ -443,6 +443,17 @@
           },
           "additionalProperties": false
         },
+        "preMergeChecks": {
+          "description": "The Pre-merge checks block: a collapsed table near the top of report.md and the pull request comment with one row per enabled prHygiene rule (PR title, PR description, linked work item) and the columns Check, Result (pass, fail, warning or not run) and Why. Fail means a finding of the rule blocks the merge; warning means the rule found a problem that does not block it. The block is left out when no prHygiene rule is on, never shows the pull request title or description, and never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Write the block. Default true; false leaves it out of report.md and the comment.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "reviewDetails": {
           "description": "The Review details block: a collapsed block at the bottom of report.md and the pull request comment with the base and head commits, the files reviewed, the files skipped with their reasons and the run configuration (EIP version, policy source, AI review status with provider and model, gate, run id). File names are redacted and written as code spans. It never adds a finding or affects the gate.",
           "type": "object",

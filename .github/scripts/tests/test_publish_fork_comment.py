@@ -23,6 +23,8 @@ REPO = "acme-co/acme-orders-web"
 FIXTURE = HERE.parent / "fixtures" / "fork-comment" / "report.md"
 AGENT_PROMPT = (HERE.parents[2] / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
                 / "case-53-agent-prompt-lists-active-findings" / "expected_agent_prompt.md")
+PRE_MERGE_CHECKS = (HERE.parents[2] / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
+                    / "case-55-pre-merge-checks-mixed-results" / "expected_pre_merge_checks.md")
 REVIEW_DETAILS = (HERE.parents[2] / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
                   / "case-51-review-details-lists-files-and-reasons" / "expected_review_details.md")
 
@@ -278,6 +280,22 @@ class SanitiseTests(unittest.TestCase):
         out, note = pub.sanitise_report(block, cut)
         self.assertTrue(note)
         self.assertEqual("````", out.split("\n")[-1])
+
+    def test_the_pre_merge_checks_block_keeps_its_layout(self):
+        # The "Pre-merge checks" block near the top of report.md (pinned by golden case 55): its summary is the bold form, so it is not escaped, and the table stays whole.
+        block = PRE_MERGE_CHECKS.read_text(encoding="utf-8")
+        out = san(block, 100000)
+        self.assertNotIn("&lt;summary", out)
+        self.assertNotIn("&lt;details", out)
+        self.assertNotIn("&lt;/details", out)
+        self.assertIn("**Pre-merge checks (1 failed, 1 warning, 1 passed)**", out)
+        lines = out.split("\n")
+        self.assertIn("| Check | Result | Why |", lines)
+        self.assertIn("| PR title | fail | The title does not match the policy title pattern, so it blocks the merge. |", lines)
+        self.assertIn("| Linked work item | pass | The title or description references an issue or work item. |", lines)
+        # The hostile title of the case never reaches the block.
+        self.assertNotIn("evil.example", out)
+        self.assertNotRegex(out, r"@(?![\u200b])")
 
     def test_marker_cannot_be_spoofed(self):
         out = san(f"before {pub.MARKER} after\n<!--\nREVIEW_HOST_REPORT\n-->", 10000)
