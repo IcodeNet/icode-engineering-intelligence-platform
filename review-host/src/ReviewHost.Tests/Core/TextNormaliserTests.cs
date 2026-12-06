@@ -10,13 +10,21 @@ public class TextNormaliserTests
 {
     [Theory]
     [InlineData('\u0080')]
-    [InlineData('\u0085')]
+    [InlineData('\u0084')]
     [InlineData('\u008D')]
     [InlineData('\u009B')]
     [InlineData('\u009F')]
     public void StripInvisibleCharacters_DropsAC1ControlCharacter(char c)
     {
         Assert.Equal("ab", TextNormaliser.StripInvisibleCharacters($"a{c}b"));
+    }
+
+    [Fact]
+    public void StripInvisibleCharacters_KeepsNextLineAsALineBreak()
+    {
+        const string text = "a\u0085b";
+
+        Assert.Same(text, TextNormaliser.StripInvisibleCharacters(text));
     }
 
     [Fact]
@@ -79,9 +87,9 @@ public class TextNormaliserTests
     [Fact]
     public void Hide_MasksALongMixedRunSplitByAC1ControlCharacter()
     {
-        // Built at run time: a 40-character run of letters and digits with NEL after every fourth character.
+        // Built at run time: a 40-character run of letters and digits with U+0090 after every fourth character.
         var run = string.Concat(Enumerable.Range(0, 40).Select(i => i % 2 == 0 ? 'q' : '7'));
-        var split = string.Join('\u0085', run.Chunk(4).Select(chunk => new string(chunk)));
+        var split = string.Join('\u0090', run.Chunk(4).Select(chunk => new string(chunk)));
 
         var hidden = PolicySecretMasker.Hide($"token {split} end");
 

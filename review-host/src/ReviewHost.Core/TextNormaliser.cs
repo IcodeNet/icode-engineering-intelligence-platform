@@ -15,7 +15,8 @@ public static class TextNormaliser
     /// every Unicode format character (category Cf: zero-width space, joiners, the word joiner U+2060, the soft hyphen U+00AD, the byte order mark U+FEFF,
     /// the bidirectional controls and the tag characters outside the Basic Multilingual Plane); the invisible characters of other categories
     /// (U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180B to U+180F, U+2800, U+3164, U+FE00 to U+FE0F, U+FFA0, U+FFFC and U+E0100 to U+E01EF);
-    /// and the control characters other than tab, line feed and carriage return: the C0 controls, U+007F and the C1 controls U+0080 to U+009F (including NEL, U+0085).
+    /// and the control characters other than tab, line feed, carriage return and NEL (U+0085): the C0 controls, U+007F and the other C1 controls U+0080 to U+009F.
+    /// NEL is a line break, so it is kept like line feed: deleting it would join the tokens on either side, and regular expressions read it as white space and a word break.
     /// Everything else, including line breaks and unpaired surrogates, is kept. Text without such a character is returned as the same instance.
     /// </summary>
     public static string StripInvisibleCharacters(string? text)
@@ -92,6 +93,6 @@ public static class TextNormaliser
     private static bool IsInvisible(char c) =>
         IsBidiControl(c)
         || c is '\u034F' or '\u115F' or '\u1160' or '\u17B4' or '\u17B5' or (>= '\u180B' and <= '\u180F') or '\u2800' or '\u3164' or (>= '\uFE00' and <= '\uFE0F') or '\uFFA0' or '\uFFFC'
-        || (char.IsControl(c) && c is not ('\t' or '\n' or '\r'))
+        || (char.IsControl(c) && c is not ('\t' or '\n' or '\r' or '\u0085'))
         || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
 }

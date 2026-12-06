@@ -327,7 +327,7 @@ public class FormatCharacterRedactionTests : IDisposable
     [InlineData(0x001B)]
     [InlineData(0x007F)]
     [InlineData(0x0080)]
-    [InlineData(0x0085)]
+    [InlineData(0x0086)]
     [InlineData(0x009B)]
     [InlineData(0x009F)]
     public void InvisibleCharactersOutsideCf_AreStripped_AndRedactionAndTheSecretScanSeeTheKey(int codePoint)
@@ -343,7 +343,11 @@ public class FormatCharacterRedactionTests : IDisposable
     public void EveryC1ControlCharacter_IsStripped()
     {
         for (var c = '\u0080'; c <= '\u009F'; c++)
+        {
+            if (c == '\u0085')
+                continue; // NEL is a line break and is kept.
             Assert.Equal("xy", TextNormaliser.StripInvisibleCharacters($"x{c}y"));
+        }
         Assert.Equal("\u007E\u00A0\u00A1", TextNormaliser.StripInvisibleCharacters("\u007E\u00A0\u00A1"));
     }
 
@@ -353,16 +357,54 @@ public class FormatCharacterRedactionTests : IDisposable
         Assert.Equal("a\tb\nc\r\nd", TextNormaliser.StripInvisibleCharacters("a\tb\nc\r\nd"));
     }
 
-    private IReadOnlyList<Finding> ScanDiff(string line)
+    [Fact]
+    public void NextLine_IsKeptAsALineBreak_SoItStillSeparatesTokens()
     {
-        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = SecretPolicy(), UnifiedDiff = $"+++ b/src/config.ts\n@@ -0,0 +1,1 @@\n+const key = \"{line}\";\n", ChangedFiles = ["src/config.ts"] };
+        Assert.Equal("a\u0085b", TextNormaliser.StripInvisibleCharacters("a\u0085b"));
+    }
+
+    // Built at run time so that no complete key sits in the source.
+    private static readonly string SkKey = "sk-" + string.Concat(Enumerable.Range(0, 24).Select(i => (char)('a' + i % 26)));
+
+    private static readonly IReadOnlyList<SecretPattern> SkPatterns = [new SecretPattern("sk-key", "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}")];
+
+    [Fact]
+    public void AnSkKeyAfterNextLine_IsStillRedacted_AndDetectedByTheSecretScan()
+    {
+        var text = "x\u0085" + SkKey;
+
+        Assert.Equal("x\u0085[REDACTED:sk-key]", SecretRedactionService.Redact(text, SkPatterns));
+        Assert.Single(ScanDiff(text, "SkKey", "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}"));
+        Assert.DoesNotContain(SkKey, PolicySecretMasker.Hide(text), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnIpAddressAfterNextLine_IsStillRedacted()
+    {
+        Assert.Equal("abc\u0085[REDACTED:ipv4]", SecretRedactionService.Redact("abc\u00851.2.3.4", []));
+    }
+
+    [Fact]
+    public void ABearerTokenAfterNextLine_IsStillMasked()
+    {
+        var token = string.Concat(Enumerable.Range(0, 12).Select(i => (char)('k' + i % 10)));
+
+        var hidden = PolicySecretMasker.Hide("bearer\u0085" + token);
+
+        Assert.DoesNotContain(token, hidden, StringComparison.Ordinal);
+        Assert.Contains(PolicySecretMasker.Mask, hidden, StringComparison.Ordinal);
+    }
+
+    private IReadOnlyList<Finding> ScanDiff(string line, string id = "AwsKey", string regex = "AKIA[0-9A-Z]{16}")
+    {
+        var ctx = new ReviewContext { RepoRoot = "/tmp", PolicyPath = SecretPolicy(id, regex), UnifiedDiff = $"+++ b/src/config.ts\n@@ -0,0 +1,1 @@\n+const key = \"{line}\";\n", ChangedFiles = ["src/config.ts"] };
         return new SecretScanSkill().Evaluate(ctx);
     }
 
-    private string SecretPolicy()
+    private string SecretPolicy(string id = "AwsKey", string regex = "AKIA[0-9A-Z]{16}")
     {
         var policy = Path.Combine(Path.GetTempPath(), $"eip-cf-policy-{Guid.NewGuid():N}.yml");
-        File.WriteAllText(policy, "secretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: AwsKey\n      regex: \"AKIA[0-9A-Z]{16}\"\n");
+        File.WriteAllText(policy, $"secretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: {id}\n      regex: '{regex}'\n");
         _tempFiles.Add(policy);
         return policy;
     }
