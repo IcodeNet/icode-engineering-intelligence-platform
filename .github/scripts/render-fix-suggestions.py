@@ -83,7 +83,7 @@ command = _load("eip_baseline_command", "eip-baseline-command.py")
 # Reason codes of a patch that is not turned into a suggestion, each with the label people read.
 REASONS = {
     "not-a-suggestion": "The patch does not fit a suggestion: a suggestion replaces one block of lines that the pull request adds.",
-    "secret-line": "A secret finding flags a line or file this patch touches, so EIP never suggests it.",
+    "secret-line": "A secret finding flags a line or file this patch touches, or a line next to it, so EIP never suggests it.",
     "overlaps": "Another suggestion already covers some of these lines.",
     "already-posted": "The same suggestion is already on the pull request for this commit.",
     "over-cap": "One review holds at most 20 suggestions (fewer when a lower limit is set), and this one did not fit.",
@@ -353,6 +353,10 @@ def render(proposals, findings_doc, added, comments, authors, sha, cap, catalogu
     def skip(entry, reason, detail=None):
         # Only a well-formed id and rule are repeated; anything else in a malformed entry stays out of the output.
         fid, rule = entry.get("FindingId"), entry.get("Rule")
+        # The rule shown comes from findings.json when the run has the finding, as for the posted comments.
+        known = by_id.get(fid) if isinstance(fid, str) else None
+        if known is not None and isinstance(known.get("Rule"), str):
+            rule = known["Rule"]
         skipped.append({"findingId": fid if command.FINGERPRINT.fullmatch(fid or "") else None,
                         "rule": rule if isinstance(rule, str) and command.RULE.fullmatch(rule) else None,
                         "reason": reason, "label": REASONS[reason], "detail": detail})
