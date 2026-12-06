@@ -164,6 +164,18 @@ class FactsGuardTests(unittest.TestCase):
         tree.edit(facts.DASHBOARD_TEMPLATE, f"# v{self.latest()}\n", "# v1.0.0\n")
         self.assertTrue(any(p.startswith(f"{facts.DASHBOARD_TEMPLATE}:") and "names v1.0.0" in p for p in tree.problems()))
 
+    def test_a_stale_baseline_command_template_pin_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.BASELINE_COMMAND_TEMPLATE, f"# v{self.latest()}\n", "# v1.0.0\n")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.BASELINE_COMMAND_TEMPLATE}:") and "eip-baseline-command.yml names v1.0.0" in p for p in problems), problems)
+
+    def test_a_stale_pin_in_the_baseline_decisions_example_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.BASELINE_DECISIONS_DOC, f"eip-baseline-command.yml@0123456789abcdef0123456789abcdef01234567 # v{self.latest()}", "eip-baseline-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.0.0")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(f"{facts.BASELINE_DECISIONS_DOC}:") and "names v1.0.0" in p for p in problems), problems)
+
     def test_a_new_release_heading_requires_new_template_pins(self):
         tree = Tree(self)
         tree.edit("CHANGELOG.md", "## [Unreleased]\n", "## [Unreleased]\n\n## [99.0.0]\n")
