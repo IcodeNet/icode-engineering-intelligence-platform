@@ -6,7 +6,10 @@ eip-dashboard-aggregate.py) and writes ``site/index.html``: one row per reposito
 run, the last gate and where it came from, the risk tier, record and gate counts, fork records, a gate trend over the
 last trusted runs and a stale badge. A Runs section reads ``<data>/<owner>/<repo>/runs.json`` and shows, per
 repository, the queued and in-progress runs and the failed runs of the review workflow, with the time the runs
-were listed. The page shows counts only, never finding details.
+were listed. An Outcomes section reads the ``outcomes`` of ``index.json`` and shows, per repository and for the fleet,
+the findings caught, fixed, dismissed, silenced and still open, the false-positive rate, the estimated review time and
+the estimated AI cost, with a capped list of the caught findings (rule, severity, file and line, outcome) only for
+repositories whose records carry details. Rule ids are labelled from ``eip-rule-explanations.json``.
 
 The dataset is untrusted: every string is escaped, no link or markup is taken from it, links to GitHub are built only
 from repository names that match ``owner/name`` and run ids that are digits only, and the page carries a Content-Security-Policy that blocks scripts,
@@ -40,6 +43,16 @@ MAX_FAILURE_LINKS = 5
 FAILURE_LABELS = {"failure": "failed", "cancelled": "cancelled", "timed_out": "timed out",
                   "startup_failure": "failed to start"}
 GENERATED = re.compile(r'<p class="generated">[^<]*</p>')
+CATALOGUE_PATH = HERE / "eip-rule-explanations.json"
+DOCS_BASE = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/"
+DOC_PATH = re.compile(r"^docs/[A-Za-z0-9._/-]{1,200}\.md(#[a-z0-9-]{1,100})?\Z")
+# Plain words for the codes of the Outcomes section; the codes stay in the data only.
+OUTCOME_LABELS = {"fixed": "Fixed: gone from the latest run", "dismissed": "Dismissed with /eip dismiss",
+                  "silenced": "Silenced by the policy or an inline eip-ignore comment",
+                  "open": "Still open: in the latest run"}
+SEVERITY_LABELS = {"Info": "Info (for information only)", "Minor": "Minor (low impact)",
+                   "Major": "Major (high impact)", "Blocker": "Blocker (most severe)"}
+OUTCOME_COLUMNS = ("caught", "fixed", "dismissed", "silenced", "open")
 
 STYLE = """
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:2rem;color:#1f2328;background:#fff}
@@ -55,6 +68,9 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .none{color:#59636e}
 h2{font-size:1.1rem;margin:2rem 0 .25rem}
 svg.trend rect.pass{fill:#1a7f37}svg.trend rect.fail{fill:#cf222e}svg.trend rect.advisory{fill:#bf8700}
+dl.terms{font-size:.85rem;color:#1f2328;margin:.5rem 0}dl.terms dt{font-weight:600;margin-top:.4rem}
+dl.terms dd{margin:0 0 0 1rem;color:#59636e}tr.fleet th,tr.fleet td{font-weight:600;background:#f6f8fa}
+details{margin-top:.75rem}summary{cursor:pointer;font-size:.9rem}code{font-size:.85em}
 """.strip()
 
 
@@ -86,13 +102,19 @@ def load_json(path, cap):
         return None
 
 
-def load_index(data):
-    """Return the index entries as a list of dicts (missing or invalid index: empty list)."""
+def load_index_doc(data):
+    """Return (index entries as a list of dicts, fleet outcomes as a dict or None) (missing or invalid index: [], None)."""
     index = load_json(Path(data) / "index.json", INDEX_CAP)
     entries = index.get("repositories") if isinstance(index, dict) else None
     if not isinstance(entries, list):
-        return []
-    return [e for e in entries if isinstance(e, dict)][:MAX_ROWS]
+        return [], None
+    fleet = index.get("outcomes")
+    return [e for e in entries if isinstance(e, dict)][:MAX_ROWS], fleet if isinstance(fleet, dict) else None
+
+
+def load_index(data):
+    """Return the index entries as a list of dicts (missing or invalid index: empty list)."""
+    return load_index_doc(data)[0]
 
 
 def valid_repo(name):
@@ -265,9 +287,182 @@ def render_runs(entries, data):
             '</table>').format(note, "".join('<th scope="col">{}</th>'.format(esc(h)) for h in head), "\n".join(rows))
 
 
+def load_catalogue(path=CATALOGUE_PATH):
+    """The rule catalogue of /eip explain, or an empty one when it cannot be read."""
+    doc = load_json(Path(path), 1024 * 1024)
+    if not isinstance(doc, dict) or doc.get("kind") != "eip-rule-explanations":
+        return {"rules": {}, "families": [], "fallback": {}}
+    rules, families, fallback = doc.get("rules"), doc.get("families"), doc.get("fallback")
+    return {"rules": rules if isinstance(rules, dict) else {},
+            "families": [f for f in families if isinstance(f, dict)] if isinstance(families, list) else [],
+            "fallback": fallback if isinstance(fallback, dict) else {}}
+
+
+def doc_link(text, doc):
+    """text as a link to an EIP docs page when doc is a docs path from the catalogue, else plain text."""
+    if isinstance(doc, str) and DOC_PATH.match(doc):
+        return '<a href="{}" rel="noreferrer">{}</a>'.format(esc(DOCS_BASE + doc), esc(text))
+    return esc(text)
+
+
+def rule_html(finding, catalogue):
+    """The rule id as code with a plain-English label: the catalogue title of the id or rule, else the family label
+    by prefix, else the fallback label; each label links to the docs page the catalogue names."""
+    rule, fid = finding.get("rule"), finding.get("id")
+    code = "<code>{}</code>".format(esc(rule)) if isinstance(rule, str) and rule else '<span class="none">-</span>'
+    for value in (fid, rule):
+        entry = catalogue["rules"].get(value) if isinstance(value, str) else None
+        if isinstance(entry, dict) and isinstance(entry.get("title"), str):
+            return "{} {}".format(code, doc_link(entry["title"], entry.get("doc")))
+    for family in catalogue["families"]:
+        prefix, value = (family.get("rulePrefix"), rule) if family.get("rulePrefix") else (family.get("idPrefix"), fid)
+        if isinstance(prefix, str) and prefix and isinstance(value, str) and value.startswith(prefix) \
+                and isinstance(family.get("label"), str):
+            return "{} {}".format(code, doc_link(family["label"].capitalize(), family.get("doc")))
+    fallback = catalogue["fallback"]
+    label = fallback.get("label") if isinstance(fallback.get("label"), str) else "a rule outside the built-in list"
+    return "{} {}".format(code, doc_link(label.capitalize(), fallback.get("doc")))
+
+
+def pull_url(repo, number):
+    """The page of a pull request, built only from a validated repository name and a whole number; else None."""
+    if not valid_repo(repo) or count(number) is None or number < 1:
+        return None
+    return "https://github.com/{}/pull/{}".format(repo, number)
+
+
+def fmt_minutes(minutes):
+    hours, rest = divmod(minutes, 60)
+    return "{} h {} min".format(hours, rest) if hours else "{} min".format(rest)
+
+
+def fmt_cost(costs):
+    """A cost map as text such as "1.25 USD"; only three-letter codes with a finite amount from 0 to 10^9."""
+    parts = []
+    for currency in sorted(costs) if isinstance(costs, dict) else []:
+        amount = costs[currency]
+        if isinstance(currency, str) and agg.CURRENCY_PATTERN.match(currency) and isinstance(amount, (int, float)) \
+                and not isinstance(amount, bool) and 0 <= amount <= agg.MAX_INT:
+            parts.append("{} {}".format("<0.01" if 0 < amount < 0.005 else "{:.2f}".format(amount), currency))
+    return ", ".join(parts)
+
+
+def outcome_cells(result):
+    """The count cells of one Outcomes row; result is a repository's or the fleet's outcomes, or None."""
+    if not isinstance(result, dict):
+        return '<td class="num"><span class="none">-</span></td>' * 8 + '<td><span class="none">-</span></td>' * 2
+    nums = {k: count(result.get(k)) for k in agg.OUTCOME_COUNTS}
+    cells = [cell_num(nums["pullRequests"]), cell_num(nums["pullRequestsWithoutDetails"])] + \
+        [cell_num(nums[k]) for k in OUTCOME_COLUMNS]
+    caught, dismissed = nums["caught"], nums["dismissed"]
+    if caught and dismissed is not None and dismissed <= caught:
+        rate = "{}% ({} of {})".format(round(100 * dismissed / caught), dismissed, caught)
+        cells.append('<td class="num">{}</td>'.format(esc(rate)))
+    else:
+        cells.append('<td class="num"><span class="none">-</span></td>')
+    minutes, estimates = nums["reviewMinutes"], nums["reviewEstimates"]
+    if minutes is not None and estimates:
+        cells.append("<td>{} over {} pull {}</td>".format(esc(fmt_minutes(minutes)), estimates,
+                                                         "request" if estimates == 1 else "requests"))
+    else:
+        cells.append('<td><span class="none">none</span></td>')
+    cost, runs, unknown = fmt_cost(result.get("aiCost")), nums["aiRuns"], nums["aiCostUnknown"]
+    if runs:
+        text = "{} over {} AI {}".format(cost or "no cost reported", runs, "run" if runs == 1 else "runs")
+        if unknown:
+            text += ", {} without a cost".format(unknown)
+        cells.append("<td>{}</td>".format(esc(text)))
+    else:
+        cells.append('<td><span class="none">no AI runs</span></td>')
+    return "".join(cells)
+
+
+def render_findings(repo, result, catalogue):
+    """The drill-down of one repository: a collapsed table of its caught findings, or "" when there are none."""
+    findings = result.get("findings") if isinstance(result, dict) else None
+    if not isinstance(findings, list):
+        return ""
+    rows = []
+    for finding in findings[:agg.MAX_OUTCOME_FINDINGS]:
+        if not isinstance(finding, dict) or finding.get("outcome") not in OUTCOME_LABELS:
+            continue
+        number, url = finding.get("pullRequest"), pull_url(repo, finding.get("pullRequest"))
+        pr = '<a href="{}" rel="noreferrer">#{}</a>'.format(esc(url), number) if url else '<span class="none">-</span>'
+        severity = finding.get("severity")
+        severity = esc(SEVERITY_LABELS[severity]) if severity in SEVERITY_LABELS else '<span class="none">-</span>'
+        where, line = finding.get("file"), count(finding.get("line"))
+        if isinstance(where, str) and where:
+            where = esc(where if line is None else "{}:{}".format(where, line))
+        else:
+            where = '<span class="none">no file</span>'
+        rows.append("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            pr, rule_html(finding, catalogue), severity, where, esc(OUTCOME_LABELS[finding["outcome"]])))
+    if not rows:
+        return ""
+    more = ", more not shown" if result.get("findingsTruncated") is True else ""
+    head = ["Pull request", "Rule", "Severity", "File and line", "Outcome"]
+    return ('<details><summary>Findings of {} ({} shown{})</summary>\n<table class="findings">\n<thead><tr>{}</tr>'
+            '</thead>\n<tbody>\n{}\n</tbody>\n</table></details>').format(
+                esc(repo), len(rows), more, "".join('<th scope="col">{}</th>'.format(esc(h)) for h in head),
+                "\n".join(rows))
+
+
+def render_outcomes(entries, fleet, catalogue):
+    """The Outcomes section: a fleet row, one row per index entry with a valid repository name and drill-downs."""
+    days = count(fleet.get("days")) if isinstance(fleet, dict) else None
+    window = "the last {} days".format(days) if days else "the lookback window"
+    terms = [
+        ("Pull requests", "Pull requests of the same repository with a review run in {window}, by the time GitHub "
+                          "created the run. Runs from forks never count."),
+        ("Without details", "Pull requests whose latest run has no finding list, because the repository sets "
+                            "dashboard.details to false. They count for review time and cost, not for findings."),
+        ("Caught", "Findings that EIP raised on a pull request and that were not already known (on the baseline) "
+                   "or switched off by the policy or an inline comment. A finding is matched across runs by its "
+                   "fingerprint, a code that stays the same when lines move, and counted once per pull request."),
+        ("Fixed", "Caught findings that an earlier run reported and the latest run of the pull request does not. "
+                  "The finding may also have gone because its code was deleted."),
+        ("Dismissed", "Caught findings that a maintainer dismissed with an /eip dismiss comment, as shown by the "
+                      "latest run."),
+        ("Silenced", "Caught findings that the latest run reports as switched off by the policy or by an inline "
+                     "eip-ignore comment."),
+        ("Still open", "Caught findings that the latest run still reports. The records do not say whether the pull "
+                       "request was merged."),
+        ("False-positive rate", "Dismissed divided by caught: the share of caught findings people said were not "
+                                "worth fixing. It stands in for false alarms; it does not measure them."),
+        ("Estimated review time", "The sum of the review effort estimates of the latest run of each pull request: "
+                                  "an estimate of how long a person needs to review the change, not a measurement "
+                                  "and not time saved. The records hold nothing that could show time saved."),
+        ("AI cost", "The sum of the estimated cost of every AI review run in the window, from the token prices in "
+                    "the policy: an estimate, not a bill. A run without a cost has no prices set or no usage "
+                    "reported."),
+    ]
+    note = ('<p class="note">Counted from the records of {window}, refreshed with the rest of the dashboard data. '
+            'The list of findings under the table appears only for repositories whose records carry details, and '
+            'shows at most {cap} per repository, newest pull request first.</p>').format(
+                window=esc(window), cap=agg.MAX_OUTCOME_FINDINGS)
+    dl = '<dl class="terms">{}</dl>'.format("".join("<dt>{}</dt><dd>{}</dd>".format(
+        esc(t), esc(d.format(window=window))) for t, d in terms))
+    rows, drill = [], []
+    for entry in entries:
+        repo = entry.get("repository")
+        if not valid_repo(repo):
+            continue
+        result = entry.get("outcomes")
+        rows.append("<tr><td>{}</td>{}</tr>".format(esc(repo), outcome_cells(result)))
+        drill.append(render_findings(repo, result, catalogue))
+    if not rows:
+        return '<h2>Outcomes</h2>\n{}\n{}\n<p class="empty">No repositories in the dataset yet.</p>'.format(note, dl)
+    head = ["Repository", "Pull requests", "Without details", "Caught", "Fixed", "Dismissed", "Silenced",
+            "Still open", "False-positive rate", "Estimated review time", "AI cost (estimate)"]
+    fleet_row = '<tr class="fleet"><th scope="row">All repositories</th>{}</tr>'.format(outcome_cells(fleet))
+    return ('<h2>Outcomes</h2>\n{}\n{}\n<table class="outcomes">\n<thead><tr>{}</tr></thead>\n<tbody>\n{}\n{}\n'
+            '</tbody>\n</table>\n{}').format(note, dl, "".join('<th scope="col">{}</th>'.format(esc(h)) for h in head),
+                                              fleet_row, "\n".join(rows), "\n".join(d for d in drill if d))
+
+
 def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS):
     """Return the page as a string. now is an aware datetime; the output depends only on the dataset and now."""
-    entries = load_index(data)
+    entries, fleet = load_index_doc(data)
     entries.sort(key=lambda e: (agg.clean(str(e.get("repository"))).lower(), agg.clean(str(e.get("repository")))))
     head = ["Repository", "EIP version", "Last run", "Last gate", "Gate from", "Risk tier", "Records", "Pass",
             "Fail", "Advisory", "Fork records", "Gate trend"]
@@ -278,6 +473,7 @@ def render(data, now, stale_days=DEFAULT_STALE_DAYS, limit=DEFAULT_TREND_RUNS):
     else:
         body = '<p class="empty">No repositories in the dataset yet.</p>'
     body += "\n" + render_runs(entries, data)
+    body += "\n" + render_outcomes(entries, fleet, load_catalogue())
     generated = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     return """<!DOCTYPE html>
 <html lang="en">

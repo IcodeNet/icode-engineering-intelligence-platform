@@ -99,7 +99,7 @@ class Base(unittest.TestCase):
 
     def runs_rows(self, page):
         """Rows of the Runs table."""
-        section = page.split("<h2>Runs</h2>", 1)[1]
+        section = page.split("<h2>Runs</h2>", 1)[1].split("<h2>Outcomes</h2>", 1)[0]
         return re.findall(r"<tr>(.*?)</tr>", section.split("<tbody>")[1].split("</tbody>")[0], re.S) \
             if "<tbody>" in section else []
 
@@ -329,7 +329,7 @@ class RunsSectionTests(Base):
                                                   (909, "completed", "skipped")], capped=True))
         self.write_runs(CATALOG, runs_doc(CATALOG, [(950, "completed", "success")], listed="2030-01-30T08:00:00Z"))
         page = self.page()
-        section = page.split("<h2>Runs</h2>", 1)[1]
+        section = page.split("<h2>Runs</h2>", 1)[1].split("<h2>Outcomes</h2>", 1)[0]
         self.assertIn('Last updated <time datetime="2030-01-31T11:00:00Z">2030-01-31 11:00 UTC</time>', section)
         self.assertIn("it is not live", section)
         heads = re.findall(r'<th scope="col">([^<]*)</th>', section)
@@ -395,6 +395,112 @@ class RunsSectionTests(Base):
         section = DOC.read_text(encoding="utf-8").split("### Runs", 1)[1]
         self.assertIn("not live", section)
         self.assertIn("runs.json", section)
+
+
+def outcomes(findings=None, truncated=False, **counts):
+    base = {"pullRequests": 3, "pullRequestsWithoutDetails": 1, "caught": 4, "fixed": 1, "dismissed": 1, "silenced": 1,
+            "open": 1, "noFingerprint": 0, "reviewEstimates": 2, "reviewMinutes": 65, "aiRuns": 3, "aiCostUnknown": 1,
+            "aiCost": {"USD": 0.3}}
+    base.update(counts)
+    if findings is not None:
+        base["findings"], base["findingsTruncated"] = findings, truncated
+    return base
+
+
+def finding(rule="SecretScan", fid="SecretScan-1", outcome="fixed", pr=7, severity="Major", file="src/app.ts", line=3):
+    return {"pullRequest": pr, "id": fid, "rule": rule, "severity": severity, "file": file, "line": line,
+            "outcome": outcome}
+
+
+class OutcomesSectionTests(Base):
+    def write(self, entries, fleet):
+        (self.data / "index.json").write_text(json.dumps({"schemaVersion": "1.1", "outcomes": fleet,
+                                                          "repositories": entries}), encoding="utf-8")
+
+    def section(self, page):
+        return page.split("<h2>Outcomes</h2>", 1)[1]
+
+    def test_counts_rate_time_and_cost(self):
+        entry = dict(index_entry(ORDERS), outcomes=outcomes())
+        self.write([entry, dict(index_entry(CATALOG))], dict(outcomes(), days=30))
+        section = self.section(self.page())
+        heads = re.findall(r'<th scope="col">([^<]*)</th>', section)
+        self.assertEqual(heads, ["Repository", "Pull requests", "Without details", "Caught", "Fixed", "Dismissed",
+                                 "Silenced", "Still open", "False-positive rate", "Estimated review time",
+                                 "AI cost (estimate)"])
+        self.assertIn('<tr class="fleet"><th scope="row">All repositories</th>', section)
+        rows = re.findall(r"<tr>(.*?)</tr>", section.split("<tbody>")[1], re.S)
+        orders = [r for r in rows if ORDERS in r][0]
+        self.assertEqual(re.findall(r'<td class="num">([^<]*)</td>', orders),
+                         ["3", "1", "4", "1", "1", "1", "1", "25% (1 of 4)"])
+        self.assertIn("<td>1 h 5 min over 2 pull requests</td>", orders)
+        self.assertIn("<td>0.30 USD over 3 AI runs, 1 without a cost</td>", orders)
+        catalog = [r for r in rows if CATALOG in r][0]   # an index without outcomes shows dashes
+        self.assertEqual(catalog.count('<span class="none">-</span>'), 10)
+        self.assertIn("the last 30 days", section)
+        for term in ("False-positive rate", "it does not measure them", "an estimate", "not time saved",
+                     "fingerprint", "not a bill"):
+            self.assertIn(term, section)
+        self.assertNotIn("<details>", section)   # no findings list without details
+
+    def test_drill_down_labels_and_links(self):
+        findings = [finding(), finding(rule="Custom-NoTodo", fid="Custom-NoTodo-1", outcome="dismissed", severity="Info"),
+                    finding(rule="acme-unknown-rule", fid="u-1", outcome="silenced", file=None, line=None),
+                    finding(rule="R", fid="r-1", outcome="open", pr="8"), finding(outcome="exploded")]
+        self.write([dict(index_entry(ORDERS), outcomes=outcomes(findings, truncated=True))], dict(outcomes(), days=30))
+        section = self.section(self.page())
+        drill = section.split("<details>", 1)[1]
+        self.assertIn("<summary>Findings of acme-co/acme-orders-web (4 shown, more not shown)</summary>", drill)
+        rows = re.findall(r"<tr>(.*?)</tr>", drill.split("<tbody>")[1], re.S)
+        self.assertEqual(len(rows), 4)   # the unknown outcome is not shown
+        self.assertIn('<a href="https://github.com/acme-co/acme-orders-web/pull/7" rel="noreferrer">#7</a>', rows[0])
+        self.assertIn('<code>SecretScan</code> <a href="https://github.com/IcodeNet/icode-engineering-intelligence-'
+                      'platform/blob/master/docs/', rows[0])
+        self.assertIn("Major (high impact)", rows[0])
+        self.assertIn("<td>src/app.ts:3</td>", rows[0])
+        self.assertIn("Fixed: gone from the latest run", rows[0])
+        self.assertIn("A custom rule from the repository policy", rows[1])
+        self.assertIn("Dismissed with /eip dismiss", rows[1])
+        self.assertIn("A rule outside the built-in list", rows[2])
+        self.assertIn('<span class="none">no file</span>', rows[2])
+        self.assertIn('<span class="none">-</span>', rows[3])   # pull request number that is not a whole number
+        for code in ("<td>fixed</td>", "<td>open</td>", "<td>silenced</td>", "<td>Major</td>"):
+            self.assertNotIn(code, drill)
+
+    def test_hostile_values_escaped_and_not_linked(self):
+        bad = "<script>alert(1)</script>"
+        findings = [finding(rule=bad, fid=bad, file='"><img src=x>', line=-1, severity=bad)] * 80
+        fleet = dict(outcomes(), days=True, caught=-1, aiCost={"<b>": 5, "USD": "1", "EUR": -2})
+        self.write([dict(index_entry(ORDERS), outcomes=outcomes(findings, aiCost={"usd": 1, "GBP": 10 ** 12})),
+                    dict(index_entry('acme-co/"><x'), outcomes=outcomes(findings))], fleet)
+        page = self.page()
+        section = self.section(page)
+        self.assertNotIn("<script", page.lower())
+        self.assertNotIn("<img", page.lower())
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", section)
+        self.assertIn("&quot;&gt;&lt;img src=x&gt;", section)
+        self.assertEqual(section.count("<details>"), 1)   # the invalid repository name gets no row and no list
+        self.assertIn("(50 shown)", section)
+        self.assertIn("the lookback window", section)
+        fleet_row = section.split('<tr class="fleet">', 1)[1].split("</tr>", 1)[0]
+        self.assertIn("no cost reported over 3 AI runs", fleet_row)
+        links = Links()
+        links.feed(page)
+        for href in links.hrefs:
+            self.assertRegex(href, r"^https://github\.com/(acme-co/acme-orders-web(/pull/7)?|IcodeNet/icode-"
+                                   r"engineering-intelligence-platform/blob/master/docs/[\w./#-]+)$")
+
+    def test_empty_dataset_and_missing_catalogue(self):
+        self.assertIn("No repositories in the dataset yet.", self.section(self.page()))
+        empty = render.load_catalogue(self.root / "missing.json")
+        self.assertEqual(render.rule_html({"rule": "X", "id": "X"}, empty),
+                         "<code>X</code> A rule outside the built-in list")
+
+    def test_doc_describes_the_section(self):
+        doc = DOC.read_text(encoding="utf-8").split("### Outcomes", 1)[1]
+        for word in ("Caught", "Fixed", "Dismissed", "Silenced", "Still open", "False-positive rate",
+                     "Estimated review time", "AI cost", "cannot", str(render.agg.MAX_OUTCOME_FINDINGS)):
+            self.assertIn(word, doc)
 
 
 class WorkflowTests(unittest.TestCase):

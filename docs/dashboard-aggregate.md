@@ -24,7 +24,7 @@ If a ruleset protects the default branch of the dashboard repository, allow the 
 | `repositories` | (required) | Repositories to read, one `owner/name` per line, all with the same owner (the account the App is installed on), at most 100. `#` starts a comment |
 | `artifact-prefix` | `eip` | The `artifact-prefix` the review workflow runs with in those repositories |
 | `review-workflow` | `eip-review.yml` | File name of the caller workflow that runs the EIP review in those repositories |
-| `days` | `30` | Lookback window in days, 1 to 90. Artefacts are kept for the retention the review workflow sets, so a longer window finds only the records that remain |
+| `days` | `30` | Lookback window in days, 1 to 90, for the records and run lists that are fetched and for the [outcomes](#outcomes). Artefacts are kept for the retention the review workflow sets, so a longer window finds only the records that remain |
 | `output-dir` | `data` | Folder of the dashboard repository that holds the dataset; relative, without `..` or a leading `.`. With `render` on, it must not be `site` or a folder inside it, because the fleet view writes `site/index.html` |
 | `render` | `true` | Also write and commit the [fleet view](#fleet-view), `site/index.html` |
 | `eip-ref` | (required) | Tag or commit SHA of the EIP repository to take the script and schema from; use the same value as in the `uses:` line, so no unpinned code runs with write access |
@@ -56,7 +56,7 @@ data/
 - `data/<owner>/<repo>/runs.json` is the [run list](#run-lists) of the repository, replaced by each run that can list the repository.
 - `kind` sorts runs by how far their result can be trusted, from the run's event, head repository and head branch and the repository's default branch (read through the API): `default-branch` (a push to the default branch), `merge-queue`, `pull-request` (a pull request from the same repository), `fork` (the head repository is another one, or unknown) or `other`.
   A tag named like the default branch also gives a `push` run with that name as its head branch, so a review caller that triggers on every `push` could have such a tag's run classed as `default-branch`. Give the `push` trigger of the review caller a `branches:` filter, as the [workflow template](workflow-template.yml) does (`push: branches: [<default-branch>]`).
-- `data/index.json` holds `schemaVersion` (`1.0`) and `repositories`, one entry per listed repository and per repository folder in the dataset, sorted by name:
+- `data/index.json` holds `schemaVersion` (`1.1`), `outcomes`, the fleet totals of the [outcomes](#outcomes) with the window in `days`, and `repositories`, one entry per listed repository and per repository folder in the dataset, sorted by name:
 
 | Property | What it holds |
 |----------|---------------|
@@ -66,10 +66,11 @@ data/
 | `lastGateSource` | The `kind` of that run (`default-branch`, `merge-queue` or `pull-request`), or `null` |
 | `eipVersion`, `lastGate`, `lastRiskTier` | The EIP version, the gate (`result` and `gatePassed`) and the risk tier of that record, or `null` |
 | `totals` | Over all records except fork records: `gatePass`, `gateFail` and `gateAdvisory` runs, and the sums of `activeFindings`, `totalFindings` and `suppressedFindings` |
+| `outcomes` | The repository's [outcomes](#outcomes) over the records of the window |
 
 A `default-branch` or `merge-queue` run outranks newer pull request runs however old it is, so read `lastRun.runCreatedAt` to judge how current `lastGate` is.
 
-The index has no generation time, so an unchanged dataset gives an unchanged index.
+The index has no generation time, so an unchanged dataset gives an unchanged index until a record leaves the window of the outcomes.
 
 ### Run lists
 
@@ -124,7 +125,7 @@ With `render: true` (the default), the commit job runs `.github/scripts/eip-dash
 - a small trend of the gate over the last 20 trusted runs, oldest first, read from the per-run files with the rules of the index: `default-branch` and `merge-queue` runs, or `pull-request` runs when a repository has none, ordered by the API's creation time, with the highest attempt of each run;
 - a `stale` badge when that last run is more than 14 days older than the time the page is generated.
 
-A line under the title gives the time the page is generated at. The page has counts only: it never shows finding details, messages, files or rules.
+A line under the title gives the time the page is generated at. The fleet table and the Runs section have counts only. The [Outcomes](#outcomes) section adds, for repositories whose records carry details, a capped list of rules, severities, files and lines; the page never shows finding messages.
 
 ### Runs
 
@@ -136,6 +137,39 @@ Under the fleet table, a Runs section reads each repository's [run list](#run-li
 - how many runs the list holds (marked "more not shown" when the window has more than 50, in which case older runs, and their failures, are not counted), and when they were listed.
 
 "Last updated" above the table is the newest `listedAt` of the run lists. The section is refreshed with the rest of the dataset, on the caller's schedule (daily in the [template](dashboard-aggregate-template.yml)): it is not live, and a run that starts or ends after the listing appears only after the next aggregate run. A repository with no valid `runs.json` shows "not listed".
+
+### Outcomes
+
+The merge step computes what happened to the findings of each repository from the stored records created, by the API's time, in the last `days` days, and writes them to `index.json`: one `outcomes` object per repository and the fleet totals at the top. The page shows them in an Outcomes section under the Runs section, with a short explanation of every term.
+
+They are stored in `index.json`, not in a file of their own, because, like the rest of the index, they come only from the records: they change when the records change or when a record leaves the window, and the page reads one file. The list of findings is capped at 50 per repository, so the index stays small.
+
+Fork records never count. Pull request figures use the runs of the `pull-request` [kind](#dataset), grouped by the record's `pullRequest` number, with the highest attempt of each run, ordered by the API's creation time; the newest is the pull request's **latest run**. A pull request whose latest run has `details: null` (the repository sets `dashboard.details: false`) is counted in `pullRequestsWithoutDetails` and takes no part in the finding figures.
+
+| Property | Shown as | How it is computed |
+|----------|----------|--------------------|
+| `pullRequests` | Pull requests | Pull requests with at least one run in the window |
+| `pullRequestsWithoutDetails` | Without details | Pull requests whose latest run has no `details` |
+| `caught` | Caught | Distinct findings, by `fingerprint` (the v2 fingerprint, which does not change when lines move), that any run of the pull request lists with `status` `new` (not on the baseline) and either active (`suppression` `null`) or dismissed (`suppression` `decision`); counted once per pull request, so the same finding in two pull requests counts twice. It equals fixed + dismissed + silenced + still open |
+| `fixed` | Fixed | Caught findings that an earlier run of the pull request lists and its latest run does not list at all |
+| `dismissed` | Dismissed | Caught findings that the latest run lists with `suppression` `decision`, a dismissal recorded with `/eip dismiss` ([Baseline decisions](baseline-decisions.md)) |
+| `silenced` | Silenced | Caught findings that the latest run lists with `suppression` `policy` or `inline` (an `eip-ignore` comment) |
+| `open` | Still open | Caught findings that the latest run lists as active |
+| `noFingerprint` | (not shown) | Entries of a latest run that would be caught but have no fingerprint, so they cannot be matched across runs and are left out |
+| `reviewMinutes`, `reviewEstimates` | Estimated review time | The sum of `reviewEffort.minutes` of the latest run of each pull request, and how many latest runs carry one |
+| `aiCost`, `aiRuns`, `aiCostUnknown` | AI cost (estimate) | Over every record in the window, every attempt included: the runs whose `ai.status` is `completed`, the sum of `ai.estimatedCost` per three-letter `ai.currency` (at most 10 currencies), and the completed runs without a cost or with another currency |
+
+The **False-positive rate** on the page is dismissed divided by caught: the share of caught findings that people said were not worth fixing. It stands in for false positives; it does not measure them, because a true finding can be dismissed and a false one can be fixed or left open.
+
+What the records cannot give, and the page therefore does not claim:
+
+- **Time saved.** `reviewEffort.minutes` estimates how long a person needs to review a change. Nothing in a record says how long a review took, with or without EIP, so time saved cannot be computed; the page shows the estimate under its own name.
+- **Merged or closed.** A record does not say whether the pull request was merged, so Still open means "listed by the latest run", not "merged with the finding". The [trend report](wiki/Trend-report.md#per-finding-outcomes) reads the pull request state from the API and gives outcomes at merge.
+- **A crashed check.** A record does not say whether a plugin failed, so a latest run in which a check failed can make its findings look fixed. A finding also disappears when its code is deleted.
+- **The cost of fork runs** and of runs whose policy sets no token prices. The cost is the estimate from the policy rates, not a bill.
+- **The truth of a pull request record.** Like its counts, a record's `pullRequest` number and `details` cannot be checked against the run (see [Records are untrusted](#records-are-untrusted)).
+
+Under the table, each repository with caught findings has a collapsed list of at most 50 of them, newest pull request first, then by file, line and rule: the pull request as a link to `https://github.com/<owner>/<repo>/pull/<number>` (built only from a valid repository name and a whole number), the rule id with its title from the [rule catalogue](eip-commands.md) of `/eip explain` linked to its page in the EIP docs (or the label of its family, or "a rule outside the built-in list"), the severity in words (Info, for information only; Minor, low impact; Major, high impact; Blocker, most severe), the file and line, and the outcome in words. Each list entry in `index.json` holds `pullRequest`, `id`, `rule`, `severity`, `file`, `line` and `outcome` (`fixed`, `dismissed`, `silenced` or `open`), with the rule and id cut to 200 characters and the file to 300; it never holds a message. Every value is escaped on the page, an unknown outcome or severity is not shown, and the Content-Security-Policy is the same.
 
 To render it yourself from a clone of the dashboard repository:
 
@@ -182,5 +216,3 @@ The page holds your dataset, so keep it as private as the dashboard repository.
   The aggregate job keeps its own permissions; only this job can deploy to Pages.
 - **Other plans: open the file.** Open `site/index.html` from a clone of the dashboard repository, or download it from the repository on GitHub and open it in a browser.
 - **Do not publish a public Pages site.** On GitHub Free and Team plans every Pages site is public: Free offers Pages only for public repositories, and on Team a site built from a private repository is still public. A public site would publish your dataset to anyone, so do not enable Pages for the dashboard repository on those plans.
-
-Planned: an outcomes view (findings caught, fixed and dismissed, the false-positive rate, time saved and cost, with drill-down to findings when `details` is on).
