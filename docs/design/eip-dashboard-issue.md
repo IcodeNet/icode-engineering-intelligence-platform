@@ -71,7 +71,7 @@ Fully trusted default-branch data needs a merge queue. A later step could make a
 |-------|-------------|
 | Pins are SHAs | Every EIP `uses:` line and `eip-ref` in the review, baseline command and repo health callers is a 40-character SHA, and each `uses:` SHA equals its `eip-ref` |
 | Same release everywhere | The EIP callers pin the same release |
-| Review permissions | The review caller grants `contents: read`, `pull-requests: write`, `issues: write` and `security-events: write`, as the [workflow template](../workflow-template.yml) does |
+| Review permissions | The review caller grants exactly `contents: read`, `pull-requests: write`, `issues: write` and `security-events: write`, no less and no more (an extra scope fails), as the [workflow template](../workflow-template.yml) does |
 | Records present | The newest run of the source set uploaded a valid dashboard record |
 | Baseline present | With `use-baseline` set, the newest default-branch run uploaded a baseline; otherwise "not used" |
 | Decisions file | The decisions file, when present, parses against its schema |

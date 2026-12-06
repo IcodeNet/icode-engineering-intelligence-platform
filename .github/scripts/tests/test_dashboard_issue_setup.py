@@ -49,7 +49,7 @@ jobs:
 
 
 def caller(text, path=".github/workflows/eip-review.yml"):
-    found = setup.parse_callers(path, text, EIP)
+    found, _ = setup.parse_callers(path, text, EIP)
     return found
 
 
@@ -69,7 +69,7 @@ class ParseTests(unittest.TestCase):
         [c] = caller(REVIEW)
         self.assertEqual((c["workflow"], c["sha"], c["comment"], c["commentState"], c["eipRef"], c["eipVersion"]),
                          ("eip-pr-review.yml", SHA_170, "v1.7.0", "version", SHA_170, "v1.7.0"))
-        self.assertEqual(c["permissions"], {"status": "pass", "missing": [], "extra": [], "reason": None})
+        self.assertEqual(c["permissions"], {"status": "pass", "missing": [], "extra": [], "granted": {}, "reason": None})
         self.assertEqual((c["publishBaseline"], c["useBaseline"]), (False, False))
 
     def test_hostile_lines_are_not_read_or_copied(self):
@@ -124,6 +124,67 @@ class ParseTests(unittest.TestCase):
         self.assertEqual((c["publishBaseline"], c["useBaseline"]), (True, True))
 
 
+class StructureTests(unittest.TestCase):
+    def test_uses_lines_inside_block_scalars_are_skipped(self):
+        text = REVIEW + """  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "uses: acme-co/eip/.github/workflows/eip-pr-review.yml@main"
+          uses: acme-co/eip/.github/workflows/eip-repo-health.yml@%s # v1.8.0
+      - name: note
+        run: >-
+          uses: acme-co/eip/.github/workflows/eip-trend-report.yml@main
+""" % SHA_180
+        found, unparsed = setup.parse_callers(".github/workflows/eip-review.yml", text, EIP)
+        self.assertEqual([c["workflow"] for c in found], ["eip-pr-review.yml"])
+        self.assertEqual(unparsed, 0)
+
+    def test_values_stop_at_the_end_of_the_job(self):
+        text = """jobs:
+  health:
+    uses: acme-co/eip/.github/workflows/eip-repo-health.yml@%s # v1.8.0
+  build:
+    runs-on: ubuntu-latest
+    env:
+      eip-ref: main
+      eip-version: latest
+""" % SHA_180
+        [c] = caller(text)
+        self.assertEqual((c["eipRef"], c["eipVersion"]), ("absent", "absent"))
+        self.assertFalse(setup._pin_problems(c, TAGS)[1:])
+
+    def test_unparsed_eip_lines_are_counted_and_make_checks_unknown(self):
+        text = REVIEW.replace("# v1.7.0\n", "# v1.7.0 \u2014 pinned\n")
+        found, unparsed = setup.parse_callers(".github/workflows/eip-review.yml", text, EIP)
+        self.assertEqual((found, unparsed), ([], 1))
+        raw = {"callers": caller(REVIEW), "unparsedLines": 1, "releases": releases("v1.7.0"), "tags": TAGS,
+               "baseline": {"state": "none"}, "ruleset": {"state": "none"}}
+        doc = setup.clean_setup(raw)
+        statuses = {c["id"]: c["status"] for c in setup.checks(doc, 30)}
+        self.assertEqual(statuses, {"pins": "unknown", "same-release": "unknown", "review-permissions": "unknown",
+                                    "baseline": "unknown", "workflow-protection": "unknown"})
+        self.assertIn("1 `uses:` line that names the EIP repository could not be read",
+                      " ".join(setup.checks(doc, 30)[0]["details"]))
+        self.assertIn("may be incomplete", "\n".join(setup.section_currency(doc, LINKS)))
+
+    def test_a_found_baseline_without_a_valid_time_is_unknown(self):
+        raw = {"callers": caller(REVIEW + "      publish-baseline: true\n"), "releases": releases("v1.7.0"), "tags": TAGS,
+               "baseline": {"state": "found", "createdAt": "yesterday"}, "ruleset": {"state": "none"}}
+        doc = setup.clean_setup(raw)
+        self.assertEqual(doc["baseline"]["state"], "unknown")
+        baseline = next(c for c in setup.checks(doc, 30) if c["id"] == "baseline")
+        self.assertEqual(baseline["status"], "unknown")
+        dash.build_body(REPORT, ENV, records=records_doc(raw))  # no TypeError
+
+    def test_no_releases_is_said_as_such(self):
+        doc = state(caller(REVIEW), releases=[], tags=TAGS)
+        self.assertEqual(setup.currency(doc)["reason"], "no-releases")
+        text = "\n".join(setup.section_currency(doc, LINKS))
+        self.assertIn("the EIP repository has no releases", text)
+        self.assertNotIn("could not be read", text)
+
+
 class PermissionTests(unittest.TestCase):
     def perms(self, text):
         return caller(text)[0]["permissions"]
@@ -135,8 +196,11 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(self.perms(text)["status"], "fail")
 
     def test_more_than_the_template_fails(self):
-        self.assertEqual(self.perms(REVIEW.replace("  issues: write\n", "  issues: write\n  actions: write\n"))["extra"],
-                         ["actions"])
+        extra = self.perms(REVIEW.replace("  issues: write\n", "  issues: write\n  actions: write\n"))
+        self.assertEqual((extra["extra"], extra["granted"]), (["actions"], {"actions": "write"}))
+        doc = state(caller(REVIEW.replace("  issues: write\n", "  issues: write\n  actions: write\n")), tags=TAGS)
+        perms = next(c for c in setup.checks(doc, 30) if c["id"] == "review-permissions")
+        self.assertIn("grants `actions: write`; the template does not grant `actions`", perms["details"][0])
         write_all = re.sub(r"permissions:\n(  .*\n)+", "permissions: write-all\n", REVIEW)
         self.assertEqual(self.perms(write_all)["status"], "fail")
         self.assertIn("contents", self.perms(write_all)["extra"])
@@ -295,8 +359,16 @@ class FakeGh:
                     {"tag_name": "v1.8.0", "draft": False, "prerelease": False, "body": "## Notes\r\n### Security\r\n- x"},
                     {"tag_name": "v1.7.0", "draft": False, "prerelease": False, "body": "### Added"},
                     {"tag_name": "<b>", "draft": False, "prerelease": False}]
-        if path.startswith("repos/%s/tags?" % EIP):
-            return [{"name": t, "commit": {"sha": s}} for t, s in TAGS.items()] + [{"name": "x", "commit": {"sha": "1"}}]
+        if path == "repos/%s/git/matching-refs/tags" % EIP:  # every tag, lightweight and annotated, beyond 100
+            refs = [{"ref": "refs/tags/v0.%d.0" % n, "object": {"type": "commit", "sha": "%040x" % (n + 1)}}
+                    for n in range(150)]
+            refs += [{"ref": "refs/tags/" + t, "object": {"type": "commit", "sha": s}} for t, s in TAGS.items()
+                     if t != "v1.7.0"]
+            return refs + [{"ref": "refs/tags/v1.7.0", "object": {"type": "tag", "sha": "9" * 40}},
+                           {"ref": "refs/tags/x", "object": {"type": "commit", "sha": "1" * 40}},
+                           {"ref": "refs/heads/v1.0.0", "object": {"type": "commit", "sha": "2" * 40}}]
+        if path == "repos/%s/git/tags/%s" % (EIP, "9" * 40):
+            return {"object": {"type": "commit", "sha": SHA_170}}
         if path.startswith("repos/%s/contents/docs/upgrade-to-1.8.md?ref=v1.8.0" % EIP):
             return {"type": "file"}
         if "/actions/artifacts?name=eip-baseline" in path:
@@ -322,6 +394,9 @@ class ReadTests(unittest.TestCase):
         self.assertEqual([r["tag"] for r in doc["releases"]], ["v1.8.0", "v1.7.0"])
         self.assertEqual([r["security"] for r in doc["releases"]], [True, False])
         self.assertNotIn("x", doc["tags"])
+        self.assertEqual(doc["tags"]["v1.7.0"], SHA_170)  # an annotated tag is resolved to its commit
+        self.assertEqual(doc["tags"]["v0.0.0"], "%040x" % 1)  # tags beyond the newest 100 are read
+        self.assertEqual(len(doc["tags"]), 154)
         self.assertEqual(doc["guide"], {"tag": "v1.8.0", "exists": True})
         self.assertEqual(doc["baseline"], {"state": "found", "createdAt": "2030-01-29T03:00:00Z"})
         self.assertEqual(doc["ruleset"], {"state": "pass"})
@@ -329,7 +404,7 @@ class ReadTests(unittest.TestCase):
         self.assertFalse([c for c in gh.calls if "graphql" in c])
 
     def test_failures_become_unknown_and_never_raise(self):
-        gh = FakeGh({"eip-review.yml": REVIEW}, fail=("contents/.github", "releases?", "tags?", "rulesets", "artifacts"))
+        gh = FakeGh({"eip-review.yml": REVIEW}, fail=("contents/.github", "releases?", "matching-refs", "rulesets", "artifacts"))
         doc = setup.clean_setup(setup.read_setup(gh, REPO, "main", EIP, "eip", 30, NOW))
         self.assertEqual((doc["workflowsError"], doc["releases"], doc["tags"]), ("listing-failed", None, None))
         self.assertEqual((doc["baseline"]["state"], doc["ruleset"]["state"]), ("unknown", "unknown"))
@@ -372,7 +447,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("- You run EIP [1.7.0]", needs)
         self.assertIn("1.8.0](https://github.com/acme-co/eip/releases/tag/v1.8.0) is out, 1 release newer", needs)
         self.assertIn("- Setup check failed: The review caller grants the template's permissions. "
-                      "`.github/workflows/eip-review.yml` grants more than the template on `contents`.", needs)
+                      "`.github/workflows/eip-review.yml` grants `contents: write`; the template grants `contents: read`.", needs)
         self.assertIn("#setup-checks)", needs)
         self.assertIn("<summary><b>EIP version: you run 1.7.0; 1.8.0 is out</b></summary>", body)
         self.assertIn("<summary><b>Setup checks: 2 pass, 1 fail, 1 unknown, 1 not used</b></summary>", body)

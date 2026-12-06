@@ -29,6 +29,7 @@ KEY = re.compile(r"[ \t]*(eip-ref|eip-version|publish-baseline|use-baseline):[ \
 JOB_KEY = re.compile(r"( *)[A-Za-z0-9_-]{1,100}:[ \t]*(?:#[^\n]*)?", re.ASCII)
 PERMISSIONS = re.compile(r"( *)permissions:[ \t]*([^#\n]*?)[ \t]*(?:#[^\n]*)?", re.ASCII)
 SCOPE_LINE = re.compile(r" *([a-z-]{1,40}):[ \t]*(read|write|none)[ \t]*(?:#[^\n]*)?", re.ASCII)
+BLOCK_SCALAR = re.compile(r"( *)(?:-[ \t]+)?(?:[A-Za-z0-9_.-]{1,100}:[ \t]+)?[|>][-+0-9]{0,3}[ \t]*(?:#[^\n]*)?", re.ASCII)
 SECURITY_HEADING = re.compile(r"#{2,4}[ \t]+Security[ \t]*", re.ASCII)
 SCOPES = ("actions", "attestations", "checks", "contents", "deployments", "discussions", "id-token", "issues", "models",
           "packages", "pages", "pull-requests", "repository-projects", "security-events", "statuses")
@@ -39,7 +40,8 @@ PROTECTING_PATHS = (".github/workflows/**", ".github/workflows/*", ".github/**",
 MAX_FILES = 50
 MAX_FILE_BYTES = 256 * 1024
 MAX_RELEASES = 30
-MAX_TAGS = 100
+MAX_TAGS = 2000
+MAX_TAG_LOOKUPS = 50
 MAX_RULESETS = 20
 STATUSES = ("pass", "fail", "unknown", "not-used")
 TAG_STATES = ("verified", "mismatch", "derived", "not-a-release", "unknown")
@@ -164,26 +166,50 @@ def permissions_of(lines, uses_index):
 def compare_permissions(state, granted):
     """{"status", "missing", "extra", "reason"} against the review caller template's four scopes."""
     if state == "absent":
-        return {"status": "unknown", "missing": [], "extra": [], "reason": "no-permissions"}
+        return {"status": "unknown", "missing": [], "extra": [], "granted": {}, "reason": "no-permissions"}
     if state != "ok":
-        return {"status": "unknown", "missing": [], "extra": [], "reason": "unreadable-permissions"}
+        return {"status": "unknown", "missing": [], "extra": [], "granted": {}, "reason": "unreadable-permissions"}
     missing = sorted(s for s, level in TEMPLATE_PERMISSIONS.items() if LEVELS[granted.get(s, "none")] < LEVELS[level])
     extra = sorted(s for s, level in granted.items()
                    if LEVELS[level] > LEVELS[TEMPLATE_PERMISSIONS.get(s, "none")])
-    return {"status": "fail" if missing or extra else "pass", "missing": missing, "extra": extra, "reason": None}
+    return {"status": "fail" if missing or extra else "pass", "missing": missing, "extra": extra,
+            "granted": {s: granted[s] for s in extra}, "reason": None}
 
 
-def _following_values(lines, index):
+def _following_values(lines, index, skip):
     """The first eip-ref, eip-version, publish-baseline and use-baseline values after lines[index], before the next
-    `uses:` line."""
+    `uses:` line and before the end of the job or step (a line indented less than the `uses:` key)."""
+    column = lines[index].index("uses:")
     values = {}
-    for later in lines[index + 1:]:
-        if ANY_USES.match(later):
+    for later_index in range(index + 1, len(lines)):
+        later = lines[later_index]
+        if later_index in skip or not _content(later):
+            continue
+        if _indent(later) < column or ANY_USES.match(later):
             break
         match = KEY.fullmatch(later)
         if match and match.group(1) not in values:
             values[match.group(1)] = _unquote(match.group(2))
     return values
+
+
+def block_scalar_lines(lines):
+    """The indices of the lines inside YAML block scalars (`run: |`, `key: >-` and the like), whose text is data, not
+    workflow structure."""
+    inside, base = set(), None
+    for index, line in enumerate(lines):
+        if base is not None:
+            if not _content(line) and not line.strip(" \t"):
+                inside.add(index)
+                continue
+            if _indent(line) > base:
+                inside.add(index)
+                continue
+            base = None
+        match = BLOCK_SCALAR.fullmatch(line)
+        if match:
+            base = len(match.group(1))
+    return inside
 
 
 def _value_state(value, pattern_ok):
@@ -198,15 +224,24 @@ def _comment_state(comment):
 
 def parse_callers(path, text, eip_repository):
     """Each EIP caller in one workflow file: a `uses:` line that calls a workflow of eip_repository, with the eip-ref,
-    eip-version, publish-baseline and use-baseline lines that follow it before the next `uses:` line."""
+    eip-version, publish-baseline and use-baseline lines that follow it in the same job. Lines inside block scalars
+    are skipped. Returns (callers, unparsed): unparsed counts the `uses:` lines that name eip_repository but are not
+    of the fixed form (for example with a non-ASCII character), so the checks they affect show unknown."""
     lines = split_lines(text)
-    found = []
+    skip = block_scalar_lines(lines)
+    found, unparsed = [], 0
     for index, line in enumerate(lines):
+        if index in skip:
+            continue
         match = USES.fullmatch(line)
-        if not match or match.group(2).lower() != eip_repository.lower():
+        if not match:
+            if "uses:" in line and eip_repository.lower() in line.lower():
+                unparsed += 1
+            continue
+        if match.group(2).lower() != eip_repository.lower():
             continue
         ref, comment = match.group(4), (match.group(5) or "").strip(" \t")
-        values = _following_values(lines, index)
+        values = _following_values(lines, index, skip)
         state = _comment_state(comment)
         caller = {
             "file": path, "workflow": match.group(3), "sha": ref if SHA.fullmatch(ref) else None,
@@ -218,7 +253,7 @@ def parse_callers(path, text, eip_repository):
         if match.group(3) == REVIEW_WORKFLOW_FILE:
             caller["permissions"] = compare_permissions(*permissions_of(lines, index))
         found.append(caller)
-    return found
+    return found, unparsed
 
 
 # ---------------------------------------------------------------- reading (collect)
@@ -238,7 +273,8 @@ def _file_text(gh, repo, path, ref):
 
 def read_workflows(gh, repo, branch, eip_repository):
     """The EIP callers of every workflow file on the default branch, and what could not be read."""
-    out = {"callers": [], "filesRead": 0, "filesUnreadable": 0, "filesCapped": False, "workflowsError": None}
+    out = {"callers": [], "filesRead": 0, "filesUnreadable": 0, "filesCapped": False, "workflowsError": None,
+           "unparsedLines": 0}
     try:
         listing = gh.get_json("repos/%s/contents/.github/workflows?ref=%s" % (repo, urllib.parse.quote(branch, safe="")))
     except Exception:  # noqa: BLE001 - any failure of the listing is shown as "could not be read"
@@ -263,7 +299,9 @@ def read_workflows(gh, repo, branch, eip_repository):
             out["filesUnreadable"] += 1
             continue
         out["filesRead"] += 1
-        out["callers"] += parse_callers(path, text, eip_repository)
+        callers, unparsed = parse_callers(path, text, eip_repository)
+        out["callers"] += callers
+        out["unparsedLines"] += unparsed
     return out
 
 
@@ -286,16 +324,34 @@ def read_releases(gh, eip_repository):
 
 
 def read_tags(gh, eip_repository):
-    """{tag: commit SHA} of EIP's newest tags that look like versions."""
-    data = gh.get_json("repos/%s/tags?per_page=%d&page=1" % (eip_repository, MAX_TAGS))
+    """{tag: commit SHA} of every EIP tag that looks like a version, from the matching-refs endpoint, which lists all
+    tags (not only the newest 100). An annotated tag points at a tag object, which is resolved to its commit for at
+    most MAX_TAG_LOOKUPS tags, highest versions first."""
+    data = gh.get_json("repos/%s/git/matching-refs/tags" % eip_repository)
     if not isinstance(data, list):
         raise SetupError("not a list")
-    out = {}
-    for item in data:
-        commit = item.get("commit") if isinstance(item, dict) else None
-        if isinstance(commit, dict) and parse_version(item.get("name")) and isinstance(commit.get("sha"), str) \
-                and SHA.fullmatch(commit["sha"]):
-            out[item["name"]] = commit["sha"]
+    out, annotated = {}, []
+    for item in data[:MAX_TAGS]:
+        obj = item.get("object") if isinstance(item, dict) else None
+        ref = item.get("ref") if isinstance(item, dict) else None
+        if not (isinstance(obj, dict) and isinstance(ref, str) and ref.startswith("refs/tags/")):
+            continue
+        name, sha = ref[len("refs/tags/"):], obj.get("sha")
+        if not parse_version(name) or not isinstance(sha, str) or not SHA.fullmatch(sha):
+            continue
+        if obj.get("type") == "commit":
+            out[name] = sha
+        elif obj.get("type") == "tag":
+            annotated.append((name, sha))
+    for name, sha in sorted(annotated, key=lambda ns: parse_version(ns[0])[:3], reverse=True)[:MAX_TAG_LOOKUPS]:
+        try:
+            tag = gh.get_json("repos/%s/git/tags/%s" % (eip_repository, sha))
+        except Exception:  # noqa: BLE001 - an unresolved tag is left out
+            continue
+        target = tag.get("object") if isinstance(tag, dict) else None
+        if isinstance(target, dict) and target.get("type") == "commit" and isinstance(target.get("sha"), str) \
+                and SHA.fullmatch(target["sha"]):
+            out[name] = target["sha"]
     return out
 
 
@@ -386,7 +442,9 @@ def _permissions_ok(perms):
         return True
     return (isinstance(perms, dict) and perms.get("status") in STATUSES
             and all(isinstance(perms.get(k), list) and all(s in SCOPES for s in perms[k]) for k in ("missing", "extra"))
-            and perms.get("reason") in (None, "no-permissions", "unreadable-permissions"))
+            and perms.get("reason") in (None, "no-permissions", "unreadable-permissions")
+            and isinstance(perms.get("granted", {}), dict)
+            and all(k in perms["extra"] and v in LEVELS for k, v in perms.get("granted", {}).items()))
 
 
 def _pin_ok(c):
@@ -424,8 +482,11 @@ def clean_setup(value):
     guide = guide if isinstance(guide, dict) and stable(guide.get("tag")) and isinstance(guide.get("exists"), bool) else None
     baseline = value.get("baseline") if isinstance(value.get("baseline"), dict) else {}
     created = baseline.get("createdAt")
-    baseline = {"state": baseline.get("state") if baseline.get("state") in ("found", "none", "unknown") else "unknown",
-                "createdAt": created if isinstance(created, str) and UTC_TIME.fullmatch(created) else None}
+    created = created if isinstance(created, str) and UTC_TIME.fullmatch(created) else None
+    state = baseline.get("state") if baseline.get("state") in ("found", "none", "unknown") else "unknown"
+    if state == "found" and created is None:  # a found baseline without a valid time is not shown as found
+        state = "unknown"
+    baseline = {"state": state, "createdAt": created}
     ruleset = value.get("ruleset") if isinstance(value.get("ruleset"), dict) else {}
 
     def count(name):
@@ -435,6 +496,7 @@ def clean_setup(value):
             if isinstance(value.get("callers"), list) else [],
             "workflowsError": "listing-failed" if value.get("workflowsError") else None,
             "filesRead": count("filesRead"), "filesUnreadable": count("filesUnreadable"),
+            "unparsedLines": count("unparsedLines"),
             "filesCapped": value.get("filesCapped") is True, "releases": releases, "tags": tags, "guide": guide,
             "baseline": baseline, "ruleset": {"state": ruleset.get("state") if ruleset.get("state") in ("pass", "none") else "unknown"}}
 
@@ -475,6 +537,8 @@ def currency(setup):
            "behind": 0, "security": False, "reason": None, "guide": False}
     if setup["releases"] is None:
         out["reason"] = "releases-unreadable"
+    elif not setup["releases"]:
+        out["reason"] = "no-releases"
     if not reviews:
         out["reason"] = out["reason"] or ("workflows-unreadable" if setup["workflowsError"] else "no-review-caller")
         return out
@@ -582,8 +646,11 @@ def _permission_details(c, p):
     if p["missing"]:
         details.append("`%s` does not grant %s, which the review needs" % (
             c["file"], ", ".join("`%s: %s`" % (s, TEMPLATE_PERMISSIONS[s]) for s in p["missing"])))
-    if p["extra"]:
-        details.append("`%s` grants more than the template on %s" % (c["file"], ", ".join("`%s`" % s for s in p["extra"])))
+    for scope in p["extra"]:
+        granted = (p.get("granted") or {}).get(scope, "write")
+        template = ("the template grants `%s: %s`" % (scope, TEMPLATE_PERMISSIONS[scope]) if scope in TEMPLATE_PERMISSIONS
+                    else "the template does not grant `%s`" % scope)
+        details.append("`%s` grants `%s: %s`; %s" % (c["file"], scope, granted, template))
     return details
 
 
@@ -591,7 +658,7 @@ def _check_review_permissions(setup, days):
     reviews = _reviews(setup)
     if not reviews:
         return "unknown", [_no_callers(setup) or "no workflow file calls `eip-pr-review.yml`"]
-    unread = {"status": "unknown", "missing": [], "extra": [], "reason": "unreadable-permissions"}
+    unread = {"status": "unknown", "missing": [], "extra": [], "granted": {}, "reason": "unreadable-permissions"}
     perms = [(c, c.get("permissions") or unread) for c in reviews]
     statuses = [p["status"] for _, p in perms]
     details = [d for c, p in perms for d in _permission_details(c, p)]
@@ -637,11 +704,23 @@ CHECKS = (("pins", _check_pins), ("same-release", _check_same_release),
           ("workflow-protection", _check_workflow_protection))
 
 
+AFFECTED_BY_UNPARSED = ("pins", "same-release", "review-permissions", "baseline")
+
+
+def unparsed_words(count):
+    return ("%d `uses:` line%s that name%s the EIP repository could not be read (not of the fixed form, for example "
+            "with a non-ASCII character)" % (count, "" if count == 1 else "s", "s" if count == 1 else ""))
+
+
 def checks(setup, days):
-    """The setup checks, in a fixed order: id, status (pass, fail, unknown, not-used) and plain-English details."""
+    """The setup checks, in a fixed order: id, status (pass, fail, unknown, not-used) and plain-English details. A
+    `uses:` line naming EIP that could not be read makes a passing or unused check unknown, never pass."""
     out = []
     for check_id, run in CHECKS:
         status, details = run(setup, days)
+        if setup.get("unparsedLines") and check_id in AFFECTED_BY_UNPARSED:
+            details = details + [unparsed_words(setup["unparsedLines"])]
+            status = "unknown" if status in ("pass", "not-used") else status
         out.append({"id": check_id, "status": status, "details": details})
     return out
 
@@ -658,6 +737,7 @@ STATUS_WORDS = {"pass": "pass", "fail": "**fail**", "unknown": "unknown (could n
 REASON_WORDS = {
     "releases-unreadable": "the EIP releases could not be read (for example from a private mirror)",
     "workflows-unreadable": "the workflow files on the default branch could not be read",
+    "no-releases": "the EIP repository has no releases",
     "no-review-caller": "no workflow file on the default branch calls `eip-pr-review.yml`",
     "not-a-release": "the review caller's pinned commit is not the commit of an EIP release tag"}
 
@@ -685,7 +765,9 @@ def currency_line(cur, links):
     where = "in `%s`%s" % (cur["file"], ", " + links.commit(cur["sha"]) if cur["sha"] else "")
     latest = plain(cur["latest"]) if cur["latest"] else None
     if latest is None:
-        return "You run EIP %s (%s); the latest EIP release could not be read." % (links.release(cur["running"]), where)
+        why = "the EIP repository has no releases" if cur["reason"] == "no-releases" else \
+            "the latest EIP release could not be read"
+        return "You run EIP %s (%s); %s." % (links.release(cur["running"]), where, why)
     if cur["state"] == "current":
         return "You run EIP %s (%s), the latest release." % (links.release(cur["running"]), where)
     upgrade = " ([upgrade guide](%s))" % links.guide(cur["latest"]) if cur["guide"] else ""
@@ -716,7 +798,8 @@ def section_currency(setup, links):
     if cur["running"] is None:
         summary = "EIP version: unknown"
     elif cur["latest"] is None:
-        summary = "EIP version: %s, latest release unknown" % cur["running"]
+        summary = "EIP version: %s, %s" % (cur["running"], "the EIP repository has no releases"
+                                             if cur["reason"] == "no-releases" else "latest release unknown")
     elif cur["state"] == "current":
         summary = "EIP version: %s, the latest release" % cur["running"]
     else:
@@ -741,6 +824,9 @@ def section_currency(setup, links):
         body += ["%d workflow file%s could not be read%s." % (
             setup["filesUnreadable"], "" if setup["filesUnreadable"] == 1 else "s",
             "; only the first %d files were read" % MAX_FILES if setup["filesCapped"] else ""), ""]
+    if setup.get("unparsedLines"):
+        body += ["%s, so the table may be incomplete." % (unparsed_words(setup["unparsedLines"])[0].upper()
+                                                          + unparsed_words(setup["unparsedLines"])[1:]), ""]
     return _folded(summary, body)
 
 
