@@ -284,6 +284,18 @@
             },
             "additionalProperties": false
           }
+        },
+        "autofix": {
+          "description": "Settings of the AI fix command (/eip fix, docs/fix-command.md). Read only from the trusted policy: EIP's base policy, the organisation policy and the repository policy at the default branch's head commit, never the pull request's copy. An organisation can freeze any of these keys under locked:.",
+          "type": "object",
+          "properties": {
+            "enabled": {"description": "true lets /eip fix send eligible findings to the AI model. Default false: the Review Host refuses the fix run (autofix-disabled) unless this is true, and it has effect only when ai.enabled is true as well.", "type": ["boolean", "integer", "string"]},
+            "maxFiles": {"description": "The most files the accepted fixes of one run may change. 1 to 20 (one review holds at most 20 suggestions). Default 5. A value outside the range is kept within it, with an EIP-Config note.", "type": "integer", "minimum": 1, "maximum": 20},
+            "maxChangedLines": {"description": "The most added plus removed lines the accepted fixes of one run may hold. 1 to 800 (20 findings of at most 40 changed lines each). Default 100. A value outside the range is kept within it, with an EIP-Config note.", "type": "integer", "minimum": 1, "maximum": 800},
+            "lineWindow": {"description": "How many lines either side of the finding's line its fix may change. 0 to 10. Default 3. A value outside the range is kept within it, with an EIP-Config note.", "type": "integer", "minimum": 0, "maximum": 10},
+            "ciFiles": {"description": "Path globs of files that a build, test or CI step runs, which a fix never changes. Unset, null or a value that is not a list keeps the built-in list (docs/design/ai-autofix.md, Diff limits). A list replaces it; an empty list [] turns this protection off and adds an EIP-Config note while enabled is true.", "type": ["array", "null"], "items": {"type": "string"}}
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

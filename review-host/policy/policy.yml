@@ -172,6 +172,14 @@ ai:
   # pathNotes:
   #   - path: "src/api/**"
   #     note: "Check input validation and authorisation on every endpoint."
+  # AI fix command (/eip fix, docs/fix-command.md). Off by default; it also needs enabled: true above. Read only from the
+  # trusted policy layers (never the pull request's copy); an organisation policy can freeze these keys under locked:.
+  autofix:
+    enabled: false
+    # maxFiles: 5            # files the accepted fixes of one run may change (1 to 20)
+    # maxChangedLines: 100   # added plus removed lines per run (1 to 800)
+    # lineWindow: 3          # lines either side of the finding's line that its fix may change (0 to 10)
+    # ciFiles: [...]         # replaces the built-in list of files that a build, test or CI step runs; [] turns that protection off
 
 # Finding persistence (Azure Blob Storage). Credentials via env vars.
 persistence:

@@ -7,8 +7,9 @@ using ReviewHost.Plugins.Autofix;
 namespace ReviewHost;
 
 /// <summary>
-/// Runs <c>ReviewHost --fix</c> (<c>docs/design/ai-autofix.md</c>, step 3a): reads the review run's <c>findings.json</c> and the base commit's policy, runs
-/// <see cref="FixRunner"/> on the head checkout and writes <c>fix-proposals.json</c> and <c>fix-summary.json</c>. It has no permission of its own: it pushes nothing,
+/// Runs <c>ReviewHost --fix</c> (<c>docs/design/ai-autofix.md</c>, steps 3a and 3d): reads the review run's <c>findings.json</c> and the trusted policy (labelled
+/// <c>base</c>: never the pull request's copy), refuses the run unless <c>ai.autofix.enabled</c> is true and the secret patterns are not empty, runs
+/// <see cref="FixRunner"/> with the limits of <c>ai.autofix</c> on the head checkout and writes <c>fix-proposals.json</c> and <c>fix-summary.json</c>. It has no permission of its own: it pushes nothing,
 /// posts nothing and runs nothing from the checkout, and the model key comes from the environment. The checkout is untrusted: neither the policy nor the output
 /// folder may lie inside it, also not through a symbolic link.
 /// </summary>
@@ -122,20 +123,41 @@ public static class FixCommand
             return Refuse(FixRunReasons.PolicyNotBase, "a policy layer was refused", context);
 
         var policy = composition.EffectivePolicyPath;
+        var ai = PolicyLoader.LoadAIConfig(policy);
+        var autofix = PolicyLoader.LoadAutofix(policy);
+        var secretPatterns = PolicyLoader.LoadSecretScan(policy).Patterns;
+        limits = LimitsFrom(autofix);
+        // With AI off the runner refuses the run itself (ai-disabled), so the reply says that AI is off, as the design note asks.
+        if (ai.Enabled && !autofix.Enabled)
+            return Refuse(FixRunReasons.AutofixDisabled, "ai.autofix.enabled is not true in the effective policy, so the AI fix command is off", context);
+        // Redaction replaces values that match the secret patterns before anything is sent. A policy layer that leaves the list empty (for example a
+        // repository secretScan section without patterns) would send code unredacted, so the run stops instead.
+        if (ai.Enabled && secretPatterns.Count == 0)
+            return Refuse(FixRunReasons.NoSecretPatterns, "the effective policy has no secret patterns, so code near a finding could not be cleaned of secrets before it is sent", context);
+
         var runner = clientFactory != null ? new FixRunner(clientFactory, getVariable) : new FixRunner(AiClientFactory.Create, getVariable);
         var result = runner.Run(new FixRunRequest
         {
             CheckoutRoot = checkout,
             Findings = file.Findings,
             FindingIds = requested,
-            Ai = PolicyLoader.LoadAIConfig(policy),
-            SecretPatterns = PolicyLoader.LoadSecretScan(policy).Patterns,
+            Ai = ai,
+            SecretPatterns = secretPatterns,
             Limits = limits
         });
         FixArtefactWriter.Write(outputDir, result, context, limits);
         output.WriteLine(FixArtefactWriter.ConsoleLine(result) + $" Wrote {FixArtefactWriter.ProposalsFile} and {FixArtefactWriter.SummaryFile}.");
         return result.Status == FixRunResult.Refused ? ExitRefused : ExitOk;
     }
+
+    /// <summary>The limits of a fix run from <c>ai.autofix</c>: the policy's caps and window, already kept within their hard maximums by the loader, and its <c>ciFiles</c> list.</summary>
+    public static FixLimits LimitsFrom(AutofixConfig autofix) => new()
+    {
+        MaxFiles = autofix.MaxFiles,
+        MaxChangedLines = autofix.MaxChangedLines,
+        LineWindow = autofix.LineWindow,
+        CiFiles = autofix.CiFiles
+    };
 
     /// <summary>Why a policy path is not acceptable, or null: it must be set, absolute and outside the checkout by spelling and by its final target.</summary>
     public static string? PolicyProblem(string? path, string checkout)

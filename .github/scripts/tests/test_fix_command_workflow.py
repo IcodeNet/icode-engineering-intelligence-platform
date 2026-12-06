@@ -49,7 +49,7 @@ class FixCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(WORKFLOW["permissions"], {})
         self.assertEqual(list(JOBS), ["check", "propose", "reply"])
         self.assertEqual(JOBS["check"]["permissions"], {"actions": "read", "contents": "read", "pull-requests": "read"})
-        self.assertEqual(JOBS["propose"]["permissions"], {"contents": "read", "actions": "read"})
+        self.assertEqual(JOBS["propose"]["permissions"], {"contents": "read", "actions": "read", "pull-requests": "read"})
         self.assertEqual(JOBS["reply"]["permissions"], {"actions": "read", "pull-requests": "write"})
         self.assertNotIn("contents: write", TEXT)
 
@@ -107,9 +107,28 @@ class FixCommandWorkflowTests(unittest.TestCase):
         # EIP's base policy holds the built-in secret patterns; prepare copies it outside the checkout and refuses without it.
         checkout = JOBS["propose"]["steps"][0]
         self.assertIn("review-host/policy", checkout["with"]["sparse-checkout"])
-        self.assertEqual(step("propose", "prepare")["env"]["EIP_EIP_POLICY_SOURCE"],
+        self.assertEqual(step("propose", "prepare")["env"]["EIP_RELEASE_BASE_POLICY"],
                          "${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml")
         self.assertEqual(step("propose", "prepare")["env"]["EIP_POLICY_SHA"], "${{ needs.check.outputs.policy-sha }}")
+
+    def test_a_repeat_is_refused_inside_the_concurrency_group_before_the_model_is_called(self):
+        # prepare runs in the propose job (under its concurrency group) and reads the replies and the other runs' claims;
+        # the claim is uploaded before the pull request is checked out and before the Review Host step that calls the model.
+        steps = JOBS["propose"]["steps"]
+        names = [s.get("name") for s in steps]
+        prepare = step("propose", "prepare")["env"]
+        self.assertEqual(prepare["EIP_SELECTION_KEY"], "${{ needs.check.outputs.selection-key }}")
+        self.assertEqual(prepare["EIP_PR_NUMBER"], "${{ needs.check.outputs.pr }}")
+        self.assertEqual(prepare["EIP_RUN_ID"], "${{ github.run_id }}")
+        self.assertEqual(prepare["GH_TOKEN"], "${{ github.token }}")
+        claim = steps[names.index("Claim the head commit and finding set")]
+        self.assertEqual(claim["if"], "${{ steps.prepare.outputs.outcome == 'ready' }}")
+        self.assertEqual(claim["with"]["name"], "${{ steps.prepare.outputs.claim-name }}")
+        self.assertEqual(claim["with"]["path"], "${{ runner.temp }}/eip-fix/claim.txt")
+        self.assertEqual(claim["with"]["retention-days"], 1)
+        self.assertLess(names.index("Fetch the findings and the base policy"), names.index("Claim the head commit and finding set"))
+        self.assertLess(names.index("Claim the head commit and finding set"), names.index("Propose fixes with the Review Host"))
+        self.assertNotIn("EIP_EIP_POLICY_SOURCE", TEXT)
 
     def test_the_organisation_policy_layer_reaches_the_review_host(self):
         env = step("propose", "propose")["env"]

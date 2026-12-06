@@ -1,6 +1,6 @@
 # AI fix command
 
-`/eip fix` asks an AI model to propose fixes for EIP findings on a pull request. EIP checks each proposed patch, posts the ones that fit as suggestion comments in one review, and replies with what it suggested, what it did not, and why. It pushes no commit and writes no file of the repository: the author applies a suggestion with GitHub's **Commit suggestion** button, or ignores it. The command is step 3 (proposal mode) of the [AI autofix design](design/ai-autofix.md).
+`/eip fix` asks an AI model to propose fixes for EIP findings on a pull request. EIP checks each proposed patch, posts the ones that fit as suggestion comments in one review, and replies with what it suggested, what it did not, and why. It pushes no commit and writes no file of the repository: the author applies a suggestion with GitHub's **Commit suggestion** button, or ignores it. The command is step 3 (proposal mode) of the [AI autofix design](design/ai-autofix.md). It is off until the policy turns it on with `ai.autofix.enabled: true`.
 
 It runs through the opt-in reusable workflow `.github/workflows/eip-fix-command.yml`, which an `issue_comment` caller starts. It is separate from the [baseline command workflow](baseline-decisions.md#caller-template), so a repository that records decisions gains no AI secret by upgrading.
 
@@ -21,7 +21,7 @@ It runs through the opt-in reusable workflow `.github/workflows/eip-fix-command.
 ## Set up
 
 1. **Review workflow.** The repository runs the EIP review on pull requests ([workflow template](workflow-template.yml)), so each head commit has a `findings.json` artefact.
-2. **Policy.** The policy file on the default branch sets `ai.enabled: true`, the provider and model, and the allow-lists of [AI governance](ai-providers.md#governance) (`ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`: which providers, models and endpoint hosts may be called). See [Which policy applies](#which-policy-applies).
+2. **Policy.** The policy file on the default branch sets `ai.enabled: true` and `ai.autofix.enabled: true`, the provider and model, and the allow-lists of [AI governance](ai-providers.md#governance) (`ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`: which providers, models and endpoint hosts may be called). See [Turn it on in the policy](#turn-it-on-in-the-policy) and [Which policy applies](#which-policy-applies).
 3. **Secrets.** Store the key of the provider that the policy names as a repository secret (the same names as for the review, see [AI providers](ai-providers.md)).
 4. **Caller workflow.** Copy [`fix-command-template.yml`](fix-command-template.yml) to `.github/workflows/eip-fix-command.yml`. Pin the full commit SHA of an EIP release tag that includes `eip-fix-command.yml` (a release after 1.7.0) in `uses:` and `eip-ref`, and set `eip-version` to that tag. Every job checks that `eip-ref` is that tag's commit. The workflow downloads that release's prebuilt Review Host and verifies its checksum and its build provenance before it runs: a signed record (a GitHub attestation) that EIP's own release workflow built that exact file from that tag's commit, so a file swapped after the release is refused.
 5. **Push ruleset.** Protect `.github/workflows/**` with a push ruleset, as for the baseline command ([who can run a command](baseline-decisions.md#who-can-run-a-command)): it closes the routes by which a pull request could supply its own review run.
@@ -48,15 +48,44 @@ It runs through the opt-in reusable workflow `.github/workflows/eip-fix-command.
 | `eip-repo-token` | Read access to EIP, only when EIP is private or in another organisation |
 | `org-policy-token` | Read access to `org-policy-repo`, only when it is private |
 
+## Turn it on in the policy
+
+```yaml
+ai:
+  enabled: true
+  provider: azure-openai
+  model: gpt-4o
+  allowedProviders: [azure-openai]
+  allowedModels: ["gpt-4o*"]
+  autofix:
+    enabled: true          # off (false) unless set; the command is refused with autofix-disabled
+    maxFiles: 5            # files the accepted fixes of one run may change: 1 to 20
+    maxChangedLines: 100   # added plus removed lines per run: 1 to 800
+    lineWindow: 3          # lines either side of the finding's line that its fix may change: 0 to 10
+    # ciFiles: [...]       # replaces the built-in list of files that a build, test or CI step runs
+```
+
+| Key | Default | What it does |
+|-----|---------|--------------|
+| `ai.autofix.enabled` | `false` | Lets `/eip fix` send eligible findings to the model. With `ai.enabled: false` the reply says that AI is off (`ai-disabled`); with `ai.enabled: true` and this key not `true`, it says that the fix command is off (`autofix-disabled`). A value that is not a recognised boolean counts as `false` and adds a configuration note |
+| `ai.autofix.maxFiles` | 5 | The most files the accepted fixes of one run may change. At most 20, because one review holds at most 20 suggestions |
+| `ai.autofix.maxChangedLines` | 100 | The most added plus removed lines the accepted fixes of one run may hold. At most 800: 20 findings of at most 40 changed lines each. Each finding's fix also stays within 40 changed lines, which the policy cannot raise |
+| `ai.autofix.lineWindow` | 3 | How many lines either side of the finding's line its fix may change. At most 10; a fix that needs more is out of scope for the command |
+| `ai.autofix.ciFiles` | the built-in list | Path globs of files that a build, test or CI step runs, which a fix never changes (the list is under [Diff limits](design/ai-autofix.md#diff-limits)). A list replaces the built-in one. An empty list `[]` turns this protection off, so a fix may change code that CI runs with the repository's secrets; EIP then adds a configuration note. A value that is not a list keeps the built-in list |
+
+A limit outside its range is kept within it, and the review reports the change as a configuration note (an Info `EIP-Config` finding). The limits that applied are in the `Limits` object of `fix-proposals.json`. The policy validator knows these keys, so a misspelt one is reported as unknown.
+
+An organisation policy can set any of these keys and freeze it under `locked:`, for example `locked: [ai.autofix.enabled]` with `ai.autofix.enabled: false` to keep the command off in every repository, or `locked: [ai.autofix.ciFiles]` so that no repository can narrow the built-in list ([Organisation policy](wiki/Organisation-policy.md)).
+
 ## Which policy applies
 
 The fix run composes three layers, as a review does, and never reads the pull request's copy of any of them:
 
-1. **EIP's base policy** (`review-host/policy/policy.yml` of the pinned release). It holds the built-in secret patterns that redaction uses, so a credential near a finding is replaced before anything is sent to the model. If the file is missing, the command is refused (`no-eip-base-policy`) and nothing is sent.
+1. **EIP's base policy** (`review-host/policy/policy.yml` of the pinned release). It holds the built-in secret patterns that redaction uses, so a credential near a finding is replaced before anything is sent to the model. If the file is missing, the command is refused (`no-eip-base-policy`) and nothing is sent. If the composed policy has no secret pattern at all, for example because a repository `secretScan` section without `patterns` replaces the built-in ones, the Review Host refuses the run (`no-secret-patterns`) and nothing is sent.
 2. **The organisation policy**, when `org-policy-repo` is set, from the commit that `org-policy-ref` pins. Keys it lists under `locked:` (for example `ai.enabled: false` or the AI allow-lists) cannot be loosened by the repository policy, so they bind `/eip fix` too. A policy that cannot be fetched stops the run.
 3. **The repository policy** at the default branch's head commit when the command runs. The default branch is the reviewed source of the policy, the same trust as the pull request's base commit, but it is never older than the pull request: a maintainer who turns AI off, or narrows an allow-list, on the default branch stops the next `/eip fix` on every open pull request, including those whose base commit is older.
 
-The design's `ai.autofix.*` keys are not read yet (step 3d of the [design](design/ai-autofix.md#rollout-steps)); until then the opt-in is the caller workflow, `ai.enabled` in the policy and the AI secrets.
+The opt-in is therefore threefold: the caller workflow, `ai.enabled` and `ai.autofix.enabled` in the policy, and the AI secrets.
 
 ## Who and when
 
@@ -64,7 +93,7 @@ The design's `ai.autofix.*` keys are not read yet (step 3d of the [design](desig
 - The pull request must be open, come from a branch of this repository and target the default branch, and its head branch must not be the default branch.
 - The findings come only from a completed `pull_request` run of the review workflow on the head commit, for this pull request into the default branch, and only when the review workflow file is the same on the head commit, the run's base commit and the default branch. The lookup is the one of [`/eip explain`](eip-commands.md#explain-who-and-when) and the decision commands.
 - One AI run at a time per pull request: the `propose` job has a concurrency group per pull request, so a second command's `propose` waits for the first to finish, and a running job is never cancelled. GitHub keeps only one job waiting per group, so a third command replaces a waiting second one, which then replies that its propose job did not finish (`propose-failed`). The group sits after the permission check, so only commands from commenters with write, maintain or admin permission can wait in it: a comment from anyone else ends in `check` and never displaces a maintainer's waiting run.
-- One run per head commit and finding set: when EIP's reply for the same findings on the same head commit is already on the pull request, the command is refused. Push a new commit, or name other findings, to ask again.
+- One run per head commit and finding set: when EIP's reply for the same findings on the same head commit is already on the pull request, the command is refused (`already-run`). The `propose` job checks again once it holds its concurrency group, before the model is called: a second identical command that waited behind the first finds the first one's reply, or the small claim artefact (`<artifact-prefix>-fix-claim-<pull request>-<head commit>-<set>`, kept for one day) that the first uploaded before its model call while that run is still working (`already-running`), and asks the model nothing. A run that ended without a reply does not block a new command. Push a new commit, or name other findings, to ask again.
 
 When the command is not carried out, EIP replies with the reason and its code:
 
@@ -80,10 +109,11 @@ When the command is not carried out, EIP replies with the reason and its code:
 | `too-many-ids` | The command names more than 20 finding ids |
 | `no-eligible-finding` | None of the findings may go to a model; the reply lists each with its reason |
 | `already-run` | EIP already proposed fixes for the same findings on this head commit |
+| `already-running` | Another `/eip fix` run for the same findings on this head commit is still working; its reply follows |
 | `no-base-policy` | The default branch's head commit has no readable policy file at `policy-path` |
 | `no-eip-base-policy` | EIP's own base policy, with the built-in secret patterns, was not found, so no code was sent |
 | `no-git-folder` | The checkout has no `.git` folder, so the Review Host could not confirm that it reads the head commit |
-| `host-failed` | The Review Host stopped with an error, or refused the run; the reply says why (for example AI is off in the base policy) |
+| `host-failed` | The Review Host stopped with an error, or refused the run; the reply says why, for example AI is off (`ai-disabled`), the fix command is off (`autofix-disabled`) or the policy has no secret patterns (`no-secret-patterns`) |
 | `artefact-mismatch` | An artefact did not match the id, run or SHA-256 checksum that the run recorded |
 | `head-moved` | The pull request's head commit changed while EIP was working |
 | `propose-failed` | The job that asks the model for fixes did not finish |
@@ -99,7 +129,7 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 | Job | Permissions | Secrets | What it does |
 |-----|-------------|---------|--------------|
 | `check` | `actions: read`, `contents: read`, `pull-requests: read` | none | Parses the comment, checks the commenter and the pull request, finds the review run, selects the eligible findings, and records the head SHA, the findings artefact id and its SHA-256 checksum |
-| `propose` | `contents: read`, `actions: read` | AI keys, in the Review Host step only; `org-policy-token` in the organisation policy checkout | Verifies and downloads the prebuilt Review Host of `eip-version`, places the three policy layers and `findings.json` (checked by artefact id, run and checksum) outside the checkout, checks out the pull request's head as data with no stored credential, and runs `ReviewHost --fix`. Uploads `fix-proposals.json` and sets its artefact id and checksum as job outputs |
+| `propose` | `contents: read`, `actions: read`, `pull-requests: read` | AI keys, in the Review Host step only; `org-policy-token` in the organisation policy checkout | Refuses a repeated run before any model call (it reads the replies and the other runs' claim artefacts) and uploads its own claim, verifies and downloads the prebuilt Review Host of `eip-version`, places the three policy layers and `findings.json` (checked by artefact id, run and checksum) outside the checkout, checks out the pull request's head as data with no stored credential, and runs `ReviewHost --fix`. Uploads `fix-proposals.json` and sets its artefact id and checksum as job outputs |
 | `reply` | `actions: read`, `pull-requests: write` | none | Downloads `fix-proposals.json` and `findings.json` by artefact id, checks their run and checksum, refuses when the head moved, renders the review with `render-fix-suggestions.py` and posts it with the reply |
 
 - **No pull request code runs.** Nothing from the checkout is built, installed or run, and the Review Host is the release's verified binary, never a build from the pull request.
@@ -110,9 +140,8 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 
 ## Not covered yet
 
-- The policy keys `ai.autofix.*` of the design are not read yet (step 3d).
 - The command has not run live yet; see [Verification status](verification-status.md).
 
 ## Verification
 
-`test_eip_fix_command.py` covers the parser, eligibility, every refusal of the check, the repeat marker, the artefact checks, the base policy, the `.git` folder, the Review Host call and the reply paths with the real renderer, and gives every Review Host reason code a label. `test_fix_command_workflow.py` covers the workflow's trigger, permissions, AI secrets in one step only, the prebuilt binary, the checkout, the concurrency group, environment-only inputs and the caller template.
+`test_eip_fix_command.py` covers the parser, eligibility, every refusal of the check, the repeat marker, the repeat check of `propose` (a reply, or a claim of another unfinished run of the same caller workflow, refuses before anything is downloaded), the artefact checks, the base policy, the `.git` folder, the Review Host call and the reply paths with the real renderer, and gives every Review Host reason code a label. `test_fix_command_workflow.py` covers the workflow's trigger, permissions, AI secrets in one step only, the prebuilt binary, the checkout, the concurrency group, the claim upload before the model call, environment-only inputs and the caller template. `FixCommandTests` and `PolicyLoaderAutofixTests` (.NET) cover the `ai.autofix` keys: the refusals `autofix-disabled` and `no-secret-patterns` before any call, the limits taken from the policy and kept within the hard maximums, `ciFiles`, the configuration notes, the validator and an organisation lock.

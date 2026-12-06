@@ -17,11 +17,15 @@ Modes (the first argument), one per job or step:
             GITHUB_OUTPUT, among them the artefact id, the SHA-256 of findings.json, the head SHA and the default
             branch's head commit, from which the policy is read.
             Needs actions: read, contents: read, pull-requests: read.
-  prepare   In the propose job, before the pull request is checked out: download the findings artefact again by the id
-            from `check`, check that it belongs to the review run and has the same SHA-256, copy EIP's own base policy
-            (EIP_EIP_POLICY_SOURCE, review-host/policy/policy.yml at eip-ref, which holds the built-in secret patterns)
+  prepare   In the propose job, before the pull request is checked out and before any model call: refuse when another
+            run for the same head commit and finding set is still working (its claim artefact) or has already replied
+            (the marker `check` looks for), because the job's concurrency group only orders runs and a second command
+            would otherwise pay for the same call. Then download the findings artefact again by the id from `check`,
+            check that it belongs to the review run and has the same SHA-256, copy EIP's own base policy
+            (EIP_RELEASE_BASE_POLICY, review-host/policy/policy.yml at eip-ref, which holds the built-in secret patterns)
             and read the repository policy file at the default branch's head commit that `check` recorded, through the
-            contents API. All three are written to EIP_FIX_DIR, outside the checkout. Needs actions: read, contents: read.
+            contents API. All three are written to EIP_FIX_DIR, outside the checkout, with the claim file that the next
+            step uploads as the artefact `claim-name`. Needs actions: read, contents: read, pull-requests: read.
   propose   In the propose job, after the checkout: require a real `.git` folder in the checkout (so the Review Host can
             check the head commit) and EIP's base policy, then run the prebuilt Review Host with `--fix`, with the base,
             organisation (EIP_ORG_POLICY_PATH, when set) and repository policy layers. Writes the SHA-256 of
@@ -79,6 +83,8 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 SHA1 = re.compile(r"[0-9a-f]{40}")
 RUN_MARKER = "<!-- eip-fix-command head={head} set={key} -->"
 RUN_MARKER_PATTERN = re.compile(r"<!-- eip-fix-command head=([0-9a-f]{40}) set=([0-9a-f]{16}) -->")
+CLAIM_NAME = "{prefix}-fix-claim-{pr}-{head}-{key}"
+CLAIM_FILE = "claim.txt"
 FIX_DOC_URL = base.DOC_BASE + "docs/fix-command.md"
 SKIPPED = re.compile(r"(?:[0-9a-f]{32}:[a-z-]{1,40}(?:,[0-9a-f]{32}:[a-z-]{1,40})*)?")
 ID_LIST = re.compile(r"[0-9a-f]{32}(?: [0-9a-f]{32}){0,19}")
@@ -100,8 +106,9 @@ REJECTIONS = {
     "default-branch-head": "the pull request's head branch is the repository's default branch",
     "too-many-ids": f"the command names more than {MAX_IDS} finding ids; name at most {MAX_IDS}, or none for every eligible finding",
     "already-run": "EIP already proposed fixes for the same findings on this head commit; push a new commit or name other findings to ask again",
+    "already-running": "another `/eip fix` run for the same findings on this head commit is still working, and its reply follows; EIP does not ask the AI model twice",
     "no-eligible-finding": "none of the findings may be sent to an AI model (see the reasons listed below)",
-    "no-base-policy": "the base commit has no readable policy file (the `policy-path` input), and the fix command reads its settings only from the base commit",
+    "no-base-policy": "the default branch's head commit has no readable policy file (the `policy-path` input), and the fix command reads its settings only from there, never from the pull request",
     "no-git-folder": "the checkout of the pull request has no `.git` folder, so the Review Host could not check that it reads the head commit",
     "host-failed": "the Review Host stopped with an error before it wrote its proposals; the run's log says why",
     "artefact-mismatch": "an artefact did not match the one this run recorded (its id, run or SHA-256 checksum), so EIP did not trust it",
@@ -115,8 +122,10 @@ REJECTIONS = {
 # Why the Review Host refused the whole run (fix-proposals.json Status refused), in plain English.
 RUN_REASONS = {
     "no-eligible-finding": "none of the requested findings may be sent to an AI model",
-    "ai-disabled": "AI is off in the base commit's policy (`ai.enabled` is false)",
-    "policy-not-base": "the policy was not read from the base commit",
+    "ai-disabled": "AI is off in the policy (`ai.enabled` is false)",
+    "autofix-disabled": "the AI fix command is off in the policy: set `ai.autofix.enabled: true` on the default branch to turn it on (an organisation policy can lock it off)",
+    "no-secret-patterns": "the policy has no secret patterns (for example a repository `secretScan` section without `patterns`), so EIP could not hide secret-like values in the code before sending it, and sent nothing",
+    "policy-not-base": "the policy was not read from a trusted copy (EIP's release, the organisation policy and the default branch, never the pull request)",
     "findings-unreadable": "the review run's findings file could not be read",
     "head-moved": "the checkout or the findings file is not at the pull request's head commit",
     "provider-not-allowed": "the policy's allow-list (`ai.allowedProviders`) does not list the AI provider",
@@ -148,10 +157,11 @@ FINDING_REASONS = {
     "not-called": "no call was made for it (AI is off, the policy's allow-lists refused the call, the AI client could not be set up, or the time limit had passed)",
     "call-failed": "the call to the AI model failed or timed out",
     "cost-cap": "the call would take the run over the policy's cost limit (`ai.maxCostPerRun`)",
-    "cap-exceeded": f"the run's limits were reached (at most {MAX_IDS} findings, 5 files and 100 changed lines per run)",
+    "cap-exceeded": (f"the run's limits were reached: at most {MAX_IDS} findings and 40 changed lines per finding, and the policy's "
+                     "limits on files (`ai.autofix.maxFiles`, 5 unless set) and changed lines (`ai.autofix.maxChangedLines`, 100 unless set) per run"),
     "no-patch": "the model's reply held no usable patch",
     "binary": "the patch is binary, or the file holds a NUL byte (a zero byte, which marks a binary file)",
-    "outside-finding-range": "the patch changes lines too far from the finding (more than 3 lines either side)",
+    "outside-finding-range": "the patch changes lines too far from the finding (more than the policy's `ai.autofix.lineWindow` lines either side, 3 unless set)",
     "redaction-marker": "the patch would write a hidden secret marker back into the code",
     "unsafe-character": "the patch holds an invisible, control or line-ending character, or its path does",
     "apply-check-failed": "the patch does not apply cleanly to the head commit",
@@ -373,20 +383,48 @@ def run_check(gh, environ, work_dir):
     }
 
 
+def claim_name(prefix, pr, head_sha, key):
+    """The name of the artefact that marks a run for one pull request, head commit and finding set as started."""
+    return CLAIM_NAME.format(prefix=prefix, pr=pr, head=head_sha, key=key)
+
+
+def check_not_repeated(gh, repo, pr, head_sha, key, name, run_id):
+    """Raise Rejected when another run for the same head commit and finding set is still working (its claim artefact
+    belongs to an unfinished run of the same caller workflow) or has replied (`already_run`). The claims are read first:
+    a run that finishes between the two reads has posted its reply by then, so the marker read finds it."""
+    own = gh.api(f"repos/{repo}/actions/runs/{run_id}") or {}
+    answer = gh.api(f"repos/{repo}/actions/artifacts?name={urllib.parse.quote(name)}&per_page={PAGE_SIZE}") or {}
+    artefacts = answer.get("artifacts") if isinstance(answer, dict) else None
+    for artefact in artefacts if isinstance(artefacts, list) else []:
+        if not isinstance(artefact, dict):
+            continue
+        run = artefact.get("workflow_run") if isinstance(artefact.get("workflow_run"), dict) else {}
+        other_id = run.get("id")
+        if artefact.get("name") != name or artefact.get("expired") is not False or type(other_id) is not int or str(other_id) == str(run_id):
+            continue
+        other = gh.api(f"repos/{repo}/actions/runs/{other_id}") or {}
+        if (other.get("status") != "completed" and other.get("event") == "issue_comment"
+                and isinstance(own.get("path"), str) and other.get("path") == own.get("path")):
+            raise Rejected("already-running")
+    if already_run(_pages(gh, f"repos/{repo}/issues/{pr}/comments", COMMENTS_MAX_PAGES), head_sha, key):
+        raise Rejected("already-run")
+
+
 def run_prepare(gh, environ):
-    """Write findings.json (verified by artefact id, run and SHA-256) and the base commit's policy file to EIP_FIX_DIR.
-    Returns the outputs of the step: `outcome` ready or refused, and `code`."""
-    v = _values(environ, "EIP_REPOSITORY", "EIP_HEAD_SHA", "EIP_POLICY_SHA", "EIP_ARTIFACT_PREFIX",
-                "EIP_FINDINGS_ARTIFACT_ID", "EIP_FINDINGS_SHA256", "EIP_REVIEW_RUN_ID")
+    """Refuse a repeated run, then write findings.json (verified by artefact id, run and SHA-256), EIP's base policy, the
+    repository policy file at the default branch's head commit and the claim file to EIP_FIX_DIR. Returns the outputs of
+    the step: `outcome` ready or refused, `code`, and `claim-name` when ready."""
+    v = _values(environ, "EIP_REPOSITORY", "EIP_PR_NUMBER", "EIP_HEAD_SHA", "EIP_POLICY_SHA", "EIP_ARTIFACT_PREFIX",
+                "EIP_FINDINGS_ARTIFACT_ID", "EIP_FINDINGS_SHA256", "EIP_REVIEW_RUN_ID", "EIP_SELECTION_KEY", "EIP_RUN_ID")
     policy_path = environ.get("EIP_POLICY_REPO_PATH", "")
     if not POLICY_PATH.fullmatch(policy_path):
         raise ConfigError("EIP_POLICY_REPO_PATH must be a relative path to a .yml or .yaml file (no '..')")
     fix_dir = Path(environ.get("EIP_FIX_DIR", ""))
     if not fix_dir.is_absolute():
         raise ConfigError("EIP_FIX_DIR must be an absolute path")
-    eip_policy = Path(environ.get("EIP_EIP_POLICY_SOURCE", ""))
+    eip_policy = Path(environ.get("EIP_RELEASE_BASE_POLICY", ""))
     if not eip_policy.is_absolute():
-        raise ConfigError("EIP_EIP_POLICY_SOURCE must be an absolute path")
+        raise ConfigError("EIP_RELEASE_BASE_POLICY must be an absolute path")
     fix_dir.mkdir(parents=True, exist_ok=True)
     # EIP's own base policy (review-host/policy/policy.yml at eip-ref) holds the built-in secret patterns. Without it the
     # Review Host would compose the repository policy alone and could send a credential near a finding to the model.
@@ -395,7 +433,9 @@ def run_prepare(gh, environ):
         return {"outcome": "refused", "code": "no-eip-base-policy"}
     (fix_dir / EIP_BASE_POLICY_NAME).write_bytes(eip_policy.read_bytes())
     repo = v["EIP_REPOSITORY"]
+    claim = claim_name(v["EIP_ARTIFACT_PREFIX"], v["EIP_PR_NUMBER"], v["EIP_HEAD_SHA"], v["EIP_SELECTION_KEY"])
     try:
+        check_not_repeated(gh, repo, v["EIP_PR_NUMBER"], v["EIP_HEAD_SHA"], v["EIP_SELECTION_KEY"], claim, v["EIP_RUN_ID"])
         with tempfile.TemporaryDirectory() as work:
             data = verified_artefact(gh, repo, v["EIP_FINDINGS_ARTIFACT_ID"], f"{v['EIP_ARTIFACT_PREFIX']}-findings",
                                      v["EIP_REVIEW_RUN_ID"], v["EIP_FINDINGS_SHA256"], base.FINDINGS_NAME,
@@ -413,8 +453,9 @@ def run_prepare(gh, environ):
         return {"outcome": "refused", "code": rejected.code}
     (fix_dir / "findings.json").write_bytes(data)
     (fix_dir / "policy.yml").write_bytes(policy)
+    (fix_dir / CLAIM_FILE).write_text(f"head={v['EIP_HEAD_SHA']} set={v['EIP_SELECTION_KEY']}\n", encoding="ascii")
     print(f"EIP fix command: findings.json, EIP's base policy and the repository policy ({policy_path} at {v['EIP_POLICY_SHA']}) are in {fix_dir}.")
-    return {"outcome": "ready", "code": ""}
+    return {"outcome": "ready", "code": "", "claim-name": claim}
 
 
 def run_propose(environ, run=subprocess.run):

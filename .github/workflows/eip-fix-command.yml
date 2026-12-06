@@ -10,10 +10,13 @@ name: EIP Fix Command (Reusable)
 #               (write, maintain or admin through the REST collaborators endpoint; never a bot), checks that the pull request
 #               is open, comes from a branch of this repository and targets the default branch, and finds the matching
 #               completed review run exactly as eip-baseline-command.yml does (its functions are loaded with importlib);
-#       propose (contents: read, actions: read; the AI keys, which reach the Review Host step only) checks out the pull
-#               request's head as data, places the base commit's policy and the review run's findings outside that
+#       propose (contents: read, actions: read, pull-requests: read; the AI keys, which reach the Review Host step only)
+#               refuses a run whose head commit and finding set another run is still working on or has replied to,
+#               claims them with a small artefact, checks out the pull request's head as data, places the policy layers
+#               (the repository policy at the default branch's head commit) and the review run's findings outside that
 #               checkout and runs the prebuilt Review Host of the release that eip-version names, after verifying its
-#               checksum and build provenance. Nothing of the pull request is built, installed or run;
+#               checksum and build provenance. The Review Host refuses the run unless ai.autofix.enabled is true in the
+#               effective policy. Nothing of the pull request is built, installed or run;
 #       reply   (actions: read, pull-requests: write; no secret) downloads the proposals by the artefact id that propose
 #               set, checks that they belong to this run and have the SHA-256 checksum that propose recorded, refuses when
 #               the pull request's head moved, renders the review with render-fix-suggestions.py and posts it.
@@ -21,7 +24,8 @@ name: EIP Fix Command (Reusable)
 #   - the policy is EIP's base policy (its built-in secret patterns), the organisation policy when org-policy-repo is set, and
 #     the repository policy at the default branch's head commit; never the pull request's copy;
 #   - one propose job at a time per pull request (its concurrency group, which never cancels a run in progress), and one run
-#     per head commit and finding set (check refuses a repeat when EIP's reply for them is already on the pull request).
+#     per head commit and finding set: check refuses a repeat when EIP's reply for them is already on the pull request, and
+#     propose checks again inside the concurrency group, before any model call, for a reply or for another run's claim.
 
 on:
   workflow_call:
@@ -45,7 +49,7 @@ on:
         default: .github/workflows/eip-review.yml
         type: string
       policy-path:
-        description: "Path of the repository policy file (default .github/eip/policy.yml). It is read from the pull request's base commit only, never from the pull request."
+        description: "Path of the repository policy file (default .github/eip/policy.yml). It is read from the default branch's head commit when the command runs, never from the pull request."
         required: false
         default: .github/eip/policy.yml
         type: string
@@ -187,8 +191,9 @@ jobs:
       group: eip-fix-command-propose-${{ github.event.issue.number }}
       cancel-in-progress: false
     permissions:
-      contents: read         # check out the pull request's head as data and read the base commit's policy file
-      actions: read          # download the review run's findings artefact by id
+      contents: read         # check out the pull request's head as data and read the policy file at the default branch's head commit
+      actions: read          # download the review run's findings artefact by id, and list other runs' claim artefacts
+      pull-requests: read    # read the replies already on the pull request before any model call
     outputs:
       outcome: ${{ steps.propose.outputs.outcome || steps.prepare.outputs.outcome }}
       code: ${{ steps.propose.outputs.code || steps.prepare.outputs.code }}
@@ -248,14 +253,18 @@ jobs:
           EIP_LOCAL_ASSET_DIR: ""
         run: bash .eip-repo/.github/scripts/fetch-review-host.sh
 
-      # Before the pull request is checked out: findings.json by artefact id, EIP's base policy (the built-in secret patterns) and
-      # the repository policy at the default branch's head commit, all outside the checkout.
+      # Before the pull request is checked out and before any model call: a repeat of a run that is still working or has replied is
+      # refused; then findings.json by artefact id, EIP's base policy (the built-in secret patterns) and the repository policy at
+      # the default branch's head commit, all outside the checkout.
       - name: Fetch the findings and the base policy
         id: prepare
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_SELECTION_KEY: ${{ needs.check.outputs.selection-key }}
           EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
           EIP_POLICY_SHA: ${{ needs.check.outputs.policy-sha }}
           EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
@@ -263,9 +272,20 @@ jobs:
           EIP_FINDINGS_SHA256: ${{ needs.check.outputs.findings-sha256 }}
           EIP_REVIEW_RUN_ID: ${{ needs.check.outputs.review-run-id }}
           EIP_POLICY_REPO_PATH: ${{ inputs.policy-path }}
-          EIP_EIP_POLICY_SOURCE: ${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml
+          EIP_RELEASE_BASE_POLICY: ${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml
           EIP_FIX_DIR: ${{ runner.temp }}/eip-fix
         run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py prepare
+
+      # Marks this head commit and finding set as being worked on, before the model is called. A second command waits for this
+      # job in the concurrency group, and its prepare step then finds this claim (or this run's reply) and asks the model nothing.
+      - name: Claim the head commit and finding set
+        if: ${{ steps.prepare.outputs.outcome == 'ready' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.prepare.outputs.claim-name }}
+          path: ${{ runner.temp }}/eip-fix/claim.txt
+          if-no-files-found: error
+          retention-days: 1
 
       # Opt-in (org-policy-repo), as in eip-pr-review.yml: the organisation policy comes from a commit the caller pins with a full
       # SHA, never from the pull request, and is copied outside the checkout. Its locked keys bind the fix run. Any failure stops the job.
