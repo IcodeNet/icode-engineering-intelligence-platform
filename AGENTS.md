@@ -43,6 +43,8 @@ Warnings are errors in the .NET build. Run the golden drift check whenever plugi
 
 The self-test workflow (`.github/workflows/eip-self-test.yml`) calls `.github/workflows/eip-pr-review.yml` from the same pull request with the fixture policy `.github/eip-self-test/policy.yml`, builds the Review Host from the PR head and asserts that `findings.json`, `run-summary.json` and `dashboard-record.json` are uploaded and parse. It runs on PRs that touch the workflow, its scripts, `review-host/` or the fixture, and skips fork PRs and Dependabot PRs, whose tokens are read-only. The same file self-tests the composite action (`uses: ./`, building from the PR head) and asserts its outputs and artefacts. Consumer repositories that call the workflow exercise it further. Keep inputs, outputs and permissions backward compatible with the caller template in `docs/workflow-template.yml`, and describe how you checked the change in the PR.
 
+Every pull request is also reviewed by the newest EIP release (`.github/workflows/eip-review.yml`, policy `.github/eip/policy.yml`), which the pull request's own code cannot weaken. The self-test reviews set `comment-key: self-test`, so the two keep a sticky comment each. Move the pin after each release ([EIP reviews itself with its newest release](docs/releasing.md#eip-reviews-itself-with-its-newest-release)).
+
 ## Rules
 
 - **Deterministic first.** Deterministic checks decide. AI review is advisory only and never gates a merge.
