@@ -85,18 +85,20 @@ public static class AgentPromptMarkdown
     /// <summary>
     /// The lines inside the code block: the preamble, a blank line, then for each file a <c>File:</c> line, for each line of it a <c>Line n</c> (or <c>Whole file</c>)
     /// line and the findings on it. Empty when no finding is listed. Files sort by their normalised path (ordinal, a finding without a file last), lines by number
-    /// (the whole file first), findings by severity (highest first), rule and message (ordinal).
+    /// (the whole file first; a line that is not positive counts as the whole file), findings by severity (highest first), then rule, message and suggestion (ordinal),
+    /// so the order does not depend on the order of the input.
     /// </summary>
     public static IReadOnlyList<string> Content(IReadOnlyList<Finding> findings, Func<string, string>? redact = null)
     {
         var listed = findings.Where(IsListed)
-            .Select(f => (Finding: f, File: Normalise(f.File), Rule: Normalise(f.Rule), Message: Normalise(f.Message)))
+            .Select(f => (Finding: f, File: Normalise(f.File), Line: LineOf(f), Rule: Normalise(f.Rule), Message: Normalise(f.Message), Suggestion: Normalise(f.Suggestion)))
             .OrderBy(x => x.File.Length == 0 ? 1 : 0)
             .ThenBy(x => x.File, StringComparer.Ordinal)
-            .ThenBy(x => x.Finding.Line ?? 0)
+            .ThenBy(x => x.Line)
             .ThenByDescending(x => x.Finding.Severity)
             .ThenBy(x => x.Rule, StringComparer.Ordinal)
             .ThenBy(x => x.Message, StringComparer.Ordinal)
+            .ThenBy(x => x.Suggestion, StringComparer.Ordinal)
             .ToList();
         if (listed.Count == 0)
             return [];
@@ -108,25 +110,24 @@ public static class AgentPromptMarkdown
         string? currentFile = null;
         int? currentLine = null;
         var shown = 0;
-        foreach (var (f, file, rule, message) in listed)
+        foreach (var (f, file, line, rule, message, suggestion) in listed)
         {
             var add = new List<string>();
             var newFile = currentFile == null || !string.Equals(currentFile, file, StringComparison.Ordinal);
             var shownPath = file.Length == 0 ? NoFile : Clean(file, MaxPathChars);
             if (newFile)
                 add.Add("File: " + shownPath);
-            if (newFile || currentLine != (f.Line ?? 0))
-                add.Add(f.Line is int n and > 0 ? string.Create(CultureInfo.InvariantCulture, $"  Line {n}") : "  Whole file");
+            if (newFile || currentLine != line)
+                add.Add(line > 0 ? string.Create(CultureInfo.InvariantCulture, $"  Line {line}") : "  Whole file");
             if (SecretFindings.IsSecret(f))
             {
                 // Never the text of a secret finding: only where the possible secret is.
-                var where = f.Line is int at and > 0 ? string.Create(CultureInfo.InvariantCulture, $"at {shownPath}:{at}") : $"in {shownPath}";
+                var where = line > 0 ? string.Create(CultureInfo.InvariantCulture, $"at {shownPath}:{line}") : $"in {shownPath}";
                 add.Add($"    - Possible secret {where}, rotate and remove it.");
             }
             else
             {
                 add.Add($"    - {f.Severity} | {Clean(rule, MaxRuleChars)}: {Clean(message, MaxMessageChars)}");
-                var suggestion = Normalise(f.Suggestion);
                 if (suggestion.Length > 0)
                     add.Add("      Suggestion: " + Clean(suggestion, MaxSuggestionChars));
             }
@@ -137,7 +138,7 @@ public static class AgentPromptMarkdown
             lines.AddRange(add);
             chars += needed;
             currentFile = file;
-            currentLine = f.Line ?? 0;
+            currentLine = line;
             shown++;
         }
 
@@ -146,6 +147,9 @@ public static class AgentPromptMarkdown
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"… and {rest} more {(rest == 1 ? "finding" : "findings")}"));
         return lines;
     }
+
+    /// <summary>The line of a finding for grouping and sorting: its line when it is positive, otherwise 0 (the whole file).</summary>
+    public static int LineOf(Finding f) => f.Line is int n and > 0 ? n : 0;
 
     /// <summary>A backtick fence one longer than the longest run of backticks in <paramref name="content"/>, and at least three.</summary>
     public static string Fence(IEnumerable<string> content)
