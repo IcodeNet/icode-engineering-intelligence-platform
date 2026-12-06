@@ -28,7 +28,13 @@ public static class SecretFindings
         return SecretScannerNameParts.Any(part => normalised.Contains(part, StringComparison.Ordinal));
     }
 
-    /// <summary>True when one of <paramref name="tags"/> contains <c>secret</c>, ignoring case (SARIF <c>properties.tags</c> of a rule or a result).</summary>
+    /// <summary>
+    /// True when one of <paramref name="tags"/> contains <c>secret</c> once it is normalised the way names are: letters and digits only, lower-case
+    /// (SARIF <c>properties.tags</c> of a rule or a result). Invisible characters, separators and case therefore do not hide the word.
+    /// </summary>
     public static bool HasSecretTag(IEnumerable<string> tags) =>
-        tags.Any(tag => tag.Contains("secret", StringComparison.OrdinalIgnoreCase));
+        tags.Any(tag => Normalise(tag).Contains("secret", StringComparison.Ordinal));
+
+    private static string Normalise(string text) =>
+        new(text.Where(char.IsAsciiLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 }

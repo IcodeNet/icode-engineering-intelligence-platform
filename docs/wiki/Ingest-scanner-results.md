@@ -127,18 +127,19 @@ A result of a dedicated secret scanner (Gitleaks, TruffleHog, detect-secrets, Gi
 
 1. the source sets `secrets: true`;
 2. the source name or the SARIF `tool.driver.name` is a known secret scanner: after removing everything but letters and digits and lower-casing, it is or contains `gitleaks`, `trufflehog` or `secret` (so `Gitleaks-pr`, `detect-secrets` and `github-secret-scanning` match);
-3. the SARIF rule or the result has a `properties.tags` entry that contains `secret`, ignoring case.
+3. the SARIF rule or the result has a `properties.tags` entry that contains `secret` after the same normalisation as the names: letters and digits only, lower-case (so `Secrets`, `sec-ret` and a tag with a zero-width character inside the word match). Every tag is read, however many there are; the size limit of the file bounds the work.
 
 The three tests are combined and cannot be switched off, so a policy that leaves out `secrets` never makes a known scanner dismissable. The marking is by name and tag because the scanner output comes from outside the pull request, and a list of names is enough for the common scanners; `secrets: true` covers the rest. A source that is not a secret scanner is unaffected, and a name that contains `secret` for another reason is marked too, which only makes its findings harder to dismiss.
 
 ## What is read
 
 - Results from every run in the file. The level comes from the result, then from the rule's default level, then `warning`.
-- The message text, with control and invisible characters removed and at most 500 characters.
-- The first location: the artefact URI and the start line. A `file:` URI or an absolute path counts when it lies under the checkout; any `uriBaseId` is read as the checkout root. Percent-encoding is decoded first. A path with a `..` segment, another URI scheme or a path outside the checkout is refused, and the run reports how many results were skipped.
+- The message text, or the rule's short description when the result has no message text. Control and invisible characters are removed first, then the text is taken back to a whitespace break within 2,000 characters (a longer text with no whitespace becomes `***`), then credential shapes (cloud keys, tokens, private key headers, connection string secrets, credentials in URLs and long mixed runs of letters and digits) are replaced by `***`, then the text is cut to at most 500 characters. The mask runs before the cut, so a secret that straddles the cut is still hidden. Every ingested finding is masked this way, a secret finding and any other.
+- The rule id, as the scanner writes it. It is not masked, because it is part of the finding rule and its fingerprint; characters outside letters, digits, `.`, `_` and `-` become `_`.
+- The first location: the artefact URI and the start line. A `file:` URI or an absolute path counts when it lies under the checkout; any `uriBaseId` is read as the checkout root. Percent-encoding is decoded first. A path with a `..` segment, a URI with a query or a fragment (a literal `?` or `#`; the percent-encoded `%3F` and `%23` are file name characters), another URI scheme or a path outside the checkout is refused, and the run reports how many results were skipped.
 - Results the scanner marks as suppressed, and results of kind `pass` or `notApplicable`, are not findings.
 
-Code snippets in the SARIF file are not read, so a secret that a scanner quotes in its output is not copied into the EIP artefacts. Check what the scanner puts in its message text and report format: keep message text free of matched secrets.
+Code snippets, region text and rule help text in the SARIF file are not read, so the code a scanner quotes is not copied into the EIP artefacts, for a secret finding or any other. A secret that a scanner echoes in its message is hidden when it has a known credential shape; a secret with no recognisable shape is not, so also keep the matched text out of the scanner's report (for example with `--redact`).
 
 ## Limits and notes
 

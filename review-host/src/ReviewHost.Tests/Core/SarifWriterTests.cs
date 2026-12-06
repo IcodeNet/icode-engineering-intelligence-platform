@@ -531,6 +531,26 @@ public class SarifWriterTests : IDisposable
         Assert.Equal("", SarifWriter.BoundInput(new string('a', bound + 1)));
     }
 
+    [Theory]
+    [InlineData('\u00A0')]
+    [InlineData('\u3000')]
+    [InlineData('\u2003')]
+    public void BoundInput_TreatsUnicodeWhitespaceAsABreak(char space)
+    {
+        var bound = SarifWriter.MaxJustificationInput;
+        Assert.Equal("one two", SarifWriter.BoundInput("one two" + space + new string('a', bound)));
+        var exact = new string('a', bound);
+        Assert.Equal(exact, SarifWriter.BoundInput(exact + space + "tail"));
+        Assert.Equal("", SarifWriter.BoundInput(space + new string('a', bound)));
+    }
+
+    [Fact]
+    public void BoundInput_WithAWordLengthBound_CutsAtUnicodeWhitespaceToo()
+    {
+        Assert.Equal("ab", SarifWriter.BoundInput("ab\u00A0cdefgh", 5));
+        Assert.Equal("ab", SarifWriter.BoundInput("ab\u3000cdefgh", 5));
+    }
+
     [Fact]
     public void Write_Justification_AHugeReasonIsBoundedAndStillWritten()
     {
