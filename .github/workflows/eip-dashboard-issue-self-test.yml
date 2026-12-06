@@ -11,13 +11,18 @@ on:
       - .github/workflows/eip-dashboard-issue-self-test.yml
       - .github/scripts/eip-dashboard-issue.py
       - .github/scripts/eip_markdown.py
+      - .github/scripts/eip-dashboard-aggregate.py
+      - .github/scripts/eip-gh-host.sh
+      - schemas/dashboard-record.schema.json
       - reporting/repo-health/default_report.py
 
 # A called workflow gets at most the permissions its caller grants, and the job of eip-dashboard-issue.yml
-# requests these two. The dry run writes nothing.
+# requests these four. The dry run writes nothing.
 permissions:
   contents: read
   issues: write
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -31,6 +36,8 @@ jobs:
     uses: ./.github/workflows/eip-dashboard-issue.yml
     with:
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # EIP's own released review (eip-review.yml) uploads its records as eip-released-dashboard-record.
+      artifact-prefix: eip-released
       dry-run: true
 
   assert:
@@ -55,9 +62,13 @@ jobs:
           set -euo pipefail
           body="${RUNNER_TEMP}/dashboard/body.md"
           [[ -s "${body}" && -s "${RUNNER_TEMP}/dashboard/full.md" ]] || { echo "::error::body.md or full.md is missing"; exit 1; }
+          python3 -c 'import json, sys; doc = json.load(open(sys.argv[1])); assert isinstance(doc["records"], list)' \
+            "${RUNNER_TEMP}/dashboard/records.json" || { echo "::error::records.json is missing or malformed"; exit 1; }
           [[ "$(head -n 1 "${body}")" == "<!-- eip-dashboard v1 -->" ]] || { echo "::error::line 1 is not the marker"; exit 1; }
           grep -qx '## Needs you now' "${body}" || { echo "::error::no Needs you now section"; exit 1; }
           grep -Eq '^<summary><b>Repo health: [0-9]+/100</b>' "${body}" || { echo "::error::no repo health summary line"; exit 1; }
+          grep -Eq '^<summary><b>Open pull requests: [0-9]+ open' "${body}" || { echo "::error::no open pull requests section"; exit 1; }
+          grep -Eq '^Review data: ' "${body}" || { echo "::error::no review data line"; exit 1; }
           if grep -Eq '^\s*([-*+]|[0-9]+[.)])\s+\[[ xX]\]' "${body}"; then echo "::error::the body has a checkbox"; exit 1; fi
           [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::the body is over 60000 bytes"; exit 1; }
           [[ "${DRY_RUN}" == "true" && -z "${ISSUE_URL}" ]] || { echo "::error::a dry run wrote an issue: ${ISSUE_URL}"; exit 1; }

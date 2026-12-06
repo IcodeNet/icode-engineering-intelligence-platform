@@ -1,7 +1,8 @@
 # EIP dashboard issue: one living status issue per repository. Copy to .github/workflows/eip-dashboard-issue.yml,
 # replace both <sha> with the full commit SHA of the first EIP release tag that contains eip-dashboard-issue.yml (or
 # a later one) and put that tag in the comment, commit, then run it once from the Actions tab.
-# See docs/dashboard-issue.md.
+# If your review caller is not .github/workflows/eip-review.yml or sets another artifact-prefix, pass review-workflow
+# and artifact-prefix below. See docs/dashboard-issue.md.
 name: EIP dashboard issue
 
 on:
@@ -10,8 +11,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read # check out the repository
-  issues: write  # create the label, create, edit, reopen and pin the issue
+  contents: read      # check out the repository
+  issues: write       # create the label, create, edit, reopen and pin the issue
+  actions: read       # list the review workflow's runs and download their dashboard records
+  pull-requests: read # list the open pull requests
 
 jobs:
   dashboard:

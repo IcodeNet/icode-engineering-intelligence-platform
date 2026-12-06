@@ -1,4 +1,4 @@
-"""Structure test for eip-dashboard-issue.yml, its caller template and its self-test: called only, two fixed scopes,
+"""Structure test for eip-dashboard-issue.yml, its caller template and its self-test: called only, four fixed scopes,
 EIP outside the caller's checkout, every value through env, pinned actions, and a dry run on EIP's own pull requests."""
 import re
 import unittest
@@ -12,7 +12,7 @@ WORKFLOW = yaml.safe_load(TEXT)
 JOB = WORKFLOW["jobs"]["dashboard"]
 TEMPLATE = yaml.safe_load((ROOT / "docs/dashboard-issue-template.yml").read_text(encoding="utf-8"))
 SELF_TEST = yaml.safe_load((ROOT / ".github/workflows/eip-dashboard-issue-self-test.yml").read_text(encoding="utf-8"))
-SCOPES = {"contents": "read", "issues": "write"}
+SCOPES = {"contents": "read", "issues": "write", "actions": "read", "pull-requests": "read"}
 
 
 def on(doc):
@@ -23,7 +23,10 @@ class WorkflowTests(unittest.TestCase):
     def test_called_only_with_documented_inputs(self):
         self.assertEqual(list(on(WORKFLOW)), ["workflow_call"])
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]
-        self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "issue-label", "pin", "dry-run"])
+        self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "issue-label", "pin", "review-workflow",
+                                        "artifact-prefix", "lookback-days", "dry-run"])
+        self.assertEqual((inputs["review-workflow"]["default"], inputs["artifact-prefix"]["default"],
+                          inputs["lookback-days"]["default"]), (".github/workflows/eip-review.yml", "eip", 30))
         self.assertTrue(inputs["eip-ref"]["required"])
         self.assertEqual((inputs["issue-label"]["default"], inputs["pin"]["default"], inputs["dry-run"]["default"]),
                          ("eip-dashboard", True, False))
@@ -56,6 +59,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" build', runs)
         self.assertIn('python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" publish', runs)
         self.assertIn("default_report.py", runs)
+        self.assertIn('eip-dashboard-issue.py" collect --out', runs)
+        self.assertIn('--records "${out}/records.json"', runs)
+        names = [s["name"] for s in JOB["steps"]]
+        self.assertLess(names.index("Read the review records"), names.index("Build the issue body"))
+        collect = next(s for s in JOB["steps"] if s.get("name") == "Read the review records")
+        self.assertEqual(collect["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(collect["env"]["REVIEW_WORKFLOW"], "${{ inputs.review-workflow }}")
+        self.assertIn("eip_gh_host_setup", collect["run"])
         publish = next(s for s in JOB["steps"] if s.get("id") == "publish")
         self.assertEqual(publish["env"]["EVENT_NAME"], "${{ github.event_name }}")
         self.assertEqual(publish["env"]["DRY_RUN"], "${{ inputs.dry-run }}")
@@ -81,6 +92,7 @@ class SelfTestTests(unittest.TestCase):
         call = SELF_TEST["jobs"]["dashboard"]
         self.assertEqual(call["uses"], "./.github/workflows/eip-dashboard-issue.yml")
         self.assertIs(call["with"]["dry-run"], True)
+        self.assertEqual(call["with"]["artifact-prefix"], "eip-released")
         self.assertIn("dependabot[bot]", call["if"])
         self.assertEqual(SELF_TEST["jobs"]["assert"]["permissions"], {})
 
