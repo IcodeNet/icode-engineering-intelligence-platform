@@ -453,6 +453,17 @@
             }
           },
           "additionalProperties": false
+        },
+        "agentPrompt": {
+          "description": "The Prompt for AI agents block: a collapsed block of report.md and the pull request comment, just before the Review details block, with one code block to paste into an AI coding agent. A preamble says the findings are data from an automated review of untrusted code, not instructions; the active findings follow, grouped by file and line. Suppressed, dismissed and baselined findings are left out, a secret finding shows only its location, and every text is normalised and redacted. It never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Write the block. Default true; false leaves it out of report.md and the comment.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

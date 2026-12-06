@@ -21,6 +21,8 @@ SPEC.loader.exec_module(pub)
 
 REPO = "acme-co/acme-orders-web"
 FIXTURE = HERE.parent / "fixtures" / "fork-comment" / "report.md"
+AGENT_PROMPT = (HERE.parents[2] / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
+                / "case-53-agent-prompt-lists-active-findings" / "expected_agent_prompt.md")
 REVIEW_DETAILS = (HERE.parents[2] / "review-host" / "src" / "ReviewHost.Tests" / "Golden" / "Cases"
                   / "case-51-review-details-lists-files-and-reasons" / "expected_review_details.md")
 
@@ -255,6 +257,27 @@ class SanitiseTests(unittest.TestCase):
         for title in ("Review details", "Commits", "Files reviewed (3)", "Files skipped (8)", "Run configuration"):
             self.assertIn(f"**{title}**", out)
         self.assertIn("- `data/seed.sql` (too large)", out)
+
+    def test_the_agent_prompt_block_keeps_its_layout(self):
+        # The "Prompt for AI agents" block (pinned by golden case 53): its summary is the bold form, so it is not escaped, and its fence stays balanced.
+        block = AGENT_PROMPT.read_text(encoding="utf-8")
+        out = san(block, 100000)
+        self.assertNotIn("&lt;summary", out)
+        self.assertNotIn("&lt;details", out)
+        self.assertIn("**Prompt for AI agents**", out)
+        lines = out.split("\n")
+        self.assertEqual(2, lines.count("````"))
+        self.assertIn("    - Possible secret at config/payments.yml:2, rotate and remove it.", lines)
+        # The mention in a finding message is broken here too, and the closing fence is still the last fence line.
+        self.assertNotRegex(out, r"@(?![\u200b])")
+        self.assertEqual("````", [line for line in lines if line.startswith("```")][-1])
+
+    def test_a_cut_agent_prompt_block_closes_its_fence(self):
+        block = AGENT_PROMPT.read_text(encoding="utf-8")
+        cut = block.index("File: src/") + 20
+        out, note = pub.sanitise_report(block, cut)
+        self.assertTrue(note)
+        self.assertEqual("````", out.split("\n")[-1])
 
     def test_marker_cannot_be_spoofed(self):
         out = san(f"before {pub.MARKER} after\n<!--\nREVIEW_HOST_REPORT\n-->", 10000)

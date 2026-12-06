@@ -103,7 +103,7 @@ public static class PolicySchema
             Obj("linkedWorkItem", B("enabled"), L("patterns"), S("severity"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),
-        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("reviewDetails", B("enabled"))));
+        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("reviewDetails", B("enabled")), Obj("agentPrompt", B("enabled"))));
 
     /// <summary>
     /// Keys that no check reads. The validator reports each with <c>has no effect</c> instead of <c>unknown key</c>,
