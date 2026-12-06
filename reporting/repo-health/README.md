@@ -2,6 +2,8 @@
 
 Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, scores the repository, opens a GitHub issue with the scores and posts one comment per category with the detailed findings. It closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
 
+To keep one living issue that is edited in place instead of a new issue each week, see [EIP dashboard issue](../../docs/dashboard-issue.md).
+
 ## Set up in two minutes
 
 The reusable workflow ships in EIP 1.7.0; pin that release or a later one.

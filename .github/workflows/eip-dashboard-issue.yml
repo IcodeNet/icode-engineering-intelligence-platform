@@ -1,0 +1,151 @@
+# EIP dashboard issue (step 1 of docs/design/eip-dashboard-issue.md), as a reusable workflow.
+#
+# A caller needs one small file: docs/dashboard-issue-template.yml. It runs on a schedule and by hand
+# (workflow_dispatch). This workflow checks out EIP at eip-ref outside the caller's checkout, scores the caller
+# repository with EIP's default_report.py and keeps ONE living status issue up to date with
+# .github/scripts/eip-dashboard-issue.py: found or created under the ownership rules, reopened when closed, its label
+# added again when missing, edited only when its content changes, pinned when created or reopened (best effort).
+# It never closes an issue and the issue has no checkboxes.
+#
+# Informational only: there is no pull_request trigger and the run never fails on a bad score. Only schedule and
+# workflow_dispatch runs write to the issue; a call from any other event builds the body in dry-run mode, writes it
+# to the job summary and uploads it as an artefact.
+#
+# The calling workflow grants these permissions:
+#   contents: read   checks out the repository
+#   issues: write    creates the label, creates, edits, reopens and pins the issue, comments on duplicates
+name: EIP Dashboard Issue (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP commit that supplies the report generator and the issue script: the full commit SHA of a release tag, the same SHA as the uses: line of the caller. EIP is checked out under the runner's temporary folder, outside the caller's checkout."
+        required: true
+        type: string
+      eip-repository:
+        description: "Repository (<owner>/<name>) that eip-ref is read from. Default: the upstream EIP repository. Set it to a mirror or a fork."
+        required: false
+        default: IcodeNet/icode-engineering-intelligence-platform
+        type: string
+      issue-label:
+        description: "Label of the status issue (one line of at most 50 characters, no comma, not starting with '-'). Created when the repository does not have it, and added to the issue again when someone removes it."
+        required: false
+        default: eip-dashboard
+        type: string
+      pin:
+        description: "If true (default), pin the status issue when it is created or reopened. Best effort: when GitHub refuses, the run adds a notice and you pin it by hand once."
+        required: false
+        default: true
+        type: boolean
+      dry-run:
+        description: "If true, build the body, write it to the job summary and upload it as the eip-dashboard-issue artefact, and write nothing to the repository. Every run whose event is not schedule or workflow_dispatch is a dry run whatever this input says."
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      issue-url:
+        description: "URL of the status issue; empty in a dry run."
+        value: ${{ jobs.dashboard.outputs.issue-url }}
+      dry-run:
+        description: "true when the run wrote nothing to the repository."
+        value: ${{ jobs.dashboard.outputs.dry-run }}
+
+permissions: {}
+
+jobs:
+  dashboard:
+    name: Dashboard issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    # One publishing run per repository at a time, so two runs never edit the issue together; a dry run never waits.
+    concurrency:
+      group: eip-dashboard-issue-${{ github.repository }}-${{ (inputs.dry-run || (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')) && github.run_id || 'publish' }}
+      cancel-in-progress: false
+    outputs:
+      issue-url: ${{ steps.publish.outputs.issue-url }}
+      dry-run: ${{ steps.publish.outputs.dry-run }}
+    steps:
+      # Every input reaches a script through env only.
+      - name: Check inputs
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+        run: |
+          set -euo pipefail
+          [[ -n "${EIP_REF}" ]] || { echo "::error title=eip-ref is empty::set eip-ref to the full commit SHA of an EIP release"; exit 1; }
+          if [[ ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning title=eip-ref is not a commit SHA::pin eip-ref (and the uses: line) to the full commit SHA of an EIP release, so the code that runs cannot change under you"
+          fi
+          [[ "${EIP_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::eip-repository must look like owner/name"; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/eip-dashboard-issue"
+
+      # actions/checkout writes only inside the workspace, so EIP lands there first and moves to the runner's
+      # temporary folder before the caller's repository is checked out; the caller's files cannot reach it.
+      - name: Checkout EIP
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ inputs.eip-repository }}
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-dashboard-issue
+          persist-credentials: false
+
+      - name: Move EIP outside the workspace
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-dashboard-issue "${EIP_DIR}"
+          echo "EIP commit SHA: $(git -C "${EIP_DIR}" rev-parse HEAD)"
+
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false # nothing here pushes
+
+      - name: Build the issue body
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SERVER_URL: ${{ github.server_url }}
+          RUN_ID: ${{ github.run_id }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/eip-dashboard-issue"
+          python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" --format json > "${out}/repo-health.json"
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" build --report "${out}/repo-health.json" \
+            --body "${out}/body.md" --full "${out}/full.md"
+
+      - name: Find or create the issue, edit it when the content changes
+        id: publish
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE_LABEL: ${{ inputs.issue-label }}
+          PIN: ${{ inputs.pin }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/eip-dashboard-issue"
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" publish --body "${out}/body.md" --full "${out}/full.md"
+
+      # The full text is always kept, so a section that the size budget moved out of the issue can still be read.
+      - name: Upload the issue body and the full text
+        if: ${{ always() && steps.publish.conclusion != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-dashboard-issue
+          path: |
+            ${{ runner.temp }}/eip-dashboard-issue/body.md
+            ${{ runner.temp }}/eip-dashboard-issue/full.md
+          if-no-files-found: error
+          retention-days: 7

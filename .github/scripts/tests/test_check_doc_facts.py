@@ -18,7 +18,7 @@ facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 
 COPIED = ["README.md", "AGENTS.md", "CHANGELOG.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
-          facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC,
+          facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC, facts.DASHBOARD_ISSUE_WORKFLOW,
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
           facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
@@ -115,6 +115,15 @@ class FactsGuardTests(unittest.TestCase):
         tree.edit(facts.REPO_HEALTH_TEMPLATE, "      eip-ref: <sha>\n", "      eip-ref: <sha>\n      no-such-input: x\n")
         problems = tree.problems()
         self.assertTrue(any(p.startswith("docs/repo-health-template.yml:") and "passes with `no-such-input`" in p for p in problems), problems)
+
+    def test_dashboard_issue_input_drift_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.DASHBOARD_ISSUE_DOC, "| `pin` |", "| `pin-issue` |")
+        tree.edit(facts.DASHBOARD_ISSUE_TEMPLATE, "      eip-ref: <sha>\n", "      eip-ref: <sha>\n      no-such-input: x\n")
+        problems = tree.problems()
+        self.assertTrue(any("workflow input `pin` is not in the Inputs table of docs/dashboard-issue.md" in p for p in problems), problems)
+        self.assertTrue(any("documents workflow input `pin-issue`" in p for p in problems), problems)
+        self.assertTrue(any(p.startswith("docs/dashboard-issue-template.yml:") and "passes with `no-such-input`" in p for p in problems), problems)
 
     def test_ignore_marker_silences_a_historical_line(self):
         tree = Tree(self)
