@@ -135,17 +135,17 @@ public class FixProposalTests
     [InlineData("src/Acme.Orders/Acme.Orders.csproj", FixReasons.CiFileDenied)]
     [InlineData("src/app/values.test.ts", FixReasons.CiFileDenied)]
     [InlineData("scripts/release.sh", FixReasons.CiFileDenied)]
-    [InlineData("azure-pipelines.yml", FixReasons.CiFileDenied)]
-    [InlineData("Jenkinsfile", FixReasons.CiFileDenied)]
-    [InlineData(".gitlab-ci.yml", FixReasons.CiFileDenied)]
+    [InlineData("azure-pipelines.yml", FixReasons.PathDenied)]
+    [InlineData("Jenkinsfile", FixReasons.PathDenied)]
+    [InlineData(".gitlab-ci.yml", FixReasons.PathDenied)]
     [InlineData("web/vite.config.ts", FixReasons.CiFileDenied)]
     [InlineData("jest.config.js", FixReasons.CiFileDenied)]
     [InlineData("web/vite.config.mjs", FixReasons.CiFileDenied)]
     [InlineData("eslint.config.cjs", FixReasons.CiFileDenied)]
     [InlineData("web/vitest.config.mts", FixReasons.CiFileDenied)]
     [InlineData("web/tailwind.config.cts", FixReasons.CiFileDenied)]
-    [InlineData("Jenkinsfile.release", FixReasons.CiFileDenied)]
-    [InlineData("ci/Jenkinsfile.nightly", FixReasons.CiFileDenied)]
+    [InlineData("Jenkinsfile.release", FixReasons.PathDenied)]
+    [InlineData("ci/Jenkinsfile.nightly", FixReasons.PathDenied)]
     [InlineData("../outside/values.ts", FixReasons.PathOutsideCheckout)]
     [InlineData("/etc/values.ts", FixReasons.PathOutsideCheckout)]
     public void PathRules_ApplyToEverySectionOfThePatch(string path, string reason)
@@ -164,6 +164,18 @@ public class FixProposalTests
         var refused = One(Header() + GoodHunk, limits: new FixLimits { CiFiles = new[] { "src/**" } });
         Assert.Equal(FixOutcome.Refused, refused.Status);
         Assert.Equal(FixReasons.CiFileDenied, refused.Reason);
+    }
+
+    [Theory]
+    [InlineData("azure-pipelines.yml")]
+    [InlineData("deploy/.gitlab-ci.yml")]
+    [InlineData("Jenkinsfile")]
+    [InlineData("ci/Jenkinsfile.nightly")]
+    public void CiPipelineFiles_StayDenied_WhateverTheCiFilesList(string path)
+    {
+        foreach (var ciFiles in new[] { Array.Empty<string>(), new[] { "src/**" } })
+            Assert.Equal(FixReasons.PathDenied, FixPaths.Check(path, new FixLimits { CiFiles = ciFiles }));
+        Assert.DoesNotContain(FixPaths.BuiltInCiFiles, glob => glob.Contains("Jenkinsfile", StringComparison.Ordinal) || glob.Contains("pipelines", StringComparison.Ordinal) || glob.Contains("gitlab", StringComparison.Ordinal));
     }
 
     [Fact]

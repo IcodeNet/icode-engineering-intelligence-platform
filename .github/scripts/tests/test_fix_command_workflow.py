@@ -126,6 +126,8 @@ class FixCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(claim["with"]["name"], "${{ steps.prepare.outputs.claim-name }}")
         self.assertEqual(claim["with"]["path"], "${{ runner.temp }}/eip-fix/claim.txt")
         self.assertEqual(claim["with"]["retention-days"], 1)
+        # A re-run of a failed propose job is a new attempt of the same run: it replaces its own claim, which prepare ignores.
+        self.assertIs(claim["with"]["overwrite"], True)
         self.assertLess(names.index("Fetch the findings and the base policy"), names.index("Claim the head commit and finding set"))
         self.assertLess(names.index("Claim the head commit and finding set"), names.index("Propose fixes with the Review Host"))
         self.assertNotIn("EIP_EIP_POLICY_SOURCE", TEXT)

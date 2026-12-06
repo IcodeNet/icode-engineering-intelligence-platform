@@ -76,7 +76,8 @@ public static class OrgPolicyLayer
 
     /// <summary>
     /// The built-in lock bundles. <c>security</c> locks the keys through which a repository policy can switch off or weaken the secret scan,
-    /// the gate, the suppression routes, the path exclusion and the AI review governance. A lock freezes a value; the organisation policy still sets it.
+    /// the gate, the suppression routes, the path exclusion, the AI review governance, and the AI fix command's switch and its list of
+    /// files that run in CI (so a repository cannot turn the command on or narrow that list; the organisation policy still can). A lock freezes a value; the organisation policy still sets it.
     /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Presets { get; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
@@ -86,6 +87,7 @@ public static class OrgPolicyLayer
             "gate.advisoryOnly", "gate.failThreshold", "gate.newFindingsOnly",
             "inlineSuppressions", "suppressions",
             "ai.allowedProviders", "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun",
+            "ai.autofix.enabled", "ai.autofix.ciFiles",
             "paths.exclude"
         ]
     };

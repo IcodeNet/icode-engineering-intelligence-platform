@@ -278,6 +278,8 @@ jobs:
 
       # Marks this head commit and finding set as being worked on, before the model is called. A second command waits for this
       # job in the concurrency group, and its prepare step then finds this claim (or this run's reply) and asks the model nothing.
+      # overwrite: true lets a re-run of a failed propose job (a new attempt of the same run, with the same run id) replace its
+      # own claim instead of failing on the name; prepare ignores claims of its own run id, so the duplicate check still holds.
       - name: Claim the head commit and finding set
         if: ${{ steps.prepare.outputs.outcome == 'ready' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -285,6 +287,7 @@ jobs:
           name: ${{ steps.prepare.outputs.claim-name }}
           path: ${{ runner.temp }}/eip-fix/claim.txt
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
       # Opt-in (org-policy-repo), as in eip-pr-review.yml: the organisation policy comes from a commit the caller pins with a full
