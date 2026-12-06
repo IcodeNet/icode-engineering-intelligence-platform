@@ -89,6 +89,17 @@ public class FixPromptBuilderTests
     }
 
     [Fact]
+    public void Prompt_RedactsAFindingText_BeforeFoldingItsLineBreaks()
+    {
+        var patterns = new[] { new SecretPattern("two-line-value", @"credential=\nsynthetic-value") };
+
+        var prompt = FixPromptBuilder.Build(NewFinding() with { Message = "credential=\nsynthetic-value" }, Content, patterns).Prompt!;
+
+        Assert.DoesNotContain("synthetic-value", prompt.UserMessage);
+        Assert.Contains("message: [REDACTED:two-line-value]\n", prompt.UserMessage);
+    }
+
+    [Fact]
     public void Prompt_IsNotBuilt_WhenTheCodeCannotBeRedactedInTime()
     {
         var result = FixPromptBuilder.Build(NewFinding(), Content, EvalPaths.SecretPatterns(), redactionBudget: TimeSpan.Zero);

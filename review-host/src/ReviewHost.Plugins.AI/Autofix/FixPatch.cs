@@ -27,7 +27,9 @@ internal static class FixPatch
         FixPatchParse Fail(string reason, string detail) => new(files, reason, detail);
 
         // A symbolic link or a binary patch is named for what it is, wherever its header line stands.
-        if (lines.Any(l => ModePrefixes.Any(prefix => l.StartsWith(prefix, StringComparison.Ordinal)) && l.EndsWith("120000", StringComparison.Ordinal)))
+        // An edit of an existing link carries its mode only on the index line ("index <a>..<b> 120000").
+        if (lines.Any(l => (ModePrefixes.Any(prefix => l.StartsWith(prefix, StringComparison.Ordinal)) || l.StartsWith("index ", StringComparison.Ordinal))
+                && l.EndsWith("120000", StringComparison.Ordinal)))
             return Fail(FixReasons.Symlink, "symbolic link");
         if (lines.Any(l => l.StartsWith("GIT binary patch", StringComparison.Ordinal) || l.StartsWith("Binary files ", StringComparison.Ordinal)))
             return Fail(FixReasons.Binary, "binary patch");

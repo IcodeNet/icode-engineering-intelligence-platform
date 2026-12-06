@@ -233,6 +233,8 @@ public class FixProposalTests
     public void Symlink_ForALinkMode()
     {
         AssertRejected(FixReasons.Symlink, One("diff --git a/src/app/values.ts b/src/app/values.ts\nold mode 100644\nnew mode 120000\n"));
+        AssertRejected(FixReasons.Symlink, One("diff --git a/src/app/values.ts b/src/app/values.ts\nindex 1111111..2222222 120000\n" + Header() + GoodHunk));
+        Assert.Equal(FixOutcome.Accepted, One("diff --git a/src/app/values.ts b/src/app/values.ts\nindex 1111111..2222222 100644\n" + Header() + GoodHunk).Status);
     }
 
     [Fact]

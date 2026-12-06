@@ -90,7 +90,8 @@ public static class FixPromptBuilder
         if (code == SecretRedactionService.TimeoutMarker || codeLines.Length != excerpt.Split('\n').Length)
             return new FixPromptResult(null, FixReasons.RedactionFailed);
 
-        string Field(string? text) => Neutralise(Redact(OneLine(text ?? "")));
+        // Redact before folding line breaks, so that a pattern that spans a line break still matches.
+        string Field(string? text) => Neutralise(OneLine(Redact(text ?? "")));
         var path = Field(finding.File.Trim()).Replace('"', '\'');
 
         var user = new StringBuilder();
