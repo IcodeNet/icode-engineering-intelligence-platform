@@ -409,20 +409,23 @@ def project(record, source):
             {"score": _whole(effort.get("score"), 1, 5), "minutes": _whole(effort.get("minutes"), 0, 240)}}
 
 
-def _pull_gate(gh, repo, workflow, number, sha, records_by_run):
+def _is_review_run(run, repo, workflow, sha):
+    """A run of the review workflow (exact path) from a pull_request event on sha, from a branch of repo."""
+    if not isinstance(run, dict) or _whole(run.get("id"), 1, 10 ** 20) is None:
+        return False
+    head = run.get("head_repository")
+    return (run.get("path") == workflow and run.get("head_sha") == sha and run.get("event") == "pull_request"
+            and isinstance(head, dict) and str(head.get("full_name", "")).lower() == repo.lower())
+
+
+def _pull_gate(gh, repo, workflow, sha, records_by_run):
     """The gate of the newest run of the review workflow (exact path) on a pull request's current head commit."""
     data = gh.get_json("repos/%s/actions/workflows/%s/runs?head_sha=%s&event=pull_request&per_page=20&page=1"
                        % (repo, workflow.rsplit("/", 1)[1], sha))
     items = data.get("workflow_runs") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return "unknown"
-    runs = []
-    for run in items:
-        head = run.get("head_repository") if isinstance(run, dict) else None
-        if (isinstance(run, dict) and run.get("path") == workflow and run.get("head_sha") == sha
-                and run.get("event") == "pull_request" and _whole(run.get("id"), 1, 10 ** 20) is not None
-                and isinstance(head, dict) and str(head.get("full_name", "")).lower() == repo.lower()):
-            runs.append(run)
+    runs = [run for run in items if _is_review_run(run, repo, workflow, sha)]
     if not runs:
         return "no-run"
     newest = max(runs, key=lambda r: (str(r.get("created_at") or ""), r["id"]))
@@ -432,28 +435,48 @@ def _pull_gate(gh, repo, workflow, number, sha, records_by_run):
     return record["gate"] if record else "no-record"
 
 
+def _pull_head(item, repo):
+    """(number, head SHA, from this repository) of a pull request listing item, or None when a value is malformed."""
+    head = item.get("head") if isinstance(item, dict) else None
+    number = _whole(item.get("number"), 1) if isinstance(head, dict) else None
+    sha = head.get("sha") if number is not None else None
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        return None
+    head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+    return number, sha, str(head_repo.get("full_name", "")).lower() == repo.lower()
+
+
 def open_pulls(gh, repo, workflow, records_by_run):
     """Up to 30 open pull requests, newest first: number and the gate on the current head commit. No title, no author."""
     data = gh.get_json("repos/%s/pulls?state=open&sort=created&direction=desc&per_page=%d&page=1" % (repo, MAX_OPEN_PULLS))
     if not isinstance(data, list):
         raise agg.AggregateError("the pull request listing is not a list")
     out = []
-    for item in data[:MAX_OPEN_PULLS]:
-        head = item.get("head") if isinstance(item, dict) else None
-        number = _whole(item.get("number"), 1) if isinstance(item, dict) else None
-        sha = head.get("sha") if isinstance(head, dict) else None
-        if number is None or not isinstance(sha, str) or not SHA.fullmatch(sha):
-            continue
-        head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
-        if str(head_repo.get("full_name", "")).lower() != repo.lower():
-            out.append({"number": number, "gate": "fork"})
-            continue
+    for head in filter(None, (_pull_head(item, repo) for item in data[:MAX_OPEN_PULLS])):
+        number, sha, same_repo = head
         try:
-            gate = _pull_gate(gh, repo, workflow, number, sha, records_by_run)
+            gate = _pull_gate(gh, repo, workflow, sha, records_by_run) if same_repo else "fork"
         except agg.AggregateError:
             gate = "unknown"
         out.append({"number": number, "gate": gate})
     return out
+
+
+def _read_record(gh, repo, artefact, source, schema):
+    """The validated record of one artefact, or Refused with the reason code. The run kind comes from the Actions API."""
+    if source["kind"] == "pull-request-target":
+        raise agg.Refused("pull-request-target-unsupported")
+    if source["kind"] == "fork":
+        raise agg.Refused("fork-run")
+    if source["kind"] not in USED_KINDS:
+        raise agg.Refused("not-a-review-run")
+    if artefact["size"] > agg.RECORD_CAP + agg.ZIP_OVERHEAD:
+        raise agg.Refused("archive-too-large")
+    try:
+        archive = gh.get_bytes("repos/%s/actions/artifacts/%s/zip" % (repo, artefact["id"]))
+    except agg.AggregateError:
+        raise agg.Refused("download-failed")
+    return agg.validate_record(agg.extract_member(archive), source, schema)
 
 
 def collect(gh, repo, workflow, prefix, days, schema, now=None):
@@ -469,33 +492,18 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None):
         artefacts = agg.list_records(gh, repo, prefix, runs, doc["capped"]) if runs else []
     except agg.AggregateError as error:
         doc["error"], runs, artefacts = agg.clean(str(error))[:200], {}, []
-    seen = set()
+    newest = {}
     for artefact in artefacts:  # newest first; the newest artefact of a run stands for the run
-        if artefact["run"] in seen:
-            continue
-        seen.add(artefact["run"])
-        if len(doc["records"]) >= MAX_RECORDS:
-            doc["overLimit"] += 1
-            continue
-        source = runs[artefact["run"]]
+        newest.setdefault(artefact["run"], artefact)
+    chosen = list(newest.values())
+    doc["overLimit"] = max(0, len(chosen) - MAX_RECORDS)
+    for artefact in chosen[:MAX_RECORDS]:
         try:
-            if source["kind"] == "pull-request-target":
-                raise agg.Refused("pull-request-target-unsupported")
-            if source["kind"] == "fork":
-                raise agg.Refused("fork-run")
-            if source["kind"] not in USED_KINDS:
-                raise agg.Refused("not-a-review-run")
-            if artefact["size"] > agg.RECORD_CAP + agg.ZIP_OVERHEAD:
-                raise agg.Refused("archive-too-large")
-            try:
-                archive = gh.get_bytes("repos/%s/actions/artifacts/%s/zip" % (repo, artefact["id"]))
-            except agg.AggregateError:
-                raise agg.Refused("download-failed")
-            record = agg.validate_record(agg.extract_member(archive), source, schema)
+            record = _read_record(gh, repo, artefact, runs[artefact["run"]], schema)
         except agg.Refused as reason:
             doc["refusals"].append({"run": artefact["run"], "reason": str(reason)})
             continue
-        doc["records"].append(project(record, source))
+        doc["records"].append(project(record, runs[artefact["run"]]))
     try:
         doc["openPullRequests"] = open_pulls(gh, repo, workflow, {r["runId"]: r for r in doc["records"]})
     except agg.AggregateError as error:
@@ -512,7 +520,8 @@ def collect_summary(doc, server):
     if doc["error"]:
         lines += ["The list of review runs could not be read: %s" % md_escape(doc["error"]), ""]
     if doc["overLimit"]:
-        lines += ["%d more records were not read, because at most %d are read per run." % (doc["overLimit"], MAX_RECORDS), ""]
+        lines += ["%d more record%s not read, because at most %d are read per run." % (
+            doc["overLimit"], " was" if doc["overLimit"] == 1 else "s were", MAX_RECORDS), ""]
     if doc["capped"]:
         lines += ["A listing stopped at %d items, so older runs were not read." % (agg.MAX_PAGES * agg.PAGE_SIZE), ""]
     if doc["refusals"]:

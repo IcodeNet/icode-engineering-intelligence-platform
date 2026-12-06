@@ -187,6 +187,19 @@ class CollectTests(unittest.TestCase):
         doc = collect(gh)
         self.assertEqual([(r["runId"], r["gate"]) for r in doc["records"]], [("701", "pass")])
 
+    def test_at_most_max_records_are_read_newest_first(self):
+        gh = FakeGh()
+        gh.add("711", record("711", day=20), day=20)
+        gh.add("712", record("712", day=21), day=21)
+        gh.artefacts.reverse()
+        original, dash.MAX_RECORDS = dash.MAX_RECORDS, 1
+        try:
+            doc = collect(gh)
+        finally:
+            dash.MAX_RECORDS = original
+        self.assertEqual(([r["runId"] for r in doc["records"]], doc["overLimit"]), (["712"], 1))
+        self.assertIn("1 more record was not read", dash.collect_summary(doc, "https://github.com"))
+
     def test_a_failed_listing_is_kept_and_does_not_raise(self):
         gh = FakeGh()
         gh.fail.add("/actions/workflows/")
