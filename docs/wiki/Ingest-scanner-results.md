@@ -119,7 +119,7 @@ A result of a dedicated secret scanner (Gitleaks, TruffleHog, detect-secrets, Gi
 
 - no recorded dismissal applies to it, and `/eip dismiss` refuses it;
 - `results.sarif` never records a suppression for it, so a consumer that honours SARIF suppressions never hides it;
-- an `eip-ignore-file` marker does not suppress it; a policy suppression, which is read from the base commit, can;
+- an `eip-ignore-file` marker does not suppress it; a policy suppression, which is read from the base commit, can. A marker entry that names its rule has no effect, and one Info `EIP-Config` note reports how many such entries the run found;
 - `gate.newFindingsOnly` does not exempt it when it is in the baseline;
 - no fix or suggestion is written on its line.
 
@@ -135,8 +135,9 @@ The three tests are combined and cannot be switched off, so a policy that leaves
 
 - Results from every run in the file. The level comes from the result, then from the rule's default level, then `warning`.
 - The message text, or the rule's short description when the result has no message text. Control and invisible characters are removed first, then the text is taken back to a whitespace break within 2,000 characters (a longer text with no whitespace becomes `***`), then credential shapes (cloud keys, tokens, private key headers, connection string secrets, credentials in URLs and long mixed runs of letters and digits) are replaced by `***`, then the text is cut to at most 500 characters. The mask runs before the cut, so a secret that straddles the cut is still hidden. Every ingested finding is masked this way, a secret finding and any other.
-- The rule id, as the scanner writes it. It is not masked, because it is part of the finding rule and its fingerprint; characters outside letters, digits, `.`, `_` and `-` become `_`.
+- The rule id. It is not masked, because it is part of the finding rule and its fingerprint; the finding rule keeps its ASCII letters, digits, `.`, `_` and `-`, every other character becomes `_`, and the rule is cut to a bounded length.
 - The first location: the artefact URI and the start line. A `file:` URI or an absolute path counts when it lies under the checkout; any `uriBaseId` is read as the checkout root. Percent-encoding is decoded first. A path with a `..` segment, a URI with a query or a fragment (a literal `?` or `#`; the percent-encoded `%3F` and `%23` are file name characters), another URI scheme or a path outside the checkout is refused, and the run reports how many results were skipped.
+- The artefact path, decoded and made relative to the checkout, becomes the finding's `File` value. It is not masked, because it names the file that the finding, its fingerprint, the annotations and suppressions refer to. A path with a control character is refused, and any other path, including one that looks like a credential, reaches the artefacts unchanged.
 - Results the scanner marks as suppressed, and results of kind `pass` or `notApplicable`, are not findings.
 
 Code snippets, region text and rule help text in the SARIF file are not read, so the code a scanner quotes is not copied into the EIP artefacts, for a secret finding or any other. A secret that a scanner echoes in its message is hidden when it has a known credential shape; a secret with no recognisable shape is not, so also keep the matched text out of the scanner's report (for example with `--redact`).

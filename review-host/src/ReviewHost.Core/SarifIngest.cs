@@ -596,7 +596,7 @@ public static class SarifIngest
     /// </summary>
     internal static string Clean(string? value, int max)
     {
-        var stripped = PolicyLoader.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(value)).Trim();
+        var stripped = TextNormaliser.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(value)).Trim();
         var bounded = SarifWriter.BoundInput(stripped, Math.Max(max, IngestLimits.MaxMaskInputLength));
         var cutBeforeMask = bounded.Length < stripped.Length;
         var text = (cutBeforeMask && bounded.Length == 0 ? PolicySecretMasker.Mask : PolicySecretMasker.Hide(bounded)).Trim();

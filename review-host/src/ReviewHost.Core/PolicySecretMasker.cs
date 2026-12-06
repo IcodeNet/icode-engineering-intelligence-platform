@@ -52,7 +52,7 @@ public static class PolicySecretMasker
     {
         try
         {
-            var text = PolicyLoader.StripUnsafeCharacters(value).Trim();
+            var text = TextNormaliser.StripUnsafeCharacters(value).Trim();
             if (text.Length > 0 && KeyLike.IsMatch(keyName) && !NotSecret.IsMatch(text))
                 return Mask;
             text = ReplaceShapes(text);
@@ -69,7 +69,7 @@ public static class PolicySecretMasker
     {
         try
         {
-            return ReplaceShapes(PolicyLoader.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(text)));
+            return ReplaceShapes(TextNormaliser.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(text)));
         }
         catch (RegexMatchTimeoutException)
         {
@@ -84,6 +84,11 @@ public static class PolicySecretMasker
         return LongRun.Replace(text, match => IsMixed(match.ValueSpan) ? Mask : match.Value);
     }
 
+    /// <summary>True when the run holds at least one digit and at least one letter.</summary>
+    /// <remarks>
+    /// Every character that is not an ASCII digit counts as a letter. That is valid only because the run comes from <c>LongRun</c>,
+    /// which matches ASCII letters and digits and nothing else, so a non-digit in the run is always an ASCII letter.
+    /// </remarks>
     private static bool IsMixed(ReadOnlySpan<char> run)
     {
         bool digit = false, letter = false;

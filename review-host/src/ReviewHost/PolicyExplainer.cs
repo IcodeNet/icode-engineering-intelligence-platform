@@ -28,7 +28,7 @@ public static class PolicyExplainer
             policySetting = Path.GetFullPath(arguments.PolicyPath, cwd);
             if (!File.Exists(policySetting))
             {
-                error.WriteLine($"ReviewHost: the policy file was not found: {PolicyLoader.StripUnsafeCharacters(arguments.PolicyPath)}");
+                error.WriteLine($"ReviewHost: the policy file was not found: {TextNormaliser.StripUnsafeCharacters(arguments.PolicyPath)}");
                 return PolicyCommands.ExitRefused;
             }
         }
@@ -258,7 +258,7 @@ public static class PolicyExplainer
     private static string Bool(bool value) => value ? "true" : "false";
 
     private static string LayerLine(string path, string status) =>
-        string.IsNullOrEmpty(path) ? $"({status})" : $"{PolicyLoader.StripUnsafeCharacters(path)} ({status})";
+        string.IsNullOrEmpty(path) ? $"({status})" : $"{TextNormaliser.StripUnsafeCharacters(path)} ({status})";
 
     private static string OrganisationLine(PolicyComposition composition)
     {
