@@ -590,3 +590,88 @@ jobs:
             python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "artefacts/${f}"
             echo "${f} parses"
           done
+
+  # The differential signal: the released review (eip-review.yml, the newest release) guards the changing one. This job runs
+  # the pull request's own code once more, through the composite action, with the released review's policy
+  # (.github/eip/policy.yml, read from the base commit), so both reviews judge the change by the same rules; the self-test
+  # reviews above use the fixture policy and an organisation policy, which would make every difference a policy difference.
+  # The action posts no comment, uploads no SARIF and applies no label. The job then waits for the released review's run of
+  # the same head commit, downloads its findings and compares the two by fingerprint (.github/scripts/eip-differential.py).
+  # Advisory: the result goes to the job summary, and a difference or a missing released run never fails the job.
+  differential:
+    name: Differential signal (released and pull request reviews)
+    if: ${{ github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read           # check out the PR merge ref; read the review workflow file on the head and default branch
+      pull-requests: read      # list the pull request files for the caller-workflow-changed output of the action
+      actions: read            # list the released review's runs and download its findings artefact
+    steps:
+      - name: Checkout PR merge ref
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A failed run here leaves no findings file, which the compare step reports as a notice; the action job above is the
+      # check that the action works.
+      - name: Review with the pull request's code and the released review's policy
+        id: eip
+        continue-on-error: true
+        uses: ./
+        with:
+          eip-ref: ${{ github.event.pull_request.head.sha }}
+          policy-path: .github/eip/policy.yml
+          policy-source: base
+          advisory-only: "true"
+          artifact-prefix: eip-differential
+
+      - name: Wait for the released review and download its findings
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_REVIEW_WORKFLOW: .github/workflows/eip-review.yml
+          EIP_ARTEFACT: eip-released-findings
+          EIP_WAIT_SECONDS: "1200"
+          EIP_POLL_SECONDS: "30"
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/eip-differential"
+          python3 -I .github/scripts/eip-differential.py fetch \
+            --out "${RUNNER_TEMP}/eip-differential/released-findings.json" \
+            --status "${RUNNER_TEMP}/eip-differential/released-status.txt"
+
+      - name: Compare the findings and write the job summary
+        shell: bash
+        env:
+          CANDIDATE: ${{ steps.eip.outputs.findings-path }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          d="${RUNNER_TEMP}/eip-differential"
+          python3 -I .github/scripts/eip-differential.py compare \
+            --released "${d}/released-findings.json" \
+            --released-status "${d}/released-status.txt" \
+            --candidate "${CANDIDATE}" \
+            --markdown "${d}/differential.md" \
+            --json "${d}/differential.json" \
+            --head-sha "${HEAD_SHA}"
+          cat "${d}/differential.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the differential summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-differential-summary
+          path: |
+            ${{ runner.temp }}/eip-differential/differential.md
+            ${{ runner.temp }}/eip-differential/differential.json
+          if-no-files-found: ignore
+          retention-days: 14
