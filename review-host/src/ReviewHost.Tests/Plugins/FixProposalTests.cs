@@ -171,11 +171,29 @@ public class FixProposalTests
     [InlineData("deploy/.gitlab-ci.yml")]
     [InlineData("Jenkinsfile")]
     [InlineData("ci/Jenkinsfile.nightly")]
+    [InlineData("Azure-Pipelines.yml")]
+    [InlineData("azure-pipelines.yaml")]
+    [InlineData("build/azure-pipelines-release.yml")]
+    [InlineData("azure-pipelines.pr.YAML")]
+    [InlineData(".gitlab-ci.yaml")]
+    [InlineData("bitbucket-pipelines.yml")]
+    [InlineData(".circleci/config.yml")]
+    [InlineData("services/api/.circleci/jobs/test.yml")]
+    [InlineData(".CircleCI/config.yml")]
+    [InlineData(".travis.yml")]
+    [InlineData("web/.Travis.yml")]
     public void CiPipelineFiles_StayDenied_WhateverTheCiFilesList(string path)
     {
         foreach (var ciFiles in new[] { Array.Empty<string>(), new[] { "src/**" } })
             Assert.Equal(FixReasons.PathDenied, FixPaths.Check(path, new FixLimits { CiFiles = ciFiles }));
         Assert.DoesNotContain(FixPaths.BuiltInCiFiles, glob => glob.Contains("Jenkinsfile", StringComparison.Ordinal) || glob.Contains("pipelines", StringComparison.Ordinal) || glob.Contains("gitlab", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CiPipelineFiles_AreMatchedByNameOrFolder_NotByAPartOfAName()
+    {
+        foreach (var path in new[] { "docs/azure-pipelines.md", "src/travis.yml", "src/circleci/config.yml", "my-bitbucket-pipelines.yml" })
+            Assert.False(FixPaths.IsCiPipelineFile(path), path);
     }
 
     [Fact]

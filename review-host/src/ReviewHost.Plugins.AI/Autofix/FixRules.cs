@@ -117,7 +117,20 @@ public static class FixPaths
     /// CI pipeline definitions outside <c>.github/</c>. They are always denied, like workflows, so no <c>ai.autofix.ciFiles</c> list can release them:
     /// a pipeline file decides what CI runs with the repository's secrets.
     /// </summary>
-    public static readonly IReadOnlyList<string> CiPipelineFiles = ["azure-pipelines.yml", ".gitlab-ci.yml", "Jenkinsfile"];
+    public static readonly IReadOnlyList<string> CiPipelineFiles = [".gitlab-ci.yml", ".gitlab-ci.yaml", "bitbucket-pipelines.yml", ".travis.yml", "Jenkinsfile"];
+
+    /// <summary>True for a CI pipeline definition by name or folder, compared without regard to case in any folder: <see cref="CiPipelineFiles"/>,
+    /// <c>Jenkinsfile.*</c>, <c>azure-pipelines*.yml</c> and <c>azure-pipelines*.yaml</c>, and anything under a <c>.circleci</c> folder.</summary>
+    public static bool IsCiPipelineFile(string path)
+    {
+        var parts = path.Split('/');
+        var name = parts[^1];
+        return CiPipelineFiles.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || name.StartsWith("Jenkinsfile.", StringComparison.OrdinalIgnoreCase)
+            || (name.StartsWith("azure-pipelines", StringComparison.OrdinalIgnoreCase)
+                && (name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)))
+            || parts[..^1].Any(part => string.Equals(part, ".circleci", StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>The reason a fix may not change <paramref name="path"/>, or null when it may.</summary>
     public static string? Check(string path, FixLimits limits)
@@ -140,14 +153,13 @@ public static class FixPaths
         return path.Split('/').All(part => part.Length > 0 && part != "." && part != "..");
     }
 
-    /// <summary>True for anything under <c>.github/</c> (workflows and the policy), a <c>CODEOWNERS</c> file, a lockfile and a CI pipeline definition (<see cref="CiPipelineFiles"/>, and <c>Jenkinsfile.*</c>).</summary>
+    /// <summary>True for anything under <c>.github/</c> (workflows and the policy), a <c>CODEOWNERS</c> file, a lockfile and a CI pipeline definition (<see cref="IsCiPipelineFile"/>).</summary>
     public static bool IsDenied(string path)
     {
         var name = path[(path.LastIndexOf('/') + 1)..];
         return path.StartsWith(".github/", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "CODEOWNERS", StringComparison.OrdinalIgnoreCase)
             || Lockfiles.Contains(name, StringComparer.OrdinalIgnoreCase)
-            || CiPipelineFiles.Contains(name, StringComparer.OrdinalIgnoreCase)
-            || name.StartsWith("Jenkinsfile.", StringComparison.OrdinalIgnoreCase);
+            || IsCiPipelineFile(path);
     }
 }
