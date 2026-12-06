@@ -279,13 +279,13 @@ class RenderTests(unittest.TestCase):
     # Secret guard
 
     def test_a_patch_on_a_line_a_secret_finding_flags_is_never_suggested(self):
-        secret = finding(fid=FID2, rule="SecretScan", line=4, sourcePlugin="SecretScan")
-        skip = self.only_skip(self.payload(proposals([entry()]), findings=findings_doc([finding(), secret])))
+        flagged = finding(fid=FID2, rule="SecretScan", line=4, sourcePlugin="SecretScan")
+        skip = self.only_skip(self.payload(proposals([entry()]), findings=findings_doc([finding(), flagged])))
         self.assertEqual(skip["reason"], "secret-line")
 
     def test_an_ingested_secret_finding_without_a_line_guards_the_whole_file(self):
-        secret = finding(fid=FID2, rule="gitleaks", line=None, secret=True)
-        skip = self.only_skip(self.payload(proposals([entry()]), findings=findings_doc([finding(), secret])))
+        flagged = finding(fid=FID2, rule="gitleaks", line=None, secret=True)
+        skip = self.only_skip(self.payload(proposals([entry()]), findings=findings_doc([finding(), flagged])))
         self.assertEqual(skip["reason"], "secret-line")
 
     def test_an_entry_for_a_secret_finding_is_never_suggested(self):

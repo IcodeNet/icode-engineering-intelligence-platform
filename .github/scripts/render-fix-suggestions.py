@@ -55,7 +55,7 @@ MAX_LISTED = 50
 KIND = "eip-fix-suggestions"
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # Control characters other than tab, and the characters some languages read as line terminators (as FixProposal refuses them).
-UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f  ᅟᅠㅤﾠ]")
+UNSAFE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u115f\u1160\u3164\uffa0]")
 
 
 def _load(name, filename):
