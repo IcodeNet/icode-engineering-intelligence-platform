@@ -113,9 +113,11 @@ public class ArtefactSchemaTests : IDisposable
             Applied = true, Source = "acme-co/eip-policy@abc123:policy.yml", Sha256 = "dd44", LockViolation = "warn",
             LockPresets = new[] { "security" }, Locked = new[] { "gate" }, LockViolations = new[] { "gate.advisoryOnly" }
         };
-        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits,
+        var summary = RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits,
             new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 },
-            ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true)));
+            ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true));
+        RunSummaryWriter.Write(dir, summary);
+        DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, findings, advisory: false, includeDetails: true, baseRef: "main", runAttempt: "2", eventName: "pull_request"));
     }
 
     private void WriteMinimal()
@@ -126,7 +128,9 @@ public class ArtefactSchemaTests : IDisposable
         // The host writes routing.json on every run; this is the no-match case, an empty suggestedReviewers.
         ArtifactWriter.WriteRoutingJson(Path.Combine(dir, "routing.json"), new RoutingResult());
         BaselineStore.Write(dir, none, null);
-        RunSummaryWriter.Write(dir, RunSummaryWriter.Build(none, null, gatePassed: true));
+        var summary = RunSummaryWriter.Build(none, null, gatePassed: true);
+        RunSummaryWriter.Write(dir, summary);
+        DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, none, advisory: true, includeDetails: false));
     }
 
     public static IEnumerable<object[]> Artefacts() => new[]
@@ -134,7 +138,8 @@ public class ArtefactSchemaTests : IDisposable
         new object[] { "findings.json", "findings.schema.json" },
         new object[] { "run-summary.json", "run-summary.schema.json" },
         new object[] { "routing.json", "routing.schema.json" },
-        new object[] { "baseline.json", "baseline.schema.json" }
+        new object[] { "baseline.json", "baseline.schema.json" },
+        new object[] { "dashboard-record.json", "dashboard-record.schema.json" }
     };
 
     [Theory]
@@ -159,7 +164,8 @@ public class ArtefactSchemaTests : IDisposable
             ["findings.schema.json"] = ArtifactWriter.SchemaVersion,
             ["routing.schema.json"] = ArtifactWriter.SchemaVersion,
             ["run-summary.schema.json"] = summary.SchemaVersion,
-            ["baseline.schema.json"] = BaselineStore.SchemaVersion
+            ["baseline.schema.json"] = BaselineStore.SchemaVersion,
+            ["dashboard-record.schema.json"] = DashboardRecordWriter.SchemaVersion
         };
         foreach (var (file, version) in expected)
         {
@@ -206,7 +212,7 @@ public class ArtefactSchemaTests : IDisposable
     public void WrittenSchemaVersion_MatchesTheSchemaMajor()
     {
         WriteRich();
-        foreach (var (artefact, property) in new[] { ("findings.json", "schemaVersion"), ("routing.json", "schemaVersion"), ("baseline.json", "schemaVersion"), ("run-summary.json", "SchemaVersion") })
+        foreach (var (artefact, property) in new[] { ("findings.json", "schemaVersion"), ("routing.json", "schemaVersion"), ("baseline.json", "schemaVersion"), ("run-summary.json", "SchemaVersion"), ("dashboard-record.json", "schemaVersion") })
         {
             var schemaFile = artefact.Replace(".json", ".schema.json", StringComparison.Ordinal);
             using var schemaDoc = ReadJson(SchemaPath(schemaFile));

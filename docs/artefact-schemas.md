@@ -1,13 +1,14 @@
 # Artefact schemas
 
-Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the reporting module read. Four of them have a published JSON Schema (draft 2020-12) in the [`schemas/`](../schemas/findings.schema.json) folder of this repository. A consumer can validate what it reads, generate types from the schema, or read the schema as the field reference.
+Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the reporting module read. Five of them have a published JSON Schema (draft 2020-12) in the [`schemas/`](../schemas/findings.schema.json) folder of this repository. A consumer can validate what it reads, generate types from the schema, or read the schema as the field reference.
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.6 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.7 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.8 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.6 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
+| `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.0 |
 
 The baseline decisions file that `/eip dismiss` and `/eip accept` write is an input, not a run artefact; its schema is [`schemas/baseline-decisions.schema.json`](../schemas/baseline-decisions.schema.json) (version 1.1), and the Review Host validates the file against it ([Baseline decisions](baseline-decisions.md)).
 
@@ -23,7 +24,7 @@ The schemas describe the files exactly as the Review Host writes them, so the ca
 
 - `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix` and `decidedBy` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
 - `run-summary.json`: every property is PascalCase, at every level.
-- `routing.json` and `baseline.json`: lower camel case.
+- `routing.json`, `baseline.json` and `dashboard-record.json`: lower camel case.
 
 Property names are case-sensitive in the schemas. A property that does not apply is written as `null`, not left out, except `fix` (only when a finding has a fix) and `suggestions` (only when the policy sets `review.suggestions.enabled`). The schemas allow `null` where the writer can write it and list as `required` only what every run writes.
 

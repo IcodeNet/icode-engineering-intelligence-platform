@@ -134,7 +134,7 @@ With `eip-ref` set to the tag name, a moved tag moves the scripts and the binary
 
 | Input | Default | Effect |
 |-------|---------|--------|
-| `artifact-retention-days` | `14` | Days GitHub keeps the six review artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`, `-setup-status`), an integer from 1 to 90. The first step of the review job fails the run for any other value. The published baseline has its own retention input (section 10). |
+| `artifact-retention-days` | `14` | Days GitHub keeps the seven review artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-dashboard-record`, `-sarif`, `-setup-status`), an integer from 1 to 90. The first step of the review job fails the run for any other value. The published baseline has its own retention input (section 10). |
 
 - **Trend report.** The [trend report](wiki/Trend-report.md#retention) reads a 28-day window by default and can use only the runs whose artefacts still exist. A repository that runs it needs `artifact-retention-days` of 28 or more; 30 is recommended. With the default of 14 the report covers about the last 14 days.
 - **Cost.** Retained artefacts count against the repository's artefact storage. The review artefacts are small (usually under a megabyte per run), so a longer retention costs storage in proportion to the number of runs per day times the days kept; on a busy repository with a storage quota, raise it only as far as the trend window needs. A repository or organisation retention cap, if set, overrides a longer value.
@@ -473,7 +473,7 @@ Pin the third-party actions to full commit SHAs. Skip the SARIF and comment step
 | `policy-source` | `base` | `base` reads the policy from the pull request base commit as data; `head` reads the checkout's copy. Same rules as the workflow input. |
 | `advisory-only` | `"true"` | `"true"`: a failed gate does not fail the step. `"false"`: it does. |
 | `allow-head-policy-gating` | `"false"` | `"true"` accepts `policy-source: head` together with `advisory-only: "false"`, where the pull request's own policy decides the gate. Without it that combination fails the step early. |
-| `artifact-prefix` | `eip` | Prefix of the uploaded artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-sarif`). |
+| `artifact-prefix` | `eip` | Prefix of the uploaded artefacts (`-findings`, `-report`, `-routing`, `-run-summary`, `-dashboard-record`, `-sarif`). |
 | `upload-artifacts` | `"true"` | `"false"` leaves the upload to the caller. |
 | `build-comment` | `"false"` | `"true"` builds the comment body and risk label with `build-pr-comment.sh`. The action does not post it. |
 | `ingest-dir` | empty | Absolute directory of scanner SARIF files for the `ingest:` policy section. It must exist, lie under `$RUNNER_TEMP`, outside the checkout, and hold no symbolic links. |
@@ -495,7 +495,7 @@ The action reads the base and head commits from the pull request, or from the me
 | `caller-workflow-changed` | `true` when the pull request changes the caller workflow file (from `github.workflow_ref`), a file under `.github/workflows/` or `.github/eip/`, or the `policy-path` file; `false` when it does not; empty when the changed files could not be listed (for example a checkout without the base commit). With `build-comment`, the comment body starts with a warning when it is `true`. A signal for reviewers, not a control; see [the caller workflow change notice](wiki/Adoption-2-Enforce.md#the-caller-workflow-change-notice). |
 | `eip-commit` | Commit of the release tag, or `eip-ref`. |
 | `output-dir` | Directory of the artefacts, under `$RUNNER_TEMP`. |
-| `findings-path`, `report-path`, `sarif-path`, `routing-path`, `run-summary-path` | Path of each artefact the host wrote; empty for one it did not write. |
+| `findings-path`, `report-path`, `sarif-path`, `routing-path`, `run-summary-path`, `dashboard-record-path` | Path of each artefact the host wrote; empty for one it did not write. |
 | `comment-path`, `risk-label` | With `build-comment`: the comment body (it starts with `<!-- REVIEW_HOST_REPORT -->`) and `eip-risk-low`, `eip-risk-medium` or `eip-risk-high`. |
 
 With `advisory-only: "true"`, the step succeeds even when the Review Host crashes or rejects its configuration (exit status 2 or higher), and `gate-passed` is then empty. A follow-on step that enforces the gate treats an empty `gate-passed` as a failure, for example `if: steps.eip.outputs.gate-passed != 'true'`, and not only `== 'false'`.

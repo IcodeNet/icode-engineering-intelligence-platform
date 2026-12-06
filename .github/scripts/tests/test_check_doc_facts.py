@@ -19,7 +19,7 @@ SPEC.loader.exec_module(facts)
 
 COPIED = ["README.md", "AGENTS.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
-          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
+          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
 
 class Tree:
@@ -72,6 +72,17 @@ class FactsGuardTests(unittest.TestCase):
         self.assertEqual(tree.problems(), [])
         tree.edit("README.md", "since schema 1.2", "since schema 1.9")
         self.assertTrue(any("newer than" in p for p in tree.problems()))
+
+    def test_stale_version_in_the_artefact_schemas_table_is_reported(self):
+        tree = Tree(self)
+        tree.edit("docs/artefact-schemas.md", "run-summary.schema.json) | 1.8 |", "run-summary.schema.json) | 1.7 |")
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith("docs/artefact-schemas.md:") and "run-summary.json is listed as schema version 1.7" in p for p in problems), problems)
+
+    def test_missing_row_in_the_artefact_schemas_table_is_reported(self):
+        tree = Tree(self)
+        tree.edit("docs/artefact-schemas.md", "| `dashboard-record.json` |", "| `dashboard-record-file` |")
+        self.assertIn("docs/artefact-schemas.md: the artefact table has no row for dashboard-record.json", tree.problems())
 
     def test_workitems_workflow_input_missing_from_the_docs_is_reported(self):
         tree = Tree(self)

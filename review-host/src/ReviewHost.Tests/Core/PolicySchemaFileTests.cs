@@ -121,7 +121,7 @@ public class PolicySchemaFileTests
     public void SectionNames_AreTheTopLevelKeysExceptSchemaVersion()
     {
         Assert.DoesNotContain("schemaVersion", PolicySchema.SectionNames);
-        Assert.Equal(19, PolicySchema.SectionNames.Count);
+        Assert.Equal(20, PolicySchema.SectionNames.Count);
         Assert.Contains("paths", PolicySchema.SectionNames);
         Assert.Contains("ingest", PolicySchema.SectionNames);
         Assert.Contains("customRules", PolicySchema.SectionNames);
@@ -130,6 +130,7 @@ public class PolicySchemaFileTests
         Assert.Contains("review", PolicySchema.SectionNames);
         Assert.Contains("report", PolicySchema.SectionNames);
         Assert.Contains("prHygiene", PolicySchema.SectionNames);
+        Assert.Contains("dashboard", PolicySchema.SectionNames);
     }
 
     [Fact]

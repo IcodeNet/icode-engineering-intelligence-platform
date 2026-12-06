@@ -104,7 +104,7 @@ on:
         default: 30
         type: number
       artifact-retention-days:
-        description: "Days GitHub keeps the artefacts of a review run (findings, report, routing, run summary, SARIF and setup status), an integer from 1 to 90; any other value fails the run early. The default of 14 keeps storage use low. The trend report reads a 28-day window by default, so a repository that runs it needs 28 or more (30 is recommended); with less, the report covers only the runs that remain. Longer retention uses more artefact storage. The published baseline has its own input, baseline-retention-days. Applies to pull request and merge queue runs."
+        description: "Days GitHub keeps the artefacts of a review run (findings, report, routing, run summary, dashboard record, SARIF and setup status), an integer from 1 to 90; any other value fails the run early. The default of 14 keeps storage use low. The trend report reads a 28-day window by default, so a repository that runs it needs 28 or more (30 is recommended); with less, the report covers only the runs that remain. Longer retention uses more artefact storage. The published baseline has its own input, baseline-retention-days. Applies to pull request and merge queue runs."
         required: false
         default: 14
         type: number
@@ -855,7 +855,7 @@ jobs:
         if: ${{ inputs.eip-ref != '' && always() }}
         shell: bash
         run: |
-          for f in findings.json report.md results.sarif routing.json run-summary.json; do
+          for f in findings.json report.md results.sarif routing.json run-summary.json dashboard-record.json; do
             if [[ -f ".eip-out/${f}" ]]; then
               cp ".eip-out/${f}" "${f}"
             else
@@ -939,6 +939,16 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-run-summary
           path: run-summary.json
+          retention-days: ${{ inputs.artifact-retention-days }}
+          if-no-files-found: ignore
+
+      # dashboard-record.json: one compact record of the run for dashboards (docs/dashboard-record.md)
+      - name: Upload dashboard-record artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.artifact-prefix }}-dashboard-record
+          path: dashboard-record.json
           retention-days: ${{ inputs.artifact-retention-days }}
           if-no-files-found: ignore
 
