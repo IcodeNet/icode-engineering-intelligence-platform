@@ -1,9 +1,10 @@
-# EIP dashboard issue (steps 1 and 2 of docs/design/eip-dashboard-issue.md), as a reusable workflow.
+# EIP dashboard issue (steps 1 to 3 of docs/design/eip-dashboard-issue.md), as a reusable workflow.
 #
 # A caller needs one small file: docs/dashboard-issue-template.yml. It runs on a schedule and by hand
 # (workflow_dispatch). This workflow checks out EIP at eip-ref outside the caller's checkout, scores the caller
 # repository with EIP's default_report.py, reads the dashboard records of the review caller's runs in a lookback window
-# (validated and bound to their runs as the dashboard aggregate does) and the open pull requests, and keeps ONE living
+# (validated and bound to their runs as the dashboard aggregate does), the open pull requests, the EIP version that the
+# caller workflows on the default branch pin against the latest EIP release, and the setup checks, and keeps ONE living
 # status issue up to date with .github/scripts/eip-dashboard-issue.py: found or created under the ownership rules,
 # reopened when closed, its label
 # added again when missing, edited only when its content changes, pinned when created or reopened (best effort).
@@ -16,9 +17,11 @@
 # The calling workflow grants these permissions. A called workflow's job permissions are fixed: a job that asks for
 # more than its caller grants fails the whole run at startup, even when an input or an `if` would skip it, so the four
 # scopes below cannot be made optional and the caller template grants all four:
-#   contents: read        checks out the repository
+#   contents: read        checks out the repository and reads the workflow files on the default branch; the push
+#                         rulesets need no more (classic branch protection is not readable, so that check says unknown)
 #   issues: write         creates the label, creates, edits, reopens and pins the issue, comments on duplicates
-#   actions: read         lists the review workflow's runs and downloads their dashboard-record artefacts
+#   actions: read         lists the review workflow's runs and downloads their dashboard-record artefacts, and lists
+#                         the baseline artefacts
 #   pull-requests: read   lists the open pull requests
 name: EIP Dashboard Issue (Reusable)
 
@@ -141,6 +144,9 @@ jobs:
           REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
           ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           LOOKBACK_DAYS: ${{ inputs.lookback-days }}
+          # Step 3: the caller workflow files are read on the default branch, and the EIP releases from eip-repository.
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null

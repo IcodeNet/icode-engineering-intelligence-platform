@@ -11,6 +11,7 @@ on:
       - .github/workflows/eip-dashboard-issue-self-test.yml
       - .github/scripts/eip-dashboard-issue.py
       - .github/scripts/eip_markdown.py
+      - .github/scripts/eip_dashboard_setup.py
       - .github/scripts/eip-dashboard-aggregate.py
       - .github/scripts/eip-gh-host.sh
       - schemas/dashboard-record.schema.json
@@ -69,6 +70,8 @@ jobs:
           grep -Eq '^<summary><b>Repo health: [0-9]+/100</b>' "${body}" || { echo "::error::no repo health summary line"; exit 1; }
           grep -Eq '^<summary><b>Open pull requests: [0-9]+ open' "${body}" || { echo "::error::no open pull requests section"; exit 1; }
           grep -Eq '^Review data: ' "${body}" || { echo "::error::no review data line"; exit 1; }
+          grep -Eq '^<summary><b>EIP version: ' "${body}" || { echo "::error::no EIP version section"; exit 1; }
+          grep -Eq '^<summary><b>Setup checks: ' "${body}" || { echo "::error::no setup checks section"; exit 1; }
           if grep -Eq '^\s*([-*+]|[0-9]+[.)])\s+\[[ xX]\]' "${body}"; then echo "::error::the body has a checkbox"; exit 1; fi
           [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::the body is over 60000 bytes"; exit 1; }
           [[ "${DRY_RUN}" == "true" && -z "${ISSUE_URL}" ]] || { echo "::error::a dry run wrote an issue: ${ISSUE_URL}"; exit 1; }

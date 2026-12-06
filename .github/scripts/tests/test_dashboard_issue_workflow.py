@@ -66,6 +66,8 @@ class WorkflowTests(unittest.TestCase):
         collect = next(s for s in JOB["steps"] if s.get("name") == "Read the review records")
         self.assertEqual(collect["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertEqual(collect["env"]["REVIEW_WORKFLOW"], "${{ inputs.review-workflow }}")
+        self.assertEqual(collect["env"]["DEFAULT_BRANCH"], "${{ github.event.repository.default_branch }}")
+        self.assertEqual(collect["env"]["EIP_REPOSITORY"], "${{ inputs.eip-repository }}")
         self.assertIn("eip_gh_host_setup", collect["run"])
         publish = next(s for s in JOB["steps"] if s.get("id") == "publish")
         self.assertEqual(publish["env"]["EVENT_NAME"], "${{ github.event_name }}")
