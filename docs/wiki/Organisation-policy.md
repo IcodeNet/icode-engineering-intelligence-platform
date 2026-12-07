@@ -88,6 +88,21 @@ Before the repository policy is merged, the host removes every locked key from i
 
 A lock freezes a value; it does not choose it. The value that applies is the organisation value, else the base value, and the base policy is advisory (`gate.advisoryOnly: true`) with inline markers on. Set the values you rely on in the organisation policy, as in the example above.
 
+### Lock the mode of a pull request rule
+
+Each [PR hygiene](Policy-cookbook.md#pr-hygiene) rule has a `mode`: `off`, `warning` (reported, never blocks a merge) or `error` (blocks a gating run whatever its severity); see [Modes](Policy-cookbook.md#modes). To make every repository run a rule in one mode, set the mode in the organisation policy and lock it:
+
+```yaml
+locked:
+  - prHygiene.title.mode
+  - prHygiene.linkedWorkItem.mode
+prHygiene:
+  title: { mode: error, minLength: 12 }
+  linkedWorkItem: { mode: warning }
+```
+
+A repository can still set the rule's other keys, such as `prHygiene.title.minLength`, unless those are locked too. A repository that sets a locked `mode` commits a violation ([What a violation causes](#what-a-violation-causes)). Lock the `mode` and not only `enabled`: when a repository sets `mode`, `mode` decides and `enabled` is ignored, so a lock on `enabled` alone does not hold a rule on.
+
 ### Lock presets
 
 `lockPresets: [security]` locks the keys through which a repository policy can switch off or weaken the checks the organisation relies on:

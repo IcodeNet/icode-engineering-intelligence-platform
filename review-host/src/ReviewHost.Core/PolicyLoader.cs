@@ -1080,7 +1080,8 @@ public static class PolicyLoader
 
     /// <summary>
     /// Loads the <c>prHygiene</c> section: the <c>title</c>, <c>description</c> and <c>linkedWorkItem</c> rules about the pull request itself.
-    /// Each rule is off unless its <c>enabled</c> is true, so a missing file, section or rule gives a config with every rule off and no warnings.
+    /// Each rule is off unless its <c>mode</c> is <c>warning</c> or <c>error</c>, or, without <c>mode</c>, its <c>enabled</c> is true
+    /// (<see cref="ReadHygieneMode"/>), so a missing file, section or rule gives a config with every rule off and no warnings.
     /// A value that cannot be used (a <c>minLength</c> that is not a whole number from 0 to <see cref="PrHygieneLimits.MaxMinLength"/>, an unknown severity,
     /// a pattern that is missing, too long or not valid, a required line that is empty or too long, too many entries) is reported in
     /// <see cref="PrHygieneConfig.Warnings"/> and the default is used, or the entry is skipped; the rule still runs.
@@ -1095,7 +1096,7 @@ public static class PolicyLoader
 
         var warnings = new List<string>();
         var title = new PrTitleRule();
-        if (AsMap(section, "title") is { } t && GetBool(t, "enabled", false))
+        if (AsMap(section, "title") is { } t && ReadHygieneMode(t, "prHygiene.title", warnings) is (true, var titleMode))
         {
             Regex? pattern = null;
             if (GetString(t, "pattern") is { } patternText && patternText.Length > 0)
@@ -1103,6 +1104,7 @@ public static class PolicyLoader
             title = new PrTitleRule
             {
                 Enabled = true,
+                Mode = titleMode,
                 MinLength = ReadMinLength(t, "prHygiene.title", PrHygieneLimits.DefaultTitleMinLength, warnings),
                 Pattern = pattern,
                 Severity = ReadHygieneSeverity(t, "prHygiene.title", warnings)
@@ -1110,7 +1112,7 @@ public static class PolicyLoader
         }
 
         var description = new PrDescriptionRule();
-        if (AsMap(section, "description") is { } d && GetBool(d, "enabled", false))
+        if (AsMap(section, "description") is { } d && ReadHygieneMode(d, "prHygiene.description", warnings) is (true, var descriptionMode))
         {
             var lines = new List<string>();
             var raw = GetList(d, "requiredLines") ?? new List<object>();
@@ -1132,6 +1134,7 @@ public static class PolicyLoader
             description = new PrDescriptionRule
             {
                 Enabled = true,
+                Mode = descriptionMode,
                 MinLength = ReadMinLength(d, "prHygiene.description", PrHygieneLimits.DefaultDescriptionMinLength, warnings),
                 RequiredLines = lines,
                 Severity = ReadHygieneSeverity(d, "prHygiene.description", warnings)
@@ -1139,7 +1142,7 @@ public static class PolicyLoader
         }
 
         var linked = new PrLinkedWorkItemRule();
-        if (AsMap(section, "linkedWorkItem") is { } w && GetBool(w, "enabled", false))
+        if (AsMap(section, "linkedWorkItem") is { } w && ReadHygieneMode(w, "prHygiene.linkedWorkItem", warnings) is (true, var linkedMode))
         {
             var patterns = new List<Regex>();
             var raw = GetList(w, "patterns") ?? new List<object>();
@@ -1156,6 +1159,7 @@ public static class PolicyLoader
             linked = new PrLinkedWorkItemRule
             {
                 Enabled = true,
+                Mode = linkedMode,
                 Patterns = patterns,
                 Severity = ReadHygieneSeverity(w, "prHygiene.linkedWorkItem", warnings)
             };
@@ -1175,6 +1179,46 @@ public static class PolicyLoader
             Dictionary<string, object> stringMap => stringMap.ToDictionary(kv => (object)kv.Key, kv => kv.Value),
             _ => null
         };
+    }
+
+    /// <summary>The values of <c>prHygiene.&lt;rule&gt;.mode</c>, lower case. The loader ignores case.</summary>
+    public static IReadOnlyList<string> HygieneModeNames { get; } = ["off", "warning", "error"];
+
+    /// <summary>
+    /// Whether a <c>prHygiene</c> rule runs, and how its findings gate. <c>mode</c> decides when it is set: <c>off</c> turns the rule off, <c>warning</c> and
+    /// <c>error</c> turn it on. Without <c>mode</c> the older key applies: <c>enabled: true</c> runs the rule with findings that gate by their severity
+    /// (<see cref="PrCheckMode.BySeverity"/>), and <c>enabled: false</c> or no <c>enabled</c> is off. A <c>mode</c> that is not one of
+    /// <see cref="HygieneModeNames"/> is reported and ignored, so <c>enabled</c> applies. When <c>mode</c> and <c>enabled</c> disagree (for example
+    /// <c>mode: error</c> with <c>enabled: false</c>), <c>mode</c> wins and the conflict is reported.
+    /// </summary>
+    internal static (bool Enabled, PrCheckMode Mode) ReadHygieneMode(Dictionary<object, object> rule, string loc, List<string> warnings)
+    {
+        var enabledText = GetString(rule, "enabled");
+        var enabled = ParseBool(enabledText, false, out _);
+        if (GetString(rule, "mode") is not { } modeText)
+            return (enabled, PrCheckMode.BySeverity);
+
+        var modeName = modeText.Trim().ToLowerInvariant();
+        (bool Enabled, PrCheckMode Mode)? chosen = modeName switch
+        {
+            "off" => (false, PrCheckMode.BySeverity),
+            "warning" => (true, PrCheckMode.Warning),
+            "error" => (true, PrCheckMode.Error),
+            _ => null
+        };
+        if (chosen == null)
+        {
+            var fallback = enabled ? "the rule runs because enabled is true, and its findings gate by their severity" : "the rule is off because enabled is not true";
+            warnings.Add($"{loc}.mode: '{SanitiseForMessage(modeText)}' is not off, warning or error; ignored, so {fallback}");
+            return (enabled, PrCheckMode.BySeverity);
+        }
+        if (enabledText != null && enabled != chosen.Value.Enabled)
+        {
+            var state = chosen.Value.Enabled ? "on" : "off";
+            var enabledName = enabled ? "true" : "false";
+            warnings.Add($"{loc}: mode '{modeName}' and enabled: {enabledName} disagree; mode wins, so the rule is {state}. Remove {loc}.enabled");
+        }
+        return chosen.Value;
     }
 
     private static int ReadMinLength(Dictionary<object, object> rule, string loc, int defaultValue, List<string> warnings)

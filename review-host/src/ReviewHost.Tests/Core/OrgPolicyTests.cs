@@ -259,6 +259,30 @@ public class OrgPolicyTests : IDisposable
     }
 
     [Fact]
+    public void Lock_OnAPrHygieneMode_KeepsTheOrganisationMode()
+    {
+        var effective = Compose(
+            null,
+            """
+            locked:
+              - prHygiene.title.mode
+            prHygiene:
+              title: { mode: error }
+            """,
+            """
+            prHygiene:
+              title: { mode: warning, minLength: 20 }
+            """,
+            out var violations);
+
+        var config = PolicyLoader.LoadPrHygiene(effective);
+        Assert.Equal(PrCheckMode.Error, config.Title.Mode);
+        Assert.Equal(20, config.Title.MinLength);               // a key that is not locked still applies
+        Assert.Equal(new[] { "prHygiene.title.mode" }, violations.ToArray());
+        Assert.Empty(OrgPolicyLayer.GetLockWarnings(new[] { "prHygiene.title.mode", "prHygiene.description.mode", "prHygiene.linkedWorkItem.mode" }));
+    }
+
+    [Fact]
     public void Lock_OnAKey_KeepsTheBaseValueWhenTheOrganisationSetsNone()
     {
         var effective = Compose(

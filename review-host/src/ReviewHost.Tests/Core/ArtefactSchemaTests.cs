@@ -60,6 +60,11 @@ public class ArtefactSchemaTests : IDisposable
             Id = "SarifIngest-gitleaks.generic-api-key", Severity = Severity.Major, Rule = "gitleaks.generic-api-key", Message = "Possible credential.",
             File = "src/Config.cs", Category = "Ingest", Line = 3, FingerprintV2 = "fedcba9876543210fedcba9876543210", SourcePlugin = "SarifIngest",
             Status = FindingStatus.New, IsSecret = true
+        },
+        new Finding
+        {
+            Id = "PrHygiene-TitleTooShort", Severity = Severity.Minor, Rule = "PrHygiene-Title", Message = "The pull request title has 3 characters; the policy asks for at least 10.",
+            File = "", Category = "Governance", Confidence = 1.0, FingerprintV2 = "abcdefabcdefabcdefabcdefabcdef01", SourcePlugin = "PrHygiene", Status = FindingStatus.New, BlocksAtAnySeverity = true
         }
     };
 

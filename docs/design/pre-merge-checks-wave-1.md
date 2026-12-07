@@ -1,6 +1,6 @@
 # Pre-merge checks, wave 1 (design note)
 
-> **Status: plan.** Nothing on this page is built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
+> **Status: plan, partly built.** Pull request 1 of the [order of small pull requests](#order-of-small-pull-requests) is built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)). The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
 
 Wave 1 is the first group of these additions, agreed as one set. Its eight items are:
 

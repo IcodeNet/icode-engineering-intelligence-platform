@@ -142,7 +142,7 @@ public class ArtifactWriterTests : IDisposable
     [Fact]
     public void Write_SchemaVersion_Is13()
     {
-        Assert.Equal("1.6", ArtifactWriter.SchemaVersion);
+        Assert.Equal("1.7", ArtifactWriter.SchemaVersion);
     }
 
     [Fact]
@@ -290,7 +290,7 @@ public class ArtifactWriterTests : IDisposable
         ArtifactWriter.Write(_outputDir, new[] { withFix, without });
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDir, "findings.json")));
-        Assert.Equal("1.6", doc.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.Equal("1.7", doc.RootElement.GetProperty("schemaVersion").GetString());
         var findings = doc.RootElement.GetProperty("findings");
         var fix = findings[0].GetProperty("fix");
         Assert.Equal(4, fix.GetProperty("startLine").GetInt32());

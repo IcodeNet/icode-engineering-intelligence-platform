@@ -123,7 +123,7 @@ A result of a dedicated secret scanner (Gitleaks, TruffleHog, detect-secrets, Gi
 - `gate.newFindingsOnly` does not exempt it when it is in the baseline;
 - no fix or suggestion is written on its line.
 
-`findings.json` marks it with `secret: true` (schema 1.6). A result is a secret finding when any of these holds:
+`findings.json` marks it with `secret: true` (since schema 1.6). A result is a secret finding when any of these holds:
 
 1. the source sets `secrets: true`;
 2. the source name or the SARIF `tool.driver.name` is a known secret scanner: after removing everything but letters and digits and lower-casing, it is or contains `gitleaks`, `trufflehog` or `secret` (so `Gitleaks-pr`, `detect-secrets` and `github-secret-scanning` match);

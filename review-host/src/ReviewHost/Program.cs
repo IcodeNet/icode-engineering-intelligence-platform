@@ -489,7 +489,11 @@ if (orgBlocksRun)
 
 if (!passed)
 {
-    Console.Error.WriteLine($"EIP gate failed: worst severity >= {gate.FailThreshold}");
+    // A PrHygiene rule in error mode blocks at any severity, so the message names it when one of its findings blocks.
+    var errorModeBlocks = findings.Any(f => f.BlocksAtAnySeverity && GateLogic.Blocks(f, gate, advisoryOnlyPlugins));
+    Console.Error.WriteLine(errorModeBlocks
+        ? $"EIP gate failed: a pull request rule in error mode (prHygiene.<rule>.mode: error) reported a problem, or a finding is at or above {gate.FailThreshold}"
+        : $"EIP gate failed: worst severity >= {gate.FailThreshold}");
     return 1;
 }
 

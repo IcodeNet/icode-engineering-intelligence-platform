@@ -6,8 +6,9 @@ namespace ReviewHost.Core;
 /// <summary>
 /// Gate evaluation: compare worst finding severity to policy threshold (PRD §9).
 /// Findings from AI plugins (<see cref="AIPluginNames"/>), EIP's own configuration findings
-/// (<see cref="ConfigurationRule"/>) and findings marked <see cref="Finding.Advisory"/> (an advisory ingest source) never gate, whatever the policy says.
+/// (<see cref="ConfigurationRule"/>) and findings marked <see cref="Finding.Advisory"/> (an advisory ingest source, or a PrHygiene rule in <c>warning</c> mode) never gate, whatever the policy says.
 /// With <see cref="GateConfig.NewFindingsOnly"/> a finding whose status is <see cref="FindingStatus.Existing"/> is also excluded, except secret findings (<see cref="SecretFindings.IsSecret"/>: <see cref="SecretScanPluginName"/> and ingested secret-scanner results) and findings marked <see cref="Finding.AlwaysGates"/>; the other exclusions still apply.
+/// A finding marked <see cref="Finding.BlocksAtAnySeverity"/> (a PrHygiene rule in <c>error</c> mode) skips both the severity test and the "new findings only" exemption; the other exclusions still apply.
 /// </summary>
 public static class GateLogic
 {
@@ -34,14 +35,19 @@ public static class GateLogic
     /// <summary>
     /// Returns true when the finding alone fails the gate: the gate is not advisory only, the finding is not suppressed, it counts by its source
     /// (<see cref="IsGating"/>), <see cref="GateConfig.NewFindingsOnly"/> does not exempt it, and its severity is at or above <see cref="GateConfig.FailThreshold"/>.
+    /// A finding marked <see cref="Finding.BlocksAtAnySeverity"/> (a PrHygiene rule in <c>error</c> mode) needs only the first three: the severity test and the
+    /// "new findings only" exemption are skipped for it.
     /// <see cref="Passes"/> fails exactly when one finding blocks, and the "Pre-merge checks" block of report.md uses the same test, so they cannot drift.
     /// </summary>
-    public static bool Blocks(Finding finding, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames = null) =>
-        !gate.AdvisoryOnly
-        && !finding.IsSuppressed
-        && IsGating(finding, advisoryOnlyPluginNames)
-        && (!gate.NewFindingsOnly || finding.Status != FindingStatus.Existing || SecretFindings.IsSecret(finding) || finding.AlwaysGates)
-        && (int)finding.Severity >= (int)gate.FailThreshold;
+    public static bool Blocks(Finding finding, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames = null)
+    {
+        if (gate.AdvisoryOnly || finding.IsSuppressed || !IsGating(finding, advisoryOnlyPluginNames))
+            return false;
+        if (finding.BlocksAtAnySeverity)
+            return true;
+        return (!gate.NewFindingsOnly || finding.Status != FindingStatus.Existing || SecretFindings.IsSecret(finding) || finding.AlwaysGates)
+            && (int)finding.Severity >= (int)gate.FailThreshold;
+    }
 
     /// <summary>
     /// Returns true when the finding can count towards the gate by its source: it is not from an AI plugin,
