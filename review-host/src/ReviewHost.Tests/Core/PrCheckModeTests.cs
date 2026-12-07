@@ -344,7 +344,7 @@ public class PrCheckModeTests : IDisposable
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "schemas", "findings.schema.json")));
         Assert.Equal(ArtifactWriter.SchemaVersion, doc.RootElement.GetProperty("x-eip-schemaVersion").GetString());
-        var item = doc.RootElement.GetProperty("properties").GetProperty("findings").GetProperty("items");
+        var item = doc.RootElement.GetProperty("$defs").GetProperty("finding");
         Assert.Equal("boolean", item.GetProperty("properties").GetProperty("blocksAtAnySeverity").GetProperty("type").GetString());
         if (item.TryGetProperty("required", out var required))
             Assert.DoesNotContain(required.EnumerateArray(), r => r.GetString() == "blocksAtAnySeverity");
