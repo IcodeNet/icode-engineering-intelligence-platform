@@ -304,7 +304,10 @@ public class MergeRiskTests : IDisposable
             F("config", Severity.Major, rule: GateLogic.ConfigurationRule, plugin: null),
             F("PrHygiene-TitleTooShort", Severity.Major, rule: PrHygieneSkill.TitleRule, plugin: PrHygieneSkill.PluginName),
         };
-        Assert.Equal("Minimal", Build(findings).Level);
+        // Under a Blocker threshold none of them fails the gate, so only the counting decides: none of them counts.
+        Assert.Equal("Minimal", Build(findings, gate: BlockerGate).Level);
+        // Under a Major threshold the active PR hygiene finding fails the gate, and a failed gate is never below High.
+        Assert.Equal("High", Build(findings, gate: MajorGate).Level);
     }
 
     [Fact]
