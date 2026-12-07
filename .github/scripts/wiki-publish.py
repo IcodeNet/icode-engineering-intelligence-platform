@@ -25,9 +25,13 @@ What the script does:
     Every symbolic link in the checkout is removed first, so a write never goes through one to a file outside the
     checkout. The .git folder of the checkout is never touched.
 
-Limits: links in HTML (<a href>, <img src>), links that span more than one line, link targets with a space or a ")" that are
-not written inside <...>, and inline code written with two or more backticks are not rewritten. Such links keep their
-repository form and may not work in the wiki.
+Limits: these links keep their repository form and may not work in the wiki:
+  - links in HTML (<a href>, <img src>), links that span more than one line, and link targets with a space or a ")" that
+    are not written inside <...>: they are not rewritten;
+  - a link inside a fenced code block (``` or ~~~) that is indented by 4 or more spaces, as a code block inside a list item
+    often is: the script does not see the block as code, so the link is rewritten and the code shown in the wiki changes;
+  - a reference-style image (![text][label] with its target on a [label]: line): the [label]: line becomes a blob link (the
+    GitHub page of the file) instead of a raw link (the file itself), so the image does not show.
 
 It does not commit or push: the workflow does, only when something changed. Standard library only.
 
@@ -42,7 +46,8 @@ import sys
 from pathlib import Path
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-INLINE_CODE = re.compile(r"(?<!`)`[^`\n]+`(?!`)")
+# A code span: a run of backticks, then text up to a run of exactly as many backticks (``a `b` c`` is one span).
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 LINK = re.compile(r"(!?)(\[(?:[^\]\\]|\\.)*\])\(\s*(<[^>]*>|[^)\s]*)((?:\s+\"[^\"]*\")?)\s*\)")
 REFDEF = re.compile(r"^( {0,3}\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*)(<[^>]*>|\S+)(.*)$")
 LIST_ITEM = re.compile(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
@@ -100,7 +105,7 @@ class WikiLinks:
             if page is not None:
                 if page != name[:-3]:
                     self.warn(f"the link {value} names the page {page} in another letter case; it is published as {page}")
-                return page + suffix
+                return f"<{page}{suffix}>" if wrapped else page + suffix
         if joined == ".":
             kind, joined = "tree", ""
         elif image:

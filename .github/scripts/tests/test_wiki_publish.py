@@ -137,6 +137,31 @@ class LinkRewritingEdges(unittest.TestCase):
         for text in ("[^1]: FAQ.md", "[x]: https://example.com/FAQ.md", "```\n[faq]: FAQ.md\n```", "Text\n\n    [faq]: FAQ.md"):
             self.assertEqual(self.rewrite(text), text)
 
+    def test_code_written_with_two_or_more_backticks_is_left_alone(self):
+        self.assertEqual(self.rewrite("Use ``[q](../quickstart.md)`` here"), "Use ``[q](../quickstart.md)`` here")
+        self.assertEqual(self.rewrite("``a `[f](FAQ.md)` b`` then [f](FAQ.md)"), "``a `[f](FAQ.md)` b`` then [f](FAQ)")
+        self.assertEqual(self.rewrite("```[f](FAQ.md)``` and [g](FAQ.md)"), "```[f](FAQ.md)``` and [g](FAQ)")
+        # A run of backticks closes a span only when it is exactly as long as the opening run.
+        self.assertEqual(self.rewrite("`a``[f](FAQ.md)`` b` [g](FAQ.md)"), "`a``[f](FAQ.md)`` b` [g](FAQ)")
+        # Backticks that never close are plain text, so the link after them is rewritten.
+        self.assertEqual(self.rewrite("unclosed `` [f](FAQ.md)"), "unclosed `` [f](FAQ)")
+
+    def test_a_page_link_inside_angle_brackets_keeps_them(self):
+        links = wp.WikiLinks("docs/wiki", self.repo.root, {"Home", "Release notes"}, BASE, "master", warn=self.warnings.append)
+        self.assertEqual(links.rewrite("[r](<Release notes.md>)"), "[r](<Release notes>)")
+        self.assertEqual(links.rewrite("[r](<Release notes.md#top>)"), "[r](<Release notes#top>)")
+        self.assertEqual(links.rewrite("[r]: <Release notes.md>"), "[r]: <Release notes>")
+        self.assertEqual(links.rewrite("[r](<../wiki/Home.md>)"), "[r](<Home>)")
+
+    def test_a_fence_indented_four_spaces_in_a_list_item_is_a_known_limit(self):
+        text = "1. Run it:\n\n    ```bash\n    [f](FAQ.md)\n    ```"
+        self.assertEqual(self.rewrite(text), "1. Run it:\n\n    ```bash\n    [f](FAQ)\n    ```")
+
+    def test_a_reference_style_image_is_a_known_limit_and_gets_a_blob_link(self):
+        self.assertEqual(self.rewrite("![flow][f]\n\n[f]: ../images/flow.png"),
+                         f"![flow][f]\n\n[f]: {BASE}/blob/master/docs/images/flow.png")
+        self.assertEqual(self.rewrite("![flow](../images/flow.png)"), f"![flow]({BASE}/raw/master/docs/images/flow.png)")
+
     def test_html_links_are_a_known_limit_and_left_as_written(self):
         text = '<a href="FAQ.md">FAQ</a> and <img src="../images/flow.png">'
         self.assertEqual(self.rewrite(text), text)
