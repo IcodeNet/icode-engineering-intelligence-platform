@@ -3,7 +3,7 @@
 
 Usage: default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
                          [--flow-snapshot FILE [--week-json FILE] [--stuck-after-days N]
-                          [--review-verdict-pattern REGEX] [--exclude-author-reviews] [--docs-url URL]]
+                          [--exclude-author-reviews] [--docs-url URL]]
 
 Inspects the checked-out repository with simple, deterministic, language-agnostic checks and
 prints the report to standard output. Line 1 of the Markdown report is the issue title
@@ -256,7 +256,9 @@ def _flow_body(report, week, flow, escape, docs_url):
     hygiene = ["## Repo hygiene", "", f"Repo hygiene score: {score_text(report['score'])}", "",
                "| Category | Score |", "| --- | --- |"]
     hygiene += [f"| {c['name']} | {score_text(c['score'])} |" for c in report["categories"]]
-    hygiene += ["", "Each category has a detail comment below. Checks are deterministic and run on the checked-out files only.", ""]
+    hygiene += ["", "Each category has a detail comment below. Checks are deterministic and run on the checked-out files only. "
+                "CI stands for continuous integration: the automatic build and test runs, here the workflows in "
+                "`.github/workflows`.", ""]
     return "\n".join([f"# {title}", "", flow.render_sections(week, escape, docs_url), "\n".join(hygiene), flow.hidden_block(week)])
 
 
@@ -268,7 +270,6 @@ def main(argv):
     parser.add_argument("--flow-snapshot", help="delivery flow snapshot from delivery_flow.py collect (adds delivery flow)")
     parser.add_argument("--week-json", help="with --flow-snapshot: write the week's numbers (eip-repo-health-week) here")
     parser.add_argument("--stuck-after-days", type=int, default=5, help="an open pull request older than this is stuck (1 to 90)")
-    parser.add_argument("--review-verdict-pattern", default="", help="regular expression with a group named verdict")
     parser.add_argument("--exclude-author-reviews", action="store_true", help="ignore reviews and verdicts by the author")
     parser.add_argument("--docs-url", default=DOCS_URL, help="the page the report links to for its rules")
     args = parser.parse_args(argv[1:])
@@ -278,8 +279,7 @@ def main(argv):
             write_details(report, pathlib.Path(args.details_dir))
         if args.flow_snapshot is not None and args.format == "markdown":
             flow = _load("delivery_flow", HERE / "delivery_flow.py")
-            options = flow.options_from(args.stuck_after_days, args.review_verdict_pattern, args.exclude_author_reviews,
-                                        log=lambda message: print(message, file=sys.stderr))
+            options = flow.options_from(args.stuck_after_days, "", args.exclude_author_reviews)
             body, week = flow_report(report, flow.load_snapshot(args.flow_snapshot), options, args.docs_url)
             if args.week_json:
                 out = pathlib.Path(args.week_json)

@@ -2,7 +2,7 @@
 
 Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, opens a GitHub issue that answers the questions a product manager or CTO asks first: how fast work is delivered, what is stuck and why, and whether the repository has its basic files and safe settings. The issue opens with three plain sentences and two scores, **Delivery health** and **Repo hygiene**, each with a traffic light, then shows the delivery flow and the blockages, with every pull request and workflow run linked. One comment per category lists the file checks behind Repo hygiene. The week's numbers are also written as machine-readable JSON ([the week's numbers](#the-weeks-numbers-json)). The workflow closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
 
-Everything comes from the GitHub REST API and the checked-out files: there is no AI call and no cost. Numbers are for the team only; no person's name or login appears in the issue or the JSON.
+Everything comes from the GitHub REST API and the checked-out files: there is no AI call and no cost. Numbers are for the team only: the report collects no login and no comment text (only the verdict a comment's first line carries, see [Review rule](#review-rule)), and every `@mention` in a pull request title is shown as `@…`. Pull request titles and workflow names are otherwise shown as written, so they can still name a person.
 
 To keep one living issue that is edited in place instead of a new issue each week, see [EIP dashboard issue](../../docs/dashboard-issue.md).
 
@@ -54,7 +54,7 @@ For the invented repository `acme-orders-web` (the synthetic fixtures under `rep
 ```markdown
 ## Headline
 
-Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1.0, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which Swarmia's bands rate great. Blocked: 3 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;acme-ops to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them.
+Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks) (an engineering-metrics company) publishes. Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;… to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them.
 
 | Score | This week | What it measures |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ Traffic lights: green is 80 or more, amber 50 to 79, red under 50. A 4-week aver
 
 The body then has these sections, in this order:
 
-1. **Delivery flow.** For the 7 days before the run: pull requests merged, dependency updates merged, cycle time and its four stages (each in [Swarmia's bands](#cycle-time-and-its-stages)), pull requests merged without any review, and pull request size. Every row shows this week, the 4-week average (the mean of the four 7-day periods before), the direction with an arrow and whether that is better or worse, and what the number means in plain English. A folded list links each pull request merged this week with its cycle time, band, size and whether it was reviewed.
+1. **Delivery flow.** For the 7 days before the run: pull requests merged, dependency updates merged, cycle time and its four stages (each in the [bands that Swarmia publishes](#cycle-time-and-its-stages)), pull requests merged without any review, and pull request size. Every row shows this week, the 4-week average (the mean of the four 7-day periods before), the direction with an arrow and whether that is better or worse, and what the number means in plain English. A folded list links each pull request merged this week with its cycle time, band, size and whether it was reviewed.
 2. **Blockages.** Whether the default branch is failing, with a link to each failing workflow run; pull requests open longer than `stuck-after-days`, each with [why it is stuck](#why-a-pull-request-is-stuck); pull requests waiting for a first review or a re-review, with how long; and dependency updates left open.
 3. **How the scores are worked out.** This week's deductions in words, and the fixed rules in a folded table.
 4. **Repo hygiene.** The category scores of the file checks.
@@ -93,20 +93,24 @@ Both scores run from 0 to 100. The traffic light is green at 80 or more, amber f
 
 | Rule | Points off |
 |------|------------|
-| The median cycle time is in Swarmia's "good" band (under 5 working days), not "great" (under 24 hours) | 15 |
-| The median cycle time is 5 working days or more, Swarmia's "needs attention" band | 30 |
-| No pull request was merged this week although some are open and ready (not drafts, not dependency updates) | 20 |
-| The newest completed run of at least one workflow on a push to the default branch failed | 20 |
-| Each pull request open longer than `stuck-after-days`, drafts not counted | 5 each, at most 25 |
+| The median cycle time is in the "good" band (under 5 working days), not "great" (under 24 hours) | 15 |
+| The median cycle time is 5 working days or more, the "needs attention" band | 30 |
+| No pull request was merged this week although some are open and ready for review (not drafts, not dependency updates, not from outside the team) | 20 |
+| The newest completed run of at least one workflow on a push to the default branch, within the last five weeks, failed | 20 |
+| Each pull request open longer than `stuck-after-days` (5 days by default); drafts and pull requests from outside the team are not counted | 5 each, at most 25 |
 | Each other pull request waiting more than 24 hours for a review | 5 each, at most 15 |
-| Each dependency update left open longer than `stuck-after-days` | 2 each, at most 10 |
+| Each dependency update open longer than `stuck-after-days` (5 days by default) | 2 each, at most 10 |
+
+The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests open longer than 5 days (5 points each, at most 25)".
+
+A pull request **from outside the team** comes from a fork, by someone who is not an owner, member or collaborator of the repository. It is listed under Blockages, marked as such, but takes no points.
 
 **Repo hygiene** is the mean of the category scores of the file checks below. Each category score is the percentage of its checks that pass, and a check marked `skipped` is left out.
 
 | Category | Checks |
 |----------|--------|
 | Documentation | README, LICENSE, CODEOWNERS and SECURITY.md are present. |
-| CI | Workflows exist in `.github/workflows`, and every third-party action is pinned to a full commit SHA (skipped when there are no workflows). |
+| CI (continuous integration: the automatic build and test runs) | Workflows exist in `.github/workflows`, and every third-party action is pinned to a full commit SHA (skipped when there are no workflows). |
 | Testing | A test folder (`test`, `tests`, `__tests__`, `spec`) or test-named files exist. |
 | Hygiene | No file is larger than 1 MB, and the repository holds at most 10 `TODO` or `FIXME` markers. |
 
@@ -118,23 +122,28 @@ Cycle time runs from the first commit of a pull request (or from its opening, wh
 
 | Stage | From | To |
 |-------|------|----|
-| Coding | First commit | Opening the pull request |
+| Coding | First commit | Opening the pull request, or leaving draft when it was opened as a draft |
 | Waiting for a first review | Opening, or leaving draft | The first review |
 | Review | The first review | The first approval, or the last review when nobody approved |
 | Merge | The approval (or last review) | The merge; for a pull request that nobody reviewed, from the opening |
 
-Each row shows the median: half of the pull requests took less. The bands come from [Swarmia](https://www.swarmia.com/), a developer productivity tool: **great** is under 24 hours, **good** is under 5 working days (120 hours counted Monday to Friday, UTC), anything longer **needs attention**. Size is lines added plus lines removed; a pull request under 400 lines is small, the size up to which reviews stay effective.
+Each row shows the median: half of the pull requests took less. Each stage is its own median, so the stages do not add up to the total. The bands are published by [Swarmia](https://www.swarmia.com/benchmarks), an engineering-metrics company: **great** is under 24 hours, **good** is under 5 working days (120 working hours, that is 5 working days × 24 hours, counted Monday to Friday in UTC), anything longer **needs attention**. Size is lines added plus lines removed; a pull request under 400 lines is small, a common guideline because reviews of larger changes catch fewer problems.
 
-Dependency updates are pull requests opened by Dependabot or Renovate, on a `dependabot/` or `renovate/` branch, or labelled `dependencies`. They are counted on their own rows and left out of the times, the sizes and the stuck list.
+Dependency updates are pull requests opened by Dependabot or Renovate, labelled `dependencies`, or on a `dependabot/` or `renovate/` branch of the repository itself (a fork's branch name does not count, because anyone can choose it). They are counted on their own rows and left out of the times, the sizes and the stuck list.
 
 ## Review rule
 
 Review timing counts two kinds of review, because in repositories where agents do the work, reviewer agents often comment instead of submitting a GitHub review:
 
-- a **formal GitHub review**: an approval, a request for changes or a comment review;
-- a **pull request comment whose first line starts with a verdict**. The built-in pattern matches a first line that starts with `READY`, `APPROVED`, `LGTM`, `CHANGES NEEDED`, `CHANGES REQUESTED`, `REQUEST CHANGES`, `NOT READY` or `BLOCKED`, in any letter case, optionally after Markdown such as `**`, `#` or `>` and the word `Verdict:`. `READY`, `APPROVED` and `LGTM` count as an approval; the others as a request for changes. "Thanks, I am READY to merge" does not count, because its first line does not start with the verdict.
+- a **formal GitHub approval or request for changes**, from anyone;
+- a **formal comment review** by someone other than the pull request's author and not a bot, or one whose first line carries a verdict;
+- a **pull request comment whose first line carries a verdict**.
 
-Only the first non-empty line is read, and lines are split at line feeds only. Comments from the pull request author's account count too, because reviewer agents often post from the account that opened the pull request; set `exclude-author-reviews: true` to leave them out. To use your own verdict words, set `review-verdict-pattern` to a regular expression (Python syntax, letter case ignored) with a group named `verdict`, for example `^Review result: (?P<verdict>approved|rework)`. A pattern that does not compile or has no `verdict` group is ignored with a warning, and the built-in pattern applies.
+The built-in pattern finds a verdict when the first line starts with `READY`, `APPROVED`, `LGTM`, `CHANGES NEEDED`, `CHANGES REQUESTED`, `REQUEST CHANGES`, `NOT READY` or `BLOCKED`, in any letter case, optionally after Markdown such as `**`, `#` or `>` and the word `Verdict:`, and the verdict is a whole word followed by the end of the line, by `.`, `:`, `!`, `,` or `;`, or by a dash with a space after it. `READY`, `APPROVED` and `LGTM` count as an approval; the others as a request for changes. So `READY`, `**CHANGES NEEDED**` and `NOT READY: tests fail` count, and "Ready for review", "Approved by product", "Blocked by #12", "Approved-ish" and "Thanks, I am READY to merge" do not.
+
+**From the author's own account and from bots.** A verdict comment counts whoever wrote it, the pull request author's own account and bots included, because reviewer agents often post from the account that opened the pull request or from a bot account. A formal comment review without a verdict counts only when someone else wrote it and it is not a bot, so an author's notes to self or a bot's automatic summary are not a review. A formal approval or request for changes always counts (GitHub does not let authors approve their own pull requests). Set `exclude-author-reviews: true` to leave out everything from the author's account.
+
+Only the first non-empty line is read, and lines are split at line feeds only. The text itself is never kept: the step that reads the API keeps only the verdict it finds. To use your own verdict words, set `review-verdict-pattern` to a regular expression (Python syntax, letter case ignored) with a group named `verdict`, for example `^Review result: (?P<verdict>approved|rework)`. A pattern that does not compile or has no `verdict` group is ignored with a warning, and the built-in pattern applies. Keep the pattern simple: a slow pattern, for example one with nested repetition, can hold the job until it times out.
 
 ## Why a pull request is stuck
 
@@ -144,7 +153,7 @@ Each open pull request gets the first reason that applies:
 |-------------|---------------------|
 | `draft` | It is still a draft, so nobody has been asked to review it. |
 | `conflicts` | It has merge conflicts with the branch it targets. |
-| `ci-failing` | Its checks are failing (the newest run of a workflow on its head commit failed). |
+| `ci-failing` | Its checks (the automatic build and test runs) are failing: the newest run of a workflow on its head commit failed. |
 | `changes-requested` | A reviewer asked for changes and no new commit has arrived since. |
 | `awaiting-re-review` | New commits arrived after a review asked for changes; it waits for the reviewer again. |
 | `awaiting-first-review` | Nobody has reviewed it yet. |
@@ -176,7 +185,7 @@ Every input except `eip-ref` is optional.
 | `report-command` | empty | Advanced: your own generator (see below). Empty runs the built-in `default_report.py`. |
 | `details-dir` | empty | Only with `report-command`: the folder, relative to the repository root, that your command writes its detail files to. Every `*.md` file in it is posted, including files the repository already holds there, and no folder on the path may be a symbolic link. Empty uses a fresh folder outside the checkout, which the built-in generator always uses. |
 | `stuck-after-days` | `5` | An open pull request older than this many days is listed as stuck, and so is a dependency update. A whole number from 1 to 90. |
-| `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). |
+| `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). A slow pattern can hold the job until it times out. |
 | `exclude-author-reviews` | `false` | Leave out reviews and verdict comments from the pull request author's own account. |
 | `dry-run` | `false` | Build the report and write it to the job summary, and upload it with the week's numbers as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
 
@@ -185,10 +194,11 @@ The workflow has two outputs: `title` (the issue title) and `issue-url` (empty i
 ## How it works
 
 1. **Trigger.** Your caller runs on its schedule or by hand. Issues are opened only by scheduled or manual runs (`schedule` and `workflow_dispatch` events). A call from any other event, such as `pull_request`, `merge_group`, `workflow_run` or `push`, always runs as a dry run, so it never opens issues from a pull request. The reusable workflow has no `pull_request` trigger of its own.
-2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest push runs of the default branch, and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit. It makes at most 300 calls, well under GitHub's limit of 1,000 an hour for a workflow token; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login, and passes a snapshot file to the next job as a one-day artefact. It never fails the run.
-3. **Set-up (job `health`).** With `contents: read` and `issues: write` only, it checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs. This job makes no API call before it publishes.
-4. **Generate.** It runs `default_report.py` with the snapshot (or your `report-command`) and writes the report and the week's numbers outside the checkout.
-5. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order, then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text. It uploads the week's numbers as the `repo-health-week` artefact.
+2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest completed push run of each workflow on the default branch within the last five weeks, and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit. It makes at most 300 calls, well under GitHub's limit of 1,000 an hour for a workflow token; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login and no comment text (only verdicts), and passes a snapshot file to the next job as a one-day artefact, with its artefact id, size and SHA-256 as job outputs. It never fails the run.
+3. **Check the hand-over.** The `health` job downloads the snapshot by that artefact id, not by name, and passes it on only when its size (at most 20 MiB) and SHA-256 match the `flow` job's outputs. Anything else counts as "delivery data not available".
+4. **Set-up (job `health`).** With `contents: read` and `issues: write` only, it checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs. This job makes no API call before it publishes.
+5. **Generate.** It runs `default_report.py` with the snapshot (or your `report-command`) and writes the report and the week's numbers outside the checkout.
+6. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order, then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text. It uploads the week's numbers as the `repo-health-week` artefact.
 
 The report itself always succeeds: a low score never fails the run.
 
@@ -218,9 +228,9 @@ To run the built-in generator locally:
 
 It uses the Python 3 standard library only, makes no network calls, and always exits 0. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
 
-    python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json
+    python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json [--review-verdict-pattern REGEX]
     python3 default_report.py --repo PATH --flow-snapshot /tmp/snapshot.json --week-json /tmp/repo-health-week.json \
-      [--stuck-after-days N] [--review-verdict-pattern REGEX] [--exclude-author-reviews]
+      [--stuck-after-days N] [--exclude-author-reviews]
 
 ### Sample output
 
@@ -245,6 +255,6 @@ The templates and `render.py` keep working for repositories that already use the
 - `.github/scripts/tests/test_repo_health_workflow.py` checks the reusable workflow's trigger, inputs, permissions, pinned actions, checkouts without credentials, that no `run:` script holds a `${{ }}` expression, the label creation and close-previous order, the dry run, and that the caller template is valid YAML that calls the workflow.
 - `.github/scripts/tests/test-publish-repo-health.sh` runs the publish script with a stubbed `gh`: the title, label creation only when missing, comment order, closing last week's issues, the dry run and shell syntax in the title.
 - `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line, its sections and detail files, and that the `repo-health-week` artefact parses, read the delivery data and equals the hidden block.
-- `reporting/tests/test_delivery_flow.py` checks the collector and the analysis against the recorded REST replies in `reporting/tests/fixtures/repo-health-flow/api.json`: the window, pagination and its cap, the API budget, failures, no login kept, the stages and Swarmia's bands, the review rule (verdict comments, line splitting, custom and invalid patterns, author exclusion), each stuck reason, the score rules and caps, the headline, escaping of titles, the hidden block, the JSON Schema and the sample.
+- `reporting/tests/test_delivery_flow.py` checks the collector and the analysis against the recorded REST replies in `reporting/tests/fixtures/repo-health-flow/api.json`: the window, pagination and its cap, the API budget (also before the lists are complete), failures, no login or comment text kept, forks, old default branch runs, the stages (draft time included) and the bands, the review rule (whole-word verdicts, formal comment reviews by the author or a bot, line splitting, custom and invalid patterns, author exclusion), each stuck reason, the score rules and caps, the headline, escaping and @mention redaction of titles, links rebuilt from the number, the hidden block, the snapshot check (size, SHA-256, links), the JSON Schema and the sample.
 - `reporting/tests/test_default_report.py` checks the generator against the fixture, its edge cases, the rendered `--default` workflow and that `sample-report.json` matches the generator output; `reporting/tests/test_repo_health_docs.py` keeps this page's template block and sample in step with the files.
 - `reporting/tests/test_render.py` checks `render.py`.

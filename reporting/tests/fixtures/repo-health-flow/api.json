@@ -35,6 +35,14 @@
     "name": "Docs",
     "status": "completed",
     "workflow_id": 2
+   },
+   {
+    "conclusion": "failure",
+    "created_at": "2026-09-01T10:00:00Z",
+    "id": 5001,
+    "name": "Retired nightly",
+    "status": "completed",
+    "workflow_id": 3
    }
   ]
  },
@@ -92,6 +100,18 @@
     "conclusion": "success",
     "created_at": "2026-11-22T00:00:00Z",
     "id": 7049,
+    "name": "CI",
+    "status": "completed",
+    "workflow_id": 1
+   }
+  ]
+ },
+ "repos/acme-co/acme-orders-web/actions/runs?head_sha=5151515151515151515151515151515151515151&per_page=50": {
+  "workflow_runs": [
+   {
+    "conclusion": "success",
+    "created_at": "2026-11-22T00:00:00Z",
+    "id": 7051,
     "name": "CI",
     "status": "completed",
     "workflow_id": 1
@@ -206,6 +226,16 @@
    },
    "event": "committed",
    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "body": "Approved by product",
+   "event": "reviewed",
+   "state": "commented",
+   "submitted_at": "2026-11-18T12:00:00Z",
+   "user": {
+    "login": "dev-one",
+    "type": "User"
+   }
   }
  ],
  "repos/acme-co/acme-orders-web/issues/39/timeline?per_page=100&page=1": [
@@ -273,6 +303,44 @@
    }
   },
   {
+   "body": "Notes to self",
+   "event": "reviewed",
+   "state": "commented",
+   "submitted_at": "2026-11-20T10:30:00Z",
+   "user": {
+    "login": "dev-one",
+    "type": "User"
+   }
+  },
+  {
+   "body": "Automated summary",
+   "event": "reviewed",
+   "state": "commented",
+   "submitted_at": "2026-11-20T11:00:00Z",
+   "user": {
+    "login": "github-actions[bot]",
+    "type": "Bot"
+   }
+  },
+  {
+   "body": "Ready for review",
+   "created_at": "2026-11-20T12:00:00Z",
+   "event": "commented",
+   "user": {
+    "login": "dev-one",
+    "type": "User"
+   }
+  },
+  {
+   "body": "Blocked by #12",
+   "created_at": "2026-11-20T12:30:00Z",
+   "event": "commented",
+   "user": {
+    "login": "dev-one",
+    "type": "User"
+   }
+  },
+  {
    "body": "\r\n**CHANGES NEEDED**\r\nThe tax total is wrong.",
    "created_at": "2026-11-20T13:00:00Z",
    "event": "commented",
@@ -290,6 +358,15 @@
    },
    "event": "committed",
    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "body": "Approved-ish, one nit",
+   "created_at": "2026-11-21T08:00:00Z",
+   "event": "commented",
+   "user": {
+    "login": "dev-one",
+    "type": "User"
+   }
   },
   {
    "body": "READY\nLooks right now.",
@@ -399,6 +476,18 @@
    }
   }
  ],
+ "repos/acme-co/acme-orders-web/issues/51/timeline?per_page=100&page=1": [
+  {
+   "author": {
+    "date": "2026-11-11T08:00:00Z"
+   },
+   "committer": {
+    "date": "2026-11-11T08:00:00Z"
+   },
+   "event": "committed",
+   "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+ ],
  "repos/acme-co/acme-orders-web/pulls/28": {
   "additions": 50,
   "changed_files": 3,
@@ -490,12 +579,29 @@
   "mergeable_state": "dirty",
   "number": 49
  },
+ "repos/acme-co/acme-orders-web/pulls/51": {
+  "additions": 1,
+  "changed_files": 3,
+  "deletions": 1,
+  "mergeable_state": "clean",
+  "number": 51
+ },
  "repos/acme-co/acme-orders-web/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1": [
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-20T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/41",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4141414141414141414141414141414141414141"
    },
    "html_url": "https://example.invalid/should-not-be-used/41",
@@ -511,10 +617,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-21T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/40",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4040404040404040404040404040404040404040"
    },
    "html_url": "https://example.invalid/should-not-be-used/40",
@@ -530,10 +646,20 @@
    }
   },
   {
+   "author_association": "NONE",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-19T06:00:00Z",
    "draft": false,
    "head": {
     "ref": "dependabot/npm/left-pad-1.1.0",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "3939393939393939393939393939393939393939"
    },
    "html_url": "https://example.invalid/should-not-be-used/39",
@@ -549,10 +675,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-18T12:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/38",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "3838383838383838383838383838383838383838"
    },
    "html_url": "https://example.invalid/should-not-be-used/38",
@@ -568,10 +704,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-10T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/20",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "2020202020202020202020202020202020202020"
    },
    "html_url": "https://example.invalid/should-not-be-used/20",
@@ -587,10 +733,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-10T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/35",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "3535353535353535353535353535353535353535"
    },
    "html_url": "https://example.invalid/should-not-be-used/35",
@@ -606,10 +762,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-03T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/34",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "3434343434343434343434343434343434343434"
    },
    "html_url": "https://example.invalid/should-not-be-used/34",
@@ -625,10 +791,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-10-26T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/30",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "3030303030303030303030303030303030303030"
    },
    "html_url": "https://example.invalid/should-not-be-used/30",
@@ -644,10 +820,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-10-20T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/28",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "2828282828282828282828282828282828282828"
    },
    "html_url": "https://example.invalid/should-not-be-used/28",
@@ -663,10 +849,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-09-01T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/10",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "1010101010101010101010101010101010101010"
    },
    "html_url": "https://example.invalid/should-not-be-used/10",
@@ -684,10 +880,20 @@
  ],
  "repos/acme-co/acme-orders-web/pulls?state=open&sort=created&direction=asc&per_page=100&page=1": [
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-01T09:00:00Z",
    "draft": true,
    "head": {
     "ref": "feature/47",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4747474747474747474747474747474747474747"
    },
    "html_url": "https://example.invalid/should-not-be-used/47",
@@ -703,10 +909,20 @@
    }
   },
   {
+   "author_association": "NONE",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-05T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "dependabot/npm/lodash",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4848484848484848484848484848484848484848"
    },
    "html_url": "https://example.invalid/should-not-be-used/48",
@@ -722,10 +938,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-10T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/45",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4545454545454545454545454545454545454545"
    },
    "html_url": "https://example.invalid/should-not-be-used/45",
@@ -741,10 +967,49 @@
    }
   },
   {
+   "author_association": "CONTRIBUTOR",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
+   "created_at": "2026-11-11T09:00:00Z",
+   "draft": false,
+   "head": {
+    "ref": "dependabot/fake",
+    "repo": {
+     "full_name": "visitor-three/acme-orders-web"
+    },
+    "sha": "5151515151515151515151515151515151515151"
+   },
+   "html_url": "https://example.invalid/should-not-be-used/51",
+   "labels": [],
+   "merged_at": null,
+   "number": 51,
+   "state": "open",
+   "title": "Fix typo in docs",
+   "updated_at": "2026-11-11T09:00:00Z",
+   "user": {
+    "login": "visitor-three",
+    "type": "User"
+   }
+  },
+  {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-15T09:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/49",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4949494949494949494949494949494949494949"
    },
    "html_url": "https://example.invalid/should-not-be-used/49",
@@ -760,10 +1025,20 @@
    }
   },
   {
+   "author_association": "MEMBER",
+   "base": {
+    "ref": "main",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    }
+   },
    "created_at": "2026-11-22T00:00:00Z",
    "draft": false,
    "head": {
     "ref": "feature/46",
+    "repo": {
+     "full_name": "acme-co/acme-orders-web"
+    },
     "sha": "4646464646464646464646464646464646464646"
    },
    "html_url": "https://example.invalid/should-not-be-used/46",

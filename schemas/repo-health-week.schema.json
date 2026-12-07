@@ -84,7 +84,7 @@
           "type": "integer"
         },
         "verdictPattern": {
-          "description": "The regular expression that makes a comment count as a review (input review-verdict-pattern).",
+          "description": "The regular expression that made a comment count as a review when the data was read (input review-verdict-pattern).",
           "type": "string"
         },
         "excludeAuthorReviews": {
@@ -92,7 +92,7 @@
           "type": "boolean"
         },
         "cycleBands": {
-          "description": "Swarmia's cycle time bands.",
+          "description": "The cycle time bands that Swarmia, an engineering-metrics company, publishes (https://www.swarmia.com/benchmarks).",
           "type": "object",
           "additionalProperties": true,
           "properties": {
@@ -101,7 +101,7 @@
               "type": "integer"
             },
             "goodUnderWorkingHours": {
-              "description": "Good: under this many working hours, Monday to Friday (120, that is 5 working days).",
+              "description": "Good: under this many working hours, counted Monday to Friday in UTC: 120, that is 5 working days × 24 hours.",
               "type": "integer"
             }
           }
@@ -172,7 +172,7 @@
                     "type": "integer"
                   },
                   "explanation": {
-                    "description": "The rule in plain English.",
+                    "description": "The deduction in one short sentence, for example '−10: 2 pull requests open longer than 5 days (5 points each, at most 25)'.",
                     "type": "string"
                   }
                 }
@@ -208,7 +208,7 @@
       }
     },
     "headline": {
-      "description": "The three headline sentences in plain text: delivery, blockages, hygiene.",
+      "description": "The three headline sentences in plain text: delivery, blockages, hygiene. They hold pull request titles: untrusted text to escape before showing it as HTML.",
       "type": "array",
       "items": {
         "type": "string",
@@ -284,9 +284,24 @@
             }
           }
         },
-        "mergedWithoutReview": {
+        "mergedWithoutReviewPercent": {
           "$ref": "#/$defs/metric",
-          "description": "Merged pull requests with no review."
+          "description": "Share of the merged pull requests (read in detail) that had no review, in percent."
+        },
+        "mergedWithoutReviewCount": {
+          "description": "This week's merged pull requests without any review, and how many were read in detail.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "thisWeek": {
+              "description": "Merged without any review.",
+              "type": "integer"
+            },
+            "of": {
+              "description": "Merged pull requests read in detail.",
+              "type": "integer"
+            }
+          }
         },
         "sizeLines": {
           "$ref": "#/$defs/metric",
@@ -353,11 +368,11 @@
                 "additionalProperties": true,
                 "properties": {
                   "workflow": {
-                    "description": "Workflow name.",
+                    "description": "Workflow name: untrusted text from the repository's workflow file; escape it before showing it as HTML.",
                     "type": "string"
                   },
                   "url": {
-                    "description": "Link to the failed run.",
+                    "description": "Link to the failed run, built from the server, the repository and the run id.",
                     "type": "string"
                   }
                 }
@@ -591,11 +606,11 @@
           "type": "integer"
         },
         "title": {
-          "description": "The pull request title, one line, at most 120 characters.",
+          "description": "The pull request title, one line, at most 120 characters, with every @mention replaced by '@…'. Untrusted text written by whoever opened the pull request: escape it before showing it as HTML or Markdown.",
           "type": "string"
         },
         "url": {
-          "description": "Link to the pull request.",
+          "description": "Link to the pull request, built from the server, the repository and the number.",
           "type": "string"
         },
         "openDays": {
@@ -649,6 +664,10 @@
             "boolean",
             "null"
           ]
+        },
+        "external": {
+          "description": "true for a pull request from a fork by someone outside the team (not an owner, member or collaborator); it is listed but takes no points.",
+          "type": "boolean"
         }
       }
     }

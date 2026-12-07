@@ -12,9 +12,10 @@ Two steps, so that the code that reads the GitHub API never holds a token that c
             docs/repo-health-week.md) and renders the Markdown sections of the report.
 
 Usage:
-    delivery_flow.py collect --repository <owner>/<repo> --out FILE [--now ISO] [--api-budget N]
+    delivery_flow.py collect --repository <owner>/<repo> --out FILE [--now ISO] [--api-budget N] [--review-verdict-pattern REGEX]
 
-Numbers are for the team only: no login of any person is kept in the snapshot or the week document.
+Numbers are for the team only: no login of any person and no comment text is kept in the snapshot or the week document
+(only the verdict a comment's first line carries), and @mentions in pull request titles are redacted in the week document.
 Every parser of multi-line text normalises CRLF and splits on "\\n" only.
 """
 import argparse
@@ -31,7 +32,7 @@ import urllib.parse
 SCHEMA = "eip-repo-health-week"
 SCHEMA_VERSION = "1.0"
 SNAPSHOT_SCHEMA = "eip-repo-health-snapshot"
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
 
 WEEK = datetime.timedelta(days=7)
 AVERAGE_WEEKS = 4
@@ -53,16 +54,23 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 DEPENDENCY_BOTS = {"dependabot[bot]", "dependabot-preview[bot]", "renovate[bot]", "renovate-bot"}
 DEPENDENCY_BRANCHES = ("dependabot/", "renovate/")
 FAILING = {"failure", "timed_out", "startup_failure"}
+TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}
+SERVER_PATTERN = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?$")
+MENTION = re.compile(r"@[A-Za-z0-9-]+")
+SWARMIA_URL = "https://www.swarmia.com/benchmarks"
 
 # A comment counts as a review when its first non-empty line matches this pattern (case is ignored). Group "verdict"
 # holds the verdict word; a verdict in APPROVING counts as an approval, any other verdict as a request for changes.
+# The verdict must be a whole word followed by the end of the line, by ".", ":", "!", "," or ";", or by a dash with a
+# space after it, so "Ready for review", "Approved by product", "Blocked by #12" and "Approved-ish" do not count.
 DEFAULT_VERDICT_PATTERN = (r"^[\s>#*_`]*(?:verdict\s*[:\-]\s*)?[*_`]*"
-                           r"(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)\b")
+                           r"(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)"
+                           r"[*_`]*(?=\s*$|\s*[.:!,;]|\s*[-\u2013\u2014]\s)")
 APPROVING = {"ready", "approved", "lgtm"}
 
 GREAT_HOURS = 24
 GOOD_WORKING_HOURS = 5 * 24
-SMALL_LINES = 400
+SMALL_LINES = 400  # a common guideline: reviews of more than about 400 changed lines catch fewer problems
 REVIEW_WAIT_HOURS = 24
 DEFAULT_STUCK_DAYS = 5
 
@@ -72,20 +80,43 @@ LIGHT_MARK = {"green": "\U0001F7E2", "amber": "\U0001F7E1", "red": "\U0001F534",
 # Delivery health starts at 100; each rule takes off points, at most its cap. The rules are fixed and documented in
 # reporting/repo-health/README.md ("How the scores are worked out").
 RULES = {
-    "cycle-time-good": (15, "the median cycle time is in Swarmia's 'good' band (under 5 working days), not 'great' (under 24 hours)"),
-    "cycle-time-slow": (30, "the median cycle time is 5 working days or more, Swarmia's 'needs attention' band"),
-    "nothing-merged": (20, "no pull request was merged this week although some are open and ready"),
-    "default-branch-failing": (20, "the newest run of at least one workflow on the default branch failed"),
-    "stuck": (5, "for each pull request open longer than the stuck threshold (drafts not counted), at most 25 points"),
-    "waiting-for-review": (5, "for each other pull request waiting more than 24 hours for a review, at most 15 points"),
-    "dependency-left-open": (2, "for each dependency update left open longer than the stuck threshold, at most 10 points"),
+    "cycle-time-good": (15, "The median cycle time is in the 'good' band (under 5 working days), not 'great' (under 24 hours)"),
+    "cycle-time-slow": (30, "The median cycle time is 5 working days or more, the 'needs attention' band"),
+    "nothing-merged": (20, "No pull request was merged this week although some are open and ready for review"),
+    "default-branch-failing": (20, "The newest completed run of at least one workflow on the default branch failed"),
+    "stuck": (5, "Each pull request open longer than {days} (the `stuck-after-days` setting); drafts and pull requests from "
+                 "outside the team are not counted"),
+    "waiting-for-review": (5, "Each other pull request waiting more than 24 hours for a review"),
+    "dependency-left-open": (2, "Each dependency update open longer than {days} (the `stuck-after-days` setting)"),
 }
 RULE_CAPS = {"stuck": 25, "waiting-for-review": 15, "dependency-left-open": 10}
+
+
+def rule_text(rule, stuck_days):
+    """The rule in plain English, with the stuck threshold filled in."""
+    return RULES[rule][1].format(days=plural(stuck_days, "day"))
+
+
+def deduction_sentence(rule, count, points, stuck_days):
+    """One short sentence per deduction, for example "-10: 2 pull requests open longer than 5 days (5 points each, at most 25)"."""
+    days = plural(stuck_days, "day")
+    if rule == "stuck":
+        what = "{} open longer than {}".format(plural(count, "pull request"), days)
+    elif rule == "waiting-for-review":
+        what = "{} more waiting over 24 hours for a review".format(plural(count, "pull request"))
+    elif rule == "dependency-left-open":
+        what = "{} open longer than {}".format(plural(count, "dependency update"), days)
+    else:
+        what = RULES[rule][1][0].lower() + RULES[rule][1][1:]
+    if rule in RULE_CAPS:
+        what += " ({} points each, at most {})".format(RULES[rule][0], RULE_CAPS[rule])
+    return "\u2212{}: {}".format(points, what)
+
 
 REASONS = {
     "draft": "it is still a draft, so nobody has been asked to review it",
     "conflicts": "it has merge conflicts with the branch it targets",
-    "ci-failing": "its checks are failing",
+    "ci-failing": "its checks (the automatic build and test runs) are failing",
     "changes-requested": "a reviewer asked for changes and no new commit has arrived since",
     "awaiting-re-review": "new commits arrived after a review asked for changes; it waits for the reviewer again",
     "awaiting-first-review": "nobody has reviewed it yet",
@@ -247,7 +278,25 @@ def is_dependency(item):
     login = str(user.get("login") or "").lower()
     ref = str(head.get("ref") or "")
     labels = [str(label.get("name") or "").lower() for label in (item.get("labels") or [])[:50] if isinstance(label, dict)]
-    return login in DEPENDENCY_BOTS or ref.startswith(DEPENDENCY_BRANCHES) or "dependencies" in labels
+    # Anyone can name a fork branch "dependabot/...", so the branch name counts only for a branch of this repository.
+    branch = same_repository(item) and ref.startswith(DEPENDENCY_BRANCHES)
+    return login in DEPENDENCY_BOTS or branch or "dependencies" in labels
+
+
+def same_repository(item):
+    """True when the pull request's head branch is in the repository it targets (not a fork)."""
+    head = item.get("head") if isinstance(item.get("head"), dict) else {}
+    base = item.get("base") if isinstance(item.get("base"), dict) else {}
+    head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+    base_repo = base.get("repo") if isinstance(base.get("repo"), dict) else {}
+    name = head_repo.get("full_name")
+    return isinstance(name, str) and bool(name) and name == base_repo.get("full_name")
+
+
+def is_external(item):
+    """True for a pull request from a fork by someone outside the team (not an owner, member or collaborator)."""
+    association = str(item.get("author_association") or "").upper()
+    return not same_repository(item) and association not in TEAM
 
 
 def list_item(item, server, repo, window_start, now):
@@ -272,6 +321,7 @@ def list_item(item, server, repo, window_start, now):
         "state": state,
         "draft": item.get("draft") is True,
         "dependency": is_dependency(item),
+        "external": is_external(item),
         "createdAt": iso(created),
         "mergedAt": iso(merged),
         "headSha": sha,
@@ -280,8 +330,18 @@ def list_item(item, server, repo, window_start, now):
     }
 
 
-def timeline_events(api, repo, number, author):
-    """The events of one pull request that the measures need, oldest first. Returns (events, truncated)."""
+def verdict_of(text, verdict):
+    """approve, changes or None for the first line of a comment or review body, by the verdict pattern."""
+    match = verdict.search(first_line(text))
+    word = match.group("verdict").lower() if match and match.group("verdict") else None
+    return ("approve" if word in APPROVING else "changes") if word else None
+
+
+def timeline_events(api, repo, number, author, verdict):
+    """The events of one pull request that the measures need, oldest first. Returns (events, truncated).
+
+    No comment text is kept: only the verdict that the first line carries (approve, changes or none). A comment
+    without a verdict is left out."""
     events, truncated = [], False
     for page in range(1, MAX_TIMELINE_PAGES + 1):
         data = api.get("repos/{}/issues/{}/timeline?per_page={}&page={}".format(repo, number, PAGE_SIZE, page))
@@ -305,13 +365,13 @@ def timeline_events(api, repo, number, author):
                 at = parse_time(entry.get("submitted_at"))
                 state = str(entry.get("state") or "").lower()
                 if at and state in ("approved", "changes_requested", "commented", "dismissed"):
-                    events.append({"kind": "review", "at": iso(at), "state": state, "firstLine": first_line(entry.get("body")),
+                    events.append({"kind": "review", "at": iso(at), "state": state, "verdict": verdict_of(entry.get("body"), verdict),
                                    "byAuthor": by_author, "byBot": by_bot})
             elif kind == "commented":
                 at = parse_time(entry.get("created_at"))
-                if at:
-                    events.append({"kind": "comment", "at": iso(at), "firstLine": first_line(entry.get("body")),
-                                   "byAuthor": by_author, "byBot": by_bot})
+                said = verdict_of(entry.get("body"), verdict)
+                if at and said:
+                    events.append({"kind": "comment", "at": iso(at), "verdict": said, "byAuthor": by_author, "byBot": by_bot})
             elif kind == "ready_for_review":
                 at = parse_time(entry.get("created_at"))
                 if at:
@@ -358,13 +418,18 @@ def ci_state(api, repo, sha):
     return "passing"
 
 
-def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://github.com", log=None):
-    """Read the pull requests and runs that the week's numbers need. Never raises; a failure is recorded in the snapshot."""
+def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://github.com", log=None, verdict=None):
+    """Read the pull requests and runs that the week's numbers need. Never raises; a failure is recorded in the snapshot.
+
+    `verdict` is the compiled verdict pattern (default: DEFAULT_VERDICT_PATTERN); only the verdict it finds in a
+    comment is kept, never the comment's text."""
     log = log or (lambda message: print(message, file=sys.stderr))
+    verdict = verdict or compile_verdict("")[0]
     window_start = now - WEEK * (AVERAGE_WEEKS + 1)
     snapshot = {"schema": SNAPSHOT_SCHEMA, "version": SNAPSHOT_VERSION, "repository": repo, "server": server,
                 "collectedAt": iso(now), "windowStart": iso(window_start), "defaultBranch": None, "defaultBranchRuns": None,
-                "pulls": [], "incomplete": [], "error": None, "apiCalls": 0, "apiBudget": budget}
+                "verdictPattern": verdict.pattern, "pulls": [], "incomplete": [], "error": None, "apiCalls": 0, "apiBudget": budget}
+    lists_done = False
     if not REPO_PATTERN.match(repo or ""):
         snapshot["error"] = "the repository name is not of the form <owner>/<repo>"
         return snapshot
@@ -407,6 +472,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
         seen = set()
         pulls = [p for p in pulls if not (p["number"] in seen or seen.add(p["number"]))]
         snapshot["pulls"] = pulls
+        lists_done = True
 
         try:
             data = api.get("repos/{}/actions/runs?branch={}&event=push&per_page=50".format(repo, urllib.parse.quote(branch, safe="")))
@@ -416,8 +482,11 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
             snapshot["defaultBranchRuns"] = [
                 {"workflow": r["name"], "runId": r["id"], "status": r["status"], "conclusion": r["conclusion"],
                  "url": "{}/{}/actions/runs/{}".format(server, repo, r["id"])}
-                for r in sorted(newest_per_workflow([r for r in runs if isinstance(r, dict) and r.get("status") == "completed"]).values(),
-                                key=lambda r: r["name"])]
+                for r in sorted(newest_per_workflow(
+                    # Completed runs inside the five-week window only: a workflow that has not run for longer (deleted,
+                    # disabled or renamed) does not keep the branch red.
+                    [r for r in runs if isinstance(r, dict) and r.get("status") == "completed"
+                     and (parse_time(r.get("created_at")) or window_start) >= window_start]).values(), key=lambda r: r["name"])]
         except FetchError as error:
             incomplete.add("runs-unreadable")
             log("::warning title=EIP repo health::The default branch's workflow runs could not be read ({}).".format(str(error)[:120]))
@@ -441,7 +510,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 single = api.get("repos/{}/pulls/{}".format(repo, pull["number"]))
                 if not isinstance(single, dict):
                     raise FetchError("the pull request is not an object")
-                events, truncated = timeline_events(api, repo, pull["number"], pull["_author"])
+                events, truncated = timeline_events(api, repo, pull["number"], pull["_author"], verdict)
                 if truncated:
                     incomplete.add("timeline-truncated")
                 detail = {
@@ -465,6 +534,10 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 log("::warning title=EIP repo health::A pull request could not be read ({}).".format(str(error)[:120]))
     except BudgetExhausted:
         incomplete.add("budget")
+        if not lists_done:
+            # Without both lists of pull requests, no count or blockage would be right.
+            snapshot["error"] = "delivery data not available: the API call budget ran out before the pull requests were listed"
+            snapshot["pulls"] = []
     except FetchError as error:
         snapshot["error"] = clean_text(str(error), 200) or "the GitHub API could not be read"
     for pull in snapshot["pulls"]:
@@ -492,8 +565,12 @@ def compile_verdict(pattern):
 def review_events(pull, options, until=None):
     """Review activity of one pull request as (time, verdict) pairs, oldest first. verdict is approve, changes or None.
 
-    A formal GitHub review always counts. A comment counts only when its first line matches the verdict pattern.
-    With exclude_author, reviews and comments by the pull request's author are left out."""
+    - A formal approval or request for changes always counts.
+    - A formal comment review (or a dismissed one) counts when someone other than the author and not a bot wrote it,
+      or when its first line carries a verdict.
+    - A pull request comment counts only when its first line carries a verdict (from anyone, the author's own account
+      and bots included, because reviewer agents often post from those).
+    With exclude_author, everything from the pull request author's account is left out."""
     out = []
     for event in (pull.get("detail") or {}).get("events") or []:
         at = parse_time(event.get("at"))
@@ -501,18 +578,17 @@ def review_events(pull, options, until=None):
             continue
         if options["exclude_author"] and event.get("byAuthor"):
             continue
-        match = options["verdict"].search(event.get("firstLine") or "") if event.get("kind") in ("review", "comment") else None
-        word = match.group("verdict").lower() if match and match.group("verdict") else None
-        verdict = ("approve" if word in APPROVING else "changes") if word else None
+        said = event.get("verdict") if event.get("verdict") in ("approve", "changes") else None
         if event.get("kind") == "review":
             state = event.get("state")
             if state == "approved":
-                verdict = "approve"
+                out.append((at, "approve"))
             elif state == "changes_requested":
-                verdict = "changes"
-            out.append((at, verdict))
-        elif event.get("kind") == "comment" and word:
-            out.append((at, verdict))
+                out.append((at, "changes"))
+            elif said or not (event.get("byAuthor") or event.get("byBot")):
+                out.append((at, said))
+        elif event.get("kind") == "comment" and said:
+            out.append((at, said))
     return out
 
 
@@ -542,7 +618,8 @@ def stages(pull, options):
     return {
         "total": total,
         "working": working_hours(start, merged),
-        "coding": hours(created - first_commit) if first_commit and first_commit < created else (0.0 if first_commit else None),
+        # Coding ends when review is asked for: the opening, or leaving draft when the pull request was opened as a draft.
+        "coding": hours(asked - start) if first_commit else None,
         "pickup": hours(first_review - asked) if first_review else None,
         "review": hours(settled - first_review) if first_review else None,
         "merge": hours(merged - settled) if settled else (hours(merged - asked) if has_detail else None),
@@ -613,6 +690,11 @@ def metric(per_week, higher_is_better, digits=1):
             "direction": change, "better": better}
 
 
+def redact(title):
+    """A pull request title with every @mention replaced by "@…", so the report names no person."""
+    return MENTION.sub("@\u2026", title or "")
+
+
 def analyse(snapshot, hygiene, options, now=None):
     """The week document: scores, headline, flow and blockages, from the snapshot and the hygiene report of default_report.py."""
     hygiene_score = hygiene.get("score")
@@ -630,7 +712,8 @@ def analyse(snapshot, hygiene, options, now=None):
         "generatedAt": iso(now),
         "window": {"start": iso(now - WEEK), "end": iso(now), "days": 7, "averageWeeks": AVERAGE_WEEKS},
         "settings": {"stuckAfterDays": options["stuck_days"], "reviewWaitHours": REVIEW_WAIT_HOURS,
-                     "verdictPattern": options["verdict"].pattern, "excludeAuthorReviews": options["exclude_author"],
+                     "verdictPattern": clean_text(snapshot.get("verdictPattern"), 500) or options["verdict"].pattern,
+                     "excludeAuthorReviews": options["exclude_author"],
                      "cycleBands": {"greatUnderHours": GREAT_HOURS, "goodUnderWorkingHours": GOOD_WORKING_HOURS},
                      "smallPullRequestUnderLines": SMALL_LINES},
         "scores": {"delivery": None, "hygiene": {"score": hygiene_score, "light": light(hygiene_score)}},
@@ -646,6 +729,8 @@ def analyse(snapshot, hygiene, options, now=None):
         problem = "the delivery data was not collected (the step that reads the GitHub API did not run or failed)"
     elif snapshot.get("error"):
         problem = "the GitHub API could not be read: " + clean_text(snapshot["error"], 200)
+    elif not REPO_PATTERN.match(str(snapshot.get("repository") or "")):
+        problem = "the delivery data names no valid repository"
     if problem:
         doc["limits"]["reason"] = problem
         doc["scores"]["delivery"] = {"score": None, "light": None, "deductions": []}
@@ -655,6 +740,15 @@ def analyse(snapshot, hygiene, options, now=None):
     doc["limits"]["available"] = True
     doc["limits"]["incomplete"] = [code for code in snapshot.get("incomplete", []) if code in INCOMPLETE]
     pulls = [p for p in snapshot.get("pulls", []) if isinstance(p, dict) and whole(p.get("number"), 1) and parse_time(p.get("createdAt"))]
+    # Links are rebuilt here from the server, the repository and a number, never taken from the snapshot.
+    server = snapshot.get("server") if SERVER_PATTERN.match(str(snapshot.get("server") or "")) else "https://github.com"
+    repo = snapshot["repository"]
+
+    def pull_url(number):
+        return "{}/{}/pull/{}".format(server, repo, number)
+
+    def run_url(run_id):
+        return "{}/{}/actions/runs/{}".format(server, repo, run_id)
 
     # Flow, per 7-day period (index 0 is the latest).
     merged_n = [0] * (AVERAGE_WEEKS + 1)
@@ -685,7 +779,7 @@ def analyse(snapshot, hygiene, options, now=None):
             this_week.append((pull, s))
     medians = {key: [median(values) for values in weeks] for key, weeks in per.items()}
     small = [None if not weeks else 100.0 * sum(1 for v in weeks if v < SMALL_LINES) / len(weeks) for weeks in per["lines"]]
-    unreviewed_share = [None if not detailed[i] else unreviewed[i] for i in range(AVERAGE_WEEKS + 1)]
+    unreviewed_percent = [None if not detailed[i] else 100.0 * unreviewed[i] / detailed[i] for i in range(AVERAGE_WEEKS + 1)]
     cycle_band = band(medians["total"][0], medians["working"][0])
     bands = {"great": 0, "good": 0, "needs-attention": 0}
     for _, s in this_week:
@@ -696,12 +790,13 @@ def analyse(snapshot, hygiene, options, now=None):
         "cycleTimeHours": {key: metric(medians[key], False) for key in ("total", "coding", "pickup", "review", "merge")},
         "cycleTimeBand": cycle_band,
         "bandCounts": bands,
-        "mergedWithoutReview": metric(unreviewed_share, False, 1),
+        "mergedWithoutReviewPercent": metric(unreviewed_percent, False, 0),
+        "mergedWithoutReviewCount": {"thisWeek": unreviewed[0], "of": detailed[0]},
         "sizeLines": metric(medians["lines"], False, 0),
         "smallSharePercent": metric(small, True, 0),
         "detailCoverage": {"merged": merged_n[0], "withDetail": detailed[0]},
         "mergedThisWeek": [
-            {"number": p["number"], "title": p.get("title") or "", "url": p.get("url"),
+            {"number": p["number"], "title": redact(p.get("title")), "url": pull_url(p["number"]),
              "cycleHours": rounded(s["total"]), "band": band(s["total"], s["working"]),
              "lines": s["lines"], "reviewed": s["reviewed"]}
             for p, s in sorted(this_week, key=lambda item: item[0]["mergedAt"], reverse=True)][:MAX_LISTED],
@@ -717,8 +812,9 @@ def analyse(snapshot, hygiene, options, now=None):
     stuck, waiting, deps_open = [], [], []
     for pull in sorted((p for p in pulls if p.get("state") == "open"), key=lambda p: p["createdAt"]):
         age = now - parse_time(pull["createdAt"])
-        item = {"number": pull["number"], "title": pull.get("title") or "", "url": pull.get("url"),
-                "openDays": rounded(age.total_seconds() / 86400.0), "draft": bool(pull.get("draft"))}
+        item = {"number": pull["number"], "title": redact(pull.get("title")), "url": pull_url(pull["number"]),
+                "openDays": rounded(age.total_seconds() / 86400.0), "draft": bool(pull.get("draft")),
+                "external": bool(pull.get("external"))}
         if pull.get("dependency"):
             if age > stuck_after:
                 deps_open.append(item)
@@ -733,7 +829,8 @@ def analyse(snapshot, hygiene, options, now=None):
     runs = snapshot.get("defaultBranchRuns")
     if isinstance(runs, list):
         completed = [r for r in runs if isinstance(r, dict) and r.get("status") == "completed"]
-        failing = [{"workflow": clean_text(r.get("workflow"), 100), "url": r.get("url")} for r in completed if r.get("conclusion") in FAILING]
+        failing = [{"workflow": clean_text(r.get("workflow"), 100), "url": run_url(r["runId"])}
+                   for r in completed if r.get("conclusion") in FAILING and whole(r.get("runId"), 1, 10 ** 15)]
         state = "failing" if failing else ("passing" if completed else "unknown")
     else:
         failing, state = [], "unknown"
@@ -741,7 +838,7 @@ def analyse(snapshot, hygiene, options, now=None):
         "defaultBranch": {"name": snapshot.get("defaultBranch"), "state": state, "failing": failing[:MAX_LISTED]},
         "stuck": stuck[:MAX_LISTED], "stuckCount": len(stuck),
         "waitingForReview": sorted(waiting, key=lambda w: -w["waitingHours"])[:MAX_LISTED], "waitingCount": len(waiting),
-        "waitingLongCount": sum(1 for w in waiting if w["longWait"] and w["number"] not in {s["number"] for s in stuck}),
+        "waitingLongCount": sum(1 for w in waiting if w["longWait"] and not w["external"] and w["number"] not in {s["number"] for s in stuck}),
         "dependencyLeftOpen": deps_open[:MAX_LISTED], "dependencyLeftOpenCount": len(deps_open),
     }
     doc["blockages"] = blockages
@@ -753,20 +850,22 @@ def analyse(snapshot, hygiene, options, now=None):
         points, _ = RULES[rule]
         value = min(points * count, RULE_CAPS.get(rule, points * count))
         if value:
-            deductions.append({"rule": rule, "points": value, "count": count, "explanation": RULES[rule][1]})
+            deductions.append({"rule": rule, "points": value, "count": count,
+                               "explanation": deduction_sentence(rule, count, value, options["stuck_days"])})
     if cycle_band == "good":
         take("cycle-time-good")
     elif cycle_band == "needs-attention":
         take("cycle-time-slow")
-    ready_open = [p for p in pulls if p.get("state") == "open" and not p.get("draft") and not p.get("dependency")]
+    ready_open = [p for p in pulls if p.get("state") == "open" and not p.get("draft") and not p.get("dependency") and not p.get("external")]
     if merged_n[0] == 0 and ready_open:
         take("nothing-merged")
     if state == "failing":
         take("default-branch-failing")
-    stuck_numbers = {s["number"] for s in stuck if not s["draft"]}
+    # Drafts and pull requests from people outside the team (forks) are listed but take no points.
+    stuck_numbers = {s["number"] for s in stuck if not s["draft"] and not s["external"]}
     if stuck_numbers:
         take("stuck", len(stuck_numbers))
-    long_waits = [w for w in waiting if w["longWait"] and w["number"] not in stuck_numbers]
+    long_waits = [w for w in waiting if w["longWait"] and not w["external"] and w["number"] not in {s["number"] for s in stuck}]
     if long_waits:
         take("waiting-for-review", len(long_waits))
     if deps_open:
@@ -822,6 +921,9 @@ class Words:
             return '[#{}]({}) "{}"'.format(item["number"], item["url"], self.escape(title))
         return '#{} "{}"'.format(item["number"], title)
 
+    def link(self, text, url):
+        return "[{}]({})".format(text, url) if self.markdown else text
+
     def code(self, text):
         return "`{}`".format(text.replace("`", "'")) if self.markdown else text
 
@@ -839,13 +941,14 @@ def headline(doc, markdown, escape=None):
         trend = ""
         if merged["average"] is not None:
             trend = " (the 4-week average is {}, so this is {})".format(
-                merged["average"], {"up": "up", "down": "down", "steady": "about the same", "none": "not comparable"}[merged["direction"]])
+                value_text(merged["average"], "count"), {"up": "up", "down": "down", "steady": "about the same", "none": "not comparable"}[merged["direction"]])
         if count:
             cycle = flow["cycleTimeHours"]["total"]["thisWeek"]
             first = ("Delivery health is {}/100 ({}): {} merged in the last 7 days{}, and the median cycle time from first "
-                     "commit to merge was {}, which Swarmia's bands rate {}.").format(
+                     "commit to merge was {}, which is '{}' in the cycle time bands that {} (an engineering-metrics company) "
+                     "publishes.").format(
                 delivery["score"], delivery["light"], plural(count, "pull request"), trend, duration(cycle),
-                BAND_WORDS[flow["cycleTimeBand"]])
+                BAND_WORDS[flow["cycleTimeBand"]], w.link("Swarmia", SWARMIA_URL))
         else:
             first = "Delivery health is {}/100 ({}): no pull request was merged in the last 7 days{}.".format(
                 delivery["score"], delivery["light"], trend)
@@ -959,30 +1062,40 @@ def render_sections(doc, escape, docs_url):
             ("Pull requests merged", flow["merged"], "count", "Changes that reached their target branch. More is better when they stay small."),
             ("Dependency updates merged", flow["dependencyMerged"], "count", "Automated version bumps merged; kept apart so they do not flatter the numbers above."),
             ("Cycle time (median)", c["total"], "hours",
-             "Half of the merged pull requests took less than this from first commit to merge. Swarmia's bands: great under 24 hours, "
-             "good under 5 working days (Monday to Friday), otherwise needs attention. This week: **{}**.".format(BAND_WORDS[flow["cycleTimeBand"]])),
-            ("\u2003Coding", c["coding"], "hours", "First commit to opening the pull request."),
+             "Half of the merged pull requests took less than this from first commit to merge. Bands published by "
+             "[Swarmia]({}), an engineering-metrics company: great under 24 hours, good under 5 working days (Monday to Friday, "
+             "UTC), otherwise needs attention. This week: **{}**.".format(SWARMIA_URL, BAND_WORDS[flow["cycleTimeBand"]])),
+            ("\u2003Coding", c["coding"], "hours", "First commit to opening the pull request, or to leaving draft when it was opened as a draft."),
             ("\u2003Waiting for a first review", c["pickup"], "hours", "Opening (or leaving draft) to the first review."),
             ("\u2003Review", c["review"], "hours", "First review to approval, or to the last review when nobody approved."),
             ("\u2003Merge", c["merge"], "hours", "Approval (or the last review, or the opening when nobody reviewed) to merge."),
-            ("Merged without any review", flow["mergedWithoutReview"], "count", "Merged pull requests with no review at all (see the review rule below). Fewer is better."),
+            ("Merged without any review", flow["mergedWithoutReviewPercent"], "unreviewed",
+             "Share of the merged pull requests that had no review at all (see the review rule below). Lower is better."),
             ("Size (median lines changed)", flow["sizeLines"], "lines", "Lines added plus lines removed. Smaller pull requests are reviewed faster and break less."),
-            ("Small pull requests", flow["smallSharePercent"], "percent", "Share under {} lines changed, the size up to which reviews stay effective.".format(SMALL_LINES)),
+            ("Small pull requests", flow["smallSharePercent"], "percent",
+             "Share under {} lines changed. A common guideline: reviews of larger changes catch fewer problems.".format(SMALL_LINES)),
         ]
         for name, m, kind, meaning in rows:
-            lines.append("| {} | {} | {} | {} | {} |".format(name, value_text(m["thisWeek"], kind), average_text(m, kind), arrow(m), meaning))
+            this = value_text(m["thisWeek"], "percent" if kind == "unreviewed" else kind)
+            if kind == "unreviewed" and m["thisWeek"] is not None:
+                count = flow["mergedWithoutReviewCount"]
+                this += " ({} of {})".format(count["thisWeek"], count["of"])
+            kind = "percent" if kind == "unreviewed" else kind
+            lines.append("| {} | {} | {} | {} | {} |".format(name, this, average_text(m, kind), arrow(m), meaning))
         bands = flow["bandCounts"]
-        lines += ["", "Cycle time bands this week: {} great, {} good, {} needs attention.".format(
-            bands["great"], bands["good"], bands["needs-attention"])]
+        lines += ["", "Each stage is its own median, so the stages do not add up to the total. Cycle time bands this week: "
+                  "{} great, {} good, {} needs attention.".format(bands["great"], bands["good"], bands["needs-attention"])]
         coverage = flow["detailCoverage"]
         if coverage["withDetail"] < coverage["merged"]:
             lines.append("Stages, size and review were read for {} of the {} pull requests merged this week; the API call budget ran out "
                          "before the rest.".format(coverage["withDetail"], coverage["merged"]))
         lines += ["",
-                  "**Review rule.** A review counts when it is a formal GitHub review, or a pull request comment whose first line starts "
-                  "with a verdict such as `READY`, `APPROVED`, `CHANGES NEEDED` or `NOT READY` (reviewer agents often comment instead of "
-                  "reviewing). An approving verdict counts as an approval. The `review-verdict-pattern` input changes the pattern; "
-                  "see [the review rule]({}#review-rule).".format(docs_url), ""]
+                  "**Review rule.** A review counts when it is a formal GitHub approval or request for changes, a formal comment "
+                  "review by someone other than the author and not a bot, or any comment or review whose first line starts with a "
+                  "verdict such as `READY`, `APPROVED`, `CHANGES NEEDED` or `NOT READY` followed by the end of the line or by "
+                  "punctuation (reviewer agents often comment instead of reviewing, sometimes from the author's own account). "
+                  "\"Ready for review\" does not count. An approving verdict counts as an approval. The `review-verdict-pattern` "
+                  "setting changes the pattern; see [the review rule]({}#review-rule).".format(docs_url), ""]
         if flow["mergedThisWeek"]:
             lines += ["<details><summary>Pull requests merged this week</summary>", "",
                       "| Pull request | Cycle time | Band | Lines changed | Reviewed |", "| --- | --- | --- | --- | --- |"]
@@ -1009,7 +1122,7 @@ def render_sections(doc, escape, docs_url):
         lines += ["", "### Stuck: open longer than {}".format(plural(days, "day")), ""]
         if blockages["stuck"]:
             lines += ["| Pull request | Open for | Why it is stuck |", "| --- | --- | --- |"]
-            lines += ["| {} | {} days | {} |".format(w.pull(s), s["openDays"], REASONS[s["reason"]]) for s in blockages["stuck"]]
+            lines += ["| {} | {} days | {} |".format(w.pull(s), s["openDays"], reason_words(s)) for s in blockages["stuck"]]
             if blockages["stuckCount"] > len(blockages["stuck"]):
                 lines.append("| and {} more | | |".format(blockages["stuckCount"] - len(blockages["stuck"])))
         elif blockages["stuckCount"]:
@@ -1021,7 +1134,7 @@ def render_sections(doc, escape, docs_url):
         if blockages["waitingForReview"]:
             lines += ["| Pull request | Waiting for | What it waits for |", "| --- | --- | --- |"]
             lines += ["| {} | {}{} | {} |".format(w.pull(x), duration(x["waitingHours"]), " (over a day)" if x["longWait"] else "",
-                                                 REASONS[x["reason"]]) for x in blockages["waitingForReview"]]
+                                                 reason_words(x)) for x in blockages["waitingForReview"]]
             if blockages["waitingCount"] > len(blockages["waitingForReview"]):
                 lines.append("| and {} more | | |".format(blockages["waitingCount"] - len(blockages["waitingForReview"])))
         elif blockages["waitingCount"]:
@@ -1044,21 +1157,27 @@ def render_sections(doc, escape, docs_url):
     lines += ["## How the scores are worked out", ""]
     if delivery.get("score") is not None:
         if delivery["deductions"]:
-            lines.append("Delivery health this week: 100, minus " + "; minus ".join(
-                "{} because {}".format(d["points"], d["explanation"] if d["count"] == 1 or d["rule"] not in RULE_CAPS
-                                       else "{} ({} this week)".format(d["explanation"], d["count"])) for d in delivery["deductions"])
-                + ", gives {}/100.".format(delivery["score"]))
+            lines.append("Delivery health this week: 100 \u2212 {} = {}/100.".format(
+                sum(d["points"] for d in delivery["deductions"]), delivery["score"]))
+            lines += [""] + ["- {}".format(d["explanation"]) for d in delivery["deductions"]]
         else:
             lines.append("Delivery health this week: 100, with nothing taken off.")
         lines.append("")
     lines += ["<details><summary>Delivery health rules</summary>", "", "| Rule | Points off |", "| --- | --- |"]
-    lines += ["| {} | {} |".format(cell(text[0].upper() + text[1:]), points) for _, (points, text) in RULES.items()]
+    days = doc["settings"]["stuckAfterDays"]
+    lines += ["| {} | {} |".format(cell(rule_text(rule, days)), "{} each, at most {}".format(points, RULE_CAPS[rule])
+                                   if rule in RULE_CAPS else points) for rule, (points, _) in RULES.items()]
     lines += ["", "Repo hygiene is the mean of the category scores of the file checks; each category score is the share of its "
               "checks that pass. See [how the scores are worked out]({}#how-the-scores-are-worked-out).".format(docs_url), "",
               "</details>", ""]
     if doc["limits"]["incomplete"]:
         lines += ["**Limits this week:** " + "; ".join(INCOMPLETE[code] for code in doc["limits"]["incomplete"]) + ".", ""]
     return "\n".join(lines)
+
+
+def reason_words(item):
+    words = REASONS[item["reason"]]
+    return words + " (from outside the team, so it takes no points)" if item.get("external") else words
 
 
 def hidden_block(doc):
@@ -1089,7 +1208,41 @@ def options_from(stuck_days=DEFAULT_STUCK_DAYS, verdict_pattern="", exclude_auth
     return {"stuck_days": days, "verdict": regex, "exclude_author": bool(exclude_author)}
 
 
-def load_snapshot(path, limit=20 * 1024 * 1024):
+SNAPSHOT_CAP = 20 * 1024 * 1024
+
+
+def verify(download_dir, expected_sha256, expected_size, out):
+    """Check the snapshot that the report job downloaded against the size and SHA-256 that the flow job wrote.
+
+    The artefact holds one file, snapshot.json, which download-artifact places in download_dir or in a folder named
+    after the artefact. Only a regular file (no link) of the expected size, at most SNAPSHOT_CAP bytes, with the expected
+    SHA-256 is copied to `out`. Anything else writes a snapshot that says the delivery data is not available, so the
+    report never reads unverified data. Returns the reason code: ok, missing or mismatch."""
+    import hashlib
+    root = pathlib.Path(download_dir)
+    found = [p for p in (root / "snapshot.json", root / "repo-health-flow-snapshot" / "snapshot.json")
+             if os.path.lexists(p)]
+    code, data = ("missing" if not found else "mismatch"), None
+    if len(found) == 1 and not found[0].is_symlink() and found[0].is_file():
+        size = found[0].stat().st_size
+        if (re.fullmatch(r"[0-9a-f]{64}", expected_sha256 or "") and str(size) == str(expected_size).strip()
+                and size <= SNAPSHOT_CAP):
+            data = found[0].read_bytes()
+            if hashlib.sha256(data).hexdigest() == expected_sha256:
+                code = "ok"
+    target = pathlib.Path(out)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if code == "ok":
+        target.write_bytes(data)
+    else:
+        reason = {"missing": "delivery data not available: the step that reads the GitHub API left no snapshot",
+                  "mismatch": "delivery data not available: the snapshot failed its size or SHA-256 check"}[code]
+        target.write_text(json.dumps({"schema": SNAPSHOT_SCHEMA, "version": SNAPSHOT_VERSION, "error": reason, "pulls": []}) + "\n",
+                          encoding="utf-8")
+    return code
+
+
+def load_snapshot(path, limit=SNAPSHOT_CAP):
     """The snapshot file, or None when it is missing, too large, a link or not JSON."""
     try:
         file = pathlib.Path(path)
@@ -1110,16 +1263,34 @@ def main(argv=None):
     c.add_argument("--out", required=True, help="snapshot file to write (outside the checkout)")
     c.add_argument("--now", help="the end of the week, ISO 8601 (default: now)")
     c.add_argument("--api-budget", type=int, default=DEFAULT_API_BUDGET, help="most REST calls to make (default %(default)s)")
+    c.add_argument("--review-verdict-pattern", default="", help="regular expression with a group named verdict (default: built in)")
+    v = sub.add_parser("verify", help="check a downloaded snapshot against its size and SHA-256")
+    v.add_argument("--download", required=True, help="the folder the artefact was downloaded to")
+    v.add_argument("--sha256", default="", help="the SHA-256 that the flow job wrote")
+    v.add_argument("--size", default="", help="the size in bytes that the flow job wrote")
+    v.add_argument("--out", required=True, help="where to write the verified snapshot")
     args = parser.parse_args(argv)
+    if args.command == "verify":
+        code = verify(args.download, args.sha256, args.size, args.out)
+        if code != "ok":
+            print("::warning title=EIP repo health::The delivery flow snapshot is {}; the report marks the delivery data as "
+                  "not available.".format({"missing": "missing", "mismatch": "not the one the flow job wrote"}[code]))
+        return 0
     now = parse_time(args.now) if args.now else datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     budget = min(max(args.api_budget, 10), MAX_API_BUDGET)
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-    if not re.match(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?$", server):
+    if not SERVER_PATTERN.match(server):
         server = "https://github.com"
-    snapshot = collect(args.repository, now or datetime.datetime.now(datetime.timezone.utc), budget=budget, server=server)
+    verdict = options_from(verdict_pattern=args.review_verdict_pattern, log=print)["verdict"]
+    snapshot = collect(args.repository, now or datetime.datetime.now(datetime.timezone.utc), budget=budget, server=server,
+                       verdict=verdict)
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(snapshot, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if out.stat().st_size > SNAPSHOT_CAP:
+        out.write_text(json.dumps({"schema": SNAPSHOT_SCHEMA, "version": SNAPSHOT_VERSION, "pulls": [],
+                                   "error": "delivery data not available: the snapshot is larger than its size cap"}) + "\n",
+                       encoding="utf-8")
     print("Delivery flow snapshot: {} pull requests, {} of {} API calls{}{}.".format(
         len(snapshot["pulls"]), snapshot["apiCalls"], snapshot["apiBudget"],
         "; incomplete: " + ", ".join(snapshot["incomplete"]) if snapshot["incomplete"] else "",

@@ -98,8 +98,14 @@ class PermissionAndCheckoutTests(unittest.TestCase):
     def test_the_flow_job_hands_a_snapshot_over_and_never_holds_issue_write(self):
         collect = next(s for s in FLOW_STEPS if s.get("name") == "Collect the delivery flow snapshot")
         self.assertEqual(collect["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(collect["env"]["REVIEW_VERDICT_PATTERN"], "${{ inputs.review-verdict-pattern }}")
+        self.assertIn('--review-verdict-pattern "${REVIEW_VERDICT_PATTERN}"', collect["run"])
+        self.assertIn('echo "sha256=$(sha256sum', collect["run"])
+        self.assertEqual(FLOW["outputs"], {"snapshot-artifact-id": "${{ steps.upload.outputs.artifact-id }}",
+                                           "snapshot-sha256": "${{ steps.collect.outputs.sha256 }}",
+                                           "snapshot-size": "${{ steps.collect.outputs.size }}"})
         self.assertIn('delivery_flow.py" collect --repository "${EIP_REPO}"', collect["run"])
-        self.assertIn('--out "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"', collect["run"])
+        self.assertIn('out="${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"', collect["run"])
         self.assertIn("eip_gh_host_setup", collect["run"])
         upload = next(s for s in FLOW_STEPS if s.get("name") == "Upload the snapshot for the report job")
         self.assertEqual(upload["with"]["name"], "repo-health-flow-snapshot")
@@ -107,13 +113,19 @@ class PermissionAndCheckoutTests(unittest.TestCase):
                          "the flow job does not check out the caller repository")
         download = step("Download the delivery flow snapshot")
         self.assertIs(download["continue-on-error"], True)
-        self.assertEqual(download["with"]["name"], "repo-health-flow-snapshot")
+        self.assertNotIn("name", download["with"], "the snapshot is bound by artefact id, not by name")
+        self.assertEqual(download["with"]["artifact-ids"], "${{ needs.flow.outputs.snapshot-artifact-id }}")
+        check = step("Check the snapshot's size and SHA-256")
+        self.assertEqual(check["env"]["SNAPSHOT_SHA256"], "${{ needs.flow.outputs.snapshot-sha256 }}")
+        self.assertIn("delivery_flow.py\" verify", check["run"])
+        names = [s.get("name") for s in STEPS]
+        self.assertLess(names.index("Check the snapshot's size and SHA-256"), names.index("Generate report (built-in generator)"))
 
     def test_the_generator_gets_the_snapshot_settings_and_writes_the_week_json(self):
         generate = step("Generate report (built-in generator)")
-        for flag in ("--flow-snapshot", "--week-json", "--stuck-after-days", "--review-verdict-pattern", "--docs-url"):
+        for flag in ("--flow-snapshot", "--week-json", "--stuck-after-days", "--docs-url"):
             self.assertIn(flag, generate["run"])
-        self.assertEqual(generate["env"]["REVIEW_VERDICT_PATTERN"], "${{ inputs.review-verdict-pattern }}")
+        self.assertNotIn("REVIEW_VERDICT_PATTERN", generate["env"], "the pattern is applied when the data is read")
         upload = step("Upload the week's numbers")
         self.assertEqual(upload["with"]["name"], "repo-health-week")
         self.assertNotIn("retention-days", upload["with"])
@@ -152,9 +164,9 @@ class GenerateStepTests(unittest.TestCase):
             os.makedirs(os.path.join(temp, "eip-repo-health"))
             os.makedirs(os.path.join(temp, "eip-repo-health-flow"))
             if snapshot:
-                Path(temp, "eip-repo-health-flow", "snapshot.json").write_text('{"schema": "eip-repo-health-snapshot", "version": 1, '
+                Path(temp, "eip-repo-health-flow", "snapshot.json").write_text('{"schema": "eip-repo-health-snapshot", "version": 2, '
                                                                               '"error": "HTTP 403", "pulls": []}')
-            values = {"runner.temp": temp, "inputs.stuck-after-days": "7", "inputs.review-verdict-pattern": "^(?P<verdict>ok)",
+            values = {"runner.temp": temp, "inputs.stuck-after-days": "7",
                       "inputs.exclude-author-reviews": exclude, "github.server_url": "https://github.com",
                       "inputs.eip-repository": "acme-co/eip-mirror", "inputs.eip-ref": "0" * 40}
             extra = {"EIP_DIR": str(ROOT), "REPO_HEALTH_DETAILS_DIR": os.path.join(temp, "eip-repo-health", "details")}
@@ -179,6 +191,64 @@ class GenerateStepTests(unittest.TestCase):
         code, output, report, week = self.generate(snapshot=False)
         self.assertEqual(code, 0, output)
         self.assertIn("the delivery data was not collected", report)
+
+
+class CollectStepTests(unittest.TestCase):
+    def test_the_collect_step_writes_the_snapshot_and_its_checksum_and_size(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.makedirs(bin_dir)
+            Path(bin_dir, "gh").write_text("#!/usr/bin/env bash\necho 'HTTP 403: Resource not accessible' >&2\nexit 1\n")
+            os.chmod(os.path.join(bin_dir, "gh"), 0o755)
+            values = {"runner.temp": os.path.join(tmp, "temp"), "github.token": "dummy", "github.repository": "acme-co/acme-orders-web",
+                      "inputs.review-verdict-pattern": ""}
+            flow_steps = {s["name"]: s for s in FLOW_STEPS}
+            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "EIP_DIR": str(ROOT)}
+            global STEPS
+            saved, STEPS = STEPS, FLOW_STEPS
+            try:
+                code, output, _, outputs = run_step("Collect the delivery flow snapshot", values, env, tmp)
+            finally:
+                STEPS = saved
+            self.assertEqual(code, 0, output)
+            data = Path(tmp, "temp", "eip-repo-health-flow", "snapshot.json").read_bytes()
+            self.assertIn(b"HTTP 403", data)
+            self.assertIn("sha256=" + hashlib.sha256(data).hexdigest(), outputs)
+            self.assertIn("size={}".format(len(data)), outputs)
+            self.assertIn("Collect the delivery flow snapshot", flow_steps)
+
+
+class VerifyStepTests(unittest.TestCase):
+    def verify(self, layout, sha=None, size=None, content=b'{"schema": "eip-repo-health-snapshot", "version": 2, "pulls": []}\n'):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = os.path.join(tmp, "temp")
+            folder = os.path.join(temp, "eip-repo-health-flow-download", *([layout] if layout else []))
+            os.makedirs(folder)
+            if layout is not None:
+                Path(folder, "snapshot.json").write_bytes(content)
+            values = {"runner.temp": temp,
+                      "needs.flow.outputs.snapshot-sha256": hashlib.sha256(content).hexdigest() if sha is None else sha,
+                      "needs.flow.outputs.snapshot-size": str(len(content)) if size is None else size}
+            code, output, _, _ = run_step("Check the snapshot's size and SHA-256", values, {"EIP_DIR": str(ROOT)}, tmp)
+            out = Path(temp, "eip-repo-health-flow", "snapshot.json").read_bytes()
+            return code, output, out
+
+    def test_a_matching_snapshot_is_passed_on_in_either_folder_layout(self):
+        for layout in ("", "repo-health-flow-snapshot"):
+            code, output, out = self.verify(layout)
+            self.assertEqual(code, 0, output)
+            self.assertIn(b'"pulls": []', out)
+            self.assertNotIn(b"error", out)
+
+    def test_a_wrong_checksum_size_or_missing_file_means_no_delivery_data(self):
+        for kwargs in ({"sha": "0" * 64}, {"size": "1"}, {"sha": ""}, {"layout": None}):
+            layout = kwargs.pop("layout", "")
+            code, output, out = self.verify(layout, **kwargs)
+            self.assertEqual(code, 0, output)
+            self.assertIn(b"delivery data not available", out, kwargs)
+            self.assertIn("::warning", output)
 
 
 class InjectionTests(unittest.TestCase):

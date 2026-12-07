@@ -61,7 +61,7 @@ on:
         default: 5
         type: number
       review-verdict-pattern:
-        description: "Advanced. A regular expression (Python syntax, case ignored) with a group named 'verdict': a pull request comment whose first line matches it counts as a review. A verdict of ready, approved or lgtm counts as an approval, any other as a request for changes. Empty (default) uses the built-in pattern, which matches a first line that starts with READY, APPROVED, LGTM, CHANGES NEEDED, CHANGES REQUESTED, REQUEST CHANGES, NOT READY or BLOCKED."
+        description: "Advanced. A regular expression (Python syntax, case ignored) with a group named 'verdict': a pull request comment whose first line matches it counts as a review. Keep it simple: a slow pattern (one with nested repetition, for example) can hold the job until it times out. A verdict of ready, approved or lgtm counts as an approval, any other as a request for changes. Empty (default) uses the built-in pattern, which matches a first line that starts with READY, APPROVED, LGTM, CHANGES NEEDED, CHANGES REQUESTED, REQUEST CHANGES, NOT READY or BLOCKED."
         required: false
         default: ""
         type: string
@@ -94,6 +94,11 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
+    # The report job downloads the snapshot by this artefact id and checks its size and SHA-256 before it reads it.
+    outputs:
+      snapshot-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      snapshot-sha256: ${{ steps.collect.outputs.sha256 }}
+      snapshot-size: ${{ steps.collect.outputs.size }}
     steps:
       - name: Checkout EIP
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -113,19 +118,25 @@ jobs:
 
       # Always exits 0: a failed call is written into the snapshot, and the report says the delivery data is missing.
       - name: Collect the delivery flow snapshot
+        id: collect
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
           GH_TOKEN: ${{ github.token }}
           EIP_REPO: ${{ github.repository }}
+          REVIEW_VERDICT_PATTERN: ${{ inputs.review-verdict-pattern }}
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
           source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
           eip_gh_host_setup
+          out="${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
           python3 -I "${EIP_DIR}/reporting/repo-health/delivery_flow.py" collect --repository "${EIP_REPO}" \
-            --out "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
+            --review-verdict-pattern "${REVIEW_VERDICT_PATTERN}" --out "${out}"
+          echo "sha256=$(sha256sum "${out}" | cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
+          echo "size=$(stat -c %s "${out}")" >> "${GITHUB_OUTPUT}"
 
       - name: Upload the snapshot for the report job
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: repo-health-flow-snapshot
@@ -212,19 +223,32 @@ jobs:
         with:
           persist-credentials: false # nothing here pushes
 
+      # By artefact id, not by name: only the artefact that the flow job of this run uploaded is read.
       - name: Download the delivery flow snapshot
+        if: ${{ needs.flow.outputs.snapshot-artifact-id != '' }}
         continue-on-error: true # a missing snapshot gives a report with the delivery parts marked as not available
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: repo-health-flow-snapshot
-          path: ${{ runner.temp }}/eip-repo-health-flow
+          artifact-ids: ${{ needs.flow.outputs.snapshot-artifact-id }}
+          path: ${{ runner.temp }}/eip-repo-health-flow-download
+
+      # A size or SHA-256 that differs from what the flow job wrote means "delivery data not available".
+      - name: Check the snapshot's size and SHA-256
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          SNAPSHOT_SHA256: ${{ needs.flow.outputs.snapshot-sha256 }}
+          SNAPSHOT_SIZE: ${{ needs.flow.outputs.snapshot-size }}
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/reporting/repo-health/delivery_flow.py" verify \
+            --download "${RUNNER_TEMP}/eip-repo-health-flow-download" --sha256 "${SNAPSHOT_SHA256}" --size "${SNAPSHOT_SIZE}" \
+            --out "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
 
       - name: Generate report (built-in generator)
         if: ${{ inputs.report-command == '' }}
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
           STUCK_AFTER_DAYS: ${{ inputs.stuck-after-days }}
-          REVIEW_VERDICT_PATTERN: ${{ inputs.review-verdict-pattern }}
           EXCLUDE_AUTHOR_REVIEWS: ${{ inputs.exclude-author-reviews }}
           DOCS_URL: ${{ github.server_url }}/${{ inputs.eip-repository }}/blob/${{ inputs.eip-ref }}/reporting/repo-health/README.md
         run: |
@@ -235,7 +259,7 @@ jobs:
             --details-dir "${REPO_HEALTH_DETAILS_DIR}" \
             --flow-snapshot "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json" \
             --week-json "${RUNNER_TEMP}/eip-repo-health/repo-health-week.json" \
-            --stuck-after-days "${STUCK_AFTER_DAYS}" --review-verdict-pattern "${REVIEW_VERDICT_PATTERN}" \
+            --stuck-after-days "${STUCK_AFTER_DAYS}" \
             --docs-url "${DOCS_URL}" "${extra[@]+"${extra[@]}"}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
 
       # The caller supplies this command in its own workflow file. It runs with the run's token and can change

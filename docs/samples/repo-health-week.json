@@ -13,6 +13,7 @@
     "dependencyLeftOpen": [
       {
         "draft": false,
+        "external": false,
         "number": 48,
         "openDays": 17.9,
         "title": "Bump lodash from 4.17.20 to 4.17.21",
@@ -23,6 +24,7 @@
     "stuck": [
       {
         "draft": true,
+        "external": false,
         "number": 47,
         "openDays": 21.9,
         "reason": "draft",
@@ -31,14 +33,25 @@
       },
       {
         "draft": false,
+        "external": false,
         "number": 45,
         "openDays": 12.9,
         "reason": "awaiting-first-review",
-        "title": "Add @acme-ops to the alerts | ping <b>team</b>",
+        "title": "Add @\u2026 to the alerts | ping <b>team</b>",
         "url": "https://github.com/acme-co/acme-orders-web/pull/45"
       },
       {
         "draft": false,
+        "external": true,
+        "number": 51,
+        "openDays": 11.9,
+        "reason": "awaiting-first-review",
+        "title": "Fix typo in docs",
+        "url": "https://github.com/acme-co/acme-orders-web/pull/51"
+      },
+      {
+        "draft": false,
+        "external": false,
         "number": 49,
         "openDays": 7.9,
         "reason": "conflicts",
@@ -46,22 +59,36 @@
         "url": "https://github.com/acme-co/acme-orders-web/pull/49"
       }
     ],
-    "stuckCount": 3,
-    "waitingCount": 2,
+    "stuckCount": 4,
+    "waitingCount": 3,
     "waitingForReview": [
       {
         "draft": false,
+        "external": false,
         "longWait": true,
         "number": 45,
         "openDays": 12.9,
         "reason": "awaiting-first-review",
         "since": "2026-11-10T09:00:00Z",
-        "title": "Add @acme-ops to the alerts | ping <b>team</b>",
+        "title": "Add @\u2026 to the alerts | ping <b>team</b>",
         "url": "https://github.com/acme-co/acme-orders-web/pull/45",
         "waitingHours": 309.3
       },
       {
         "draft": false,
+        "external": true,
+        "longWait": true,
+        "number": 51,
+        "openDays": 11.9,
+        "reason": "awaiting-first-review",
+        "since": "2026-11-11T09:00:00Z",
+        "title": "Fix typo in docs",
+        "url": "https://github.com/acme-co/acme-orders-web/pull/51",
+        "waitingHours": 285.3
+      },
+      {
+        "draft": false,
+        "external": false,
         "longWait": false,
         "number": 46,
         "openDays": 1.3,
@@ -165,12 +192,16 @@
         "url": "https://github.com/acme-co/acme-orders-web/pull/38"
       }
     ],
-    "mergedWithoutReview": {
+    "mergedWithoutReviewCount": {
+      "of": 3,
+      "thisWeek": 1
+    },
+    "mergedWithoutReviewPercent": {
       "average": 0.0,
       "averageWeeks": 4,
       "better": false,
       "direction": "up",
-      "thisWeek": 1
+      "thisWeek": 33.0
     },
     "sizeLines": {
       "average": 490.0,
@@ -189,8 +220,8 @@
   },
   "generatedAt": "2026-11-23T06:17:00Z",
   "headline": [
-    "Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1.0, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which Swarmia's bands rate great.",
-    "Blocked: 3 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @acme-ops to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
+    "Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes.",
+    "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @\u2026 to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
     "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
   ],
   "hygiene": {
@@ -228,7 +259,7 @@
   },
   "limits": {
     "apiBudget": 300,
-    "apiCalls": 35,
+    "apiCalls": 38,
     "available": true,
     "incomplete": [],
     "listCap": 20,
@@ -242,19 +273,19 @@
       "deductions": [
         {
           "count": 1,
-          "explanation": "the newest run of at least one workflow on the default branch failed",
+          "explanation": "\u221220: the newest completed run of at least one workflow on the default branch failed",
           "points": 20,
           "rule": "default-branch-failing"
         },
         {
           "count": 2,
-          "explanation": "for each pull request open longer than the stuck threshold (drafts not counted), at most 25 points",
+          "explanation": "\u221210: 2 pull requests open longer than 5 days (5 points each, at most 25)",
           "points": 10,
           "rule": "stuck"
         },
         {
           "count": 1,
-          "explanation": "for each dependency update left open longer than the stuck threshold, at most 10 points",
+          "explanation": "\u22122: 1 dependency update open longer than 5 days (2 points each, at most 10)",
           "points": 2,
           "rule": "dependency-left-open"
         }
@@ -276,7 +307,7 @@
     "reviewWaitHours": 24,
     "smallPullRequestUnderLines": 400,
     "stuckAfterDays": 5,
-    "verdictPattern": "^[\\s>#*_`]*(?:verdict\\s*[:\\-]\\s*)?[*_`]*(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)\\b"
+    "verdictPattern": "^[\\s>#*_`]*(?:verdict\\s*[:\\-]\\s*)?[*_`]*(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)[*_`]*(?=\\s*$|\\s*[.:!,;]|\\s*[-\\u2013\\u2014]\\s)"
   },
   "window": {
     "averageWeeks": 4,

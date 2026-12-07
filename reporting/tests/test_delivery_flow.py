@@ -80,10 +80,15 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(snap["apiCalls"], len(gh.paths))
         numbers = sorted(p["number"] for p in snap["pulls"])
         # 20 was closed without merging, 10 is older than the five weeks; the listing stops at 10.
-        self.assertEqual(numbers, [28, 30, 34, 35, 38, 39, 40, 41, 45, 46, 47, 48, 49])
+        self.assertEqual(numbers, [28, 30, 34, 35, 38, 39, 40, 41, 45, 46, 47, 48, 49, 51])
         text = json.dumps(snap)
-        for login in ("dev-one", "reviewer-two", "dependabot[bot]", "github-actions[bot]"):
+        for login in ("dev-one", "reviewer-two", "visitor-three", "dependabot[bot]", "github-actions[bot]"):
             self.assertNotIn(login, text)
+        # No comment or review text is kept, only the verdict that a first line carries.
+        for words in ("tax total", "Ready for review", "Approved-ish", "Notes to self", "REVIEW_HOST_REPORT", "postcode"):
+            self.assertNotIn(words, text)
+        events = by_number(snap["pulls"])[41]["detail"]["events"]
+        self.assertEqual([e.get("verdict") for e in events if e["kind"] == "comment"], ["changes", "approve"])
         self.assertNotIn("example.invalid", text, "links are built from the server and number, not taken from the API")
         self.assertEqual(by_number(snap["pulls"])[41]["url"], "https://github.com/acme-co/acme-orders-web/pull/41")
 
@@ -92,10 +97,22 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(pulls[39]["dependency"])
         self.assertTrue(pulls[48]["dependency"])
         self.assertFalse(pulls[41]["dependency"])
+        # A fork's branch called dependabot/... is not a dependency update; its author is outside the team.
+        self.assertFalse(pulls[51]["dependency"])
+        self.assertTrue(pulls[51]["external"])
+        self.assertFalse(pulls[45]["external"])
 
     def test_the_default_branch_uses_the_newest_completed_run_of_each_workflow(self):
         runs = snapshot()[0]["defaultBranchRuns"]
+        # "Retired nightly" last failed in September, outside the five weeks, so it does not keep the branch red.
         self.assertEqual([(r["workflow"], r["conclusion"], r["runId"]) for r in runs], [("CI", "failure", 9002), ("Docs", "success", 8001)])
+
+    def test_an_old_failure_alone_does_not_make_the_branch_red(self):
+        api = dict(API)
+        path = "repos/{}/actions/runs?branch=main&event=push&per_page=50".format(REPO)
+        api[path] = {"workflow_runs": [r for r in API[path]["workflow_runs"] if r["workflow_id"] != 1]}
+        doc = week(snapshot(gh=FakeGh(api))[0])
+        self.assertEqual(doc["blockages"]["defaultBranch"]["state"], "passing")
 
     def test_budget_stops_detail_but_keeps_the_counts(self):
         snap, gh = snapshot(budget=8)
@@ -106,6 +123,12 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(doc["flow"]["merged"]["thisWeek"], 3)
         self.assertLess(doc["flow"]["detailCoverage"]["withDetail"], 3)
         self.assertIn("budget", doc["limits"]["incomplete"])
+
+    def test_a_budget_that_runs_out_before_the_lists_gives_no_delivery_data(self):
+        snap, _ = snapshot(budget=2)
+        self.assertEqual(snap["pulls"], [])
+        self.assertIn("delivery data not available", snap["error"])
+        self.assertIsNone(week(snap)["scores"]["delivery"]["score"])
 
     def test_a_failed_listing_is_recorded_not_raised(self):
         snap, _ = snapshot(gh=FakeGh(fail={"repos/" + REPO}))
@@ -158,7 +181,32 @@ class CollectTests(unittest.TestCase):
                                      "--out", str(out), "--now", NOW], capture_output=True, text=True, env=env, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(out.read_text(encoding="utf-8")), snapshot()[0])
-            self.assertIn("13 pull requests", result.stdout)
+            self.assertIn("14 pull requests", result.stdout)
+
+
+class VerifyTests(unittest.TestCase):
+    def test_a_linked_or_oversized_snapshot_is_refused(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = pathlib.Path(tmp) / "outside.json"
+            outside.write_text(json.dumps(snapshot()[0]), encoding="utf-8")
+            data = outside.read_bytes()
+            download = pathlib.Path(tmp) / "download"
+            download.mkdir()
+            (download / "snapshot.json").symlink_to(outside)
+            out = pathlib.Path(tmp) / "out" / "snapshot.json"
+            self.assertEqual(flow.verify(download, hashlib.sha256(data).hexdigest(), len(data), out), "mismatch")
+            self.assertIn("not available", json.loads(out.read_text())["error"])
+            (download / "snapshot.json").unlink()
+            (download / "snapshot.json").write_bytes(data)
+            self.assertEqual(flow.verify(download, hashlib.sha256(data).hexdigest(), len(data), out), "ok")
+            self.assertEqual(out.read_bytes(), data)
+            saved = flow.SNAPSHOT_CAP
+            flow.SNAPSHOT_CAP = 10
+            try:
+                self.assertEqual(flow.verify(download, hashlib.sha256(data).hexdigest(), len(data), out), "mismatch")
+            finally:
+                flow.SNAPSHOT_CAP = saved
 
 
 class FlowTests(unittest.TestCase):
@@ -186,46 +234,71 @@ class FlowTests(unittest.TestCase):
     def test_size_and_unreviewed_merges(self):
         self.assertEqual(self.flow["sizeLines"]["thisWeek"], 30)
         self.assertEqual(self.flow["smallSharePercent"]["thisWeek"], 100)
-        self.assertEqual(self.flow["mergedWithoutReview"]["thisWeek"], 1)
+        # 38 had only a comment review from its author's own account without a verdict ("Approved by product").
+        self.assertEqual(self.flow["mergedWithoutReviewPercent"]["thisWeek"], 33)
+        self.assertEqual(self.flow["mergedWithoutReviewCount"], {"thisWeek": 1, "of": 3})
         merged = by_number(self.flow["mergedThisWeek"])
         self.assertIs(merged[38]["reviewed"], False)
         self.assertEqual(merged[41]["band"], "good")
 
 
 class ReviewRuleTests(unittest.TestCase):
-    def pull(self, *events, created="2026-11-20T09:00:00Z"):
-        return {"number": 1, "createdAt": created, "mergedAt": "2026-11-22T09:00:00Z", "state": "merged",
+    def said(self, body, pattern=""):
+        return flow.verdict_of(body, flow.options_from(verdict_pattern=pattern)["verdict"])
+
+    def test_a_verdict_must_be_a_whole_token_at_the_start(self):
+        counted = {"READY": "approve", "**CHANGES NEEDED**": "changes", "## Verdict: READY": "approve", "NOT READY: tests fail": "changes",
+                   "> lgtm": "approve", "Approved.": "approve", "READY - looks good": "approve", "ready!": "approve",
+                   "Blocked: waiting on the API": "changes", "CHANGES REQUESTED \u2014 see below": "changes", "`READY`": "approve"}
+        for body, verdict in counted.items():
+            self.assertEqual(self.said(body), verdict, body)
+        for body in ("Ready for review", "Approved by product, pending design", "Blocked by #12", "Approved-ish, one nit",
+                     "Thanks! I am READY to merge", "READYING the release", "lgtm2", ""):
+            self.assertIsNone(self.said(body), body)
+
+    def test_first_line_splits_on_line_feed_only(self):
+        self.assertEqual(flow.first_line("\r\n  \r\nREADY\r\nmore"), "READY")
+        self.assertEqual(self.said("\r\n**CHANGES NEEDED**\r\nThe total is wrong."), "changes")
+        for separator in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\r"):
+            self.assertIsNone(self.said("Thanks" + separator + "READY"), repr(separator))
+
+    def pull(self, *events):
+        return {"number": 1, "createdAt": "2026-11-20T09:00:00Z", "mergedAt": "2026-11-22T09:00:00Z", "state": "merged",
                 "detail": {"events": list(events)}}
 
     def verdicts(self, pull, **options):
         return [v for _, v in flow.review_events(pull, flow.options_from(**options))]
 
-    def test_verdict_comments_count_and_other_comments_do_not(self):
-        pull = self.pull({"kind": "comment", "at": "2026-11-20T10:00:00Z", "firstLine": "**CHANGES NEEDED**"},
-                         {"kind": "comment", "at": "2026-11-20T11:00:00Z", "firstLine": "Thanks! I am READY to merge"},
-                         {"kind": "comment", "at": "2026-11-20T12:00:00Z", "firstLine": "## Verdict: READY"},
-                         {"kind": "comment", "at": "2026-11-20T13:00:00Z", "firstLine": "NOT READY: tests fail"},
-                         {"kind": "comment", "at": "2026-11-20T14:00:00Z", "firstLine": "> lgtm"})
-        self.assertEqual(self.verdicts(pull), ["changes", "approve", "changes", "approve"])
-
-    def test_formal_reviews_always_count(self):
-        pull = self.pull({"kind": "review", "at": "2026-11-20T10:00:00Z", "state": "commented", "firstLine": ""},
-                         {"kind": "review", "at": "2026-11-20T11:00:00Z", "state": "changes_requested", "firstLine": "READY"},
-                         {"kind": "review", "at": "2026-11-20T12:00:00Z", "state": "approved", "firstLine": ""})
-        self.assertEqual(self.verdicts(pull), [None, "changes", "approve"])
-
-    def test_first_line_splits_on_line_feed_only(self):
-        self.assertEqual(flow.first_line("\r\n  \r\nREADY\r\nmore"), "READY")
-        for separator in (" ", " ", "\x85", "\x0b", "\x0c", "\r"):
-            line = flow.first_line("Thanks" + separator + "READY")
-            self.assertFalse(flow.options_from()["verdict"].search(line), repr(separator))
+    def test_which_events_count(self):
+        at = "2026-11-20T10:00:00Z"
+        cases = [
+            ({"kind": "review", "state": "approved", "byAuthor": False, "byBot": True}, ["approve"]),
+            ({"kind": "review", "state": "changes_requested", "byAuthor": False, "byBot": False}, ["changes"]),
+            ({"kind": "review", "state": "commented", "verdict": None, "byAuthor": False, "byBot": False}, [None]),
+            ({"kind": "review", "state": "commented", "verdict": None, "byAuthor": True, "byBot": False}, []),
+            ({"kind": "review", "state": "commented", "verdict": None, "byAuthor": False, "byBot": True}, []),
+            ({"kind": "review", "state": "dismissed", "verdict": None, "byAuthor": False, "byBot": True}, []),
+            ({"kind": "review", "state": "commented", "verdict": "approve", "byAuthor": True, "byBot": False}, ["approve"]),
+            ({"kind": "review", "state": "commented", "verdict": "changes", "byAuthor": False, "byBot": True}, ["changes"]),
+            ({"kind": "comment", "verdict": "approve", "byAuthor": True, "byBot": False}, ["approve"]),
+            ({"kind": "comment", "verdict": "changes", "byAuthor": False, "byBot": True}, ["changes"]),
+            ({"kind": "comment", "verdict": None, "byAuthor": False, "byBot": False}, []),
+        ]
+        for event, expected in cases:
+            self.assertEqual(self.verdicts(self.pull(dict(event, at=at))), expected, event)
 
     def test_a_custom_pattern_replaces_the_default(self):
-        pull = self.pull({"kind": "comment", "at": "2026-11-20T10:00:00Z", "firstLine": "Review result: SHIP IT"},
-                         {"kind": "comment", "at": "2026-11-20T11:00:00Z", "firstLine": "READY"})
-        self.assertEqual(self.verdicts(pull, verdict_pattern=r"^Review result: (?P<verdict>ship it|rework)"), ["changes"])
-        # A verdict outside APPROVING is a request for changes; SHIP IT is not in it.
-        self.assertEqual(self.verdicts(pull, verdict_pattern=r"^Review result: (?P<verdict>approved|rework)"), [])
+        pattern = r"^Review result: (?P<verdict>approved|rework)$"
+        self.assertEqual(self.said("Review result: rework", pattern), "changes")
+        self.assertEqual(self.said("Review result: approved", pattern), "approve")
+        self.assertIsNone(self.said("READY", pattern))
+
+    def test_the_collector_uses_the_pattern_and_records_it(self):
+        pattern = flow.options_from(verdict_pattern=r"^(?P<verdict>lgtm)$")["verdict"]
+        snap = flow.collect(REPO, flow.parse_time(NOW), gh=FakeGh(), log=lambda _m: None, verdict=pattern)
+        self.assertEqual(snap["verdictPattern"], r"^(?P<verdict>lgtm)$")
+        self.assertEqual([e for e in by_number(snap["pulls"])[41]["detail"]["events"] if e["kind"] == "comment"], [])
+        self.assertEqual(week(snap)["settings"]["verdictPattern"], r"^(?P<verdict>lgtm)$")
 
     def test_an_invalid_pattern_falls_back_to_the_default_with_a_warning(self):
         for bad in ("(", "^READY$"):
@@ -237,8 +310,16 @@ class ReviewRuleTests(unittest.TestCase):
     def test_exclude_author_ignores_the_authors_verdicts(self):
         doc = week(exclude_author=True)
         merged = by_number(doc["flow"]["mergedThisWeek"])
-        self.assertIs(merged[41]["reviewed"], False, "41's verdict comments come from the author's account")
+        self.assertIs(merged[41]["reviewed"], False, "41's verdict comments come from the author's own account")
         self.assertIs(merged[40]["reviewed"], True)
+
+    def test_coding_ends_when_a_draft_is_marked_ready(self):
+        pull = {"number": 1, "createdAt": "2026-11-20T09:00:00Z", "mergedAt": "2026-11-22T09:00:00Z", "state": "merged",
+                "detail": {"additions": 1, "deletions": 1, "events": [
+                    {"kind": "commit", "at": "2026-11-20T08:00:00Z"}, {"kind": "ready", "at": "2026-11-21T09:00:00Z"},
+                    {"kind": "review", "at": "2026-11-21T10:00:00Z", "state": "approved"}]}}
+        s = flow.stages(pull, flow.options_from())
+        self.assertEqual((s["coding"], s["pickup"]), (25.0, 1.0))
 
 
 class BlockageTests(unittest.TestCase):
@@ -248,8 +329,10 @@ class BlockageTests(unittest.TestCase):
 
     def test_stuck_pull_requests_and_why(self):
         stuck = {s["number"]: s["reason"] for s in self.blockages["stuck"]}
-        self.assertEqual(stuck, {47: "draft", 45: "awaiting-first-review", 49: "conflicts"})
-        self.assertEqual([s["number"] for s in self.blockages["stuck"]], [47, 45, 49], "oldest first")
+        self.assertEqual(stuck, {47: "draft", 45: "awaiting-first-review", 51: "awaiting-first-review", 49: "conflicts"})
+        self.assertEqual([s["number"] for s in self.blockages["stuck"]], [47, 45, 51, 49], "oldest first")
+        # 51 comes from a fork by someone outside the team: listed, but it takes no points.
+        self.assertTrue(by_number(self.blockages["stuck"])[51]["external"])
 
     def test_waiting_for_review_counts_a_re_review_after_new_commits(self):
         waiting = by_number(self.blockages["waitingForReview"])
@@ -269,7 +352,7 @@ class BlockageTests(unittest.TestCase):
             return flow.open_reason(dict(base, detail=dict({"events": events, "mergeableState": "clean", "ci": "passing"}, **detail)),
                                     options, now)[0]
         commit = {"kind": "commit", "at": "2026-11-21T09:00:00Z"}
-        changes = {"kind": "comment", "at": "2026-11-20T10:00:00Z", "firstLine": "CHANGES NEEDED"}
+        changes = {"kind": "comment", "at": "2026-11-20T10:00:00Z", "verdict": "changes"}
         self.assertEqual(reason(ci="failing"), "ci-failing")
         self.assertEqual(reason(mergeableState="dirty", ci="failing"), "conflicts")
         self.assertEqual(reason(), "awaiting-first-review")
@@ -300,6 +383,7 @@ class ScoreAndHeadlineTests(unittest.TestCase):
         delivery = week()["scores"]["delivery"]
         self.assertEqual([(d["rule"], d["points"], d["count"]) for d in delivery["deductions"]],
                          [("default-branch-failing", 20, 1), ("stuck", 10, 2), ("dependency-left-open", 2, 1)])
+        self.assertEqual(delivery["deductions"][1]["explanation"], "\u221210: 2 pull requests open longer than 5 days (5 points each, at most 25)")
         self.assertEqual((delivery["score"], delivery["light"]), (68, "amber"))
 
     def test_caps_and_floor(self):
@@ -329,8 +413,9 @@ class ScoreAndHeadlineTests(unittest.TestCase):
     def test_three_headline_sentences(self):
         first, second, third = week()["headline"]
         self.assertTrue(first.startswith("Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days"))
-        self.assertIn("which Swarmia's bands rate great", first)
-        self.assertTrue(second.startswith("Blocked: 3 pull requests open longer than 5 days (the oldest that is not a draft, #45"))
+        self.assertIn("(the 4-week average is 1, so this is up)", first)
+        self.assertIn("which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes", first)
+        self.assertTrue(second.startswith("Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45"))
         self.assertIn("the default branch main failing", second)
         self.assertEqual(third, "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); "
                                 "the detail comments below list them.")
@@ -365,6 +450,24 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("<b>", visible)
         self.assertIn("&lt;b&gt;", visible)
 
+    def test_mentions_are_redacted_in_the_json_too(self):
+        body, doc = self.render()
+        self.assertNotIn("acme-ops", json.dumps(doc))
+        self.assertEqual(by_number(doc["blockages"]["stuck"])[45]["title"], "Add @\u2026 to the alerts | ping <b>team</b>")
+        self.assertNotIn("acme-ops", body)
+
+    def test_links_are_rebuilt_from_server_repository_and_number(self):
+        snap = snapshot()[0]
+        for pull in snap["pulls"]:
+            pull["url"] = "https://evil.example/phish"
+        for run in snap["defaultBranchRuns"]:
+            run["url"] = "https://evil.example/run"
+        snap["server"] = "javascript:alert(1)"
+        body, doc = self.render(snap)
+        self.assertNotIn("evil.example", body)
+        self.assertNotIn("javascript:", body)
+        self.assertEqual(doc["blockages"]["defaultBranch"]["failing"][0]["url"], "https://github.com/acme-co/acme-orders-web/actions/runs/9002")
+
     def test_the_hidden_block_never_holds_a_comment_end(self):
         snap = snapshot()[0]
         snap["pulls"][0]["title"] = "Close --> the comment -- early"
@@ -389,11 +492,11 @@ class RenderTests(unittest.TestCase):
         body, doc = self.render(snap)
         self.assertLessEqual(len(body.encode("utf-8")), flow.BODY_BUDGET)
         self.assertLess(doc["limits"]["listCap"], flow.MAX_LISTED)
-        self.assertEqual(doc["blockages"]["stuckCount"], 303)
+        self.assertEqual(doc["blockages"]["stuckCount"], 304)
         self.assertIn("| and ", body)
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
         empty = flow.cap_lists(json.loads(json.dumps(doc)), 0)
-        self.assertTrue(flow.headline(empty, markdown=True, escape=escape)[1].startswith("Blocked: 303 pull requests open longer than 5 days,"))
+        self.assertTrue(flow.headline(empty, markdown=True, escape=escape)[1].startswith("Blocked: 304 pull requests open longer than 5 days,"))
 
     def test_every_number_row_has_a_meaning_and_no_login_reaches_the_report(self):
         body, doc = self.render()
@@ -418,13 +521,13 @@ class RenderTests(unittest.TestCase):
             details = pathlib.Path(tmp) / "details"
             result = subprocess.run([sys.executable, "-I", str(REPO_HEALTH / "default_report.py"), "--repo", str(HYGIENE_FIXTURE),
                                      "--details-dir", str(details), "--flow-snapshot", str(snap), "--week-json", str(week_file),
-                                     "--stuck-after-days", "7", "--review-verdict-pattern", "("],
+                                     "--stuck-after-days", "7", "--exclude-author-reviews"],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("::warning", result.stderr)
             written = json.loads(week_file.read_text(encoding="utf-8"))
             self.assertEqual(written, flow.read_hidden_block(result.stdout))
             self.assertEqual(written["settings"]["stuckAfterDays"], 7)
+            self.assertIs(written["settings"]["excludeAuthorReviews"], True)
             self.assertEqual(len(list(details.glob("0*.md"))), 4)
 
     def test_a_missing_snapshot_file_still_exits_zero(self):
