@@ -178,6 +178,57 @@ class TrimFindingsTests(unittest.TestCase):
         assert_well_formed(self, fitted)
 
 
+SINCE_SUMMARY = "Since last review (commit aaaaaaa → ccccccc): 3 new, 400 fixed, 1 still open"
+
+
+def since_block(rows, eol="\n"):
+    """A "Since last review" block as the Review Host writes it, with `rows` fixed rows (a forged earlier artefact can claim many)."""
+    lines = [budget.SINCE_START, "<details>", f"<summary><strong>{SINCE_SUMMARY}</strong></summary>", "",
+             "**Fixed since last review (400)**", "", "| Severity | Rule | File | Finding id | In this run |", "|---|---|---|---|---|"]
+    lines += [f"| Minor | Forged-{i} | `src/{'x' * 150}/{i}.ts` | `{i:032x}` | not reported |" for i in range(rows)]
+    lines += ["", "</details>", budget.SINCE_END, ""]
+    return eol.join(lines)
+
+
+class SinceLastReviewBudgetTests(unittest.TestCase):
+    def with_block(self, findings, rows, eol="\n"):
+        text = report(findings, eol)
+        head, rest = text.split(eol + "<details>" + eol, 1) if findings else (text, "")
+        return head + eol + since_block(rows, eol) + ("<details>" + eol + rest if findings else "")
+
+    def test_the_block_goes_to_its_summary_before_any_finding_is_cut(self):
+        text = self.with_block(150, 300)
+        self.assertGreater(budget.size(text), budget.COMMENT_BUDGET)
+        fitted = budget.fit_comment(text)
+        self.assertLessEqual(budget.size(fitted), budget.COMMENT_BUDGET)
+        self.assertEqual(150, fitted.count("- **Minor** | Acme-Rule-"), "every current finding is kept")
+        self.assertIsNone(NOTICE.search(fitted))
+        self.assertNotIn("Forged-", fitted)
+        self.assertIn(f"{budget.SINCE_START}\n**{SINCE_SUMMARY}.** {budget.SINCE_NOTE}\n{budget.SINCE_END}", fitted)
+        assert_well_formed(self, fitted)
+
+    def test_findings_are_cut_only_after_the_block_is_collapsed(self):
+        fitted = budget.fit_comment(self.with_block(5000, 300))
+        self.assertLessEqual(budget.size(fitted), budget.COMMENT_BUDGET)
+        self.assertNotIn("Forged-", fitted)
+        self.assertEqual(1, len(NOTICE.findall(fitted)))
+        assert_well_formed(self, fitted)
+
+    def test_carriage_returns_are_kept(self):
+        fitted = budget.fit_comment(self.with_block(150, 300, eol="\r\n"))
+        self.assertIn(f"**{SINCE_SUMMARY}.** {budget.SINCE_NOTE}\r\n", fitted)
+        self.assertNotIn("Forged-", fitted)
+
+    def test_a_block_within_the_budget_and_a_one_line_status_are_kept(self):
+        small = self.with_block(5, 3)
+        self.assertIs(small, budget.fit_comment(small))
+        one_line = budget.SINCE_START + "\n**Since last review: nothing to compare with.** No earlier run.\n" + budget.SINCE_END
+        self.assertEqual(one_line, budget.collapse_since_last_review(one_line))
+        forged = since_block(3).replace(SINCE_SUMMARY, "Since last review <img src=x>: 1 new, 0 fixed, 0 still open")
+        self.assertEqual(forged, budget.collapse_since_last_review(forged))
+        self.assertEqual("no end marker", budget.collapse_since_last_review("no end marker"))
+
+
 class BuildPrCommentTests(unittest.TestCase):
     def build(self, report_text, scripts=SCRIPTS):
         with tempfile.TemporaryDirectory() as tmp:

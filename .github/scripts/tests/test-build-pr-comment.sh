@@ -4,7 +4,8 @@
 # findings table match their snapshot (an Id column shows only an exact v2 fingerprint), the table stops at 20 rows, and a run with no active finding has no table; the
 # collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
 # older run summaries; the walkthrough section of report.md moves to after the findings table, and only a whole-line pair
-# of markers moves anything; the comment key names the review in the marker, and an invalid key fails.
+# of markers moves anything; the "Since last review" block moves to before the findings table with its markers, after the hidden
+# marker of the last reviewed commit; the comment key names the review in the marker, and an invalid key fails.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -575,6 +576,46 @@ walk_untouched start-without-end $'# EIP Review Report\n\n<!-- eip-walkthrough:s
 walk_untouched end-before-start $'# EIP Review Report\n\n<!-- eip-walkthrough:end -->\n### Walkthrough\n<!-- eip-walkthrough:start -->\nNo findings.'
 walk_untouched whitespace-only-section $'# EIP Review Report\n\n<!-- eip-walkthrough:start -->\n \t\n\n<!-- eip-walkthrough:end -->\n\nNo findings.'
 walk_untouched marker-inside-a-row $'# EIP Review Report\n\n| `src/<!-- eip-walkthrough:start -->` | 1 |\n### Walkthrough\n| `src/<!-- eip-walkthrough:end -->` | 1 |\nNo findings.'
+
+# The "Since last review" block that the Review Host writes into report.md goes after the run link and the hidden marker of the
+# last reviewed commit and before the findings table, with its markers (the size budget needs them); the rest of report.md
+# follows without it. The hidden marker names this run's head commit and run id only when both have their exact form.
+since_case() {
+  local dir="${root}/since"
+  mkdir -p "${dir}"
+  {
+    printf '# EIP Review Report\n\n'
+    printf '<!-- eip-since-last-review:start -->\n'
+    printf '<details>\n<summary><strong>Since last review (commit aaaaaaa → ccccccc): 1 new, 0 fixed, 0 still open</strong></summary>\n\nBody.\n</details>\n'
+    printf '<!-- eip-since-last-review:end -->\n\n'
+    printf '<!-- eip-walkthrough:start -->\n### Walkthrough\n<!-- eip-walkthrough:end -->\n\n'
+    printf 'No findings.'
+  } > "${dir}/report.md"
+  echo '{"findings":[{"severity":"Minor","Rule":"Custom-x","Message":"m","File":"src/orders/pricing.ts","Line":3}]}' > "${dir}/findings.json"
+  (cd "${dir}" && EIP_HEAD_SHA=cccccccccccccccccccccccccccccccccccccccc GITHUB_RUN_ID=4242 GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/4242 bash "${script}" >/dev/null 2>&1)
+  local c="${dir}/pr-comment.md" run hint start table expected
+  run="$(grep -n '^\*\*Run:\*\*' "$c" | cut -d: -f1)"
+  hint="$(grep -n '^<!-- eip-last-reviewed head=cccccccccccccccccccccccccccccccccccccccc run=4242 -->$' "$c" | cut -d: -f1)"
+  start="$(grep -n '^<!-- eip-since-last-review:start -->$' "$c" | cut -d: -f1)"
+  table="$(grep -n '^| Severity | Rule' "$c" | cut -d: -f1)"
+  [[ -n "$run" && -n "$hint" && -n "$start" && -n "$table" && "$run" -lt "$hint" && "$hint" -lt "$start" && "$start" -lt "$table" ]]
+  walk_check since-order "$?" "run=${run} hint=${hint} start=${start} table=${table}"
+  [[ "$(grep -c 'eip-since-last-review:start' "$c")" == 1 && "$(grep -c '^Body\.$' "$c")" == 1 && "$(grep -c 'eip-walkthrough' "$c")" == 0 ]]
+  walk_check since-once "$?" "$(grep -n 'since-last-review\|Body' "$c")"
+  # Golden: the comment from the hidden marker to the end of the block.
+  expected="$(printf '%s\n' '<!-- eip-last-reviewed head=cccccccccccccccccccccccccccccccccccccccc run=4242 -->' '' \
+    '<!-- eip-since-last-review:start -->' '<details>' \
+    '<summary><strong>Since last review (commit aaaaaaa → ccccccc): 1 new, 0 fixed, 0 still open</strong></summary>' '' 'Body.' '</details>' \
+    '<!-- eip-since-last-review:end -->')"
+  [[ "$(sed -n "${hint},$((hint + 8))p" "$c")" == "$expected" ]]
+  walk_check since-snapshot "$?" "$(sed -n "${hint},$((hint + 8))p" "$c")"
+  [[ "$(awk '/^<summary>What is EIP\?<\/summary>$/{f=1} f' "$c" | sed '1,/^<\/details>$/d' | sed '1{/^$/d}')" == "$(printf '# EIP Review Report\n\nNo findings.')" ]]
+  walk_check since-rest-of-report "$?" "$(cat "$c")"
+  (cd "${dir}" && EIP_HEAD_SHA='cccc"><img src=x>' GITHUB_RUN_ID=4242 bash "${script}" >/dev/null 2>&1)
+  [[ "$(grep -c 'eip-last-reviewed' "$c")" == 0 && "$(grep -c 'img src' "$c")" == 0 ]]
+  walk_check since-hint-needs-exact-values "$?" "$(grep -n 'eip-last-reviewed' "$c")"
+}
+since_case
 
 # The embedded Python runs isolated (python -I): a reviewed repository that ships json.py, re.py or unicodedata.py at its
 # root cannot shadow a standard-library import and run code in the job. The planted modules write a marker file.

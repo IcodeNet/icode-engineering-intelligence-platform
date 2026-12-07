@@ -1,7 +1,8 @@
 # EIP's own policy: the policy that `.github/workflows/eip-review.yml` reviews this repository with, using the newest EIP release.
 # The review reads it from the base commit of each pull request (policy-source base), so a pull request cannot loosen the policy
 # it is judged by. Sections that are missing inherit from review-host/policy/policy.yml. The review is advisory: nothing here
-# blocks a merge. AI review, finding persistence, incident feedback and work-item lookups are off, so the run needs no secrets.
+# blocks a merge. Finding persistence, incident feedback and work-item lookups are off. AI review is on and needs one repository
+# secret, ANTHROPIC_API_KEY; without it the AI step is skipped with an Info note and the run stays green.
 schemaVersion: "1.0"
 
 gate:
@@ -59,8 +60,33 @@ prRisk:
     - review-host/policy/
     - schemas/
 
+# Advisory AI review (docs/ai-providers.md): Anthropic only, at most 0.25 USD per pull request run. It runs once the repository
+# secret ANTHROPIC_API_KEY exists; until then the AI step is skipped with an Info note. To switch it off, set enabled: false.
+# This section replaces the whole ai section of the default policy, so it repeats the defaults it keeps.
 ai:
-  enabled: false
+  enabled: true
+  provider: anthropic
+  # A small Claude model: the one model with a recorded live scorecard in docs/ai-evaluation.md.
+  model: claude-haiku-5-5
+  responseFormat: json-schema        # recommended for anthropic
+  timeoutSeconds: 60
+  maxTokens: 4096
+  promptVersion: v1
+  minConfidence: 0
+  # Governance: no other provider, model or host receives the diff or the key.
+  allowedProviders: [anthropic]
+  allowedModels: [claude-haiku-5-5]
+  allowedHosts: [api.anthropic.com]
+  # Hard stop: no call is made when its estimate would take the run over 0.25 USD. The rates are deliberately high planning
+  # rates, not the provider's price list (no price list is recorded in this repository), so the estimate overstates the cost.
+  maxCostPerRun: 0.25
+  costPerMillionInputTokens: 5.00
+  costPerMillionOutputTokens: 25.00
+  costCurrency: USD
+  # A larger diff is cut so one request costs at most 0.10 USD of input at the rate above (about 20,000 tokens).
+  costBudgetPerRun: 0.10
+  autofix:
+    enabled: false
 
 persistence:
   enabled: false

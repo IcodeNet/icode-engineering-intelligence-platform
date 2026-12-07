@@ -388,9 +388,25 @@ if (PolicyLoader.LoadReportAgentPrompt(effectivePolicyPath).Enabled)
     var promptBudget = new RedactionBudget(TimeSpan.FromSeconds(5));
     agentPrompt = new AgentPromptOptions(text => SecretRedactionService.RedactCounted(text, promptPatterns, SecretRedactionService.DefaultMatchTimeout, promptBudget).Text);
 }
+// report.sinceLastReview.enabled (default on): what changed since the last commit EIP reviewed on this pull request, from the result of the lookup step that
+// EIP_PREVIOUS_REVIEW_PATH names (outside the checkout; the workflow sets it on pull request runs only, so a merge queue run has no block). Display only: the
+// earlier findings never change a finding, its status or the gate. Commit subjects and file names are untrusted: each is normalised and redacted.
+SinceLastReview? sinceLastReview = null;
+if (PolicyLoader.LoadReportSinceLastReview(effectivePolicyPath).Enabled
+    && PreviousReviewFile.Load(Environment.GetEnvironmentVariable(PreviousReviewFile.PathVariable), repoRoot) is { } previousReview)
+{
+    var sincePatterns = PolicyLoader.LoadSecretScan(effectivePolicyPath).Patterns;
+    var sinceBudget = new RedactionBudget(TimeSpan.FromSeconds(5));
+    var pullRequestFiles = context.AllChangedFiles.Concat(filterSkippedFiles.Select(f => f.Path)).ToList();
+    sinceLastReview = SinceLastReviewBuilder.Build(previousReview, findings, pullRequestFiles, headSha, metadata.Stamp?.Policy.Sha256,
+        text => SecretRedactionService.RedactCounted(text, sincePatterns, SecretRedactionService.DefaultMatchTimeout, sinceBudget).Text);
+}
+var runUrlPrefix = RelatedPullRequestsMarkdown.IsValidRepository(metadata.Repository)
+    ? $"{RelatedPullRequestsMarkdown.ServerUrl(Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))}/{metadata.Repository}/actions/runs/"
+    : null;
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
