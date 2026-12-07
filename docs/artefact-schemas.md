@@ -4,9 +4,9 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
-| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.6 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.8 |
-| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.6 |
+| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.9 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.0 |
 | `repo-health-week.json` | The numbers of one weekly repo health report (scores, recommended actions, delivery flow, blockages, quality and stability, repeated issues and hotspots, file checks, and the earlier weeks the trends were read from), uploaded as the `repo-health-week` artefact of the repo health workflow and kept in the issue as a hidden block ([The repo health week document](repo-health-week.md)) | [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json) | 1.5 |
@@ -25,11 +25,11 @@ The sets of values that the descriptions list (severities, statuses, reason code
 
 The schemas describe the files exactly as the Review Host writes them, so the casing differs between files and, inside `findings.json`, between properties.
 
-- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix` and `decidedBy` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
+- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix`, `decidedBy`, `secret` and `blocksAtAnySeverity` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
 - `run-summary.json`: every property is PascalCase, at every level.
 - `routing.json`, `baseline.json` and `dashboard-record.json`: lower camel case.
 
-Property names are case-sensitive in the schemas. A property that does not apply is written as `null`, not left out, except `fix` (only when a finding has a fix) and `suggestions` (only when the policy sets `review.suggestions.enabled`). The schemas allow `null` where the writer can write it and list as `required` only what every run writes.
+Property names are case-sensitive in the schemas. A property that does not apply is written as `null`, not left out, except `fix` (only when a finding has a fix), `decidedBy`, `secret` and `blocksAtAnySeverity` (only when they apply, as their sections below say) and `suggestions` (only when the policy sets `review.suggestions.enabled`). The schemas allow `null` where the writer can write it and list as `required` only what every run writes.
 
 ## Versioning
 
@@ -68,6 +68,14 @@ A finding from a dedicated secret scanner that is read through [SARIF ingest](wi
 - no fix is written on its line, and no suggestion is posted for it.
 
 A reader of 1.5 or earlier does not see `secret` and treats the finding as an ordinary ingested finding.
+
+## Findings that block at any severity
+
+A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true in `findings.json` (since 1.7). The pull request rules are the `prHygiene` rules `title`, `description` and `linkedWorkItem` ([PR hygiene](wiki/Policy-cookbook.md#pr-hygiene)); `error` mode means the policy sets `prHygiene.<rule>.mode: error`. `blocksAtAnySeverity` is present only when it is true and is a boolean.
+
+Such a finding fails a gating run whatever its severity: the severity test against `gate.failThreshold` (the lowest severity that fails the run) and the `gate.newFindingsOnly` exemption (which lets a finding already in the baseline pass) do not apply to it. It still does not block when the gate is advisory, when the finding is suppressed, or when `advisoryOnly` is true (for example `plugins.PrHygiene.advisoryOnly: true`). A finding of a rule in `warning` mode has `advisoryOnly` true instead and never blocks.
+
+A reader of 1.6 or earlier does not see `blocksAtAnySeverity`. To tell whether a finding blocked the run, read `run-summary.json` (the gate result) rather than comparing `severity` with the threshold.
 
 ## Code Scanning annotations
 
@@ -167,6 +175,38 @@ The score is 1 for 0 points, 2 for 1 to 2, 3 for 3 to 4, 4 for 5 to 6 and 5 for 
 | `Drivers` | The signals that added points, most points first: `Signal` (`Lines`, `Files`, `Modules`, `Hotspot` or `NoTests`; a reader treats another value as unknown), `Points` and `Detail` (one sentence). Empty when no signal added a point. |
 
 A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as absent.
+
+## Pre-merge checks
+
+`run-summary.json` has a `PreMergeChecks` object (since 1.9), always written by the Review Host. It lists every pre-merge check, the rows of the [pre-merge checks](wiki/Policy-cookbook.md#pre-merge-checks) table, with the result of this run, so that a follow-on workflow can act on each check without reading `report.md`. It is written whatever `report.preMergeChecks.enabled` says, because that key only controls the table in `report.md`. It never adds a finding and never affects the gate.
+
+| Property | Meaning |
+|----------|---------|
+| `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself. |
+| `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, including the checks that are off. |
+
+Each entry of `Checks` has five properties. None of them holds the pull request title, the description or a finding message.
+
+| Property | Meaning |
+|----------|---------|
+| `Id` | The check id, the short fixed name of the check: `title` (the policy rule `prHygiene.title`), `description` (`prHygiene.description`) or `linked-work-item` (`prHygiene.linkedWorkItem`). Lower-case letters, digits and hyphens. |
+| `Title` | The name of the check in the table: `PR title`, `PR description` or `Linked work item`. |
+| `Mode` | How the check treats its findings ([Modes](wiki/Policy-cookbook.md#modes)): `off` (the check does not run), `warning` (its findings never block a merge), `error` (its findings block a gating run at any severity) or `severity` (the check is on through `enabled: true` without `mode`, so a finding blocks only at or above `gate.failThreshold`). |
+| `Result` | `pass` (the check ran and found nothing), `fail` (a finding of the check blocks the merge), `warning` (the check found a problem that does not block the merge), `not-run` (the check is on but did not run, for example because the run had no pull request title) or `off` (the mode is `off`). |
+| `Reason` | One fixed sentence that says why, the same as the Why column of the table; for a check that is off, "The check is off in the policy, so it did not run." |
+
+`fail` and `warning` use the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), so the results cannot disagree with the gate. Later minor versions can add checks and values: read an `Id`, `Mode` or `Result` you do not know as unknown. A reader of version 1.8 or earlier finds no `PreMergeChecks` and treats it as absent.
+
+```json
+"PreMergeChecks": {
+  "CheckRunsEnabled": false,
+  "Checks": [
+    { "Id": "title", "Title": "PR title", "Mode": "error", "Result": "fail", "Reason": "The title is shorter than the policy minimum, so it blocks the merge." },
+    { "Id": "description", "Title": "PR description", "Mode": "warning", "Result": "pass", "Reason": "The description meets the policy minimum length." },
+    { "Id": "linked-work-item", "Title": "Linked work item", "Mode": "off", "Result": "off", "Reason": "The check is off in the policy, so it did not run." }
+  ]
+}
+```
 
 ## Validating an artefact
 

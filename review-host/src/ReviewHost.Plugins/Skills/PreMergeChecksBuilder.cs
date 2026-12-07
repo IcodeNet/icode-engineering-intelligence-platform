@@ -21,6 +21,8 @@ public static class PreMergeChecksBuilder
     /// <summary>Check name of <c>prHygiene.linkedWorkItem</c>.</summary>
     public const string WorkItemCheck = "Linked work item";
 
+    private const string WorkItemPassWhy = "The title or description references an issue or work item.";
+
     /// <summary>
     /// The rows, or null when no <c>prHygiene</c> rule is on. <paramref name="findings"/> are every finding of the run, suppressed ones included.
     /// <paramref name="prTitle"/> only tells whether the run had pull request text; it is never shown. <paramref name="pluginStatus"/> is the PrHygiene plugin
@@ -44,8 +46,43 @@ public static class PreMergeChecksBuilder
         if (config.Description.Enabled)
             checks.Add(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description), notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedWorkItem.Enabled)
-            checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, "The title or description references an issue or work item.", notRun, findings, gate, advisoryOnlyPluginNames));
+            checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, WorkItemPassWhy, notRun, findings, gate, advisoryOnlyPluginNames));
         return new PreMergeCheckList(checks);
+    }
+
+    /// <summary>
+    /// The <c>PreMergeChecks</c> object of <c>run-summary.json</c>: every pre-merge check, off ones included, in the order title, description, linked work item,
+    /// with the same result and reason as the row of the "Pre-merge checks" block, and <paramref name="checkRunsEnabled"/> (<c>report.checkRuns.enabled</c>).
+    /// It does not depend on <c>report.preMergeChecks.enabled</c>. The arguments are those of <see cref="Build"/>.
+    /// </summary>
+    public static PreMergeChecksSummary BuildSummary(
+        PrHygieneConfig config,
+        IReadOnlyList<Finding> findings,
+        string? prTitle,
+        string? pluginStatus,
+        GateConfig gate,
+        bool checkRunsEnabled,
+        IReadOnlySet<string>? advisoryOnlyPluginNames = null)
+    {
+        var notRun = NotRunReason(prTitle, pluginStatus);
+        PreMergeCheckEntry Entry(string id, string title, bool enabled, PrCheckMode mode, string rule, string passWhy)
+        {
+            if (!enabled)
+                return new PreMergeCheckEntry(id, title, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
+            var row = Check(title, rule, passWhy, notRun, findings, gate, advisoryOnlyPluginNames);
+            return new PreMergeCheckEntry(id, title, PreMergeCheckCodes.Mode(mode), PreMergeCheckCodes.Result(row.Result), row.Why);
+        }
+
+        return new PreMergeChecksSummary
+        {
+            CheckRunsEnabled = checkRunsEnabled,
+            Checks =
+            [
+                Entry(PreMergeCheckCodes.TitleId, TitleCheck, config.Title.Enabled, config.Title.Mode, PrHygieneSkill.TitleRule, TitlePassWhy(config.Title)),
+                Entry(PreMergeCheckCodes.DescriptionId, DescriptionCheck, config.Description.Enabled, config.Description.Mode, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description)),
+                Entry(PreMergeCheckCodes.LinkedWorkItemId, WorkItemCheck, config.LinkedWorkItem.Enabled, config.LinkedWorkItem.Mode, PrHygieneSkill.WorkItemRule, WorkItemPassWhy),
+            ]
+        };
     }
 
     /// <summary>Why every rule did not run, or null when the rules ran.</summary>

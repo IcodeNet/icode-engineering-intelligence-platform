@@ -226,6 +226,20 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(effective["gate"]["advisoryOnly"])  # the base policy's value stays
         self.assertNotIn("maxCostPerRun", effective["ai"])  # locked, and no other layer sets it
 
+    def test_a_lock_on_a_pr_hygiene_enabled_also_locks_its_mode(self):
+        # A rule's mode wins over its enabled, so a lock on enabled alone would let a repository switch the rule with mode.
+        org = {"locked": ["prHygiene.title.enabled"], "prHygiene": {"title": {"enabled": True}}}
+        repo = {"prHygiene": {"title": {"Mode": "off", "minLength": 20}}}
+        effective, locked = rb.effective_policy({}, org, repo)
+        self.assertEqual(effective["prHygiene"]["title"], {"enabled": True, "minLength": 20})
+        self.assertEqual(locked, ["prHygiene.title.enabled"])
+        self.assertEqual(rb.effective_locks(["prHygiene.title.enabled", "gate"]), ["prHygiene.title.enabled", "gate", "prHygiene.title.mode"])
+        self.assertEqual(rb.effective_locks(["prHygiene.title.enabled", "prhygiene.TITLE.mode"]), ["prHygiene.title.enabled", "prhygiene.TITLE.mode"])
+
+    def test_effective_locks_match_the_review_host(self):
+        text = (ROOT / "review-host/src/ReviewHost.Core/OrgPolicy.cs").read_text(encoding="utf-8")
+        self.assertIn('var implied = $"{segments[0]}.{segments[1]}.mode";', text)
+
     def test_merge_order_is_base_then_organisation_then_repository(self):
         base, org, repo = self.layers()
         effective, _ = rb.effective_policy(base, org, repo)

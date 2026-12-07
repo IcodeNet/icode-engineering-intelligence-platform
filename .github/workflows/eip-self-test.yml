@@ -298,7 +298,7 @@ jobs:
           expected = os.environ["EXPECTED_COMMIT"]
           findings = json.load(open("artefacts/findings.json"))
           summary = json.load(open("artefacts/run-summary.json"))
-          assert findings["schemaVersion"] == "1.6", findings["schemaVersion"]
+          assert findings["schemaVersion"] == "1.7", findings["schemaVersion"]
           for f in findings["findings"]:
               assert "sourcePlugin" in f and isinstance(f["advisoryOnly"], bool), f"finding {f.get('id', f.get('Id'))}: missing sourcePlugin or advisoryOnly"
               # Schema 1.5: decidedBy appears only on a finding that a recorded dismissal suppresses.
@@ -316,7 +316,12 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.8", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.9", summary["SchemaVersion"]
+          # PreMergeChecks is written on every run; the fixture policy leaves report.checkRuns off, so the switch is false.
+          pre_merge = summary["PreMergeChecks"]
+          assert pre_merge["CheckRunsEnabled"] is False, pre_merge
+          assert [c["Id"] for c in pre_merge["Checks"]] == ["title", "description", "linked-work-item"], pre_merge
+          assert all({"Id", "Title", "Mode", "Result", "Reason"} <= set(c) for c in pre_merge["Checks"]), pre_merge
           # The fixture policy leaves report.reviewEffort on and the pull request has a diff, so the estimate is written.
           effort = summary["ReviewEffort"]
           assert type(effort["Score"]) is int and 1 <= effort["Score"] <= 5, effort

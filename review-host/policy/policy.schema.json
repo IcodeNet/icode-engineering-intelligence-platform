@@ -339,14 +339,15 @@
       "additionalProperties": false
     },
     "prHygiene": {
-      "description": "Rules about the pull request itself: its title, its description and a linked issue or work item. Every rule is off unless its enabled is true. The rules read EIP_PR_TITLE and EIP_PR_BODY (the reusable workflow and the composite action set both from the pull request event) and do not run when the title is not set. Findings use the rules PrHygiene-Title, PrHygiene-Description and PrHygiene-WorkItem, have no file and gate by their severity like other deterministic findings.",
+      "description": "Rules about the pull request itself: its title, its description and a linked issue or work item. Each rule is off unless its mode is warning or error or, without mode, its enabled is true. The rules read EIP_PR_TITLE and EIP_PR_BODY (the reusable workflow and the composite action set both from the pull request event) and do not run when the title is not set. Findings use the rules PrHygiene-Title, PrHygiene-Description and PrHygiene-WorkItem and have no file. How they gate depends on the mode: warning never blocks a merge, error blocks a gating run at any severity, and a rule turned on with enabled and no mode gates by its severity like other deterministic findings.",
       "type": "object",
       "properties": {
         "title": {
           "description": "The pull request title.",
           "type": "object",
           "properties": {
-            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on. Default false."},
+            "mode": {"type": "string", "anyOf": [{"enum": ["off", "warning", "error"]}, {"pattern": "^ *([Oo][Ff][Ff]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr]) *$"}], "description": "Whether the rule runs and whether it can block a merge. Written in lower case (off, warning or error); any letter case is accepted, as the loader reads it. off: the rule does not run. warning: it runs and its findings are advisory, so they never block a merge. error: it runs and its findings block a gating run whatever gate.failThreshold is (nothing blocks when the gate is advisory, gate.advisoryOnly or the advisory-only input, or when plugins.PrHygiene.advisoryOnly is true). When mode is set it decides and enabled is not needed; a value that is not off, warning or error is reported as an EIP-Config note and enabled applies instead."},
+            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on when mode is not set; its findings then gate by their severity. Default false. mode wins when both are set, and an EIP-Config note names a disagreement."},
             "minLength": {"type": "integer", "description": "Fewest characters of the trimmed title, from 0 to 2000. 0 checks no length. Default 10."},
             "pattern": {"type": "string", "description": "Optional .NET regular expression the title must match, at most 500 characters, case-sensitive unless it uses (?i), with a 250 ms match timeout. For conventional commits: ^(feat|fix|docs|chore|refactor|test|ci)(\\([a-z0-9-]+\\))?!?: .+"},
             "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
@@ -357,7 +358,8 @@
           "description": "The pull request description (body). HTML comments are removed before it is checked, so a description that holds only template comments is empty.",
           "type": "object",
           "properties": {
-            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on: an empty description is a finding. Default false."},
+            "mode": {"type": "string", "anyOf": [{"enum": ["off", "warning", "error"]}, {"pattern": "^ *([Oo][Ff][Ff]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr]) *$"}], "description": "Whether the rule runs and whether it can block a merge. Written in lower case (off, warning or error); any letter case is accepted, as the loader reads it. off: the rule does not run. warning: it runs and its findings are advisory, so they never block a merge. error: it runs and its findings block a gating run whatever gate.failThreshold is (nothing blocks when the gate is advisory, gate.advisoryOnly or the advisory-only input, or when plugins.PrHygiene.advisoryOnly is true). When mode is set it decides and enabled is not needed; a value that is not off, warning or error is reported as an EIP-Config note and enabled applies instead."},
+            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on when mode is not set: an empty description is a finding, which gates by its severity. Default false. mode wins when both are set, and an EIP-Config note names a disagreement."},
             "minLength": {"type": "integer", "description": "Fewest characters of the trimmed description, from 0 to 2000. 0 checks only that it is not empty. Default 20."},
             "requiredLines": {"type": "array", "items": {"type": "string"}, "description": "Headings or checkbox lines the description must hold, at most 20 of 200 characters. A line matches when it is equal after trimming, case ignored. A checkbox written unticked (- [ ] text) matches a ticked or an unticked box with the same text; one written ticked (- [x] text) matches only a ticked box."},
             "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
@@ -368,7 +370,8 @@
           "description": "A reference to an issue or work item in the title or the description: #123, owner/repo#123, a closing keyword with an issue URL, an Azure DevOps AB#123, or a match of one of the patterns.",
           "type": "object",
           "properties": {
-            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on. Default false."},
+            "mode": {"type": "string", "anyOf": [{"enum": ["off", "warning", "error"]}, {"pattern": "^ *([Oo][Ff][Ff]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr]) *$"}], "description": "Whether the rule runs and whether it can block a merge. Written in lower case (off, warning or error); any letter case is accepted, as the loader reads it. off: the rule does not run. warning: it runs and its findings are advisory, so they never block a merge. error: it runs and its findings block a gating run whatever gate.failThreshold is (nothing blocks when the gate is advisory, gate.advisoryOnly or the advisory-only input, or when plugins.PrHygiene.advisoryOnly is true). When mode is set it decides and enabled is not needed; a value that is not off, warning or error is reported as an EIP-Config note and enabled applies instead."},
+            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on when mode is not set; its findings then gate by their severity. Default false. mode wins when both are set, and an EIP-Config note names a disagreement."},
             "patterns": {"type": "array", "items": {"type": "string"}, "description": "More reference forms, as .NET regular expressions (at most 10 of 500 characters, 250 ms match timeout), for example ACME-[0-9]+."},
             "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
           },
@@ -461,6 +464,17 @@
           "properties": {
             "enabled": {
               "description": "Write the block. Default true; false leaves it out of report.md and the comment.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "checkRuns": {
+          "description": "The switch for one GitHub check run per pre-merge check. The Review Host writes its value to run-summary.json as PreMergeChecks.CheckRunsEnabled and creates no check run itself. It never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Ask for one check run per pre-merge check. Default false.",
               "type": "boolean"
             }
           },

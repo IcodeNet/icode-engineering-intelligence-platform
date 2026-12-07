@@ -102,7 +102,7 @@ The governance reasons are the `Ai.Reason` codes of [Troubleshooting](../docs/wi
 
 Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:
 
-- `findings.json` — machine-readable findings (schema v1.6)
+- `findings.json` — machine-readable findings (schema v1.7)
 - `report.md` — human-readable summary
 - `results.sarif` — SARIF 2.1.0 for GitHub Code Scanning inline annotations
 - `routing.json` — suggested reviewers from CODEOWNERS
