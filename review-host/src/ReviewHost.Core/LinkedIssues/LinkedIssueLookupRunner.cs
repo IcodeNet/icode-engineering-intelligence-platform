@@ -73,54 +73,52 @@ public static class LinkedIssueLookupRunner
 
         var checks = new List<LinkedIssueCheck>();
         foreach (var reference in taken)
-        {
-            var repository = reference.Repository ?? thisRepository;
-            var inThis = reference.Repository == null || string.Equals(reference.Repository, thisRepository, StringComparison.OrdinalIgnoreCase);
-            var display = inThis ? $"#{reference.Number}" : $"{reference.Repository}#{reference.Number}";
-
-            if (!inThis && !rule.IsAllowedRepository(reference.Repository!, thisRepository))
-            {
-                checks.Add(new LinkedIssueCheck(display, false, LinkedIssueStatus.OutsideAllowedRepositories));
-                continue;
-            }
-
-            var token = inThis ? tokens.RunToken : tokens.OtherToken ?? tokens.RunToken;
-            if (token == null || reader == null)
-            {
-                checks.Add(NotChecked(display, inThis, LinkedIssueReasons.NoToken));
-                continue;
-            }
-            if (repository == null || repository.Split('/') is not [var owner, var repo])
-            {
-                // A bare #123 in a run that does not name its repository (GITHUB_REPOSITORY is not set) cannot be read.
-                checks.Add(NotChecked(display, inThis, LinkedIssueReasons.ApiUnavailable));
-                continue;
-            }
-            if (deadline.IsCancellationRequested)
-            {
-                checks.Add(NotChecked(display, inThis, LinkedIssueReasons.Timeout));
-                continue;
-            }
-
-            var answer = await reader.GetIssueAsync(owner, repo, reference.Number, token, deadline.Token).ConfigureAwait(false);
-            checks.Add(answer.Kind switch
-            {
-                GitHubIssueAnswerKind.Issue when answer.Issue != null => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.Read, answer.Issue),
-                GitHubIssueAnswerKind.Moved => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.Moved),
-                GitHubIssueAnswerKind.Gone => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.Disabled),
-                // A 404 is also GitHub's answer for a private repository the token cannot see. In this repository, or with the issues-token secret
-                // for another one, the token can see the repository, so the issue does not exist; otherwise the check cannot tell.
-                GitHubIssueAnswerKind.NotFound when inThis || tokens.OtherToken != null => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.NotFound),
-                GitHubIssueAnswerKind.NotFound => NotChecked(display, inThis, LinkedIssueReasons.NoAccess),
-                GitHubIssueAnswerKind.NoAccess => NotChecked(display, inThis, LinkedIssueReasons.NoAccess),
-                GitHubIssueAnswerKind.RateLimited => NotChecked(display, inThis, LinkedIssueReasons.RateLimited),
-                GitHubIssueAnswerKind.TimedOut => NotChecked(display, inThis, LinkedIssueReasons.Timeout),
-                _ => NotChecked(display, inThis, LinkedIssueReasons.ApiUnavailable)
-            });
-        }
+            checks.Add(await CheckOneAsync(rule, reference, thisRepository, reader, tokens, deadline.Token).ConfigureAwait(false));
 
         return new LinkedIssueLookup { References = checks, ReferencesBeyondCap = beyond };
     }
+
+    /// <summary>Looks at one closing reference: the allowed repositories, the token, the time limit, then one read.</summary>
+    private static async Task<LinkedIssueCheck> CheckOneAsync(
+        PrLinkedIssueRule rule, LinkedIssueReference reference, string? thisRepository, IGitHubIssueReader? reader, GitHubIssueTokens tokens, CancellationToken deadline)
+    {
+        var inThis = reference.Repository == null || string.Equals(reference.Repository, thisRepository, StringComparison.OrdinalIgnoreCase);
+        var display = inThis ? $"#{reference.Number}" : $"{reference.Repository}#{reference.Number}";
+
+        if (!inThis && !rule.IsAllowedRepository(reference.Repository!, thisRepository))
+            return new LinkedIssueCheck(display, false, LinkedIssueStatus.OutsideAllowedRepositories);
+
+        var token = inThis ? tokens.RunToken : tokens.OtherToken ?? tokens.RunToken;
+        if (token == null || reader == null)
+            return NotChecked(display, inThis, LinkedIssueReasons.NoToken);
+
+        // A bare #123 in a run that does not name its repository (GITHUB_REPOSITORY is not set) cannot be read.
+        var repository = reference.Repository ?? thisRepository;
+        if (repository == null || repository.Split('/') is not [var owner, var repo])
+            return NotChecked(display, inThis, LinkedIssueReasons.ApiUnavailable);
+
+        if (deadline.IsCancellationRequested)
+            return NotChecked(display, inThis, LinkedIssueReasons.Timeout);
+
+        var answer = await reader.GetIssueAsync(owner, repo, reference.Number, token, deadline).ConfigureAwait(false);
+        return FromAnswer(answer, display, inThis, tokens.OtherToken != null);
+    }
+
+    /// <summary>
+    /// The check for one answer. A 404 is also GitHub's answer for a private repository the token cannot see: in this repository, or with the
+    /// <c>issues-token</c> secret for another one, the token can see the repository, so the issue does not exist; otherwise the check cannot tell.
+    /// </summary>
+    internal static LinkedIssueCheck FromAnswer(GitHubIssueAnswer answer, string display, bool inThis, bool hasOtherToken) => answer.Kind switch
+    {
+        GitHubIssueAnswerKind.Issue when answer.Issue != null => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.Read, answer.Issue),
+        GitHubIssueAnswerKind.Moved => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.Moved),
+        GitHubIssueAnswerKind.Gone => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.Disabled),
+        GitHubIssueAnswerKind.NotFound when inThis || hasOtherToken => new LinkedIssueCheck(display, inThis, LinkedIssueStatus.NotFound),
+        GitHubIssueAnswerKind.NotFound or GitHubIssueAnswerKind.NoAccess => NotChecked(display, inThis, LinkedIssueReasons.NoAccess),
+        GitHubIssueAnswerKind.RateLimited => NotChecked(display, inThis, LinkedIssueReasons.RateLimited),
+        GitHubIssueAnswerKind.TimedOut => NotChecked(display, inThis, LinkedIssueReasons.Timeout),
+        _ => NotChecked(display, inThis, LinkedIssueReasons.ApiUnavailable)
+    };
 
     /// <summary>
     /// The lookup of a run in which the host read no issue (the PrHygiene check runs without the host, as in tests): every closing reference, up to the cap,

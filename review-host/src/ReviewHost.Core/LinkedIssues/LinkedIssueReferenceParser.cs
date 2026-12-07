@@ -30,6 +30,21 @@ public static class LinkedIssueReferenceParser
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromSeconds(1));
 
+    private static int Number(Group group) => int.Parse(group.Value, System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The reference of one match, or null for issue number 0 or a repository named <c>.</c> or <c>..</c>.</summary>
+    private static LinkedIssueReference? ToReference(Match m)
+    {
+        LinkedIssueReference reference;
+        if (m.Groups["bnum"].Success)
+            reference = new LinkedIssueReference(null, null, Number(m.Groups["bnum"]));
+        else if (m.Groups["num"].Success)
+            reference = new LinkedIssueReference(m.Groups["owner"].Value, m.Groups["repo"].Value, Number(m.Groups["num"]));
+        else
+            reference = new LinkedIssueReference(m.Groups["uowner"].Value, m.Groups["urepo"].Value, Number(m.Groups["unum"]));
+        return reference.Number < 1 || reference.Repo is "." or ".." ? null : reference;
+    }
+
     /// <summary>
     /// The distinct closing references of <paramref name="text"/>, in the order of their first place in it. <c>#123</c> and <c>&lt;org&gt;/&lt;repo&gt;#123</c> naming
     /// <paramref name="thisRepository"/> count as one reference. A match that times out ends the scan with the references found so far.
@@ -44,19 +59,8 @@ public static class LinkedIssueReferenceParser
         {
             foreach (Match m in Closing.Matches(text))
             {
-                LinkedIssueReference reference;
-                if (m.Groups["bnum"].Success)
-                    reference = new LinkedIssueReference(null, null, int.Parse(m.Groups["bnum"].Value, System.Globalization.CultureInfo.InvariantCulture));
-                else if (m.Groups["num"].Success)
-                    reference = new LinkedIssueReference(m.Groups["owner"].Value, m.Groups["repo"].Value, int.Parse(m.Groups["num"].Value, System.Globalization.CultureInfo.InvariantCulture));
-                else
-                    reference = new LinkedIssueReference(m.Groups["uowner"].Value, m.Groups["urepo"].Value, int.Parse(m.Groups["unum"].Value, System.Globalization.CultureInfo.InvariantCulture));
-                if (reference.Number < 1)
-                    continue;
-                if (reference.Repo is "." or "..")
-                    continue;
-                var key = $"{reference.Repository ?? thisRepository ?? ""}#{reference.Number}";
-                if (seen.Add(key))
+                var reference = ToReference(m);
+                if (reference != null && seen.Add($"{reference.Repository ?? thisRepository ?? ""}#{reference.Number}"))
                     result.Add(reference);
             }
         }

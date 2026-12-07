@@ -220,42 +220,49 @@ public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
         {
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (root.ValueKind != JsonValueKind.Object || ReadOpen(root) is not { } isOpen)
                 return null;
-            if (!root.TryGetProperty("state", out var stateEl) || stateEl.ValueKind != JsonValueKind.String)
-                return null;
-            var state = stateEl.GetString();
-            bool isOpen;
-            if (string.Equals(state, "open", StringComparison.OrdinalIgnoreCase))
-                isOpen = true;
-            else if (string.Equals(state, "closed", StringComparison.OrdinalIgnoreCase))
-                isOpen = false;
-            else
-                return null;
-
-            string? stateReason = null;
-            if (root.TryGetProperty("state_reason", out var reasonEl) && reasonEl.ValueKind == JsonValueKind.String)
-                stateReason = reasonEl.GetString();
-
+            var stateReason = root.TryGetProperty("state_reason", out var reasonEl) && reasonEl.ValueKind == JsonValueKind.String ? reasonEl.GetString() : null;
             var isPullRequest = root.TryGetProperty("pull_request", out var prEl) && prEl.ValueKind == JsonValueKind.Object;
-
-            var labels = new List<string>();
-            if (root.TryGetProperty("labels", out var labelsEl) && labelsEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var label in labelsEl.EnumerateArray())
-                {
-                    if (label.ValueKind == JsonValueKind.String && label.GetString() is { } plain)
-                        labels.Add(plain);
-                    else if (label.ValueKind == JsonValueKind.Object && label.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String && nameEl.GetString() is { } name)
-                        labels.Add(name);
-                }
-            }
-            return new LinkedIssueFacts(isOpen, stateReason, isPullRequest, labels);
+            return new LinkedIssueFacts(isOpen, stateReason, isPullRequest, ReadLabels(root));
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>True for <c>state</c> <c>open</c>, false for <c>closed</c>, null for anything else.</summary>
+    private static bool? ReadOpen(JsonElement root)
+    {
+        if (!root.TryGetProperty("state", out var stateEl) || stateEl.ValueKind != JsonValueKind.String)
+            return null;
+        var state = stateEl.GetString();
+        if (string.Equals(state, "open", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.Equals(state, "closed", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return null;
+    }
+
+    /// <summary>The label names: each entry of <c>labels</c> that is a string or an object with a string <c>name</c>.</summary>
+    private static List<string> ReadLabels(JsonElement root)
+    {
+        var labels = new List<string>();
+        if (!root.TryGetProperty("labels", out var labelsEl) || labelsEl.ValueKind != JsonValueKind.Array)
+            return labels;
+        foreach (var label in labelsEl.EnumerateArray())
+        {
+            var name = label.ValueKind switch
+            {
+                JsonValueKind.String => label.GetString(),
+                JsonValueKind.Object when label.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String => nameEl.GetString(),
+                _ => null
+            };
+            if (name != null)
+                labels.Add(name);
+        }
+        return labels;
     }
 
     public void Dispose() => _httpClient.Dispose();

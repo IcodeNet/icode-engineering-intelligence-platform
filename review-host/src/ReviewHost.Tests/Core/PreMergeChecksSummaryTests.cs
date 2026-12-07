@@ -77,7 +77,7 @@ public class PreMergeChecksSummaryTests : IDisposable
     {
         // The title is too short (error mode: fail), the description is too short (warning mode: warning), no work item is referenced (severity mode, Minor at a Minor threshold: fail).
         var (_, _, summary) = Run(Modes, "fix: typo", "Short.");
-        Assert.Equal(new[] { "fail", "warning", "fail" }, summary.Checks.Select(c => c.Result).ToArray());
+        Assert.Equal(new[] { "fail", "warning", "fail", "off" }, summary.Checks.Select(c => c.Result).ToArray());
         Assert.Equal("The title is shorter than the policy minimum, so it blocks the merge.", summary.Checks[0].Reason);
         Assert.Equal("The description is shorter than the policy minimum, but it does not block the merge.", summary.Checks[1].Reason);
         Assert.Equal("No issue or work item is referenced, so it blocks the merge.", summary.Checks[2].Reason);
@@ -87,7 +87,7 @@ public class PreMergeChecksSummaryTests : IDisposable
     public void AnOnCheckThatDidNotRun_IsNotRun_AndAnOffCheckStaysOff()
     {
         var (_, _, noTitle) = Run("prHygiene:\n  title: { mode: error }\n", null, "Adds the order export.");
-        Assert.Equal(new[] { "not-run", "off", "off" }, noTitle.Checks.Select(c => c.Result).ToArray());
+        Assert.Equal(new[] { "not-run", "off", "off", "off" }, noTitle.Checks.Select(c => c.Result).ToArray());
         Assert.Equal("No pull request title was available, so the rule did not run.", noTitle.Checks[0].Reason);
 
         var (_, _, timedOut) = Run("prHygiene:\n  title: { mode: error }\n", "feat: add the order export", "x", status: "timeout");

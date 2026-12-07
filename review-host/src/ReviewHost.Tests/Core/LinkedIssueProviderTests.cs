@@ -14,8 +14,8 @@ namespace ReviewHost.Tests.Core;
 public class LinkedIssueProviderTests
 {
     private const string Repo = "acme-co/acme-orders-web";
-    private const string RunTokenValue = "ghs_runtoken0123456789abcdefghijklmnopqr";
-    private const string OtherTokenValue = "github_pat_othertoken0123456789abcdefghij";
+    private const string RunTokenValue = "synthetic-run-token-for-tests";
+    private const string OtherTokenValue = "synthetic-other-token-for-tests";
 
     private static readonly GitHubIssueTokens RunOnly = new(GitHubIssueToken.From(RunTokenValue), null);
     private static readonly GitHubIssueTokens Both = new(GitHubIssueToken.From(RunTokenValue), GitHubIssueToken.From(OtherTokenValue));

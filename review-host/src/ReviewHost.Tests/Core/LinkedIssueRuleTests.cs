@@ -13,7 +13,7 @@ namespace ReviewHost.Tests.Core;
 public class LinkedIssueRuleTests : IDisposable
 {
     private const string Repo = "acme-co/acme-orders-web";
-    private const string TokenValue = "ghs_ruletoken0123456789abcdefghijklmnopq";
+    private const string TokenValue = "synthetic-rule-token-for-tests";
     private readonly List<string> _tempPaths = new();
 
     public void Dispose()
