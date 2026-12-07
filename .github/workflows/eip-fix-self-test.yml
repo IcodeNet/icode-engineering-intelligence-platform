@@ -263,7 +263,7 @@ jobs:
 
       - name: Claim the head commit and finding set
         if: ${{ steps.prepare.outputs.outcome == 'ready' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.prepare.outputs.claim-name }}
           path: ${{ runner.temp }}/eip-fix/claim.txt
@@ -299,7 +299,7 @@ jobs:
       - name: Upload fix-proposals.json
         id: upload
         if: ${{ steps.propose.outputs.outcome == 'proposed' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-released-fix-proposals
           path: ${{ runner.temp }}/eip-fix-out/fix-proposals.json
@@ -308,7 +308,7 @@ jobs:
 
       - name: Upload fix-summary.json
         if: ${{ steps.propose.outputs.outcome == 'proposed' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-released-fix-summary
           path: ${{ runner.temp }}/eip-fix-out/fix-summary.json
