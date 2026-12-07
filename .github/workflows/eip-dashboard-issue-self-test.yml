@@ -10,6 +10,8 @@ on:
       - .github/workflows/eip-dashboard-issue.yml
       - .github/workflows/eip-dashboard-issue-self-test.yml
       - .github/scripts/eip-dashboard-issue.py
+      - .github/scripts/eip-dashboard-controls-issue.py
+      - .github/scripts/eip_dashboard_controls.py
       - .github/scripts/eip_markdown.py
       - .github/scripts/eip_dashboard_setup.py
       - .github/scripts/eip-dashboard-aggregate.py
@@ -39,6 +41,8 @@ jobs:
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # EIP's own released review (eip-review.yml) uploads its records as eip-released-dashboard-record.
       artifact-prefix: eip-released
+      # The controls issue is built too, in the same dry run, from EIP's own review caller and policy.
+      controls: true
       dry-run: true
 
   assert:
@@ -58,6 +62,7 @@ jobs:
       - name: Check the marker, the layout, the size and that no checkbox is left
         env:
           ISSUE_URL: ${{ needs.dashboard.outputs.issue-url }}
+          CONTROLS_URL: ${{ needs.dashboard.outputs.controls-issue-url }}
           DRY_RUN: ${{ needs.dashboard.outputs.dry-run }}
         run: |
           set -euo pipefail
@@ -74,5 +79,10 @@ jobs:
           grep -Eq '^<summary><b>Setup checks: ' "${body}" || { echo "::error::no setup checks section"; exit 1; }
           if grep -Eq '^\s*([-*+]|[0-9]+[.)])\s+\[[ xX]\]' "${body}"; then echo "::error::the body has a checkbox"; exit 1; fi
           [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::the body is over 60000 bytes"; exit 1; }
+          controls="${RUNNER_TEMP}/dashboard/controls.md"
+          [[ "$(head -n 1 "${controls}")" == "<!-- eip-dashboard-controls v1 -->" ]] || { echo "::error::controls.md is missing or line 1 is not its marker"; exit 1; }
+          [[ "$(grep -cx '<!-- eip-controls-start -->' "${controls}")" == 1 ]] || { echo "::error::controls.md has not exactly one controls list"; exit 1; }
+          grep -q 'eip-control:rerun-health -->' "${controls}" || { echo "::error::controls.md has no rebuild box"; exit 1; }
+          [[ -z "${CONTROLS_URL}" ]] || { echo "::error::a dry run wrote a controls issue: ${CONTROLS_URL}"; exit 1; }
           [[ "${DRY_RUN}" == "true" && -z "${ISSUE_URL}" ]] || { echo "::error::a dry run wrote an issue: ${ISSUE_URL}"; exit 1; }
           echo "ok: $(wc -c < "${body}") bytes"

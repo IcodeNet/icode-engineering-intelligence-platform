@@ -24,13 +24,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(list(on(WORKFLOW)), ["workflow_call"])
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]
         self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "issue-label", "pin", "review-workflow",
-                                        "artifact-prefix", "lookback-days", "dry-run"])
+                                        "artifact-prefix", "lookback-days", "controls", "dry-run"])
         self.assertEqual((inputs["review-workflow"]["default"], inputs["artifact-prefix"]["default"],
                           inputs["lookback-days"]["default"]), (".github/workflows/eip-review.yml", "eip", 30))
         self.assertTrue(inputs["eip-ref"]["required"])
         self.assertEqual((inputs["issue-label"]["default"], inputs["pin"]["default"], inputs["dry-run"]["default"]),
                          ("eip-dashboard", True, False))
-        self.assertEqual(list(on(WORKFLOW)["workflow_call"]["outputs"]), ["issue-url", "dry-run"])
+        self.assertIs(inputs["controls"]["default"], False)
+        self.assertEqual(list(on(WORKFLOW)["workflow_call"]["outputs"]), ["issue-url", "controls-issue-url", "dry-run"])
+
+    def test_controls_steps_run_only_with_controls_and_see_no_secret_value(self):
+        secrets = on(WORKFLOW)["workflow_call"]["secrets"]
+        self.assertEqual(list(secrets), ["azure-ai-endpoint", "azure-ai-key", "azure-ai-deployment", "openai-api-key",
+                                         "ai-api-key", "anthropic-api-key"])
+        self.assertTrue(all(s["required"] is False for s in secrets.values()))
+        steps = [s for s in JOB["steps"] if "controls" in s.get("run", "") and "eip-dashboard-controls-issue.py" in s["run"]]
+        self.assertEqual([s["name"] for s in steps], ["Read the controls facts",
+                                                      "Find or create the controls issue, edit it when the controls change"])
+        names = [s["name"] for s in JOB["steps"]]
+        self.assertLess(names.index("Find or create the issue, edit it when the content changes"), names.index(steps[0]["name"]))
+        for step in steps:
+            self.assertEqual(step["if"], "${{ inputs.controls }}")
+            self.assertIn('python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py"', step["run"])
+            self.assertIn('${RUNNER_TEMP}/eip-dashboard-issue', step["run"])
+        env = steps[0]["env"]
+        for name in secrets:
+            key = "SECRET_PRESENT_" + name.upper().replace("-", "_")
+            self.assertEqual(env[key], "${{ secrets.%s && 'true' || 'false' }}" % name)
+        self.assertEqual(sum("secrets." in str(v) for s in JOB["steps"] for v in (s.get("env") or {}).values()), len(secrets))
+        self.assertEqual(steps[1]["env"]["DRY_RUN"], "${{ steps.publish.outputs.dry-run }}")
 
     def test_permissions_are_minimal_and_fixed(self):
         self.assertEqual(WORKFLOW["permissions"], {})
@@ -85,6 +107,17 @@ class TemplateTests(unittest.TestCase):
         call = TEMPLATE["jobs"]["dashboard"]
         self.assertRegex(call["uses"], r"/\.github/workflows/eip-dashboard-issue\.yml@<sha>$")
         self.assertEqual(call["with"], {"eip-ref": "<sha>"})
+        self.assertNotIn("secrets", call)  # no secret is passed unless controls are turned on
+
+    def test_commented_secrets_block_passes_only_defined_secrets_when_uncommented(self):
+        text = (ROOT / "docs/dashboard-issue-template.yml").read_text(encoding="utf-8")
+        self.assertIn("# Uncomment the secrets block below together with controls: true.", text)
+        uncommented = re.sub(r"(?m)^(\s*)# ((?:controls|secrets|  [a-z-]+-key): )", r"\1\2", text)
+        uncommented = re.sub(r"(?m)^(\s*)# (secrets:)$", r"\1\2", uncommented)
+        call = yaml.safe_load(uncommented)["jobs"]["dashboard"]
+        self.assertIs(call["with"]["controls"], True)
+        self.assertEqual(set(call["secrets"]), {"anthropic-api-key", "openai-api-key"})
+        self.assertTrue(set(call["secrets"]) <= set(on(WORKFLOW)["workflow_call"]["secrets"]))
 
 
 class SelfTestTests(unittest.TestCase):
@@ -94,6 +127,7 @@ class SelfTestTests(unittest.TestCase):
         call = SELF_TEST["jobs"]["dashboard"]
         self.assertEqual(call["uses"], "./.github/workflows/eip-dashboard-issue.yml")
         self.assertIs(call["with"]["dry-run"], True)
+        self.assertIs(call["with"]["controls"], True)
         self.assertEqual(call["with"]["artifact-prefix"], "eip-released")
         self.assertIn("dependabot[bot]", call["if"])
         self.assertEqual(SELF_TEST["jobs"]["assert"]["permissions"], {})

@@ -41,7 +41,7 @@ patterns, then compared with what the Markdown pages state:
   11. The inputs of eip-repo-health.yml against the Inputs table of
       reporting/repo-health/README.md, and the `with:` keys of every call of
       that workflow in the docs and in docs/repo-health-template.yml; the same
-      for eip-dashboard-issue.yml, docs/dashboard-issue.md and
+      for eip-dashboard-issue.yml (with its `secrets:` keys), docs/dashboard-issue.md and
       docs/dashboard-issue-template.yml.
   12. The release pins of the caller templates: the version comment of the
       `uses:` line in docs/repo-health-template.yml, in the set-up block of
@@ -541,6 +541,8 @@ def check_called_inputs(root, problems, workflow, doc_path, template):
     if call is None:
         fail(workflow, None, "the workflow_call trigger")
     inputs = yaml_block_keys(lines[call:], workflow, r"^    inputs:\s*$", 6)
+    has_secrets = any(re.match(r"^    secrets:\s*$", line) for line in lines[call:])
+    secrets = yaml_block_keys(lines[call:], workflow, r"^    secrets:\s*$", 6) if has_secrets else {}
     doc = doc_lines(root, doc_path)
     documented = {}
     for heading, header, rows in tables(doc):
@@ -560,7 +562,7 @@ def check_called_inputs(root, problems, workflow, doc_path, template):
     for path in doc_files(root) + [Path(root) / template]:
         text = path.read_text(encoding="utf-8").splitlines()
         for section_name, key, number in called_keys(text, called):
-            if section_name == "secrets" or key not in inputs:
+            if key not in (secrets if section_name == "secrets" else inputs):
                 if IGNORE_MARKER not in text[number - 1]:
                     problems.append(f"{rel(root, path)}:{number}: the call of the reusable workflow passes {section_name} `{key}`, which {workflow} does not define")
 
