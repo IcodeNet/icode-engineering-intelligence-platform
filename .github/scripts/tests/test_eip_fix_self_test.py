@@ -33,6 +33,7 @@ BASE = "a" * 40
 HEAD = "b" * 40
 OTHER = "c" * 40
 BRANCH_REF = "heads/eip-fix-self-test/fixture"
+SERVER = "https://github.com"
 
 
 class FakeGh:
@@ -109,10 +110,9 @@ class FixtureTests(unittest.TestCase):
     def app(self, head=HEAD):
         return FakeGh({("POST", f"repos/{REPO}/pulls"): (201, {"number": 7, "head": {"sha": head}})}, "app")
 
-    def test_creates_one_commit_with_both_files_and_opens_the_pull_request_with_the_app(self):
-        gh, app = FakeGh(self.routes()), self.app()
-        out = st.create_fixture(gh, app, REPO, "master", "https://github.com/acme-co/acme-orders-web/actions/runs/1")
-        self.assertEqual(out, {"pr": "7", "head-sha": HEAD})
+    def test_pushes_one_commit_with_both_files_with_the_workflow_token(self):
+        gh = FakeGh(self.routes())
+        self.assertEqual(st.push_fixture(gh, REPO, "master", SERVER), {"head-sha": HEAD})
         tree = next(p for m, path, p in gh.calls if m == "POST" and path.endswith("git/trees"))
         self.assertEqual(tree["base_tree"], "t" * 40)
         self.assertEqual(sorted(e["path"] for e in tree["tree"]), sorted([st.FIXABLE_PATH, st.DENIED_PATH]))
@@ -120,22 +120,27 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(commit["parents"], [BASE])
         ref = next(p for m, path, p in gh.calls if m == "POST" and path.endswith("git/refs"))
         self.assertEqual(ref, {"ref": "refs/heads/eip-fix-self-test/fixture", "sha": HEAD})
-        # The workflow token never opens the pull request; the App's token does nothing else.
+        # The workflow token never opens the pull request.
         self.assertFalse(any(path.endswith("/pulls") for _, path, _ in gh.calls))
+
+    def test_opens_the_pull_request_with_the_app_token_only(self):
+        app = self.app()
+        out = st.open_fixture_pull(app, REPO, "master", HEAD, "https://github.com/acme-co/acme-orders-web/actions/runs/1", SERVER)
+        self.assertEqual(out, {"pr": "7"})
         self.assertEqual([(m, path) for m, path, _ in app.calls], [("POST", f"repos/{REPO}/pulls")])
         pull = app.calls[0][2]
         self.assertEqual((pull["head"], pull["base"], pull["draft"]), ("eip-fix-self-test/fixture", "master", False))
 
     def test_removes_a_leftover_branch_first(self):
         gh = FakeGh(self.routes(branch_exists=True))
-        st.create_fixture(gh, self.app(), REPO, "master", "https://github.com/x/y/actions/runs/1")
+        st.push_fixture(gh, REPO, "master", SERVER)
         methods = [(m, path) for m, path, _ in gh.calls]
         self.assertLess(methods.index(("DELETE", f"repos/{REPO}/git/refs/{BRANCH_REF}")),
                         methods.index(("POST", f"repos/{REPO}/git/refs")))
 
     def test_pull_request_on_another_commit_is_an_error(self):
         with self.assertRaises(RuntimeError):
-            st.create_fixture(FakeGh(self.routes()), self.app(head=OTHER), REPO, "master", "https://github.com/x/y/actions/runs/1")
+            st.open_fixture_pull(self.app(head=OTHER), REPO, "master", HEAD, "https://github.com/x/y/actions/runs/1", SERVER)
 
     def test_fixture_files_each_have_one_var_line_and_the_denied_one_is_a_ci_pipeline_file(self):
         for path, text in st.FIXTURE_FILES.items():
@@ -194,7 +199,7 @@ class WaitTests(unittest.TestCase):
 
     def test_returns_the_completed_run(self):
         gh = FakeGh({("GET", self.PATH): (200, {"workflow_runs": [self.run_entry()]})})
-        self.assertEqual(st.wait_for_review(gh, REPO, HEAD, 60, sleep=lambda s: None), {"review-run-id": "42"})
+        self.assertEqual(st.wait_for_review(gh, REPO, HEAD, 60, SERVER, sleep=lambda s: None), {"review-run-id": "42"})
 
     def test_ignores_runs_of_other_workflows_events_and_commits(self):
         runs = [self.run_entry(path=".github/workflows/ci.yml"), self.run_entry(event="push"),
@@ -205,7 +210,7 @@ class WaitTests(unittest.TestCase):
         clock = iter([0, 10, 70])
         gh = FakeGh({("GET", self.PATH): (200, {"workflow_runs": []})})
         with self.assertRaises(st.ConfigError) as ctx:
-            st.wait_for_review(gh, REPO, HEAD, 60, sleep=lambda s: None, clock=lambda: next(clock))
+            st.wait_for_review(gh, REPO, HEAD, 60, SERVER, sleep=lambda s: None, clock=lambda: next(clock))
         self.assertIn("completed on the fixture commit within 1 minute(s)", str(ctx.exception))
 
 
@@ -260,6 +265,27 @@ class AssessTests(unittest.TestCase):
         self.assertFalse(st.has_reply([reply], OTHER, fix.RUN_MARKER_PATTERN))
         self.assertFalse(st.has_reply([dict(reply, user={"login": "someone"})], HEAD, fix.RUN_MARKER_PATTERN))
 
+    def test_table_never_shows_none_and_explains_reasons(self):
+        for doc in (proposals(), proposals(fixable=("rejected", "no-patch")), proposals(denied=("accepted", None)),
+                    proposals(status="refused")):
+            results = st.assess_proposals(doc, fix.finding_reason_text, fix.RUN_REASONS)
+            table = st.summary_table(results, "https://github.com/x/y/pull/7")
+            self.assertNotIn("None", table)
+            self.assertNotIn("null", table)
+        results = dict((n, d) for n, _, d in st.assess_proposals(proposals(), fix.finding_reason_text, fix.RUN_REASONS))
+        self.assertIn(f"`{st.FIXABLE_PATH}`: accepted.", results["The fix for the fixable file was accepted"])
+        self.assertIn(fix.FINDING_REASONS["path-denied"] + " (`path-denied`)", results["The CI pipeline file was refused as a denied path"])
+        self.assertEqual(results["The Review Host completed the fix run"], "the run completed")
+
+    def test_a_refused_run_shows_its_reason_in_words(self):
+        doc = dict(proposals(status="refused"), Reason="autofix-disabled")
+        detail = st.assess_proposals(doc, fix.finding_reason_text, fix.RUN_REASONS)[0][2]
+        self.assertIn(fix.RUN_REASONS["autofix-disabled"], detail)
+
+    def test_http_text_explains_the_status(self):
+        self.assertEqual(st.http_text(422), "HTTP status 422 (GitHub refused the request)")
+        self.assertEqual(st.http_text(500), "HTTP status 500")
+
     def test_summary_table_escapes_pipes(self):
         table = st.summary_table([("A check", False, "x | y")], "https://github.com/x/y/pull/7")
         self.assertIn("| A check | FAIL | x / y |", table)
@@ -302,6 +328,17 @@ class VerifyTests(unittest.TestCase):
         results = st.run_verify(self.gh(data, run_id=98), self.env(EIP_PROPOSALS_SHA256=hashlib.sha256(data).hexdigest()), fix)
         self.assertFalse(dict((n, ok) for n, ok, _ in results)["fix-proposals.json is this run's file"])
 
+    def test_a_failed_download_is_a_failed_row_not_a_crash(self):
+        data = json.dumps(proposals()).encode()
+        gh = self.gh(data)
+        def broken(path, dest):
+            raise RuntimeError("gh api download gave no answer within 180 seconds")
+        gh.download = broken
+        results = st.run_verify(gh, self.env(EIP_PROPOSALS_SHA256=hashlib.sha256(data).hexdigest()), fix)
+        row = dict((n, (ok, d)) for n, ok, d in results)["fix-proposals.json is this run's file"]
+        self.assertFalse(row[0])
+        self.assertIn("the download failed", row[1])
+
     def test_rejected_check_is_explained(self):
         results = st.run_verify(self.gh(b"{}", comments=[]), self.env(EIP_CHECK_OUTCOME="rejected", EIP_CHECK_CODE="no-review-run",
                                                                      EIP_PROPOSE_OUTCOME=""), fix)
@@ -324,6 +361,17 @@ class VerifyTests(unittest.TestCase):
 class MainTests(unittest.TestCase):
     def test_unknown_mode(self):
         self.assertEqual(st.main(["nope"], {"EIP_REPOSITORY": REPO}, make_gh=lambda t: FakeGh()), 1)
+
+    def test_gh_turns_a_timeout_into_a_runtime_error(self):
+        import subprocess
+        from unittest import mock
+        gh = st.Gh("x")
+        with mock.patch.object(st.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)):
+            with self.assertRaises(RuntimeError):
+                gh.request("repos/x/y")
+            with tempfile.TemporaryDirectory() as work:
+                with self.assertRaises(RuntimeError):
+                    gh.download("repos/x/y/zip", str(Path(work) / "a.zip"))
 
     def test_missing_token_is_a_config_error(self):
         with self.assertRaises(st.ConfigError):

@@ -157,7 +157,7 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 **Set up once.**
 
 1. Create a GitHub App with the repository permission Pull requests: Read and write and nothing else, and install it on this repository only.
-2. Create the environment `eip-fix-self-test` (repository settings, Environments), allow only the default branch to deploy to it, and add reviewers if each run should wait for an approval.
+2. Create the environment `eip-fix-self-test` (repository settings, Environments) and allow only the default branch to deploy to it. That branch rule is the control that keeps the App's key away from a copy of the workflow edited on another branch: a job on any other branch cannot read the environment's secrets. You can also add required reviewers; each run then asks for approval twice, because both the `fixture` job and the `propose` job use the environment.
 3. Add the environment secrets `FIX_SELF_TEST_APP_CLIENT_ID` (the App's client ID) and `FIX_SELF_TEST_APP_PRIVATE_KEY` (a private key of the App).
 4. The AI key is `ANTHROPIC_API_KEY`: an environment secret of `eip-fix-self-test` when it has one, otherwise the repository secret that `eip-review.yml` uses.
 
@@ -166,6 +166,8 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 ```bash
 gh workflow run eip-fix-self-test.yml --ref master -f eip-version=v1.8.0
 ```
+
+If the check that the fix for `greeting.js` was accepted fails, read the reason in the summary table first: the AI model's answer can vary from run to run, so one failure can be model variance rather than a bug. Run it again before you look for a fault.
 
 A run pays for two AI runs: the advisory AI review of the fixture pull request (which can add a repair call when the model's reply is not valid JSON) and the fix call. `ai.maxCostPerRun` stops each run before a call whose estimated cost would take it over 0.25 USD. The estimate uses planning rates, not the provider's bill, so set a spending limit with the provider for a hard cap.
 

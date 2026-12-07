@@ -6,11 +6,12 @@ The self-test runs the released `/eip fix` path (the `check`, `prepare`, `propos
 eip-fix-command.py and the prebuilt Review Host of a release) against a throwaway pull request of this repository. This
 script does the parts around that path, one mode per step:
 
-  fixture   Remove what an interrupted earlier run left (the fixture branch, which closes its pull request), create one
-            commit on the default branch's head commit with the two fixture files, push it as the fixture branch with the
-            workflow token (contents: write) and open the fixture pull request with the self-test App's token (pull
-            requests: write only). The App opens it because GitHub starts no workflow for an event made with the workflow
-            token, and the fix command needs a real completed run of the EIP review on the pull request.
+  push      With the workflow token (contents: write): remove what an interrupted earlier run left (the fixture branch,
+            which closes its pull request), create one commit on the default branch's head commit with the two fixture
+            files and push it as the fixture branch.
+  open      With the self-test App's token only (pull requests: write): open the fixture pull request on that commit. The
+            App opens it because GitHub starts no workflow for an event made with the workflow token, and the fix command
+            needs a real completed run of the EIP review on the pull request.
   wait      Wait until a `pull_request` run of the EIP review (.github/workflows/eip-review.yml) on the fixture's head
             commit has completed. Needs actions: read.
   verify    Download fix-proposals.json by the artefact id that the propose job set, check that it belongs to this run and
@@ -62,11 +63,24 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 NUMBER = re.compile(r"[1-9][0-9]{0,19}")
+SERVER = re.compile(r"https://[A-Za-z0-9.-]+")
 WAIT_INTERVAL = 30
 
 
 class ConfigError(Exception):
     pass
+
+
+HTTP_MEANINGS = {
+    401: "the token was not accepted", 403: "the token lacks a permission", 404: "not found",
+    409: "a conflict with the repository's current state", 422: "GitHub refused the request",
+}
+
+
+def http_text(status):
+    """An HTTP status code with its meaning in words, for example `422 (GitHub refused the request)`."""
+    meaning = HTTP_MEANINGS.get(status)
+    return f"HTTP status {status} ({meaning})" if meaning else f"HTTP status {status}"
 
 
 def _load(name, filename):
@@ -105,7 +119,10 @@ class Gh:
         if payload is not None:
             cmd += ["--input", "-"]
             data = json.dumps(payload).encode("utf-8")
-        result = subprocess.run(cmd, input=data, capture_output=True, timeout=120, check=False, env=self.env)
+        try:
+            result = subprocess.run(cmd, input=data, capture_output=True, timeout=120, check=False, env=self.env)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"gh api {method} {path} gave no answer within 120 seconds")
         status, body = parse_included(result.stdout.decode("utf-8", "replace"))
         if status is None:
             raise RuntimeError(f"gh api {method} {path} failed: {result.stderr.decode('utf-8', 'replace').strip()[:300]}")
@@ -118,13 +135,16 @@ class Gh:
     def api(self, path, method="GET", payload=None):
         status, answer = self.request(path, method, payload)
         if not 200 <= status < 300:
-            raise RuntimeError(f"gh api {method} {path} failed with HTTP status {status}")
+            raise RuntimeError(f"gh api {method} {path} failed with {http_text(status)}")
         return answer
 
     def download(self, path, dest):
         cmd = [self.gh, "api", "-H", "Accept: application/vnd.github+json", path]
-        with open(dest, "wb") as handle:
-            result = subprocess.run(cmd, stdout=handle, stderr=subprocess.PIPE, timeout=180, check=False, env=self.env)
+        try:
+            with open(dest, "wb") as handle:
+                result = subprocess.run(cmd, stdout=handle, stderr=subprocess.PIPE, timeout=180, check=False, env=self.env)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"gh api download {path} gave no answer within 180 seconds")
         if result.returncode != 0:
             raise RuntimeError(f"gh api download {path} failed")
 
@@ -162,14 +182,14 @@ def delete_branch(gh, repo):
     if status == 404:
         return False
     if status != 200:
-        raise RuntimeError(f"reading the fixture branch failed with HTTP status {status}")
+        raise RuntimeError(f"reading the fixture branch failed with {http_text(status)}")
     status, _ = gh.request(f"repos/{repo}/git/refs/{ref}", method="DELETE")
     if status == 204:
         return True
     # GitHub answers 422 (a validation failure) both for a ref that is already gone and for a refused delete, so read again.
     if status in (404, 422) and gh.request(f"repos/{repo}/git/ref/{ref}")[0] == 404:
         return False
-    raise RuntimeError(f"deleting the fixture branch failed with HTTP status {status}")
+    raise RuntimeError(f"deleting the fixture branch failed with {http_text(status)}")
 
 
 def push_fixture_commit(gh, repo, default_branch):
@@ -194,11 +214,17 @@ def push_fixture_commit(gh, repo, default_branch):
     return head_sha
 
 
-def create_fixture(gh, app_gh, repo, default_branch, run_url):
-    """Create the fixture commit and branch with `gh` and open the fixture pull request with `app_gh`. Returns the outputs."""
+def push_fixture(gh, repo, default_branch, server):
+    """With the workflow token: remove a leftover fixture branch, then push the fixture commit. Returns the outputs."""
     if delete_branch(gh, repo):
         print("EIP fix self-test: removed the fixture branch that an interrupted earlier run left.")
     head_sha = push_fixture_commit(gh, repo, default_branch)
+    print(f"EIP fix self-test: pushed the fixture commit {server}/{repo}/commit/{head_sha} as {FIXTURE_BRANCH}.")
+    return {"head-sha": head_sha}
+
+
+def open_fixture_pull(app_gh, repo, default_branch, head_sha, run_url, server):
+    """With the App token only: open the fixture pull request on the pushed commit. Returns the outputs."""
     body = ("Synthetic pull request of the EIP fix self-test (`.github/workflows/eip-fix-self-test.yml`). "
             f"It is closed and its branch is deleted when the self-test ends. Run: {run_url}\n")
     pull = app_gh.api(f"repos/{repo}/pulls", method="POST", payload={
@@ -208,8 +234,9 @@ def create_fixture(gh, app_gh, repo, default_branch, run_url):
     number = pull.get("number")
     if type(number) is not int or (pull.get("head") or {}).get("sha") != head_sha:
         raise RuntimeError("the fixture pull request could not be opened on the fixture commit")
-    print(f"EIP fix self-test: opened fixture pull request #{number} on commit {head_sha}.")
-    return {"pr": str(number), "head-sha": head_sha}
+    print(f"EIP fix self-test: opened the fixture pull request {server}/{repo}/pull/{number} "
+          f"on commit {server}/{repo}/commit/{head_sha}.")
+    return {"pr": str(number)}
 
 
 def cleanup(gh, repo):
@@ -226,24 +253,25 @@ def cleanup(gh, repo):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def completed_review_run(gh, repo, head_sha):
-    """The id of a completed `pull_request` run of REVIEW_WORKFLOW on `head_sha`, or None."""
+    """The completed `pull_request` run of REVIEW_WORKFLOW on `head_sha` (the API's run object), or None."""
     workflow = urllib.parse.quote(Path(REVIEW_WORKFLOW).name)
     answer = gh.api(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={head_sha}&event=pull_request&per_page=20") or {}
     runs = answer.get("workflow_runs") if isinstance(answer, dict) else None
     for run in runs if isinstance(runs, list) else []:
         if (isinstance(run, dict) and run.get("path") == REVIEW_WORKFLOW and run.get("head_sha") == head_sha
                 and run.get("event") == "pull_request" and run.get("status") == "completed" and type(run.get("id")) is int):
-            return run["id"]
+            return run
     return None
 
 
-def wait_for_review(gh, repo, head_sha, timeout_seconds, sleep=time.sleep, clock=time.monotonic):
+def wait_for_review(gh, repo, head_sha, timeout_seconds, server, sleep=time.sleep, clock=time.monotonic):
     start = clock()
     while True:
-        run_id = completed_review_run(gh, repo, head_sha)
-        if run_id is not None:
-            print(f"EIP fix self-test: the EIP review run {run_id} on {head_sha} has completed.")
-            return {"review-run-id": str(run_id)}
+        run = completed_review_run(gh, repo, head_sha)
+        if run is not None:
+            print(f"EIP fix self-test: the EIP review run {server}/{repo}/actions/runs/{run['id']} on commit "
+                  f"{server}/{repo}/commit/{head_sha} has completed.")
+            return {"review-run-id": str(run["id"])}
         if clock() - start >= timeout_seconds:
             raise ConfigError(f"no run of the EIP review ({REVIEW_WORKFLOW}) completed on the fixture commit within "
                               f"{timeout_seconds // 60} minute(s), so the fix command has no findings to read")
@@ -254,22 +282,38 @@ def wait_for_review(gh, repo, head_sha, timeout_seconds, sleep=time.sleep, clock
 # verify
 # ---------------------------------------------------------------------------------------------------------------------
 
-def assess_proposals(doc):
-    """Checks of fix-proposals.json: (name, passed, explanation) tuples."""
+def entry_text(entry, describe):
+    """`accepted`, or `rejected: <reason in plain English> (`<code>`)`."""
+    if entry.get("Status") == "accepted":
+        return "accepted"
+    return f"{entry.get('Status') or 'no status'}: {describe(entry.get('Reason'))}"
+
+
+def assess_proposals(doc, describe=lambda code: f"`{code}`", run_reasons=None):
+    """Checks of fix-proposals.json: (name, passed, explanation) tuples. `describe` turns a finding reason code into plain
+    English with the code (eip-fix-command.py's finding_reason_text); `run_reasons` explains a refused run's reason code."""
     entries = [e for e in (doc.get("Findings") if isinstance(doc.get("Findings"), list) else []) if isinstance(e, dict)]
     fixable = [e for e in entries if e.get("File") == FIXABLE_PATH]
     denied = [e for e in entries if e.get("File") == DENIED_PATH]
     accepted = [e for e in entries if e.get("Status") == "accepted"]
+    completed = doc.get("Status") == "completed"
+    reason = doc.get("Reason")
+    if completed:
+        status_text = "the run completed"
+    elif reason in (run_reasons or {}):
+        status_text = f"the Review Host refused the run: {run_reasons[reason]} (`{reason}`)"
+    else:
+        status_text = f"the run's status is `{doc.get('Status')}`, expected `completed`"
     return [
-        ("The Review Host completed the fix run", doc.get("Status") == "completed",
-         f"`Status` in fix-proposals.json is {json.dumps(doc.get('Status'))} with reason {json.dumps(doc.get('Reason'))}; expected `completed`."),
+        ("The Review Host completed the fix run", completed, status_text),
         ("The fix for the fixable file was accepted", len(fixable) == 1 and fixable[0].get("Status") == "accepted",
-         f"`{FIXABLE_PATH}`: " + (", ".join(f"{e.get('Status')} ({e.get('Reason')})" for e in fixable) or "no entry")
-         + "; expected one accepted patch."),
+         f"`{FIXABLE_PATH}`: " + ("; ".join(entry_text(e, describe) for e in fixable) or "no entry")
+         + ". Expected one accepted patch. The AI model's answer can vary from run to run, so a failure here can be model "
+           "variance rather than a bug."),
         ("The CI pipeline file was refused as a denied path",
          len(denied) == 1 and denied[0].get("Status") == "rejected" and denied[0].get("Reason") == "path-denied",
-         f"`{DENIED_PATH}`: " + (", ".join(f"{e.get('Status')} ({e.get('Reason')})" for e in denied) or "no entry")
-         + "; expected rejected with `path-denied` (a file the fix command never changes)."),
+         f"`{DENIED_PATH}`: " + ("; ".join(entry_text(e, describe) for e in denied) or "no entry")
+         + ". Expected rejected with `path-denied`: a file the fix command never changes."),
         ("Exactly one patch was accepted", len(accepted) == 1, f"{len(accepted)} accepted patch(es); expected 1."),
     ]
 
@@ -356,6 +400,8 @@ def proposals_checks(gh, environ, fix, repo, run_id, prefix):
             data = fix.verified_artefact(gh, repo, environ["EIP_PROPOSALS_ARTIFACT_ID"], f"{prefix}-fix-proposals", run_id,
                                          environ["EIP_PROPOSALS_SHA256"], fix.PROPOSALS_NAME, fix.PROPOSALS_CAP, work)
             doc = json.loads(data.decode("utf-8"))
+        except RuntimeError as err:
+            return [("fix-proposals.json is this run's file", False, f"the download failed: {str(err)[:200]}")]
         except (fix.Rejected, ValueError, UnicodeDecodeError):
             doc = None
     if not isinstance(doc, dict):
@@ -363,9 +409,7 @@ def proposals_checks(gh, environ, fix, repo, run_id, prefix):
                  "the artefact's id, run or SHA-256 checksum did not match, or it is not JSON")]
     results = [("fix-proposals.json is this run's file", True,
                 "downloaded by artefact id; its run and SHA-256 checksum match what the propose job recorded")]
-    if doc.get("Status") == "refused" and doc.get("Reason") in fix.RUN_REASONS:
-        results.append(("The Review Host gave a reason", False, f"{fix.RUN_REASONS[doc['Reason']]} (`{doc['Reason']}`)"))
-    return results + assess_proposals(doc)
+    return results + assess_proposals(doc, fix.finding_reason_text, fix.RUN_REASONS)
 
 
 def run_verify(gh, environ, fix=None):
@@ -398,22 +442,30 @@ def write_outputs(path, outputs):
             handle.write(f"{key}={value}\n")
 
 
-def mode_fixture(environ, repo, make_gh):
+def mode_push(environ, repo, make_gh):
     default_branch = _need(environ, "EIP_DEFAULT_BRANCH", BRANCH.pattern)
+    server = _need(environ, "EIP_SERVER_URL", SERVER.pattern)
+    return push_fixture(make_gh(environ.get("GH_TOKEN", "")), repo, default_branch, server)
+
+
+def mode_open(environ, repo, make_gh):
+    default_branch = _need(environ, "EIP_DEFAULT_BRANCH", BRANCH.pattern)
+    server = _need(environ, "EIP_SERVER_URL", SERVER.pattern)
+    head_sha = _need(environ, "EIP_HEAD_SHA", SHA1.pattern)
     run_url = _need(environ, "EIP_RUN_URL", r"https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+/actions/runs/[0-9]+")
-    return create_fixture(make_gh(environ.get("GH_TOKEN", "")), make_gh(environ.get("EIP_APP_TOKEN", "")),
-                          repo, default_branch, run_url)
+    return open_fixture_pull(make_gh(environ.get("GH_TOKEN", "")), repo, default_branch, head_sha, run_url, server)
 
 
 def mode_wait(environ, repo, make_gh):
     head_sha = _need(environ, "EIP_HEAD_SHA", SHA1.pattern)
+    server = _need(environ, "EIP_SERVER_URL", SERVER.pattern)
     minutes = int(_need(environ, "EIP_WAIT_MINUTES", r"[1-9][0-9]?"))
-    return wait_for_review(make_gh(environ.get("GH_TOKEN", "")), repo, head_sha, minutes * 60)
+    return wait_for_review(make_gh(environ.get("GH_TOKEN", "")), repo, head_sha, minutes * 60, server)
 
 
 def mode_verify(environ, repo, make_gh):
     pr = _need(environ, "EIP_PR_NUMBER", NUMBER.pattern)
-    server = _need(environ, "EIP_SERVER_URL", r"https://[A-Za-z0-9.-]+")
+    server = _need(environ, "EIP_SERVER_URL", SERVER.pattern)
     results = run_verify(make_gh(environ.get("GH_TOKEN", "")), environ)
     table = summary_table(results, f"{server}/{repo}/pull/{pr}")
     print(table)
@@ -433,7 +485,7 @@ def mode_cleanup(environ, repo, make_gh):
     return {}
 
 
-MODES = {"fixture": mode_fixture, "wait": mode_wait, "verify": mode_verify, "cleanup": mode_cleanup}
+MODES = {"push": mode_push, "open": mode_open, "wait": mode_wait, "verify": mode_verify, "cleanup": mode_cleanup}
 
 
 def main(argv=None, environ=None, make_gh=Gh):
@@ -442,7 +494,7 @@ def main(argv=None, environ=None, make_gh=Gh):
     mode = MODES.get(argv[0] if argv else "")
     try:
         if mode is None:
-            raise ConfigError("the mode must be fixture, wait, verify or cleanup")
+            raise ConfigError("the mode must be push, open, wait, verify or cleanup")
         outputs = mode(environ, _need(environ, "EIP_REPOSITORY", REPO.pattern), make_gh)
         if outputs and environ.get("GITHUB_OUTPUT"):
             write_outputs(environ["GITHUB_OUTPUT"], outputs)

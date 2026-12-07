@@ -52,8 +52,8 @@ jobs:
       actions: read     # find the completed EIP review run of the fixture commit
     outputs:
       eip-ref: ${{ steps.release.outputs.eip-ref }}
-      pr: ${{ steps.fixture.outputs.pr }}
-      head-sha: ${{ steps.fixture.outputs.head-sha }}
+      pr: ${{ steps.open.outputs.pr }}
+      head-sha: ${{ steps.push.outputs.head-sha }}
     steps:
       - name: Check the eip-version input
         env:
@@ -102,9 +102,20 @@ jobs:
             exit 1
           fi
 
-      # The token covers this repository only, with Pull requests write only, and is revoked when the job ends. GitHub starts
-      # workflows for a pull request that an App opens, but not for one opened with the workflow token.
-      - name: Mint the self-test App token
+      # The workflow token pushes the fixture commit; the App token is not in this step.
+      - name: Push the fixture commit
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py push
+
+      # The token covers this repository only, with Pull requests write only, and expires within an hour; the action revokes
+      # it when the job ends. GitHub starts workflows for a pull request that an App opens, but not for one opened with the
+      # workflow token.
+      - name: Create a short-lived token for the self-test App
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -114,21 +125,24 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: write
 
+      # The App token only; the workflow token is not in this step.
       - name: Open the fixture pull request
-        id: fixture
+        id: open
         env:
-          GH_TOKEN: ${{ github.token }}
-          EIP_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           EIP_REPOSITORY: ${{ github.repository }}
           EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_HEAD_SHA: ${{ steps.push.outputs.head-sha }}
           EIP_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py fixture
+        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py open
 
       - name: Wait for the EIP review of the fixture pull request
         env:
           GH_TOKEN: ${{ github.token }}
           EIP_REPOSITORY: ${{ github.repository }}
-          EIP_HEAD_SHA: ${{ steps.fixture.outputs.head-sha }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_HEAD_SHA: ${{ steps.push.outputs.head-sha }}
           EIP_WAIT_MINUTES: "30"
         run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py wait
 
@@ -155,12 +169,15 @@ jobs:
       skipped: ${{ steps.check.outputs.skipped }}
       selection-key: ${{ steps.check.outputs.selection-key }}
     steps:
-      - name: Checkout the EIP scripts of the release under test
+      # The EIP repository at the release commit, only for the scripts (and in propose EIP's base policy).
+      - name: Checkout the EIP scripts
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ needs.fixture.outputs.eip-ref }}
           path: .eip-repo
           sparse-checkout: .github/scripts
+          token: ${{ github.token }}
           persist-credentials: false
 
       # The same values as the check step of eip-fix-command.yml, for the comment `/eip fix` (every eligible finding) by the
@@ -197,14 +214,17 @@ jobs:
       proposals-artifact-id: ${{ steps.upload.outputs.artifact-id }}
       proposals-sha256: ${{ steps.propose.outputs.proposals-sha256 }}
     steps:
-      - name: Checkout the EIP scripts of the release under test
+      # The EIP repository at the release commit, only for the scripts (and in propose EIP's base policy).
+      - name: Checkout the EIP scripts
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ needs.fixture.outputs.eip-ref }}
           path: .eip-repo
           sparse-checkout: |
             .github/scripts
             review-host/policy
+          token: ${{ github.token }}
           persist-credentials: false
 
       # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
@@ -305,14 +325,17 @@ jobs:
       actions: read          # download fix-proposals.json and findings.json by artefact id
       pull-requests: write   # post the review and the reply
     steps:
-      - name: Checkout the EIP scripts of the release under test
+      # The EIP repository at the release commit, only for the scripts (and in propose EIP's base policy).
+      - name: Checkout the EIP scripts
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ needs.fixture.outputs.eip-ref }}
           path: .eip-repo
           sparse-checkout: |
             .github/scripts
             schemas
+          token: ${{ github.token }}
           persist-credentials: false
 
       - name: Post the suggestions and the reply

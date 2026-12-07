@@ -4,6 +4,10 @@ The self-test repeats the check, propose and reply jobs of eip-fix-command.yml, 
 `issue_comment` event. These tests keep the copies honest: the same permissions, the same environment values for the
 script steps (apart from the listed differences), the AI key only in the Review Host step, a manual trigger only, the
 protected environment, pinned actions, and a cleanup job that always runs.
+
+The guard compares the copies with eip-fix-command.yml on this commit (master), while the self-test runs the scripts of the
+release that its eip-version input names (v1.8.0 by default). The two agree while that release's fix path equals master's;
+when master's eip-fix-command.yml changes, the copies follow it here, and the release under test moves with the review pin.
 """
 import re
 import unittest
@@ -18,6 +22,27 @@ JOBS = WORKFLOW["jobs"]
 COMMAND = yaml.safe_load((ROOT / ".github/workflows/eip-fix-command.yml").read_text())["jobs"]
 REVIEW = yaml.safe_load((ROOT / ".github/workflows/eip-review.yml").read_text())
 ENVIRONMENT = "eip-fix-self-test"
+COPIED_JOBS = ("check", "propose", "reply")
+# Steps of eip-fix-command.yml that the self-test leaves out on purpose: the tag check (the fixture job checks out the
+# release by its tag and passes that commit on) and the organisation policy steps (the self-test uses no organisation policy).
+DROPPED_STEPS = {
+    "Check eip-ref matches eip-version",
+    "Check org-policy inputs", "Validate org-policy inputs", "Checkout organisation policy",
+    "Copy organisation policy outside the checkout",
+}
+# Values of eip-fix-command.yml that the self-test replaces, in every `with` of a shared step.
+SWAPS = {
+    "${{ inputs.eip-ref }}": "${{ needs.fixture.outputs.eip-ref }}",
+    "${{ inputs.artifact-prefix }}": "eip-released",
+    "${{ secrets.eip-repo-token || github.token }}": "${{ github.token }}",
+}
+
+
+def swapped(value):
+    if isinstance(value, str):
+        for old, new in SWAPS.items():
+            value = value.replace(old, new)
+    return value
 
 
 def on(doc):
@@ -79,12 +104,20 @@ class FixSelfTestWorkflowTests(unittest.TestCase):
     def test_app_secrets_only_in_the_fixture_job_and_its_token_only_opens_the_pull_request(self):
         app_steps = [(job, s) for job, s in all_steps() if "FIX_SELF_TEST_APP" in repr(s)]
         self.assertEqual([(job, s["name"]) for job, s in app_steps],
-                         [("fixture", "Check the self-test App secrets"), ("fixture", "Mint the self-test App token")])
-        mint = step(JOBS, "fixture", "Mint the self-test App token")
+                         [("fixture", "Check the self-test App secrets"), ("fixture", "Create a short-lived token for the self-test App")])
+        mint = step(JOBS, "fixture", "Create a short-lived token for the self-test App")
         self.assertEqual(mint["with"]["permission-pull-requests"], "write")
         self.assertEqual([k for k in mint["with"] if k.startswith("permission-")], ["permission-pull-requests"])
         users = [(job, s["name"]) for job, s in all_steps() if "steps.app-token.outputs.token" in repr(s)]
         self.assertEqual(users, [("fixture", "Open the fixture pull request")])
+
+    def test_each_fixture_step_holds_one_token(self):
+        push = step(JOBS, "fixture", "Push the fixture commit")["env"]
+        opener = step(JOBS, "fixture", "Open the fixture pull request")["env"]
+        self.assertEqual(push["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(opener["GH_TOKEN"], "${{ steps.app-token.outputs.token }}")
+        for env in (push, opener):
+            self.assertEqual(sum(1 for v in env.values() if "token" in v.lower() and "${{" in v), 1)
 
     def test_script_steps_match_eip_fix_command(self):
         # Each pair: the step here and the step of eip-fix-command.yml, with the values that differ on purpose.
@@ -111,6 +144,35 @@ class FixSelfTestWorkflowTests(unittest.TestCase):
             self.assertEqual(ours.get("if"), theirs.get("if"), name)
             self.assertEqual(ours.get("id"), theirs.get("id"), name)
 
+    def test_copied_jobs_keep_the_commands_steps_in_order(self):
+        for job in COPIED_JOBS:
+            ours = [s["name"] for s in JOBS[job]["steps"]]
+            theirs = [s["name"] for s in COMMAND[job]["steps"] if s["name"] not in DROPPED_STEPS]
+            self.assertEqual(ours, theirs, job)
+        dropped_seen = {s["name"] for job in COPIED_JOBS for s in COMMAND[job]["steps"]} & DROPPED_STEPS
+        self.assertEqual(dropped_seen, DROPPED_STEPS)
+
+    def test_shared_action_steps_have_the_same_inputs(self):
+        for job in COPIED_JOBS:
+            for theirs in COMMAND[job]["steps"]:
+                if "uses" not in theirs or theirs["name"] in DROPPED_STEPS:
+                    continue
+                ours = step(JOBS, job, theirs["name"])
+                self.assertEqual(ours["uses"], theirs["uses"], theirs["name"])
+                self.assertEqual(ours.get("if"), theirs.get("if"), theirs["name"])
+                self.assertEqual(ours.get("id"), theirs.get("id"), theirs["name"])
+                # sparse-checkout is part of `with`, so the checked-out folders are compared too.
+                self.assertEqual(ours.get("with"), {k: swapped(v) for k, v in theirs.get("with", {}).items()}, theirs["name"])
+
+    def test_copied_jobs_have_the_same_time_limits(self):
+        for job in COPIED_JOBS:
+            self.assertEqual(JOBS[job]["timeout-minutes"], COMMAND[job]["timeout-minutes"], job)
+
+    def test_step_names_are_unique_within_each_job(self):
+        for job, spec in JOBS.items():
+            names = [s["name"] for s in spec["steps"]]
+            self.assertEqual(len(names), len(set(names)), job)
+
     def test_job_conditions_match_eip_fix_command(self):
         self.assertEqual(JOBS["propose"]["if"], COMMAND["propose"]["if"])
         self.assertEqual(JOBS["reply"]["if"], COMMAND["reply"]["if"])
@@ -118,7 +180,7 @@ class FixSelfTestWorkflowTests(unittest.TestCase):
         self.assertEqual(JOBS["check"]["outputs"], COMMAND["check"]["outputs"])
 
     def test_fix_scripts_come_from_the_release_commit_and_the_harness_from_this_commit(self):
-        for job in ("check", "propose", "reply"):
+        for job in COPIED_JOBS:
             checkout = JOBS[job]["steps"][0]
             self.assertEqual(checkout["with"]["ref"], "${{ needs.fixture.outputs.eip-ref }}", job)
             self.assertEqual(checkout["with"]["path"], ".eip-repo", job)
