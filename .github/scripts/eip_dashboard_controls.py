@@ -9,7 +9,8 @@
   tamper_check     None when the control lines of the before and after bodies, tick state ignored, are exactly the block
                    that the current facts render; otherwise the reason code of the refusal
   sender_allowed   a person (type User) with write or admin permission; never a bot or an app
-  newly_ticked     the boxes that went from unticked to ticked in one edit, and the one policy choice it may carry
+  newly_ticked     runs the tamper check, then returns the boxes that went from unticked to ticked in one edit (only
+                   boxes the current facts render) and the one policy choice it may carry
   controls_key     the body with every tick cleared, so the rebuild edits the issue only when the controls change
 
 This module acts on nothing: it reads no API and opens no pull request. The act job and the rebuild job that use it are
@@ -33,13 +34,20 @@ NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._:/]|-(?!-)){0,63}", re.ASCII)  # n
 SECRET = re.compile(r"[A-Z][A-Z0-9_]{0,63}", re.ASCII)
 VERSION = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", re.ASCII)
 REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", re.ASCII)
+REF = re.compile(r"[A-Za-z0-9._/-]{1,255}", re.ASCII)
 SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?", re.ASCII)
 POLICY_PATH = re.compile(r"[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,9}\.ya?ml", re.ASCII)
 CURRENCY = re.compile(r"[A-Z]{3}", re.ASCII)
 CONTROL_ID = re.compile(r"[a-z]+(?:-[a-z]+)*(?:=" + NAME.pattern + r")?", re.ASCII)
 CONTROL_LINE = re.compile(r"- \[( |x|X)\] ([ -~]+?) <!-- eip-control:(" + CONTROL_ID.pattern + r") -->", re.ASCII)
 PROVIDERS = ("azure-openai", "openai", "openai-compatible", "anthropic", "ollama")  # docs/ai-providers.md
-COST_PRESETS = ("0.10", "0.25", "0.50", "1.00")  # hard cost stop presets; an open question of the design note
+COST_PRESETS = ("0.10", "0.25", "0.50", "1.00")  # provisional hard cost stop presets: an open question of the design note
+DEFAULT_CURRENCY = "USD"  # the host's default for ai.costCurrency (PolicyConfig.CostCurrency)
+# The host's built-in defaults when no policy layer sets the key: AiConfig.Enabled, GateConfig.AdvisoryOnly,
+# GateConfig.NewFindingsOnly and DashboardConfig.Details.
+DEFAULTS = {"ai.enabled": False, "gate.advisoryOnly": True, "gate.newFindingsOnly": False, "dashboard.details": True}
+REVIEW_DEPLOYMENTS = "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments"
+GATE_DOCS = "docs/wiki/Adoption-2-Enforce.md#how-the-gate-works"
 SOURCES = ("base", "head", "head-fallback", "unknown")
 ACTION_IDS = ("rerun-health", "refresh-baseline", "upgrade")
 CONFIG_KEYS = {"ai-enabled": "ai.enabled", "ai-provider": "ai.provider", "ai-model": "ai.model",
@@ -67,14 +75,27 @@ def _name(value):
 
 
 def _names(value, limit):
-    """The names of a list that have the strict form, in order, without repeats; None when the value is not a list."""
+    """The names of a list that have the strict form, in order, without repeats in any letter case (the first spelling
+    is kept); None when the value is not a list. A pattern entry such as `gpt-4o*` or `*` has no strict form, so it is
+    dropped here and never offered."""
     if not isinstance(value, list):
         return None
     out = []
     for item in value:
-        if _name(item) and item not in out and len(out) < limit:
+        if _name(item) and item.lower() not in [o.lower() for o in out] and len(out) < limit:
             out.append(item)
     return out
+
+
+def _is_locked(key, locked):
+    """True when a lock entry is the key itself or a section above it, segment by segment, in any letter case: the rule
+    of IsLocked in review-host/src/ReviewHost/PolicyOrigins.cs."""
+    segments = key.lower().split(".")
+    for entry in locked:
+        parts = entry.lower().split(".")
+        if len(parts) <= len(segments) and parts == segments[:len(parts)]:
+            return True
+    return False
 
 
 def _amount(value):
@@ -113,17 +134,41 @@ def _clean_actions(actions):
             "pinnedRelease": _match(actions.get("pinnedRelease"), VERSION)}
 
 
+def _provider(value):
+    """A provider name EIP knows, in lower case, or None."""
+    return value.lower() if isinstance(value, str) and value.lower() in PROVIDERS else None
+
+
 def _clean_providers(value):
     names = _names(value, MAX_PROVIDERS)
-    return None if names is None else [p for p in names if p in PROVIDERS]
+    return None if names is None else [p for p in (_provider(n) for n in names) if p]
 
 
-def _clean_ai(ai):
-    return {"enabled": _bool(ai.get("enabled")), "provider": ai.get("provider") if ai.get("provider") in PROVIDERS else None,
+def _currency(ai):
+    """The cost currency in upper case, as the host reads it; USD, the host's default, when the key is missing."""
+    if "costCurrency" not in ai:
+        return DEFAULT_CURRENCY
+    value = ai["costCurrency"]
+    return _match(value.strip().upper(), CURRENCY) if isinstance(value, str) else None
+
+
+def _flag(section, key, path, defaults):
+    """A boolean setting: its value, the host default (recorded in defaults) when the key is missing, or None when it is
+    there but cannot be read."""
+    if section is not None and not isinstance(section, dict):
+        return None
+    if section is None or key not in section:
+        defaults.append(path)
+        return DEFAULTS[path]
+    return _bool(section[key])
+
+
+def _clean_ai(ai, defaults):
+    return {"enabled": _flag(ai, "enabled", "ai.enabled", defaults), "provider": _provider(ai.get("provider")),
             "model": _name(ai.get("model")), "allowedProviders": _clean_providers(ai.get("allowedProviders")),
             "allowedModels": _names(ai.get("allowedModels"), MAX_MODELS),
             "maxCostPerRun": _amount(ai.get("maxCostPerRun")), "costBudgetPerRun": _amount(ai.get("costBudgetPerRun")),
-            "ratesSet": ai.get("ratesSet") is True, "costCurrency": _match(ai.get("costCurrency"), CURRENCY)}
+            "ratesSet": ai.get("ratesSet") is True, "costCurrency": _currency(ai)}
 
 
 def _clean_path(value):
@@ -132,21 +177,37 @@ def _clean_path(value):
 
 
 def _clean_policy(policy):
-    gate, dashboard = _dict(policy.get("gate")), _dict(policy.get("dashboard"))
+    gate, dashboard, defaults = policy.get("gate"), policy.get("dashboard"), []
     return {"readable": policy.get("readable") is True, "path": _clean_path(policy.get("path")),
             "source": policy.get("source") if policy.get("source") in SOURCES else "unknown",
             "advisoryOnlyInput": policy.get("advisoryOnlyInput") is not False,  # the input's default is true
             "locked": _names(policy.get("locked"), 200) or [],
-            "ai": _clean_ai(_dict(policy.get("ai"))),
-            "gate": {"advisoryOnly": _bool(gate.get("advisoryOnly")), "newFindingsOnly": _bool(gate.get("newFindingsOnly"))},
-            "dashboard": {"details": _bool(dashboard.get("details"))}}
+            "ai": _clean_ai(_dict(policy.get("ai")), defaults),
+            "gate": {"advisoryOnly": _flag(gate, "advisoryOnly", "gate.advisoryOnly", defaults),
+                     "newFindingsOnly": _flag(gate, "newFindingsOnly", "gate.newFindingsOnly", defaults)},
+            "dashboard": {"details": _flag(dashboard, "details", "dashboard.details", defaults)},
+            "defaults": defaults}
+
+
+def _clean_docs(docs):
+    """The EIP repository and commit whose docs the issue links to, or None."""
+    repo, ref = _match(docs.get("repository"), REPO), _match(docs.get("ref"), REF)
+    return {"repository": repo, "ref": ref} if repo and ref and ".." not in ref else None
 
 
 def clean_facts(facts):
-    """The facts with only values of a fixed form; anything else becomes None (shown as unknown, never offered)."""
+    """The facts with only values of a fixed form; anything else becomes None (shown as unknown, never offered).
+
+    The facts hold the effective policy of the default branch, every layer merged. Whoever builds them must:
+    - expand the organisation policy's `lockPresets` into `locked` (as OrgPolicyDocument.Locked in
+      review-host/src/ReviewHost.Core/OrgPolicy.cs does), because only `locked` is read here;
+    - map `ai.deployment` to `model` (the host treats it as another name for `ai.model`; `model` wins when both are set);
+    - leave out a key that no layer sets: a missing `ai.enabled`, `gate.advisoryOnly`, `gate.newFindingsOnly` or
+      `dashboard.details` takes the host's default (listed in "defaults" and shown as "the default"), and a missing
+      `ai.costCurrency` is USD. A key that is set but cannot be read is None and is never offered."""
     facts = _dict(facts)
     return {"repository": _match(facts.get("repository"), REPO), "serverUrl": _match(facts.get("serverUrl"), SERVER),
-            "statusIssue": _issue_number(facts.get("statusIssue")),
+            "statusIssue": _issue_number(facts.get("statusIssue")), "eipDocs": _clean_docs(_dict(facts.get("eipDocs"))),
             "actions": _clean_actions(_dict(facts.get("actions"))),
             "policy": _clean_policy(_dict(facts.get("policy"))),
             "secrets": _clean_secrets(facts.get("secrets"))}
@@ -175,13 +236,11 @@ def action_controls(facts):
 
 
 def _on_off(key, current, on_text, off_text):
-    """The box for the one state that is not the current one; both when the current state is unknown."""
-    out = []
-    if current is not True:
-        out.append(("%s=on" % key, on_text))
-    if current is not False:
-        out.append(("%s=off" % key, off_text))
-    return out
+    """The box for the one state that is not the current one; none when the current state cannot be read, so no box
+    ever changes nothing."""
+    if current is None:
+        return []
+    return [("%s=off" % key, off_text)] if current else [("%s=on" % key, on_text)]
 
 
 def config_offered(facts):
@@ -192,8 +251,9 @@ def config_offered(facts):
 
 
 def _list_choices(key, names, current, text):
-    """One box per name of an allow-list other than the current value; pattern entries (with *) are never offered."""
-    return [("%s=%s" % (key, name), text % name) for name in names or [] if "*" not in name and name != current]
+    """One box per name of an allow-list other than the current value, compared in any letter case. Pattern entries
+    never get here: clean_facts drops them."""
+    return [("%s=%s" % (key, name), text % name) for name in names or [] if name.lower() != (current or "").lower()]
 
 
 def _cost_choices(ai):
@@ -222,15 +282,29 @@ def config_controls(facts):
     out += _cost_choices(ai)
     out += _on_off("gate-advisory", policy["gate"]["advisoryOnly"],
                    "Make the EIP check advisory: findings are reported but never block a merge.",
-                   "Make the EIP check gating: a finding at the policy's fail threshold blocks a merge.")
+                   _gating_text(facts))
     out += _on_off("gate-new-findings-only", policy["gate"]["newFindingsOnly"],
                    "Gate only on new findings: findings already in the baseline of the default branch do not block.",
                    "Gate on every active finding, new or already in the baseline.")
     out += _on_off("dashboard-details", policy["dashboard"]["details"],
                    "Put finding details (rule, file and line) in the dashboard record of each review.",
                    "Leave finding details out of the dashboard record; it keeps counts only.")
-    locked = set(policy["locked"])
-    return [(cid, text) for cid, text in out if CONFIG_KEYS[cid.split("=")[0]] not in locked]
+    return [(cid, text) for cid, text in out if not _is_locked(CONFIG_KEYS[cid.split("=")[0]], policy["locked"])]
+
+
+def _gating_text(facts):
+    """The gating box: names the fail threshold key, links to where the gate is defined, and says when the caller's
+    advisory-only input still keeps the run advisory."""
+    docs = facts["eipDocs"]
+    key = "`gate.failThreshold`"
+    if docs:
+        key = "[%s](%s/%s/blob/%s/%s)" % (key, facts["serverUrl"] or "https://github.com", docs["repository"],
+                                          docs["ref"], GATE_DOCS)
+    text = ("Make the EIP check gating: a finding at or above the policy's fail threshold (%s, a severity from Info, "
+            "the lowest, to Blocker, the highest) blocks a merge" % key)
+    if facts["policy"]["advisoryOnlyInput"]:
+        text += " (only once the review caller's `advisory-only` input is false)"
+    return text + "."
 
 
 def controls(facts):
@@ -257,32 +331,42 @@ def _value(value, unknown="not set"):
     return "`%s`" % value
 
 
+def _flag_value(policy, path, value):
+    if value is None:
+        return "unknown (the value could not be read)"
+    return _value(value) + (" (the default)" if path in policy["defaults"] else "")
+
+
+def _money(amount, currency, zero):
+    if amount is None or not currency:
+        return None
+    return "0.00 %s (%s)" % (currency, zero) if amount == 0 else "%.2f %s" % (amount, currency)
+
+
 def settings_lines(facts):
     """The current policy of the default branch in plain words, one line per setting. No box here."""
     policy, ai = facts["policy"], facts["policy"]["ai"]
     if not policy["readable"] or policy["path"] is None:
         return ["The policy file on the default branch could not be read, so no setting can be changed from here."]
-    locked = set(policy["locked"])
-
     def lock(key):
-        return " Locked by the organisation policy, so it cannot be changed here." if key in locked else ""
-    cost = ("%.2f %s" % (ai["maxCostPerRun"], ai["costCurrency"]) if ai["maxCostPerRun"] is not None and ai["costCurrency"]
-            else "no limit set")
-    budget = ("%.2f %s" % (ai["costBudgetPerRun"], ai["costCurrency"]) if ai["costBudgetPerRun"] is not None
-              and ai["costCurrency"] else "not set")
+        return " Locked by the organisation policy, so it cannot be changed here." if _is_locked(key, policy["locked"]) else ""
+    cost = _money(ai["maxCostPerRun"], ai["costCurrency"], "no AI call is made") or "no limit set"
+    budget = _money(ai["costBudgetPerRun"], ai["costCurrency"], "no AI call is made") or "not set"
     lines = ["Read from `%s` on the default branch." % policy["path"], "",
-             "- AI review (advisory findings from an AI model): %s.%s" % (_value(ai["enabled"], "off"), lock("ai.enabled")),
+             "- AI review (advisory findings from an AI model): %s.%s" % (
+                 _flag_value(policy, "ai.enabled", ai["enabled"]), lock("ai.enabled")),
              "- AI provider: %s.%s" % (_value(ai["provider"]), lock("ai.provider")),
              "- AI model: %s.%s" % (_value(ai["model"]), lock("ai.model")),
-             "- Hard cost stop per run (`ai.maxCostPerRun`): %s.%s" % (cost, lock("ai.maxCostPerRun")),
-             "- Diff cut to fit one request's estimated input cost (`ai.costBudgetPerRun`): %s. Shown only; it cannot be "
-             "changed here." % budget,
+             "- Hard cost stop per run (`ai.maxCostPerRun`; no AI call is made once a run would cost more than this): "
+             "%s.%s" % (cost, lock("ai.maxCostPerRun")),
+             "- AI input budget per request (`ai.costBudgetPerRun`): a large change is shortened before it is sent so "
+             "one request's estimated cost stays under this amount: %s. Shown only; it cannot be changed here." % budget,
              "- EIP check advisory, never blocking (`gate.advisoryOnly`): %s.%s" % (
-                 _value(policy["gate"]["advisoryOnly"]), lock("gate.advisoryOnly")),
+                 _flag_value(policy, "gate.advisoryOnly", policy["gate"]["advisoryOnly"]), lock("gate.advisoryOnly")),
              "- Gate only on new findings (`gate.newFindingsOnly`): %s.%s" % (
-                 _value(policy["gate"]["newFindingsOnly"]), lock("gate.newFindingsOnly")),
+                 _flag_value(policy, "gate.newFindingsOnly", policy["gate"]["newFindingsOnly"]), lock("gate.newFindingsOnly")),
              "- Finding details in the dashboard record (`dashboard.details`): %s.%s" % (
-                 _value(policy["dashboard"]["details"]), lock("dashboard.details"))]
+                 _flag_value(policy, "dashboard.details", policy["dashboard"]["details"]), lock("dashboard.details"))]
     if ai["allowedModels"] is None:
         lines.append("- The policy has no `ai.allowedModels` list (no model restriction), so no model is offered.")
     if policy["advisoryOnlyInput"]:
@@ -298,8 +382,10 @@ def settings_lines(facts):
 def _secret_lines(facts, settings_url):
     if not facts["secrets"]:
         return []
+    where = ("the [repository's secrets settings](%s)" % settings_url if settings_url
+             else "the repository's secrets settings (Settings, then Secrets and variables, then Actions)")
     lines = ["### Secrets", "", "Secrets such as AI keys and endpoints are never set from this issue. Each is shown as "
-             "present or missing only; add or change them in the [repository's secrets settings](%s)." % settings_url, ""]
+             "present or missing only; add or change them in %s." % where, ""]
     words = {True: "present", False: "missing", None: "unknown (could not be read)"}
     lines += ["- `%s`: %s" % (s["name"], words[s["present"]]) for s in facts["secrets"]]
     return lines + [""]
@@ -308,23 +394,24 @@ def _secret_lines(facts, settings_url):
 def render_body(facts):
     """The controls issue body for clean facts. The controls block holds only the boxes of controls(facts)."""
     server = facts["serverUrl"] or "https://github.com"
-    repo = facts["repository"] or ""
-    base = "%s/%s" % (server, repo)
+    base = "%s/%s" % (server, facts["repository"]) if facts["repository"] else None
     status = ("the [EIP dashboard status issue](%s/issues/%d)" % (base, facts["statusIssue"])
-              if facts["statusIssue"] else "the EIP dashboard status issue")
+              if facts["statusIssue"] and base else "the EIP dashboard status issue")
     lines = [MARKER, "",
-             "Tick a box to start one action. Each tick only starts an existing workflow or opens a pull request for a "
+             "These are the controls of EIP (Engineering Intelligence Platform), the code review and governance checks "
+             "that run on this repository's pull requests. Tick a box to start one action. Each tick only starts an existing workflow or opens a pull request for a "
              "person to review and merge; nothing here changes the repository by itself. Only people with write or "
              "admin access count; ticks by bots and apps are ignored. Scores and findings are on %s." % status, "",
              "A setting box opens a pull request that changes that one setting in the policy file and nothing else. "
              "Pull requests are reviewed under the default branch's policy, so the change takes effect only after a "
              "person merges it. Tick one setting at a time.", "",
-             "Release approvals are never a box here: approve a release on its run's **Review deployments** page.", "",
+             "Release approvals are never a box here: approve a release on its run's [Review deployments](%s) page." %
+             REVIEW_DEPLOYMENTS, "",
              "## Controls", "", BLOCK_START] + render_block(facts) + [BLOCK_END, "",
              "When the controls change (for example, a new EIP release appears), the next rebuild redraws this list and "
              "clears every tick. A tick on a list that no longer matches the current data is refused.", "",
              "## Current settings", ""] + settings_lines(facts) + [""]
-    lines += _secret_lines(facts, base + "/settings/secrets/actions")
+    lines += _secret_lines(facts, base + "/settings/secrets/actions" if base else None)
     body = "\n".join(lines)
     if len(body.encode("utf-8")) > MAX_BYTES:  # bounded by the list caps; a guard, never expected
         raise ValueError("the controls issue body is larger than %d bytes" % MAX_BYTES)
@@ -390,12 +477,17 @@ def ticks(body):
     return out
 
 
-def newly_ticked(before, after):
-    """(workflow control ids, policy choice id or None, reason code or None) for one checked edit. A box that was
-    already ticked, or that a person unticks, does nothing. One edit carries at most one policy choice, so each tick
-    makes at most one one-change policy pull request; an edit with more is refused whole."""
+def newly_ticked(before, after, facts):
+    """(workflow control ids, policy choice id or None, reason code or None) for one edit. The tamper check runs first
+    and its reason code refuses the whole edit; only ids that controls(facts) renders count. A box that was already
+    ticked, or that a person unticks, does nothing. One edit carries at most one policy choice, so each tick makes at
+    most one one-change policy pull request; an edit with more is refused whole."""
+    code = tamper_check(before, after, facts)
+    if code:
+        return [], None, code
+    allowed = set(cid for cid, _ in controls(facts))
     old, new = ticks(before), ticks(after)
-    turned = [cid for cid, ticked in new.items() if ticked and not old.get(cid, False)]
+    turned = [cid for cid, ticked in new.items() if ticked and not old.get(cid, False) and cid in allowed]
     workflow = [cid for cid in turned if cid in ACTION_IDS]
     config = [cid for cid in turned if cid.split("=")[0] in CONFIG_KEYS]
     if len(config) > 1:
@@ -427,5 +519,8 @@ def refusal_reply(code):
     """The reply to a refused edit, in plain words with the reason code kept in brackets."""
     if code == "more-than-one-setting":
         return "EIP did nothing: %s (%s)." % (REFUSAL_WORDS[code], code)
+    if code.startswith(("block-missing-", "control-outside-block-")):
+        return "The controls list was edited by hand; the next rebuild restores it. EIP did nothing: %s (%s)." % (
+            REFUSAL_WORDS[code], code)
     return ("The controls changed or do not match the current data; tick again after the refresh. EIP did nothing: "
             "%s (%s)." % (REFUSAL_WORDS.get(code, "the edit was refused"), code))

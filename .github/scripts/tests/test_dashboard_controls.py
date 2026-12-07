@@ -16,6 +16,7 @@ SPEC.loader.exec_module(ctl)
 
 FACTS = {
     "repository": "acme-co/acme-orders-web", "serverUrl": "https://github.com", "statusIssue": 12,
+    "eipDocs": {"repository": "acme-co/eip", "ref": "e" * 40},
     "actions": {"reviewDispatch": True, "publishBaseline": True, "appToken": True,
                 "latestRelease": "1.9.0", "pinnedRelease": "1.8.0"},
     "policy": {"readable": True, "path": ".github/eip/policy.yml", "source": "base", "advisoryOnlyInput": True,
@@ -29,14 +30,21 @@ FACTS = {
     "secrets": [{"name": "ANTHROPIC_API_KEY", "present": True}, {"name": "OPENAI_API_KEY", "present": False}]}
 
 
+MISSING = object()
+
+
 def facts(**changes):
+    """Clean facts with changes; a value of MISSING removes the key, as when no policy layer sets it."""
     raw = copy.deepcopy(FACTS)
     for path, value in changes.items():
         node = raw
         keys = path.split("__")
         for key in keys[:-1]:
             node = node[key]
-        node[keys[-1]] = value
+        if value is MISSING:
+            node.pop(keys[-1], None)
+        else:
+            node[keys[-1]] = value
     return ctl.clean_facts(raw)
 
 
@@ -92,7 +100,27 @@ class ControlListTests(unittest.TestCase):
 
     def test_cost_presets_need_the_rates(self):
         self.assertFalse([c for c in ids(facts(policy__ai__ratesSet=False)) if c.startswith("ai-max-cost=")])
-        self.assertFalse([c for c in ids(facts(policy__ai__costCurrency="usd")) if c.startswith("ai-max-cost=")])
+        self.assertFalse([c for c in ids(facts(policy__ai__costCurrency="dollars")) if c.startswith("ai-max-cost=")])
+        self.assertFalse([c for c in ids(facts(policy__ai__costCurrency=None)) if c.startswith("ai-max-cost=")])
+
+    def test_currency_defaults_to_usd_and_is_read_in_upper_case(self):
+        self.assertEqual(facts(policy__ai__costCurrency=MISSING)["policy"]["ai"]["costCurrency"], "USD")
+        self.assertEqual(facts(policy__ai__costCurrency=" eur ")["policy"]["ai"]["costCurrency"], "EUR")
+        self.assertIn("ai-max-cost=0.10", ids(facts(policy__ai__costCurrency=MISSING)))
+
+    def test_locks_cover_sections_in_any_letter_case(self):
+        ai_off = facts(policy__locked=["ai"])
+        self.assertFalse([c for c in ids(ai_off) if c.startswith("ai-")])
+        self.assertIn("AI model: `acme-model-small`. Locked by the organisation policy", ctl.render_body(ai_off))
+        gate_off = facts(policy__locked=["gate"])
+        self.assertFalse([c for c in ids(gate_off) if c.startswith("gate-")])
+        self.assertIn("ai-enabled=off", ids(gate_off))
+        mixed = facts(policy__locked=["AI.Enabled"])
+        self.assertNotIn("ai-enabled=off", ids(mixed))
+        self.assertIn("ai-model=acme-model-large", ids(mixed))
+        self.assertIn("ai-enabled=off", ids(facts(policy__locked=["ai.enabled.extra", "ai.enab"])))
+        self.assertTrue(ctl._is_locked("ai.model", ["AI"]))
+        self.assertFalse(ctl._is_locked("ai", ["ai.model"]))
 
     def test_locked_keys_are_shown_not_offered(self):
         clean = facts(policy__locked=["ai.enabled", "gate.advisoryOnly"])
@@ -111,9 +139,56 @@ class ControlListTests(unittest.TestCase):
         for change in ({"policy__readable": False}, {"policy__path": "../policy.yml"}, {"policy__path": None}):
             self.assertFalse([c for c in ids(facts(**change)) if "=" in c])
 
-    def test_unknown_state_offers_both(self):
-        self.assertEqual([c for c in ids(facts(policy__gate__newFindingsOnly="yes")) if c.startswith("gate-new")],
-                         ["gate-new-findings-only=on", "gate-new-findings-only=off"])
+    def test_unreadable_value_offers_no_box(self):
+        clean = facts(policy__gate__newFindingsOnly="yes", policy__gate__advisoryOnly=1)
+        self.assertFalse([c for c in ids(clean) if c.startswith("gate-")])
+        self.assertIn("(`gate.newFindingsOnly`): unknown (the value could not be read)", ctl.render_body(clean))
+        self.assertFalse([c for c in ids(facts(policy__dashboard="on")) if c.startswith("dashboard-")])
+
+    def test_missing_keys_take_the_host_defaults(self):
+        clean = facts(policy__gate=MISSING, policy__dashboard={}, policy__ai__enabled=MISSING)
+        self.assertEqual(clean["policy"]["gate"], {"advisoryOnly": True, "newFindingsOnly": False})
+        self.assertTrue(clean["policy"]["dashboard"]["details"])
+        self.assertFalse(clean["policy"]["ai"]["enabled"])
+        offered = ids(clean)
+        for cid in ("gate-advisory=off", "gate-new-findings-only=on", "dashboard-details=off", "ai-enabled=on"):
+            self.assertIn(cid, offered)
+        for cid in ("gate-advisory=on", "gate-new-findings-only=off", "dashboard-details=on", "ai-enabled=off"):
+            self.assertNotIn(cid, offered)  # never a box that changes nothing
+        body = ctl.render_body(clean)
+        self.assertIn("(`gate.advisoryOnly`): on (the default).", body)
+        self.assertIn("(`gate.newFindingsOnly`): off (the default).", body)
+        self.assertIn("(`dashboard.details`): on (the default).", body)
+        self.assertIn("AI model): off (the default).", body)
+        self.assertNotIn("(the default)", ctl.render_body(facts()))
+
+    def test_one_box_per_on_off_setting(self):
+        for key in ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details"):
+            self.assertEqual(len([c for c in ids(facts()) if c.startswith(key + "=")]), 1, key)
+
+    def test_wildcard_entries_are_dropped_when_cleaned(self):
+        clean = facts(policy__ai__allowedModels=["*", "gpt-4o*", "acme-model-large"])
+        self.assertEqual(clean["policy"]["ai"]["allowedModels"], ["acme-model-large"])
+
+    def test_names_compare_in_any_letter_case(self):
+        clean = facts(policy__ai__allowedModels=["ACME-Model-Small", "acme-model-small", "Acme-Model-Large",
+                                                 "acme-model-large"],
+                      policy__ai__allowedProviders=["Anthropic", "OpenAI", "openai"], policy__ai__provider="ANTHROPIC")
+        self.assertEqual(clean["policy"]["ai"]["allowedModels"], ["ACME-Model-Small", "Acme-Model-Large"])
+        self.assertEqual(clean["policy"]["ai"]["allowedProviders"], ["anthropic", "openai"])
+        offered = ids(clean)
+        self.assertEqual([c for c in offered if c.startswith("ai-model=")], ["ai-model=Acme-Model-Large"])
+        self.assertEqual([c for c in offered if c.startswith("ai-provider=")], ["ai-provider=openai"])
+
+    def test_gating_box_names_the_threshold_and_the_input(self):
+        text = dict(ctl.controls(facts()))["gate-advisory=off"]
+        self.assertIn("[`gate.failThreshold`](https://github.com/acme-co/eip/blob/%s/docs/wiki/Adoption-2-Enforce.md"
+                      "#how-the-gate-works)" % ("e" * 40), text)
+        self.assertIn("(only once the review caller's `advisory-only` input is false)", text)
+        plain = dict(ctl.controls(facts(policy__advisoryOnlyInput=False, eipDocs=None)))["gate-advisory=off"]
+        self.assertNotIn("advisory-only", plain)
+        self.assertIn("`gate.failThreshold`", plain)
+        self.assertNotIn("](", plain)
 
 
 class BodyTests(unittest.TestCase):
@@ -122,7 +197,8 @@ class BodyTests(unittest.TestCase):
         lines = body.split("\n")
         self.assertEqual(lines[0], ctl.MARKER)
         self.assertIn("[EIP dashboard status issue](https://github.com/acme-co/acme-orders-web/issues/12)", body)
-        self.assertIn("**Review deployments**", body)
+        self.assertIn("[Review deployments](https://docs.github.com/", body)
+        self.assertIn("EIP (Engineering Intelligence Platform)", lines[2])
         self.assertEqual(body.count(ctl.BLOCK_START), 1)
         self.assertNotIn("- [x]", body)
         block, outside = ctl.parse_block(body)
@@ -153,6 +229,16 @@ class BodyTests(unittest.TestCase):
         self.assertIsNone(ctl.tamper_check(body, body, hostile))
         self.assertEqual(ctl.render_body(facts(policy__path="a.yml\n- [ ] x")).count("- [ ]"),
                          len(ctl.render_block(facts(policy__path=None))))
+
+    def test_no_repository_means_no_links(self):
+        body = ctl.render_body(facts(repository=None))
+        self.assertIn("Scores and findings are on the EIP dashboard status issue.", body)
+        self.assertIn("the repository's secrets settings (Settings, then Secrets and variables, then Actions)", body)
+        self.assertNotIn("/issues/", body)
+        self.assertNotIn("settings/secrets", body)
+
+    def test_zero_cost_reads_as_no_ai_call(self):
+        self.assertIn("0.00 USD (no AI call is made)", ctl.render_body(facts(policy__ai__maxCostPerRun=0)))
 
     def test_advisory_input_note(self):
         self.assertIn("`advisory-only` workflow input", ctl.render_body(facts()))
@@ -232,16 +318,24 @@ class TamperTests(unittest.TestCase):
 
 class TransitionTests(unittest.TestCase):
     def setUp(self):
-        self.body = ctl.render_body(facts())
+        self.facts = facts()
+        self.body = ctl.render_body(self.facts)
+
+    def test_forged_choice_gives_no_choice(self):
+        forged = "- [x] x <!-- eip-control:ai-model=evil -->"
+        after = self.body.replace(ctl.BLOCK_END, forged + "\n" + ctl.BLOCK_END)
+        self.assertEqual(ctl.newly_ticked(self.body, after, self.facts), ([], None, "block-mismatch-after"))
+        self.assertEqual(ctl.newly_ticked(self.body, tick(self.body, "upgrade"), facts(actions__appToken=False)),
+                         ([], None, "block-mismatch-before"))
 
     def test_new_tick_counts(self):
-        self.assertEqual(ctl.newly_ticked(self.body, tick(self.body, "rerun-health")), (["rerun-health"], None, None))
-        self.assertEqual(ctl.newly_ticked(self.body, tick(self.body, "ai-model=acme-model-large")),
+        self.assertEqual(ctl.newly_ticked(self.body, tick(self.body, "rerun-health"), self.facts), (["rerun-health"], None, None))
+        self.assertEqual(ctl.newly_ticked(self.body, tick(self.body, "ai-model=acme-model-large"), self.facts),
                          ([], "ai-model=acme-model-large", None))
 
     def test_box_ticked_before_the_edit_does_nothing(self):
         before = tick(self.body, "rerun-health")
-        self.assertEqual(ctl.newly_ticked(before, before), ([], None, None))
+        self.assertEqual(ctl.newly_ticked(before, before, self.facts), ([], None, None))
 
     def test_repeated_id_never_counts_as_ticked(self):
         line = ctl.control_line("upgrade", "Upgrade EIP.", True)
@@ -249,20 +343,24 @@ class TransitionTests(unittest.TestCase):
         self.assertFalse(ctl.ticks(after)["upgrade"])
 
     def test_untick_does_nothing(self):
-        self.assertEqual(ctl.newly_ticked(tick(self.body, "upgrade"), self.body), ([], None, None))
+        self.assertEqual(ctl.newly_ticked(tick(self.body, "upgrade"), self.body, self.facts), ([], None, None))
 
     def test_two_settings_in_one_edit_are_refused(self):
         after = tick(tick(self.body, "ai-enabled=off"), "gate-advisory=off")
-        self.assertEqual(ctl.newly_ticked(self.body, after), ([], None, "more-than-one-setting"))
+        self.assertEqual(ctl.newly_ticked(self.body, after, self.facts), ([], None, "more-than-one-setting"))
         self.assertIn("(more-than-one-setting)", ctl.refusal_reply("more-than-one-setting"))
 
     def test_two_ticks_in_quick_succession_are_two_edits(self):
         first = tick(self.body, "rerun-health")
         second = tick(first, "ai-enabled=off")
-        self.assertEqual(ctl.newly_ticked(self.body, first), (["rerun-health"], None, None))
-        self.assertEqual(ctl.newly_ticked(first, second), ([], "ai-enabled=off", None))
+        self.assertEqual(ctl.newly_ticked(self.body, first, self.facts), (["rerun-health"], None, None))
+        self.assertEqual(ctl.newly_ticked(first, second, self.facts), ([], "ai-enabled=off", None))
 
     def test_refusal_reply_names_the_reason(self):
+        for code in ("block-missing-after", "control-outside-block-before"):
+            self.assertTrue(ctl.refusal_reply(code).startswith("The controls list was edited by hand; the next rebuild "
+                                                               "restores it."), code)
+            self.assertIn("(%s)" % code, ctl.refusal_reply(code))
         reply = ctl.refusal_reply("block-mismatch-after")
         self.assertTrue(reply.startswith("The controls changed or do not match the current data; tick again after the "
                                          "refresh."))
