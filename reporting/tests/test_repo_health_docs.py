@@ -82,6 +82,14 @@ class ReadmeTests(unittest.TestCase):
         self.assertEqual([(int(points), int(cap) if cap else None) for _, points, cap in rows],
                          [(points, flow.RULE_CAPS.get(rule)) for rule, (points, _) in flow.RULES.items()])
 
+    def test_the_action_rules_table_lists_every_rule_in_priority_order(self):
+        flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
+        table = section(README, "Recommended actions")
+        rows = re.findall(r"^\| (\d+) \| (.+?) \(`([a-z-]+)`\) \| (.+?) \| (.+?) \|$", table, re.M)
+        self.assertEqual([(int(p), t, c, trig, what) for p, t, c, trig, what in rows],
+                         [(i + 1, t, c, trig, what) for i, (c, t, trig, what) in enumerate(flow.ACTION_RULES)])
+        self.assertIn(flow.ACTION_ORDER_REASON, table)
+
     def test_every_stuck_reason_is_documented(self):
         flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
         table = section(README, "Why a pull request is stuck")
