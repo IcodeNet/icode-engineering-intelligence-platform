@@ -232,10 +232,15 @@ class BodyTests(unittest.TestCase):
         body = ctl.render_body(facts(actions__acting=True))
         self.assertNotIn("No workflow acts", body)
         self.assertIn("Tick a box to start one action; EIP replies on this issue with a link to what it started.", body)
-        # part 3 acts on the workflow boxes only, so the issue says that a setting box does not act yet
-        self.assertIn("a setting box does not act yet", body)
+        # the on and off setting boxes act; the provider, model and cost boxes do not yet, and the issue says so
+        self.assertIn("The boxes that change the AI provider, the AI model or the hard cost stop do not act yet", body)
+        self.assertIn("EIP never merges or approves it.", body)
         quiet = ctl.render_body(facts(actions__acting=True, policy__source="head"))
-        self.assertNotIn("does not act yet", quiet)  # no setting box is offered, so there is nothing to warn about
+        self.assertNotIn("do not act yet", quiet)  # no setting box is offered, so there is nothing to warn about
+        on_off = ctl.render_body(facts(actions__acting=True, policy__ai__allowedProviders=MISSING,
+                                       policy__ai__allowedModels=MISSING, policy__ai__ratesSet=False))
+        self.assertIn("eip-control:ai-enabled=off", on_off)
+        self.assertNotIn("do not act yet", on_off)  # only the on and off setting boxes are offered, and they act
         self.assertIs(facts(actions__acting="yes")["actions"]["acting"], False)
 
     def test_secrets_present_or_missing_only(self):

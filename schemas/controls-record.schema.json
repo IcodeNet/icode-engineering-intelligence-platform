@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/controls-record.schema.json",
+  "title": "EIP controls record",
+  "description": "The record file of one tick on a setting box of the EIP dashboard controls issue: .github/eip/controls/<control>-<target>-<run id>.json, added by the act job of eip-dashboard-controls.yml in the same commit as the one-change policy pull request. Nothing reads it; it keeps the history of changes made from the controls issue. It holds the login of the person who ticked, which stays in the repository's history once merged, as decidedBy does in the baseline decisions file. Schema version note: this schema describes the record at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-controls.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema",
+    "schemaVersion",
+    "control",
+    "target",
+    "setting",
+    "value",
+    "policyFile",
+    "tickedBy",
+    "issue",
+    "run",
+    "baseCommit",
+    "date"
+  ],
+  "properties": {
+    "schema": {
+      "description": "Always eip-controls-record.",
+      "const": "eip-controls-record"
+    },
+    "schemaVersion": {
+      "description": "Schema version of this record. Currently \"1.0\". Match on the major part only.",
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "control": {
+      "description": "The setting box that was ticked, without its target: ai-enabled (AI review), gate-advisory (EIP check advisory), gate-new-findings-only (gate only on new findings) or dashboard-details (finding details in the dashboard record).",
+      "type": "string",
+      "pattern": "^(ai-enabled|gate-advisory|gate-new-findings-only|dashboard-details)$"
+    },
+    "target": {
+      "description": "The choice of the box: on writes true and off writes false.",
+      "type": "string",
+      "pattern": "^(on|off)$"
+    },
+    "setting": {
+      "description": "The policy key the pull request sets, for example ai.enabled.",
+      "type": "string",
+      "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details)$"
+    },
+    "value": {
+      "description": "The value the pull request writes to the key.",
+      "type": "boolean"
+    },
+    "policyFile": {
+      "description": "Repository-relative path of the policy file the pull request changes, for example .github/eip/policy.yml.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.ya?ml$"
+    },
+    "tickedBy": {
+      "description": "GitHub login of the person who ticked the box (a person with write or admin access, never a bot or an app).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+    },
+    "issue": {
+      "description": "Number of the controls issue in this repository.",
+      "type": "integer"
+    },
+    "run": {
+      "description": "Id of the run of the controls workflow that opened the pull request; the record's file name carries it too.",
+      "type": "integer"
+    },
+    "baseCommit": {
+      "description": "Full commit SHA (40 hexadecimal characters) of the default branch that the change starts from.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "date": {
+      "description": "The day of the tick in UTC, as yyyy-mm-dd; the branch name carries it too.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
+  }
+}

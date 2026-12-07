@@ -53,6 +53,9 @@ REVIEW_DEPLOYMENTS = "https://docs.github.com/en/actions/how-tos/deploy/configur
 GATE_DOCS = "docs/wiki/Adoption-2-Enforce.md#how-the-gate-works"
 SOURCES = ("base", "head", "head-fallback", "unknown")
 ACTION_IDS = ("rerun-health", "refresh-baseline", "upgrade")
+# The setting boxes that the act workflow turns into a one-change policy pull request (eip_dashboard_policy_edit.py);
+# the provider, model and hard cost stop boxes are a later part.
+ACTING_SETTINGS = ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details")
 CONFIG_KEYS = {"ai-enabled": "ai.enabled", "ai-provider": "ai.provider", "ai-model": "ai.model",
                "ai-max-cost": "ai.maxCostPerRun", "gate-advisory": "gate.advisoryOnly",
                "gate-new-findings-only": "gate.newFindingsOnly", "dashboard-details": "dashboard.details"}
@@ -423,9 +426,9 @@ def render_body(facts):
     acting = facts["actions"]["acting"]
     if not acting:
         not_acting = ["**No workflow acts on these boxes yet; ticking one does nothing.**", ""]
-    elif config_controls(facts):
-        not_acting = ["**Only the boxes that start a workflow act; a setting box does not act yet, so ticking one gets "
-                      "a reply and changes nothing.**", ""]
+    elif any(cid.split("=")[0] not in ACTING_SETTINGS for cid, _ in config_controls(facts)):
+        not_acting = ["**The boxes that change the AI provider, the AI model or the hard cost stop do not act yet: "
+                      "ticking one gets a reply and changes nothing.**", ""]
     else:
         not_acting = []
     start = ("Tick a box to start one action; EIP replies on this issue with a link to what it started."
@@ -435,9 +438,10 @@ def render_body(facts):
              "that run on this repository's pull requests. " + start + " Each tick only starts an existing workflow or opens a pull request for a "
              "person to review and merge; nothing here changes the repository by itself. Only people with write or "
              "admin access count; ticks by bots and apps are ignored. Scores and findings are on %s." % status, "",
-             "A setting box opens a pull request that changes that one setting in the policy file and nothing else. "
-             "Pull requests are reviewed under the default branch's policy, so the change takes effect only after a "
-             "person merges it. Tick one setting at a time.", "",
+             "A setting box opens a pull request that changes that one setting in the policy file and adds a small "
+             "record of the tick, and nothing else. Pull requests are reviewed under the default branch's policy, so "
+             "the change takes effect only after a person merges it; EIP never merges or approves it. Tick one setting "
+             "at a time.", "",
              "Release approvals are never a box here: approve a release on its run's [Review deployments](%s) page." %
              REVIEW_DEPLOYMENTS, "",
              "## Controls", "", BLOCK_START] + render_block(facts) + [BLOCK_END, "",

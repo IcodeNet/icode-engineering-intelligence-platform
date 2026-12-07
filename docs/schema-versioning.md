@@ -12,6 +12,7 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 | `baseline.json` | `1.0` | Review Host (`BaselineStore.SchemaVersion`) | lower camel case |
 | `dashboard-record.json` | `1.0` | Review Host (`DashboardRecordWriter.SchemaVersion`) | lower camel case |
 | `baseline-decisions.json` | `1.1` | Baseline command workflow (`SCHEMA_VERSION` in `.github/scripts/eip-baseline-command.py`); read by the Review Host (`BaselineDecisions`) | lower camel case |
+| `controls-record.json` | `1.0` | Dashboard controls workflow (`RECORD_SCHEMA_VERSION` in `.github/scripts/eip-dashboard-controls-act.py`) | lower camel case |
 | `outcomes.json` | `1.0` | Reporting module (`reporting/trend/outcomes.py`) | lower camel case |
 | `trend-report.json` | `1.2` | Reporting module (`reporting/trend/aggregate.py`) | lower camel case |
 | `delivery.json` | `1.0` | Reporting module (`reporting/trend/delivery.py`) | lower camel case |
@@ -19,6 +20,8 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 | `policy.yml` | `1.0` | Written by `ReviewHost --init-policy` and the rollout kit | lower camel case |
 
 `baseline-decisions.json` stands for the baseline decisions file (default `.github/eip/baseline-decisions.json`, see [Baseline decisions](baseline-decisions.md)). It is an input that reviewers change by pull request, not a run artefact. Its schema, `schemas/baseline-decisions.schema.json`, keeps the top level open but is strict for an entry (`additionalProperties: false`), so a misspelt property such as `expires` makes its entry invalid instead of being dropped. The Review Host validates each entry on its own and skips an invalid entry with an Info note; an invalid top level voids the whole file, with an Info note. The baseline command workflow keeps unknown properties when it edits the file, so an entry with an unknown property stays in the file and the Review Host skips it.
+
+`controls-record.json` stands for the record file of one tick on a setting box of the dashboard controls issue (`.github/eip/controls/<control>-<target>-<run id>.json`, see [Setting boxes](dashboard-controls.md#setting-boxes)). It is written once in a pull request and never read by EIP; its schema is `schemas/controls-record.schema.json`.
 
 `results.sarif` follows SARIF 2.1.0 and `report.md` is for people; neither carries an EIP schema version. `setup-status.json` is not versioned for consumers: it has no published schema and is not a stable contract, so nothing on this page promises its layout. The documentation facts guard (`.github/scripts/check-doc-facts.py`) compares each version in this table with the constant in the code that writes it, so a page that states a stale version fails CI.
 
