@@ -63,8 +63,9 @@ class ReadmeTests(unittest.TestCase):
         self.assertEqual(report, json.loads((REPO_HEALTH / "sample-report.json").read_text(encoding="utf-8")))
         flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
         api = json.loads((ROOT / "reporting" / "tests" / "fixtures" / "repo-health-flow" / "api.json").read_text(encoding="utf-8"))
+        reply = load_module("test_delivery_flow", ROOT / "reporting" / "tests" / "test_delivery_flow.py").reply
         snapshot = flow.collect("acme-co/acme-orders-web", flow.parse_time("2026-11-23T06:17:00Z"),
-                                gh=lambda args: json.dumps(api[args[-1]]).encode(), log=lambda _m: None)
+                                gh=lambda args: reply(api[args[-1]]), log=lambda _m: None)
         body, _ = module.flow_report(report, snapshot, flow.options_from())
         head = body.split("\n## Delivery flow")[0].split("\n")
         blocks = fenced_blocks(section(README, "What the issue looks like"), "markdown")

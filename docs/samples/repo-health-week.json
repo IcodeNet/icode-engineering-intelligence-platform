@@ -37,7 +37,7 @@
         "number": 45,
         "openDays": 12.9,
         "reason": "awaiting-first-review",
-        "title": "Add @\u2026 to the alerts | ping <b>team</b>",
+        "title": "Add @… to the alerts | ping <b>team</b>",
         "url": "https://github.com/acme-co/acme-orders-web/pull/45"
       },
       {
@@ -70,7 +70,7 @@
         "openDays": 12.9,
         "reason": "awaiting-first-review",
         "since": "2026-11-10T09:00:00Z",
-        "title": "Add @\u2026 to the alerts | ping <b>team</b>",
+        "title": "Add @… to the alerts | ping <b>team</b>",
         "url": "https://github.com/acme-co/acme-orders-web/pull/45",
         "waitingHours": 309.3
       },
@@ -188,7 +188,7 @@
         "lines": 30,
         "number": 38,
         "reviewed": false,
-        "title": "Tidy the README",
+        "title": "Revert \"Cache product images\"",
         "url": "https://github.com/acme-co/acme-orders-web/pull/38"
       }
     ],
@@ -220,8 +220,8 @@
   },
   "generatedAt": "2026-11-23T06:17:00Z",
   "headline": [
-    "Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes.",
-    "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @\u2026 to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
+    "Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings.",
+    "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @… to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
     "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
   ],
   "hygiene": {
@@ -259,39 +259,200 @@
   },
   "limits": {
     "apiBudget": 300,
-    "apiCalls": 38,
+    "apiCalls": 49,
     "available": true,
     "incomplete": [],
     "listCap": 20,
     "reason": null
   },
+  "quality": {
+    "available": true,
+    "ci": {
+      "defaultBranch": {
+        "average": 88.0,
+        "averageWeeks": 4,
+        "better": false,
+        "direction": "down",
+        "passedFirstTime": 3,
+        "runs": 4,
+        "thisWeek": 75.0
+      },
+      "failedCount": 3,
+      "failedThisWeek": [
+        {
+          "attempt": 1,
+          "pullRequest": null,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9002",
+          "where": "default-branch",
+          "workflow": "CI"
+        },
+        {
+          "attempt": 1,
+          "pullRequest": {
+            "number": 46,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/46"
+          },
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7146",
+          "where": "pull-request",
+          "workflow": "CI"
+        },
+        {
+          "attempt": 1,
+          "pullRequest": {
+            "number": 41,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/41"
+          },
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7241",
+          "where": "pull-request",
+          "workflow": "CI"
+        }
+      ],
+      "forkRunsLeftOut": 2,
+      "partial": false,
+      "pullRequests": {
+        "average": 75.0,
+        "averageWeeks": 4,
+        "better": false,
+        "direction": "down",
+        "passedFirstTime": 6,
+        "runs": 9,
+        "thisWeek": 67.0
+      },
+      "readFrom": {
+        "defaultBranch": null,
+        "pullRequests": null
+      }
+    },
+    "findings": {
+      "artifact": "eip-run-summary",
+      "available": true,
+      "coverage": {
+        "merged": 3,
+        "noBaseline": 1,
+        "withResults": 2
+      },
+      "new": {
+        "average": 1.5,
+        "averageWeeks": 2,
+        "better": false,
+        "direction": "up",
+        "thisWeek": 4
+      },
+      "reason": null,
+      "thisWeek": [
+        {
+          "new": 4,
+          "number": 41,
+          "title": "Show order totals with tax",
+          "url": "https://github.com/acme-co/acme-orders-web/pull/41"
+        },
+        {
+          "new": 0,
+          "number": 40,
+          "title": "Fix rounding in the basket",
+          "url": "https://github.com/acme-co/acme-orders-web/pull/40"
+        }
+      ]
+    },
+    "flaky": {
+      "byWorkflow": [
+        {
+          "count": 1,
+          "workflow": "CI"
+        }
+      ],
+      "finishedThisWeek": 13,
+      "partial": false,
+      "ratePercent": {
+        "average": 6.2,
+        "averageWeeks": 4,
+        "better": false,
+        "direction": "up",
+        "thisWeek": 7.7
+      },
+      "restartedCount": 1,
+      "restartedThisWeek": [
+        {
+          "attempt": 2,
+          "pullRequest": null,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9004",
+          "where": "default-branch",
+          "workflow": "CI"
+        }
+      ],
+      "thisWeek": [
+        {
+          "attempt": 2,
+          "pullRequest": {
+            "number": 41,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/41"
+          },
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7041",
+          "where": "pull-request",
+          "workflow": "CI"
+        }
+      ],
+      "thisWeekCount": 1,
+      "uncheckedCount": 0
+    },
+    "pointsOff": 10,
+    "reverts": {
+      "count": {
+        "average": 0.0,
+        "averageWeeks": 4,
+        "better": false,
+        "direction": "up",
+        "thisWeek": 1
+      },
+      "thisWeek": [
+        {
+          "number": 38,
+          "title": "Revert \"Cache product images\"",
+          "url": "https://github.com/acme-co/acme-orders-web/pull/38"
+        }
+      ],
+      "thisWeekCount": 1
+    }
+  },
   "repository": "acme-co/acme-orders-web",
   "schema": "eip-repo-health-week",
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "scores": {
     "delivery": {
       "deductions": [
         {
           "count": 1,
-          "explanation": "\u221220: the newest completed run of at least one workflow on the default branch failed",
+          "explanation": "−20: the newest completed run of at least one workflow on the default branch failed",
           "points": 20,
           "rule": "default-branch-failing"
         },
         {
           "count": 2,
-          "explanation": "\u221210: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)",
+          "explanation": "−10: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)",
           "points": 10,
           "rule": "stuck"
         },
         {
           "count": 1,
-          "explanation": "\u22122: 1 dependency update open longer than 5 days (2 points each, at most 10)",
+          "explanation": "−2: 1 dependency update open longer than 5 days (2 points each, at most 10)",
           "points": 2,
           "rule": "dependency-left-open"
+        },
+        {
+          "count": 1,
+          "explanation": "−5: 1 revert merged this week (5 points each, at most 15)",
+          "points": 5,
+          "rule": "reverted"
+        },
+        {
+          "count": 4,
+          "explanation": "−5: the pull requests merged this week brought 4 new EIP findings",
+          "points": 5,
+          "rule": "new-findings"
         }
       ],
       "light": "amber",
-      "score": 68
+      "score": 58
     },
     "hygiene": {
       "light": "amber",
@@ -304,6 +465,17 @@
       "greatUnderHours": 24
     },
     "excludeAuthorReviews": false,
+    "qualityRules": {
+      "defaultBranchMinimumRuns": 5,
+      "defaultBranchUnderPercent": 85,
+      "flakyAtLeast": 2,
+      "flakyMinimumRuns": 10,
+      "flakyOverPercent": 2,
+      "newFindingsAtLeast": 3,
+      "pullRequestsMinimumRuns": 10,
+      "pullRequestsUnderPercent": 60
+    },
+    "reviewArtifact": "eip-run-summary",
     "reviewWaitHours": 24,
     "smallPullRequestUnderLines": 400,
     "stuckAfterDays": 5,

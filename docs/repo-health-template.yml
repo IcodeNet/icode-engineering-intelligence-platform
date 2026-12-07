@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read      # check out the repository
   pull-requests: read # read pull requests for the delivery flow and blockages
-  actions: read       # read workflow runs: is the default branch failing
+  actions: read       # read workflow runs and EIP review results: CI pass rate, flaky runs, findings
   issues: write       # create the label, open the issue, close last week's issue
 
 jobs:

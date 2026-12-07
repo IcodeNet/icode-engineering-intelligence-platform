@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/repo-health-week.schema.json",
   "title": "EIP repo-health-week.json",
-  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.0' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.0",
+  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.1' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.1. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.1",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -26,7 +26,7 @@
       "const": "eip-repo-health-week"
     },
     "schemaVersion": {
-      "description": "Schema version of this document. Currently \"1.0\". Match on the major part only.",
+      "description": "Schema version of this document. Currently \"1.1\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -109,6 +109,52 @@
         "smallPullRequestUnderLines": {
           "description": "A pull request with fewer lines changed than this is small (400).",
           "type": "integer"
+        },
+        "qualityRules": {
+          "description": "Since 1.1. The thresholds of the quality rules; each is EIP's own choice (reporting/repo-health/README.md says what informed it).",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "defaultBranchUnderPercent": {
+              "description": "ci-default-branch applies under this share of default branch runs passing first time (85).",
+              "type": "integer"
+            },
+            "defaultBranchMinimumRuns": {
+              "description": "... with at least this many finished default branch runs (5).",
+              "type": "integer"
+            },
+            "pullRequestsUnderPercent": {
+              "description": "ci-pull-requests applies under this share of pull request runs passing first time (60).",
+              "type": "integer"
+            },
+            "pullRequestsMinimumRuns": {
+              "description": "... with at least this many finished pull request runs (10).",
+              "type": "integer"
+            },
+            "flakyOverPercent": {
+              "description": "flaky-runs applies over this share of finished runs that passed only after a failed attempt (2) ...",
+              "type": "integer"
+            },
+            "flakyMinimumRuns": {
+              "description": "... with at least this many finished runs (10) ...",
+              "type": "integer"
+            },
+            "flakyAtLeast": {
+              "description": "... and at least this many flaky runs (2).",
+              "type": "integer"
+            },
+            "newFindingsAtLeast": {
+              "description": "new-findings applies when the pull requests merged in the week brought at least this many new EIP findings (3).",
+              "type": "integer"
+            }
+          }
+        },
+        "reviewArtifact": {
+          "description": "Since 1.1. The name of the EIP review artefact whose run-summary.json gives the EIP findings, '<prefix>-run-summary' (input review-artifact-prefix); null when the delivery data is missing.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -160,7 +206,7 @@
                 ],
                 "properties": {
                   "rule": {
-                    "description": "Rule code: cycle-time-good, cycle-time-slow, nothing-merged, default-branch-failing, stuck, waiting-for-review or dependency-left-open.",
+                    "description": "Rule code: cycle-time-good, cycle-time-slow, nothing-merged, default-branch-failing, stuck, waiting-for-review, dependency-left-open, or (since 1.1) one of the quality rules ci-default-branch, ci-pull-requests, flaky-runs, reverted and new-findings.",
                     "type": "string"
                   },
                   "points": {
@@ -168,12 +214,16 @@
                     "type": "integer"
                   },
                   "count": {
-                    "description": "How many items the rule counted.",
+                    "description": "How many items the rule counted: for ci-default-branch and ci-pull-requests the finished runs, for flaky-runs the flaky runs, for new-findings the new EIP findings.",
                     "type": "integer"
                   },
                   "explanation": {
                     "description": "The deduction in one short sentence, for example '−10: 2 pull requests open longer than 5 days (5 points each, at most 25)'.",
                     "type": "string"
+                  },
+                  "percent": {
+                    "description": "Since 1.1. The share in per cent that a rate rule (ci-default-branch, ci-pull-requests, flaky-runs) measured; absent for the other rules.",
+                    "type": "number"
                   }
                 }
               }
@@ -419,6 +469,419 @@
         }
       }
     },
+    "quality": {
+      "description": "Since 1.1. Quality and stability: CI pass rate, flaky runs, reverts, and new EIP findings; null when the delivery data is missing. Its rules take points off Delivery health.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "required": [
+        "available",
+        "ci",
+        "flaky",
+        "reverts",
+        "findings",
+        "pointsOff"
+      ],
+      "properties": {
+        "available": {
+          "description": "true when the workflow runs or the EIP review results were read.",
+          "type": "boolean"
+        },
+        "ci": {
+          "description": "The CI pass rate: the share of finished runs (passed or failed; a run stopped and started again counts as passing; a run whose earlier attempt was not checked is left out) that passed on their first attempt, in per cent; null when the runs could not be read.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "defaultBranch": {
+              "description": "Runs on a push to the default branch. A measure (see $defs.metric) with two counts.",
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "thisWeek",
+                "average",
+                "averageWeeks",
+                "direction",
+                "better",
+                "runs",
+                "passedFirstTime"
+              ],
+              "properties": {
+                "thisWeek": {
+                  "description": "The value for the 7 days before the run; null when there is no data.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "average": {
+                  "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "averageWeeks": {
+                  "description": "How many of the four earlier periods had data (0 to 4).",
+                  "type": "integer"
+                },
+                "direction": {
+                  "description": "up, down or steady (within 10% of the average), or none when there is nothing to compare.",
+                  "type": "string",
+                  "pattern": "^(up|down|steady|none)$"
+                },
+                "better": {
+                  "description": "true when the change is an improvement, false when it is worse, null when steady or not comparable.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "runs": {
+                  "description": "Finished runs this week (passed or failed; cancelled and skipped runs are left out).",
+                  "type": "integer"
+                },
+                "passedFirstTime": {
+                  "description": "Of those, the runs that passed on their first attempt.",
+                  "type": "integer"
+                }
+              }
+            },
+            "pullRequests": {
+              "description": "Runs started by a pull request (the pull_request event). A measure (see $defs.metric) with two counts.",
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "thisWeek",
+                "average",
+                "averageWeeks",
+                "direction",
+                "better",
+                "runs",
+                "passedFirstTime"
+              ],
+              "properties": {
+                "thisWeek": {
+                  "description": "The value for the 7 days before the run; null when there is no data.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "average": {
+                  "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "averageWeeks": {
+                  "description": "How many of the four earlier periods had data (0 to 4).",
+                  "type": "integer"
+                },
+                "direction": {
+                  "description": "up, down or steady (within 10% of the average), or none when there is nothing to compare.",
+                  "type": "string",
+                  "pattern": "^(up|down|steady|none)$"
+                },
+                "better": {
+                  "description": "true when the change is an improvement, false when it is worse, null when steady or not comparable.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "runs": {
+                  "description": "Finished runs this week (passed or failed; cancelled and skipped runs are left out).",
+                  "type": "integer"
+                },
+                "passedFirstTime": {
+                  "description": "Of those, the runs that passed on their first attempt.",
+                  "type": "integer"
+                }
+              }
+            },
+            "all": {
+              "description": "Both together; the quality rules use this one. A measure (see $defs.metric) with two counts.",
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "thisWeek",
+                "average",
+                "averageWeeks",
+                "direction",
+                "better",
+                "runs",
+                "passedFirstTime"
+              ],
+              "properties": {
+                "thisWeek": {
+                  "description": "The value for the 7 days before the run; null when there is no data.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "average": {
+                  "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "averageWeeks": {
+                  "description": "How many of the four earlier periods had data (0 to 4).",
+                  "type": "integer"
+                },
+                "direction": {
+                  "description": "up, down or steady (within 10% of the average), or none when there is nothing to compare.",
+                  "type": "string",
+                  "pattern": "^(up|down|steady|none)$"
+                },
+                "better": {
+                  "description": "true when the change is an improvement, false when it is worse, null when steady or not comparable.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "runs": {
+                  "description": "Finished runs this week (passed or failed; cancelled and skipped runs are left out).",
+                  "type": "integer"
+                },
+                "passedFirstTime": {
+                  "description": "Of those, the runs that passed on their first attempt.",
+                  "type": "integer"
+                }
+              }
+            },
+            "failedThisWeek": {
+              "description": "This week's failed runs, newest first, at most limits.listCap.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              }
+            },
+            "failedCount": {
+              "description": "How many runs failed this week.",
+              "type": "integer"
+            },
+            "partial": {
+              "description": "true when a run list stopped at its page limit inside this week, so this week's counts are lower bounds.",
+              "type": "boolean"
+            },
+            "readFrom": {
+              "description": "For each run list that stopped at its page limit, the time of the oldest run read; null for a list read to the start of the five weeks.",
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "defaultBranch": {
+                  "description": "Default branch runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pullRequests": {
+                  "description": "Pull request runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "forkRunsLeftOut": {
+              "description": "Pull request runs on forks' branches this week, left out of every number (a fork's workflow can be changed by whoever opened the pull request); only the count is kept.",
+              "type": "integer"
+            }
+          }
+        },
+        "flaky": {
+          "description": "Runs that passed only after a failed attempt on the same commit (the attempt just before the passing one is read through the API): usually a flaky test, a time-out or a service that was down; null when the runs could not be read.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "ratePercent": {
+              "$ref": "#/$defs/metric",
+              "description": "Flaky runs as a share of the finished runs, in per cent, per week."
+            },
+            "thisWeekCount": {
+              "description": "Flaky runs this week.",
+              "type": "integer"
+            },
+            "finishedThisWeek": {
+              "description": "Finished runs this week that the share is measured on.",
+              "type": "integer"
+            },
+            "thisWeek": {
+              "description": "This week's flaky runs, newest first, at most limits.listCap.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              }
+            },
+            "byWorkflow": {
+              "description": "This week's flaky runs per workflow, most first.",
+              "type": "array",
+              "items": {
+                "description": "One workflow.",
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "workflow": {
+                    "description": "Workflow name: untrusted text; escape it.",
+                    "type": "string"
+                  },
+                  "count": {
+                    "description": "Its flaky runs.",
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "restartedThisWeek": {
+              "description": "Runs stopped (cancelled) and started again that then passed; they count as passing and take no points.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              }
+            },
+            "restartedCount": {
+              "description": "How many such runs this week.",
+              "type": "integer"
+            },
+            "uncheckedCount": {
+              "description": "Runs this week that passed on a later attempt whose earlier attempt was not checked (at most 20 are); left out of the shares.",
+              "type": "integer"
+            },
+            "partial": {
+              "description": "true when this week's counts are lower bounds, because a run list stopped at its page limit inside this week.",
+              "type": "boolean"
+            }
+          }
+        },
+        "reverts": {
+          "description": "Merged pull requests whose title starts with 'Revert' (how GitHub's Revert button names them); dependency updates are left out.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/metric",
+              "description": "How many were merged per week."
+            },
+            "thisWeek": {
+              "description": "This week's, at most limits.listCap.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/pullRequest"
+              }
+            },
+            "thisWeekCount": {
+              "description": "How many this week.",
+              "type": "integer"
+            }
+          }
+        },
+        "findings": {
+          "description": "New EIP findings, from Baseline.NewFindings of run-summary.json in the EIP review artefact of each merged pull request's last commit. Findings fixed are not reported: a pull request's review checks only the files it touched, so its Baseline.ResolvedCount also counts the baseline findings of every other file.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "new"
+          ],
+          "properties": {
+            "available": {
+              "description": "true when at least one review result with a baseline was read.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why the findings are not available, in plain English; null when available.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "artifact": {
+              "description": "The artefact name that was read, '<prefix>-run-summary'.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "new": {
+              "$ref": "#/$defs/metric",
+              "description": "New findings: active findings not in the default branch's baseline (Baseline.NewFindings), summed over the pull requests merged that week."
+            },
+            "coverage": {
+              "description": "This week's coverage.",
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "merged": {
+                  "description": "Pull requests merged this week (not dependency updates).",
+                  "type": "integer"
+                },
+                "withResults": {
+                  "description": "Of those, the ones whose review result with a baseline was read.",
+                  "type": "integer"
+                },
+                "noBaseline": {
+                  "description": "Of those, the ones whose review result had no baseline and is left out.",
+                  "type": "integer"
+                }
+              }
+            },
+            "thisWeek": {
+              "description": "New findings per pull request merged this week, at most limits.listCap.",
+              "type": "array",
+              "items": {
+                "description": "A pull request (see $defs.pullRequest) with its new findings.",
+                "type": "object",
+                "additionalProperties": true,
+                "required": [
+                  "number",
+                  "title",
+                  "url",
+                  "new"
+                ],
+                "properties": {
+                  "number": {
+                    "description": "The pull request number.",
+                    "type": "integer"
+                  },
+                  "title": {
+                    "description": "The pull request title, one line, at most 120 characters, with every @mention replaced by '@…'. Untrusted text written by whoever opened the pull request: escape it before showing it as HTML or Markdown.",
+                    "type": "string"
+                  },
+                  "url": {
+                    "description": "Link to the pull request, built from the server, the repository and the number.",
+                    "type": "string"
+                  },
+                  "new": {
+                    "description": "New findings.",
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "pointsOff": {
+          "description": "Points that the quality rules took off Delivery health this week.",
+          "type": "integer"
+        }
+      }
+    },
     "hygiene": {
       "description": "The file checks behind Repo hygiene.",
       "type": "object",
@@ -536,7 +999,7 @@
           ]
         },
         "incomplete": {
-          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures.",
+          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, attempts-not-checked, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable.",
           "type": "array",
           "items": {
             "type": "string",
@@ -668,6 +1131,55 @@
         "external": {
           "description": "true for a pull request from a fork by someone outside the team (not an owner, member or collaborator); it is listed but takes no points.",
           "type": "boolean"
+        }
+      }
+    },
+    "run": {
+      "description": "A workflow run, linked.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "workflow",
+        "url",
+        "where",
+        "attempt",
+        "pullRequest"
+      ],
+      "properties": {
+        "workflow": {
+          "description": "Workflow name: untrusted text from the repository's workflow file, with every @mention replaced by '@…'; escape it before showing it as HTML or Markdown.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Link to the run, built from the server, the repository and the run id.",
+          "type": "string"
+        },
+        "where": {
+          "description": "default-branch (a push to the default branch) or pull-request (a pull_request run).",
+          "type": "string",
+          "pattern": "^(default-branch|pull-request)$"
+        },
+        "attempt": {
+          "description": "The attempt that GitHub lists for the run: 1 for the first, 2 or more after a re-run.",
+          "type": "integer"
+        },
+        "pullRequest": {
+          "description": "The pull request of the run, linked (the url is built from the server, the repository and the number); null on the default branch or when GitHub names none (a run from a fork).",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "number": {
+              "description": "The pull request number.",
+              "type": "integer"
+            },
+            "url": {
+              "description": "Link to the pull request.",
+              "type": "string"
+            }
+          }
         }
       }
     }

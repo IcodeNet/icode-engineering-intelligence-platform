@@ -1,6 +1,6 @@
 # Weekly repo health report
 
-Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, opens a GitHub issue that answers the questions a product manager or CTO asks first: how fast work is delivered, what is stuck and why, and whether the repository has its basic files and safe settings. The issue opens with three plain sentences and two scores, **Delivery health** and **Repo hygiene**, each with a traffic light, then shows the delivery flow and the blockages, with every pull request and workflow run linked. One comment per category lists the file checks behind Repo hygiene. The week's numbers are also written as machine-readable JSON ([the week's numbers](#the-weeks-numbers-json)). The workflow closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
+Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, opens a GitHub issue that answers the questions a product manager or CTO asks first: how fast work is delivered, what is stuck and why, how stable the builds and changes are, and whether the repository has its basic files and safe settings. The issue opens with three plain sentences and two scores, **Delivery health** and **Repo hygiene**, each with a traffic light, then shows the delivery flow, the blockages, and quality and stability, with every pull request and workflow run linked. One comment per category lists the file checks behind Repo hygiene. The week's numbers are also written as machine-readable JSON ([the week's numbers](#the-weeks-numbers-json)). The workflow closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
 
 Everything comes from the GitHub REST API and the checked-out files: there is no AI call and no cost. Numbers are for the team only: the report collects no login and no comment text (only the verdict a comment's first line carries, see [Review rule](#review-rule)), and every `@mention` in a pull request title is shown as `@…`. Pull request titles and workflow names are otherwise shown as written, so they can still name a person.
 
@@ -23,7 +23,7 @@ The reusable workflow ships in EIP 1.7.0; pin that release or a later one.
    permissions:
      contents: read      # check out the repository
      pull-requests: read # read pull requests for the delivery flow and blockages
-     actions: read       # read workflow runs: is the default branch failing
+     actions: read       # read workflow runs and EIP review results: CI pass rate, flaky runs, findings
      issues: write       # create the label, open the issue, close last week's issue
 
    jobs:
@@ -49,16 +49,16 @@ Two settings must allow it: GitHub Issues must be turned on, and the Actions pol
 
 ## What the issue looks like
 
-For the invented repository `acme-orders-web` (the synthetic fixtures under `reporting/tests/fixtures/`), the issue is titled **Repo health: acme-orders-web (delivery 68/100, hygiene 69/100)** and opens like this:
+For the invented repository `acme-orders-web` (the synthetic fixtures under `reporting/tests/fixtures/`), the issue is titled **Repo health: acme-orders-web (delivery 58/100, hygiene 69/100)** and opens like this:
 
 ```markdown
 ## Headline
 
-Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks) (an engineering-metrics company) publishes. Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;… to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them.
+Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks) (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings. Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;… to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them.
 
 | Score | This week | What it measures |
 | --- | --- | --- |
-| Delivery health | 🟡 68/100 (amber) | How smoothly work moves from first commit to merge, and how much is stuck. It starts at 100 and loses points by the fixed rules under "How the scores are worked out" below. |
+| Delivery health | 🟡 58/100 (amber) | How smoothly work moves from first commit to merge, how much is stuck, and how stable the builds and changes are. It starts at 100 and loses points by the fixed rules under "How the scores are worked out" below. |
 | Repo hygiene | 🟡 69/100 (amber) | Whether the repository has its basic files and safe settings: the share of file checks that pass, averaged over the four categories in the detail comments below. |
 
 Traffic lights: green is 80 or more, amber 50 to 79, red under 50. A 4-week average and direction for the two scores are planned: they need the numbers of earlier weeks to be stored.
@@ -68,9 +68,10 @@ The body then has these sections, in this order:
 
 1. **Delivery flow.** For the 7 days before the run: pull requests merged, dependency updates merged, cycle time and its four stages (each in the [bands that Swarmia publishes](#cycle-time-and-its-stages)), pull requests merged without any review, and pull request size. Every row shows this week, the 4-week average (the mean of the four 7-day periods before), the direction with an arrow and whether that is better or worse, and what the number means in plain English. A folded list links each pull request merged this week with its cycle time, band, size and whether it was reviewed.
 2. **Blockages.** Whether the default branch is failing, with a link to each failing workflow run; pull requests open longer than `stuck-after-days`, each with [why it is stuck](#why-a-pull-request-is-stuck); pull requests waiting for a first review or a re-review, with how long; and dependency updates left open.
-3. **How the scores are worked out.** This week's deductions in words, and the fixed rules in a folded table.
-4. **Repo hygiene.** The category scores of the file checks.
-5. A hidden block with [the week's numbers](#the-weeks-numbers-json). GitHub does not show it.
+3. **Quality and stability.** The share of CI runs that passed first time, on the default branch and on pull requests; flaky runs (passed only after a failed attempt); reverts merged; and new EIP findings, each with its 4-week average and direction, folded lists that link each run and pull request, and the points the section took off Delivery health. See [Quality and stability](#quality-and-stability).
+4. **How the scores are worked out.** This week's deductions in words, and the fixed rules in a folded table.
+5. **Repo hygiene.** The category scores of the file checks.
+6. A hidden block with [the week's numbers](#the-weeks-numbers-json). GitHub does not show it.
 
 Then one comment per category lists its file checks, for example:
 
@@ -100,8 +101,21 @@ Both scores run from 0 to 100. The traffic light is green at 80 or more, amber f
 | Each pull request open longer than `stuck-after-days` (5 days by default); drafts and pull requests from outside the team are not counted | 5 each, at most 25 |
 | Each other pull request waiting more than 24 hours for a review | 5 each, at most 15 |
 | Each dependency update open longer than `stuck-after-days` (5 days by default) | 2 each, at most 10 |
+| Fewer than 85% of this week's finished runs on the default branch (at least 5) passed first time; not applied when the rule for a failing default branch already took points | 10 |
+| Fewer than 60% of this week's finished pull request runs (at least 10) passed first time | 5 |
+| More than 2% of this week's finished runs (at least 10), and at least 2 runs, passed only after a failed attempt | 5 |
+| Each pull request merged this week that reverts (undoes) an earlier change | 5 each, at most 15 |
+| The pull requests merged this week brought at least 3 new EIP findings (only when EIP review results with a baseline were read) | 5 |
 
-The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)".
+The last five rules are the quality rules; [Quality and stability](#quality-and-stability) defines what they count. Their thresholds are EIP's own choice:
+
+- **Default branch runs passing first time, 85%.** It follows the idea of the change fail rate in the [DORA metrics](https://dora.dev/guides/dora-metrics) (DORA: DevOps Research and Assessment): the default branch is what ships, so its failures matter most. A failing default branch already loses 20 points by its own rule, so this rule is not applied in the same week.
+- **Pull request runs passing first time, 60%.** Lower than for the default branch, because CI is meant to catch problems on pull requests before they are merged.
+- **Flaky runs, over 2% and at least 2.** Informed by [Google's report on flaky tests](https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html), which found about 1.5% of its test runs flaky. Google's figure is per test; a workflow run contains many tests, so a workflow-level share is naturally higher. At least 2 flaky runs are needed, so one flaky run in a small week takes no points.
+- **Reverts, 5 points each.** Each revert is a change that had to be undone.
+- **New EIP findings, 3 a week.** A margin, so a week with one or two new findings takes no points.
+
+When the quality rules take points off, the first headline sentence ends with them, for example "…publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings." The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)".
 
 A pull request **from outside the team** comes from a fork, by someone who is not an owner, member or collaborator of the repository. It is listed under Blockages, marked as such, but takes no points.
 
@@ -115,6 +129,32 @@ A pull request **from outside the team** comes from a fork, by someone who is no
 | Hygiene | No file is larger than 1 MB, and the repository holds at most 10 `TODO` or `FIXME` markers. |
 
 `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `bin` and `obj` are not scanned.
+
+## Quality and stability
+
+This section answers "do our changes break things?". All of it comes from the GitHub REST API; there is no AI call.
+
+| Measure | How it is counted |
+|---------|-------------------|
+| CI passed first time: default branch | Workflow runs started by a push to the default branch that finished this week. CI (continuous integration) is the automatic build and test runs in GitHub Actions. The share is the runs that passed on their first attempt, out of the runs that passed or failed. Cancelled and skipped runs are left out. A run that was stopped (cancelled) and started again, then passed, counts as passing and takes no points. |
+| CI passed first time: pull requests | The same for runs started by a pull request (the `pull_request` event) on a branch of the repository itself. Failures here are expected now and then, because CI catches problems before they are merged; a low share means repeated fix-and-retry loops. |
+| Flaky runs | The share of the finished runs that failed (or timed out) and then passed when run again on the same commit. GitHub's run list shows only a run's newest attempt, so for each run that passed on attempt 2 or later the report reads the attempt just before the passing one (one call each, at most 20 a report, newest first). The code did not change between the attempts, so the failure came from something unreliable: a flaky test, a time-out or a service that was down. Only that one earlier attempt is read: a run that failed, was then cancelled and then passed counts as stopped and started again, not as flaky. A run whose earlier attempt was not checked is left out of the shares, and the issue says how many. |
+| Reverts merged | Merged pull requests whose title starts with "Revert", which is how GitHub's Revert button names them: a change that had to be undone. Dependency updates are left out. A revert pushed straight to the branch, without a pull request, is not counted. |
+| New EIP findings | Read from the EIP review result of each merged pull request (see below): the active findings that were not already on the default branch (`Baseline.NewFindings` in [`run-summary.json`](../../docs/artefact-schemas.md)), added up over the pull requests merged in the week. |
+
+**Findings fixed are not counted.** A pull request's EIP review checks only the files the pull request touched, so its `Baseline.ResolvedCount` also counts every baseline finding in the files it did not touch: it cannot tell which findings the pull request fixed. A count of findings fixed on the whole default branch is planned with the stored weekly numbers (weekly trend storage).
+
+Each row shows this week, the 4-week average and the direction, like the delivery flow; counts are averaged per week. A week that was not read at all, or whose review results were not all read, has no number and is left out of the average.
+
+**Runs that are not counted.** Runs on pull requests from forks are left out of every number, because whoever opened the pull request can change a fork's workflow; the issue gives only how many there were, never their names. Runs started by a merge queue (the `merge_group` event), on a schedule, by hand or on other branches are not counted either. A run that GitHub does not link to a pull request (often a run of a merged one) is matched by its commit: the pull request's last commit, or for a pull request whose history the report read, any of its commits; a commit that several pull requests share is not matched, and the run then shows as "pull request" without a number.
+
+**Where the EIP findings come from.** The EIP review workflow saves `run-summary.json` as the `<prefix>-run-summary` artefact (a file the review run saves) of every run: `eip-run-summary` with the default prefix; set `review-artifact-prefix` when your review uses another `artifact-prefix`. For each pull request merged in the last five weeks, the report reads the newest such artefact of a run on the pull request's last commit. It reads only one whole number, the new findings (`Baseline.NewFindings`), and only when the archive is at most 1 MiB, holds exactly one regular file named `run-summary.json` of at most 5 MiB, and that file is `run-summary.json` version 1. A run on a fork's branch could upload anything, so its artefact is not read. A review result without a baseline (the findings already on the default branch, which the review compares with when its `publish-baseline` and `use-baseline` inputs are on) cannot tell new findings from old ones and is left out. When no usable result is found, the issue says "not available" and why: a result that could not be read safely, the API call budget, a list of results that stopped at its page limit, no result at all, results only from forks, or no baseline, in that order.
+
+**Keep the review results for five weeks.** The EIP review keeps its artefacts for `artifact-retention-days` days, an input of the review workflow that is 14 by default. Set it to 35 or more in your review caller, so the review results of all five weeks that this report reads are still there.
+
+**What it costs.** The workflow runs take one REST call per 100 runs, newest first, in two lists: pushes to the default branch (at most 3 calls) and pull request runs (at most 10 calls, the 1,000 runs that GitHub returns at most for one list). A busy repository has more runs in five weeks; the issue then says from when the runs were read, measures the shares of a partly read week on the runs read, and leaves out its flaky share. Each earlier attempt checked takes one call (at most 20). The list of review results takes at most 3 calls, and each review result one call, at most 30 per report, this week's merges first. These calls count against the same fixed budget of 300 calls as the rest of the report, and the calls for the review results are kept back from the pull request detail. When the budget runs out, the issue lists it under "Limits this week".
+
+Files changed again soon after a merge (rework) are planned for a later section on repeated issues.
 
 ## Cycle time and its stages
 
@@ -167,10 +207,10 @@ A pull request is marked as **from outside the team** when it comes from a fork 
 
 ## The week's numbers (JSON)
 
-Each run writes the week's numbers as one JSON document with a stable, versioned schema, `eip-repo-health-week` version 1.0, for dashboards such as an organisation-wide status page:
+Each run writes the week's numbers as one JSON document with a stable, versioned schema, `eip-repo-health-week` version 1.1, for dashboards such as an organisation-wide status page:
 
 - as the `repo-health-week` artefact of the run (`repo-health-week.json`), kept for the repository's artefact retention period;
-- as a hidden block at the end of the issue body: a line `<!-- eip-repo-health-week 1.0`, the JSON on the next line, then `-->`.
+- as a hidden block at the end of the issue body: a line `<!-- eip-repo-health-week 1.1`, the JSON on the next line, then `-->`.
 
 The fields are described in [The repo health week document](../../docs/repo-health-week.md) and in [`schemas/repo-health-week.schema.json`](../../schemas/repo-health-week.schema.json); [`docs/samples/repo-health-week.json`](../../docs/samples/repo-health-week.json) is a synthetic sample.
 
@@ -189,6 +229,7 @@ Every input except `eip-ref` is optional.
 | `stuck-after-days` | `5` | An open pull request older than this many days is listed as stuck, and so is a dependency update. A whole number from 1 to 90. |
 | `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). A slow pattern can hold the job until it times out. |
 | `exclude-author-reviews` | `false` | Leave out reviews and verdict comments from the pull request author's own account. |
+| `review-artifact-prefix` | `eip` | The `artifact-prefix` of your EIP review workflow. The report reads the `<prefix>-run-summary` artefacts for the new EIP findings; see [Quality and stability](#quality-and-stability). 1 to 80 letters, digits, `.`, `_` or `-`. |
 | `dry-run` | `false` | Build the report and write it to the job summary, and upload it with the week's numbers as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
 
 The workflow has two outputs: `title` (the issue title) and `issue-url` (empty in a dry run).
@@ -196,7 +237,7 @@ The workflow has two outputs: `title` (the issue title) and `issue-url` (empty i
 ## How it works
 
 1. **Trigger.** Your caller runs on its schedule or by hand. Issues are opened only by scheduled or manual runs (`schedule` and `workflow_dispatch` events). A call from any other event, such as `pull_request`, `merge_group`, `workflow_run` or `push`, always runs as a dry run, so it never opens issues from a pull request. The reusable workflow has no `pull_request` trigger of its own.
-2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest completed push run of each workflow on the default branch within the last five weeks, and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit. It makes at most 300 calls, well under GitHub's limit of 1,000 an hour for a workflow token; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login and no comment text (only verdicts), and passes a snapshot file to the next job as a one-day artefact, with its artefact id, size and SHA-256 as job outputs. It never fails the run.
+2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest completed push run of each workflow on the default branch within the last five weeks, the completed workflow runs of the five weeks with the attempt before the passing one of each run that passed on a later attempt, the list of EIP review results (`<prefix>-run-summary` artefacts), and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit, then the review results of merged pull requests. It makes at most 300 calls, well under GitHub's limit of 1,000 an hour for a workflow token; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login and no comment text (only verdicts), and passes a snapshot file to the next job as a one-day artefact, with its artefact id, size and SHA-256 as job outputs. It never fails the run.
 3. **Check the hand-over.** The `health` job downloads the snapshot by that artefact id, not by name, and passes it on only when its size (at most 20 MiB) and SHA-256 match the `flow` job's outputs. Anything else counts as "delivery data not available".
 4. **Set-up (job `health`).** With `contents: read` and `issues: write` only, it checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs. This job makes no API call before it publishes.
 5. **Generate.** It runs `default_report.py` with the snapshot (or your `report-command`) and writes the report and the week's numbers outside the checkout.
@@ -230,7 +271,8 @@ To run the built-in generator locally:
 
 It uses the Python 3 standard library only, makes no network calls, and always exits 0. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
 
-    python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json [--review-verdict-pattern REGEX]
+    python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json [--review-verdict-pattern REGEX] \
+      [--review-artifact-prefix PREFIX]
     python3 default_report.py --repo PATH --flow-snapshot /tmp/snapshot.json --week-json /tmp/repo-health-week.json \
       [--stuck-after-days N] [--exclude-author-reviews]
 
@@ -256,7 +298,8 @@ The templates and `render.py` keep working for repositories that already use the
 
 - `.github/scripts/tests/test_repo_health_workflow.py` checks the reusable workflow's trigger, inputs, permissions, pinned actions, checkouts without credentials, that no `run:` script holds a `${{ }}` expression, the label creation and close-previous order, the dry run, and that the caller template is valid YAML that calls the workflow.
 - `.github/scripts/tests/test-publish-repo-health.sh` runs the publish script with a stubbed `gh`: the title, label creation only when missing, comment order, closing last week's issues, the dry run and shell syntax in the title.
-- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line, its sections and detail files, and that the `repo-health-week` artefact parses, read the delivery data and equals the hidden block.
+- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line, its sections (Quality and stability included) and detail files, and that the `repo-health-week` artefact parses, read the delivery data and the workflow runs, and equals the hidden block.
 - `reporting/tests/test_delivery_flow.py` checks the collector and the analysis against the recorded REST replies in `reporting/tests/fixtures/repo-health-flow/api.json`: the window, pagination and its cap, the API budget (also before the lists are complete), failures, no login or comment text kept, forks, old default branch runs, the stages (draft time included) and the bands, the review rule (whole-word verdicts, formal comment reviews by the author or a bot, line splitting, custom and invalid patterns, author exclusion), each stuck reason, the score rules and caps, the headline, escaping and @mention redaction of titles, links rebuilt from the number, the hidden block, the snapshot check (size, SHA-256, links), the JSON Schema and the sample.
+- `reporting/tests/test_repo_health_quality.py` checks quality and stability against the same recorded replies: the CI pass rate and what it leaves out (forks, cancelled runs, other events), pull requests found by their head commit, flaky runs from the attempt before the passing one (failed, cancelled and restarted, passed, not checked, the cap, at least 2), runs matched by an earlier commit, runs read past the page limit, reverts, new EIP findings from zipped review results (and `ResolvedCount` never read), refused artefacts (older, expired, from a fork, oversized, malformed or of another major version), the "not available" reasons and their order, the budget, the quality rules and their thresholds, escaping and the JSON Schema.
 - `reporting/tests/test_default_report.py` checks the generator against the fixture, its edge cases, the rendered `--default` workflow and that `sample-report.json` matches the generator output; `reporting/tests/test_repo_health_docs.py` keeps this page's template block and sample in step with the files.
 - `reporting/tests/test_render.py` checks `render.py`.

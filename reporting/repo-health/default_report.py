@@ -11,8 +11,8 @@ prints the report to standard output. Line 1 of the Markdown report is the issue
 `02-xxx.md` and so on, which the weekly workflow posts as issue comments.
 
 With `--flow-snapshot` (the file that `delivery_flow.py collect` writes), the Markdown report opens with a
-three-sentence headline and two scores, Delivery health and Repo hygiene, then the delivery flow and blockages
-sections, and ends with the week's numbers as a hidden JSON block; `--week-json` also writes those numbers to a file.
+three-sentence headline and two scores, Delivery health and Repo hygiene, then the delivery flow, blockages, and quality
+and stability sections, and ends with the week's numbers as a hidden JSON block; `--week-json` also writes those numbers to a file.
 The file checks below make up the Repo hygiene score. A missing or unreadable snapshot gives the same layout with
 the delivery parts marked as not available. Without `--flow-snapshot` the report holds the file checks only.
 
@@ -235,7 +235,7 @@ def _load(name, path):
 
 
 def flow_report(report, snapshot, options, docs_url=DOCS_URL):
-    """The Markdown report with headline, two scores, delivery flow and blockages, and the week document."""
+    """The Markdown report with headline, two scores, delivery flow, blockages, quality and stability, and the week document."""
     flow = _load("delivery_flow", HERE / "delivery_flow.py")
     escape = _load("eip_markdown", HERE.parents[1] / ".github" / "scripts" / "eip_markdown.py").md_escape
     week = flow.analyse(snapshot, report, options)

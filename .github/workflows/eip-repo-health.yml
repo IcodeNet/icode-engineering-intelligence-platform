@@ -2,11 +2,12 @@
 #
 # A caller needs one small file: docs/repo-health-template.yml. It runs the caller on a schedule and by hand
 # (workflow_dispatch). Two jobs:
-#   flow     reads pull requests and the default branch's workflow runs through the GitHub REST API with read-only
+#   flow     reads pull requests, workflow runs and EIP review results through the GitHub REST API with read-only
 #            scopes (delivery_flow.py collect) and hands a snapshot file to the next job as an artefact. It never
 #            fails the run: a failure is written into the snapshot and the report says the delivery data is missing.
 #   health   checks out the caller repository, builds the report with EIP's dependency-free default_report.py
-#            (headline, Delivery health and Repo hygiene scores, delivery flow, blockages and the file checks), or
+#            (headline, Delivery health and Repo hygiene scores, delivery flow, blockages, quality and stability and the
+#            file checks), or
 #            the caller's own report-command, opens an issue with the report as its body, posts one comment per
 #            category detail file, closes last week's report issue and uploads the week's numbers as the
 #            repo-health-week artefact (schema eip-repo-health-week, docs/repo-health-week.md).
@@ -19,7 +20,8 @@
 # The calling workflow grants these permissions; each job takes only the ones it needs:
 #   contents: read        checks out the repository and EIP (both jobs)
 #   pull-requests: read   lists pull requests, their sizes and timelines (flow job only)
-#   actions: read         lists the workflow runs of the default branch and of open pull requests (flow job only)
+#   actions: read         lists workflow runs (default branch, open pull requests, the CI pass rate, and the first attempt of each re-run) and reads
+#                         the EIP review results (<prefix>-run-summary artefacts) of merged pull requests (flow job only)
 #   issues: write         creates the label, opens the issue, posts the comments, closes last week's issue (health job only)
 name: EIP Repo Health (Reusable)
 
@@ -70,6 +72,11 @@ on:
         required: false
         default: false
         type: boolean
+      review-artifact-prefix:
+        description: "The artifact-prefix of the EIP review workflow (1 to 80 letters, digits, '.', '_' or '-'). The report reads its <prefix>-run-summary artefacts of merged pull requests for the new EIP findings. Default eip, the review workflow's default."
+        required: false
+        default: eip
+        type: string
       dry-run:
         description: "If true, build the report and write it to the job summary, and upload it as the repo-health-report artefact, instead of opening an issue. No label, issue or comment is written. Every run whose event is not schedule or workflow_dispatch is a dry run whatever this input says."
         required: false
@@ -124,6 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EIP_REPO: ${{ github.repository }}
           REVIEW_VERDICT_PATTERN: ${{ inputs.review-verdict-pattern }}
+          REVIEW_ARTIFACT_PREFIX: ${{ inputs.review-artifact-prefix }}
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
@@ -131,7 +139,7 @@ jobs:
           eip_gh_host_setup
           out="${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
           python3 -I "${EIP_DIR}/reporting/repo-health/delivery_flow.py" collect --repository "${EIP_REPO}" \
-            --review-verdict-pattern "${REVIEW_VERDICT_PATTERN}" --out "${out}"
+            --review-verdict-pattern "${REVIEW_VERDICT_PATTERN}" --review-artifact-prefix "${REVIEW_ARTIFACT_PREFIX}" --out "${out}"
           echo "sha256=$(sha256sum "${out}" | cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
           echo "size=$(stat -c %s "${out}")" >> "${GITHUB_OUTPUT}"
 
