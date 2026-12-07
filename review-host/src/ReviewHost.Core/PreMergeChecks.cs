@@ -23,6 +23,73 @@ public sealed record PreMergeCheck(string Name, PreMergeCheckResult Result, stri
 public sealed record PreMergeCheckList(IReadOnlyList<PreMergeCheck> Checks);
 
 /// <summary>
+/// The fixed codes of <see cref="PreMergeChecksSummary"/> in <c>run-summary.json</c> (schema 1.9): check ids, modes and results. A reader treats a code it does not
+/// know as unknown, so later checks and results can be added in a minor version.
+/// </summary>
+public static class PreMergeCheckCodes
+{
+    /// <summary>Check id of <c>prHygiene.title</c>.</summary>
+    public const string TitleId = "title";
+    /// <summary>Check id of <c>prHygiene.description</c>.</summary>
+    public const string DescriptionId = "description";
+    /// <summary>Check id of <c>prHygiene.linkedWorkItem</c>.</summary>
+    public const string LinkedWorkItemId = "linked-work-item";
+
+    /// <summary>Mode of a check that does not run: <c>mode: off</c>, or no <c>mode</c> and <c>enabled</c> not true.</summary>
+    public const string ModeOff = "off";
+    /// <summary>Mode of a check in <c>mode: warning</c>: its findings never block a merge.</summary>
+    public const string ModeWarning = "warning";
+    /// <summary>Mode of a check in <c>mode: error</c>: its findings block a gating run at any severity.</summary>
+    public const string ModeError = "error";
+    /// <summary>Mode of a check turned on with <c>enabled: true</c> and no <c>mode</c>: its findings gate by severity against <c>gate.failThreshold</c>.</summary>
+    public const string ModeSeverity = "severity";
+
+    public const string ResultPass = "pass";
+    public const string ResultFail = "fail";
+    public const string ResultWarning = "warning";
+    public const string ResultNotRun = "not-run";
+    /// <summary>Result of a check whose mode is <see cref="ModeOff"/>.</summary>
+    public const string ResultOff = "off";
+
+    /// <summary>The fixed reason of a check that is off.</summary>
+    public const string OffReason = "The check is off in the policy, so it did not run.";
+
+    /// <summary>The mode code of a check that runs.</summary>
+    public static string Mode(PrCheckMode mode) => mode switch
+    {
+        PrCheckMode.Warning => ModeWarning,
+        PrCheckMode.Error => ModeError,
+        _ => ModeSeverity,
+    };
+
+    /// <summary>The result code of a row of the "Pre-merge checks" block.</summary>
+    public static string Result(PreMergeCheckResult result) => result switch
+    {
+        PreMergeCheckResult.Pass => ResultPass,
+        PreMergeCheckResult.Fail => ResultFail,
+        PreMergeCheckResult.Warning => ResultWarning,
+        _ => ResultNotRun,
+    };
+}
+
+/// <summary>
+/// One pre-merge check in <c>run-summary.json</c>: its check id, its title as the "Pre-merge checks" table shows it, its mode, its result and the fixed
+/// sentence that says why. No text of the pull request reaches it.
+/// </summary>
+public sealed record PreMergeCheckEntry(string Id, string Title, string Mode, string Result, string Reason);
+
+/// <summary>
+/// The <c>PreMergeChecks</c> object of <c>run-summary.json</c> (schema 1.9). <see cref="CheckRunsEnabled"/> is <c>report.checkRuns.enabled</c> of the effective
+/// policy, written out because the summary records only hashes of the policy. <see cref="Checks"/> lists every pre-merge check, off ones included, in the order
+/// title, description, linked work item. It is written whatever <c>report.preMergeChecks.enabled</c> says, because that key only controls the table in <c>report.md</c>.
+/// </summary>
+public sealed record PreMergeChecksSummary
+{
+    public bool CheckRunsEnabled { get; init; }
+    public IReadOnlyList<PreMergeCheckEntry> Checks { get; init; } = [];
+}
+
+/// <summary>
 /// Writes the "Pre-merge checks" block of <c>report.md</c> (<c>report.preMergeChecks.enabled</c>): a collapsed table near the top of the report with the
 /// columns Check, Result and Why. The rule findings still decide the gate; the block only presents them. Its summary uses the
 /// <c>&lt;summary&gt;&lt;strong&gt;…&lt;/strong&gt;&lt;/summary&gt;</c> form that the fork comment publisher keeps. Every cell is folded to one line, cut to

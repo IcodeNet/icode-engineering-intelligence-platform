@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.8. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.8",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.9. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.9",
   "type": "object",
   "properties": {
     "SchemaVersion": {
-      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.8\". Match on the major part only.",
+      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.9\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -153,6 +153,10 @@
     "ReviewEffort": {
       "$ref": "#/$defs/reviewEffort",
       "description": "The estimated review effort of the change (since 1.7): a score from 1 to 5, the estimated review time in minutes and the signals that raised the score. null when report.reviewEffort.enabled is false or the run had no diff. A reader of 1.6 or earlier finds no ReviewEffort and treats it as absent."
+    },
+    "PreMergeChecks": {
+      "$ref": "#/$defs/preMergeChecks",
+      "description": "The pre-merge checks of the run (since 1.9): whether report.checkRuns.enabled is on, and one entry per pre-merge check with its check id, title, mode, result and reason. Always written by the Review Host, whatever report.preMergeChecks.enabled says (that key only controls the table in report.md). A reader of 1.8 or earlier finds no PreMergeChecks and treats it as absent."
     }
   },
   "required": [
@@ -879,6 +883,66 @@
         "Signal",
         "Points",
         "Detail"
+      ],
+      "additionalProperties": true
+    },
+    "preMergeChecks": {
+      "description": "The pre-merge checks of the run (since 1.9). A follow-on workflow can read it to create one GitHub check run per check.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "CheckRunsEnabled": {
+          "description": "The value of report.checkRuns.enabled in the effective policy: true when the repository asks for one GitHub check run per pre-merge check. Default false. Written out because run-summary.json records only hashes of the policy.",
+          "type": "boolean"
+        },
+        "Checks": {
+          "description": "One entry per pre-merge check that EIP knows, off ones included, in the order title, description, linked-work-item. Later minor versions can add checks; read an Id you do not know as unknown.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/preMergeCheck"
+          }
+        }
+      },
+      "required": [
+        "CheckRunsEnabled",
+        "Checks"
+      ],
+      "additionalProperties": true
+    },
+    "preMergeCheck": {
+      "description": "One pre-merge check (since 1.9). No text of the pull request reaches it.",
+      "type": "object",
+      "properties": {
+        "Id": {
+          "description": "The check id, the short fixed name that policy keys use: title (the rule prHygiene.title), description (prHygiene.description) or linked-work-item (prHygiene.linkedWorkItem).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "Title": {
+          "description": "The name of the check in the Pre-merge checks table of report.md: PR title, PR description or Linked work item.",
+          "type": "string"
+        },
+        "Mode": {
+          "description": "How the check treats its findings: off (the check does not run), warning (its findings never block a merge), error (its findings block a gating run at any severity) or severity (turned on with enabled: true and no mode, so its findings block only at or above gate.failThreshold). Read a value you do not know as unknown.",
+          "type": "string"
+        },
+        "Result": {
+          "description": "pass (the check ran and found nothing), fail (a finding of the check blocks the merge), warning (the check found a problem that does not block the merge), not-run (the check is on but did not run, for example the run had no pull request title) or off (the mode is off). Read a value you do not know as unknown.",
+          "type": "string"
+        },
+        "Reason": {
+          "description": "One fixed sentence that says why the check has its result, the same as the Why column of the Pre-merge checks table. Never the pull request title, description or a finding message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Id",
+        "Title",
+        "Mode",
+        "Result",
+        "Reason"
       ],
       "additionalProperties": true
     }

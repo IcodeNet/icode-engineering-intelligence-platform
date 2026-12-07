@@ -368,6 +368,16 @@ public sealed record ReportPreMergeChecksConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>
+/// The <c>report.checkRuns</c> key: whether the repository asks for one GitHub check run per pre-merge check. Off by default. The Review Host only records the
+/// value in <c>run-summary.json</c> as <c>PreMergeChecks.CheckRunsEnabled</c>; it creates no check run itself.
+/// </summary>
+public sealed record ReportCheckRunsConfig
+{
+    /// <summary><c>report.checkRuns.enabled</c>; false when absent.</summary>
+    public bool Enabled { get; init; }
+}
+
 /// <summary>The <c>report.reviewDetails</c> key: whether <c>report.md</c>, and so the pull request comment, ends with the collapsed "Review details" block. On by default.</summary>
 public sealed record ReportReviewDetailsConfig
 {
