@@ -115,7 +115,7 @@ jobs:
       snapshot-size: ${{ steps.collect.outputs.size }}
     steps:
       - name: Checkout EIP
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -234,7 +234,7 @@ jobs:
       # actions/checkout writes only inside the workspace, so EIP lands there first and moves to the runner's
       # temporary folder before the caller's repository is checked out; the caller's files cannot reach it.
       - name: Checkout EIP
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -251,7 +251,7 @@ jobs:
           echo "EIP commit SHA: $(git -C "${EIP_DIR}" rev-parse HEAD)"
 
       - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # nothing here pushes
 

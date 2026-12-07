@@ -117,7 +117,7 @@ jobs:
           check "${EIP_INCIDENTS}" incidents-path
 
       - name: Checkout EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}
@@ -129,7 +129,7 @@ jobs:
       # configuration, whatever ref triggered the caller).
       - name: Checkout event files
         if: ${{ inputs.deployments-path != '' || inputs.incidents-path != '' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: .eip-events
