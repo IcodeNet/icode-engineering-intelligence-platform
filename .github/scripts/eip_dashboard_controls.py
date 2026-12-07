@@ -1,0 +1,405 @@
+"""Controls issue of the EIP dashboard: rendering and tamper check (step 4, part 1, of docs/design/eip-dashboard-issue.md).
+
+  clean_facts      keeps only values of a fixed form from the facts that a later step reads (the default-branch policy,
+                   the review caller, the EIP releases and which secrets are present); nothing else reaches the issue
+  controls         the fixed list of boxes that the facts allow, as (control id, text) pairs
+  render_body      the controls issue body: a hidden marker, the controls block of checkboxes, the current settings in
+                   plain words, secrets shown only as present or missing, and a link back to the status issue
+  parse_block      the control lines of a body, found between the block markers
+  tamper_check     None when the control lines of the before and after bodies, tick state ignored, are exactly the block
+                   that the current facts render; otherwise the reason code of the refusal
+  sender_allowed   a person (type User) with write or admin permission; never a bot or an app
+  newly_ticked     the boxes that went from unticked to ticked in one edit, and the one policy choice it may carry
+  controls_key     the body with every tick cleared, so the rebuild edits the issue only when the controls change
+
+This module acts on nothing: it reads no API and opens no pull request. The act job and the rebuild job that use it are
+later parts of step 4. Every parser normalises CRLF to LF and splits on "\\n" only; str.splitlines is never used,
+because it also splits on \\r, \\x0b, \\x0c, \\x1c to \\x1e, \\x85, U+2028 and U+2029, so a forged control hidden behind one
+of them would pass in one parser and be read as a line by another. Choices come only from fixed lists and from the
+allow-lists of the default-branch policy, each value checked against a strict ASCII pattern; nothing typed in the issue
+is ever a value. A release approval is never a box, and a secret is never set from the issue.
+"""
+import re
+
+MARKER = "<!-- eip-dashboard-controls v1 -->"
+TITLE = "EIP dashboard controls"
+LABEL = "eip-dashboard-controls"
+BLOCK_START = "<!-- eip-controls-start -->"
+BLOCK_END = "<!-- eip-controls-end -->"
+MAX_BYTES = 60000  # the status issue's budget, under the GitHub limit of 65,536 characters
+MAX_PROVIDERS = 10
+MAX_MODELS = 20
+NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._:/]|-(?!-)){0,63}", re.ASCII)  # no "--", so it cannot end a comment
+SECRET = re.compile(r"[A-Z][A-Z0-9_]{0,63}", re.ASCII)
+VERSION = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", re.ASCII)
+REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", re.ASCII)
+SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?", re.ASCII)
+POLICY_PATH = re.compile(r"[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,9}\.ya?ml", re.ASCII)
+CURRENCY = re.compile(r"[A-Z]{3}", re.ASCII)
+CONTROL_ID = re.compile(r"[a-z]+(?:-[a-z]+)*(?:=" + NAME.pattern + r")?", re.ASCII)
+CONTROL_LINE = re.compile(r"- \[( |x|X)\] ([ -~]+?) <!-- eip-control:(" + CONTROL_ID.pattern + r") -->", re.ASCII)
+PROVIDERS = ("azure-openai", "openai", "openai-compatible", "anthropic", "ollama")  # docs/ai-providers.md
+COST_PRESETS = ("0.10", "0.25", "0.50", "1.00")  # hard cost stop presets; an open question of the design note
+SOURCES = ("base", "head", "head-fallback", "unknown")
+ACTION_IDS = ("rerun-health", "refresh-baseline", "upgrade")
+CONFIG_KEYS = {"ai-enabled": "ai.enabled", "ai-provider": "ai.provider", "ai-model": "ai.model",
+               "ai-max-cost": "ai.maxCostPerRun", "gate-advisory": "gate.advisoryOnly",
+               "gate-new-findings-only": "gate.newFindingsOnly", "dashboard-details": "dashboard.details"}
+SOURCE_WORDS = {"head": "the pull request's own policy file (`policy-source: head`)",
+                "head-fallback": "the pull request's own policy file when the base commit has none "
+                                 "(`policy-source: head-fallback`)",
+                "unknown": "a policy source that could not be read"}
+
+
+def split_lines(text):
+    """CRLF becomes LF, then the text is split on LF only."""
+    return str(text).replace("\r\n", "\n").split("\n")
+
+
+# ---------------------------------------------------------------- facts
+
+def _bool(value):
+    return value if isinstance(value, bool) else None
+
+
+def _name(value):
+    return value if isinstance(value, str) and NAME.fullmatch(value) else None
+
+
+def _names(value, limit):
+    """The names of a list that have the strict form, in order, without repeats; None when the value is not a list."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for item in value:
+        if _name(item) and item not in out and len(out) < limit:
+            out.append(item)
+    return out
+
+
+def _amount(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 10 ** 6:
+        return None
+    return float(value)
+
+
+def clean_facts(facts):
+    """The facts with only values of a fixed form; anything else becomes None (shown as unknown, never offered)."""
+    facts = facts if isinstance(facts, dict) else {}
+    actions = facts.get("actions") if isinstance(facts.get("actions"), dict) else {}
+    policy = facts.get("policy") if isinstance(facts.get("policy"), dict) else {}
+    ai = policy.get("ai") if isinstance(policy.get("ai"), dict) else {}
+    gate = policy.get("gate") if isinstance(policy.get("gate"), dict) else {}
+    dashboard = policy.get("dashboard") if isinstance(policy.get("dashboard"), dict) else {}
+    repo = facts.get("repository") if isinstance(facts.get("repository"), str) and REPO.fullmatch(facts["repository"]) else None
+    server = facts.get("serverUrl") if isinstance(facts.get("serverUrl"), str) and SERVER.fullmatch(facts["serverUrl"]) else None
+    status = facts.get("statusIssue")
+    status = status if isinstance(status, int) and not isinstance(status, bool) and 1 <= status <= 10 ** 9 else None
+    latest = actions.get("latestRelease")
+    pinned = actions.get("pinnedRelease")
+    currency = ai.get("costCurrency")
+    secrets = []
+    for entry in facts.get("secrets") if isinstance(facts.get("secrets"), list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and SECRET.fullmatch(entry["name"]) \
+                and len(secrets) < 10 and entry["name"] not in [s["name"] for s in secrets]:
+            secrets.append({"name": entry["name"], "present": _bool(entry.get("present"))})
+    provider = ai.get("provider") if ai.get("provider") in PROVIDERS else None
+    locked = _names(policy.get("locked"), 200) or []
+    return {
+        "repository": repo, "serverUrl": server, "statusIssue": status,
+        "actions": {"reviewDispatch": actions.get("reviewDispatch") is True,
+                    "publishBaseline": actions.get("publishBaseline") is True,
+                    "appToken": actions.get("appToken") is True,
+                    "latestRelease": latest if isinstance(latest, str) and VERSION.fullmatch(latest) else None,
+                    "pinnedRelease": pinned if isinstance(pinned, str) and VERSION.fullmatch(pinned) else None},
+        "policy": {
+            "readable": policy.get("readable") is True,
+            "path": policy.get("path") if isinstance(policy.get("path"), str) and POLICY_PATH.fullmatch(policy["path"])
+            and ".." not in policy["path"] else None,
+            "source": policy.get("source") if policy.get("source") in SOURCES else "unknown",
+            "advisoryOnlyInput": policy.get("advisoryOnlyInput") is not False,  # the input's default is true
+            "locked": locked,
+            "ai": {"enabled": _bool(ai.get("enabled")), "provider": provider, "model": _name(ai.get("model")),
+                   "allowedProviders": [p for p in (_names(ai.get("allowedProviders"), MAX_PROVIDERS) or [])
+                                        if p in PROVIDERS] if isinstance(ai.get("allowedProviders"), list) else None,
+                   "allowedModels": _names(ai.get("allowedModels"), MAX_MODELS),
+                   "maxCostPerRun": _amount(ai.get("maxCostPerRun")),
+                   "costBudgetPerRun": _amount(ai.get("costBudgetPerRun")),
+                   "ratesSet": ai.get("ratesSet") is True,
+                   "costCurrency": currency if isinstance(currency, str) and CURRENCY.fullmatch(currency) else None},
+            "gate": {"advisoryOnly": _bool(gate.get("advisoryOnly")), "newFindingsOnly": _bool(gate.get("newFindingsOnly"))},
+            "dashboard": {"details": _bool(dashboard.get("details"))}},
+        "secrets": secrets}
+
+
+# ---------------------------------------------------------------- controls
+
+def _newer(latest, pinned):
+    if latest is None:
+        return False
+    return pinned is None or tuple(int(p) for p in latest.split(".")) > tuple(int(p) for p in pinned.split("."))
+
+
+def action_controls(facts):
+    """The boxes that start an existing workflow, each shown only when the facts allow it."""
+    actions = facts["actions"]
+    out = [("rerun-health", "Rebuild the dashboard now: starts the dashboard issue workflow, which refreshes both issues.")]
+    if actions["reviewDispatch"] and actions["publishBaseline"]:
+        out.append(("refresh-baseline", "Refresh the baseline: starts the review workflow on the default branch, which "
+                                        "reviews its newest commit and publishes a new baseline (the findings that "
+                                        "already exist there, so pull requests are judged on new findings)."))
+    if actions["appToken"] and _newer(actions["latestRelease"], actions["pinnedRelease"]):
+        out.append(("upgrade", "Upgrade EIP to %s, the latest release: opens a pull request that moves every EIP pin "
+                               "to it, for you to review and merge." % actions["latestRelease"]))
+    return out
+
+
+def _on_off(key, current, on_text, off_text):
+    """The box for the one state that is not the current one; both when the current state is unknown."""
+    out = []
+    if current is not True:
+        out.append(("%s=on" % key, on_text))
+    if current is not False:
+        out.append(("%s=off" % key, off_text))
+    return out
+
+
+def config_offered(facts):
+    """True when ticks may propose policy changes: the policy was read and pull requests are judged by the base
+    branch's policy, so a change takes effect only after a person merges it."""
+    policy = facts["policy"]
+    return policy["readable"] and policy["path"] is not None and policy["source"] == "base"
+
+
+def config_controls(facts):
+    """The boxes that each open a pull request with one change to the policy file. Locked keys are never offered."""
+    if not config_offered(facts):
+        return []
+    policy, ai = facts["policy"], facts["policy"]["ai"]
+    out = _on_off("ai-enabled", ai["enabled"],
+                  "Turn AI review on: the next reviews also ask the AI model for advisory findings, which never block "
+                  "a merge.",
+                  "Turn AI review off: the next reviews make no AI call and cost nothing.")
+    for provider in ai["allowedProviders"] or []:
+        if provider != ai["provider"]:
+            out.append(("ai-provider=%s" % provider, "Use the AI provider `%s` (allowed by the policy's "
+                                                     "`ai.allowedProviders` list)." % provider))
+    for model in ai["allowedModels"] or []:
+        if "*" not in model and model != ai["model"]:
+            out.append(("ai-model=%s" % model, "Use the AI model `%s` (allowed by the policy's `ai.allowedModels` "
+                                               "list)." % model))
+    if ai["ratesSet"] and ai["costCurrency"]:
+        for preset in COST_PRESETS:
+            if ai["maxCostPerRun"] is None or abs(float(preset) - ai["maxCostPerRun"]) > 1e-9:
+                out.append(("ai-max-cost=%s" % preset, "Stop AI review at %s %s per run: no AI call is made when its "
+                                                       "estimated cost would take the run over this amount."
+                            % (preset, ai["costCurrency"])))
+    out += _on_off("gate-advisory", policy["gate"]["advisoryOnly"],
+                   "Make the EIP check advisory: findings are reported but never block a merge.",
+                   "Make the EIP check gating: a finding at the policy's fail threshold blocks a merge.")
+    out += _on_off("gate-new-findings-only", policy["gate"]["newFindingsOnly"],
+                   "Gate only on new findings: findings already in the baseline of the default branch do not block.",
+                   "Gate on every active finding, new or already in the baseline.")
+    out += _on_off("dashboard-details", policy["dashboard"]["details"],
+                   "Put finding details (rule, file and line) in the dashboard record of each review.",
+                   "Leave finding details out of the dashboard record; it keeps counts only.")
+    locked = set(policy["locked"])
+    return [(cid, text) for cid, text in out if CONFIG_KEYS[cid.split("=")[0]] not in locked]
+
+
+def controls(facts):
+    """Every box the facts allow, in a fixed order: the workflow boxes, then the policy boxes."""
+    return action_controls(facts) + config_controls(facts)
+
+
+def control_line(cid, text, ticked=False):
+    return "- [%s] %s <!-- eip-control:%s -->" % ("x" if ticked else " ", text, cid)
+
+
+def render_block(facts):
+    """The lines between the block markers, every box unticked."""
+    return [control_line(cid, text) for cid, text in controls(facts)]
+
+
+# ---------------------------------------------------------------- body
+
+def _value(value, unknown="not set"):
+    if value is None:
+        return unknown
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return "`%s`" % value
+
+
+def settings_lines(facts):
+    """The current policy of the default branch in plain words, one line per setting. No box here."""
+    policy, ai = facts["policy"], facts["policy"]["ai"]
+    if not policy["readable"] or policy["path"] is None:
+        return ["The policy file on the default branch could not be read, so no setting can be changed from here."]
+    locked = set(policy["locked"])
+
+    def lock(key):
+        return " Locked by the organisation policy, so it cannot be changed here." if key in locked else ""
+    cost = ("%.2f %s" % (ai["maxCostPerRun"], ai["costCurrency"]) if ai["maxCostPerRun"] is not None and ai["costCurrency"]
+            else "no limit set")
+    budget = ("%.2f %s" % (ai["costBudgetPerRun"], ai["costCurrency"]) if ai["costBudgetPerRun"] is not None
+              and ai["costCurrency"] else "not set")
+    lines = ["Read from `%s` on the default branch." % policy["path"], "",
+             "- AI review (advisory findings from an AI model): %s.%s" % (_value(ai["enabled"], "off"), lock("ai.enabled")),
+             "- AI provider: %s.%s" % (_value(ai["provider"]), lock("ai.provider")),
+             "- AI model: %s.%s" % (_value(ai["model"]), lock("ai.model")),
+             "- Hard cost stop per run (`ai.maxCostPerRun`): %s.%s" % (cost, lock("ai.maxCostPerRun")),
+             "- Diff cut to fit one request's estimated input cost (`ai.costBudgetPerRun`): %s. Shown only; it cannot be "
+             "changed here." % budget,
+             "- EIP check advisory, never blocking (`gate.advisoryOnly`): %s.%s" % (
+                 _value(policy["gate"]["advisoryOnly"]), lock("gate.advisoryOnly")),
+             "- Gate only on new findings (`gate.newFindingsOnly`): %s.%s" % (
+                 _value(policy["gate"]["newFindingsOnly"]), lock("gate.newFindingsOnly")),
+             "- Finding details in the dashboard record (`dashboard.details`): %s.%s" % (
+                 _value(policy["dashboard"]["details"]), lock("dashboard.details"))]
+    if ai["allowedModels"] is None:
+        lines.append("- The policy has no `ai.allowedModels` list (no model restriction), so no model is offered.")
+    if policy["advisoryOnlyInput"]:
+        lines.append("- The review caller sets the `advisory-only` workflow input (default true), which keeps every "
+                     "run advisory whatever the policy says; a box here cannot change it.")
+    if policy["source"] != "base":
+        lines += ["", "No setting is offered, because pull requests are reviewed under %s: a change would review "
+                      "itself. Set `policy-source: base` in the review caller to change settings from here."
+                  % SOURCE_WORDS[policy["source"]]]
+    return lines
+
+
+def _secret_lines(facts, settings_url):
+    if not facts["secrets"]:
+        return []
+    lines = ["### Secrets", "", "Secrets such as AI keys and endpoints are never set from this issue. Each is shown as "
+             "present or missing only; add or change them in the [repository's secrets settings](%s)." % settings_url, ""]
+    words = {True: "present", False: "missing", None: "unknown (could not be read)"}
+    lines += ["- `%s`: %s" % (s["name"], words[s["present"]]) for s in facts["secrets"]]
+    return lines + [""]
+
+
+def render_body(facts):
+    """The controls issue body for clean facts. The controls block holds only the boxes of controls(facts)."""
+    server = facts["serverUrl"] or "https://github.com"
+    repo = facts["repository"] or ""
+    base = "%s/%s" % (server, repo)
+    status = ("the [EIP dashboard status issue](%s/issues/%d)" % (base, facts["statusIssue"])
+              if facts["statusIssue"] else "the EIP dashboard status issue")
+    lines = [MARKER, "",
+             "Tick a box to start one action. Each tick only starts an existing workflow or opens a pull request for a "
+             "person to review and merge; nothing here changes the repository by itself. Only people with write or "
+             "admin access count; ticks by bots and apps are ignored. Scores and findings are on %s." % status, "",
+             "A setting box opens a pull request that changes that one setting in the policy file and nothing else. "
+             "Pull requests are reviewed under the default branch's policy, so the change takes effect only after a "
+             "person merges it. Tick one setting at a time.", "",
+             "Release approvals are never a box here: approve a release on its run's **Review deployments** page.", "",
+             "## Controls", "", BLOCK_START] + render_block(facts) + [BLOCK_END, "",
+             "When the controls change (for example, a new EIP release appears), the next rebuild redraws this list and "
+             "clears every tick. A tick on a list that no longer matches the current data is refused.", "",
+             "## Current settings", ""] + settings_lines(facts) + [""]
+    lines += _secret_lines(facts, base + "/settings/secrets/actions")
+    body = "\n".join(lines)
+    if len(body.encode("utf-8")) > MAX_BYTES:  # bounded by the list caps; a guard, never expected
+        raise ValueError("the controls issue body is larger than %d bytes" % MAX_BYTES)
+    return body
+
+
+# ---------------------------------------------------------------- reading an edit
+
+def is_controls_issue(issue):
+    """True for an issue that the github-actions app opened with the controls marker as its first line."""
+    user = (issue or {}).get("user") or {}
+    if "pull_request" in (issue or {}) or user.get("login") != "github-actions[bot]" or user.get("type") != "Bot":
+        return False
+    return split_lines((issue or {}).get("body") or "")[0].strip() == MARKER
+
+
+def parse_block(body):
+    """(lines of the block, or None when the body has not exactly one well-formed block, and the count of control
+    markers outside it)."""
+    text = body if isinstance(body, str) else ""
+    lines = split_lines(text)
+    starts = [i for i, line in enumerate(lines) if line == BLOCK_START]
+    ends = [i for i, line in enumerate(lines) if line == BLOCK_END]
+    outside = sum(line.count("<!-- eip-control:") for i, line in enumerate(lines)
+                  if not (starts and ends and starts[0] < i < ends[0]))
+    # a block marker anywhere else, even inside another line, makes the body ambiguous
+    if len(starts) != 1 or len(ends) != 1 or starts[0] > ends[0] \
+            or text.count(BLOCK_START) != 1 or text.count(BLOCK_END) != 1:
+        return None, outside
+    return lines[starts[0] + 1:ends[0]], outside
+
+
+def _untick(line):
+    """The line with its tick cleared; only the box at the start of a control line is touched."""
+    return "- [ ] " + line[6:] if line.startswith(("- [x] ", "- [X] ")) else line
+
+
+def tamper_check(before, after, facts):
+    """None when both bodies hold exactly the rendered block, ticks ignored; else a reason code."""
+    expected = render_block(facts)
+    for name, body in (("before", before), ("after", after)):
+        block, outside = parse_block(body)
+        if block is None:
+            return "block-missing-" + name
+        if outside:
+            return "control-outside-block-" + name
+        if [_untick(line) for line in block] != expected:
+            return "block-mismatch-" + name
+    return None
+
+
+def ticks(body):
+    """{control id: ticked} of the block's control lines (printable ASCII only, so a line with another separator in it
+    is no control line); an id that appears twice counts as unticked."""
+    block, _ = parse_block(body)
+    out, seen = {}, set()
+    for line in block or []:
+        match = CONTROL_LINE.fullmatch(line)
+        if match:
+            cid = match.group(3)
+            out[cid] = match.group(1) != " " and cid not in seen
+            seen.add(cid)
+    return out
+
+
+def newly_ticked(before, after):
+    """(workflow control ids, policy choice id or None, reason code or None) for one checked edit. A box that was
+    already ticked, or that a person unticks, does nothing. One edit carries at most one policy choice, so each tick
+    makes at most one one-change policy pull request; an edit with more is refused whole."""
+    old, new = ticks(before), ticks(after)
+    turned = [cid for cid, ticked in new.items() if ticked and not old.get(cid, False)]
+    workflow = [cid for cid in turned if cid in ACTION_IDS]
+    config = [cid for cid in turned if cid.split("=")[0] in CONFIG_KEYS]
+    if len(config) > 1:
+        return [], None, "more-than-one-setting"
+    return workflow, (config[0] if config else None), None
+
+
+def sender_allowed(sender, permission):
+    """A person, never a bot or an app, with write or admin permission (the maintain role reports write)."""
+    return isinstance(sender, dict) and sender.get("type") == "User" and permission in ("write", "admin")
+
+
+def controls_key(body):
+    """The body with every tick cleared, for change detection: a tick alone is not a change of the controls."""
+    return "\n".join(_untick(line).rstrip() for line in split_lines(body or "")).strip()
+
+
+REFUSAL_WORDS = {
+    "block-missing-before": "the controls list was missing or repeated before the edit",
+    "block-missing-after": "the controls list was missing or repeated after the edit",
+    "control-outside-block-before": "a control line stood outside the controls list before the edit",
+    "control-outside-block-after": "a control line stood outside the controls list after the edit",
+    "block-mismatch-before": "the controls list before the edit did not match the current data",
+    "block-mismatch-after": "the controls list after the edit did not match the current data",
+    "more-than-one-setting": "the edit ticked more than one setting; tick one setting at a time"}
+
+
+def refusal_reply(code):
+    """The reply to a refused edit, in plain words with the reason code kept in brackets."""
+    if code == "more-than-one-setting":
+        return "EIP did nothing: %s (%s)." % (REFUSAL_WORDS[code], code)
+    return ("The controls changed or do not match the current data; tick again after the refresh. EIP did nothing: "
+            "%s (%s)." % (REFUSAL_WORDS.get(code, "the edit was refused"), code))
