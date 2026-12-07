@@ -83,53 +83,73 @@ def _amount(value):
     return float(value)
 
 
-def clean_facts(facts):
-    """The facts with only values of a fixed form; anything else becomes None (shown as unknown, never offered)."""
-    facts = facts if isinstance(facts, dict) else {}
-    actions = facts.get("actions") if isinstance(facts.get("actions"), dict) else {}
-    policy = facts.get("policy") if isinstance(facts.get("policy"), dict) else {}
-    ai = policy.get("ai") if isinstance(policy.get("ai"), dict) else {}
-    gate = policy.get("gate") if isinstance(policy.get("gate"), dict) else {}
-    dashboard = policy.get("dashboard") if isinstance(policy.get("dashboard"), dict) else {}
-    repo = facts.get("repository") if isinstance(facts.get("repository"), str) and REPO.fullmatch(facts["repository"]) else None
-    server = facts.get("serverUrl") if isinstance(facts.get("serverUrl"), str) and SERVER.fullmatch(facts["serverUrl"]) else None
-    status = facts.get("statusIssue")
-    status = status if isinstance(status, int) and not isinstance(status, bool) and 1 <= status <= 10 ** 9 else None
-    latest = actions.get("latestRelease")
-    pinned = actions.get("pinnedRelease")
-    currency = ai.get("costCurrency")
-    secrets = []
-    for entry in facts.get("secrets") if isinstance(facts.get("secrets"), list) else []:
-        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and SECRET.fullmatch(entry["name"]) \
-                and len(secrets) < 10 and entry["name"] not in [s["name"] for s in secrets]:
-            secrets.append({"name": entry["name"], "present": _bool(entry.get("present"))})
-    provider = ai.get("provider") if ai.get("provider") in PROVIDERS else None
-    locked = _names(policy.get("locked"), 200) or []
-    return {
-        "repository": repo, "serverUrl": server, "statusIssue": status,
-        "actions": {"reviewDispatch": actions.get("reviewDispatch") is True,
-                    "publishBaseline": actions.get("publishBaseline") is True,
-                    "appToken": actions.get("appToken") is True,
-                    "latestRelease": latest if isinstance(latest, str) and VERSION.fullmatch(latest) else None,
-                    "pinnedRelease": pinned if isinstance(pinned, str) and VERSION.fullmatch(pinned) else None},
-        "policy": {
-            "readable": policy.get("readable") is True,
-            "path": policy.get("path") if isinstance(policy.get("path"), str) and POLICY_PATH.fullmatch(policy["path"])
-            and ".." not in policy["path"] else None,
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _match(value, pattern):
+    return value if isinstance(value, str) and pattern.fullmatch(value) else None
+
+
+def _issue_number(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 10 ** 9 else None
+
+
+def _clean_secrets(value):
+    """At most 10 secrets, each a name of the strict form and whether it is present; never a value."""
+    out = []
+    for entry in value if isinstance(value, list) else []:
+        name = _match(_dict(entry).get("name"), SECRET)
+        if name and len(out) < 10 and name not in [s["name"] for s in out]:
+            out.append({"name": name, "present": _bool(entry.get("present"))})
+    return out
+
+
+def _clean_actions(actions):
+    return {"reviewDispatch": actions.get("reviewDispatch") is True,
+            "publishBaseline": actions.get("publishBaseline") is True,
+            "appToken": actions.get("appToken") is True,
+            "latestRelease": _match(actions.get("latestRelease"), VERSION),
+            "pinnedRelease": _match(actions.get("pinnedRelease"), VERSION)}
+
+
+def _clean_providers(value):
+    names = _names(value, MAX_PROVIDERS)
+    return None if names is None else [p for p in names if p in PROVIDERS]
+
+
+def _clean_ai(ai):
+    return {"enabled": _bool(ai.get("enabled")), "provider": ai.get("provider") if ai.get("provider") in PROVIDERS else None,
+            "model": _name(ai.get("model")), "allowedProviders": _clean_providers(ai.get("allowedProviders")),
+            "allowedModels": _names(ai.get("allowedModels"), MAX_MODELS),
+            "maxCostPerRun": _amount(ai.get("maxCostPerRun")), "costBudgetPerRun": _amount(ai.get("costBudgetPerRun")),
+            "ratesSet": ai.get("ratesSet") is True, "costCurrency": _match(ai.get("costCurrency"), CURRENCY)}
+
+
+def _clean_path(value):
+    path = _match(value, POLICY_PATH)
+    return path if path and ".." not in path else None
+
+
+def _clean_policy(policy):
+    gate, dashboard = _dict(policy.get("gate")), _dict(policy.get("dashboard"))
+    return {"readable": policy.get("readable") is True, "path": _clean_path(policy.get("path")),
             "source": policy.get("source") if policy.get("source") in SOURCES else "unknown",
             "advisoryOnlyInput": policy.get("advisoryOnlyInput") is not False,  # the input's default is true
-            "locked": locked,
-            "ai": {"enabled": _bool(ai.get("enabled")), "provider": provider, "model": _name(ai.get("model")),
-                   "allowedProviders": [p for p in (_names(ai.get("allowedProviders"), MAX_PROVIDERS) or [])
-                                        if p in PROVIDERS] if isinstance(ai.get("allowedProviders"), list) else None,
-                   "allowedModels": _names(ai.get("allowedModels"), MAX_MODELS),
-                   "maxCostPerRun": _amount(ai.get("maxCostPerRun")),
-                   "costBudgetPerRun": _amount(ai.get("costBudgetPerRun")),
-                   "ratesSet": ai.get("ratesSet") is True,
-                   "costCurrency": currency if isinstance(currency, str) and CURRENCY.fullmatch(currency) else None},
+            "locked": _names(policy.get("locked"), 200) or [],
+            "ai": _clean_ai(_dict(policy.get("ai"))),
             "gate": {"advisoryOnly": _bool(gate.get("advisoryOnly")), "newFindingsOnly": _bool(gate.get("newFindingsOnly"))},
-            "dashboard": {"details": _bool(dashboard.get("details"))}},
-        "secrets": secrets}
+            "dashboard": {"details": _bool(dashboard.get("details"))}}
+
+
+def clean_facts(facts):
+    """The facts with only values of a fixed form; anything else becomes None (shown as unknown, never offered)."""
+    facts = _dict(facts)
+    return {"repository": _match(facts.get("repository"), REPO), "serverUrl": _match(facts.get("serverUrl"), SERVER),
+            "statusIssue": _issue_number(facts.get("statusIssue")),
+            "actions": _clean_actions(_dict(facts.get("actions"))),
+            "policy": _clean_policy(_dict(facts.get("policy"))),
+            "secrets": _clean_secrets(facts.get("secrets"))}
 
 
 # ---------------------------------------------------------------- controls
@@ -171,6 +191,21 @@ def config_offered(facts):
     return policy["readable"] and policy["path"] is not None and policy["source"] == "base"
 
 
+def _list_choices(key, names, current, text):
+    """One box per name of an allow-list other than the current value; pattern entries (with *) are never offered."""
+    return [("%s=%s" % (key, name), text % name) for name in names or [] if "*" not in name and name != current]
+
+
+def _cost_choices(ai):
+    """The hard cost stop presets other than the current value, only when both token rates and the currency are set."""
+    if not (ai["ratesSet"] and ai["costCurrency"]):
+        return []
+    current = ai["maxCostPerRun"]
+    return [("ai-max-cost=%s" % preset, "Stop AI review at %s %s per run: no AI call is made when its estimated cost "
+                                        "would take the run over this amount." % (preset, ai["costCurrency"]))
+            for preset in COST_PRESETS if current is None or abs(float(preset) - current) > 1e-9]
+
+
 def config_controls(facts):
     """The boxes that each open a pull request with one change to the policy file. Locked keys are never offered."""
     if not config_offered(facts):
@@ -180,20 +215,11 @@ def config_controls(facts):
                   "Turn AI review on: the next reviews also ask the AI model for advisory findings, which never block "
                   "a merge.",
                   "Turn AI review off: the next reviews make no AI call and cost nothing.")
-    for provider in ai["allowedProviders"] or []:
-        if provider != ai["provider"]:
-            out.append(("ai-provider=%s" % provider, "Use the AI provider `%s` (allowed by the policy's "
-                                                     "`ai.allowedProviders` list)." % provider))
-    for model in ai["allowedModels"] or []:
-        if "*" not in model and model != ai["model"]:
-            out.append(("ai-model=%s" % model, "Use the AI model `%s` (allowed by the policy's `ai.allowedModels` "
-                                               "list)." % model))
-    if ai["ratesSet"] and ai["costCurrency"]:
-        for preset in COST_PRESETS:
-            if ai["maxCostPerRun"] is None or abs(float(preset) - ai["maxCostPerRun"]) > 1e-9:
-                out.append(("ai-max-cost=%s" % preset, "Stop AI review at %s %s per run: no AI call is made when its "
-                                                       "estimated cost would take the run over this amount."
-                            % (preset, ai["costCurrency"])))
+    out += _list_choices("ai-provider", ai["allowedProviders"], ai["provider"],
+                         "Use the AI provider `%s` (allowed by the policy's `ai.allowedProviders` list).")
+    out += _list_choices("ai-model", ai["allowedModels"], ai["model"],
+                         "Use the AI model `%s` (allowed by the policy's `ai.allowedModels` list).")
+    out += _cost_choices(ai)
     out += _on_off("gate-advisory", policy["gate"]["advisoryOnly"],
                    "Make the EIP check advisory: findings are reported but never block a merge.",
                    "Make the EIP check gating: a finding at the policy's fail threshold blocks a merge.")
