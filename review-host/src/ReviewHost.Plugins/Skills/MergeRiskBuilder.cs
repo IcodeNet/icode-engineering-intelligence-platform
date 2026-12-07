@@ -43,82 +43,14 @@ public static class MergeRiskBuilder
         string? headSha)
     {
         var reasons = new List<Ranked>();
-        void Add(MergeRiskLevel level, int order, string code, string text) => reasons.Add(new Ranked(level, order, new MergeRiskReason(code, text)));
-
-        // Findings: each counted finding goes to the first bucket that applies.
-        int secrets = 0, blockers = 0, locks = 0, blocking = 0, majors = 0, minors = 0;
-        foreach (var f in findings.Where(Counts))
-        {
-            if (SecretFindings.IsSecret(f))
-                secrets++;
-            else if (f.Severity == Severity.Blocker)
-                blockers++;
-            else if (f.Rule == OrgPolicyLayer.LockViolationRule)
-                locks++;
-            else if (GateLogic.Blocks(f, gate, advisoryOnlyPluginNames))
-                blocking++;
-            else if (f.Severity == Severity.Major)
-                majors++;
-            else if (f.Severity == Severity.Minor)
-                minors++;
-        }
-
-        if (secrets > 0)
-            Add(MergeRiskLevel.Critical, 0, MergeRiskCodes.SecretFindings, $"{Count(secrets, "active secret finding", "active secret findings")}.");
-        if (blockers > 0)
-            Add(MergeRiskLevel.Critical, 1, MergeRiskCodes.BlockerFindings, $"{Count(blockers, "active Blocker finding", "active Blocker findings")}.");
-        if (locks > 0)
-            Add(MergeRiskLevel.Critical, 2, MergeRiskCodes.PolicyLockFindings,
-                $"{Count(locks, "active EIP-Policy-Lock finding", "active EIP-Policy-Lock findings")}: the repository policy changes a setting that the organisation policy locks.");
-
-        var tier = prRiskMeasured ? prRisk?.RiskTier : null;
+        AddFindingReasons(reasons, findings, gate, advisoryOnlyPluginNames);
         if (prRiskMeasured && prRisk != null)
-        {
-            switch (tier)
-            {
-                case "High":
-                    Add(MergeRiskLevel.High, 0, MergeRiskCodes.RiskTierHigh, TierText(prRisk));
-                    break;
-                case "Medium":
-                    Add(MergeRiskLevel.Moderate, 0, MergeRiskCodes.RiskTierMedium, TierText(prRisk));
-                    break;
-                case "Low":
-                    Add(MergeRiskLevel.Minimal, 0, MergeRiskCodes.RiskTierLow, TierText(prRisk));
-                    break;
-            }
-        }
-
-        if (blocking > 0)
-            Add(MergeRiskLevel.High, 1, MergeRiskCodes.BlockingFindings, $"{Count(blocking, "active finding blocks", "active findings block")} the merge gate.");
-        if (majors > 0)
-            Add(MergeRiskLevel.Moderate, 1, MergeRiskCodes.MajorFindings, $"{Count(majors, "active Major finding does", "active Major findings do")} not block the merge gate.");
-
-        // Pre-merge checks, in their order: title, description, linked work item. Order 10 and up keeps them after the findings of the same level.
-        var checks = preMergeChecks?.Checks ?? [];
-        for (var i = 0; i < checks.Count; i++)
-        {
-            var check = checks[i];
-            var name = CheckName(check);
-            switch (check.Result)
-            {
-                case PreMergeCheckCodes.ResultFail:
-                    Add(MergeRiskLevel.High, 10 + i, MergeRiskCodes.CheckFailed, $"The {name} check failed, so it blocks the merge.");
-                    break;
-                case PreMergeCheckCodes.ResultWarning:
-                    Add(MergeRiskLevel.Moderate, 10 + i, MergeRiskCodes.CheckWarning, $"The {name} check gave a warning.");
-                    break;
-                case PreMergeCheckCodes.ResultNotRun:
-                    Add(MergeRiskLevel.Moderate, 20 + i, MergeRiskCodes.CheckNotRun, $"The {name} check did not run, so it decided nothing.");
-                    break;
-            }
-        }
-
-        if (minors > 0)
-            Add(MergeRiskLevel.Low, 0, MergeRiskCodes.MinorFindings, $"{Count(minors, "active Minor finding", "active Minor findings")}.");
+            AddTierReason(reasons, prRisk);
+        AddCheckReasons(reasons, preMergeChecks?.Checks ?? []);
 
         var level = reasons.Count == 0 ? MergeRiskLevel.Minimal : reasons.Max(r => r.Level);
         if (level == MergeRiskLevel.Minimal)
-            Add(MergeRiskLevel.Minimal, 1, MergeRiskCodes.NothingFound, "No active finding above Info, and every pre-merge check passed or is off.");
+            Add(reasons, MergeRiskLevel.Minimal, 1, MergeRiskCodes.NothingFound, "No active finding above Info, and every pre-merge check passed or is off.");
 
         var ordered = reasons
             .OrderByDescending(r => r.Level)
@@ -134,6 +66,88 @@ public static class MergeRiskBuilder
             Sha = MergeRiskMarkdown.IsFullSha(headSha?.Trim()) ? headSha!.Trim() : null,
             Reasons = ordered
         };
+    }
+
+    private static void Add(List<Ranked> reasons, MergeRiskLevel level, int order, string code, string text) =>
+        reasons.Add(new Ranked(level, order, new MergeRiskReason(code, text)));
+
+    /// <summary>The finding reasons: each counted finding goes to the first bucket that applies, and each bucket with findings adds one reason.</summary>
+    private static void AddFindingReasons(List<Ranked> reasons, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames)
+    {
+        var counts = new Dictionary<string, int>(System.StringComparer.Ordinal);
+        foreach (var f in findings.Where(Counts))
+        {
+            if (Bucket(f, gate, advisoryOnlyPluginNames) is { } code)
+                counts[code] = counts.GetValueOrDefault(code) + 1;
+        }
+
+        void AddCount(MergeRiskLevel level, int order, string code, string one, string many, string end)
+        {
+            if (counts.TryGetValue(code, out var n))
+                Add(reasons, level, order, code, Count(n, one, many) + end);
+        }
+
+        AddCount(MergeRiskLevel.Critical, 0, MergeRiskCodes.SecretFindings, "active secret finding", "active secret findings", ".");
+        AddCount(MergeRiskLevel.Critical, 1, MergeRiskCodes.BlockerFindings, "active Blocker finding", "active Blocker findings", ".");
+        AddCount(MergeRiskLevel.Critical, 2, MergeRiskCodes.PolicyLockFindings, "active EIP-Policy-Lock finding", "active EIP-Policy-Lock findings",
+            ": the repository policy changes a setting that the organisation policy locks.");
+        AddCount(MergeRiskLevel.High, 1, MergeRiskCodes.BlockingFindings, "active finding blocks", "active findings block", " the merge gate.");
+        AddCount(MergeRiskLevel.Moderate, 1, MergeRiskCodes.MajorFindings, "active Major finding does", "active Major findings do", " not block the merge gate.");
+        AddCount(MergeRiskLevel.Low, 0, MergeRiskCodes.MinorFindings, "active Minor finding", "active Minor findings", ".");
+    }
+
+    /// <summary>The reason code a counted finding goes to, the first that applies, or null for an Info finding that does not block.</summary>
+    private static string? Bucket(Finding f, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames)
+    {
+        if (SecretFindings.IsSecret(f))
+            return MergeRiskCodes.SecretFindings;
+        if (f.Severity == Severity.Blocker)
+            return MergeRiskCodes.BlockerFindings;
+        if (f.Rule == OrgPolicyLayer.LockViolationRule)
+            return MergeRiskCodes.PolicyLockFindings;
+        if (GateLogic.Blocks(f, gate, advisoryOnlyPluginNames))
+            return MergeRiskCodes.BlockingFindings;
+        return f.Severity switch
+        {
+            Severity.Major => MergeRiskCodes.MajorFindings,
+            Severity.Minor => MergeRiskCodes.MinorFindings,
+            _ => null,
+        };
+    }
+
+    /// <summary>The tier reason: High gives High, Medium gives Moderate, and Low is a Minimal reason that only explains.</summary>
+    private static void AddTierReason(List<Ranked> reasons, PrRiskMetricsSummary prRisk)
+    {
+        var (level, code) = prRisk.RiskTier switch
+        {
+            "High" => (MergeRiskLevel.High, MergeRiskCodes.RiskTierHigh),
+            "Medium" => (MergeRiskLevel.Moderate, MergeRiskCodes.RiskTierMedium),
+            "Low" => (MergeRiskLevel.Minimal, MergeRiskCodes.RiskTierLow),
+            _ => (MergeRiskLevel.Minimal, (string?)null),
+        };
+        if (code != null)
+            Add(reasons, level, 0, code, TierText(prRisk));
+    }
+
+    /// <summary>The pre-merge check reasons, in the order of the checks. Order 10 and up keeps them after the findings of the same level.</summary>
+    private static void AddCheckReasons(List<Ranked> reasons, IReadOnlyList<PreMergeCheckEntry> checks)
+    {
+        for (var i = 0; i < checks.Count; i++)
+        {
+            var name = CheckName(checks[i]);
+            switch (checks[i].Result)
+            {
+                case PreMergeCheckCodes.ResultFail:
+                    Add(reasons, MergeRiskLevel.High, 10 + i, MergeRiskCodes.CheckFailed, $"The {name} check failed, so it blocks the merge.");
+                    break;
+                case PreMergeCheckCodes.ResultWarning:
+                    Add(reasons, MergeRiskLevel.Moderate, 10 + i, MergeRiskCodes.CheckWarning, $"The {name} check gave a warning.");
+                    break;
+                case PreMergeCheckCodes.ResultNotRun:
+                    Add(reasons, MergeRiskLevel.Moderate, 20 + i, MergeRiskCodes.CheckNotRun, $"The {name} check did not run, so it decided nothing.");
+                    break;
+            }
+        }
     }
 
     /// <summary>
