@@ -20,7 +20,7 @@ SPEC.loader.exec_module(facts)
 COPIED = ["README.md", "AGENTS.md", "CHANGELOG.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
           facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC, facts.DASHBOARD_ISSUE_WORKFLOW,
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
-          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
+          facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.REPO_HEALTH_FLOW, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 
 
 class Tree:
@@ -356,6 +356,7 @@ class FactsGuardTests(unittest.TestCase):
             (facts.TREND_DELIVERY, 'SCHEMA_VERSION = "1.0"', 'SCHEMA_VERSION = "1.1"', "delivery.json"),
             (facts.POLICY_STARTER, 'schemaVersion: "1.0"', 'schemaVersion: "1.1"', "policy.yml"),
             (facts.DECISIONS_WRITER, 'SCHEMA_VERSION = "1.1"', 'SCHEMA_VERSION = "1.2"', "baseline-decisions.json"),
+            (facts.REPO_HEALTH_FLOW, 'SCHEMA_VERSION = "1.0"', 'SCHEMA_VERSION = "1.1"', "repo-health-week.json"),
         ):
             with self.subTest(name):
                 tree = Tree(self)
