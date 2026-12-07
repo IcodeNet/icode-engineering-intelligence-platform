@@ -5,7 +5,7 @@
 # collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
 # older run summaries; the walkthrough section of report.md moves to after the findings table, and only a whole-line pair
 # of markers moves anything; the "Since last review" block moves to before the findings table with its markers, after the hidden
-# marker of the last reviewed commit; the comment key names the review in the marker, and an invalid key fails.
+# marker of the last reviewed commit; the merge risk line moves to right after the header line, without its markers; the comment key names the review in the marker, and an invalid key fails.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -616,6 +616,38 @@ since_case() {
   walk_check since-hint-needs-exact-values "$?" "$(grep -n 'eip-last-reviewed' "$c")"
 }
 since_case
+
+# The merge risk line that the Review Host writes into report.md between its markers goes right after the header line and
+# before the run link, without its markers; the rest of report.md follows without it. Without the markers nothing moves.
+merge_risk_case() {
+  local dir="${root}/merge-risk"
+  mkdir -p "${dir}"
+  local line='**Merge risk: Moderate** (a normal review is needed), for commit [`ccccccc`](https://github.com/acme-co/acme-orders-web/commit/cccccccccccccccccccccccccccccccccccccccc). Why: 1. PR risk tier is Medium (score 64 of 100).'
+  {
+    printf '# EIP Review Report\n\n'
+    printf '<!-- eip-merge-risk:start -->\n%s\n<!-- eip-merge-risk:end -->\n\n' "${line}"
+    printf 'No findings.'
+  } > "${dir}/report.md"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  (cd "${dir}" && GITHUB_RUN_ID=4242 GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/4242 bash "${script}" >/dev/null 2>&1)
+  local c="${dir}/pr-comment.md" header risk run
+  header="$(grep -n '^\*\*Risk:\*\*' "$c" | cut -d: -f1)"
+  risk="$(grep -nF -- "${line}" "$c" | cut -d: -f1)"
+  run="$(grep -n '^\*\*Run:\*\*' "$c" | cut -d: -f1)"
+  [[ -n "$header" && -n "$risk" && -n "$run" && "$header" -lt "$risk" && "$risk" -lt "$run" ]]
+  walk_check merge-risk-order "$?" "header=${header} risk=${risk} run=${run}"
+  [[ "$(grep -cF -- "${line}" "$c")" == 1 && "$(grep -c 'eip-merge-risk' "$c")" == 0 ]]
+  walk_check merge-risk-once-without-markers "$?" "$(grep -n 'Merge risk\|eip-merge-risk' "$c")"
+  [[ "$(awk '/^<summary>What is EIP\?<\/summary>$/{f=1} f' "$c" | sed '1,/^<\/details>$/d' | sed '1{/^$/d}')" == "$(printf '# EIP Review Report\n\nNo findings.')" ]]
+  walk_check merge-risk-rest-of-report "$?" "$(cat "$c")"
+  printf '# EIP Review Report\n\n%s\n\nNo findings.' "${line}" > "${dir}/report.md"
+  (cd "${dir}" && GITHUB_RUN_ID=4242 GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/4242 bash "${script}" >/dev/null 2>&1)
+  risk="$(grep -nF -- "${line}" "$c" | cut -d: -f1)"
+  run="$(grep -n '^\*\*Run:\*\*' "$c" | cut -d: -f1)"
+  [[ -n "$risk" && -n "$run" && "$risk" -gt "$run" ]]
+  walk_check merge-risk-needs-markers "$?" "risk=${risk} run=${run}"
+}
+merge_risk_case
 
 # The embedded Python runs isolated (python -I): a reviewed repository that ships json.py, re.py or unicodedata.py at its
 # root cannot shadow a standard-library import and run code in the job. The planted modules write a marker file.

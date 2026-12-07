@@ -171,6 +171,12 @@ on:
       active-findings:
         description: "Number of active (not suppressed) findings in run-summary.json. Empty when no run-summary.json was written."
         value: ${{ jobs.review.outputs.active-findings }}
+      merge-risk:
+        description: "Merge risk level from run-summary.json (MergeRisk.Level): Critical (do not merge), High (merge only after a careful review), Moderate (a normal review is needed), Low (a light review is enough) or Minimal (nothing found). Empty when no run-summary.json was written, when the policy sets report.mergeRisk.enabled to false, or when the value has another form. Compare merge-risk-sha with the pull request head before acting on it."
+        value: ${{ jobs.review.outputs.merge-risk }}
+      merge-risk-sha:
+        description: "The 40-character commit SHA that merge-risk covers (MergeRisk.Sha in run-summary.json): the pull request head commit, or the merge group head commit in a merge queue run. Empty when merge-risk has no commit or is empty."
+        value: ${{ jobs.review.outputs.merge-risk-sha }}
       caller-workflow-changed:
         description: "true when the pull request changes the caller workflow file (named by github.workflow_ref), a file under .github/workflows/ or .github/eip/, or the policy-path file; false when it does not; empty when the changed files could not be listed. A signal for reviewers, not a control: a pull request that rewrites its own caller workflow can also drop the call. Protect the workflow with CODEOWNERS and required code owner review, or require it from the organisation."
         value: ${{ jobs.review.outputs.caller-workflow-changed }}
@@ -237,6 +243,8 @@ jobs:
       gate-passed: ${{ steps.summary.outputs.gate-passed }}
       risk-tier: ${{ steps.summary.outputs.risk-tier }}
       active-findings: ${{ steps.summary.outputs.active-findings }}
+      merge-risk: ${{ steps.summary.outputs.merge-risk }}
+      merge-risk-sha: ${{ steps.summary.outputs.merge-risk-sha }}
       caller-workflow-changed: ${{ steps.caller.outputs.caller-workflow-changed }}
 
     steps:
@@ -959,9 +967,10 @@ jobs:
             fi
           done
 
-      # Workflow outputs gate-passed, risk-tier and active-findings. The Review Host writes run-summary.json
+      # Workflow outputs gate-passed, risk-tier, active-findings, merge-risk and merge-risk-sha. The Review Host writes run-summary.json
       # before it exits, so a failed gate (host exit 1, advisory-only false) still reports gate-passed=false here.
-      # jq's // operator treats false as missing, so values are converted with tostring instead.
+      # jq's // operator treats false as missing, so values are converted with tostring instead. merge-risk must be one of the five
+      # levels and merge-risk-sha a 40-character lower-case SHA; any other value leaves the output empty, so no value can add an output.
       - name: Expose run summary as workflow outputs
         id: summary
         if: ${{ inputs.eip-ref != '' && always() }}
@@ -976,8 +985,16 @@ jobs:
               echo "risk-tier=$(jq -r '(.PrRiskMetrics.RiskTier // .Trend.RiskTier // "")' "${f}")"
               echo "active-findings=$(jq -r 'if .ActiveFindings == null then "" else (.ActiveFindings | tostring) end' "${f}")"
             } >> "${GITHUB_OUTPUT}"
+            merge_risk="$(jq -r '(.MergeRisk | if type == "object" then (.Level // "") else "" end) | tostring' "${f}")"
+            merge_risk_sha="$(jq -r '(.MergeRisk | if type == "object" then (.Sha // "") else "" end) | tostring' "${f}")"
+            [[ "${merge_risk}" =~ ^(Critical|High|Moderate|Low|Minimal)$ ]] || merge_risk=""
+            [[ -n "${merge_risk}" && "${merge_risk_sha}" =~ ^[0-9a-f]{40}$ ]] || merge_risk_sha=""
+            {
+              echo "merge-risk=${merge_risk}"
+              echo "merge-risk-sha=${merge_risk_sha}"
+            } >> "${GITHUB_OUTPUT}"
           else
-            echo "::warning::No readable run-summary.json; gate-passed, risk-tier and active-findings are empty."
+            echo "::warning::No readable run-summary.json; gate-passed, risk-tier, active-findings, merge-risk and merge-risk-sha are empty."
           fi
 
       # --- Bootstrap path (when engine is bootstrap) ---

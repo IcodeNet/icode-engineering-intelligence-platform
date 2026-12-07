@@ -88,3 +88,40 @@ jobs:
     #   # The run's own token already reads this repository's issues.
     #   issues-token: ${{ secrets.EIP_ISSUES_READ_TOKEN }}
     #   openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+
+  # Optional. Merge automatically only at low merge risk (docs/wiki/Adoption-2-Enforce.md, "Merge automatically only at low risk").
+  # A person opts a pull request in with the `eip-auto-merge` label; add `labeled` to the pull_request types above so that adding
+  # the label starts a run (any label then runs the whole review again, AI review included), and `edited` so that a title or
+  # description edit reviews the pull request again. The job merges only at Minimal or Low, never for a fork, and reads the label
+  # again just before the merge. `sha=` is the guard: GitHub refuses the merge (HTTP 409, conflict) if the head moved after the review.
+  # The label is a signal, not a control, and it stays on through later pushes. Before you use it, set in the target branch's ruleset:
+  # required approvals; "Require approval of the most recent reviewable push" (or "Dismiss stale pull request approvals when new
+  # commits are pushed"), because an approval otherwise survives later pushes; "Require branches to be up to date before merging"
+  # (or a merge queue), because the review reads the test merge as it was when the run started; and a push ruleset on
+  # .github/workflows/**, because a pull_request run, also on a labeled event, uses the pull request's own copy of this file.
+  # Merges made with the run token start no workflow on the default branch; use a GitHub App token if later workflows must run.
+  # auto-merge:
+  #   needs: eip
+  #   if: >-
+  #     github.event_name == 'pull_request' &&
+  #     github.event.pull_request.head.repo.full_name == github.repository &&
+  #     contains(github.event.pull_request.labels.*.name, 'eip-auto-merge') &&
+  #     (needs.eip.outputs.merge-risk == 'Minimal' || needs.eip.outputs.merge-risk == 'Low') &&
+  #     needs.eip.outputs.merge-risk-sha == github.event.pull_request.head.sha
+  #   runs-on: ubuntu-latest
+  #   permissions:
+  #     contents: write       # the merge: the REST call "Merge a pull request" needs Contents: write
+  #     pull-requests: read   # read the labels again just before the merge
+  #   steps:
+  #     - env:
+  #         GH_TOKEN: ${{ github.token }}
+  #         SHA: ${{ needs.eip.outputs.merge-risk-sha }}
+  #         PR: ${{ github.event.pull_request.number }}
+  #       run: |
+  #         # The label may have been removed while the review ran, so read it again now.
+  #         if ! gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.labels[].name' | grep -qx 'eip-auto-merge'; then
+  #           echo "The eip-auto-merge label is no longer on the pull request; not merging."
+  #           exit 0
+  #         fi
+  #         # sha= is the guard: GitHub refuses the merge (HTTP 409, conflict) when the head is no longer the reviewed commit.
+  #         gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash

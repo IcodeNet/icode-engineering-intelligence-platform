@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/dashboard-record.schema.json",
   "title": "EIP dashboard-record.json",
-  "description": "dashboard-record.json: one compact record of a run for an organisation-wide dashboard, a stable projection of run-summary.json and findings.json. Property names are lower camel case. A property that does not apply is written as null, not left out. It never carries the pull request title, description or author, and a secret finding has no message. Every string is on one line, with invisible and control characters removed. Schema version note: this schema describes dashboard-record.json at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-record.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.0",
+  "description": "dashboard-record.json: one compact record of a run for an organisation-wide dashboard, a stable projection of run-summary.json and findings.json. Property names are lower camel case. A property that does not apply is written as null, not left out. It never carries the pull request title, description or author, and a secret finding has no message. Every string is on one line, with invisible and control characters removed. Schema version note: this schema describes dashboard-record.json at schema version 1.1. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-record.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.1",
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "description": "Schema version of this file. Currently \"1.0\". Match on the major part only.",
+      "description": "Schema version of this file. Currently \"1.1\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -102,6 +102,10 @@
     "reviewEffort": {
       "$ref": "#/$defs/reviewEffort",
       "description": "Score and minutes of the review effort estimate (run-summary.json ReviewEffort); null when the estimate is off or the run had no diff."
+    },
+    "mergeRisk": {
+      "$ref": "#/$defs/mergeRisk",
+      "description": "The merge risk level and the commit it covers (run-summary.json MergeRisk, since 1.1), without its reasons; null when report.mergeRisk.enabled is false. A reader of 1.0 finds no mergeRisk and treats it as absent."
     },
     "details": {
       "description": "One entry per finding, suppressed ones included, sorted by file (findings without a file last), line, rule, fingerprint and id. null when the policy sets dashboard.details to false, so the record has counts only.",
@@ -289,6 +293,33 @@
           "type": "integer"
         }
       },
+      "additionalProperties": true
+    },
+    "mergeRisk": {
+      "description": "The merge risk of the run (since 1.1).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "level": {
+          "description": "Critical (do not merge), High (merge only after a careful review), Moderate (a normal review is needed), Low (a light review is enough) or Minimal (nothing found).",
+          "type": "string",
+          "pattern": "^(Critical|High|Moderate|Low|Minimal)$"
+        },
+        "sha": {
+          "description": "The 40-character commit SHA the level covers; null when the run had no valid head commit SHA.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
+      "required": [
+        "level",
+        "sha"
+      ],
       "additionalProperties": true
     },
     "finding": {

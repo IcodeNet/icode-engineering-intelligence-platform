@@ -10,6 +10,10 @@ The Review Host runs on your runner and reads the diff and working tree there. I
 
 No. Findings from the AI plugins (`AICodeReview`, `ReasoningStub`) are excluded from the gate whatever the policy says, and so are `EIP-Config` findings. A policy line `plugins.AICodeReview.advisoryOnly: false` is ignored and reported as an `EIP-Config` finding. A failed, skipped or refused AI call returns no findings and does not fail the run, whichever provider serves it.
 
+## Can EIP tell me how careful a merge should be?
+
+Yes. The [merge risk](Policy-cookbook.md#merge-risk) line near the top of the sticky comment gives one level, `Critical` (do not merge), `High` (merge only after a careful review), `Moderate` (a normal review is needed), `Low` (a light review is enough) or `Minimal` (nothing found), for the commit it names, with its top 3 reasons. AI findings never change it. The workflow outputs `merge-risk` and `merge-risk-sha` carry it, and [Merge automatically only at low risk](Adoption-2-Enforce.md#merge-automatically-only-at-low-risk) shows a caller job that merges at `Minimal` or `Low` only.
+
 ## Which model provider should I use?
 
 EIP builds five: `azure-openai`, `openai`, `openai-compatible`, `anthropic` and `ollama`. One recorded run holds a live scorecard, for one model, so EIP does not rank them on review quality. Choose on where the redacted diff goes, what it costs, whether it can stay local and what your organisation allows. See [Choose your model provider](Choose-your-model-provider.md).

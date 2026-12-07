@@ -316,7 +316,12 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.9", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.10", summary["SchemaVersion"]
+          # The fixture policy leaves report.mergeRisk on, so MergeRisk names one of the five levels for the pull request head commit.
+          merge_risk = summary["MergeRisk"]
+          assert merge_risk["Level"] in ("Critical", "High", "Moderate", "Low", "Minimal"), merge_risk
+          assert merge_risk["Sha"] == expected == summary["HeadSha"], merge_risk
+          assert merge_risk["Reasons"] and all({"Code", "Text"} <= set(r) for r in merge_risk["Reasons"]), merge_risk
           # PreMergeChecks is written on every run; the fixture policy leaves report.checkRuns off, so the switch is false.
           pre_merge = summary["PreMergeChecks"]
           assert pre_merge["CheckRunsEnabled"] is False, pre_merge
@@ -343,7 +348,8 @@ jobs:
           print("fingerprint v2, status and baseline summary present")
           # dashboard-record.json: a projection of run-summary.json and findings.json (docs/dashboard-record.md).
           record = json.load(open("artefacts/dashboard-record.json"))
-          assert record["schemaVersion"] == "1.0", record["schemaVersion"]
+          assert record["schemaVersion"] == "1.1", record["schemaVersion"]
+          assert record["mergeRisk"] == {"level": merge_risk["Level"], "sha": merge_risk["Sha"]}, record["mergeRisk"]
           assert record["event"] == "pull_request" and record["pullRequest"] is not None and record["baseRef"], record
           assert record["headSha"] == summary["HeadSha"] and record["runId"] == summary["RunId"], record
           assert record["eipVersion"] == summary["Eip"]["Version"] and record["policySource"] == "base", record
@@ -369,9 +375,12 @@ jobs:
           GATE_PASSED: ${{ needs.review.outputs.gate-passed }}
           RISK_TIER: ${{ needs.review.outputs.risk-tier }}
           ACTIVE_FINDINGS: ${{ needs.review.outputs.active-findings }}
+          MERGE_RISK: ${{ needs.review.outputs.merge-risk }}
+          MERGE_RISK_SHA: ${{ needs.review.outputs.merge-risk-sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          echo "gate-passed=${GATE_PASSED} risk-tier=${RISK_TIER} active-findings=${ACTIVE_FINDINGS}"
+          echo "gate-passed=${GATE_PASSED} risk-tier=${RISK_TIER} active-findings=${ACTIVE_FINDINGS} merge-risk=${MERGE_RISK} merge-risk-sha=${MERGE_RISK_SHA}"
           python3 -I - <<'PY'
           import json, os
           summary = json.load(open("artefacts/run-summary.json"))
@@ -382,6 +391,9 @@ jobs:
           assert os.environ["RISK_TIER"] == summary["PrRiskMetrics"]["RiskTier"]
           assert os.environ["ACTIVE_FINDINGS"].isdigit(), os.environ["ACTIVE_FINDINGS"]
           assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
+          # merge-risk and merge-risk-sha: the level of MergeRisk and the pull request head commit it covers.
+          assert os.environ["MERGE_RISK"] == summary["MergeRisk"]["Level"], os.environ["MERGE_RISK"]
+          assert os.environ["MERGE_RISK_SHA"] == summary["MergeRisk"]["Sha"] == os.environ["EXPECTED_HEAD"], os.environ["MERGE_RISK_SHA"]
           print("workflow outputs match run-summary.json")
           PY
 
@@ -481,6 +493,8 @@ jobs:
           GATE_PASSED: ${{ steps.eip.outputs.gate-passed }}
           RISK_TIER: ${{ steps.eip.outputs.risk-tier }}
           ACTIVE_FINDINGS: ${{ steps.eip.outputs.active-findings }}
+          MERGE_RISK: ${{ steps.eip.outputs.merge-risk }}
+          MERGE_RISK_SHA: ${{ steps.eip.outputs.merge-risk-sha }}
           POLICY_SOURCE_USED: ${{ steps.eip.outputs.policy-source-used }}
           EIP_COMMIT: ${{ steps.eip.outputs.eip-commit }}
           FINDINGS_PATH: ${{ steps.eip.outputs.findings-path }}
@@ -526,6 +540,9 @@ jobs:
           assert os.environ["GATE_PASSED"] == "true" and summary["GatePassed"] is True
           assert os.environ["RISK_TIER"] == summary["PrRiskMetrics"]["RiskTier"]
           assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
+          assert os.environ["MERGE_RISK"] == summary["MergeRisk"]["Level"], os.environ["MERGE_RISK"]
+          assert os.environ["MERGE_RISK_SHA"] == summary["MergeRisk"]["Sha"] == os.environ["EXPECTED_COMMIT"], os.environ["MERGE_RISK_SHA"]
+          assert "**Merge risk: " + summary["MergeRisk"]["Level"] + "**" in open(os.environ["COMMENT_PATH"]).read()
           assert os.environ["RISK_LABEL"] in ("eip-risk-low", "eip-risk-medium", "eip-risk-high"), os.environ["RISK_LABEL"]
           assert "<!-- REVIEW_HOST_REPORT -->" in open(os.environ["COMMENT_PATH"]).read()
           print("action outputs match findings.json and run-summary.json; comment body built")

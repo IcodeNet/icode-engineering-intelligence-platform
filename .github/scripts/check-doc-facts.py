@@ -9,9 +9,9 @@ patterns, then compared with what the Markdown pages state:
   1. Schema versions: `ArtifactWriter.SchemaVersion` (findings.json) and the
      `SchemaVersion` that `RunSummaryWriter` writes (run-summary.json) against
      every "schema 1.x" mention that belongs to those files.
-  2. Reusable workflow inputs and secrets (`workflow_call` of
-     eip-pr-review.yml) against docs/cross-repo-consumption.md: every input and
-     secret is documented, no documented one is missing from the workflow, and
+  2. Reusable workflow inputs, secrets and outputs (`workflow_call` of
+     eip-pr-review.yml) against docs/cross-repo-consumption.md: every input,
+     secret and output is documented, no documented one is missing from the workflow, and
      the deprecated inputs are the ones the page calls deprecated. The `with:`
      and `secrets:` keys of every workflow call in the docs must exist.
   3. The inputs and secrets of eip-findings-to-workitems.yml against the tables
@@ -486,6 +486,13 @@ def check_workflow(root, problems):
         for name, number in documented.items():
             if name not in source:
                 problems.append(f"{CONSUMPTION_DOC}:{number}: documents workflow {kind} `{name}`, which {WORKFLOW} does not define")
+
+    # Outputs: every output of the reusable workflow is named, as a code span, in the workflow part of the page.
+    lines = read_lines(root, WORKFLOW)
+    call = next(i for i, line in enumerate(lines) if re.match(r"^  workflow_call:\s*$", line))
+    for name, info in yaml_block_keys(lines[call:], WORKFLOW, r"^    outputs:\s*$", 6).items():
+        if not mentioned(workflow_doc, name):
+            problems.append(f"{WORKFLOW}:{info['line'] + call}: workflow output `{name}` is not documented in {CONSUMPTION_DOC}")
 
     # Deprecated inputs: the page's deprecated section names exactly the inputs the workflow marks deprecated.
     heading = next((n for n, line in enumerate(doc, 1) if re.match(r"^#{2,4}\s+Deprecated bootstrap engine", line)), None)

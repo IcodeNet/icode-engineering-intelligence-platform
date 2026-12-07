@@ -494,6 +494,17 @@
           },
           "additionalProperties": false
         },
+        "mergeRisk": {
+          "description": "The merge risk line: one level from Minimal (nothing found) to Critical (do not merge) for the reviewed commit, with the commit SHA and the top 3 reasons, near the top of report.md and the pull request comment. The level is also written to run-summary.json (MergeRisk), dashboard-record.json (mergeRisk) and the workflow outputs merge-risk and merge-risk-sha. It never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Work out the merge risk. Default true. false leaves the line out, writes MergeRisk as null and leaves the two outputs empty.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "reviewDetails": {
           "description": "The Review details block: a collapsed block at the bottom of report.md and the pull request comment with the base and head commits, the files reviewed, the files skipped with their reasons and the run configuration (EIP version, policy source, AI review status with provider and model, gate, run id). File names are redacted and written as code spans. It never adds a finding or affects the gate.",
           "type": "object",

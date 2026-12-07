@@ -5,10 +5,10 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.9 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.10 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
-| `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.0 |
+| `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.1 |
 | `repo-health-week.json` | The numbers of one weekly repo health report (scores, recommended actions, delivery flow, blockages, quality and stability, repeated issues and hotspots, file checks, and the earlier weeks the trends were read from), uploaded as the `repo-health-week` artefact of the repo health workflow and kept in the issue as a hidden block ([The repo health week document](repo-health-week.md)) | [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json) | 1.5 |
 
 `ReviewHost --fix` (the fix proposal command: the host entry, part 3a of step 3 of [AI autofix](design/ai-autofix.md#rollout-steps), which is delivered as the opt-in [AI fix command](fix-command.md)) writes two files of its own, not part of a review run: `fix-proposals.json` ([`schemas/fix-proposals.schema.json`](../schemas/fix-proposals.schema.json)) and `fix-summary.json` ([`schemas/fix-summary.schema.json`](../schemas/fix-summary.schema.json)), both at version 1.0 with PascalCase property names ([Fix proposal command](../review-host/README.md#fix-proposal-command)).
@@ -205,6 +205,49 @@ Each entry of `Checks` has five properties. None of them holds the pull request 
     { "Id": "description", "Title": "PR description", "Mode": "warning", "Result": "pass", "Reason": "The description meets the policy minimum length." },
     { "Id": "linked-work-item", "Title": "Linked work item", "Mode": "off", "Result": "off", "Reason": "The check is off in the policy, so it did not run." },
     { "Id": "linked-issue", "Title": "Linked issue state", "Mode": "warning", "Result": "not-run", "Reason": "The issue could not be read, so the check did not decide." }
+  ]
+}
+```
+
+## Merge risk
+
+`run-summary.json` has a `MergeRisk` object (since 1.10): the [merge risk](wiki/Policy-cookbook.md#merge-risk) of the run, one level that says how careful the merge of the reviewed commit should be, with every reason. It is `null` when the policy sets `report.mergeRisk.enabled: false`. It never adds a finding and never affects the gate. `dashboard-record.json` carries the level and the commit as `mergeRisk` (since 1.1), and the reusable workflow and the composite action expose them as the outputs `merge-risk` and `merge-risk-sha`.
+
+| Property | Meaning |
+|----------|---------|
+| `Level` | `Critical` (do not merge), `High` (merge only after a careful review), `Moderate` (a normal review is needed), `Low` (a light review is enough) or `Minimal` (nothing found). The rules of each level are in [Levels](wiki/Policy-cookbook.md#levels). |
+| `Sha` | The 40-character commit SHA (the full hexadecimal id of the commit) that the level covers: the pull request head commit, or the merge group head commit in a merge queue run. `null` when the run had no valid head commit SHA. |
+| `Reasons` | Every reason, highest level first and then in the order of the rules. Each has a `Code` and a `Text`, a fixed sentence with counts that never holds the pull request title, the description or a finding message. `report.md` shows the first 3. |
+
+| Code | Level | Text, for example |
+|------|-------|-------------------|
+| `gate-failed-policy` | Critical | The merge gate fails because the repository policy file was refused. (It names each policy reason that applies: a refused repository policy file, an organisation policy that could not be used, or a lock violation under `lockViolation: block`.) |
+| `secret-findings` | Critical | 1 active secret finding. |
+| `blocker-findings` | Critical | 2 active Blocker findings. |
+| `policy-lock-findings` | Critical | 1 active EIP-Policy-Lock finding: the repository policy changes a setting that the organisation policy locks. |
+| `risk-tier-high` | High | PR risk tier is High (score 90 of 100). |
+| `blocking-findings` | High | 1 active finding blocks the merge gate. |
+| `check-failed` | High | The PR title check failed, so it blocks the merge. |
+| `gate-failed` | High | The merge gate fails. (Only when the gate fails and no other rule gives High or Critical, so the level never says less than `GatePassed`.) |
+| `risk-tier-medium` | Moderate | PR risk tier is Medium (2 PR risk findings; no score). |
+| `major-findings` | Moderate | 2 active Major findings do not block the merge gate. |
+| `check-warning` | Moderate | The PR description check gave a warning. (Not for a check whose only findings are suppressed: that counts as a pass.) |
+| `check-not-run` | Moderate | The linked work item check did not run, so it decided nothing. |
+| `minor-findings` | Low | 3 active Minor findings. |
+| `risk-tier-low` | Minimal | PR risk tier is Low (score 20 of 100). |
+| `nothing-found` | Minimal | No active finding above Info, and every pre-merge check passed or is off. |
+| `risk-not-measured` | none | PR risk was not measured, because the PR risk check is off or did not finish. Always last; the line in `report.md` shows it as its own sentence, "PR risk was not measured." |
+
+A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to 100, or, without a score, the count of active PR risk findings. Later minor versions can add codes: read a `Code` you do not know as unknown. A reader of version 1.9 or earlier finds no `MergeRisk` and treats it as absent.
+
+```json
+"MergeRisk": {
+  "Level": "Moderate",
+  "Sha": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+  "Reasons": [
+    { "Code": "risk-tier-medium", "Text": "PR risk tier is Medium (score 64 of 100)." },
+    { "Code": "major-findings", "Text": "2 active Major findings do not block the merge gate." },
+    { "Code": "check-warning", "Text": "The PR description check gave a warning." }
   ]
 }
 ```

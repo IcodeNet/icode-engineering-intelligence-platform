@@ -48,7 +48,7 @@ The two switches combine like this:
 
 Only the last row blocks a merge. A gating run (`advisory-only: false`) also fails when the base commit has no policy file.
 
-The workflow outputs `gate-passed`, `risk-tier` (`Low`, `Medium` or `High`) and `active-findings` come from `run-summary.json`, so a follow-on job can act on them without downloading an artefact. They report the gate result whichever way the switches are set:
+The workflow outputs `gate-passed`, `risk-tier` (`Low`, `Medium` or `High`) and `active-findings` come from `run-summary.json`, so a follow-on job can act on them without downloading an artefact. So do `merge-risk` and `merge-risk-sha`, the [merge risk](Policy-cookbook.md#merge-risk) level and the commit it covers ([Merge automatically only at low risk](#merge-automatically-only-at-low-risk)). They report the gate result whichever way the switches are set:
 
 ```yaml
 jobs:
@@ -154,6 +154,71 @@ EIP tells reviewers when a pull request changes the workflow that runs it. The j
 The `caller-workflow-changed` output of the workflow and of the action is `true` or `false`, and empty when the changed files could not be listed. A job after the review can read it, for example to request an extra reviewer. When the changed files cannot be listed, the output is empty and the comment says that EIP could not check. The action reads the pull request commits that its policy step fetches, one commit deep when the checkout is shallow, and compares them directly; a checkout with `fetch-depth: 0` always lists them.
 
 This notice is a signal for reviewers, not a control. A pull request that rewrites its own caller workflow can also remove the call to EIP, change `uses:` to another version or replace the job body with `exit 0`, and then no notice appears. The control is the pair above: `CODEOWNERS` with required code owner review on `.github/workflows/` and `.github/eip/`, or a workflow that your organisation requires through a ruleset. The notice makes a workflow change visible to the reviewer when the workflow does run. It adds no finding, so there is nothing to suppress and nothing that gates; the gate stays with deterministic findings. See [Verification status](../verification-status.md) for how this is tested.
+
+## Merge automatically only at low risk
+
+The [merge risk](Policy-cookbook.md#merge-risk) is one level, from `Minimal` (nothing found) to `Critical` (do not merge), for one commit. The reusable workflow exposes it as the outputs `merge-risk` and `merge-risk-sha`. A job in your caller workflow, after the review job, can merge a pull request on its own when the level is `Minimal` or `Low` **for the commit that is still the head**. EIP does not merge anything itself; this recipe is a job you add.
+
+Add `labeled` to the `pull_request` types, so that adding the label starts a run, and `edited`, so that an edit of the title or description reviews the pull request again before it can merge:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled]
+
+jobs:
+  # review: the existing job that calls eip-pr-review.yml
+  auto-merge:
+    needs: review
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'eip-auto-merge') &&
+      (needs.review.outputs.merge-risk == 'Minimal' || needs.review.outputs.merge-risk == 'Low') &&
+      needs.review.outputs.merge-risk-sha == github.event.pull_request.head.sha
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # the merge: the REST call "Merge a pull request" needs Contents: write
+      pull-requests: read   # read the labels again just before the merge
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.review.outputs.merge-risk-sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # The label may have been removed while the review ran, so read it again now.
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.labels[].name' | grep -qx 'eip-auto-merge'; then
+            echo "The eip-auto-merge label is no longer on the pull request; not merging."
+            exit 0
+          fi
+          # sha= is the guard: GitHub refuses the merge (HTTP 409, conflict) when the head is no longer the reviewed commit.
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash
+```
+
+`docs/workflow-template.yml` carries the same job, commented out, for its job name `eip`.
+
+### What protects the merge
+
+Set these in the ruleset (or branch protection) of the target branch before you use the recipe. The job only asks GitHub to merge; GitHub's rules decide whether it may.
+
+- **Required approvals.** They are the real protection: the merge endpoint enforces them, and required checks too. Nothing in the recipe bypasses them.
+- **"Require approval of the most recent reviewable push"**, or at least **"Dismiss stale pull request approvals when new commits are pushed"**. Without one of them an approval survives later pushes, so a commit that nobody has reviewed can merge on an approval given to an earlier commit.
+- **"Require branches to be up to date before merging"**, or a merge queue. The review reads the test merge of the pull request (GitHub's merge of the head into the base branch) as it was when the run started, and `sha` pins only the head commit. If the base branch moves during the review, the result is for an older base; an up-to-date branch, or a merge queue whose required check reviews the real merge candidate, stops that.
+- **A push ruleset on `.github/workflows/**`**, and `CODEOWNERS` with required code owner review. A `pull_request` run uses the pull request's own copy of the caller workflow, from its merge ref (the test merge above), and so does a run started by a `labeled` event. A pull request from a branch of the same repository can therefore edit the `if:` of the job, which is not a security boundary. See the [caller workflow](Organisation-policy.md#protect-the-caller-workflow) and [the caution above](#caution-a-pull-request-can-change-the-caller-workflow).
+
+### How the recipe behaves
+
+- **The label is a signal, not a control.** A person opts one pull request in with the `eip-auto-merge` label. Anyone with triage access or more can add a label.
+- **The label stays on through later pushes.** Every later push that the review rates `Minimal` or `Low` merges, as long as the label is there and the approvals above allow it. Remove the label to stop that.
+- **The label is read again before the merge.** The job checks the event's labels, then reads them again from the API just before the merge, so removing the label during the review stops the merge. A label removed in the few seconds between that read and the merge call still merges.
+- **Any label starts a full review.** With `labeled` in the types, adding any label to the pull request runs the whole review again, AI review included, with its cost.
+- **`sha` is the guard.** The REST merge endpoint (`PUT /repos/<org>/<repo>/pulls/<number>/merge`) takes `sha`, the commit the head must still be: GitHub refuses the merge with HTTP 409 (conflict) when the head moved after the review, so the level always belongs to the commit that is merged. The comparison `merge-risk-sha == github.event.pull_request.head.sha` in the `if:` is only a sanity check: both values come from the same event, so it confirms that the level names this event's head commit but cannot see a later push.
+- **Only `Minimal` and `Low`.** A pull request at `Moderate` or above waits for a person. `Minimal` can also mean that PR risk was not measured (the PR risk check is off or did not finish); the line in the comment says so, but the job reads only the two outputs. Keep the PR risk check on if the job must not merge without it.
+- **When an approval or a check is still missing.** GitHub refuses the merge, the job fails and the pull request stays open. No later approval or check starts the job again: a person removes and adds the `eip-auto-merge` label, or pushes a commit. A retry, or GitHub's own auto-merge, can replace this step if it keeps the `sha` guard.
+- **Never for forks.** The condition skips pull requests from forks, whose run token is read-only anyway.
+- **Merge queue.** A merge queue run (a `merge_group` event) has a level for the merge group head, but the job runs on `pull_request` events only. A merge queue run carries no pull request title or description, so with any [PR hygiene](Policy-cookbook.md#pr-hygiene) rule on its checks do not run and its level is at least `Moderate`.
+- **Missing data.** Without a readable `run-summary.json`, or with `report.mergeRisk.enabled: false`, both outputs are empty and the job does nothing.
+- **Later workflows.** A merge made with the run token (`github.token`) starts no workflow on the default branch; use a GitHub App token if later workflows must run.
 
 ## What to measure
 

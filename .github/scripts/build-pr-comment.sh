@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
-# severity, gate result, EIP version and short commit), run link, the hidden marker of the last reviewed commit (from EIP_HEAD_SHA
-# and GITHUB_RUN_ID), the "Since last review" block that report.md carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
+# severity, gate result, EIP version and short commit), the merge risk line that report.md carries between its markers,
+# run link, the hidden marker of the last reviewed commit (from EIP_HEAD_SHA and GITHUB_RUN_ID), the "Since last review"
+# block that report.md carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
 # table that report.md carries between its markers, the collapsed risk rationale (a plain-English paragraph and the triggered
 # signals) and "What is EIP?", then the rest of report.md. A comment over the size budget has its Findings list cut (eip_comment_budget.py).
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
@@ -28,6 +29,8 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # text as it is. A trailing carriage return is ignored when the markers are matched.
 since_start='<!-- eip-since-last-review:start -->'
 since_end='<!-- eip-since-last-review:end -->'
+merge_start='<!-- eip-merge-risk:start -->'
+merge_end='<!-- eip-merge-risk:end -->'
 report_part() {
   local source=report.md
   [[ $# -gt 1 && "$1" == rest ]] && source=-
@@ -496,6 +499,12 @@ PY
     echo "**Risk:** ${risk_badge} ${risk_tier}"
   fi
   echo ""
+  # The merge risk line (report.mergeRisk.enabled), written by the Review Host into report.md between its markers, goes right after the
+  # header line, so the level and the commit it covers are the first thing a reviewer reads. The markers are not repeated in the comment.
+  merge_md="$(report_part block "${merge_start}" "${merge_end}")"
+  if [[ -n "${merge_md//[[:space:]]/}" ]]; then
+    printf '%s\n\n' "${merge_md}"
+  fi
   # Explicit run link so the comment clearly reflects this run (avoids stale display).
   if [[ -n "${GITHUB_RUN_URL:-}" ]]; then
     if [[ -n "${GITHUB_RUN_ID:-}" ]]; then
@@ -567,6 +576,9 @@ PY
   fi
   if [[ -n "${since_md//[[:space:]]/}" ]]; then
     rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${since_start}" "${since_end}")"
+  fi
+  if [[ -n "${merge_md//[[:space:]]/}" ]]; then
+    rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${merge_start}" "${merge_end}")"
   fi
   printf '%s\n' "${rest_md}"
   echo ""

@@ -89,6 +89,12 @@ outputs:
   active-findings:
     description: "Number of active (not suppressed) findings in run-summary.json. Empty when no run-summary.json was written."
     value: ${{ steps.outputs.outputs.active-findings }}
+  merge-risk:
+    description: "Merge risk level from run-summary.json (MergeRisk.Level): Critical (do not merge), High (merge only after a careful review), Moderate (a normal review is needed), Low (a light review is enough) or Minimal (nothing found). Empty when no run-summary.json was written, when the policy sets report.mergeRisk.enabled to false, or when the value has another form. Compare merge-risk-sha with the pull request head before acting on it."
+    value: ${{ steps.outputs.outputs.merge-risk }}
+  merge-risk-sha:
+    description: "The 40-character commit SHA that merge-risk covers (MergeRisk.Sha in run-summary.json): the pull request head commit, or the merge group head commit in a merge queue run. Empty when merge-risk has no commit or is empty."
+    value: ${{ steps.outputs.outputs.merge-risk-sha }}
   policy-source-used:
     description: "Policy source the run used: base, head, or head-fallback (policy-source was base but the base commit has no policy file)."
     value: ${{ steps.policy.outputs.source-used }}

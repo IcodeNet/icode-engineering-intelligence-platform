@@ -336,6 +336,21 @@ if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
 // whatever report.preMergeChecks.enabled says. A follow-on workflow reads it to create one check run per check.
 var preMergeChecksSummary = ReviewHost.Skills.PreMergeChecksBuilder.BuildSummary(
     prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues);
+// report.mergeRisk.enabled (default on): one level from Minimal to Critical for the head commit, with its reasons, from the findings, the gate, the PR risk
+// tier and the pre-merge checks. Display and outputs only: it never changes a finding or the gate. AI findings never count. PR risk counts only when the
+// check is on and finished.
+var prRiskMeasured = plugins.Contains(prRiskPlugin)
+    && pluginOutcomes.Any(o => o.Name == prRiskPlugin.Name && o.Status == "success")
+    && PolicyLoader.LoadPrRisk(effectivePolicyPath).Enabled;
+var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
+    ? ReviewHost.Skills.MergeRiskBuilder.Build(findings, gate, advisoryOnlyPlugins, metadata.PrRiskMetrics, prRiskMeasured, preMergeChecksSummary, headSha,
+        // The same flags as GatePassed below, so a failed gate is always High or Critical.
+        new MergeRiskRunState(
+            GateFails: !GateLogic.Passes(findings, gate, advisoryOnlyPlugins) || policyRefusalFailsRun || orgPolicyFailsRun || orgBlocksRun,
+            RepositoryPolicyRefused: policyRefusalFailsRun,
+            OrganisationPolicyFailed: orgPolicyFailsRun,
+            LockViolationBlocks: orgBlocksRun))
+    : null;
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)
@@ -423,9 +438,13 @@ if (PolicyLoader.LoadReportSinceLastReview(effectivePolicyPath).Enabled
 var runUrlPrefix = RelatedPullRequestsMarkdown.IsValidRepository(metadata.Repository)
     ? $"{RelatedPullRequestsMarkdown.ServerUrl(Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))}/{metadata.Repository}/actions/runs/"
     : null;
+// The merge risk line links its short commit SHA to the full commit on the same server.
+var commitUrlPrefix = RelatedPullRequestsMarkdown.IsValidRepository(metadata.Repository)
+    ? $"{RelatedPullRequestsMarkdown.ServerUrl(Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))}/{metadata.Repository}/commit/"
+    : null;
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
@@ -457,7 +476,7 @@ var runCost = RunCostBuilder.Build(
 var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
     : null;
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk);
 RunSummaryWriter.Write(outputDir, runSummary);
 // dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
 // adds one entry per finding. GITHUB_BASE_REF, GITHUB_RUN_ATTEMPT and GITHUB_EVENT_NAME are set by the runner on every step.
