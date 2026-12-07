@@ -21,6 +21,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 REPO_HEALTH = ROOT / "reporting" / "repo-health"
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 API = json.loads((FIXTURES / "repo-health-flow" / "api.json").read_text(encoding="utf-8"))
+# The recorded reply of the one call that lists the report's earlier issues (delivery_flow.py history).
+HISTORY = json.loads((FIXTURES / "repo-health-flow" / "history.json").read_text(encoding="utf-8"))
 HYGIENE_FIXTURE = FIXTURES / "acme-orders-web"
 SCHEMA_FILE = ROOT / "schemas" / "repo-health-week.schema.json"
 SAMPLE = ROOT / "docs" / "samples" / "repo-health-week.json"
@@ -76,9 +78,9 @@ def hygiene():
     return report_module.build(HYGIENE_FIXTURE)
 
 
-def week(snap=None, **options):
+def week(snap=None, history=None, **options):
     snap = snap if snap is not None else snapshot()[0]
-    return flow.analyse(snap, hygiene(), flow.options_from(**options))
+    return flow.analyse(snap, hygiene(), flow.options_from(**options), history=history)
 
 
 def by_number(items):
@@ -245,7 +247,8 @@ class FlowTests(unittest.TestCase):
         self.flow = self.doc["flow"]
 
     def test_merged_counts_this_week_and_the_four_week_average(self):
-        self.assertEqual(self.flow["merged"], {"thisWeek": 3, "average": 1.0, "averageWeeks": 4, "direction": "up", "better": True})
+        self.assertEqual(self.flow["merged"], {"thisWeek": 3, "average": 1.0, "averageWeeks": 4, "direction": "up", "better": True,
+                                             "storedWeeks": 0})
         self.assertEqual(self.flow["dependencyMerged"]["thisWeek"], 1)
 
     def test_cycle_time_and_its_stages(self):
@@ -623,7 +626,8 @@ class SchemaTests(unittest.TestCase):
 
     def test_documents_validate(self):
         documents = {"full": week(), "missing data": week({}), "budget": week(snapshot(budget=8)[0]),
-                     "author excluded": week(exclude_author=True)}
+                     "author excluded": week(exclude_author=True), "stored weeks": week(history=HISTORY),
+                     "missing data with stored weeks": week({}, history=HISTORY)}
         for name, doc in documents.items():
             with self.subTest(document=name):
                 self.assertEqual(validate(self.schema, self.schema, json.loads(json.dumps(doc))), [])
@@ -639,10 +643,10 @@ class SchemaTests(unittest.TestCase):
             if isinstance(value, list) and isinstance(node.get("items"), dict):
                 for item in value:
                     keys(item, node["items"], path + "[]")
-        keys(json.loads(json.dumps(week())), self.schema, "$")
+        keys(json.loads(json.dumps(week(history=HISTORY))), self.schema, "$")
 
     def test_the_sample_matches_the_generator(self):
-        self.assertEqual(json.loads(SAMPLE.read_text(encoding="utf-8")), json.loads(json.dumps(week())))
+        self.assertEqual(json.loads(SAMPLE.read_text(encoding="utf-8")), json.loads(json.dumps(week(history=HISTORY))))
 
 
 if __name__ == "__main__":

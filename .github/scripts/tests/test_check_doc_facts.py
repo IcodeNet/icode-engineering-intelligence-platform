@@ -356,7 +356,7 @@ class FactsGuardTests(unittest.TestCase):
             (facts.TREND_DELIVERY, 'SCHEMA_VERSION = "1.0"', 'SCHEMA_VERSION = "1.1"', "delivery.json"),
             (facts.POLICY_STARTER, 'schemaVersion: "1.0"', 'schemaVersion: "1.1"', "policy.yml"),
             (facts.DECISIONS_WRITER, 'SCHEMA_VERSION = "1.1"', 'SCHEMA_VERSION = "1.2"', "baseline-decisions.json"),
-            (facts.REPO_HEALTH_FLOW, 'SCHEMA_VERSION = "1.2"', 'SCHEMA_VERSION = "1.3"', "repo-health-week.json"),
+            (facts.REPO_HEALTH_FLOW, 'SCHEMA_VERSION = "1.3"', 'SCHEMA_VERSION = "1.4"', "repo-health-week.json"),
         ):
             with self.subTest(name):
                 tree = Tree(self)

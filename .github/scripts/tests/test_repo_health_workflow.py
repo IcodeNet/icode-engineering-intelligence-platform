@@ -94,7 +94,8 @@ class PermissionAndCheckoutTests(unittest.TestCase):
     def test_workflow_grants_nothing_and_each_job_only_its_scopes(self):
         self.assertEqual(WORKFLOW["permissions"], {})
         self.assertEqual(JOB["permissions"], {"contents": "read", "issues": "write"})
-        # The job that calls the API reads only; the job that can write issues makes no API call before publishing.
+        # The job that reads pull requests, runs and artefacts reads only; the job that can write issues makes one API call
+        # before publishing (the list of earlier report issues), in a step that only saves the reply.
         self.assertEqual(FLOW["permissions"], {"contents": "read", "pull-requests": "read", "actions": "read"})
 
     def test_the_flow_job_hands_a_snapshot_over_and_never_holds_issue_write(self):
@@ -133,6 +134,44 @@ class PermissionAndCheckoutTests(unittest.TestCase):
         upload = step("Upload the week's numbers")
         self.assertEqual(upload["with"]["name"], "repo-health-week")
         self.assertNotIn("retention-days", upload["with"])
+
+    def test_the_earlier_reports_are_saved_by_a_step_of_their_own_and_parsed_without_a_token(self):
+        save = step("Save the earlier weekly reports")
+        generate = step("Generate report (built-in generator)")
+        self.assertEqual(save["if"], "${{ inputs.report-command == '' }}")
+        self.assertEqual(save["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(save["env"]["ISSUE_LABEL"], "${{ inputs.issue-label }}")
+        self.assertIn('delivery_flow.py" history --repository "${EIP_REPO}"', save["run"])
+        self.assertIn('--out "${RUNNER_TEMP}/eip-repo-health-history/issues.json"', save["run"])
+        self.assertIn("eip_gh_host_setup", save["run"])
+        self.assertNotIn("continue-on-error", save, "the command always exits 0 and writes an error file instead")
+        self.assertNotIn("default_report.py", save["run"])
+        names = [s.get("name") for s in STEPS]
+        self.assertLess(names.index("Checkout repository"), names.index("Save the earlier weekly reports"))
+        self.assertEqual(names.index("Save the earlier weekly reports") + 1, names.index("Generate report (built-in generator)"))
+        self.assertIn('--history "${RUNNER_TEMP}/eip-repo-health-history/issues.json" --issue-label "${ISSUE_LABEL}"', generate["run"])
+        self.assertEqual(generate["env"]["ISSUE_LABEL"], "${{ inputs.issue-label }}")
+        self.assertNotIn("GH_TOKEN", generate["env"])
+
+    def test_the_history_step_saves_the_reply_or_an_error_and_exits_0(self):
+        for body, code, expect in (("[]", 0, b"[]\n"), ("HTTP 403: Resource not accessible", 1, b'"error"')):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                bin_dir = os.path.join(tmp, "bin")
+                os.makedirs(bin_dir)
+                stream = ">&2" if code else ""
+                Path(bin_dir, "gh").write_text("#!/usr/bin/env bash\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\n"
+                                               "echo '{}' {}\nexit {}\n".format(body, stream, code))
+                os.chmod(os.path.join(bin_dir, "gh"), 0o755)
+                values = {"runner.temp": os.path.join(tmp, "temp"), "github.token": "dummy",
+                          "github.repository": "acme-co/acme-orders-web", "inputs.issue-label": "repo-health"}
+                result, output, _, _ = run_step("Save the earlier weekly reports", values,
+                                                {"PATH": f"{bin_dir}:{os.environ['PATH']}", "EIP_DIR": str(ROOT)}, tmp)
+                self.assertEqual(result, 0, output)
+                saved = Path(tmp, "temp", "eip-repo-health-history", "issues.json").read_bytes()
+                self.assertIn(expect, saved)
+                calls = Path(bin_dir, "calls").read_text().splitlines()
+                self.assertEqual(len(calls), 1)
+                self.assertIn("repos/acme-co/acme-orders-web/issues?labels=repo-health&state=all", calls[0])
 
     def test_every_action_is_pinned_with_a_version_comment(self):  # both jobs
         lines = uses_lines(TEXT)

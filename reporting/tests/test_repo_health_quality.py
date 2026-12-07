@@ -297,7 +297,7 @@ class FindingsTests(unittest.TestCase):
 
     def test_only_the_newest_trusted_unexpired_artefact_in_the_window_is_downloaded(self):
         _, _, gh = quality()
-        downloads = sorted(p for p in gh.paths if p.endswith("/zip"))
+        downloads = sorted(p for p in gh.paths if p.endswith("/zip") and "/artifacts/65" not in p)  # 65xx: the baselines
         self.assertEqual(downloads, sorted(zip_path(i) for i in (6041, 6140, 6238, 6334, 6330)))
         for refused in (6040, 6039, 6335, 6001, 6100):  # older, expired, from a fork, before the window, no merged pull request
             self.assertNotIn(zip_path(refused), gh.paths)
@@ -325,18 +325,18 @@ class FindingsTests(unittest.TestCase):
 
     def test_resolved_count_is_never_read_as_findings_fixed(self):
         # #41's review reports ResolvedCount 40: baseline findings in files the pull request did not touch, which a
-        # pull request review cannot see. The report reads no "fixed" number at all.
+        # pull request review cannot see. That number is never read; findings fixed come only from the default branch's
+        # own baselines (2: two fingerprints of the start of the week are gone at its end).
         self.assertEqual(API[zip_path(6041)]["__zip__"]["run-summary.json"]["Baseline"]["ResolvedCount"], 40)
         doc, snap, _ = quality()
         body, _ = base.report_module.flow_report(base.hygiene(), snap, flow.options_from())
         settings = dict(doc["settings"], repeatedRules=None)  # its sharedFiles name the lock file Package.resolved
         for text in (json.dumps(snap["quality"]), json.dumps(doc["quality"]), json.dumps(settings)):
-            self.assertNotIn('"fixed"', text)
             self.assertNotIn("esolved", text)
         self.assertEqual(doc["quality"]["findings"]["new"]["thisWeek"], 4)
+        self.assertEqual(doc["quality"]["findingsFixed"]["fixed"]["thisWeek"], 2)
         section = body.split("## Quality and stability")[1].split("## How the scores are worked out")[0]
-        self.assertNotIn("| EIP findings fixed |", section)
-        self.assertIn("Findings fixed are not shown: a pull request's review checks only the files it touched", section)
+        self.assertIn("| EIP findings fixed on the default branch | 2 |", section)
 
     def test_new_findings_take_points_from_three(self):
         def with_new(new41):
@@ -440,13 +440,15 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual({r["number"]: r["status"] for r in snap["quality"]["reviewResults"]}[41], "unreadable")
 
     def test_review_results_are_kept_back_from_the_budget_and_reported_when_it_runs_out(self):
-        _, snap, gh = quality(budget=15)
-        self.assertEqual(snap["apiCalls"], 15)
-        self.assertEqual(sum(1 for p in gh.paths if p.endswith("/zip")), 5, "the calls for the review results are kept back")
+        _, snap, gh = quality(budget=20)
+        self.assertEqual(snap["apiCalls"], 20)
+        self.assertEqual(sum(1 for p in gh.paths if p.endswith("/zip") and "/artifacts/65" not in p), 5,
+                         "the calls for the review results are kept back")
         self.assertIn("budget", snap["incomplete"])
-        # 6 calls for the lists, 3 earlier attempts, 1 for the list of review results: none is left to read a result.
-        doc, snap, gh = quality(budget=10)
-        self.assertEqual(snap["apiCalls"], 10)
+        # 6 calls for the lists, 3 earlier attempts, 1 for the list of review results and 5 for the default branch's
+        # baselines: none is left to read a result.
+        doc, snap, gh = quality(budget=15)
+        self.assertEqual(snap["apiCalls"], 15)
         self.assertIn("findings-budget", snap["incomplete"])
         self.assertIn("findings-budget", doc["limits"]["incomplete"])
         body, _ = base.report_module.flow_report(base.hygiene(), snap, flow.options_from())

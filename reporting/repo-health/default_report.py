@@ -2,7 +2,7 @@
 """Default repo health report generator (Python 3 standard library only).
 
 Usage: default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
-                         [--flow-snapshot FILE [--week-json FILE] [--stuck-after-days N]
+                         [--flow-snapshot FILE [--week-json FILE] [--history FILE] [--issue-label LABEL] [--stuck-after-days N]
                           [--exclude-author-reviews] [--docs-url URL]]
 
 Inspects the checked-out repository with simple, deterministic, language-agnostic checks and
@@ -234,11 +234,12 @@ def _load(name, path):
     return module
 
 
-def flow_report(report, snapshot, options, docs_url=DOCS_URL):
-    """The Markdown report with headline, two scores, delivery flow, blockages, quality and stability, and the week document."""
+def flow_report(report, snapshot, options, docs_url=DOCS_URL, history=None):
+    """The Markdown report with headline, two scores, delivery flow, blockages, quality and stability, and the week document.
+    `history` is the saved list of the report's earlier issues (delivery_flow.load_history), for the stored weeks."""
     flow = _load("delivery_flow", HERE / "delivery_flow.py")
     escape = _load("eip_markdown", HERE.parents[1] / ".github" / "scripts" / "eip_markdown.py").md_escape
-    week = flow.analyse(snapshot, report, options)
+    week = flow.analyse(snapshot, report, options, history=history)
     # The issue body must stay under the 60,000-byte budget of publish-repo-health.sh: long, heavily escaped titles
     # shorten the pull request lists (in the issue and the JSON alike) until it fits.
     for cap in (flow.MAX_LISTED, 10, 5, 0):
@@ -272,6 +273,8 @@ def main(argv):
     parser.add_argument("--stuck-after-days", type=int, default=5, help="an open pull request older than this is stuck (1 to 90)")
     parser.add_argument("--exclude-author-reviews", action="store_true", help="ignore reviews and verdicts by the author")
     parser.add_argument("--docs-url", default=DOCS_URL, help="the page the report links to for its rules")
+    parser.add_argument("--history", help="with --flow-snapshot: the earlier report issues that delivery_flow.py history saved")
+    parser.add_argument("--issue-label", default="repo-health", help="the label the earlier report issues carry (default repo-health)")
     args = parser.parse_args(argv[1:])
     try:
         report = build(pathlib.Path(args.repo).resolve())
@@ -279,8 +282,9 @@ def main(argv):
             write_details(report, pathlib.Path(args.details_dir))
         if args.flow_snapshot is not None and args.format == "markdown":
             flow = _load("delivery_flow", HERE / "delivery_flow.py")
-            options = flow.options_from(args.stuck_after_days, "", args.exclude_author_reviews)
-            body, week = flow_report(report, flow.load_snapshot(args.flow_snapshot), options, args.docs_url)
+            options = flow.options_from(args.stuck_after_days, "", args.exclude_author_reviews, issue_label=args.issue_label)
+            body, week = flow_report(report, flow.load_snapshot(args.flow_snapshot), options, args.docs_url,
+                                     history=flow.load_history(args.history))
             if args.week_json:
                 out = pathlib.Path(args.week_json)
                 out.parent.mkdir(parents=True, exist_ok=True)
