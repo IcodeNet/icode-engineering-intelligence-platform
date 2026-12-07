@@ -220,7 +220,7 @@
   },
   "generatedAt": "2026-11-23T06:17:00Z",
   "headline": [
-    "Delivery health is 44/100 (red): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes.",
+    "Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes. Quality and stability took 10 points off: 8.3% of runs passed only after a failed first attempt and 1 revert merged.",
     "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @… to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
     "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
   ],
@@ -259,7 +259,7 @@
   },
   "limits": {
     "apiBudget": 300,
-    "apiCalls": 46,
+    "apiCalls": 49,
     "available": true,
     "incomplete": [],
     "listCap": 20,
@@ -268,23 +268,14 @@
   "quality": {
     "available": true,
     "ci": {
-      "all": {
-        "average": 79.0,
-        "averageWeeks": 4,
-        "better": false,
-        "direction": "down",
-        "passedFirstTime": 9,
-        "runs": 13,
-        "thisWeek": 69.0
-      },
       "defaultBranch": {
         "average": 88.0,
         "averageWeeks": 4,
         "better": false,
         "direction": "down",
-        "passedFirstTime": 2,
+        "passedFirstTime": 3,
         "runs": 4,
-        "thisWeek": 50.0
+        "thisWeek": 75.0
       },
       "failedCount": 2,
       "failedThisWeek": [
@@ -306,15 +297,16 @@
           "workflow": "CI"
         }
       ],
+      "forkRunsLeftOut": 2,
       "partial": false,
       "pullRequests": {
         "average": 75.0,
         "averageWeeks": 4,
         "better": null,
         "direction": "steady",
-        "passedFirstTime": 7,
-        "runs": 9,
-        "thisWeek": 78.0
+        "passedFirstTime": 6,
+        "runs": 8,
+        "thisWeek": 75.0
       },
       "readFrom": {
         "defaultBranch": null,
@@ -329,6 +321,7 @@
         "noBaseline": 1,
         "withResults": 2
       },
+      "existing": 7,
       "fixed": {
         "average": 0.5,
         "averageWeeks": 2,
@@ -361,22 +354,32 @@
         }
       ]
     },
-    "pointsOff": 24,
-    "rerunPassed": {
+    "flaky": {
       "byWorkflow": [
         {
-          "count": 2,
+          "count": 1,
           "workflow": "CI"
         }
       ],
-      "count": {
-        "average": 0.2,
+      "finishedThisWeek": 12,
+      "partial": false,
+      "ratePercent": {
+        "average": 6.2,
         "averageWeeks": 4,
         "better": false,
         "direction": "up",
-        "thisWeek": 2
+        "thisWeek": 8.3
       },
-      "partial": false,
+      "restartedCount": 1,
+      "restartedThisWeek": [
+        {
+          "attempt": 2,
+          "pullRequest": null,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9004",
+          "where": "default-branch",
+          "workflow": "CI"
+        }
+      ],
       "thisWeek": [
         {
           "attempt": 2,
@@ -387,17 +390,12 @@
           "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7041",
           "where": "pull-request",
           "workflow": "CI"
-        },
-        {
-          "attempt": 2,
-          "pullRequest": null,
-          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9004",
-          "where": "default-branch",
-          "workflow": "CI"
         }
       ],
-      "thisWeekCount": 2
+      "thisWeekCount": 1,
+      "uncheckedCount": 0
     },
+    "pointsOff": 10,
     "reverts": {
       "count": {
         "average": 0.0,
@@ -441,32 +439,21 @@
           "rule": "dependency-left-open"
         },
         {
-          "count": 69,
-          "explanation": "−10: 69% of this week's finished workflow runs passed first time, under 80%",
-          "points": 10,
-          "rule": "ci-unreliable"
-        },
-        {
-          "count": 2,
-          "explanation": "−4: 2 workflow runs passed only when run again on the same commit (2 points each, at most 10)",
-          "points": 4,
-          "rule": "flaky-run"
+          "count": 1,
+          "explanation": "−5: 1 of this week's finished runs (8.3%) passed only after a failed first attempt, over 2%",
+          "percent": 8.3,
+          "points": 5,
+          "rule": "flaky-runs"
         },
         {
           "count": 1,
           "explanation": "−5: 1 revert merged this week (5 points each, at most 15)",
           "points": 5,
           "rule": "reverted"
-        },
-        {
-          "count": 1,
-          "explanation": "−5: the pull requests merged this week added more new EIP findings than they fixed",
-          "points": 5,
-          "rule": "findings-growing"
         }
       ],
-      "light": "red",
-      "score": 44
+      "light": "amber",
+      "score": 58
     },
     "hygiene": {
       "light": "amber",
@@ -474,16 +461,21 @@
     }
   },
   "settings": {
-    "ciPassRate": {
-      "amberUnderPercent": 80,
-      "minimumRuns": 5,
-      "redUnderPercent": 60
-    },
     "cycleBands": {
       "goodUnderWorkingHours": 120,
       "greatUnderHours": 24
     },
     "excludeAuthorReviews": false,
+    "qualityRules": {
+      "defaultBranchMinimumRuns": 5,
+      "defaultBranchUnderPercent": 85,
+      "findingsNetAtLeast": 3,
+      "findingsNetSharePercent": 20,
+      "flakyMinimumRuns": 10,
+      "flakyOverPercent": 2,
+      "pullRequestsMinimumRuns": 10,
+      "pullRequestsUnderPercent": 60
+    },
     "reviewArtifact": "eip-run-summary",
     "reviewWaitHours": 24,
     "smallPullRequestUnderLines": 400,

@@ -110,21 +110,41 @@
           "description": "A pull request with fewer lines changed than this is small (400).",
           "type": "integer"
         },
-        "ciPassRate": {
-          "description": "Since 1.1. The CI pass rate thresholds of the quality rules.",
+        "qualityRules": {
+          "description": "Since 1.1. The thresholds of the quality rules; each is EIP's own choice (reporting/repo-health/README.md says what informed it).",
           "type": "object",
           "additionalProperties": true,
           "properties": {
-            "amberUnderPercent": {
-              "description": "Under this share of runs passing first time, the ci-unreliable rule applies (80).",
+            "defaultBranchUnderPercent": {
+              "description": "ci-default-branch applies under this share of default branch runs passing first time (85).",
               "type": "integer"
             },
-            "redUnderPercent": {
-              "description": "Under this share, the ci-very-unreliable rule applies instead (60).",
+            "defaultBranchMinimumRuns": {
+              "description": "... with at least this many finished default branch runs (5).",
               "type": "integer"
             },
-            "minimumRuns": {
-              "description": "The rules apply only with at least this many finished runs in the week (5).",
+            "pullRequestsUnderPercent": {
+              "description": "ci-pull-requests applies under this share of pull request runs passing first time (60).",
+              "type": "integer"
+            },
+            "pullRequestsMinimumRuns": {
+              "description": "... with at least this many finished pull request runs (10).",
+              "type": "integer"
+            },
+            "flakyOverPercent": {
+              "description": "flaky-runs applies over this share of finished runs that passed only after a failed first attempt (2).",
+              "type": "integer"
+            },
+            "flakyMinimumRuns": {
+              "description": "... with at least this many finished runs (10).",
+              "type": "integer"
+            },
+            "findingsNetAtLeast": {
+              "description": "findings-growing applies when new minus fixed EIP findings is at least this (3) ...",
+              "type": "integer"
+            },
+            "findingsNetSharePercent": {
+              "description": "... or at least this share, in per cent, of the findings already on the default branch (20).",
               "type": "integer"
             }
           }
@@ -186,7 +206,7 @@
                 ],
                 "properties": {
                   "rule": {
-                    "description": "Rule code: cycle-time-good, cycle-time-slow, nothing-merged, default-branch-failing, stuck, waiting-for-review, dependency-left-open, or (since 1.1) one of the quality rules ci-unreliable, ci-very-unreliable, flaky-run, reverted and findings-growing.",
+                    "description": "Rule code: cycle-time-good, cycle-time-slow, nothing-merged, default-branch-failing, stuck, waiting-for-review, dependency-left-open, or (since 1.1) one of the quality rules ci-default-branch, ci-pull-requests, flaky-runs, reverted and findings-growing.",
                     "type": "string"
                   },
                   "points": {
@@ -194,12 +214,16 @@
                     "type": "integer"
                   },
                   "count": {
-                    "description": "How many items the rule counted; for ci-unreliable and ci-very-unreliable, the share of runs that passed first time, in per cent.",
+                    "description": "How many items the rule counted: for ci-default-branch and ci-pull-requests the finished runs, for flaky-runs the flaky runs, for findings-growing the net growth (new minus fixed).",
                     "type": "integer"
                   },
                   "explanation": {
                     "description": "The deduction in one short sentence, for example '−10: 2 pull requests open longer than 5 days (5 points each, at most 25)'.",
                     "type": "string"
+                  },
+                  "percent": {
+                    "description": "Since 1.1. The share in per cent that a rate rule (ci-default-branch, ci-pull-requests, flaky-runs) measured; absent for the other rules.",
+                    "type": "number"
                   }
                 }
               }
@@ -446,7 +470,7 @@
       }
     },
     "quality": {
-      "description": "Since 1.1. Quality and stability: CI pass rate, runs that passed only on a re-run, reverts, and EIP findings new versus fixed; null when the delivery data is missing. Its rules take points off Delivery health.",
+      "description": "Since 1.1. Quality and stability: CI pass rate, flaky runs, reverts, and EIP findings new versus fixed; null when the delivery data is missing. Its rules take points off Delivery health.",
       "type": [
         "object",
         "null"
@@ -455,7 +479,7 @@
       "required": [
         "available",
         "ci",
-        "rerunPassed",
+        "flaky",
         "reverts",
         "findings",
         "pointsOff"
@@ -466,7 +490,7 @@
           "type": "boolean"
         },
         "ci": {
-          "description": "The CI pass rate: the share of finished workflow runs that passed on their first attempt, in per cent; null when the runs could not be read.",
+          "description": "The CI pass rate: the share of finished runs (passed or failed; a run stopped and started again counts as passing; a run whose first attempt was not checked is left out) that passed on their first attempt, in per cent; null when the runs could not be read.",
           "type": [
             "object",
             "null"
@@ -647,7 +671,7 @@
               "type": "integer"
             },
             "partial": {
-              "description": "true when a run list stopped at its page limit (at most 300 default branch runs and 1,000 pull request runs are read) before the start of this week: the shares are measured on the runs read, and this week's counts are lower bounds.",
+              "description": "true when a run list stopped at its page limit inside this week, so this week's counts are lower bounds.",
               "type": "boolean"
             },
             "readFrom": {
@@ -670,34 +694,42 @@
                   ]
                 }
               }
+            },
+            "forkRunsLeftOut": {
+              "description": "Pull request runs on forks' branches this week, left out of every number (a fork's workflow can be changed by whoever opened the pull request); only the count is kept.",
+              "type": "integer"
             }
           }
         },
-        "rerunPassed": {
-          "description": "Runs that passed only after a re-run on the same commit (GitHub lists attempt 2 or more with a pass): usually a flaky test, a time-out or a service that was down; null when the runs could not be read.",
+        "flaky": {
+          "description": "Runs that passed only after a failed first attempt on the same commit (attempt 1 read through the API): usually a flaky test, a time-out or a service that was down; null when the runs could not be read.",
           "type": [
             "object",
             "null"
           ],
           "additionalProperties": true,
           "properties": {
-            "count": {
+            "ratePercent": {
               "$ref": "#/$defs/metric",
-              "description": "How many such runs per week."
+              "description": "Flaky runs as a share of the finished runs, in per cent, per week."
+            },
+            "thisWeekCount": {
+              "description": "Flaky runs this week.",
+              "type": "integer"
+            },
+            "finishedThisWeek": {
+              "description": "Finished runs this week that the share is measured on.",
+              "type": "integer"
             },
             "thisWeek": {
-              "description": "This week's runs, newest first, at most limits.listCap.",
+              "description": "This week's flaky runs, newest first, at most limits.listCap.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/run"
               }
             },
-            "thisWeekCount": {
-              "description": "How many this week.",
-              "type": "integer"
-            },
             "byWorkflow": {
-              "description": "This week's count per workflow, most first.",
+              "description": "This week's flaky runs per workflow, most first.",
               "type": "array",
               "items": {
                 "description": "One workflow.",
@@ -709,14 +741,29 @@
                     "type": "string"
                   },
                   "count": {
-                    "description": "Runs of it that passed only on a re-run.",
+                    "description": "Its flaky runs.",
                     "type": "integer"
                   }
                 }
               }
             },
+            "restartedThisWeek": {
+              "description": "Runs stopped (cancelled) and started again that then passed; they count as passing and take no points.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              }
+            },
+            "restartedCount": {
+              "description": "How many such runs this week.",
+              "type": "integer"
+            },
+            "uncheckedCount": {
+              "description": "Runs this week that passed on a later attempt whose first attempt was not checked (at most 20 are); left out of the shares.",
+              "type": "integer"
+            },
             "partial": {
-              "description": "true when this week's count is a lower bound, because a run list stopped at its page limit; earlier weeks that the lists do not cover in full have no count.",
+              "description": "true when this week's counts are lower bounds, because a run list stopped at its page limit inside this week.",
               "type": "boolean"
             }
           }
@@ -836,6 +883,13 @@
                   }
                 }
               }
+            },
+            "existing": {
+              "description": "The findings already on the default branch, from the newest review result read this week (Baseline.ExistingFindings); null when unknown.",
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           }
         },
@@ -962,7 +1016,7 @@
           ]
         },
         "incomplete": {
-          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable.",
+          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, attempts-not-checked, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable.",
           "type": "array",
           "items": {
             "type": "string",

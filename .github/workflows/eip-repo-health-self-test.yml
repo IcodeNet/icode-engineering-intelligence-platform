@@ -96,12 +96,13 @@ jobs:
           quality = week["quality"]
           assert quality["available"] is True, quality
           # EIP's own pull requests run CI, so the pass rate of the week's runs is read.
-          assert quality["ci"] is not None and isinstance(quality["ci"]["all"]["runs"], int), quality["ci"]
+          assert quality["ci"] is not None and isinstance(quality["ci"]["pullRequests"]["runs"], int), quality["ci"]
+          assert quality["flaky"] is not None and isinstance(quality["flaky"]["finishedThisWeek"], int), quality["flaky"]
           assert isinstance(quality["findings"]["available"], bool), quality["findings"]
           start = next(i for i, line in enumerate(body) if line.startswith("<!-- eip-repo-health-week "))
           assert body[start + 2] == "-->", "the hidden block is not three lines"
           assert json.loads(body[start + 1]) == week, "the hidden block differs from the artefact"
           print("ok: week numbers", week["schemaVersion"], "delivery", week["scores"]["delivery"]["score"],
                 "hygiene", week["scores"]["hygiene"]["score"], "API calls", week["limits"]["apiCalls"],
-                "CI runs", quality["ci"]["all"]["runs"], "findings", quality["findings"]["available"])
+                "CI runs", quality["flaky"]["finishedThisWeek"], "flaky", quality["flaky"]["thisWeekCount"], "findings", quality["findings"]["available"])
           PY
