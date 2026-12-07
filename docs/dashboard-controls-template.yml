@@ -29,7 +29,7 @@ jobs:
   controls:
     # Only edits of an issue that the github-actions app opened; the called workflow checks the rest.
     if: ${{ github.event.issue.user.login == 'github-actions[bot]' }}
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-controls.yml@<sha> # v1.8.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-controls.yml@<sha> # v1.9.0
     with:
       eip-ref: <sha>
       # Optional, when your callers have other names (the same values as in your dashboard issue caller):

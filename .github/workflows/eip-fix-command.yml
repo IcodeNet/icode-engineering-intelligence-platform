@@ -35,7 +35,7 @@ on:
         required: true
         type: string
       eip-version:
-        description: "Release tag of the EIP release whose prebuilt Review Host proposes the fixes, for example v1.8.0. It must be a release that includes ReviewHost --fix. Its checksum and build provenance are verified before it runs."
+        description: "Release tag of the EIP release whose prebuilt Review Host proposes the fixes, for example v1.9.0. It must be a release that includes ReviewHost --fix. Its checksum and build provenance are verified before it runs."
         required: true
         type: string
       artifact-prefix:

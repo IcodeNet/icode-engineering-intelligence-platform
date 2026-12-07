@@ -6,7 +6,7 @@
 # architecture (a matrix over linux-x64 and linux-arm64); the arm64 build runs on a GitHub-hosted arm64 runner (ubuntu-24.04-arm), so its
 # smoke test runs the binary natively. Each architecture has its own archive, SBOM, digests and attestations. Releases are immutable once published,
 # so this workflow attaches the assets to a draft release and publishes it afterwards. The workflow
-# runs when a version tag is created (the cut release workflow creates it after the owner's approval) and does the rest. A tag with a suffix (v1.8.0-rc.1) is published as a
+# runs when a version tag is created (the cut release workflow creates it after the owner's approval) and does the rest. A tag with a suffix (v1.9.0-rc.1) is published as a
 # pre-release. The version in the tag is the version the binary reports (--version, SARIF tool.driver.version,
 # the run stamp). The release notes are the tag's section of CHANGELOG.md when there is one, else generated notes.
 # The build is .github/scripts/build-release.sh, the SBOM is .github/scripts/generate-sbom.sh and its check is validate-sbom.sh; the
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag to build and release (for example v1.8.0). Run the workflow from the same tag (--ref <tag>). The release must not be published yet.
+        description: Version tag to build and release (for example v1.9.0). Run the workflow from the same tag (--ref <tag>). The release must not be published yet.
         required: true
         type: string
 
@@ -80,7 +80,7 @@ jobs:
             echo "::error::this workflow must run from refs/tags/${tag}, but ran from ${GITHUB_REF}. For a manual run, select the tag as the ref."
             exit 1
           fi
-          # A tag with a suffix after the version (v1.8.0-rc.1) is a pre-release.
+          # A tag with a suffix after the version (v1.9.0-rc.1) is a pre-release.
           if [[ "${tag}" == *-* ]]; then
             echo "prerelease=true" >> "${GITHUB_OUTPUT}"
           else
@@ -107,7 +107,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      # The tag names the version (v1.8.0 builds 1.8.0) and the tag commit is the build metadata, so
+      # The tag names the version (v1.9.0 builds 1.8.0) and the tag commit is the build metadata, so
       # `ReviewHost --version`, SARIF tool.driver.version and the run stamp carry the release version.
       - name: Publish self-contained single-file Review Host, package and checksum
         shell: bash

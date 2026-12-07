@@ -23,7 +23,7 @@ It runs through the opt-in reusable workflow `.github/workflows/eip-fix-command.
 1. **Review workflow.** The repository runs the EIP review on pull requests ([workflow template](workflow-template.yml)), so each head commit has a `findings.json` artefact.
 2. **Policy.** The policy file on the default branch sets `ai.enabled: true` and `ai.autofix.enabled: true`, the provider and model, and the allow-lists of [AI governance](ai-providers.md#governance) (`ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`: which providers, models and endpoint hosts may be called). See [Turn it on in the policy](#turn-it-on-in-the-policy) and [Which policy applies](#which-policy-applies).
 3. **Secrets.** Store the key of the provider that the policy names as a repository secret (the same names as for the review, see [AI providers](ai-providers.md)).
-4. **Caller workflow.** Copy [`fix-command-template.yml`](fix-command-template.yml) to `.github/workflows/eip-fix-command.yml`. Pin the full commit SHA of an EIP release tag that includes `eip-fix-command.yml` (1.8.0 or later; the template names `v1.8.0`) in `uses:` and `eip-ref`, and set `eip-version` to that tag. Every job checks that `eip-ref` is that tag's commit. The workflow downloads that release's prebuilt Review Host and verifies its checksum and its build provenance before it runs: a signed record (a GitHub attestation) that EIP's own release workflow built that exact file from that tag's commit, so a file swapped after the release is refused.
+4. **Caller workflow.** Copy [`fix-command-template.yml`](fix-command-template.yml) to `.github/workflows/eip-fix-command.yml`. Pin the full commit SHA of an EIP release tag that includes `eip-fix-command.yml` (1.8.0 or later; the template names `v1.9.0`) in `uses:` and `eip-ref`, and set `eip-version` to that tag. Every job checks that `eip-ref` is that tag's commit. The workflow downloads that release's prebuilt Review Host and verifies its checksum and its build provenance before it runs: a signed record (a GitHub attestation) that EIP's own release workflow built that exact file from that tag's commit, so a file swapped after the release is refused.
 5. **Push ruleset.** Protect `.github/workflows/**` with a push ruleset, as for the baseline command ([who can run a command](baseline-decisions.md#who-can-run-a-command)): it closes the routes by which a pull request could supply its own review run.
 
 ### Inputs and secrets
@@ -31,7 +31,7 @@ It runs through the opt-in reusable workflow `.github/workflows/eip-fix-command.
 | Input | Default | Meaning |
 |-------|---------|---------|
 | `eip-ref` | (required) | Full commit SHA of the EIP release tag that `eip-version` names. The job refuses any other commit |
-| `eip-version` | (required) | Release tag, for example `v1.8.0`, whose prebuilt Review Host proposes the fixes |
+| `eip-version` | (required) | Release tag, for example `v1.9.0`, whose prebuilt Review Host proposes the fixes |
 | `artifact-prefix` | `eip` | The review workflow's `artifact-prefix`; findings come from `<prefix>-findings`, and the run uploads `<prefix>-fix-proposals` and `<prefix>-fix-summary` |
 | `review-workflow` | `.github/workflows/eip-review.yml` | Path of the caller workflow that runs the EIP review; only its runs count |
 | `policy-path` | `.github/eip/policy.yml` | The repository policy file, read from the default branch's head commit only |

@@ -8,7 +8,7 @@ To keep one living issue that is edited in place instead of a new issue each wee
 
 ## Set up in two minutes
 
-The reusable workflow ships in EIP 1.7.0; pin that release or a later one.
+The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality and stability sections and the two scores need 1.9.0 or later, whose workflow asks for the four permissions below.
 
 1. Copy [`docs/repo-health-template.yml`](../../docs/repo-health-template.yml) into your repository as `.github/workflows/repo-health.yml`:
 
@@ -28,14 +28,14 @@ The reusable workflow ships in EIP 1.7.0; pin that release or a later one.
 
    jobs:
      repo-health:
-       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.8.0
+       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.9.0
        with:
          eip-ref: <sha>
    ```
 
-2. Pin the release. Open the [Releases page](https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases), take the tag of the latest release (for example `v1.8.0`), and get its commit SHA:
+2. Pin the release. Open the [Releases page](https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases), take the tag of the latest release (for example `v1.9.0`), and get its commit SHA:
 
-       gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.8.0 --jq .object.sha
+       gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.9.0 --jq .object.sha
 
    EIP release tags point straight at their commit, so this prints the 40-character commit SHA. Put that SHA in place of both `<sha>` (after `@` on the `uses:` line and in `eip-ref`), and, when you pin a later release than the one in the comment, put its tag in the comment. Both `<sha>` values must be the same.
 3. Commit and push to the default branch.

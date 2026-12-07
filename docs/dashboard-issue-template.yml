@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   dashboard:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.8.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.9.0
     with:
       eip-ref: <sha>
       # Optional. Also keep the controls issue, a list of checkboxes beside the status issue (off by default; a tick
