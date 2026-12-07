@@ -68,3 +68,11 @@ The policy is YAML. The base file is [review-host/policy/policy.yml](../../revie
 ## Capabilities that are planned
 
 Planned work is listed in the [roadmap](../roadmap.md), and pages mark it as planned wherever it matters. The leadership dashboard across repositories is delivered: see [Dashboard aggregate](../dashboard-aggregate.md).
+
+## Where these pages come from
+
+The folder [docs/wiki](.) in the repository is the source of this wiki. The Wiki tab is a published copy: the workflow [`eip-wiki-publish.yml`](../../.github/workflows/eip-wiki-publish.yml) copies `docs/wiki` to it after every merge to `master` that changes `docs/wiki`, and can also be run by hand from the Actions tab. Each publish overwrites every page and deletes pages that `docs/wiki` no longer has, so an edit made in the Wiki tab is lost. To change a page, open a pull request that changes `docs/wiki`.
+
+When the pages are copied, a link to another wiki page becomes the page name without `.md`, and a link to any other file of the repository becomes a full link to that file on `master`. The menu beside each page (`_Sidebar.md`) is built from the page list unless `docs/wiki` has its own. Each wiki commit names the repository commit it was published from.
+
+GitHub creates the wiki's own git repository only when its first page is saved. If the workflow fails with "The wiki repository could not be cloned", open the Wiki tab, click "Create the first page", save any text, then rerun the workflow.
