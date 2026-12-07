@@ -36,6 +36,8 @@ may not work in the wiki, or a link shown as code changes:
     rewritten;
   - a backtick escaped with a backslash is read as the start of inline code, so a real link between it and a later
     backtick on the same line is not rewritten;
+  - after either of the two cases above, the later backticks on the line pair one along (a closing backtick is read as
+    an opening one), so a real link between two later pieces of inline code on that line is not rewritten either;
   - a reference-style image (![text][label] with its target on a [label]: line): the [label]: line becomes a blob link (the
     GitHub page of the file) instead of a raw link (the file itself), so the image does not show.
 

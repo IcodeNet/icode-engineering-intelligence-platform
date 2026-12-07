@@ -180,6 +180,16 @@ class LinkRewritingEdges(unittest.TestCase):
         # With no later backtick on the line nothing pairs with it, so the link is rewritten.
         self.assertEqual(self.rewrite("An escaped \\` backtick, then [f](FAQ.md)"), "An escaped \\` backtick, then [f](FAQ)")
 
+    def test_an_escaped_backtick_moves_the_pairing_of_later_backticks_so_a_later_link_is_kept(self):
+        # The escaped backtick pairs with the opening backtick of `x`, so the closing one of `x` opens a span up to `y`.
+        text = "An escaped \\` a, `x` then [f](FAQ.md) and `y`"
+        self.assertEqual(self.rewrite(text), text)
+
+    def test_inline_code_across_a_line_break_moves_the_pairing_so_a_later_link_is_kept(self):
+        # The closing backtick of the span from the line before opens a span on this line, up to the backtick of `z`.
+        text = "Use `code that\nends` here [f](FAQ.md) and `z`"
+        self.assertEqual(self.rewrite(text), text)
+
     def test_a_reference_style_image_is_a_known_limit_and_gets_a_blob_link(self):
         self.assertEqual(self.rewrite("![flow][f]\n\n[f]: ../images/flow.png"),
                          f"![flow][f]\n\n[f]: {BASE}/blob/master/docs/images/flow.png")
