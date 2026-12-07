@@ -19,7 +19,7 @@ public enum PreMergeCheckResult
 /// <summary>One row of the "Pre-merge checks" block: the check, its result and one short sentence that says why.</summary>
 public sealed record PreMergeCheck(string Name, PreMergeCheckResult Result, string Why);
 
-/// <summary>The rows of the "Pre-merge checks" block, one per enabled <c>prHygiene</c> rule, in the order title, description, linked work item.</summary>
+/// <summary>The rows of the "Pre-merge checks" block, one per enabled <c>prHygiene</c> rule, in the order title, description, linked work item, linked issue.</summary>
 public sealed record PreMergeCheckList(IReadOnlyList<PreMergeCheck> Checks);
 
 /// <summary>

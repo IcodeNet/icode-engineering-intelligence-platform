@@ -109,6 +109,7 @@ Each entry names an area and a kind. What to do about each one:
 | `CustomRules` | `cap`, `timeout`, `truncated` | A custom rule hit a cap (matches per file, lines per file, findings in total), a time budget, or a line over 2,000 characters that was matched only up to that length. |
 | `Report.CallView` | `cap`, `skip` | No call view of the changed code is drawn: the change has more than 8 participants or 20 calls, more than 40 changed source files, 5,000 functions or 2,000,000 characters of source, or no call to or from a changed function resolves from what the caller's file declares. The diagram is display-only, so nothing else is affected; review a smaller change, or set `report.sequenceDiagram.enabled: false` to leave the view out. See [Call view of changed code](Policy-cookbook.md#call-view-of-changed-code). |
 | `Report.RelatedPullRequests` | `skip`, `timeout`, `cap` | No related pull requests are listed: the checkout is shallow (set `fetch-depth` to `0`), the git history could not be read or was not read in time, or the base commit is not a commit id. A `cap` entry means the log stopped at 5,000 commits, so older related pull requests may be missing. The list is display-only, so nothing else is affected; set `report.relatedPullRequests.enabled: false` to leave it out. See [Related pull requests](Policy-cookbook.md#related-pull-requests). |
+| `PrHygiene.LinkedIssue` | `skip`, `timeout`, `cap` | The [linked issue state](Policy-cookbook.md#linked-issue-state) check could not read a linked issue, so it raised no finding for it. The entry reads `linked-issue: #123 not checked (<reason code>)`; the codes are in [Why does the linked issue check say not run?](#why-does-the-linked-issue-check-say-not-run). |
 | `AI` | `truncated` | The diff was cut to `ai.costBudgetPerRun`, the pull request text was cut to its length limit, or the reply stopped at `ai.maxTokens`. The AI review is advisory and did not see the rest. |
 
 Entries from the same area are not repeated: an identical entry is listed once. At most 50 entries are listed, the last one included. When more distinct limits were recorded, the first 49 in the order of the table's areas (sorted by area, kind and detail) are listed and the last entry, in the area `Limits`, says how many were left out.
@@ -169,6 +170,21 @@ The EIP repository is private, or in an organisation that the run's token cannot
 - The log says `disabled in policy`: set `ai.enabled: true` in a complete `ai` section.
 - HTTP 404 `DeploymentNotFound` (`http-404`): set the `azure-ai-deployment` secret or `ai.deployment` to your deployment name.
 - A configuration warning `Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set`: pass `azure-storage-connection-string`. The upload needs both `persistence.enabled: true` and the connection string; with persistence off the host logs that the connection string is ignored.
+
+## Why does the linked issue check say not run?
+
+The `Linked issue state` row of the Pre-merge checks table shows `not run` with "The issue could not be read, so the check did not decide." when the [linked issue state](Policy-cookbook.md#linked-issue-state) check (`prHygiene.linkedIssue`) raised no finding but could not read at least one issue that the pull request closes. Analysis limits names each such issue with a reason code, for example `linked-issue: #123 not checked (api-unavailable)`. None of these is a finding, so none fails a merge.
+
+| Reason code | What happened | What to do |
+|-------------|---------------|------------|
+| `api-unavailable` | GitHub answered with a status of 500 or more or another unexpected status, the network failed, the answer was larger than 2 MB or was not an issue, or the run does not name its repository (`GITHUB_REPOSITORY` is not set). | Run the review again later; check [GitHub's status page](https://www.githubstatus.com/) when it repeats. |
+| `rate-limited` | GitHub answered 429 (too many requests), or 403 (forbidden) with a rate-limit header: the token has used up its API requests for now. | Run the review again after the limit resets, usually within the hour. |
+| `timeout` | The 10-second limit for reading all the linked issues of the run ran out before this issue was read. | Run the review again; close fewer issues from one pull request. |
+| `no-token` | No token reached the Review Host (`EIP_ISSUES_TOKEN` is not set), for example in a local run, or the issues were not read by the host. | In a workflow nothing is needed: the reusable workflow and the composite action pass the run's token on pull request runs. Locally, set `EIP_ISSUES_TOKEN` to a token that can read the issues. |
+| `no-access` | The token may not read the issue: GitHub answered 401 (unauthorised) or 403 (forbidden) without a rate-limit header, or 404 (not found) for an issue in another repository without the `issues-token` secret, which is also GitHub's answer for a private repository the token cannot see. | With the composite action, grant `issues: read` to the caller's job. For another private repository, pass `issues-token` with **Issues: read** on it ([Issues token](../cross-repo-consumption.md#9-optional-secrets-ai-and-persistence)). |
+| `cap-reached` | The pull request closes more than 5 issues; the check reads the first 5 by their place in the title and description, and lists how many it left out. | Close at most 5 issues from one pull request, or accept that the rest are not checked. |
+
+A 404 for an issue in this repository is not a reason code: GitHub answered that the issue does not exist, so it is the finding `PrHygiene-LinkedIssueNotFound`.
 
 ## AI review reason codes
 

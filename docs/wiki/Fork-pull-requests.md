@@ -13,6 +13,10 @@ A pull request from a fork runs with a read-only token and no secrets, so the re
 
 It reports no check and never gates.
 
+## Checks that read GitHub during the review
+
+The [linked issue state](Policy-cookbook.md#linked-issue-state) check (`prHygiene.linkedIssue`) reads the issues a pull request closes through the GitHub REST API. The read-only token of a fork pull request can read the issues of the base repository, so the check runs unchanged on a fork pull request. A fork pull request gets no secrets, so the optional `issues-token` secret does not reach it: an issue in another private repository is listed under Analysis limits as `no-access` (the token may not read it) instead of being checked, and the row of the Pre-merge checks table shows `not run` when no other problem was found ([Why does the linked issue check say not run?](Troubleshooting.md#why-does-the-linked-issue-check-say-not-run)).
+
 ## Caller template
 
 Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, and use the same `artifact-prefix` as the review workflow. When the review workflow sets `comment-key`, set the same `comment-key` here, so the fork comment carries the review's marker. The script checks that `eip-ref` is a 40-character SHA or a release tag that starts with `v` and a digit. The checkout has already fetched the ref by then, so this is a consistency check on a trusted caller input, not a guard.

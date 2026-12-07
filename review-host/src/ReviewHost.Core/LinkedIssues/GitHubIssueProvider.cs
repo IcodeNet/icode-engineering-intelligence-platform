@@ -1,0 +1,262 @@
+// Reads one GitHub issue through the REST API for the prHygiene.linkedIssue rule. The token is used only as the Authorization header.
+
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using ReviewHost.Contracts;
+
+namespace ReviewHost.Core;
+
+/// <summary>A GitHub token for the issues API. Never logged or serialised: <see cref="ToString"/> is a fixed text, and the value only sets the <c>Authorization</c> header.</summary>
+public sealed class GitHubIssueToken
+{
+    internal string Value { get; }
+
+    internal GitHubIssueToken(string value) => Value = value;
+
+    /// <summary>A fixed text, so a token that reaches a log line or an exception message by string interpolation shows no value.</summary>
+    public override string ToString() => "GitHubIssueToken(redacted)";
+
+    /// <summary>A token from a value, or null when the value is null or blank.</summary>
+    public static GitHubIssueToken? From(string? value) => string.IsNullOrWhiteSpace(value) ? null : new GitHubIssueToken(value.Trim());
+
+    internal void ApplyTo(HttpRequestMessage request) =>
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Value);
+}
+
+/// <summary>
+/// The tokens of the linked issue check. <see cref="RunToken"/> (<c>EIP_ISSUES_TOKEN</c>, the workflow run's own <c>github.token</c>) reads this repository and
+/// public ones; <see cref="OtherToken"/> (<c>EIP_ISSUES_OTHER_TOKEN</c>, the optional <c>issues-token</c> secret or input) reads issues in other private repositories.
+/// </summary>
+public sealed record GitHubIssueTokens(GitHubIssueToken? RunToken, GitHubIssueToken? OtherToken)
+{
+    /// <summary>The variable that carries the run token.</summary>
+    public const string RunTokenVariable = "EIP_ISSUES_TOKEN";
+    /// <summary>The variable that carries the <c>issues-token</c> secret.</summary>
+    public const string OtherTokenVariable = "EIP_ISSUES_OTHER_TOKEN";
+
+    /// <summary>
+    /// Reads both tokens from the environment and then removes the two variables from the process environment, so no check that runs later
+    /// (a plugin, the AI review) can read them.
+    /// </summary>
+    public static GitHubIssueTokens TakeFromEnvironment()
+    {
+        var tokens = new GitHubIssueTokens(
+            GitHubIssueToken.From(Environment.GetEnvironmentVariable(RunTokenVariable)),
+            GitHubIssueToken.From(Environment.GetEnvironmentVariable(OtherTokenVariable)));
+        Environment.SetEnvironmentVariable(RunTokenVariable, null);
+        Environment.SetEnvironmentVariable(OtherTokenVariable, null);
+        return tokens;
+    }
+
+    /// <summary>A fixed text that names which tokens are set, never a value.</summary>
+    public override string ToString() => $"GitHubIssueTokens(run: {(RunToken != null ? "set" : "not set")}, other: {(OtherToken != null ? "set" : "not set")})";
+}
+
+/// <summary>How the issues API answered one read.</summary>
+public enum GitHubIssueAnswerKind
+{
+    /// <summary>200 (OK) with a readable body.</summary>
+    Issue,
+    /// <summary>404 (not found): no such issue, or a private repository the token cannot see.</summary>
+    NotFound,
+    /// <summary>301 (moved permanently): the issue was transferred. The redirect is not followed.</summary>
+    Moved,
+    /// <summary>410 (gone): issues are turned off in that repository.</summary>
+    Gone,
+    /// <summary>403 or 429 with a rate-limit header (<c>x-ratelimit-remaining: 0</c> or <c>retry-after</c>), or any 429.</summary>
+    RateLimited,
+    /// <summary>401 (unauthorised) or 403 (forbidden) without a rate-limit header: the token may not read the issue.</summary>
+    NoAccess,
+    /// <summary>500 or more, another status, a network failure, an answer over the size cap or a body that is not an issue.</summary>
+    Unavailable,
+    /// <summary>The time limit cancelled the read.</summary>
+    TimedOut
+}
+
+/// <summary>One answer of the issues API: its kind and, for <see cref="GitHubIssueAnswerKind.Issue"/>, the facts of the issue.</summary>
+public sealed record GitHubIssueAnswer(GitHubIssueAnswerKind Kind, LinkedIssueFacts? Issue = null);
+
+/// <summary>Reads one issue. <see cref="GitHubIssueProvider"/> is the REST API implementation.</summary>
+public interface IGitHubIssueReader
+{
+    /// <summary>Reads issue <paramref name="number"/> of <paramref name="owner"/>/<paramref name="repo"/> with <paramref name="token"/>. Never throws: every failure is an answer kind.</summary>
+    Task<GitHubIssueAnswer> GetIssueAsync(string owner, string repo, int number, GitHubIssueToken token, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Reads issues through <c>GET /repos/&lt;org&gt;/&lt;repo&gt;/issues/&lt;number&gt;</c> of the GitHub REST API at the run's API base URL (<c>GITHUB_API_URL</c>,
+/// default <c>https://api.github.com</c>, so GitHub Enterprise Server works too). No other endpoint is called. Redirects are not followed, an answer is read up to
+/// <see cref="PrHygieneLimits.MaxIssueResponseBytes"/> bytes, and only the state, the close reason, the labels and the <c>pull_request</c> field are kept.
+/// The token goes only into the <c>Authorization</c> header of the request; no message of this class holds it.
+/// </summary>
+public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
+{
+    /// <summary>The API base URL when <c>GITHUB_API_URL</c> is not set.</summary>
+    public const string DefaultApiBaseUrl = "https://api.github.com";
+
+    private readonly HttpClient _httpClient;
+    private readonly Uri _apiBase;
+    private readonly int _maxResponseBytes;
+
+    /// <param name="handler">The HTTP handler; tests pass an in-process one. Null uses a handler that does not follow redirects.</param>
+    /// <param name="apiBaseUrl">The API base URL; null, blank or not an absolute http(s) URL uses <see cref="DefaultApiBaseUrl"/>.</param>
+    /// <param name="maxResponseBytes">The largest answer read, in bytes.</param>
+    public GitHubIssueProvider(HttpMessageHandler? handler = null, string? apiBaseUrl = null, int maxResponseBytes = PrHygieneLimits.MaxIssueResponseBytes)
+    {
+        _httpClient = handler == null
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+            : new HttpClient(handler, disposeHandler: false);
+        // The caller's time limit cancels a read; the client's own timeout stays out of the way.
+        _httpClient.Timeout = Timeout.InfiniteTimeSpan;
+        _apiBase = ParseBase(apiBaseUrl);
+        _maxResponseBytes = maxResponseBytes;
+    }
+
+    /// <summary>The API base URL in use, with no trailing slash.</summary>
+    public string ApiBaseUrl => _apiBase.ToString().TrimEnd('/');
+
+    private static Uri ParseBase(string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)
+            && Uri.TryCreate(value.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+            return uri;
+        return new Uri(DefaultApiBaseUrl + "/");
+    }
+
+    /// <inheritdoc />
+    public async Task<GitHubIssueAnswer> GetIssueAsync(string owner, string repo, int number, GitHubIssueToken token, CancellationToken cancellationToken)
+    {
+        var url = new Uri(_apiBase, $"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{number.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            token.ApplyTo(request);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+            request.Headers.UserAgent.ParseAdd("EIP-ReviewHost/1.0");
+
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            switch (status)
+            {
+                case 200:
+                    break;
+                case 301:
+                    return new GitHubIssueAnswer(GitHubIssueAnswerKind.Moved);
+                case 404:
+                    return new GitHubIssueAnswer(GitHubIssueAnswerKind.NotFound);
+                case 410:
+                    return new GitHubIssueAnswer(GitHubIssueAnswerKind.Gone);
+                case 429:
+                    return new GitHubIssueAnswer(GitHubIssueAnswerKind.RateLimited);
+                case 403:
+                    return new GitHubIssueAnswer(IsRateLimited(response) ? GitHubIssueAnswerKind.RateLimited : GitHubIssueAnswerKind.NoAccess);
+                case 401:
+                    return new GitHubIssueAnswer(GitHubIssueAnswerKind.NoAccess);
+                default:
+                    return new GitHubIssueAnswer(GitHubIssueAnswerKind.Unavailable);
+            }
+
+            var body = await ReadCappedAsync(response, cancellationToken).ConfigureAwait(false);
+            if (body == null)
+                return new GitHubIssueAnswer(GitHubIssueAnswerKind.Unavailable);
+            var facts = ParseIssue(body);
+            return facts == null
+                ? new GitHubIssueAnswer(GitHubIssueAnswerKind.Unavailable)
+                : new GitHubIssueAnswer(GitHubIssueAnswerKind.Issue, facts);
+        }
+        catch (OperationCanceledException)
+        {
+            return new GitHubIssueAnswer(GitHubIssueAnswerKind.TimedOut);
+        }
+        catch (HttpRequestException)
+        {
+            return new GitHubIssueAnswer(GitHubIssueAnswerKind.Unavailable);
+        }
+        catch (IOException)
+        {
+            return new GitHubIssueAnswer(GitHubIssueAnswerKind.Unavailable);
+        }
+    }
+
+    /// <summary>True when a 403 answer is a rate limit: <c>x-ratelimit-remaining</c> is 0, or a <c>retry-after</c> header is present.</summary>
+    internal static bool IsRateLimited(HttpResponseMessage response)
+    {
+        if (response.Headers.RetryAfter != null)
+            return true;
+        return response.Headers.TryGetValues("x-ratelimit-remaining", out var values)
+            && values.Any(v => v.Trim() == "0");
+    }
+
+    /// <summary>The body as bytes, or null when it is longer than the cap (by its Content-Length or by what was read).</summary>
+    private async Task<byte[]?> ReadCappedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (response.Content.Headers.ContentLength is { } length && length > _maxResponseBytes)
+            return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+                break;
+            if (buffer.Length + read > _maxResponseBytes)
+                return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    /// <summary>
+    /// The facts of an issue from the JSON of the issues API, or null when the body is not an issue object with <c>state</c> <c>open</c> or <c>closed</c>.
+    /// <c>state_reason</c> is kept as it came, null included; the title and the body are not read.
+    /// </summary>
+    internal static LinkedIssueFacts? ParseIssue(byte[] body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+            if (!root.TryGetProperty("state", out var stateEl) || stateEl.ValueKind != JsonValueKind.String)
+                return null;
+            var state = stateEl.GetString();
+            bool isOpen;
+            if (string.Equals(state, "open", StringComparison.OrdinalIgnoreCase))
+                isOpen = true;
+            else if (string.Equals(state, "closed", StringComparison.OrdinalIgnoreCase))
+                isOpen = false;
+            else
+                return null;
+
+            string? stateReason = null;
+            if (root.TryGetProperty("state_reason", out var reasonEl) && reasonEl.ValueKind == JsonValueKind.String)
+                stateReason = reasonEl.GetString();
+
+            var isPullRequest = root.TryGetProperty("pull_request", out var prEl) && prEl.ValueKind == JsonValueKind.Object;
+
+            var labels = new List<string>();
+            if (root.TryGetProperty("labels", out var labelsEl) && labelsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var label in labelsEl.EnumerateArray())
+                {
+                    if (label.ValueKind == JsonValueKind.String && label.GetString() is { } plain)
+                        labels.Add(plain);
+                    else if (label.ValueKind == JsonValueKind.Object && label.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String && nameEl.GetString() is { } name)
+                        labels.Add(name);
+                }
+            }
+            return new LinkedIssueFacts(isOpen, stateReason, isPullRequest, labels);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void Dispose() => _httpClient.Dispose();
+}

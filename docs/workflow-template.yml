@@ -84,4 +84,7 @@ jobs:
     #   # anthropic-api-key (ANTHROPIC_API_KEY) for anthropic.
     #   # Work-item context (businessContext.fetchFullContext): a token with Work Items: Read, mapped to EIP_AZURE_DEVOPS_PAT.
     #   azure-devops-pat: ${{ secrets.AZURE_DEVOPS_PAT }}
+    #   # Linked issue state (prHygiene.linkedIssue) for issues in other private repositories: a token with Issues: read on them.
+    #   # The run's own token already reads this repository's issues.
+    #   issues-token: ${{ secrets.EIP_ISSUES_READ_TOKEN }}
     #   openai-api-key: ${{ secrets.OPENAI_API_KEY }}

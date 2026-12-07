@@ -853,7 +853,7 @@ businessContext:
 
 ## PR hygiene
 
-`prHygiene` holds rules about the pull request itself: its title, its description and a linked issue or work item. Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
+`prHygiene` holds rules about the pull request itself: its title, its description, a linked issue or work item, and the state of the GitHub issues it closes ([Linked issue state](#linked-issue-state)). Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
 
 ```yaml
 prHygiene:
@@ -874,6 +874,10 @@ prHygiene:
     mode: off
     patterns: ['ACME-[0-9]+']
     severity: Major
+  linkedIssue:
+    mode: warning
+    allowedRepositories: ['acme-co/acme-platform']
+    requiredLabel: ready
 ```
 
 #### Modes
@@ -906,6 +910,7 @@ Write the value in lower case; the loader and the [policy schema](../../review-h
 | `linkedWorkItem.enabled` | Turns the linked work item rule on when `mode` is not set. | `false` |
 | `linkedWorkItem.patterns` | More reference forms, as .NET regular expressions, at most 10 of 500 characters. | None |
 | `linkedWorkItem.severity` | As `title.severity`. | `Minor` |
+| `linkedIssue.*` | The keys of the linked issue state check; see [Linked issue state](#linked-issue-state). | `mode` not set and `enabled` not true, so off |
 
 What each rule reports. Every finding has no file and a fixed message that never repeats the pull request text:
 
@@ -917,6 +922,7 @@ What each rule reports. Every finding has no file and a fixed message that never
 | `PrHygiene-DescriptionTooShort` | `PrHygiene-Description` | The description is not empty and shorter than `description.minLength`. |
 | `PrHygiene-DescriptionMissingLine` | `PrHygiene-Description` | One finding for each entry of `description.requiredLines` that no line of the description matches; the message names the entry. |
 | `PrHygiene-NoWorkItem` | `PrHygiene-WorkItem` | The title and the description reference no issue or work item. |
+| The eight linked issue findings, such as `PrHygiene-LinkedIssueClosed` | `PrHygiene-LinkedIssue` | A problem with an issue the pull request closes, or no closing reference; each finding is listed in [Linked issue state](#linked-issue-state). |
 
 How the rules read the pull request:
 
@@ -931,9 +937,69 @@ How the rules read the pull request:
 
 `businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
 
+### Linked issue state
+
+`prHygiene.linkedIssue` checks each GitHub issue that the pull request says it closes. A closing reference is a closing keyword (`Closes`, `Fixes` or `Resolves`, and their other forms `close`, `closed`, `fix`, `fixed`, `resolve` and `resolved`, in any case, optionally followed by a colon) and then `#123`, `acme-co/acme-platform#123` or a full issue URL such as `https://github.com/acme-co/acme-platform/issues/123`. A mention without a keyword, such as `see #12`, is not read, because a mention does not say the pull request delivers that issue. References inside HTML comments do not count. `linkedWorkItem` is a different check: it only asks whether any reference is there.
+
+The check passes when every issue it reads:
+
+- **exists** and is an issue, not a pull request (GitHub numbers issues and pull requests in one sequence, so `#12` can name either);
+- **is open**, including an issue that was closed and opened again, or, only when `allowClosedCompleted` is true, is closed as completed;
+- **is in this repository or in a repository of `allowedRepositories`**;
+- **carries `requiredLabel`**, when the policy sets one.
+
+```yaml
+prHygiene:
+  linkedIssue:
+    mode: warning                  # off (default), warning or error; see Modes
+    allowedRepositories: []        # more repositories whose issues count, as <org>/<repo>; this repository always counts
+    requiredLabel: null            # a label every linked issue must carry, for example ready; null checks no label
+    allowClosedCompleted: false    # true: an issue closed as completed also passes
+    requireClosingReference: true  # true: a pull request that closes no issue is a finding; false: it passes
+    severity: Minor
+```
+
+| Key | Meaning | Default |
+|-----|---------|---------|
+| `mode` | `off`, `warning` or `error`; see [Modes](#modes). `enabled: true` without `mode` also turns the check on, as for the other rules. | Not set, so off |
+| `allowedRepositories` | Repositories besides this one whose issues count, as `<org>/<repo>`, at most 20; case is ignored. GitHub is not asked about an issue in any other repository. | None |
+| `requiredLabel` | One label name that every linked issue must carry, matched without regard to case, at most 50 characters. `null` (or `~`, or an empty value) checks no label. | `null` |
+| `allowClosedCompleted` | Accept an issue closed as completed. Off by default, because a pull request rarely delivers work that is already done. | `false` |
+| `requireClosingReference` | Report a pull request that closes no issue. | `true` |
+| `severity` | As `title.severity`. | `Minor` |
+
+What it reports. Every finding has the rule `PrHygiene-LinkedIssue`, no file, and a fixed message that names only the reference (`#123`, or `<org>/<repo>#123` for another repository) and never the title, body or labels of the issue:
+
+| Finding id | When | Message |
+|------------|------|---------|
+| `PrHygiene-LinkedIssueMissing` | `requireClosingReference` is true and no closing reference is found | The pull request closes no issue. Add a closing reference such as 'Closes #123'. |
+| `PrHygiene-LinkedIssueNotFound` | GitHub answers 404 (not found): in this repository, or in another one read with the `issues-token` secret | Linked issue #123 does not exist or the run token cannot see it. |
+| `PrHygiene-LinkedIssueIsPullRequest` | The number is a pull request | #123 is a pull request, not an issue. |
+| `PrHygiene-LinkedIssueClosed` | The issue is closed and not accepted by `allowClosedCompleted`; the message gives GitHub's close reason in words | Linked issue #123 is closed (not planned). |
+| `PrHygiene-LinkedIssueMoved` | GitHub answers 301 (moved permanently): the issue was transferred to another repository; EIP does not follow the redirect | Linked issue #123 has moved to another repository. Reference it at its new place. |
+| `PrHygiene-LinkedIssueDisabled` | GitHub answers 410 (gone): issues are turned off in that repository | Issues are turned off in the repository of acme-co/acme-platform#123, so it cannot be a linked issue. |
+| `PrHygiene-LinkedIssueRepository` | The issue is in a repository outside this one and `allowedRepositories` | Linked issue acme-co/acme-legacy#123 is in a repository the policy does not allow (prHygiene.linkedIssue.allowedRepositories). |
+| `PrHygiene-LinkedIssueLabel` | The issue lacks `requiredLabel` | Linked issue #123 lacks the label 'ready' that the policy requires (prHygiene.linkedIssue.requiredLabel). |
+
+**The close reason.** GitHub's `state_reason` field says why an issue is in its state: `completed` (done), `not_planned` (will not be done), `duplicate`, or `reopened` (closed once and opened again, now open). The message writes them as completed, not planned, duplicate, or reason unknown. An issue closed before GitHub recorded reasons has no `state_reason` (`null`); EIP reads it as "closed, reason unknown", which never counts as completed. Older GitHub Enterprise Server versions do not have `duplicate` and report such an issue as `not_planned`; EIP takes the answer as it is.
+
+**How the issues are read.** The Review Host reads each issue with one call to the GitHub REST API, `GET /repos/<org>/<repo>/issues/<number>`, at the API address of the run (`GITHUB_API_URL`, so GitHub Enterprise Server works too), before any check runs. No other endpoint is called.
+
+- **Limits.** At most 5 issues per run (the first 5 by their place in the title and description), 10 seconds for all the calls together, and at most 2 MB read from one answer.
+- **Token.** The reusable workflow passes the run's own token, which `issues: write` of the workflow already allows to read issues, so callers need no new permission. A caller of the [composite action](../cross-repo-consumption.md#13-use-as-a-step) grants `issues: read` to its job. For issues in other private repositories, pass the optional `issues-token` secret or input ([Issues token](../cross-repo-consumption.md#9-optional-secrets-ai-and-persistence)). The token only goes into the `Authorization` header of those calls: it is removed from the environment before any check runs, and never reaches a plugin or an AI provider, a log line or an artefact.
+- **When GitHub cannot answer.** A status of 500 or more, a rate limit (429, or 403 with a rate-limit header), a time-out, a network failure, a missing token, or an issue the token cannot read gives **no finding**. The issue is listed under Analysis limits with a reason code, for example `linked-issue: #123 not checked (api-unavailable)`, and the row of the [Pre-merge checks](#pre-merge-checks) table shows `not run` with "The issue could not be read, so the check did not decide." The check never fails a merge because GitHub could not answer. The reason codes are explained in [Troubleshooting](Troubleshooting.md#why-does-the-linked-issue-check-say-not-run).
+- **A 404 in another repository.** GitHub answers 404 both for an issue that does not exist and for a private repository the token cannot see. In this repository, or with `issues-token`, that is the finding `PrHygiene-LinkedIssueNotFound`; in another repository without `issues-token` it is the reason code `no-access`.
+
+**Edge cases.**
+
+- **Fork pull requests.** The run token of a fork pull request is read-only, which is enough to read the issues of the base repository, so the check runs unchanged ([Fork pull requests](Fork-pull-requests.md)).
+- **Merge queue runs.** A merge queue run has no title or description, so the check does not run and the skip is listed under Analysis limits, as for the other `prHygiene` rules. The pull request run already decided.
+- **Edited description or issue.** The result changes only when the review runs again: add `edited` to the caller's `pull_request` types to recheck on a description edit. A label added or an issue closed later is seen at the next run.
+- **Long description.** References after the first 8,192 characters of the description are not seen, as for the other rules.
+
 ### Pre-merge checks
 
-When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
+When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
 
 ```yaml
 report:
@@ -946,7 +1012,7 @@ report:
 | `pass` | The rule ran and reported nothing. |
 | `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only), and either the rule is in `error` mode or the finding is not exempt under `gate.newFindingsOnly` and its severity is at or above `gate.failThreshold`. |
 | `warning` | The rule reported a problem that does not block the merge: the rule is in `warning` mode, the finding is below the threshold, the gate or the plugin is advisory only, or the finding is suppressed. |
-| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. |
+| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). |
 
 - **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.

@@ -20,11 +20,16 @@ public static class PreMergeChecksBuilder
     public const string DescriptionCheck = "PR description";
     /// <summary>Check name of <c>prHygiene.linkedWorkItem</c>.</summary>
     public const string WorkItemCheck = "Linked work item";
+    /// <summary>Check name of <c>prHygiene.linkedIssue</c>.</summary>
+    public const string LinkedIssueStateCheck = "Linked issue state";
+    /// <summary>The "Why" of the linked issue row when no finding was raised but at least one linked issue could not be read.</summary>
+    public const string LinkedIssueUndecidedWhy = "The issue could not be read, so the check did not decide.";
 
     /// <summary>
     /// The rows, or null when no <c>prHygiene</c> rule is on. <paramref name="findings"/> are every finding of the run, suppressed ones included.
     /// <paramref name="prTitle"/> only tells whether the run had pull request text; it is never shown. <paramref name="pluginStatus"/> is the PrHygiene plugin
     /// outcome (<c>success</c>, <c>failure</c> or <c>timeout</c>), or null when the plugin did not run (for example <c>plugins.enabled</c> turns it off).
+    /// <paramref name="linkedIssues"/> is what the host read for the linked issue rule; when the rule raised no finding and an issue was not read, its row is not run.
     /// </summary>
     public static PreMergeCheckList? Build(
         PrHygieneConfig config,
@@ -32,7 +37,8 @@ public static class PreMergeChecksBuilder
         string? prTitle,
         string? pluginStatus,
         GateConfig gate,
-        IReadOnlySet<string>? advisoryOnlyPluginNames = null)
+        IReadOnlySet<string>? advisoryOnlyPluginNames = null,
+        LinkedIssueLookup? linkedIssues = null)
     {
         if (!config.AnyEnabled)
             return null;
@@ -45,8 +51,21 @@ public static class PreMergeChecksBuilder
             checks.Add(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description), notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedWorkItem.Enabled)
             checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, "The title or description references an issue or work item.", notRun, findings, gate, advisoryOnlyPluginNames));
+        if (config.LinkedIssue.Enabled)
+        {
+            var row = Check(LinkedIssueStateCheck, PrHygieneSkill.LinkedIssueRule, LinkedIssuePassWhy(linkedIssues), notRun, findings, gate, advisoryOnlyPluginNames);
+            // No finding, but an issue was not read (or the host read none): the check did not decide, so the row must not say pass.
+            if (row.Result == PreMergeCheckResult.Pass && (linkedIssues == null || linkedIssues.AnyUndecided))
+                row = new PreMergeCheck(LinkedIssueStateCheck, PreMergeCheckResult.NotRun, LinkedIssueUndecidedWhy);
+            checks.Add(row);
+        }
         return new PreMergeCheckList(checks);
     }
+
+    private static string LinkedIssuePassWhy(LinkedIssueLookup? lookup) =>
+        lookup is { TotalReferences: 0 }
+            ? "The pull request closes no issue, and the policy does not require a closing reference."
+            : "Every linked issue was read and meets the policy.";
 
     /// <summary>Why every rule did not run, or null when the rules ran.</summary>
     internal static string? NotRunReason(string? prTitle, string? pluginStatus)
@@ -94,6 +113,14 @@ public static class PreMergeChecksBuilder
                 PrHygieneSkill.DescriptionTooShortId => "the description is shorter than the policy minimum",
                 PrHygieneSkill.DescriptionMissingLineId => count == 1 ? "the description lacks 1 required line" : $"the description lacks {count} required lines",
                 PrHygieneSkill.NoWorkItemId => "no issue or work item is referenced",
+                PrHygieneSkill.LinkedIssueMissingId => "the pull request closes no issue",
+                PrHygieneSkill.LinkedIssueNotFoundId => count == 1 ? "1 linked issue does not exist or cannot be seen" : $"{count} linked issues do not exist or cannot be seen",
+                PrHygieneSkill.LinkedIssueIsPullRequestId => count == 1 ? "1 closing reference names a pull request" : $"{count} closing references name pull requests",
+                PrHygieneSkill.LinkedIssueClosedId => count == 1 ? "1 linked issue is closed" : $"{count} linked issues are closed",
+                PrHygieneSkill.LinkedIssueMovedId => count == 1 ? "1 linked issue has moved to another repository" : $"{count} linked issues have moved to another repository",
+                PrHygieneSkill.LinkedIssueDisabledId => count == 1 ? "1 linked issue is in a repository with issues turned off" : $"{count} linked issues are in repositories with issues turned off",
+                PrHygieneSkill.LinkedIssueRepositoryId => count == 1 ? "1 linked issue is in a repository the policy does not allow" : $"{count} linked issues are in repositories the policy does not allow",
+                PrHygieneSkill.LinkedIssueLabelId => count == 1 ? "1 linked issue lacks the required label" : $"{count} linked issues lack the required label",
                 _ => "the rule reported a problem",
             });
         }

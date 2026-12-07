@@ -148,6 +148,20 @@ if (businessContext.Enabled && businessContext.FetchFullContext)
     }
 }
 
+// prHygiene.linkedIssue: the host reads the issues the pull request closes before any check runs, so the GitHub token stays here and never reaches a plugin.
+// Both token variables are read and removed from the environment first. Only counts are printed, never a token or issue text.
+var issueTokens = GitHubIssueTokens.TakeFromEnvironment();
+var linkedIssueRule = PolicyLoader.LoadPrHygiene(effectivePolicyPath).LinkedIssue;
+var prHygienePluginOn = !(PolicyLoader.LoadPluginConfig(effectivePolicyPath).TryGetValue(ReviewHost.Skills.PrHygieneSkill.PluginName, out var prHygieneOn) && !prHygieneOn);
+if (linkedIssueRule.Enabled && prHygienePluginOn && !string.IsNullOrWhiteSpace(prTitle))
+{
+    using var issueProvider = new GitHubIssueProvider(apiBaseUrl: Environment.GetEnvironmentVariable("GITHUB_API_URL"));
+    var linkedIssues = LinkedIssueLookupRunner.RunAsync(linkedIssueRule, prTitle, prBody, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), issueProvider, issueTokens)
+        .GetAwaiter().GetResult();
+    context = context with { LinkedIssues = linkedIssues };
+    Console.WriteLine($"Linked issues: {linkedIssues.TotalReferences} closing reference(s), {linkedIssues.References.Count(r => r.Status == LinkedIssueStatus.Read)} read, {linkedIssues.References.Count(r => r.Status == LinkedIssueStatus.NotChecked) + linkedIssues.ReferencesBeyondCap} not checked.");
+}
+
 // Optional config warnings (no step failure; report still generated).
 configWarnings.AddRange(PolicyDiagnostics.FeatureWarnings(effectivePolicyPath));
 
@@ -315,7 +329,8 @@ if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
             prTitle,
             pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status,
             gate,
-            advisoryOnlyPlugins)
+            advisoryOnlyPlugins,
+            context.LinkedIssues)
     };
 }
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.

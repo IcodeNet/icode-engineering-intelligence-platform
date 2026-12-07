@@ -71,7 +71,7 @@ A reader of 1.5 or earlier does not see `secret` and treats the finding as an or
 
 ## Findings that block at any severity
 
-A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true in `findings.json` (since 1.7). The pull request rules are the `prHygiene` rules `title`, `description` and `linkedWorkItem` ([PR hygiene](wiki/Policy-cookbook.md#pr-hygiene)); `error` mode means the policy sets `prHygiene.<rule>.mode: error`. `blocksAtAnySeverity` is present only when it is true and is a boolean.
+A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true in `findings.json` (since 1.7). The pull request rules are the `prHygiene` rules `title`, `description`, `linkedWorkItem` and `linkedIssue` ([PR hygiene](wiki/Policy-cookbook.md#pr-hygiene)); `error` mode means the policy sets `prHygiene.<rule>.mode: error`. `blocksAtAnySeverity` is present only when it is true and is a boolean.
 
 Such a finding fails a gating run whatever its severity: the severity test against `gate.failThreshold` (the lowest severity that fails the run) and the `gate.newFindingsOnly` exemption (which lets a finding already in the baseline pass) do not apply to it. It still does not block when the gate is advisory, when the finding is suppressed, or when `advisoryOnly` is true (for example `plugins.PrHygiene.advisoryOnly: true`). A finding of a rule in `warning` mode has `advisoryOnly` true instead and never blocks.
 
