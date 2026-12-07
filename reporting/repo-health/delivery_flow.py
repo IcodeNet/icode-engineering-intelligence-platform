@@ -62,7 +62,9 @@ REPO_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Characters that break a line or reorder text when shown: line and paragraph separators, NEL and the bidi controls.
-UNSAFE_IN_PATH = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+# Line breaks (C0 controls, NEL, the line and paragraph separators) and the characters that reorder text (the bidi
+# marks U+200E, U+200F and U+061C, the embeddings and overrides U+202A to U+202E, and the isolates U+2066 to U+2069).
+UNSAFE_IN_PATH = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]")
 
 DEPENDENCY_BOTS = {"dependabot[bot]", "dependabot-preview[bot]", "renovate[bot]", "renovate-bot"}
 DEPENDENCY_BRANCHES = ("dependabot/", "renovate/")
@@ -1552,7 +1554,7 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
     score = max(0, 100 - sum(d["points"] for d in deductions))
     doc["scores"]["delivery"] = {"score": score, "light": light(score), "deductions": deductions}
     fill_from_history(doc, stored)
-    doc["actions"], doc["actionsNotShown"] = analyse_actions(doc, stored)
+    doc["actions"], doc["actionsNotShown"] = analyse_actions(doc, stored, options.get("docs_url"))
     doc["headline"] = headline(doc, markdown=False)
     return strip_private(doc)
 
@@ -1991,7 +1993,14 @@ MAX_ACTIONS = 3  # actions shown a week, highest priority first
 MAX_ACTION_LINKS = 5  # links per action to pull requests, runs or an earlier report
 DELIVERY_FALL_POINTS = 15  # EIP's own choice: Delivery health this many points or more below its 4-week average ...
 DELIVERY_FALL_MIN_WEEKS = 2  # ... read from at least this many earlier weekly reports
-DECISIONS_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/baseline-decisions.md"
+DEFAULT_DOCS_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/reporting/repo-health/README.md"
+DECISIONS_PAGE = "../../docs/baseline-decisions.md"  # relative to the report's own page (the --docs-url of default_report.py)
+
+
+def decisions_url(docs_url=None):
+    """EIP's baseline decisions page, found from the report's own page the way the rules link is, so a mirror or a
+    pinned release that passes its own --docs-url links its own copy."""
+    return urllib.parse.urljoin(docs_url or DEFAULT_DOCS_URL, DECISIONS_PAGE)
 STUCK_SETTING = "`stuck-after-days` (the workflow setting, 5 days by default)"
 # The cycle time stages, and one concrete step for each when it is the slowest.
 STAGE_WORDS = {"coding": "coding (first commit to opening the pull request)",
@@ -2037,8 +2046,9 @@ ACTION_RULES = (
      "Find what let each reverted change through and add the test or check that would have caught it"),
     ("handle-new-findings", "Handle new EIP findings",
      "The pull requests merged this week brought at least 3 new EIP findings",
-     "Fix them, or record each one the team keeps with the `/eip accept` or `/eip dismiss` comment of the opt-in "
-     "[baseline decisions](../../docs/baseline-decisions.md) workflow"),
+     "Fix them, or record each one the team keeps with an `/eip accept` or `/eip dismiss` comment on its pull request "
+     "(the finding id is in the `Id` column of the EIP comment there); the commands work only once the repository has "
+     "turned on the opt-in [baseline command workflow](../../docs/baseline-decisions.md#caller-template)"),
     ("shorten-cycle-time", "Shorten the slowest stage",
      "The median cycle time is 5 working days (120 working hours) or more, the 'needs attention' band",
      "One concrete step for the slowest stage: coding, split the work into smaller pull requests; waiting for a first "
@@ -2100,7 +2110,7 @@ def places_text(item):
     return places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1]
 
 
-def analyse_actions(doc, stored):
+def analyse_actions(doc, stored, docs_url=None):
     """At most MAX_ACTIONS recommended actions from fixed rules (ACTION_RULES) over this week's numbers: the deductions,
     the blockages, the repeated issues and the trend of Delivery health. Each action has its stable code, its priority,
     one plain sentence of what to do, why (the number that triggered it, and whether the data was only partly read),
@@ -2177,8 +2187,7 @@ def analyse_actions(doc, stored):
             why += "; {} more {} again and again".format(plural(others, "workflow"), "fails" if others == 1 else "fail")
         add("fix-recurring-failure",
             "Find out why the workflow \"{}\" keeps failing and fix the cause, rather than running it again.".format(top["workflow"]),
-            why + ".", top["failures"], RECURRING_AT_LEAST, "failed runs", [run_link(run, top["workflow"]) for run in top["runs"]],
-            top["failures"])
+            why + ".", top["failures"], RECURRING_AT_LEAST, "failed runs", [run_link(run, top["workflow"]) for run in top["runs"]])
     if "flaky-runs" in taken:
         d = taken["flaky-runs"]
         flaky = q["flaky"] or {}
@@ -2192,23 +2201,23 @@ def analyse_actions(doc, stored):
     rates = [taken[rule] for rule in ("ci-default-branch", "ci-pull-requests") if rule in taken]
     if rates:
         ci = q["ci"] or {}
-        parts, links, total = [], [], 0
+        parts, links = [], []
         for rate in rates:
             default = rate["rule"] == "ci-default-branch"
-            parts.append("{}% of this week's {} on {} passed first time, under EIP's limit of {}%".format(
+            parts.append("only {}% of this week's {} on {} passed first time, under EIP's limit of {}%".format(
                 rate["percent"], plural(rate["count"], "finished run"), "the default branch" if default else "pull requests",
                 DEFAULT_BRANCH_UNDER if default else PULL_REQUESTS_UNDER))
             where = "default-branch" if default else "pull-request"
             runs = [run_link(run) for run in ci.get("failedThisWeek", []) if run.get("where") == where]
-            total += len(runs)
             links += runs[:MAX_ACTION_LINKS - len(links)]
-        why = "Only " + " and ".join(parts)
+        why = "; and ".join(parts)
+        why = why[:1].upper() + why[1:]
         if ci.get("partial"):
             why += " (measured on the runs read: the list of runs stopped at its page limit)"
         first = rates[0]
         add("reduce-ci-failures", "Look through this week's failed CI runs for their most common cause and fix it.",
             why + ".", first["percent"], DEFAULT_BRANCH_UNDER if first["rule"] == "ci-default-branch" else PULL_REQUESTS_UNDER,
-            "percent", links, total)
+            "percent", links, ci.get("failedCount"))
     if "reverted" in taken:
         count = taken["reverted"]["count"]
         add("learn-from-reverts",
@@ -2228,18 +2237,24 @@ def analyse_actions(doc, stored):
         add("handle-new-findings",
             "Fix the new EIP findings in this week's merged pull requests, or record each one the team keeps by commenting "
             "\"/eip accept <finding id>\" (the finding is valid) or \"/eip dismiss <finding id> <reason>\" (a false positive "
-            "or an accepted risk) on its pull request, which opens a pull request to the baseline decisions file.",
+            "or an accepted risk) on its pull request, where the finding id is in the Id column of the EIP comment; the "
+            "commands work only once the repository has turned on the opt-in baseline command workflow, which then opens a "
+            "pull request to the baseline decisions file.",
             why + ".", count, NEW_FINDINGS_AT_LEAST, "findings",
-            [link_of("doc", DECISIONS_URL, title="how to accept or dismiss a finding (baseline decisions)")]
-            + [pull_link(item) for item in with_new], len(with_new) + 1)
+            [link_of("doc", decisions_url(docs_url), title="how to accept or dismiss a finding (baseline decisions)"),
+             link_of("doc", decisions_url(docs_url) + "#caller-template", title="how to turn on the baseline command workflow")]
+            + [pull_link(item) for item in with_new], len(with_new) + 2)
     if "cycle-time-slow" in taken:
         c = f["cycleTimeHours"]
         working = f.get("_medianWorkingHours")
         stages = [(c[key]["thisWeek"], key) for key in STAGE_WORDS if c[key]["thisWeek"] is not None]
         slow = [pull_link(item) for item in f["mergedThisWeek"] if item["band"] == "needs-attention"]
+        total = c["total"]["thisWeek"]
         why = ("The median cycle time from first commit to merge was {} ({} working hours, Monday to Friday in UTC), at or over "
                "the 120 working hours (5 working days) of the 'needs attention' band that Swarmia, an engineering-metrics "
-               "company, publishes").format(duration(c["total"]["thisWeek"]), "{:g}".format(rounded(working)) if working is not None else "not known")
+               "company, publishes").format(
+            "{:g} calendar days".format(round(total / 24, 1)) if total is not None else "not known",
+            "{:g}".format(rounded(working)) if working is not None else "not known")
         coverage = f["detailCoverage"]
         if coverage["withDetail"] < coverage["merged"]:
             why += " (from {} of {} merged pull requests read)".format(coverage["withDetail"], coverage["merged"])

@@ -584,8 +584,8 @@ class RenderTests(unittest.TestCase):
 
 
 def validate(schema, node, value, path="$"):
-    """A small validator for the keywords the published schemas use (type, const, pattern, required, properties,
-    items, $ref). Returns a list of problems."""
+    """A small validator for the keywords the published schemas use (type, const, minimum, pattern, required,
+    properties, items, $ref). Returns a list of problems."""
     import re
     if "$ref" in node:
         node = schema["$defs"][node["$ref"].split("/")[-1]]
@@ -601,6 +601,8 @@ def validate(schema, node, value, path="$"):
             return ["{}: {!r} is not {}".format(path, value, kinds)]
     if "const" in node and value != node["const"]:
         problems.append("{}: not {}".format(path, node["const"]))
+    if "minimum" in node and isinstance(value, (int, float)) and not isinstance(value, bool) and value < node["minimum"]:
+        problems.append("{}: {!r} is under {}".format(path, value, node["minimum"]))
     if "pattern" in node and isinstance(value, str) and not re.search(node["pattern"], value):
         problems.append("{}: {!r} does not match".format(path, value))
     if isinstance(value, dict):

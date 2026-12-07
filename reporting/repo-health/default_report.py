@@ -239,7 +239,7 @@ def flow_report(report, snapshot, options, docs_url=DOCS_URL, history=None):
     `history` is the saved list of the report's earlier issues (delivery_flow.load_history), for the stored weeks."""
     flow = _load("delivery_flow", HERE / "delivery_flow.py")
     escape = _load("eip_markdown", HERE.parents[1] / ".github" / "scripts" / "eip_markdown.py").md_escape
-    week = flow.analyse(snapshot, report, options, history=history)
+    week = flow.analyse(snapshot, report, dict(options, docs_url=docs_url), history=history)
     # The issue body must stay under the 60,000-byte budget of publish-repo-health.sh: long, heavily escaped titles
     # shorten the pull request lists (in the issue and the JSON alike) until it fits.
     for cap in (flow.MAX_LISTED, 10, 5, 3, 0):
