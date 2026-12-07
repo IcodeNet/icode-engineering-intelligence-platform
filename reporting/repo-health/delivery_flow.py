@@ -344,11 +344,11 @@ def parse_time(value):
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
     try:
         moment = datetime.datetime.fromisoformat(text)
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=datetime.timezone.utc)
+        return moment.astimezone(datetime.timezone.utc)
+    except (ValueError, OverflowError):  # OverflowError: an offset that takes the time outside the years 1 to 9999
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=datetime.timezone.utc)
-    return moment.astimezone(datetime.timezone.utc)
 
 
 def whole(value, low=0, high=10 ** 9):
@@ -2764,7 +2764,8 @@ def stored_values(doc):
     values = {}
     for key, path, high, partial in HISTORY_VALUES:
         value = dig(doc, path)
-        if (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= high
+        # The range is checked before isfinite, which raises OverflowError for an integer too large for a float.
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= high and math.isfinite(value)
                 and (partial is None or dig(doc, partial) is False)):
             values[key] = value
     return values
@@ -2793,7 +2794,11 @@ def vet_issue(item, repo, label):
     if doc.get("repository") != repo:
         return "other-repository", None
     generated = parse_time(doc.get("generatedAt"))
-    if generated is None or not created - HISTORY_GENERATED_BEFORE <= generated <= created + HISTORY_GENERATED_AFTER:
+    try:
+        in_time = generated is not None and created - HISTORY_GENERATED_BEFORE <= generated <= created + HISTORY_GENERATED_AFTER
+    except OverflowError:  # an issue time at the very start or end of the calendar
+        in_time = False
+    if not in_time:
         return "time-mismatch", None
     return None, (number, created, generated, stored_values(doc))
 

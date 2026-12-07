@@ -130,13 +130,25 @@ class StoredWeeksTests(unittest.TestCase):
         self.assertNotIn("flow.merged", values)  # true, not a number
         self.assertNotIn("quality.ci.pullRequests", values)  # 1000%, out of range
         self.assertEqual(values["scores.delivery"], 80)
-        for bad in (-1, 101, "70", None, [70], {"x": 70}, False, 1e309):
+        for bad in (-1, 101, "70", None, [70], {"x": 70}, False, 1e309, 10 ** 400, -(10 ** 400)):
             with self.subTest(value=bad):
                 self.assertNotIn("scores.delivery", flow.stored_values({"scores": {"delivery": {"score": bad}}}))
         # A share whose own week was only partly read is not used.
         partial = {"quality": {"ci": {"partial": True, "defaultBranch": {"thisWeek": 90}}}}
         self.assertEqual(flow.stored_values(partial), {})
         self.assertEqual(flow.stored_values({"quality": {"ci": {"defaultBranch": {"thisWeek": 90}}}}), {})
+
+    def test_times_outside_the_calendar_are_refused_without_stopping_the_report(self):
+        for generated, created in (("0001-01-01T00:00:00+01:00", "2026-11-16T06:21:00Z"),
+                                   ("9999-12-31T23:59:59-01:00", "2026-11-16T06:21:00Z"),
+                                   ("0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z")):
+            item = with_doc(issue(70), lambda d: d.update(generatedAt=generated))
+            item["created_at"] = created
+            with self.subTest(generated=generated, created=created):
+                body, doc = render(history=[item])
+                self.assertIn("## Delivery flow", body)
+                self.assertEqual(doc["history"]["skipped"], {"time-mismatch": 1})
+        self.assertIsNone(flow.parse_time("0001-01-01T00:00:00+01:00"))
 
     def test_unreadable_blocks_are_refused(self):
         def body(text):
