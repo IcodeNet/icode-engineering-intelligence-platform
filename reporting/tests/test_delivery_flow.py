@@ -7,6 +7,7 @@ Run from the repository root:
     python3 -m unittest discover -s reporting/tests -v
 """
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 REPO_HEALTH = ROOT / "reporting" / "repo-health"
@@ -51,7 +53,18 @@ class FakeGh:
         self.paths.append(path)
         if path in self.fail or path not in self.api:
             raise flow.FetchError("HTTP 404: Not Found ({})".format(path))
-        return json.dumps(self.api[path]).encode()
+        return reply(self.api[path])
+
+
+def reply(value):
+    """The bytes of a recorded reply: JSON, or a zip built from {"__zip__": {member: JSON}} for an artefact download."""
+    if isinstance(value, dict) and "__zip__" in value:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for member, content in value["__zip__"].items():
+                archive.writestr(member, content if isinstance(content, str) else json.dumps(content))
+        return buffer.getvalue()
+    return json.dumps(value).encode()
 
 
 def snapshot(**kwargs):
@@ -180,9 +193,17 @@ class CollectTests(unittest.TestCase):
     def test_the_command_line_writes_the_snapshot_with_gh_on_the_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             stub = pathlib.Path(tmp) / "gh"
-            stub.write_text("#!/usr/bin/env python3\nimport json, sys\napi = json.load(open({!r}))\npath = sys.argv[-1]\n"
+            stub.write_text("#!/usr/bin/env python3\nimport io, json, sys, zipfile\napi = json.load(open({!r}))\npath = sys.argv[-1]\n"
                             "if path not in api:\n    sys.stderr.write('HTTP 404')\n    sys.exit(1)\n"
-                            "print(json.dumps(api[path]))\n".format(str(FIXTURES / "repo-health-flow" / "api.json")), encoding="utf-8")
+                            "value = api[path]\n"
+                            "if isinstance(value, dict) and '__zip__' in value:\n"
+                            "    buffer = io.BytesIO()\n"
+                            "    with zipfile.ZipFile(buffer, 'w') as archive:\n"
+                            "        for member, content in value['__zip__'].items():\n"
+                            "            archive.writestr(member, json.dumps(content))\n"
+                            "    sys.stdout.buffer.write(buffer.getvalue())\n"
+                            "else:\n"
+                            "    print(json.dumps(value))\n".format(str(FIXTURES / "repo-health-flow" / "api.json")), encoding="utf-8")
             stub.chmod(0o755)
             out = pathlib.Path(tmp) / "out" / "snapshot.json"
             env = dict(os.environ, PATH="{}:{}".format(tmp, os.environ["PATH"]), GITHUB_SERVER_URL="https://github.com")
@@ -393,10 +414,13 @@ class ScoreAndHeadlineTests(unittest.TestCase):
     def test_delivery_score_is_100_minus_the_fixed_deductions(self):
         delivery = week()["scores"]["delivery"]
         self.assertEqual([(d["rule"], d["points"], d["count"]) for d in delivery["deductions"]],
-                         [("default-branch-failing", 20, 1), ("stuck", 10, 2), ("dependency-left-open", 2, 1)])
+                         [("default-branch-failing", 20, 1), ("stuck", 10, 2), ("dependency-left-open", 2, 1),
+                          ("ci-unreliable", 10, 69), ("flaky-run", 4, 2), ("reverted", 5, 1), ("findings-growing", 5, 1)])
         self.assertEqual(delivery["deductions"][1]["explanation"],
                          "\u221210: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)")
-        self.assertEqual((delivery["score"], delivery["light"]), (68, "amber"))
+        self.assertEqual(delivery["deductions"][3]["explanation"],
+                         "\u221210: 69% of this week's finished workflow runs passed first time, under 80%")
+        self.assertEqual((delivery["score"], delivery["light"]), (44, "red"))
 
     def test_caps_and_floor(self):
         self.assertEqual([flow.light(s) for s in (100, 80, 79, 50, 49, 0, None)], ["green", "green", "amber", "amber", "red", "red", None])
@@ -424,7 +448,7 @@ class ScoreAndHeadlineTests(unittest.TestCase):
 
     def test_three_headline_sentences(self):
         first, second, third = week()["headline"]
-        self.assertTrue(first.startswith("Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days"))
+        self.assertTrue(first.startswith("Delivery health is 44/100 (red): 3 pull requests merged in the last 7 days"))
         self.assertIn("(the 4-week average is 1, so this is up)", first)
         self.assertIn("which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes", first)
         self.assertTrue(second.startswith("Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45"))
@@ -436,6 +460,8 @@ class ScoreAndHeadlineTests(unittest.TestCase):
         snap = snapshot()[0]
         snap["pulls"] = [p for p in snap["pulls"] if p["state"] == "merged"]
         snap["defaultBranchRuns"] = [r for r in snap["defaultBranchRuns"] if r["workflow"] == "Docs"]
+        snap["quality"] = None
+        by_number(snap["pulls"])[38]["title"] = "Tidy the README"
         doc = week(snap)
         self.assertEqual(doc["headline"][1], "Nothing is blocked: no pull request has been open longer than 5 days, none waits more "
                                              "than a day for a review, and the default branch main is passing.")
@@ -449,9 +475,10 @@ class RenderTests(unittest.TestCase):
     def test_title_sections_and_hidden_block(self):
         body, doc = self.render()
         lines = body.split("\n")
-        self.assertEqual(lines[0], "# Repo health: acme-orders-web (delivery 68/100, hygiene 69/100)")
+        self.assertEqual(lines[0], "# Repo health: acme-orders-web (delivery 44/100, hygiene 69/100)")
         headings = [line for line in lines if line.startswith("## ")]
-        self.assertEqual(headings, ["## Headline", "## Delivery flow", "## Blockages", "## How the scores are worked out", "## Repo hygiene"])
+        self.assertEqual(headings, ["## Headline", "## Delivery flow", "## Blockages", "## Quality and stability",
+                                    "## How the scores are worked out", "## Repo hygiene"])
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
         self.assertLess(len(body.encode("utf-8")), 60000)
 

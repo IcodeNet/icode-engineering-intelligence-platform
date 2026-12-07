@@ -34,6 +34,7 @@ jobs:
     with:
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       dry-run: true
+      review-artifact-prefix: eip-released # EIP reviews itself with this prefix (eip-review.yml)
 
   assert:
     name: Assert repo health report
@@ -73,7 +74,7 @@ jobs:
           [[ -z "${ISSUE_URL}" ]] || { echo "::error::a dry run opened an issue: ${ISSUE_URL}"; exit 1; }
           count="$(find "${dir}/details" -maxdepth 1 -name '0*.md' | wc -l)"
           [[ "${count}" -eq 4 ]] || { echo "::error::expected 4 detail files, found ${count}"; exit 1; }
-          for heading in "## Headline" "## Delivery flow" "## Blockages" "## How the scores are worked out" "## Repo hygiene"; do
+          for heading in "## Headline" "## Delivery flow" "## Blockages" "## Quality and stability" "## How the scores are worked out" "## Repo hygiene"; do
             grep -Fxq -- "${heading}" "${report}" || { echo "::error::the report has no '${heading}' section"; exit 1; }
           done
           echo "ok: ${first} with ${count} detail files"
@@ -92,9 +93,15 @@ jobs:
           assert week["limits"]["available"] is True, week["limits"]
           assert isinstance(week["scores"]["delivery"]["score"], int), week["scores"]
           assert len(week["headline"]) == 3, week["headline"]
+          quality = week["quality"]
+          assert quality["available"] is True, quality
+          # EIP's own pull requests run CI, so the pass rate of the week's runs is read.
+          assert quality["ci"] is not None and isinstance(quality["ci"]["all"]["runs"], int), quality["ci"]
+          assert isinstance(quality["findings"]["available"], bool), quality["findings"]
           start = next(i for i, line in enumerate(body) if line.startswith("<!-- eip-repo-health-week "))
           assert body[start + 2] == "-->", "the hidden block is not three lines"
           assert json.loads(body[start + 1]) == week, "the hidden block differs from the artefact"
           print("ok: week numbers", week["schemaVersion"], "delivery", week["scores"]["delivery"]["score"],
-                "hygiene", week["scores"]["hygiene"]["score"], "API calls", week["limits"]["apiCalls"])
+                "hygiene", week["scores"]["hygiene"]["score"], "API calls", week["limits"]["apiCalls"],
+                "CI runs", quality["ci"]["all"]["runs"], "findings", quality["findings"]["available"])
           PY

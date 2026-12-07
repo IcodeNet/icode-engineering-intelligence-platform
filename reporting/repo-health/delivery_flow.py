@@ -3,16 +3,19 @@
 
 Two steps, so that the code that reads the GitHub API never holds a token that can write:
 
-  collect   reads pull requests, their timelines and the default branch's workflow runs through the GitHub REST API
-            (`gh api`, REST only, no GraphQL) and writes a snapshot file. It needs a token with `pull-requests: read`,
-            `actions: read` and `contents: read`. It always exits 0: a failure is written into the snapshot.
+  collect   reads pull requests, their timelines, the workflow runs of the last five weeks and the EIP review results
+            (the `<prefix>-run-summary` artefacts) of merged pull requests through the GitHub REST API (`gh api`, REST
+            only, no GraphQL) and writes a snapshot file. It needs a token with `pull-requests: read`, `actions: read`
+            and `contents: read`. It always exits 0: a failure is written into the snapshot.
   analyse   (a library call from default_report.py, which needs no token) turns the snapshot into the week's numbers:
             the Delivery health score, cycle time split into stages and banded with Swarmia's bands, pull request size,
-            and the blockages. It returns the week document (schema `eip-repo-health-week`, see
+            the blockages, and quality and stability (CI pass rate, runs that passed only on a re-run, reverts and EIP
+            findings new versus fixed). It returns the week document (schema `eip-repo-health-week`, see
             docs/repo-health-week.md) and renders the Markdown sections of the report.
 
 Usage:
     delivery_flow.py collect --repository <owner>/<repo> --out FILE [--now ISO] [--api-budget N] [--review-verdict-pattern REGEX]
+                             [--review-artifact-prefix PREFIX]
 
 Numbers are for the team only: no login of any person and no comment text is kept in the snapshot or the week document
 (only the verdict a comment's first line carries), and @mentions in pull request titles are redacted in the week document.
@@ -20,17 +23,20 @@ Every parser of multi-line text normalises CRLF and splits on "\\n" only.
 """
 import argparse
 import datetime
+import io
 import json
 import math
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import urllib.parse
+import zipfile
 
 SCHEMA = "eip-repo-health-week"
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 SNAPSHOT_SCHEMA = "eip-repo-health-snapshot"
 SNAPSHOT_VERSION = 2
 
@@ -58,6 +64,24 @@ TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}
 SERVER_PATTERN = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?$")
 MENTION = re.compile(r"@[A-Za-z0-9-]+")
 SWARMIA_URL = "https://www.swarmia.com/benchmarks"
+
+# Quality and stability.
+# Completed workflow runs read per report, newest first: GitHub returns at most 1,000 runs for a filtered list. A busy
+# repository has more in five weeks; the report then measures the shares on the newest runs read.
+MAX_RUN_PAGES = {"default-branch": 3, "pull-request": 10}
+MAX_ARTIFACT_PAGES = 3
+MAX_FINDINGS_DOWNLOADS = 30  # EIP review results read per report, this week's merges first
+ARCHIVE_CAP = 1024 * 1024  # bytes of one zipped review result
+SUMMARY_CAP = 5 * 1024 * 1024  # bytes of run-summary.json inside it
+DEFAULT_REVIEW_PREFIX = "eip"
+PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+ID_PATTERN = re.compile(r"^[0-9]{1,15}$")
+PASSED = "success"
+REVERT_TITLE = re.compile(r"^\s*revert\b", re.IGNORECASE)  # GitHub's Revert button names the pull request 'Revert "<title>"'
+CI_AMBER_UNDER = 80
+CI_RED_UNDER = 60
+CI_MIN_RUNS = 5
+WHERE_WORDS = {"default-branch": "default branch", "pull-request": "pull request"}
 
 # A comment counts as a review when its first non-empty line matches this pattern (case is ignored). Group "verdict"
 # holds the verdict word; a verdict in APPROVING counts as an approval, any other verdict as a request for changes.
@@ -88,8 +112,17 @@ RULES = {
                  "outside the team are not counted"),
     "waiting-for-review": (5, "Each other pull request waiting more than 24 hours for a review"),
     "dependency-left-open": (2, "Each dependency update open longer than {days} (the `stuck-after-days` setting)"),
+    "ci-unreliable": (10, "Fewer than 80% of this week's finished workflow runs (default branch and pull requests together, at "
+                          "least 5 runs) passed first time"),
+    "ci-very-unreliable": (20, "Fewer than 60% of this week's finished workflow runs (at least 5) passed first time; replaces "
+                               "the 10 points above"),
+    "flaky-run": (2, "Each workflow run this week that passed only when it was run again on the same commit"),
+    "reverted": (5, "Each pull request merged this week that reverts (undoes) an earlier change"),
+    "findings-growing": (5, "The pull requests merged this week added more new EIP findings than they fixed (only when EIP "
+                            "review results with a baseline were found)"),
 }
-RULE_CAPS = {"stuck": 25, "waiting-for-review": 15, "dependency-left-open": 10}
+RULE_CAPS = {"stuck": 25, "waiting-for-review": 15, "dependency-left-open": 10, "flaky-run": 10, "reverted": 15}
+QUALITY_RULES = ("ci-unreliable", "ci-very-unreliable", "flaky-run", "reverted", "findings-growing")
 
 
 def rule_text(rule, stuck_days):
@@ -107,6 +140,15 @@ def deduction_sentence(rule, count, points, stuck_days):
             plural(count, "pull request"))
     elif rule == "dependency-left-open":
         what = "{} open longer than {}".format(plural(count, "dependency update"), days)
+    elif rule in ("ci-unreliable", "ci-very-unreliable"):
+        what = "{}% of this week's finished workflow runs passed first time, under {}%".format(
+            count, CI_RED_UNDER if rule == "ci-very-unreliable" else CI_AMBER_UNDER)
+    elif rule == "flaky-run":
+        what = "{} passed only when run again on the same commit".format(plural(count, "workflow run"))
+    elif rule == "reverted":
+        what = "{} merged this week".format(plural(count, "revert"))
+    elif rule == "findings-growing":
+        what = "the pull requests merged this week added more new EIP findings than they fixed"
     else:
         what = RULES[rule][1][0].lower() + RULES[rule][1][1:]
     if rule in RULE_CAPS:
@@ -133,6 +175,12 @@ INCOMPLETE = {
     "timeline-truncated": "a pull request's history was longer than the page limit, so its later events were not read",
     "runs-unreadable": "the workflow runs of the default branch could not be read",
     "detail-failures": "some pull requests could not be read and are counted without their stages, size or reason",
+    "runs-list-truncated": "only the newest workflow runs were read (at most 300 on the default branch and 1,000 on pull requests), so the CI shares are measured on those runs and the weeks before them have no CI numbers",
+    "runs-list-unreadable": "the list of workflow runs could not be read, so the CI pass rate and re-runs are not available",
+    "findings-list-truncated": "the list of EIP review results stopped at its page limit, so older pull requests have no findings numbers",
+    "findings-list-unreadable": "the list of EIP review results could not be read, so EIP findings are not available",
+    "findings-budget": "the budget of API calls ran out before every EIP review result was read",
+    "findings-unreadable": "some EIP review results could not be read (too large, not a zip with one run-summary.json, or not version 1)",
 }
 
 
@@ -262,11 +310,14 @@ class Api:
     def remaining(self):
         return self.budget - self.calls
 
-    def get(self, path):
+    def get_bytes(self, path):
         if self.calls >= self.budget:
             raise BudgetExhausted()
         self.calls += 1
-        raw = self.gh(["api", "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", path])
+        return self.gh(["api", "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", path])
+
+    def get(self, path):
+        raw = self.get_bytes(path)
         try:
             return json.loads(raw)
         except ValueError:
@@ -419,17 +470,175 @@ def ci_state(api, repo, sha):
     return "passing"
 
 
-def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://github.com", log=None, verdict=None):
+def run_item(run, branch, window_start):
+    """The kept fields of one completed workflow run, or None when it is not a push to the default branch or a pull
+    request run, did not finish with a pass or a fail (cancelled, skipped, ...), or lies outside the window. No branch
+    name, commit message or login is kept."""
+    if not isinstance(run, dict) or run.get("status") != "completed":
+        return None
+    run_id = whole(run.get("id"), 1, 10 ** 15)
+    created = parse_time(run.get("created_at"))
+    conclusion = str(run.get("conclusion") or "")
+    if run_id is None or created is None or created < window_start or conclusion not in FAILING | {PASSED}:
+        return None
+    event = run.get("event")
+    if event == "push" and isinstance(branch, str) and run.get("head_branch") == branch:
+        where = "default-branch"
+    elif event == "pull_request":
+        where = "pull-request"
+    else:
+        return None
+    pulls = run.get("pull_requests") if isinstance(run.get("pull_requests"), list) else []
+    number = next((whole(p.get("number"), 1) for p in pulls[:5] if isinstance(p, dict) and whole(p.get("number"), 1)), None)
+    return {"runId": run_id, "workflow": redact(clean_text(run.get("name"), 100)), "where": where, "conclusion": conclusion,
+            "attempt": whole(run.get("run_attempt"), 1, 1000) or 1, "createdAt": iso(created), "pullRequest": number}
+
+
+def collect_runs(api, repo, branch, window_start):
+    """Completed runs of the five-week window, as (runs, read_from). Two lists, newest first: pushes to the default branch
+    (at most 3 pages) and pull request runs (at most 10 pages), 100 runs a call. read_from names, for a list that stopped
+    at its page limit, the time of the oldest run read; it is None for a list read to the start of the window. GitHub's
+    run list shows each run's newest attempt, so run_attempt above 1 means it was run again."""
+    since = urllib.parse.quote(">=" + window_start.strftime("%Y-%m-%d"), safe="")
+    queries = {"default-branch": "branch={}&event=push".format(urllib.parse.quote(branch, safe="")), "pull-request": "event=pull_request"}
+    kept, read_from, seen = [], {}, set()
+    for where, query in queries.items():
+        read_from[where] = None
+        mine = []
+        for page in range(1, MAX_RUN_PAGES[where] + 1):
+            data = api.get("repos/{}/actions/runs?{}&status=completed&created={}&per_page={}&page={}".format(
+                repo, query, since, PAGE_SIZE, page))
+            runs = data.get("workflow_runs") if isinstance(data, dict) else None
+            if not isinstance(runs, list):
+                raise FetchError("the run list has no workflow_runs")
+            # New runs arriving while the pages are read push older ones onto the next page; each run counts once.
+            for item in (run_item(r, branch, window_start) for r in runs):
+                if item and item["where"] == where and item["runId"] not in seen:
+                    seen.add(item["runId"])
+                    mine.append(item)
+            if len(runs) < PAGE_SIZE:
+                break
+            if page == MAX_RUN_PAGES[where]:
+                read_from[where] = min((r["createdAt"] for r in mine), default=iso(window_start))
+        kept.extend(mine)
+    return kept, read_from
+
+
+def list_review_results(api, repo, name, repo_id, window_start):
+    """The unexpired `name` artefacts created in the window, newest first, as (artefacts, truncated)."""
+    found, truncated = [], False
+    for page in range(1, MAX_ARTIFACT_PAGES + 1):
+        data = api.get("repos/{}/actions/artifacts?name={}&per_page={}&page={}".format(
+            repo, urllib.parse.quote(name, safe=""), PAGE_SIZE, page))
+        items = data.get("artifacts") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise FetchError("the artefact list has no artifacts")
+        oldest = None
+        for item in items:
+            if not isinstance(item, dict) or item.get("expired") is not False or item.get("name") != name:
+                continue
+            created = parse_time(item.get("created_at"))
+            run = item.get("workflow_run") if isinstance(item.get("workflow_run"), dict) else {}
+            artefact_id, size, sha = item.get("id"), whole(item.get("size_in_bytes")), run.get("head_sha")
+            if created is None or not ID_PATTERN.match(str(artefact_id)) or size is None:
+                continue
+            oldest = created if oldest is None else min(oldest, created)
+            if created < window_start or not isinstance(sha, str) or not SHA_PATTERN.match(sha):
+                continue
+            # A run on a fork's branch could upload anything, so its results are not read.
+            fork = repo_id is None or str(run.get("head_repository_id")) != str(repo_id)
+            found.append({"id": int(artefact_id), "created": created, "size": size, "sha": sha, "fork": fork})
+        if len(items) < PAGE_SIZE or (oldest is not None and oldest < window_start):
+            break
+        if page == MAX_ARTIFACT_PAGES:
+            truncated = True
+    found.sort(key=lambda a: (a["created"], a["id"]), reverse=True)
+    return found, truncated
+
+
+def extract_member(archive, member, cap):
+    """The bytes of the single expected member of a zip, or ValueError with a reason."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(archive))
+    except zipfile.BadZipFile:
+        raise ValueError("not a zip")
+    with zf:
+        infos = zf.infolist()
+        if len(infos) != 1 or infos[0].filename != member:
+            raise ValueError("not exactly one {}".format(member))
+        if stat.S_ISLNK(infos[0].external_attr >> 16):
+            raise ValueError("a link")
+        if infos[0].file_size > cap:
+            raise ValueError("too large")
+        try:
+            with zf.open(infos[0]) as handle:
+                data = handle.read(cap + 1)
+        except Exception as error:  # an encrypted, damaged or unsupported member: zipfile raises many kinds
+            raise ValueError("unreadable member ({})".format(type(error).__name__))
+    if len(data) > cap:
+        raise ValueError("too large")
+    return data
+
+
+def review_result(api, repo, artefact):
+    """new and fixed EIP findings from one zipped run-summary.json: (status, new, fixed). status is read or no-baseline.
+    Raises ValueError when the artefact cannot be read safely. Only two whole numbers are kept."""
+    if artefact["size"] > ARCHIVE_CAP:
+        raise ValueError("too large")
+    archive = api.get_bytes("repos/{}/actions/artifacts/{}/zip".format(repo, artefact["id"]))
+    if not isinstance(archive, bytes) or len(archive) > ARCHIVE_CAP:
+        raise ValueError("too large")
+    try:
+        summary = json.loads(extract_member(archive, "run-summary.json", SUMMARY_CAP).decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError(str(error) or "not JSON")
+    version = summary.get("SchemaVersion") if isinstance(summary, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"1\.[0-9]{1,4}", version):
+        raise ValueError("not run-summary version 1")
+    baseline = summary.get("Baseline")
+    if not isinstance(baseline, dict) or baseline.get("Provided") is not True:
+        return "no-baseline", None, None
+    new, fixed = whole(baseline.get("NewFindings"), 0, 10 ** 6), whole(baseline.get("ResolvedCount"), 0, 10 ** 6)
+    if new is None or fixed is None:
+        raise ValueError("no whole numbers")
+    return "read", new, fixed
+
+
+def plan_review_results(pulls, artefacts, now):
+    """(pull, artefact) pairs to read: merged pull requests that are not dependency updates, this week's first, each with
+    the newest artefact of a run on its last commit. Pull requests whose only artefacts come from a fork are returned
+    with artefact None."""
+    merged = sorted((p for p in pulls if p["state"] == "merged" and not p["dependency"] and p["headSha"]
+                     and week_index(parse_time(p["mergedAt"]), now) is not None),
+                    key=lambda p: p["mergedAt"], reverse=True)  # newest first, so this week's come first
+    by_sha = {}
+    for artefact in artefacts:  # newest first
+        by_sha.setdefault(artefact["sha"], []).append(artefact)
+    plan = []
+    for pull in merged:
+        mine = by_sha.get(pull["headSha"], [])
+        if mine:
+            trusted = [a for a in mine if not a["fork"]]
+            plan.append((pull, trusted[0] if trusted else None))
+    return plan
+
+
+def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://github.com", log=None, verdict=None,
+            review_prefix=DEFAULT_REVIEW_PREFIX):
     """Read the pull requests and runs that the week's numbers need. Never raises; a failure is recorded in the snapshot.
 
     `verdict` is the compiled verdict pattern (default: DEFAULT_VERDICT_PATTERN); only the verdict it finds in a
-    comment is kept, never the comment's text."""
+    comment is kept, never the comment's text. `review_prefix` is the artefact prefix of the EIP review workflow, whose
+    `<prefix>-run-summary` artefacts give the EIP findings new and fixed."""
     log = log or (lambda message: print(message, file=sys.stderr))
     verdict = verdict or compile_verdict("")[0]
     window_start = now - WEEK * (AVERAGE_WEEKS + 1)
     snapshot = {"schema": SNAPSHOT_SCHEMA, "version": SNAPSHOT_VERSION, "repository": repo, "server": server,
                 "collectedAt": iso(now), "windowStart": iso(window_start), "defaultBranch": None, "defaultBranchRuns": None,
-                "verdictPattern": verdict.pattern, "pulls": [], "incomplete": [], "error": None, "apiCalls": 0, "apiBudget": budget}
+                "verdictPattern": verdict.pattern, "pulls": [], "incomplete": [], "error": None, "apiCalls": 0, "apiBudget": budget,
+                "quality": None}
+    review_prefix = review_prefix if PREFIX_PATTERN.match(review_prefix or "") else DEFAULT_REVIEW_PREFIX
+    quality = {"runs": None, "runsReadFrom": None, "reviewArtifact": review_prefix + "-run-summary", "reviewResults": None}
     lists_done = False
     if not REPO_PATTERN.match(repo or ""):
         snapshot["error"] = "the repository name is not of the form <owner>/<repo>"
@@ -442,6 +651,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
         if not isinstance(branch, str) or not 0 < len(branch) <= 255 or CONTROL.search(branch):
             raise FetchError("the repository has no readable default branch")
         snapshot["defaultBranch"] = branch
+        repo_id = whole(info.get("id"), 1, 10 ** 15)
 
         pulls, done = [], False
         for page in range(1, MAX_CLOSED_PAGES + 1):
@@ -492,6 +702,30 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
             incomplete.add("runs-unreadable")
             log("::warning title=EIP repo health::The default branch's workflow runs could not be read ({}).".format(str(error)[:120]))
 
+        # Quality and stability: the completed runs of the five weeks (at most 13 calls), then the list of EIP review results.
+        snapshot["quality"] = quality
+        try:
+            runs, read_from = collect_runs(api, repo, branch, window_start)
+            quality["runs"], quality["runsReadFrom"] = runs, read_from
+            if any(read_from.values()):
+                incomplete.add("runs-list-truncated")
+        except FetchError as error:
+            incomplete.add("runs-list-unreadable")
+            log("::warning title=EIP repo health::The workflow runs could not be read ({}).".format(str(error)[:120]))
+        plan = []
+        try:
+            artefacts, truncated = list_review_results(api, repo, quality["reviewArtifact"], repo_id, window_start)
+            if truncated:
+                incomplete.add("findings-list-truncated")
+            plan = plan_review_results(pulls, artefacts, now)
+            quality["reviewResults"] = [{"number": pull["number"], "status": "fork" if artefact is None else "not-read",
+                                         "new": None, "fixed": None} for pull, artefact in plan]
+        except FetchError as error:
+            incomplete.add("findings-list-unreadable")
+            log("::warning title=EIP repo health::The EIP review results could not be listed ({}).".format(str(error)[:120]))
+        # Calls kept back from the pull request detail for reading the review results.
+        reserve = min(MAX_FINDINGS_DOWNLOADS, sum(1 for _, artefact in plan if artefact))
+
         # Detail, in priority order: this week's merges, then open pull requests (oldest first), then earlier weeks.
         this_week = now - WEEK
         merged = sorted((p for p in pulls if p["state"] == "merged"), key=lambda p: p["mergedAt"], reverse=True)
@@ -504,7 +738,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 incomplete.add("detail-failures")
                 break
             needed = 2 + (1 if pull["state"] == "open" and pull["headSha"] else 0)
-            if api.remaining() < needed:
+            if api.remaining() < needed + reserve:
                 incomplete.add("budget")
                 break
             try:
@@ -533,6 +767,26 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 failures += 1
                 incomplete.add("detail-failures")
                 log("::warning title=EIP repo health::A pull request could not be read ({}).".format(str(error)[:120]))
+
+        # EIP review results, newest merge first, at most MAX_FINDINGS_DOWNLOADS.
+        results = {r["number"]: r for r in quality["reviewResults"] or []}
+        downloads, failures = 0, 0
+        for pull, artefact in plan:
+            if artefact is None:
+                continue
+            if downloads >= MAX_FINDINGS_DOWNLOADS or api.remaining() < 1 or failures >= MAX_FAILURES_IN_A_ROW:
+                incomplete.add("findings-budget" if failures < MAX_FAILURES_IN_A_ROW else "findings-unreadable")
+                break
+            downloads += 1
+            try:
+                status, new, fixed = review_result(api, repo, artefact)
+                results[pull["number"]].update(status=status, new=new, fixed=fixed)
+                failures = 0
+            except (FetchError, ValueError) as error:
+                failures += 1
+                results[pull["number"]]["status"] = "unreadable"
+                incomplete.add("findings-unreadable")
+                log("::warning title=EIP repo health::An EIP review result could not be read ({}).".format(clean_text(str(error), 120)))
     except BudgetExhausted:
         incomplete.add("budget")
         if not lists_done:
@@ -716,11 +970,14 @@ def analyse(snapshot, hygiene, options, now=None):
                      "verdictPattern": clean_text(snapshot.get("verdictPattern"), 500) or options["verdict"].pattern,
                      "excludeAuthorReviews": options["exclude_author"],
                      "cycleBands": {"greatUnderHours": GREAT_HOURS, "goodUnderWorkingHours": GOOD_WORKING_HOURS},
-                     "smallPullRequestUnderLines": SMALL_LINES},
+                     "smallPullRequestUnderLines": SMALL_LINES,
+                     "ciPassRate": {"amberUnderPercent": CI_AMBER_UNDER, "redUnderPercent": CI_RED_UNDER, "minimumRuns": CI_MIN_RUNS},
+                     "reviewArtifact": None},
         "scores": {"delivery": None, "hygiene": {"score": hygiene_score, "light": light(hygiene_score)}},
         "headline": [],
         "flow": None,
         "blockages": None,
+        "quality": None,
         "hygiene": hygiene_doc,
         "limits": {"available": False, "reason": None, "listCap": MAX_LISTED, "apiCalls": whole(snapshot.get("apiCalls")),
                    "apiBudget": whole(snapshot.get("apiBudget")), "incomplete": []},
@@ -843,13 +1100,17 @@ def analyse(snapshot, hygiene, options, now=None):
         "dependencyLeftOpen": deps_open[:MAX_LISTED], "dependencyLeftOpenCount": len(deps_open),
     }
     doc["blockages"] = blockages
+    quality, quality_rules = analyse_quality(snapshot, pulls, now, doc["limits"]["incomplete"], server, repo)
+    doc["quality"] = quality
+    doc["settings"]["reviewArtifact"] = quality["findings"]["artifact"]
 
     # Delivery health.
     deductions = []
 
     def take(rule, count=1):
         points, _ = RULES[rule]
-        value = min(points * count, RULE_CAPS.get(rule, points * count))
+        # The CI rules take their points once; their count is the pass rate in per cent.
+        value = points if rule in ("ci-unreliable", "ci-very-unreliable") else min(points * count, RULE_CAPS.get(rule, points * count))
         if value:
             deductions.append({"rule": rule, "points": value, "count": count,
                                "explanation": deduction_sentence(rule, count, value, options["stuck_days"])})
@@ -871,10 +1132,171 @@ def analyse(snapshot, hygiene, options, now=None):
         take("waiting-for-review", len(long_waits))
     if deps_open:
         take("dependency-left-open", len(deps_open))
+    for rule, count in quality_rules:
+        take(rule, count)
+    quality["pointsOff"] = sum(d["points"] for d in deductions if d["rule"] in QUALITY_RULES)
     score = max(0, 100 - sum(d["points"] for d in deductions))
     doc["scores"]["delivery"] = {"score": score, "light": light(score), "deductions": deductions}
     doc["headline"] = headline(doc, markdown=False)
     return doc
+
+
+def analyse_quality(snapshot, pulls, now, incomplete, server, repo):
+    """The quality and stability section and the score rules it triggers, as (section, [(rule, count)])."""
+    weeks = AVERAGE_WEEKS + 1
+    raw = snapshot.get("quality") if isinstance(snapshot.get("quality"), dict) else {}
+
+    def pull_link(number):
+        return {"number": number, "url": "{}/{}/pull/{}".format(server, repo, number)} if whole(number, 1) else None
+
+    def run_link(run):
+        return "{}/{}/actions/runs/{}".format(server, repo, run["runId"])
+
+    # CI pass rate and runs that passed only on a re-run. When a run list stopped at its page limit, the shares are
+    # measured on the runs read; a count is kept only for a week that both lists cover in full (and, as a lower
+    # bound, for this week).
+    runs = raw.get("runs") if isinstance(raw.get("runs"), list) else None
+    read_from = raw.get("runsReadFrom") if isinstance(raw.get("runsReadFrom"), dict) else {}
+    cut = {w: parse_time(read_from.get(w)) for w in WHERE_WORDS}
+    full = [all(cut[w] is None or now - WEEK * (i + 1) >= cut[w] for w in WHERE_WORDS) for i in range(weeks)]
+    finished = {w: [0] * weeks for w in WHERE_WORDS}
+    first_time = {w: [0] * weeks for w in WHERE_WORDS}
+    reruns = [0] * weeks
+    rerun_list, failed_list = [], []
+    ordered = sorted((r for r in runs or [] if isinstance(r, dict)), key=lambda r: (str(r.get("createdAt")), str(r.get("runId"))), reverse=True)
+    for run in ordered:  # newest first
+        if run.get("where") not in WHERE_WORDS or not whole(run.get("runId"), 1, 10 ** 15):
+            continue
+        index = week_index(parse_time(run.get("createdAt")), now)
+        if index is None:
+            continue
+        passed, attempt = run.get("conclusion") == PASSED, whole(run.get("attempt"), 1, 1000) or 1
+        finished[run["where"]][index] += 1
+        if passed and attempt == 1:
+            first_time[run["where"]][index] += 1
+        item = {"workflow": clean_text(run.get("workflow"), 100) or "workflow", "url": run_link(run), "where": run["where"],
+                "attempt": attempt, "pullRequest": pull_link(run.get("pullRequest"))}
+        if passed and attempt > 1:
+            reruns[index] += 1
+            if index == 0:
+                rerun_list.append(item)
+        elif not passed and index == 0:
+            failed_list.append(item)
+
+    def rate(where_list, index):
+        done = sum(finished[w][index] for w in where_list)
+        return None if not done else 100.0 * sum(first_time[w][index] for w in where_list) / done
+
+    ci = None
+    if runs is not None:
+        ci = {}
+        for where in WHERE_WORDS:
+            key = "defaultBranch" if where == "default-branch" else "pullRequests"
+            ci[key] = dict(metric([rate([where], i) for i in range(weeks)], True, 0),
+                           runs=finished[where][0], passedFirstTime=first_time[where][0])
+        ci["all"] = dict(metric([rate(list(WHERE_WORDS), i) for i in range(weeks)], True, 0),
+                         runs=sum(finished[w][0] for w in WHERE_WORDS), passedFirstTime=sum(first_time[w][0] for w in WHERE_WORDS))
+        ci["failedThisWeek"] = failed_list[:MAX_LISTED]
+        ci["failedCount"] = len(failed_list)
+        ci["partial"] = not full[0]
+        ci["readFrom"] = {"defaultBranch": iso(cut["default-branch"]), "pullRequests": iso(cut["pull-request"])}
+    by_workflow = {}
+    for item in rerun_list:
+        by_workflow[item["workflow"]] = by_workflow.get(item["workflow"], 0) + 1
+    rerun = None if runs is None else {
+        "count": metric([reruns[i] if full[i] or i == 0 else None for i in range(weeks)], False, 1),
+        "partial": not full[0],
+        "thisWeek": rerun_list[:MAX_LISTED],
+        "thisWeekCount": len(rerun_list),
+        "byWorkflow": [{"workflow": name, "count": count}
+                       for name, count in sorted(by_workflow.items(), key=lambda kv: (-kv[1], kv[0]))][:MAX_LISTED],
+    }
+
+    # Reverts: merged pull requests whose title starts with "Revert" (dependency updates left out).
+    revert_n, revert_list = [0] * weeks, []
+    for pull in pulls:
+        if pull.get("state") != "merged" or pull.get("dependency") or not REVERT_TITLE.match(pull.get("title") or ""):
+            continue
+        index = week_index(parse_time(pull.get("mergedAt")), now)
+        if index is None:
+            continue
+        revert_n[index] += 1
+        if index == 0:
+            revert_list.append({"number": pull["number"], "title": redact(pull.get("title")),
+                                "url": "{}/{}/pull/{}".format(server, repo, pull["number"])})
+    reverts = {"count": metric(revert_n, False, 1), "thisWeek": revert_list[:MAX_LISTED], "thisWeekCount": len(revert_list)}
+    if "closed-list-truncated" in incomplete:
+        reverts["count"].update(average=None, direction="none", better=None)
+
+    # EIP findings, new versus fixed, from the review results of merged pull requests.
+    artifact = raw.get("reviewArtifact") if PREFIX_PATTERN.match(str(raw.get("reviewArtifact") or "")) else None
+    results = raw.get("reviewResults") if isinstance(raw.get("reviewResults"), list) else None
+    merged_week = {p["number"]: week_index(parse_time(p.get("mergedAt")), now) for p in pulls
+                   if p.get("state") == "merged" and not p.get("dependency")}
+    new_n, fixed_n = [0] * weeks, [0] * weeks
+    read_n, complete = [0] * weeks, [True] * weeks
+    findings_list, status_count = [], {}
+    for result in results or []:
+        if not isinstance(result, dict) or merged_week.get(result.get("number")) is None:
+            continue
+        index, status = merged_week[result["number"]], result.get("status")
+        status_count[status] = status_count.get(status, 0) + 1
+        if status == "read" and whole(result.get("new")) is not None and whole(result.get("fixed")) is not None:
+            new_n[index] += result["new"]
+            fixed_n[index] += result["fixed"]
+            read_n[index] += 1
+            if index == 0:
+                pull = next(p for p in pulls if p["number"] == result["number"])
+                findings_list.append({"number": pull["number"], "title": redact(pull.get("title")),
+                                      "url": "{}/{}/pull/{}".format(server, repo, pull["number"]),
+                                      "new": result["new"], "fixed": result["fixed"]})
+        elif status in ("not-read", "unreadable"):
+            complete[index] = False
+    usable = [read_n[i] > 0 and complete[i] for i in range(weeks)]
+    merged_now = sum(1 for index in merged_week.values() if index == 0)
+    reason = None
+    if results is None:
+        reason = ("the list of EIP review results could not be read" if "findings-list-unreadable" in incomplete
+                  else "the EIP review results were not collected")
+    elif not any(read_n):
+        if not results:
+            reason = ("no EIP review result was found for the pull requests merged in the last five weeks: the EIP review "
+                      "uploads one per run as the `{}` artefact, and GitHub deletes artefacts after the repository's "
+                      "retention period (90 days unless it is set lower)").format(artifact or "eip-run-summary")
+        elif status_count.get("no-baseline") and not status_count.get("unreadable") and not status_count.get("not-read"):
+            reason = ("EIP review results were found, but none was compared with a baseline (the findings already on the "
+                      "default branch), so new and fixed findings cannot be told apart; turn on `publish-baseline` and "
+                      "`use-baseline` in the EIP review workflow")
+        elif status_count.get("fork") == len(results):
+            reason = "the only EIP review results found come from runs on forks, which are not read"
+        else:
+            reason = "the EIP review results that were found could not be read within the API call budget"
+    findings = {
+        "available": reason is None, "reason": reason, "artifact": artifact,
+        "new": metric([new_n[i] if usable[i] else None for i in range(weeks)], False, 1),
+        "fixed": metric([fixed_n[i] if usable[i] else None for i in range(weeks)], True, 1),
+        "coverage": {"merged": merged_now, "withResults": read_n[0],
+                     "noBaseline": sum(1 for r in results or [] if isinstance(r, dict) and r.get("status") == "no-baseline"
+                                       and merged_week.get(r.get("number")) == 0)},
+        "thisWeek": sorted(findings_list, key=lambda f: -f["number"])[:MAX_LISTED],
+    }
+    section = {"available": runs is not None or results is not None, "ci": ci, "rerunPassed": rerun, "reverts": reverts,
+               "findings": findings, "pointsOff": 0}
+
+    rules = []
+    if ci and ci["all"]["runs"] >= CI_MIN_RUNS and ci["all"]["thisWeek"] is not None:
+        percent = int(round(ci["all"]["thisWeek"]))
+        if ci["all"]["thisWeek"] < CI_RED_UNDER:
+            rules.append(("ci-very-unreliable", percent))
+        elif ci["all"]["thisWeek"] < CI_AMBER_UNDER:
+            rules.append(("ci-unreliable", percent))
+    if rerun and rerun["thisWeekCount"]:
+        rules.append(("flaky-run", rerun["thisWeekCount"]))
+    if reverts["thisWeekCount"]:
+        rules.append(("reverted", reverts["thisWeekCount"]))
+    if usable[0] and new_n[0] > fixed_n[0]:
+        rules.append(("findings-growing", 1))
+    return section, rules
 
 
 def cap_lists(doc, cap):
@@ -887,6 +1309,15 @@ def cap_lists(doc, cap):
         for key in ("stuck", "waitingForReview", "dependencyLeftOpen"):
             b[key] = b[key][:cap]
         b["defaultBranch"]["failing"] = b["defaultBranch"]["failing"][:cap]
+    q = doc.get("quality")
+    if q:
+        if q["ci"]:
+            q["ci"]["failedThisWeek"] = q["ci"]["failedThisWeek"][:cap]
+        if q["rerunPassed"]:
+            q["rerunPassed"]["thisWeek"] = q["rerunPassed"]["thisWeek"][:cap]
+            q["rerunPassed"]["byWorkflow"] = q["rerunPassed"]["byWorkflow"][:cap]
+        q["reverts"]["thisWeek"] = q["reverts"]["thisWeek"][:cap]
+        q["findings"]["thisWeek"] = q["findings"]["thisWeek"][:cap]
     return doc
 
 
@@ -1033,12 +1464,13 @@ def cell(text):
 
 
 def render_sections(doc, escape, docs_url):
-    """The Markdown of the headline, delivery flow, blockages and score rules, in that order."""
+    """The Markdown of the headline, delivery flow, blockages, quality and stability, and score rules, in that order."""
     w = Words(True, escape)
     delivery = doc["scores"]["delivery"] or {}
     lines = ["## Headline", "", " ".join(headline(doc, markdown=True, escape=escape)), "",
              "| Score | This week | What it measures |", "| --- | --- | --- |",
-             "| Delivery health | {} | How smoothly work moves from first commit to merge, and how much is stuck. It starts at 100 and loses "
+             "| Delivery health | {} | How smoothly work moves from first commit to merge, how much is stuck, and how stable the builds and "
+             "changes are. It starts at 100 and loses "
              "points by the fixed rules under \"How the scores are worked out\" below. |".format(light_text(delivery.get("score"))),
              "| Repo hygiene | {} | Whether the repository has its basic files and safe settings: the share of file checks that pass, "
              "averaged over the four categories in the detail comments below. |".format(light_text(doc["hygiene"]["score"])),
@@ -1155,6 +1587,7 @@ def render_sections(doc, escape, docs_url):
         else:
             lines.append("None.")
         lines.append("")
+    lines += render_quality(doc, w, escape, docs_url)
     lines += ["## How the scores are worked out", ""]
     if delivery.get("score") is not None:
         if delivery["deductions"]:
@@ -1174,6 +1607,111 @@ def render_sections(doc, escape, docs_url):
     if doc["limits"]["incomplete"]:
         lines += ["**Limits this week:** " + "; ".join(INCOMPLETE[code] for code in doc["limits"]["incomplete"]) + ".", ""]
     return "\n".join(lines)
+
+
+def render_quality(doc, w, escape, docs_url):
+    """The Markdown lines of the quality and stability section."""
+    lines = ["## Quality and stability", ""]
+    q = doc.get("quality")
+    if q is None:
+        return lines + ["Not available this week: {}.".format(doc["limits"]["reason"]), ""]
+    lines += ["How often the automatic build and test runs (CI, continuous integration: GitHub Actions workflows) pass, how "
+              "often a change has to be undone, and whether EIP's code review finds more new problems than are fixed. The "
+              "7 days and the 4-week average are the same as above.", "",
+              "| Measure | This week | 4-week average | Direction | What it means |", "| --- | --- | --- | --- | --- |"]
+    ci, rerun, reverts, findings = q["ci"], q["rerunPassed"], q["reverts"], q["findings"]
+    na = "not available"
+    if ci:
+        for key, name, meaning in (
+                ("defaultBranch", "CI passed first time: default branch",
+                 "Share of the finished workflow runs on a push to the default branch that passed on their first attempt. "
+                 "Cancelled and skipped runs are left out; a run that needed a re-run counts as not passing first time. Higher is better."),
+                ("pullRequests", "CI passed first time: pull requests",
+                 "The same for runs on pull requests. Some failures here are normal, because CI catches problems before they "
+                 "are merged; a low share means slow, repeated fix-and-retry loops.")):
+            m = ci[key]
+            this = value_text(m["thisWeek"], "percent")
+            if m["thisWeek"] is not None:
+                this += " ({} of {})".format(m["passedFirstTime"], plural(m["runs"], "run"))
+            lines.append("| {} | {} | {} | {} | {} |".format(name, this, average_text(m, "percent"), arrow(m), meaning))
+    else:
+        lines.append("| CI passed first time | {} | | | The workflow runs could not be read this week; see the limits below. |".format(na))
+    if rerun:
+        m = rerun["count"]
+        lines.append("| Runs that passed only on a re-run | {} | {} | {} | A re-run uses the same commit, so a pass after a "
+                     "re-run usually means the first attempt failed for a reason other than the code: a flaky (unreliable) "
+                     "test, a time-out or a service that was down. GitHub lists only a run's newest attempt, so a run restarted "
+                     "after it was cancelled also counts. Lower is better. |".format(
+                         value_text(m["thisWeek"], "count"), average_text(m, "count"), arrow(m)))
+    m = reverts["count"]
+    lines.append("| Reverts merged | {} | {} | {} | Pull requests whose title starts with \"Revert\" (GitHub's Revert button "
+                 "names them so): a merged change that had to be undone. Dependency updates are left out. Lower is better. |".format(
+                     value_text(m["thisWeek"], "count"), average_text(m, "count"), arrow(m)))
+    for key, name, meaning in (
+            ("new", "New EIP findings", "Problems that the EIP review found in the pull requests merged this week and that "
+             "were not already on the default branch (its baseline: the findings recorded there). Lower is better."),
+            ("fixed", "EIP findings fixed", "Findings in the default branch's baseline that the EIP review no longer found in "
+             "those pull requests. Higher is better.")):
+        m = findings[key]
+        if findings["available"]:
+            lines.append("| {} | {} | {} | {} | {} |".format(name, value_text(m["thisWeek"], "count"), average_text(m, "count"),
+                                                            arrow(m), meaning))
+        else:
+            lines.append("| {} | {} | | | {} |".format(name, na, meaning))
+    lines.append("")
+    since = [("pull requests", ci["readFrom"]["pullRequests"]), ("the default branch", ci["readFrom"]["defaultBranch"])] if ci else []
+    if any(at for _, at in since):
+        lines += ["**Only the newest runs were read** ({}): GitHub returns at most 1,000 runs for one list, and the report reads at "
+                  "most 1,000 pull request runs and 300 default branch runs. A week that was only partly read has its share "
+                  "measured on the runs read and no count of runs that passed only on a re-run; earlier weeks have no CI "
+                  "numbers.{}".format(
+                      "; ".join("{} from {} UTC".format(name, at.replace("T", " ")[:16]) for name, at in since if at),
+                      " This week was only partly read, so this week's counts of failed runs and of runs that passed only on a "
+                      "re-run are at least the numbers shown." if ci["partial"] else ""), ""]
+    if not findings["available"]:
+        lines.append("**EIP findings:** not available: {}.".format(findings["reason"]))
+    else:
+        coverage = findings["coverage"]
+        lines.append("EIP findings come from the EIP review result (the `{}` artefact) of the last commit of {} of the {} "
+                     "pull requests merged this week. A review result without a baseline cannot tell new findings from old "
+                     "ones and is left out ({} this week). See [quality and stability]({}#quality-and-stability).".format(
+                         findings["artifact"], coverage["withResults"], coverage["merged"], coverage["noBaseline"], docs_url))
+    points = q["pointsOff"]
+    lines += ["", "This section took {} off Delivery health, by the quality rules under \"How the scores are worked out\" "
+              "below.".format(plural(points, "point")) if points else
+              "This section took no points off Delivery health.", ""]
+    lines.append("Files changed again soon after a merge (rework) are planned for a later section on repeated issues.")
+    lines.append("")
+
+    def where(item):
+        link = item["pullRequest"]
+        return "pull request " + w.link("#{}".format(link["number"]), link["url"]) if link else WHERE_WORDS[item["where"]]
+    if rerun and rerun["thisWeek"]:
+        top = ", ".join("{} ({})".format(escape(b["workflow"]), b["count"]) for b in rerun["byWorkflow"][:3])
+        lines += ["<details><summary>Runs that passed only on a re-run this week ({}; most in: {})</summary>".format(
+            rerun["thisWeekCount"], top), "", "| Workflow | Run | Attempt that passed | Where |", "| --- | --- | --- | --- |"]
+        lines += ["| {} | [open the run]({}) | attempt {} | {} |".format(escape(r["workflow"]), r["url"], r["attempt"], where(r))
+                  for r in rerun["thisWeek"]]
+        if rerun["thisWeekCount"] > len(rerun["thisWeek"]):
+            lines.append("| and {} more | | | |".format(rerun["thisWeekCount"] - len(rerun["thisWeek"])))
+        lines += ["", "</details>", ""]
+    if ci and ci["failedThisWeek"]:
+        lines += ["<details><summary>Runs that failed this week ({})</summary>".format(ci["failedCount"]), "",
+                  "| Workflow | Run | Where |", "| --- | --- | --- |"]
+        lines += ["| {} | [open the run]({}) | {} |".format(escape(r["workflow"]), r["url"], where(r)) for r in ci["failedThisWeek"]]
+        if ci["failedCount"] > len(ci["failedThisWeek"]):
+            lines.append("| and {} more | | |".format(ci["failedCount"] - len(ci["failedThisWeek"])))
+        lines += ["", "</details>", ""]
+    if reverts["thisWeek"]:
+        lines += ["<details><summary>Reverts merged this week ({})</summary>".format(reverts["thisWeekCount"]), ""]
+        lines += ["- {}".format(w.pull(r)) for r in reverts["thisWeek"]]
+        lines += ["", "</details>", ""]
+    if findings["thisWeek"]:
+        lines += ["<details><summary>EIP findings per pull request merged this week</summary>", "",
+                  "| Pull request | New findings | Findings fixed |", "| --- | --- | --- |"]
+        lines += ["| {} | {} | {} |".format(w.pull(f), f["new"], f["fixed"]) for f in findings["thisWeek"]]
+        lines += ["", "</details>", ""]
+    return lines
 
 
 def reason_words(item):
@@ -1265,6 +1803,8 @@ def main(argv=None):
     c.add_argument("--now", help="the end of the week, ISO 8601 (default: now)")
     c.add_argument("--api-budget", type=int, default=DEFAULT_API_BUDGET, help="most REST calls to make (default %(default)s)")
     c.add_argument("--review-verdict-pattern", default="", help="regular expression with a group named verdict (default: built in)")
+    c.add_argument("--review-artifact-prefix", default=DEFAULT_REVIEW_PREFIX,
+                   help="artefact prefix of the EIP review workflow (default %(default)s); its <prefix>-run-summary artefacts are read")
     v = sub.add_parser("verify", help="check a downloaded snapshot against its size and SHA-256")
     v.add_argument("--download", required=True, help="the folder the artefact was downloaded to")
     v.add_argument("--sha256", default="", help="the SHA-256 that the flow job wrote")
@@ -1283,8 +1823,13 @@ def main(argv=None):
     if not SERVER_PATTERN.match(server):
         server = "https://github.com"
     verdict = options_from(verdict_pattern=args.review_verdict_pattern, log=print)["verdict"]
+    prefix = args.review_artifact_prefix or DEFAULT_REVIEW_PREFIX
+    if not PREFIX_PATTERN.match(prefix):
+        print("::warning title=EIP repo health::review-artifact-prefix is not used: it must be 1 to 80 letters, digits, '.', "
+              "'_' or '-'; the default '{}' applies.".format(DEFAULT_REVIEW_PREFIX))
+        prefix = DEFAULT_REVIEW_PREFIX
     snapshot = collect(args.repository, now or datetime.datetime.now(datetime.timezone.utc), budget=budget, server=server,
-                       verdict=verdict)
+                       verdict=verdict, review_prefix=prefix)
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(snapshot, indent=1, sort_keys=True) + "\n", encoding="utf-8")
