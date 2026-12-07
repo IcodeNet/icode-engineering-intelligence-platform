@@ -13,7 +13,7 @@ JOBS = WORKFLOW["jobs"]
 CODE = "\n".join(line for line in TEXT.splitlines() if not line.lstrip().startswith("#"))
 PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 GUARD = "github.repository == 'IcodeNet/icode-engineering-intelligence-platform'"
-CHECKOUT = "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 DOWNLOAD = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
 TAG_REGEX = r"^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$"

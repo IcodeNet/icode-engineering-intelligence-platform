@@ -63,7 +63,7 @@ Pass `eip-repo-token` only when the run's own token cannot read the mirror. Use 
 
 ## Runner requirements
 
-The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, a Linux operating system, and for a source build access to the .NET download host or a runner image with .NET 10. A prebuilt binary also needs the GitHub CLI (`gh`). See [Self-hosted runners](../cross-repo-consumption.md#self-hosted-runners).
+The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, a Linux operating system, and for a source build access to the .NET download host or a runner image with .NET 10. A prebuilt binary also needs the GitHub CLI (`gh`). The pinned `actions/checkout` runs on Node.js 24, the JavaScript runtime of GitHub Actions, so the runner must be Actions Runner [v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1) or later. See [Self-hosted runners](../cross-repo-consumption.md#self-hosted-runners).
 
 ## Other EIP workflows
 

@@ -129,7 +129,7 @@ jobs:
     steps:
       # The EIP repository at a pinned ref, only for the scripts. Nothing of the pull request is checked out in this job.
       - name: Checkout the EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}
@@ -202,7 +202,7 @@ jobs:
 
     steps:
       - name: Checkout the EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}
@@ -313,7 +313,7 @@ jobs:
 
       - name: Checkout organisation policy
         if: ${{ steps.orgvalidate.outcome == 'success' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.org-policy-repo }}
           ref: ${{ inputs.org-policy-ref }}
@@ -339,7 +339,7 @@ jobs:
       # The pull request's head commit, read as data only. No credential is kept and nothing in it is run.
       - name: Checkout the pull request head as data
         if: ${{ steps.prepare.outputs.outcome == 'ready' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.head-sha }}
           path: head
@@ -399,7 +399,7 @@ jobs:
 
     steps:
       - name: Checkout the EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}

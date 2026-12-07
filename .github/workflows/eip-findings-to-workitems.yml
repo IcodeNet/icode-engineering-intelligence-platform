@@ -129,7 +129,7 @@ jobs:
       # The EIP repository at a pinned ref, only for the scripts. This is not the pull request: nothing of the pull request is checked out.
       - name: Checkout the EIP scripts
         if: ${{ steps.download.outcome == 'success' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}
@@ -235,7 +235,7 @@ jobs:
       # The EIP repository at a pinned ref, only for the scripts. This is not the pull request: nothing of the pull request is checked out.
       - name: Checkout the EIP scripts
         if: ${{ steps.download.outcome == 'success' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ inputs.eip-ref }}

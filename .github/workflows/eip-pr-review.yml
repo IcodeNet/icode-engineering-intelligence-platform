@@ -384,7 +384,7 @@ jobs:
           fi
 
       - name: Checkout PR merge ref
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request run reviews the merge ref; a merge queue run reviews the merge group's own head commit.
           ref: ${{ github.event.pull_request.number != null && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.event.merge_group.head_sha }}
@@ -574,7 +574,7 @@ jobs:
       # --- Review Host path (when eip-ref set) ---
       - name: Checkout EIP (Review Host)
         if: ${{ inputs.eip-ref != '' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -650,7 +650,7 @@ jobs:
       # eip-ref is empty on this path (the engine check enforces it), so the checkout takes the EIP default branch.
       - name: Checkout EIP (scripts for bootstrap path)
         if: ${{ inputs.engine == 'bootstrap' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -844,7 +844,7 @@ jobs:
       - name: Checkout organisation policy
         id: orgcheckout
         if: ${{ steps.orgvalidate.outcome == 'success' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.org-policy-repo }}
           ref: ${{ inputs.org-policy-ref }}
@@ -1439,12 +1439,12 @@ jobs:
           echo "EIP runner: ${EIP_RUNNER_OS} ${EIP_RUNNER_ARCH}"
 
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Checkout EIP (Review Host)
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}

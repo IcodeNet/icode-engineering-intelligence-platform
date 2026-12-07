@@ -11,7 +11,7 @@ TEXT = PATH.read_text()
 WORKFLOW = yaml.safe_load(TEXT)
 JOBS = WORKFLOW["jobs"]
 PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-CHECKOUT = "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 DOWNLOAD = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
 
 
@@ -124,7 +124,7 @@ class StepTests(unittest.TestCase):
             self.assertIn(u.split("@")[0], ("actions/checkout", "actions/download-artifact"))
 
     def test_pins_have_version_comments_and_reuse_the_existing_pins(self):
-        self.assertEqual(len(re.findall(re.escape(CHECKOUT) + r" # v4\.3\.1\n", TEXT)), 2)
+        self.assertEqual(len(re.findall(re.escape(CHECKOUT) + r" # v7\.0\.1\n", TEXT)), 2)
         self.assertEqual(len(re.findall(re.escape(DOWNLOAD) + r" # v4\.3\.0\n", TEXT)), 2)
         for other in (ROOT / ".github/workflows/eip-publish-fork-comment.yml", ROOT / ".github/workflows/eip-pr-review.yml"):
             body = other.read_text()
