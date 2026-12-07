@@ -165,6 +165,18 @@ class CleanupTests(unittest.TestCase):
         gh = FakeGh({("GET", f"repos/{REPO}/pulls?state=open&head=acme-co%3Aeip-fix-self-test%2Ffixture&per_page=100"): (200, [])})
         self.assertEqual(st.cleanup(gh, REPO), ([], False))
 
+    def test_a_refused_delete_with_status_422_is_an_error_when_the_branch_remains(self):
+        gh = FakeGh({("GET", f"repos/{REPO}/git/ref/{BRANCH_REF}"): (200, {}),
+                     ("DELETE", f"repos/{REPO}/git/refs/{BRANCH_REF}"): (422, None)})
+        with self.assertRaises(RuntimeError):
+            st.delete_branch(gh, REPO)
+
+    def test_status_422_for_a_branch_already_gone_is_fine(self):
+        answers = iter([(200, {}), None])
+        gh = FakeGh({("GET", f"repos/{REPO}/git/ref/{BRANCH_REF}"): lambda payload: next(answers),
+                     ("DELETE", f"repos/{REPO}/git/refs/{BRANCH_REF}"): (422, None)})
+        self.assertFalse(st.delete_branch(gh, REPO))
+
     def test_a_failed_delete_is_an_error(self):
         gh = FakeGh({("GET", f"repos/{REPO}/git/ref/{BRANCH_REF}"): (200, {}),
                      ("DELETE", f"repos/{REPO}/git/refs/{BRANCH_REF}"): (403, None)})
@@ -231,6 +243,11 @@ class AssessTests(unittest.TestCase):
 
     def test_no_suggestion_fails(self):
         self.assertFalse(self.passed(st.assess_suggestions([], HEAD))["Exactly one AI fix suggestion was posted"])
+
+    def test_a_comment_without_a_suggestion_block_does_not_count(self):
+        plain = suggestion()
+        plain["body"] = plain["body"].replace("```suggestion", "```text")
+        self.assertEqual(st.ai_fix_comments([plain], HEAD), [])
 
     def test_marker_only_on_the_first_line_counts(self):
         quoted = suggestion()

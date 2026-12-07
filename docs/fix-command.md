@@ -142,7 +142,7 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 
 ## Live self-test
 
-`.github/workflows/eip-fix-self-test.yml` runs the released fix path end to end in this repository, started by hand (`workflow_dispatch`, a manual run from the Actions tab or `gh workflow run`) on the default branch. Pull request CI cannot run the command: an `issue_comment` run always takes the default branch's copy of the caller workflow, a comment made with the workflow's own token (`GITHUB_TOKEN`) starts no workflow, and a bot's comment is refused. So the self-test repeats the `check`, `propose` and `reply` jobs of `eip-fix-command.yml` with the same permissions and the same environment values, for the comment `/eip fix` by the person who started the run, and runs the scripts and the prebuilt Review Host of the release that its `eip-version` input names (by default the release that `eip-review.yml` pins). `test_fix_self_test_workflow.py` checks that the copies keep the same values.
+`.github/workflows/eip-fix-self-test.yml` runs the released proposal path of the command end to end in this repository (the scripts of the `check`, `propose` and `reply` jobs, the prebuilt Review Host, the review of suggestions and the reply), started by hand (`workflow_dispatch`, a manual run from the Actions tab or `gh workflow run`) on the default branch. Pull request CI cannot run the command: an `issue_comment` run always takes the default branch's copy of the caller workflow, a comment made with the workflow's own token (`GITHUB_TOKEN`) starts no workflow, and a bot's comment is refused. So the self-test repeats the `check`, `propose` and `reply` jobs of `eip-fix-command.yml` with the same permissions and the same environment values, for the comment `/eip fix` by the person who started the run, and runs the scripts and the prebuilt Review Host of the release that its `eip-version` input names (by default the release that `eip-review.yml` pins). `test_fix_self_test_workflow.py` checks that the copies keep the same values. It does not exercise the `issue_comment` trigger or a caller workflow: a passing self-test shows that the proposal path works, not that a repository's caller is wired correctly.
 
 | Job | Permissions | What it does |
 |-----|-------------|--------------|
@@ -167,11 +167,11 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 gh workflow run eip-fix-self-test.yml --ref master -f eip-version=v1.8.0
 ```
 
-A run makes at most two paid AI calls: the advisory AI review of the fixture pull request and the one fix call, each capped at 0.25 USD.
+A run pays for two AI runs: the advisory AI review of the fixture pull request (which can add a repair call when the model's reply is not valid JSON) and the fix call. `ai.maxCostPerRun` stops each run before a call whose estimated cost would take it over 0.25 USD. The estimate uses planning rates, not the provider's bill, so set a spending limit with the provider for a hard cap.
 
 ## Not covered yet
 
-- The command has not run live yet; the [live self-test](#live-self-test) runs it once the App and the environment are set up. See [Verification status](verification-status.md).
+- The command has not run live yet. The [live self-test](#live-self-test) exercises its proposal path once the App and the environment are set up, but not the `issue_comment` trigger. See [Verification status](verification-status.md).
 
 ## Verification
 

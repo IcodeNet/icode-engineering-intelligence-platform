@@ -164,9 +164,12 @@ def delete_branch(gh, repo):
     if status != 200:
         raise RuntimeError(f"reading the fixture branch failed with HTTP status {status}")
     status, _ = gh.request(f"repos/{repo}/git/refs/{ref}", method="DELETE")
-    if status not in (204, 404, 422):
-        raise RuntimeError(f"deleting the fixture branch failed with HTTP status {status}")
-    return status == 204
+    if status == 204:
+        return True
+    # GitHub answers 422 (a validation failure) both for a ref that is already gone and for a refused delete, so read again.
+    if status in (404, 422) and gh.request(f"repos/{repo}/git/ref/{ref}")[0] == 404:
+        return False
+    raise RuntimeError(f"deleting the fixture branch failed with HTTP status {status}")
 
 
 def push_fixture_commit(gh, repo, default_branch):
@@ -273,7 +276,7 @@ def assess_proposals(doc):
 
 def ai_fix_comments(comments, head_sha):
     """Review comments that EIP's reply job posted as AI fix suggestions for `head_sha` (by github-actions[bot], first line
-    the suggestion marker of that commit, then the fixed `**EIP AI fix**` text)."""
+    the suggestion marker of that commit, then the fixed `**EIP AI fix**` text and a suggestion block)."""
     picked = []
     for c in comments if isinstance(comments, list) else []:
         user = c.get("user") if isinstance(c, dict) and isinstance(c.get("user"), dict) else {}
@@ -281,7 +284,8 @@ def ai_fix_comments(comments, head_sha):
         if user.get("login") != BOT or not isinstance(body, str):
             continue
         first = body.split("\n", 1)[0].strip()
-        if first.startswith(f"<!-- eip-suggestion:{head_sha}:") and first.endswith(" -->") and "**EIP AI fix**" in body:
+        has_block = any(re.fullmatch(r"`{3,}suggestion", line.strip()) for line in body.split("\n"))
+        if first.startswith(f"<!-- eip-suggestion:{head_sha}:") and first.endswith(" -->") and "**EIP AI fix**" in body and has_block:
             picked.append(c)
     return picked
 
