@@ -152,14 +152,43 @@ class FakeGitHub:
         return {entry["path"]: self.blobs[entry["sha"]] for entry in tree["tree"]}
 
 
+def load_jsonschema(case):
+    """jsonschema, or None outside CI when it is not installed. In CI (the CI variable is "true", as GitHub Actions
+    sets it) a missing module fails the test, so the schema checks never skip there."""
+    try:
+        import jsonschema  # noqa: PLC0415 - installed by the script test job of ci.yml
+    except ImportError:
+        if os.environ.get("CI") == "true":
+            case.fail("jsonschema is not installed; the script test job of ci.yml installs it")
+        return None
+    return jsonschema
+
+
+JSON_TYPES = {"boolean": lambda v: isinstance(v, bool), "string": lambda v: isinstance(v, str),
+              "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
+def value_type_problems(schema, record):
+    """The type rules of the record schema (its allOf of if/then on setting), checked by hand, so they hold even
+    without jsonschema: a list of problems, empty when the value has the type its setting asks for."""
+    import re  # noqa: PLC0415
+    problems = []
+    for rule in schema.get("allOf", []):
+        pattern = rule["if"]["properties"]["setting"]["pattern"]
+        wanted = rule["then"]["properties"]["value"]["type"]
+        if re.search(pattern, record.get("setting", "")) and not JSON_TYPES[wanted](record.get("value")):
+            problems.append("%s needs a %s value" % (record.get("setting"), wanted))
+    return problems
+
+
 def validate_record(case, record):
     """The record against schemas/controls-record.schema.json, with jsonschema when it is installed."""
     schema = json.loads((HERE.parents[2] / "schemas" / "controls-record.schema.json").read_text(encoding="utf-8"))
     case.assertEqual(schema["x-eip-schemaVersion"], act.RECORD_SCHEMA_VERSION)
     case.assertEqual(sorted(schema["required"]), sorted(record))
-    try:
-        import jsonschema  # noqa: PLC0415 - optional in CI
-    except ImportError:
+    case.assertEqual(value_type_problems(schema, record), [])
+    jsonschema = load_jsonschema(case)
+    if jsonschema is None:
         return
     jsonschema.validate(record, schema)
     for bad in ({"setting": "ai.baseUrl"}, {"run": "5150"}, {"tickedBy": "acme dev"}, {"control": "ai-base-url"}, {"target": "a b"},

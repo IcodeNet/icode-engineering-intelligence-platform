@@ -67,9 +67,10 @@ PAIRING_WORDS = {
     "provider-endpoint-unchecked": "the policy sets an endpoint (`ai.baseUrl`) for the current provider, and EIP "
                                    "cannot tell whether it works with another provider; change them together by pull "
                                    "request",
-    "provider-needs-model": "the policy names no AI model, so reviews would use `gpt-4o`, the policy reader's default, "
-                            "and this provider refuses to run without a model of its own; set `ai.model` and the "
-                            "provider together by pull request",
+    "provider-needs-model": "the policy names no AI model, so reviews would use `gpt-4o`, the policy reader's default; "
+                            "`anthropic` and `ollama` refuse to run without `ai.model`, and `openai-compatible` also "
+                            "needs an endpoint (`ai.baseUrl`) and a model its gateway serves; set them together by pull "
+                            "request",
     "model-provider-unchecked": "models are offered only when the policy sets the provider (`ai.provider`) and "
                                 "`ai.allowedProviders` lists exactly that one provider, because EIP cannot tell which "
                                 "provider serves each model in `ai.allowedModels`",
@@ -302,8 +303,9 @@ def config_offered(facts):
     return policy["readable"] and policy["path"] is not None and policy["source"] == "base"
 
 
-# The providers that refuse the policy reader's default model (`gpt-4o`) and need `ai.model` set (ModelProblem in
-# review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs).
+# The providers that cannot run on the policy reader's default model (`gpt-4o`) alone: `anthropic` and `ollama` refuse
+# to run without `ai.model` (ModelProblem in review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs), and
+# `openai-compatible` also needs an endpoint (`ai.baseUrl`, GetProviderWarnings there) and a model its gateway serves.
 NEEDS_MODEL = ("anthropic", "ollama", "openai-compatible")
 
 

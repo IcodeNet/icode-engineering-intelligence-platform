@@ -189,18 +189,22 @@ class PullTests(unittest.TestCase):
         self.assertIn("EIP opened [pull request #15]", reply)
 
     def test_the_record_schema_ties_the_value_type_to_the_setting(self):
-        import importlib
-        try:
-            jsonschema = importlib.import_module("jsonschema")
-        except ImportError:
-            self.skipTest("jsonschema is not installed")
         schema = json.loads((HERE.parents[2] / "schemas" / "controls-record.schema.json").read_text(encoding="utf-8"))
         record = {"schema": "eip-controls-record", "schemaVersion": "1.0", "control": "ai-max-cost", "target": "0.25",
                   "setting": "ai.maxCostPerRun", "value": 0.25, "policyFile": ".github/eip/policy.yml",
                   "tickedBy": "acme-dev", "issue": 7, "run": 5150, "baseCommit": HEAD, "date": DAY}
+        cases = (("ai.maxCostPerRun", 0.25, "0.25"), ("ai.model", "1.0", 1.0), ("ai.provider", "openai", True),
+                 ("ai.enabled", True, "true"), ("gate.advisoryOnly", False, 0), ("ai.maxCostPerRun", 1, True))
+        # by hand first, so the rules hold even without jsonschema
+        self.assertEqual(len(schema["allOf"]), 3)
+        for setting, good, bad in cases:
+            self.assertEqual(base.value_type_problems(schema, dict(record, setting=setting, value=good)), [], setting)
+            self.assertNotEqual(base.value_type_problems(schema, dict(record, setting=setting, value=bad)), [], setting)
+        jsonschema = base.load_jsonschema(self)
+        if jsonschema is None:
+            return
         jsonschema.validate(record, schema)
-        for setting, good, bad in (("ai.maxCostPerRun", 0.25, "0.25"), ("ai.model", "1.0", 1.0),
-                                   ("ai.provider", "openai", True), ("ai.enabled", True, "true")):
+        for setting, good, bad in cases:
             jsonschema.validate(dict(record, setting=setting, value=good), schema)
             with self.assertRaises(jsonschema.ValidationError, msg=setting):
                 jsonschema.validate(dict(record, setting=setting, value=bad), schema)

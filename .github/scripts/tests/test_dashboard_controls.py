@@ -236,6 +236,8 @@ class ControlListTests(unittest.TestCase):
         self.assertIn("- Not offered: `anthropic`, `ollama`, `openai-compatible`, because the policy names no AI model, so "
                       "reviews would use `gpt-4o`, the policy reader's default", body)
         self.assertIn("(provider-needs-model)", body)
+        self.assertIn("`anthropic` and `ollama` refuse to run without `ai.model`, and `openai-compatible` also needs an "
+                      "endpoint (`ai.baseUrl`) and a model its gateway serves", body)
         self.assertEqual(ctl.pairing_problem(clean, "ai-provider", "anthropic"), "provider-needs-model")
         self.assertIsNone(ctl.pairing_problem(clean, "ai-provider", "azure-openai"))
 
