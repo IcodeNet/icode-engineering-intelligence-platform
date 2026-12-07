@@ -47,7 +47,7 @@ MAX_BYTES = 60000  # the budget of publish-repo-health.sh, under the GitHub limi
 MAX_PAGES = 10
 PUBLISHING_EVENTS = ("schedule", "workflow_dispatch")
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-BRANCH_PATTERN = r"[^\x00-\x20~^:?*\[\\]{1,255}"
+BRANCH_PATTERN = r"[^\x00-\x20~^:?*\[\\`]{1,255}"
 RESULT_WORDS = {"pass": "pass", "fail": "**fail**", "skipped": "skipped"}
 
 

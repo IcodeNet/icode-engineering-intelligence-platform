@@ -5,10 +5,15 @@ docs/design/eip-dashboard-issue.md).
   check  reads the `issues` event that started the run and decides whether the edit is EIP's to read: it ignores an edit
          whose event has no `changes.body` (a title-only edit), an issue that is not the controls issue (opened by the
          github-actions app, with the controls marker on its first line) and a sender that is not a person (a bot or an
-         app); it refuses a person whose permission from the REST collaborators permission endpoint is not write or
-         admin (the maintain role reports write)
+         app); it refuses a person when the permission GitHub reports for that person (the REST endpoint
+         https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user) is not
+         write or admin (the maintain role reports write)
   ticks  runs the tamper check and the tick transitions of eip_dashboard_controls.newly_ticked on the body before and
-         after the edit, against the facts that `eip-dashboard-controls-issue.py collect` rebuilt from the default branch
+         after the edit, against the facts that `eip-dashboard-controls-issue.py collect` rebuilt from the default branch.
+         collect runs here without the records document of the dashboard rebuild, so the facts have no pinned or latest
+         EIP release; the list is the same, because the `upgrade` box needs the App token (appToken), which no part
+         before part 4 sets. Part 4 must pass the release data when it sets appToken, or every list with `upgrade`
+         would be refused as not matching.
   act    starts the workflow of each newly ticked box that starts a workflow, and replies on the issue in plain words,
          with a link to the run it started; on a refusal it replies why and does nothing else
 
@@ -24,7 +29,10 @@ Every value comes from the environment:
   SERVER_URL           https://github.com (or the GitHub host of the run)
   DASHBOARD_WORKFLOW   path of the dashboard issue caller (default .github/workflows/eip-dashboard-issue.yml)
   REVIEW_WORKFLOW      path of the review caller (default .github/workflows/eip-review.yml)
-  OUTCOME, CODE, CONTROLS, SETTING   for act: the outputs of check and ticks, each checked again against a fixed form
+  OUTCOME, CODE, CONTROLS, SETTING   for act: the outputs of check and ticks, each checked again against a fixed form;
+                       OUTCOME go means the check passed but reading the facts or the ticks failed
+  RUN_ID               id of this run, for links to its log (digits only)
+  EIP_REPOSITORY, EIP_REF   the EIP checkout, for links to EIP's docs in a reply
   GITHUB_EVENT_PATH, GITHUB_TOKEN, GITHUB_API_URL, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
 
 Lines are split on "\\n" only after CRLF becomes LF; str.splitlines is never used.
@@ -35,6 +43,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -60,7 +69,10 @@ WORKFLOW_WORDS = {"rerun-health": "the dashboard issue workflow", "refresh-basel
 # What a GitHub answer to a workflow start means, in plain words (HTTP status codes of the REST API).
 HTTP_WORDS = {403: "the run's token may not start workflows: the controls caller must grant `actions: write`",
               404: "the workflow file was not found on the default branch",
-              422: "the workflow cannot be started by hand, because its `on:` does not list `workflow_dispatch`"}
+              422: "the workflow cannot be started by hand: its `on:` does not list `workflow_dispatch`, or its "
+                   "`workflow_dispatch` has a required input"}
+RUN_ID = re.compile(r"[0-9]{1,20}", re.ASCII)
+SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 
 
 # ---------------------------------------------------------------- the event
@@ -142,6 +154,13 @@ def start(gh, repo, server, workflow_path, branch):
     rather than repeated; ("started", link or None) after a start; ("failed", HTTP status) otherwise. The start asks
     GitHub for the new run's id (`return_run_details`); a host that does not answer with it still starts the run, and
     the reply then links the workflow's runs page."""
+    try:
+        return _start(gh, repo, server, workflow_path, branch)
+    except (urllib.error.URLError, OSError):  # no answer at all: DNS, connection or timeout
+        return "failed", "network"
+
+
+def _start(gh, repo, server, workflow_path, branch):
     name = workflow_path.rsplit("/", 1)[-1]
     base = "/repos/%s/actions/workflows/%s" % (repo, urllib.parse.quote(name, safe=""))
     code, data = gh.request("GET", "%s/runs?event=workflow_dispatch&status=queued&branch=%s&per_page=1"
@@ -160,7 +179,42 @@ def start(gh, repo, server, workflow_path, branch):
     return "failed", code
 
 
-def started_line(cid, outcome, detail, server, repo, workflow_path, branch):
+def runs_page(server, repo, workflow_path):
+    return "%s/%s/actions/workflows/%s" % (server, repo, urllib.parse.quote(workflow_path.rsplit("/", 1)[-1], safe=""))
+
+
+def this_run(env):
+    """A link to this run of the controls workflow, or None when RUN_ID is not digits only."""
+    run_id = env.get("RUN_ID", "")
+    if not RUN_ID.fullmatch(run_id):
+        return None
+    return "%s/%s/actions/runs/%s" % (env.get("SERVER_URL") or "https://github.com", env["EIP_REPO"], run_id)
+
+
+def see_run(env):
+    link = this_run(env)
+    return "See [the controls workflow run](%s) for details." % link if link else \
+        "See the run of the controls workflow on the Actions tab for details."
+
+
+def eip_doc(env, path):
+    """An absolute link to a page of EIP's docs at the pinned commit (a relative link does not resolve in an issue)."""
+    repo, ref = env.get("EIP_REPOSITORY", ""), env.get("EIP_REF", "")
+    if not (ctl.REPO.fullmatch(repo) and SHA.fullmatch(ref)):
+        repo, ref = "IcodeNet/icode-engineering-intelligence-platform", "master"
+    return "%s/%s/blob/%s/%s" % (env.get("SERVER_URL") or "https://github.com", repo, ref, path)
+
+
+def mismatch_help(env, dashboard_workflow):
+    """The way out of a block mismatch: a rebuild by hand, the pin to check, and what to do with the tick."""
+    return ("To redraw the list now, start [the dashboard issue workflow](%s) by hand (**Run workflow**). Untick the box, "
+            "then tick it again once the list is redrawn. If this keeps happening, check that your controls caller pins "
+            "the same EIP release as your dashboard issue caller ([set up](%s))."
+            % (runs_page(env.get("SERVER_URL") or "https://github.com", env["EIP_REPO"], dashboard_workflow),
+               eip_doc(env, "docs/dashboard-controls.md#set-up")))
+
+
+def started_line(cid, outcome, detail, server, repo, workflow_path, branch, env=None):
     what = "%s (`%s`)" % (WORKFLOW_WORDS[cid], workflow_path)
     if outcome == "queued":
         return ("A run of %s was already waiting to start on `%s`, so EIP linked [that run](%s) instead of starting "
@@ -168,10 +222,16 @@ def started_line(cid, outcome, detail, server, repo, workflow_path, branch):
     if outcome == "started" and detail:
         return "EIP started [this run](%s) of %s on `%s`." % (detail, what, branch)
     if outcome == "started":
-        runs = "%s/%s/actions/workflows/%s" % (server, repo, workflow_path.rsplit("/", 1)[-1])
+        runs = runs_page(server, repo, workflow_path)
         return "EIP started %s on `%s`; the run appears on [the workflow's runs page](%s)." % (what, branch, runs)
-    meaning = HTTP_WORDS.get(detail, "see the run of the controls workflow for details")
-    return "EIP could not start %s: GitHub answered with HTTP status %s, which means %s." % (what, detail, meaning)
+    if detail == "network":
+        return "EIP could not start %s: it could not reach GitHub (a network error), so nothing started. %s" % (
+            what, see_run(env or {"EIP_REPO": repo}))
+    if detail in HTTP_WORDS:
+        return "EIP could not start %s: GitHub answered with HTTP status %s, which means %s." % (
+            what, detail, HTTP_WORDS[detail])
+    return "EIP could not start %s: GitHub answered with HTTP status %s. %s" % (
+        what, detail, see_run(env or {"EIP_REPO": repo}))
 
 
 def setting_line(setting):
@@ -184,16 +244,22 @@ def setting_line(setting):
 def act(gh, env, event, outcome, code, controls, setting):
     """The reply for one edit, after starting the workflow of each newly ticked box that starts a workflow."""
     login = sender_login(event) or "someone"
-    if outcome == "refuse":
-        return "%s\n`%s` edited the controls. %s" % (REPLY_MARKER, login, ctl.refusal_reply(code))
-    repo, server, branch = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
     paths = {"rerun-health": env.get("DASHBOARD_WORKFLOW") or DEFAULT_DASHBOARD_WORKFLOW,
              "refresh-baseline": env.get("REVIEW_WORKFLOW") or status.DEFAULT_REVIEW_WORKFLOW}
+    if outcome == "refuse":
+        reply = "%s\n`%s` edited the controls. %s" % (REPLY_MARKER, login, ctl.refusal_reply(code))
+        if code.startswith("block-mismatch-"):
+            reply += "\n\n" + mismatch_help(env, paths["rerun-health"])
+        return reply
+    if outcome == "go":  # the check passed, but the facts or the ticks could not be read
+        return ("%s\n`%s` edited the controls. EIP could not read the current settings, so nothing started. %s Untick "
+                "the box, then tick it again to retry." % (REPLY_MARKER, login, see_run(env)))
+    repo, server, branch = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
     lines = [REPLY_MARKER]
     for cid in controls:
         result, detail = start(gh, repo, server, paths[cid], branch)
         lines.append("`%s` ticked **%s** (the box `%s`). %s" % (
-            login, ctl.ACTION_TITLES[cid], cid, started_line(cid, result, detail, server, repo, paths[cid], branch)))
+            login, ctl.ACTION_TITLES[cid], cid, started_line(cid, result, detail, server, repo, paths[cid], branch, env)))
     if setting:
         lines.append("`%s` ticked a setting. %s" % (login, setting_line(setting)))
     lines.append("EIP never edits the controls list, so your tick stays until the next rebuild redraws the list.")
@@ -208,8 +274,10 @@ def checked_values(env):
     outcome, code = env.get("OUTCOME", ""), env.get("CODE", "")
     controls = [c for c in env.get("CONTROLS", "").split(" ") if c]
     setting = env.get("SETTING", "")
-    if outcome not in ("refuse", "act"):
-        raise SystemExit("::error::OUTCOME must be refuse or act")
+    if outcome not in ("refuse", "act", "go"):
+        raise SystemExit("::error::OUTCOME must be refuse, act or go")
+    if outcome == "go" and (code or controls or setting):
+        raise SystemExit("::error::OUTCOME go carries no values")
     if outcome == "refuse" and code not in ctl.REFUSAL_WORDS:
         raise SystemExit("::error::CODE is not a known refusal")
     if any(c not in ACTING for c in controls) or len(set(controls)) != len(controls):

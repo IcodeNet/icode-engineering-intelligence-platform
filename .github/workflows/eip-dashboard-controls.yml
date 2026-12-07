@@ -18,6 +18,7 @@
 #   - nothing from the issue is run or passed on as a value: only control ids of the fixed list leave the check job, and
 #     the act job checks them again; every value reaches a script through env only;
 #   - the workflow never edits the issue body (no tick is reset); it only comments;
+#   - a refusal, a failed start and a failure to read the facts each get a reply in plain words;
 #   - there is no concurrency group: GitHub keeps one pending run per group and cancels an older pending one, and a tick
 #     exists only in the change of its own edited event, so a cancelled run would lose it silently.
 # Edits and comments made with the run's token start no workflow run, so a reply cannot start this workflow again. A
@@ -145,7 +146,12 @@ jobs:
   act:
     name: Dashboard controls act
     needs: check
-    if: ${{ needs.check.outputs.outcome == 'refuse' || needs.check.outputs.outcome == 'act' }}
+    # always(), so a check job that passed its checks but failed to read the facts (outcome go) still gets a reply.
+    if: >-
+      ${{ always()
+      && (needs.check.outputs.outcome == 'refuse'
+      || needs.check.outputs.outcome == 'act'
+      || needs.check.outputs.outcome == 'go') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -178,6 +184,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DASHBOARD_WORKFLOW: ${{ inputs.dashboard-workflow }}
           REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          RUN_ID: ${{ github.run_id }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
           OUTCOME: ${{ needs.check.outputs.outcome }}
           CODE: ${{ needs.check.outputs.code }}
           CONTROLS: ${{ needs.check.outputs.controls }}

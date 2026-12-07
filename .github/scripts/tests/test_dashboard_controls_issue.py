@@ -360,6 +360,19 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("No workflow acts", ctl.render_body(ctl.clean_facts(facts)))
         self.assertFalse(rb.acting(None))  # the act workflow's own collect passes no records
 
+    def test_the_act_workflows_facts_without_records_render_the_same_list(self):
+        # The act workflow runs collect without --records; the list must match the rebuild's, or every tick is refused.
+        # It does while appToken is false (part 4 must pass the release data when it sets it).
+        for doc in (records(), records(latest="v2.0.0", pinned="v1.8.0"), None):
+            with_records = ctl.render_block(ctl.clean_facts(rb.collect(FakeGh(), ENV, doc)))
+            without = ctl.render_block(ctl.clean_facts(rb.collect(FakeGh(), ENV, None)))
+            self.assertEqual(with_records, without)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "facts.json")
+            rb.main(["collect", "--out", out], env=ENV, gh=FakeGh())
+            with open(out, encoding="utf-8") as handle:
+                self.assertEqual(ctl.render_block(ctl.clean_facts(json.load(handle))), without)
+
     def test_rendered_body_offers_only_what_the_policy_allows(self):
         clean = ctl.clean_facts(rb.collect(FakeGh(), ENV, records()))
         ids = [cid for cid, _ in ctl.controls(clean)]

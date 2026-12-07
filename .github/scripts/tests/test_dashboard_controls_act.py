@@ -158,6 +158,45 @@ class ReplyTests(unittest.TestCase):
         reply = act.act(FakeGitHub(dispatch=(403, None)), ENV, event(), "act", "", ["refresh-baseline"], "ai-enabled=on")
         self.assertIn("HTTP status 403, which means the run's token may not start workflows", reply)
         self.assertIn("`ai-enabled=on` (it would change `ai.enabled` in the policy file) does not act yet", reply)
+        refused = act.act(FakeGitHub(dispatch=(422, None)), ENV, event(), "act", "", ["rerun-health"], "")
+        self.assertIn("does not list `workflow_dispatch`, or its `workflow_dispatch` has a required input", refused)
+
+    def test_mismatch_reply_shows_the_way_out(self):
+        env = dict(ENV, EIP_REPOSITORY="acme-co/eip", EIP_REF="e" * 40)
+        reply = act.act(FakeGitHub(), env, event(), "refuse", "block-mismatch-before", [], "")
+        self.assertIn("[the dashboard issue workflow](https://github.com/%s/actions/workflows/eip-dashboard-issue.yml)"
+                      % REPO, reply)
+        self.assertIn("Untick the box, then tick it again once the list is redrawn.", reply)
+        self.assertIn("If this keeps happening, check that your controls caller pins the same EIP release as your "
+                      "dashboard issue caller ([set up](https://github.com/acme-co/eip/blob/%s/docs/dashboard-controls.md"
+                      "#set-up))" % ("e" * 40), reply)
+        other = act.act(FakeGitHub(), env, event(), "refuse", "sender-not-allowed", [], "")
+        self.assertNotIn("Untick the box", other)
+
+    def test_unknown_status_and_network_error_link_this_run(self):
+        env = dict(ENV, RUN_ID="5150")
+        reply = act.act(FakeGitHub(dispatch=(500, None)), env, event(), "act", "", ["rerun-health"], "")
+        self.assertIn("GitHub answered with HTTP status 500. See [the controls workflow run]"
+                      "(https://github.com/%s/actions/runs/5150) for details." % REPO, reply)
+
+        class Offline(FakeGitHub):
+            def request(self, method, url, body=None):
+                if "/actions/" in url:
+                    raise act.urllib.error.URLError("no route")
+                return super().request(method, url, body)
+        reply = act.act(Offline(), env, event(), "act", "", ["rerun-health"], "")
+        self.assertIn("it could not reach GitHub (a network error), so nothing started", reply)
+        bad = act.act(FakeGitHub(dispatch=(500, None)), dict(ENV, RUN_ID="12; x"), event(), "act", "", ["rerun-health"], "")
+        self.assertNotIn("12; x", bad)
+
+    def test_unreadable_facts_get_a_reply_and_start_nothing(self):
+        gh = FakeGitHub()
+        reply = act.act(gh, dict(ENV, RUN_ID="7"), event(), "go", "", [], "")
+        self.assertIn("EIP could not read the current settings, so nothing started.", reply)
+        self.assertEqual(gh.calls, [])
+        self.assertEqual(act.checked_values({"OUTCOME": "go"}), ("go", "", [], ""))
+        with self.assertRaises(SystemExit):
+            act.checked_values({"OUTCOME": "go", "CONTROLS": "rerun-health"})
 
     def test_titles_match_the_box_texts(self):
         for cid, text in ctl.action_controls(ctl.clean_facts(FACTS)):
@@ -166,7 +205,7 @@ class ReplyTests(unittest.TestCase):
     def test_values_from_earlier_steps_are_checked_again(self):
         good = {"OUTCOME": "act", "CODE": "", "CONTROLS": "rerun-health", "SETTING": ""}
         self.assertEqual(act.checked_values(good), ("act", "", ["rerun-health"], ""))
-        for bad in ({"CONTROLS": "upgrade"}, {"CONTROLS": "rerun-health rerun-health"}, {"OUTCOME": "go"},
+        for bad in ({"CONTROLS": "upgrade"}, {"CONTROLS": "rerun-health rerun-health"}, {"OUTCOME": "skip"},
                     {"SETTING": "ai-enabled=on; rm"}, {"SETTING": "ai-enabled"}, {"OUTCOME": "refuse", "CODE": "x"},
                     {"CONTROLS": "", "SETTING": ""}):
             with self.assertRaises(SystemExit, msg=bad):
