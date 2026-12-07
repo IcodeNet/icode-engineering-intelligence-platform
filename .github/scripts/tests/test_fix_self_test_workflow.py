@@ -6,7 +6,7 @@ script steps (apart from the listed differences), the AI key only in the Review 
 protected environment, pinned actions, and a cleanup job that always runs.
 
 The guard compares the copies with eip-fix-command.yml on this commit (master), while the self-test runs the scripts of the
-release that its eip-version input names (v1.8.0 by default). The two agree while that release's fix path equals master's;
+release that its eip-version input names (v1.9.0 by default). The two agree while that release's fix path equals master's;
 when master's eip-fix-command.yml changes, the copies follow it here, and the release under test moves with the review pin.
 """
 import re

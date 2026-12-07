@@ -28,9 +28,9 @@ on:
   workflow_dispatch:
     inputs:
       eip-version:
-        description: "Release tag of EIP whose /eip fix scripts and prebuilt Review Host are tested, for example v1.8.0. It must include eip-fix-command.yml (1.8.0 or later)."
+        description: "Release tag of EIP whose /eip fix scripts and prebuilt Review Host are tested, for example v1.9.0. It must include eip-fix-command.yml (1.8.0 or later)."
         required: true
-        default: v1.8.0
+        default: v1.9.0
         type: string
 
 permissions: {}
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error title=EIP fix self-test::eip-version must be a release tag such as v1.8.0"
+            echo "::error title=EIP fix self-test::eip-version must be a release tag such as v1.9.0"
             exit 1
           fi
 

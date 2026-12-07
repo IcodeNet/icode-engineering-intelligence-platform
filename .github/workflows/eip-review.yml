@@ -8,11 +8,11 @@
 # (.github/scripts/tests/test_eip_review_workflow.py) checks that the SHA is full and that the version comment names a release
 # in CHANGELOG.md.
 #
-# The sticky comment: this review uses the default comment marker, <!-- REVIEW_HOST_REPORT -->. The release it pins predates
-# the comment-key input, so it cannot use any other marker. The self-test reviews run the pull request's own code, which has
-# comment-key, and set comment-key: self-test, so the two reviews keep a comment each instead of replacing each other's. The
-# pinned release also takes any bot comment that contains the old report title "EIP Review Report" for its own, so a keyed
-# comment never carries that text (its report title reads "EIP review (self-test)").
+# The sticky comment: this review uses the default comment marker, <!-- REVIEW_HOST_REPORT -->, and sets no comment-key. The
+# self-test reviews run the pull request's own code and set comment-key: self-test, so the two reviews keep a comment each
+# instead of replacing each other's. Since 1.8.0 a review edits or deletes only a github-actions comment whose first line is
+# its own marker; a review without a key also adopts an old-layout github-actions comment that has the report title
+# "EIP Review Report" and no marker at all (docs/releasing.md, "EIP reviews itself with its newest release").
 #
 # Protection: a pull request runs its own copy of this file, so it could change the pin or drop the review. A push ruleset on
 # .github/workflows/** (or code owner review of that path) is the control that stops a pull request from rewriting its reviewer.
@@ -46,11 +46,11 @@ jobs:
     # artefacts, and the pinned release skips its comment, label and SARIF steps. A Dependabot pull request also gets a read-only
     # token, but the pinned release would still try to comment and fail, so the job is skipped for it (as in the self-test).
     if: ${{ !github.event.pull_request.draft && github.actor != 'dependabot[bot]' }}
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@7e7f721c3bbee2611f8a252f7cafb20e0b0f710c # v1.8.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@80d9e74e7b466e442de76ddaff65ee372ab9860c # v1.9.0
     with:
-      # The same commit as `uses:` (the v1.8.0 tag), and the tag itself, for the prebuilt and verified Review Host binary.
-      eip-ref: 7e7f721c3bbee2611f8a252f7cafb20e0b0f710c
-      eip-version: v1.8.0
+      # The same commit as `uses:` (the v1.9.0 tag), and the tag itself, for the prebuilt and verified Review Host binary.
+      eip-ref: 80d9e74e7b466e442de76ddaff65ee372ab9860c
+      eip-version: v1.9.0
       policy-path: .github/eip/policy.yml
       # Read from the base commit, so a pull request cannot change the policy it is judged by.
       policy-source: base
