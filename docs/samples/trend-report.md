@@ -113,9 +113,8 @@ Tokens: 31900 in, 5050 out.
 | --- | --- |
 | New | 4 |
 | Existing | 1 |
-| Resolved | 3 |
 
-Totals over 3 runs that compared against a baseline.
+Totals over 3 runs that compared against a baseline (the findings already on the default branch). Each run counts the findings in the files its pull request touched, and a pull request with several runs counts once per run. New: findings in those files that are not on the baseline. Existing: findings that are. No EIP report counts the baseline findings that pull requests fixed. Per-finding outcomes shows what happened to findings that pull requests raised; it leaves out findings already on the baseline.
 
 ## Per-finding outcomes
 

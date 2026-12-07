@@ -113,7 +113,7 @@ The last five rules are the quality rules; [Quality and stability](#quality-and-
 - **Pull request runs passing first time, 60%.** Lower than for the default branch, because CI is meant to catch problems on pull requests before they are merged.
 - **Flaky runs, over 2% and at least 2.** Informed by [Google's report on flaky tests](https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html), which found about 1.5% of its test runs flaky. Google's figure is per test; a workflow run contains many tests, so a workflow-level share is naturally higher. At least 2 flaky runs are needed, so one flaky run in a small week takes no points.
 - **Reverts, 5 points each.** Each revert is a change that had to be undone.
-- **New EIP findings, 3 a week.** A margin, so a week with one or two new findings takes no points.
+- **New EIP findings, 3 a week.** A margin, so a week with one or two new findings takes no points. The threshold is a fixed count, not a share of the week's work, so a very busy repository that merges many pull requests a week may reach 3 new findings, and lose the 5 points, most weeks even when each pull request brings only one or two. A possible later change, not built: a rule based on a share, such as new findings per merged pull request.
 
 When the quality rules take points off, the first headline sentence ends with them, for example "…publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings." The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)".
 

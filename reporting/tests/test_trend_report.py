@@ -156,6 +156,58 @@ class AggregateFixtureTests(unittest.TestCase):
         self.assertIn("No run summaries", render_html.render(report))
 
 
+class BaselineResolvedTests(unittest.TestCase):
+    """A pull request run checks only the files it touched, but the baseline lists every finding of the default
+    branch, so its ResolvedCount also counts baseline findings in untouched files. The reports must not show that
+    sum as findings fixed."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            # One pull request, two runs. Each fixed one finding in a touched file; the other 40 baseline findings
+            # are in files the pull request did not touch, so the run never saw them.
+            for name, stamp in (("2001", "2026-11-17T09:00:00Z"), ("2002", "2026-11-18T09:00:00Z")):
+                write_run(tmp, name, summary=summary(
+                    Timestamp=stamp, ActiveFindings=2,
+                    Baseline={"Provided": True, "NewFindings": 1, "ExistingFindings": 1, "ResolvedCount": 41}))
+            cls.report = aggregate.aggregate(tmp, when(NOW), days=None)
+        cls.markdown = render_markdown.render(cls.report)
+        cls.page = render_html.render(cls.report)
+
+    def test_json_keeps_the_deprecated_field_for_1x_readers(self):
+        self.assertEqual(self.report["schemaVersion"], "1.2")
+        self.assertEqual(self.report["baseline"], {"runs": 2, "new": 2, "existing": 2, "resolved": 82})
+
+    @staticmethod
+    def section(text, start, next_heading):
+        """The text of one report section: from its heading up to the next heading."""
+        begin = text.index(start)
+        end = text.find(next_heading, begin + len(start))
+        return text[begin:end if end != -1 else len(text)]
+
+    def test_markdown_table_has_only_new_and_existing(self):
+        section = self.section(self.markdown, "## Baseline comparison", "\n## ")
+        rows = [line for line in section.splitlines() if line.startswith("| ") and "---" not in line]
+        self.assertEqual(rows, ["| Measure | Findings |", "| New | 2 |", "| Existing | 2 |"])
+
+    def test_html_table_has_only_new_and_existing(self):
+        section = self.section(self.page, "<h2>Baseline comparison</h2>", "<h2>")
+        cells = re.findall(r"<td[^>]*>([^<]*)</td>", section)
+        self.assertEqual(cells, ["New", "2", "Existing", "2"])
+
+    def test_text_explains_rows_and_says_no_report_counts_baseline_fixes(self):
+        for text, start, next_heading in ((self.markdown, "## Baseline comparison", "\n## "),
+                                          (self.page, "<h2>Baseline comparison</h2>", "<h2>")):
+            section = self.section(text, start, next_heading)
+            self.assertNotIn("Resolved", section)
+            self.assertIn("files its pull request touched", section)
+            self.assertIn("New: findings in those files that are not on the baseline. Existing: findings that are.",
+                          section)
+            self.assertIn("No EIP report counts the baseline findings that pull requests fixed.", section)
+            self.assertIn("Per-finding outcomes shows what happened to findings that pull requests raised; it leaves "
+                          "out findings already on the baseline.", section)
+
+
 class RunSummarySchema14Tests(unittest.TestCase):
     """A run-summary 1.4 (with AnalysedFileCount) is read like an earlier 1.x summary. The fixture is outside
     trend-runs so that the committed samples, which are built from trend-runs, do not change."""
