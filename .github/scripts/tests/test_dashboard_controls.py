@@ -215,7 +215,10 @@ class BodyTests(unittest.TestCase):
         self.assertEqual(lines[0], ctl.MARKER)
         self.assertIn("[EIP dashboard status issue](https://github.com/acme-co/acme-orders-web/issues/12)", body)
         self.assertIn("[Review deployments](https://docs.github.com/", body)
-        self.assertIn("EIP (Engineering Intelligence Platform)", lines[2])
+        self.assertEqual(lines[2], "**No workflow acts on these boxes yet; ticking one does nothing.**")
+        self.assertIn("EIP (Engineering Intelligence Platform)", lines[4])
+        self.assertNotIn("Tick a box to start one action.", body)
+
         self.assertEqual(body.count(ctl.BLOCK_START), 1)
         self.assertNotIn("- [x]", body)
         block, outside = ctl.parse_block(body)
@@ -225,10 +228,18 @@ class BodyTests(unittest.TestCase):
         # no box outside the block
         self.assertEqual(sum(1 for line in lines if line.startswith("- [ ]")), len(block))
 
+    def test_acting_drops_the_warning(self):
+        body = ctl.render_body(facts(actions__acting=True))
+        self.assertNotIn("No workflow acts", body)
+        self.assertIn("Tick a box to start one action.", body)
+        self.assertIs(facts(actions__acting="yes")["actions"]["acting"], False)
+
     def test_secrets_present_or_missing_only(self):
         body = ctl.render_body(facts(secrets=[{"name": "ANTHROPIC_API_KEY", "present": True, "value": "sk-not-real"},
                                               {"name": "bad name", "present": True}, {"name": "AZURE_AI_KEY"}]))
         self.assertIn("- `ANTHROPIC_API_KEY`: present", body)
+        self.assertIn("- `OPENAI_API_KEY`: missing, or not passed to the dashboard workflow",
+                      ctl.render_body(facts()))
         self.assertIn("- `AZURE_AI_KEY`: unknown (could not be read)", body)
         self.assertNotIn("sk-not-real", body)
         self.assertNotIn("bad name", body)

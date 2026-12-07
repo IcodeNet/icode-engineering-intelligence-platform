@@ -107,6 +107,8 @@ class TemplateTests(unittest.TestCase):
         call = TEMPLATE["jobs"]["dashboard"]
         self.assertRegex(call["uses"], r"/\.github/workflows/eip-dashboard-issue\.yml@<sha>$")
         self.assertEqual(call["with"], {"eip-ref": "<sha>"})
+        self.assertEqual(set(call["secrets"]), {"anthropic-api-key", "openai-api-key"})
+        self.assertTrue(set(call["secrets"]) <= set(on(WORKFLOW)["workflow_call"]["secrets"]))
 
 
 class SelfTestTests(unittest.TestCase):

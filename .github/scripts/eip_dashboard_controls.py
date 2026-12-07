@@ -129,7 +129,8 @@ def _clean_secrets(value):
 
 
 def _clean_actions(actions):
-    return {"reviewDispatch": actions.get("reviewDispatch") is True,
+    return {"acting": actions.get("acting") is True,
+            "reviewDispatch": actions.get("reviewDispatch") is True,
             "publishBaseline": actions.get("publishBaseline") is True,
             "appToken": actions.get("appToken") is True,
             "latestRelease": _match(actions.get("latestRelease"), VERSION),
@@ -407,7 +408,7 @@ def _secret_lines(facts, settings_url):
              else "the repository's secrets settings (Settings, then Secrets and variables, then Actions)")
     lines = ["### Secrets", "", "Secrets such as AI keys and endpoints are never set from this issue. Each is shown as "
              "present or missing only; add or change them in %s." % where, ""]
-    words = {True: "present", False: "missing", None: "unknown (could not be read)"}
+    words = {True: "present", False: "missing, or not passed to the dashboard workflow", None: "unknown (could not be read)"}
     lines += ["- `%s`: %s" % (s["name"], words[s["present"]]) for s in facts["secrets"]]
     return lines + [""]
 
@@ -418,9 +419,13 @@ def render_body(facts):
     base = "%s/%s" % (server, facts["repository"]) if facts["repository"] else None
     status = ("the [EIP dashboard status issue](%s/issues/%d)" % (base, facts["statusIssue"])
               if facts["statusIssue"] and base else "the EIP dashboard status issue")
-    lines = [MARKER, "",
+    not_acting = [] if facts["actions"]["acting"] else [
+        "**No workflow acts on these boxes yet; ticking one does nothing.**", ""]
+    start = ("Tick a box to start one action." if facts["actions"]["acting"]
+             else "Once a workflow acts on them, ticking a box will start one action.")
+    lines = [MARKER, ""] + not_acting + [
              "These are the controls of EIP (Engineering Intelligence Platform), the code review and governance checks "
-             "that run on this repository's pull requests. Tick a box to start one action. Each tick only starts an existing workflow or opens a pull request for a "
+             "that run on this repository's pull requests. " + start + " Each tick only starts an existing workflow or opens a pull request for a "
              "person to review and merge; nothing here changes the repository by itself. Only people with write or "
              "admin access count; ticks by bots and apps are ignored. Scores and findings are on %s." % status, "",
              "A setting box opens a pull request that changes that one setting in the policy file and nothing else. "

@@ -17,7 +17,8 @@ from the checkout. Every value comes from the environment:
   EIP_REPO                <owner>/<repo> the issue lives in
   DEFAULT_BRANCH          default branch of EIP_REPO
   SERVER_URL              https://github.com (or the GitHub host of the run)
-  EIP_DIR                 the EIP checkout outside the caller's checkout (for the EIP base policy)
+  EIP_DIR                 the EIP checkout outside the caller's checkout (for the EIP base policy, when the review
+                          caller pins the same commit as EIP_REF; otherwise the base is read at the caller's pin)
   EIP_REPOSITORY, EIP_REF the EIP checkout, for the links to EIP's docs
   REVIEW_WORKFLOW         exact path of the review caller workflow (default .github/workflows/eip-review.yml)
   STATUS_ISSUE_URL        URL of the status issue, for the link back; empty in a dry run
@@ -56,12 +57,19 @@ DEFAULT_ORG_POLICY_PATH = "eip/org-policy.yml"  # what an empty org-policy-path 
 BASE_POLICY = "review-host/policy/policy.yml"  # the EIP base policy, the lowest layer
 DUPLICATE_MARKER = "<!-- eip-dashboard-controls-duplicate v1 -->"
 LABEL_COLOUR = "0e8a16"
-MAX_ALIASES = 100  # a policy file with more YAML aliases than this is not read
+MAX_NODES = 50000  # PolicyYamlBudget.MaxNodes: nodes of one layer once its aliases are expanded
+MAX_DEPTH = 64  # PolicyYamlBudget.MaxDepth: the deepest nesting of one layer
+# The top-level sections of the policy (PolicySchema.SectionNames in review-host/src/ReviewHost.Core/PolicySchema.cs);
+# without an organisation policy the Review Host takes each one whole from the repository policy. A test checks the list.
+SECTIONS = ("gate", "architecture", "paths", "secretScan", "customRules", "testExpectation", "prRisk", "suppressions",
+            "inlineSuppressions", "ingest", "plugins", "ai", "persistence", "crossRepo", "businessContext", "prHygiene",
+            "incidentFeedback", "review", "report", "dashboard")
 # The AI secrets of eip-pr-review.yml (its workflow_call secrets), in the order the workflow lists them.
 AI_SECRETS = ("azure-ai-endpoint", "azure-ai-key", "azure-ai-deployment", "openai-api-key", "ai-api-key",
               "anthropic-api-key")
 # The built-in lock bundles of the organisation policy (OrgPolicy.Presets in review-host/src/ReviewHost.Core/OrgPolicy.cs);
 # a test checks that the two lists agree.
+LOCK_VIOLATION_MODES = ("warn", "block")
 LOCK_PRESETS = {"security": ("secretScan", "plugins.SecretScan", "gate.advisoryOnly", "gate.failThreshold",
                              "gate.newFindingsOnly", "inlineSuppressions", "suppressions", "ai.allowedProviders",
                              "ai.allowedModels", "ai.allowedHosts", "ai.maxCostPerRun", "ai.autofix.enabled",
@@ -116,19 +124,30 @@ def parse_review_caller(text, eip_repository):
                 or match.group(3) != setup_checks.REVIEW_WORKFLOW_FILE:
             continue
         column, inputs, secrets = line.index("uses:"), {}, {}
-        for later_index in range(index + 1, len(lines)):
+        start = index
+        while start > 0:  # back to the job key, so `with:` and `secrets:` written before `uses:` are read too
+            start -= 1
+            if start not in skip and setup_checks._content(lines[start]) and setup_checks._indent(lines[start]) < column:
+                break
+        end = index + 1
+        while end < len(lines) and (end in skip or not setup_checks._content(lines[end])
+                                    or setup_checks._indent(lines[end]) >= column):
+            end += 1
+        for later_index in range(start + 1, end):
             later = lines[later_index]
             if later_index in skip or not setup_checks._content(later):
                 continue
-            if setup_checks._indent(later) < column or setup_checks.ANY_USES.match(later):
-                break
+            if later_index != index and setup_checks.ANY_USES.match(later) and setup_checks._indent(later) == column:
+                return None  # two calls in one job: not the fixed form
             hit = WITH_KEY.fullmatch(later)
             if hit and hit.group(1) not in inputs:
                 inputs[hit.group(1)] = setup_checks._unquote(hit.group(2))
             hit = SECRET_LINE.fullmatch(later)
             if hit and hit.group(1) not in secrets:
                 secrets[hit.group(1)] = hit.group(2).upper()
-        return {"inputs": inputs, "secrets": secrets, "dispatch": declares_dispatch(lines, skip)}
+        ref = match.group(4)
+        return {"inputs": inputs, "secrets": secrets, "dispatch": declares_dispatch(lines, skip),
+                "sha": ref if SHA.fullmatch(ref) else None}
     return None
 
 
@@ -151,18 +170,47 @@ class PolicyError(Exception):
     pass
 
 
+def _budget(node, yaml):
+    """(nodes, depth) of a composed YAML node with its aliases expanded, as PolicyYamlBudget counts them: every map
+    entry, list item and scalar; refused past MAX_NODES nodes or MAX_DEPTH levels, or when an alias refers to its own
+    anchor."""
+    sizes, open_ = {}, set()
+
+    def walk(n):
+        if id(n) in sizes:
+            return sizes[id(n)]
+        if id(n) in open_:
+            raise PolicyError("too-complex")
+        open_.add(id(n))
+        if isinstance(n, yaml.MappingNode):
+            parts = [walk(v) for _, v in n.value]
+            size = (len(n.value) + sum(p[0] for p in parts), 1 + max([p[1] for p in parts] or [0]))
+        elif isinstance(n, yaml.SequenceNode):
+            parts = [walk(v) for v in n.value]
+            size = (sum(p[0] for p in parts), 1 + max([p[1] for p in parts] or [0]))
+        else:
+            size = (1, 0)
+        open_.discard(id(n))
+        if size[0] > MAX_NODES or size[1] > MAX_DEPTH:
+            raise PolicyError("too-complex")
+        sizes[id(n)] = size
+        return size
+    return walk(node)
+
+
 def load_yaml_map(text):
-    """A YAML mapping, read with the safe loader; refused when it is not a mapping or has more than MAX_ALIASES aliases."""
+    """A YAML mapping, read with the safe loader; refused when it is not a mapping or is over the Review Host's size
+    limits (PolicyYamlBudget)."""
     try:
         import yaml  # noqa: PLC0415 - optional: without PyYAML the policy is shown as unreadable
     except ImportError:
         raise PolicyError("no-yaml")
     try:
-        aliases = sum(1 for event in yaml.parse(text) if isinstance(event, yaml.AliasEvent))
-        if aliases > MAX_ALIASES:
-            raise PolicyError("too-many-aliases")
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
+        if node is not None:
+            _budget(node, yaml)
         data = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError):
         raise PolicyError("not-yaml")
     if data is None:
         return {}
@@ -216,15 +264,37 @@ def org_locks(org):
             if name not in LOCK_PRESETS:
                 raise PolicyError("org-presets-unreadable")
             locked += [k for k in LOCK_PRESETS[name] if k not in locked]
-    org.pop("lockViolation", None)
+    mode = org.pop("lockViolation", None)
+    if mode is not None and (not isinstance(mode, str) or mode.strip().lower() not in LOCK_VIOLATION_MODES):
+        raise PolicyError("org-lock-violation-unreadable")  # a misspelt block is refused, never read as warn
     return locked, org
 
 
+def overlay(base, repo):
+    """The merge without an organisation policy (PolicyLoader.GetEffectivePolicyPath): the base, then each section that
+    the repository policy sets taken whole from it, then its schemaVersion and any key outside the sections."""
+    out = dict(base)
+    for section in SECTIONS:
+        if section in repo:  # null values are already dropped
+            out[section] = repo[section]
+    for k, v in repo.items():  # schemaVersion and keys outside the sections, which the loaders ignore
+        if k not in SECTIONS:
+            out[k] = v
+    return out
+
+
 def effective_policy(base, org, repo):
-    """(effective policy, locked keys) of the three layers: the EIP base policy, then the organisation policy (or None),
-    then the repository policy with the keys the organisation locks removed."""
+    """(effective policy, locked keys) as the Review Host builds it. Without an organisation policy (org is None) a
+    section the repository policy sets replaces the base section whole. With one, the three layers merge key by key
+    (OrgPolicy.Compose): the EIP base policy, the organisation policy, then the repository policy with the keys the
+    organisation locks removed."""
     base, repo = _string_keys(base), _string_keys(repo)
-    locked, org_layer = org_locks(_string_keys(org)) if org is not None else ([], {})
+    if org is None:
+        return overlay(base, repo), []
+    org = _string_keys(org)
+    if not org:
+        raise PolicyError("org-policy-empty")  # the Review Host refuses an empty organisation policy file
+    locked, org_layer = org_locks(org)
     for key in locked:
         remove_locked(repo, key.split("."))
     return merge(merge(base, org_layer), repo), locked
@@ -263,16 +333,36 @@ def unreadable_policy(path, inputs, reason):
             "advisoryOnlyInput": advisory_input(inputs.get("advisory-only")), "reason": reason}
 
 
-def read_policy(gh, repo, head, inputs, eip_dir):
+def _not_found(error):
+    return "404" in str(error)
+
+
+def read_base(gh, caller_sha, env):
+    """The EIP base policy of the release the review caller pins: the local EIP checkout when it is that commit, else
+    the file at the pinned commit through the contents API. A caller that pins no commit has no known base."""
+    if not caller_sha:
+        raise PolicyError("review-pin-not-a-commit")
+    if caller_sha == env.get("EIP_REF"):
+        with open(os.path.join(env.get("EIP_DIR") or "", BASE_POLICY), encoding="utf-8") as handle:
+            return load_yaml_map(handle.read())
+    return load_yaml_map(setup_checks._file_text(gh, env.get("EIP_REPOSITORY") or "", BASE_POLICY, caller_sha))
+
+
+def read_policy(gh, repo, head, inputs, env, caller_sha=None):
     """The policy facts at the head commit of the default branch. Anything that cannot be read makes the whole policy
-    unreadable, so no setting is offered from a guess."""
+    unreadable, so no setting is offered from a guess. A repository without a policy file has an empty layer, as in the
+    Review Host."""
     path = inputs.get("policy-path") or DEFAULT_POLICY_PATH
     if not ctl.POLICY_PATH.fullmatch(path) or ".." in path:
         return unreadable_policy(None, inputs, "policy-path-unreadable")
     try:
-        with open(os.path.join(eip_dir, BASE_POLICY), encoding="utf-8") as handle:
-            base = load_yaml_map(handle.read())
-        repo_layer = load_yaml_map(setup_checks._file_text(gh, repo, path, head))
+        base = read_base(gh, caller_sha, env)
+        try:
+            repo_layer = load_yaml_map(setup_checks._file_text(gh, repo, path, head))
+        except status.agg.AggregateError as error:
+            if not _not_found(error):
+                raise
+            repo_layer = {}
         org = None
         if inputs.get("org-policy-repo"):
             org_repo, org_ref = inputs["org-policy-repo"], inputs.get("org-policy-ref") or ""
@@ -324,7 +414,7 @@ def collect(gh, env, records):
     pinned, latest = releases(records)
     facts = {"repository": repo, "serverUrl": env.get("SERVER_URL"), "statusIssue": status_issue(env.get("STATUS_ISSUE_URL")),
              "eipDocs": {"repository": eip_repository, "ref": env.get("EIP_REF")},
-             "actions": {"reviewDispatch": False, "publishBaseline": False, "appToken": False,
+             "actions": {"acting": False, "reviewDispatch": False, "publishBaseline": False, "appToken": False,
                          "latestRelease": latest, "pinnedRelease": pinned},
              "policy": unreadable_policy(None, {}, "no-review-caller"), "secrets": [], "head": None}
     try:
@@ -342,7 +432,7 @@ def collect(gh, env, records):
     inputs = caller["inputs"]
     facts["actions"]["reviewDispatch"] = caller["dispatch"]
     facts["actions"]["publishBaseline"] = setup_checks._flag(inputs.get("publish-baseline")) is True
-    facts["policy"] = read_policy(gh, repo, head, inputs, env.get("EIP_DIR") or "")
+    facts["policy"] = read_policy(gh, repo, head, inputs, env, caller.get("sha"))
     facts["secrets"] = secret_facts(caller, env)
     return facts
 
@@ -417,6 +507,13 @@ def publish(gh, repo, body, notes):
 
 # ---------------------------------------------------------------- command line
 
+def write_new(path, text):
+    """Writes a file that must not exist yet and is not a link (O_CREAT, O_EXCL and O_NOFOLLOW)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def main(argv=None, env=None, gh=None):
     env = dict(os.environ if env is None else env)
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -442,15 +539,13 @@ def main(argv=None, env=None, gh=None):
         except (OSError, ValueError):
             records = None
         facts = collect(gh or status.agg.GhClient(), env, records if isinstance(records, dict) else None)
-        with open(args.out, "w", encoding="utf-8") as handle:
-            json.dump(facts, handle, indent=2, sort_keys=True)
+        write_new(args.out, json.dumps(facts, indent=2, sort_keys=True))
         print("controls facts read; policy readable: %s" % facts["policy"]["readable"])
         return 0
     with open(args.facts, encoding="utf-8") as handle:
         facts = json.load(handle)
     body = ctl.render_body(ctl.clean_facts(facts))
-    with open(args.body, "w", encoding="utf-8") as handle:
-        handle.write(body)
+    write_new(args.body, body)
     outputs, summary = env.get("GITHUB_OUTPUT"), env.get("GITHUB_STEP_SUMMARY")
     dry = env.get("DRY_RUN") == "true" or env.get("EVENT_NAME") not in status.PUBLISHING_EVENTS
     if dry:

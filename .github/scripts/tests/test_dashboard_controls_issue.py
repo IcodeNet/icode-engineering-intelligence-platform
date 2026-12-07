@@ -84,17 +84,17 @@ def encoded(text):
 class FakeGh:
     """The REST reads of collect, through gh api paths."""
 
-    def __init__(self, files=None, fail=()):
+    def __init__(self, files=None, fail=(), forbidden=False):
         self.files = {("acme-co/acme-orders-web", ".github/workflows/eip-review.yml", HEAD): CALLER,
                       ("acme-co/acme-orders-web", ".github/eip/policy.yml", HEAD): REPO_POLICY,
                       ("acme-co/eip-policy", "eip/org-policy.yml", ORG_REF): ORG_POLICY}
         self.files.update(files or {})
-        self.fail, self.calls = set(fail), []
+        self.fail, self.calls, self.forbidden = set(fail), [], forbidden
 
     def get_json(self, path):
         self.calls.append(path)
         if any(key in path for key in self.fail):
-            raise rb.status.agg.AggregateError("HTTP 404")
+            raise rb.status.agg.AggregateError("HTTP 403" if self.forbidden else "HTTP 404")
         if path == "repos/%s/branches/main" % REPO:
             return {"commit": {"sha": HEAD}}
         match = re.fullmatch(r"repos/([^/]+/[^/]+)/contents/(.+)\?ref=(.+)", path)
@@ -161,6 +161,28 @@ class ReviewCallerTests(unittest.TestCase):
         self.assertEqual(caller["secrets"], {"anthropic-api-key": "ACME_ANTHROPIC_KEY", "openai-api-key": "OPENAI_API_KEY"})
         self.assertTrue(caller["dispatch"])
 
+    def test_with_and_secrets_before_uses_are_read(self):
+        caller = """jobs:
+  eip:
+    secrets:
+      anthropic-api-key: ${{ secrets.ACME_KEY }}
+    with:
+      policy-source: head
+    if: true
+    uses: acme-co/eip/.github/workflows/eip-pr-review.yml@%s # v1.8.0
+  other:
+    with:
+      advisory-only: false
+""" % ("e" * 40)
+        parsed = rb.parse_review_caller(caller, EIP)
+        self.assertEqual(parsed["inputs"], {"policy-source": "head"})
+        self.assertEqual(parsed["secrets"], {"anthropic-api-key": "ACME_KEY"})
+        self.assertEqual(parsed["sha"], "e" * 40)
+
+    def test_with_after_uses_is_read_and_another_jobs_values_are_not(self):
+        parsed = rb.parse_review_caller(CALLER, EIP)
+        self.assertEqual(parsed["inputs"]["policy-source"], "base")  # not the other job's head
+
     def test_another_repository_is_not_the_review_caller(self):
         self.assertIsNone(rb.parse_review_caller(CALLER.replace("acme-co/eip/", "acme-co/fork/"), EIP))
 
@@ -222,13 +244,46 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(rb.ai_facts({"deployment": "acme-a"})["model"], "acme-a")
         self.assertEqual(rb.ai_facts({"deployment": "acme-a", "model": "acme-b"})["model"], "acme-b")
 
-    def test_deployment_is_read_from_the_merged_policy_as_the_review_host_reads_it(self):
-        # The base policy sets ai.model, so a repository ai.deployment does not replace it: the host reads
-        # ai.model before ai.deployment in the effective policy, and the facts show what the host will use.
+    def test_deployment_is_read_from_the_effective_policy_as_the_review_host_reads_it(self):
+        # Without an organisation policy the repository's ai section replaces the base section whole, so its
+        # ai.deployment is the model. With one, the layers merge key by key and the base ai.model, read first, wins.
         effective, _ = rb.effective_policy({"ai": {"model": "acme-base"}}, None, {"ai": {"deployment": "acme-repo"}})
-        self.assertEqual(rb.ai_facts(effective["ai"])["model"], "acme-base")
-        effective, _ = rb.effective_policy({"ai": {}}, None, {"ai": {"deployment": "acme-repo"}})
         self.assertEqual(rb.ai_facts(effective["ai"])["model"], "acme-repo")
+        effective, _ = rb.effective_policy({"ai": {"model": "acme-base"}}, {"gate": {}}, {"ai": {"deployment": "acme-repo"}})
+        self.assertEqual(rb.ai_facts(effective["ai"])["model"], "acme-base")
+
+    def test_sections_match_the_review_host(self):
+        text = (ROOT / "review-host/src/ReviewHost.Core/PolicySchema.cs").read_text(encoding="utf-8")
+        start = text.index('Root { get; } = Obj("",') + len('Root { get; } = Obj(')
+        names, depth, i = [], 1, start
+        while depth:
+            ch = text[i]
+            if ch == "(":
+                depth += 1
+                match = re.search(r'"([A-Za-z]+)"', text[i:i + 80]) if depth == 2 else None
+                if match and text[i + 1:].lstrip().startswith('"'):
+                    names.append(match.group(1))
+            elif ch == ")":
+                depth -= 1
+            i += 1
+        self.assertEqual(tuple(n for n in names if n != "schemaVersion"), rb.SECTIONS)
+
+    def test_without_an_organisation_policy_a_section_is_replaced_whole(self):
+        base = {"schemaVersion": "1", "gate": {"advisoryOnly": True, "failThreshold": "Major"}, "ai": {"enabled": False}}
+        effective, locked = rb.effective_policy(base, None, {"gate": {"newFindingsOnly": True}, "ai": None, "extra": 1})
+        self.assertEqual(effective["gate"], {"newFindingsOnly": True})  # the base keys of gate are gone
+        self.assertEqual(effective["ai"], {"enabled": False})  # a null section keeps the base
+        self.assertEqual((effective["schemaVersion"], effective["extra"], locked), ("1", 1, []))
+        clean = ctl.clean_facts({"policy": rb.policy_facts(effective, locked, ".github/eip/policy.yml", {})})
+        self.assertIn("gate.advisoryOnly", clean["policy"]["defaults"])  # shown as the host's default
+
+    def test_empty_organisation_policy_and_unreadable_lock_violation_are_refused(self):
+        for org in ({}, {"lockViolation": None}, {"lockViolation": "blok"}, {"lockViolation": ["block"]}):
+            with self.assertRaises(rb.PolicyError):
+                rb.effective_policy({}, org, {})
+        for mode in (" Block ", "WARN"):
+            self.assertEqual(rb.effective_policy({}, {"lockViolation": mode, "ai": {"enabled": True}}, {})[0],
+                             {"ai": {"enabled": True}})
 
     def test_keys_no_layer_sets_stay_out_and_rates_need_both(self):
         facts = rb.ai_facts({"costPerMillionInputTokens": 1})
@@ -237,11 +292,20 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(rb.ai_facts({"costPerMillionInputTokens": True, "costPerMillionOutputTokens": 1})["ratesSet"])
         self.assertEqual(rb.ai_facts(["not", "a", "map"]), ["not", "a", "map"])
 
-    def test_yaml_that_is_not_a_map_or_has_many_aliases_is_refused(self):
+    def test_yaml_that_is_not_a_map_or_over_the_host_budget_is_refused(self):
         with self.assertRaises(rb.PolicyError):
             rb.load_yaml_map("- a\n- b\n")
+        laughs = "a: &a [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
+            "%s: &%s [*%s, *%s, *%s, *%s, *%s, *%s, *%s, *%s, *%s, *%s]\n" % ((chr(98 + i), chr(98 + i)) + (chr(97 + i),) * 10)
+            for i in range(5))  # 10 ** 6 nodes once the aliases are expanded
         with self.assertRaises(rb.PolicyError):
-            rb.load_yaml_map("a: &x [1]\n" + "".join("k%d: *x\n" % i for i in range(rb.MAX_ALIASES + 1)))
+            rb.load_yaml_map(laughs)
+        with self.assertRaises(rb.PolicyError):
+            rb.load_yaml_map("a: " + "[" * (rb.MAX_DEPTH + 1) + "]" * (rb.MAX_DEPTH + 1) + "\n")
+        with self.assertRaises(rb.PolicyError):
+            rb.load_yaml_map("a: &x [*x]\n")  # an alias inside its own anchor
+        self.assertIn("a", rb.load_yaml_map("a: " + "[" * (rb.MAX_DEPTH - 2) + "]" * (rb.MAX_DEPTH - 2) + "\n"))
+        self.assertEqual(len(rb.load_yaml_map("a: &a [1, 2]\nb: [*a, *a]\n")["b"]), 2)
         with self.assertRaises(rb.PolicyError):
             rb.load_yaml_map("a: !!python/object:os.system x\n")
         self.assertEqual(rb.load_yaml_map(""), {})
@@ -253,7 +317,7 @@ class CollectTests(unittest.TestCase):
         facts = rb.collect(gh, ENV, records())
         self.assertEqual(facts["head"], HEAD)
         self.assertTrue(all(c.endswith("?ref=" + HEAD) for c in gh.calls if REPO + "/contents/" in c))
-        self.assertEqual(facts["actions"], {"reviewDispatch": True, "publishBaseline": True, "appToken": False,
+        self.assertEqual(facts["actions"], {"acting": False, "reviewDispatch": True, "publishBaseline": True, "appToken": False,
                                             "latestRelease": "1.9.0", "pinnedRelease": "1.8.0"})
         self.assertEqual(facts["statusIssue"], 12)
         self.assertEqual(facts["secrets"], [{"name": "OPENAI_API_KEY", "present": False},
@@ -286,12 +350,28 @@ class CollectTests(unittest.TestCase):
         self.assertFalse(facts["policy"]["readable"])
         self.assertEqual(ctl.config_controls(ctl.clean_facts(facts)), [])
 
-    def test_missing_repository_policy_or_branch_offers_no_setting(self):
-        facts = rb.collect(FakeGh(fail=("/contents/.github/eip/",)), ENV, None)
-        self.assertFalse(facts["policy"]["readable"])
+    def test_missing_repository_policy_is_an_empty_layer_and_a_missing_branch_offers_no_setting(self):
+        files = {(REPO, ".github/eip/policy.yml", HEAD): None}
+        facts = rb.collect(FakeGh(files=files), ENV, None)
+        self.assertTrue(facts["policy"]["readable"])
+        self.assertEqual(facts["policy"]["ai"]["provider"], "anthropic")  # from the organisation layer
+        facts = rb.collect(FakeGh(fail=("/contents/.github/eip/",), forbidden=True), ENV, None)
+        self.assertFalse(facts["policy"]["readable"])  # a refusal other than not found is unreadable
         facts = rb.collect(FakeGh(fail=("/branches/",)), ENV, None)
         self.assertEqual(facts["policy"]["reason"], "review-caller-unreadable")
         self.assertEqual([cid for cid, _ in ctl.controls(ctl.clean_facts(facts))], ["rerun-health"])
+
+    def test_base_policy_is_read_at_the_review_callers_pin(self):
+        env = dict(ENV, EIP_REF="a" * 40)  # the dashboard runs another EIP commit than the review caller pins
+        gh = FakeGh(files={(EIP, "review-host/policy/policy.yml", "e" * 40): "ai:\n  enabled: false\n  model: acme-pinned\n"})
+        facts = rb.collect(gh, env, None)
+        self.assertIn("repos/%s/contents/review-host/policy/policy.yml?ref=%s" % (EIP, "e" * 40), gh.calls)
+        self.assertTrue(facts["policy"]["readable"])
+        facts = rb.collect(FakeGh(), env, None)  # the base at the pin cannot be read
+        self.assertFalse(facts["policy"]["readable"])
+        caller = CALLER.replace("@" + "e" * 40, "@v1.8.0")
+        facts = rb.collect(FakeGh(files={(REPO, ".github/workflows/eip-review.yml", HEAD): caller}), ENV, None)
+        self.assertEqual(facts["policy"]["reason"], "review-pin-not-a-commit")
 
     def test_policy_path_outside_the_pattern_is_not_read(self):
         caller = CALLER.replace("policy-path: .github/eip/policy.yml", "policy-path: ../outside.yml")
@@ -374,6 +454,16 @@ class PublishTests(unittest.TestCase):
             rb.main(["collect", "--records", os.path.join(tmp, "missing.json"), "--out", out], env=ENV, gh=FakeGh())
             with open(out, encoding="utf-8") as handle:
                 self.assertTrue(json.load(handle)["policy"]["readable"])
+
+    def test_output_files_are_new_and_never_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target, link = os.path.join(tmp, "target"), os.path.join(tmp, "link")
+            rb.write_new(target, "x")
+            with self.assertRaises(FileExistsError):
+                rb.write_new(target, "y")
+            os.symlink(target, link)
+            with self.assertRaises(OSError):
+                rb.write_new(link, "y")
 
     def test_script_never_uses_splitlines(self):
         text = (HERE.parent / "eip-dashboard-controls-issue.py").read_text(encoding="utf-8")
