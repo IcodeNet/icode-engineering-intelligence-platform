@@ -349,6 +349,17 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(policy["ai"]["model"], "acme-model-small")
         self.assertIn("ai.allowedModels", policy["locked"])
 
+    def test_acting_when_a_workflow_calls_the_act_workflow(self):
+        doc = records()
+        self.assertFalse(rb.collect(FakeGh(), ENV, doc)["actions"]["acting"])
+        caller = dict(doc["setup"]["callers"][0], file=".github/workflows/eip-dashboard-controls.yml",
+                      workflow="eip-dashboard-controls.yml", publishBaseline=None, useBaseline=None)
+        doc["setup"]["callers"].append(caller)
+        facts = rb.collect(FakeGh(), ENV, doc)
+        self.assertTrue(facts["actions"]["acting"])
+        self.assertNotIn("No workflow acts", ctl.render_body(ctl.clean_facts(facts)))
+        self.assertFalse(rb.acting(None))  # the act workflow's own collect passes no records
+
     def test_rendered_body_offers_only_what_the_policy_allows(self):
         clean = ctl.clean_facts(rb.collect(FakeGh(), ENV, records()))
         ids = [cid for cid, _ in ctl.controls(clean)]

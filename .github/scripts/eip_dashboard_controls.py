@@ -14,7 +14,8 @@
   controls_key     the body with every tick cleared, so the rebuild edits the issue only when the controls change
 
 This module acts on nothing: it reads no API and opens no pull request. The rebuild job (part 2,
-eip-dashboard-controls-issue.py) reads the facts and renders the issue with it; the act job is a later part of step 4. Every parser normalises CRLF to LF and splits on "\\n" only; str.splitlines is never used,
+eip-dashboard-controls-issue.py) reads the facts and renders the issue with it; the act workflow (part 3,
+eip-dashboard-controls-act.py) runs the sender check, the tamper check and the tick transitions on each edit. Every parser normalises CRLF to LF and splits on "\\n" only; str.splitlines is never used,
 because it also splits on \\r, \\x0b, \\x0c, \\x1c to \\x1e, \\x85, U+2028 and U+2029, so a forged control hidden behind one
 of them would pass in one parser and be read as a line by another. Choices come only from fixed lists and from the
 allow-lists of the default-branch policy, each value checked against a strict ASCII pattern; nothing typed in the issue
@@ -419,10 +420,16 @@ def render_body(facts):
     base = "%s/%s" % (server, facts["repository"]) if facts["repository"] else None
     status = ("the [EIP dashboard status issue](%s/issues/%d)" % (base, facts["statusIssue"])
               if facts["statusIssue"] and base else "the EIP dashboard status issue")
-    not_acting = [] if facts["actions"]["acting"] else [
-        "**No workflow acts on these boxes yet; ticking one does nothing.**", ""]
-    start = ("Tick a box to start one action." if facts["actions"]["acting"]
-             else "Once a workflow acts on them, ticking a box will start one action.")
+    acting = facts["actions"]["acting"]
+    if not acting:
+        not_acting = ["**No workflow acts on these boxes yet; ticking one does nothing.**", ""]
+    elif config_controls(facts):
+        not_acting = ["**Only the boxes that start a workflow act; a setting box does not act yet, so ticking one gets "
+                      "a reply and changes nothing.**", ""]
+    else:
+        not_acting = []
+    start = ("Tick a box to start one action; EIP replies on this issue with a link to what it started."
+             if acting else "Once a workflow acts on them, ticking a box will start one action.")
     lines = [MARKER, ""] + not_acting + [
              "These are the controls of EIP (Engineering Intelligence Platform), the code review and governance checks "
              "that run on this repository's pull requests. " + start + " Each tick only starts an existing workflow or opens a pull request for a "
@@ -538,7 +545,12 @@ REFUSAL_WORDS = {
     "control-outside-block-after": "a control line stood outside the controls list after the edit",
     "block-mismatch-before": "the controls list before the edit did not match the current data",
     "block-mismatch-after": "the controls list after the edit did not match the current data",
-    "more-than-one-setting": "the edit ticked more than one setting; tick one setting at a time"}
+    "more-than-one-setting": "the edit ticked more than one setting; tick one setting at a time",
+    "sender-not-allowed": "only people with write or admin access to this repository can use these controls"}
+
+# The short title of each box that starts a workflow: the words before the colon of its text in action_controls.
+ACTION_TITLES = {"rerun-health": "Rebuild the dashboard now", "refresh-baseline": "Refresh the baseline",
+                 "upgrade": "Upgrade EIP"}
 
 
 def refusal_reply(code):
@@ -546,7 +558,7 @@ def refusal_reply(code):
     if not isinstance(code, str):
         return ("The controls changed or do not match the current data; tick again after the refresh. EIP did "
                 "nothing: the edit was refused.")
-    if code == "more-than-one-setting":
+    if code in ("more-than-one-setting", "sender-not-allowed"):
         return "EIP did nothing: %s (%s)." % (REFUSAL_WORDS[code], code)
     if code.startswith(("block-missing-", "control-outside-block-")):
         return "The controls list was edited by hand; the next rebuild restores it. EIP did nothing: %s (%s)." % (

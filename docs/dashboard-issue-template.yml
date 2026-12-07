@@ -21,8 +21,8 @@ jobs:
     uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.8.0
     with:
       eip-ref: <sha>
-      # Optional. Also keep the controls issue, a list of checkboxes beside the status issue (off by default; no
-      # workflow acts on a tick yet). See docs/dashboard-issue.md#controls-issue.
+      # Optional. Also keep the controls issue, a list of checkboxes beside the status issue (off by default; a tick
+      # acts only with the controls workflow, docs/dashboard-controls-template.yml). See docs/dashboard-issue.md#controls-issue.
       # controls: true
     # Uncomment the secrets block below together with controls: true. Pass the same AI secrets as your review caller
     # passes (change the names to match); only "set" or "not set" is read, never the value, and a secret that is not
