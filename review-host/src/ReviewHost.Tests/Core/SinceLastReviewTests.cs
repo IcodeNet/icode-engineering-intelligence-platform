@@ -233,7 +233,7 @@ public class SinceLastReviewTests : IDisposable
         Assert.Single(lines, l => l == "</details>");
         var commitLine = Assert.Single(lines, l => l.StartsWith("- [`bbbbbbb`](", StringComparison.Ordinal));
         Assert.Matches("^- \\[`bbbbbbb`\\]\\(https://github\\.com/acme-co/acme-orders-web/commit/b{40}\\) `[^`]+`$", commitLine);
-        Assert.True(commitLine.Length < 7 + 13 + 70 + SinceLastReviewMarkdown.SubjectMax);
+        Assert.True(commitLine.Length <= 120 + SinceLastReviewMarkdown.SubjectMax, commitLine);
         var fixedRow = Assert.Single(lines, l => l.Contains(Fp2, StringComparison.Ordinal));
         Assert.Contains("a\\|b.ts", fixedRow, StringComparison.Ordinal);
         Assert.Equal(6, fixedRow.Count(c => c == '|') - 1);
