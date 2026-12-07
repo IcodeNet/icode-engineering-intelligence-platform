@@ -87,6 +87,15 @@ public sealed record PrHygieneConfig
     /// <summary>Problems found while reading the section; each becomes an Info <c>EIP-Config</c> finding.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 
+    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item. Their findings block a gating run at any severity.</summary>
+    public IReadOnlyList<string> ErrorModeRuleKeys =>
+        new (bool Error, string Key)[]
+        {
+            (Title.Enabled && Title.Mode == PrCheckMode.Error, "prHygiene.title"),
+            (Description.Enabled && Description.Mode == PrCheckMode.Error, "prHygiene.description"),
+            (LinkedWorkItem.Enabled && LinkedWorkItem.Mode == PrCheckMode.Error, "prHygiene.linkedWorkItem")
+        }.Where(r => r.Error).Select(r => r.Key).ToArray();
+
     /// <summary>True when at least one rule is on.</summary>
     public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled;
 }

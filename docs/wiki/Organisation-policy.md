@@ -101,7 +101,7 @@ prHygiene:
   linkedWorkItem: { mode: warning }
 ```
 
-A repository can still set the rule's other keys, such as `prHygiene.title.minLength`, unless those are locked too. A repository that sets a locked `mode` commits a violation ([What a violation causes](#what-a-violation-causes)). Lock the `mode` and not only `enabled`: when a repository sets `mode`, `mode` decides and `enabled` is ignored, so a lock on `enabled` alone does not hold a rule on.
+A repository can still set the rule's other keys, such as `prHygiene.title.minLength`, unless those are locked too. A repository that sets a locked `mode` commits a violation ([What a violation causes](#what-a-violation-causes)). A lock on a rule's `enabled`, such as `prHygiene.title.enabled`, also locks its `mode`: `mode` wins over `enabled`, so otherwise a repository could switch the rule with `mode`. A repository `mode` under such a lock is ignored and listed as a violation of `prHygiene.title.mode`.
 
 ### Lock presets
 

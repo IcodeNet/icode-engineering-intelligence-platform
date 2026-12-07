@@ -114,6 +114,22 @@ public class PrCheckModeTests : IDisposable
         Assert.False(GateLogic.Blocks(plain with { Status = FindingStatus.Existing }, BlockerGate with { FailThreshold = Severity.Major, NewFindingsOnly = true }));
     }
 
+    [Fact]
+    public void FailureMessage_NamesTheErrorModeRules_AndTheThresholdOnlyWhenASeverityFindingBlocks()
+    {
+        var description = ErrorMode() with { Id = PrHygieneSkill.DescriptionEmptyId, Rule = PrHygieneSkill.DescriptionRule };
+        var bySeverity = ErrorMode(Severity.Blocker) with { Rule = "SecretScan", SourcePlugin = "SecretScan", BlocksAtAnySeverity = false };
+
+        Assert.Equal("EIP gate failed: the pull request rule prHygiene.title in error mode (prHygiene.<rule>.mode: error, which blocks at any severity) reported a problem",
+            GateLogic.FailureMessage(new[] { ErrorMode(), ErrorMode() }, BlockerGate, null, PrHygieneSkill.PolicyKeyOfRule));
+        Assert.Equal("EIP gate failed: the pull request rules prHygiene.title, prHygiene.description in error mode (prHygiene.<rule>.mode: error, which blocks at any severity) reported a problem; and worst severity >= Blocker",
+            GateLogic.FailureMessage(new[] { ErrorMode(), description, bySeverity }, BlockerGate, null, PrHygieneSkill.PolicyKeyOfRule));
+        Assert.Equal("EIP gate failed: worst severity >= Blocker",
+            GateLogic.FailureMessage(new[] { bySeverity, ErrorMode() with { IsSuppressed = true } }, BlockerGate, null, PrHygieneSkill.PolicyKeyOfRule));
+        Assert.Null(PrHygieneSkill.PolicyKeyOfRule("SecretScan"));
+        Assert.Equal("prHygiene.linkedWorkItem", PrHygieneSkill.PolicyKeyOfRule(PrHygieneSkill.WorkItemRule));
+    }
+
     // --- The legacy mapping ---
 
     [Fact]
@@ -322,6 +338,29 @@ public class PrCheckModeTests : IDisposable
         Assert.All(advisory.Checks, c => Assert.Equal(PreMergeCheckResult.Warning, c.Result));
     }
 
+    [Fact]
+    public void ReviewDetails_NamesTheErrorModeRules_OnlyUnderAGatingGate()
+    {
+        var config = new ReviewRunConfiguration { Gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false }, ErrorModeRules = ["prHygiene.title", "prHygiene.linkedWorkItem"] };
+        Assert.Contains("- Gate: fails on Major or above; also fails on any finding of `prHygiene.title`, `prHygiene.linkedWorkItem` (pull request rules in error mode, which block at any severity)",
+            ReviewDetailsMarkdown.ConfigurationLines(config));
+        Assert.Contains("- Gate: fails on Major or above", ReviewDetailsMarkdown.ConfigurationLines(config with { ErrorModeRules = [] }));
+        Assert.DoesNotContain(ReviewDetailsMarkdown.ConfigurationLines(config with { Gate = config.Gate with { AdvisoryOnly = true } }), l => l.Contains("error mode", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ErrorModeRuleKeys_ListOnlyTheRulesInErrorMode()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("""
+            prHygiene:
+              title: { mode: error }
+              description: { mode: warning }
+              linkedWorkItem: { mode: ERROR }
+            """));
+        Assert.Equal(new[] { "prHygiene.title", "prHygiene.linkedWorkItem" }, config.ErrorModeRuleKeys.ToArray());
+        Assert.Empty(PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  title: { enabled: true }\n")).ErrorModeRuleKeys);
+    }
+
     // --- findings.json and the schemas ---
 
     [Fact]
@@ -359,7 +398,14 @@ public class PrCheckModeTests : IDisposable
         {
             var mode = rules.GetProperty(rule).GetProperty("properties").GetProperty("mode");
             Assert.Equal("string", mode.GetProperty("type").GetString());
-            Assert.Equal(PolicyLoader.HygieneModeNames.ToArray(), mode.GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            var anyOf = mode.GetProperty("anyOf");
+            // The enum gives editor completion in lower case; the pattern accepts any letter case, as the loader does.
+            Assert.Equal(PolicyLoader.HygieneModeNames.ToArray(), anyOf[0].GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            var pattern = anyOf[1].GetProperty("pattern").GetString()!;
+            foreach (var accepted in new[] { "off", "Warning", "ERROR", " error " })
+                Assert.Matches(pattern, accepted);
+            foreach (var refused in new[] { "eror", "strict", "warnings", "" })
+                Assert.DoesNotMatch(pattern, refused);
         }
     }
 }

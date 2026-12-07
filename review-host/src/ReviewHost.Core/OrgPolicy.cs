@@ -268,7 +268,8 @@ public static class OrgPolicyLayer
     /// then <paramref name="org"/>, then <paramref name="repoPath"/> (the repository policy). A layer whose file is missing is empty. Maps merge key
     /// by key; scalars and lists are replaced by the higher layer; a null value is ignored. Keys that <paramref name="org"/> locks are removed from
     /// the repository layer first (names match without regard to case, so <c>plugins.Name</c> also catches <c>plugins.name</c>), and
-    /// <paramref name="violations"/> lists each locked key whose repository value was removed, in the order of <see cref="OrgPolicyDocument.Locked"/>.
+    /// <paramref name="violations"/> lists each locked key whose repository value was removed, in the order of <see cref="OrgPolicyDocument.Locked"/>, followed by the
+    /// <c>mode</c> keys that a lock on a pull request rule's <c>enabled</c> also locks (<see cref="EffectiveLocks"/>).
     /// </summary>
     public static string Compose(string? basePath, OrgPolicyDocument org, string? repoPath, out IReadOnlyList<string> violations) =>
         Compose(basePath, org, repoPath, out violations, out _);
@@ -286,7 +287,7 @@ public static class OrgPolicyLayer
         var repoLayer = ReadLayer(repoPath, "repository", ref layerRefusal);
 
         var found = new List<string>();
-        foreach (var key in org.Locked)
+        foreach (var key in EffectiveLocks(org.Locked))
             if (RemoveLocked(repoLayer, key.Split('.'), 0))
                 found.Add(key);
         violations = found;
@@ -348,6 +349,29 @@ public static class OrgPolicyLayer
             refusal ??= $"the {name} policy could not be read";
         }
         return new Dictionary<string, object>(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The keys that <c>Compose</c> removes from the repository layer: every entry of <paramref name="locked"/>, and for each lock on
+    /// <c>prHygiene.&lt;rule&gt;.enabled</c> also <c>prHygiene.&lt;rule&gt;.mode</c>. A rule's <c>mode</c> wins over its <c>enabled</c>, so without the second key a
+    /// repository could turn a rule that the organisation locked on (or off) through <c>enabled</c> on or off again with <c>mode</c>. A repository <c>mode</c> under
+    /// such a lock is removed and counts as a violation of <c>prHygiene.&lt;rule&gt;.mode</c>. Names match without regard to case.
+    /// </summary>
+    public static IReadOnlyList<string> EffectiveLocks(IReadOnlyList<string> locked)
+    {
+        var result = new List<string>(locked);
+        foreach (var key in locked)
+        {
+            var segments = key.Split('.');
+            if (segments.Length != 3
+                || !string.Equals(segments[0], "prHygiene", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(segments[2], "enabled", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var implied = $"{segments[0]}.{segments[1]}.mode";
+            if (!result.Any(k => string.Equals(k, implied, StringComparison.OrdinalIgnoreCase)))
+                result.Add(implied);
+        }
+        return result;
     }
 
     /// <summary>Removes <paramref name="segments"/> from <paramref name="node"/> and returns whether anything was removed. A value of the wrong shape on the way (a scalar where a map is needed) is removed whole, because it would replace the map that holds the locked key.</summary>

@@ -64,6 +64,26 @@ public static class GateLogic
             || !advisoryOnlyPluginNames.Contains(finding.SourcePlugin);
     }
 
+    /// <summary>
+    /// The console line for a run whose findings fail the gate: it names each pull request rule in <c>error</c> mode whose finding blocks (through
+    /// <paramref name="errorModeRuleName"/>, which turns a finding's rule into a name such as <c>prHygiene.title</c>; the rule id is used when it returns null),
+    /// and adds the threshold clause only when a finding also blocks by its severity.
+    /// </summary>
+    public static string FailureMessage(IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames, Func<string, string?> errorModeRuleName)
+    {
+        var blocking = findings.Where(f => Blocks(f, gate, advisoryOnlyPluginNames)).ToList();
+        var errorRules = blocking.Where(f => f.BlocksAtAnySeverity)
+            .Select(f => errorModeRuleName(f.Rule) ?? TextNormaliser.StripUnsafeCharacters(f.Rule))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var parts = new List<string>();
+        if (errorRules.Count > 0)
+            parts.Add($"{(errorRules.Count == 1 ? "the pull request rule" : "the pull request rules")} {string.Join(", ", errorRules)} in error mode (prHygiene.<rule>.mode: error, which blocks at any severity) reported a problem");
+        if (blocking.Any(f => !f.BlocksAtAnySeverity) || parts.Count == 0)
+            parts.Add($"worst severity >= {gate.FailThreshold}");
+        return "EIP gate failed: " + string.Join("; and ", parts);
+    }
+
     public static Severity WorstSeverity(IReadOnlyList<Finding> findings)
     {
         if (findings.Count == 0)

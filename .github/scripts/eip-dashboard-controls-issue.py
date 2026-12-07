@@ -257,6 +257,19 @@ def remove_locked(node, segments):
             remove_locked(node[k], segments[1:])
 
 
+def effective_locks(locked):
+    """The keys removed from the repository layer (OrgPolicyLayer.EffectiveLocks): every lock, and for a lock on
+    prHygiene.<rule>.enabled also prHygiene.<rule>.mode, because a rule's mode wins over its enabled."""
+    out = list(locked)
+    for key in locked:
+        parts = key.split(".")
+        if len(parts) == 3 and parts[0].lower() == "prhygiene" and parts[2].lower() == "enabled":
+            implied = f"{parts[0]}.{parts[1]}.mode"
+            if implied.lower() not in (k.lower() for k in out):
+                out.append(implied)
+    return out
+
+
 def org_locks(org):
     """(locked keys, the organisation layer without its lock keys); refuses what the Review Host refuses."""
     locked = []
@@ -310,7 +323,7 @@ def effective_policy(base, org, repo):
     if not org:
         raise PolicyError("org-policy-empty")  # the Review Host refuses an empty organisation policy file
     locked, org_layer = org_locks(org)
-    for key in locked:
+    for key in effective_locks(locked):
         remove_locked(repo, key.split("."))
     return merge(merge(base, org_layer), repo), locked
 

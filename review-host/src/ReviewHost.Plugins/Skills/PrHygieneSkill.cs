@@ -24,6 +24,15 @@ public sealed class PrHygieneSkill : IReviewSkill
     /// <summary>Rule of the linked work item finding.</summary>
     public const string WorkItemRule = "PrHygiene-WorkItem";
 
+    /// <summary>The policy key of a PrHygiene rule id, for messages (<c>PrHygiene-Title</c> is <c>prHygiene.title</c>); null for any other rule.</summary>
+    public static string? PolicyKeyOfRule(string rule) => rule switch
+    {
+        TitleRule => "prHygiene.title",
+        DescriptionRule => "prHygiene.description",
+        WorkItemRule => "prHygiene.linkedWorkItem",
+        _ => null
+    };
+
     // The finding ids below are also written as literals in the checks, where the rule catalogue scan of /eip explain reads them; PreMergeChecksTests checks that the two agree.
     /// <summary>Finding id: the title is shorter than <c>prHygiene.title.minLength</c>.</summary>
     public const string TitleTooShortId = "PrHygiene-TitleTooShort";

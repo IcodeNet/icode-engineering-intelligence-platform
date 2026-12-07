@@ -1216,7 +1216,7 @@ public static class PolicyLoader
         {
             var state = chosen.Value.Enabled ? "on" : "off";
             var enabledName = enabled ? "true" : "false";
-            warnings.Add($"{loc}: mode '{modeName}' and enabled: {enabledName} disagree; mode wins, so the rule is {state}. Remove {loc}.enabled");
+            warnings.Add($"{loc}: mode '{modeName}' and enabled: {enabledName} disagree; mode wins, so the rule is {state}. Set only {loc}.mode in the policy you own: enabled is read only when no layer sets mode");
         }
         return chosen.Value;
     }
