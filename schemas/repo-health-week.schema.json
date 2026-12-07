@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/repo-health-week.schema.json",
   "title": "EIP repo-health-week.json",
-  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.1' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.1. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.1",
+  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.2' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.2. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.2",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -26,7 +26,7 @@
       "const": "eip-repo-health-week"
     },
     "schemaVersion": {
-      "description": "Schema version of this document. Currently \"1.1\". Match on the major part only.",
+      "description": "Schema version of this document. Currently \"1.2\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -155,6 +155,48 @@
             "string",
             "null"
           ]
+        },
+        "repeatedRules": {
+          "description": "Since 1.2. The thresholds of the repeated issues and hotspots section; each is EIP's own choice (reporting/repo-health/README.md says what informed it). The section takes no points off either score.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "recurringFailuresAtLeast": {
+              "description": "A workflow fails again and again when it has at least this many failed runs in the week (3) ...",
+              "type": "integer"
+            },
+            "recurringFailuresPlaces": {
+              "description": "... on at least this many places: different pull requests, or the default branch (2).",
+              "type": "integer"
+            },
+            "reworkWindowDays": {
+              "description": "A file changed by a merged pull request is rework when another pull request changed it this many days before (14).",
+              "type": "integer"
+            },
+            "hotspotMinimumPullRequests": {
+              "description": "A hotspot file was changed by at least this many merged pull requests in the five weeks (3).",
+              "type": "integer"
+            },
+            "knowledgeOwnerSharePercent": {
+              "description": "Knowledge concentration counts a hotspot file when one account opened at least this share of the pull requests that changed it (75).",
+              "type": "integer"
+            },
+            "knowledgeMinimumHotspots": {
+              "description": "Knowledge concentration is measured only with at least this many hotspot files (3), and at least two accounts.",
+              "type": "integer"
+            },
+            "choreAtLeast": {
+              "description": "A recurring chore is a title (numbers taken out) merged at least this many times in five weeks (3).",
+              "type": "integer"
+            },
+            "sharedFiles": {
+              "description": "File names (in any folder) that most pull requests change on purpose, left out of rework and hotspots: changelogs and dependency lock files.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -882,6 +924,577 @@
         }
       }
     },
+    "repeated": {
+      "description": "Since 1.2. Repeated issues and hotspots: workflows failing again and again, files changed again soon after a merge (rework), hotspot files, knowledge concentration, recurring chores and security alerts; null when the delivery data is missing. Information only: it takes no points off either score.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "required": [
+        "available",
+        "scored",
+        "pointsOff",
+        "recurringFailures",
+        "rework",
+        "hotspots",
+        "knowledge",
+        "chores",
+        "security"
+      ],
+      "properties": {
+        "available": {
+          "description": "true when the section was worked out.",
+          "type": "boolean"
+        },
+        "scored": {
+          "description": "Always false: the section takes no points off either score.",
+          "type": "boolean"
+        },
+        "pointsOff": {
+          "description": "Always 0.",
+          "type": "integer"
+        },
+        "recurringFailures": {
+          "description": "Workflows that failed at least settings.repeatedRules.recurringFailuresAtLeast times this week on at least recurringFailuresPlaces places. Runs on forks' branches are left out.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "workflows",
+            "thisWeek",
+            "partial"
+          ],
+          "properties": {
+            "available": {
+              "description": "true when the data for this measure was read.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why it is not available, in plain English; null when it is.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workflows": {
+              "description": "How many workflows failed again and again, per week (a measure, see $defs.metric); every value is null when the runs could not be read. A week the run list did not fully cover has no value.",
+              "$ref": "#/$defs/metric"
+            },
+            "partial": {
+              "description": "true when the run list stopped before the start of this week, so the numbers are at least those shown.",
+              "type": "boolean"
+            },
+            "thisWeek": {
+              "description": "This week's recurring workflows, most failures first.",
+              "type": "array",
+              "items": {
+                "description": "One workflow.",
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "workflow": {
+                    "description": "The workflow name. Untrusted text from the repository.",
+                    "type": "string"
+                  },
+                  "failures": {
+                    "description": "Failed runs this week.",
+                    "type": "integer"
+                  },
+                  "pullRequests": {
+                    "description": "Different pull requests it failed on (a run whose pull request is not known counts as one).",
+                    "type": "integer"
+                  },
+                  "defaultBranch": {
+                    "description": "true when it also failed on a push to the default branch.",
+                    "type": "boolean"
+                  },
+                  "weeklyAverage": {
+                    "description": "Failed runs a week in the four weeks before; null when no earlier week was fully read.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "runs": {
+                    "description": "Up to five of this week's failed runs, newest first.",
+                    "type": "array",
+                    "items": {
+                      "description": "One failed run.",
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "url": {
+                          "description": "Link to the run.",
+                          "type": "string"
+                        },
+                        "where": {
+                          "description": "default-branch or pull-request.",
+                          "type": "string",
+                          "pattern": "^(default-branch|pull-request)$"
+                        },
+                        "pullRequest": {
+                          "description": "A pull request, linked (number and url); null when the run names none.",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true,
+                          "properties": {
+                            "number": {
+                              "description": "The pull request number.",
+                              "type": "integer"
+                            },
+                            "url": {
+                              "description": "Link to the pull request.",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "rework": {
+          "description": "Files changed by pull requests merged this week that another merged pull request changed in the windowDays days before. Dependency updates, pull requests from forks and settings.repeatedRules.sharedFiles are left out.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "windowDays",
+            "ratePercent",
+            "files",
+            "reworkedFiles",
+            "partial",
+            "coverage",
+            "thisWeek"
+          ],
+          "properties": {
+            "available": {
+              "description": "true when the data for this measure was read.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why it is not available, in plain English; null when it is.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "windowDays": {
+              "description": "The window in days (14).",
+              "type": "integer"
+            },
+            "ratePercent": {
+              "description": "The share of the week's changed files that were rework, in per cent. A week is measured only when every list of changed files from that week and the windowDays days before it was read and those days lie inside the five weeks read, so the 4-week average covers at most two weeks.",
+              "$ref": "#/$defs/metric"
+            },
+            "files": {
+              "description": "Different files changed this week.",
+              "type": "integer"
+            },
+            "reworkedFiles": {
+              "description": "Of those, files changed again within the window.",
+              "type": "integer"
+            },
+            "partial": {
+              "description": "true when some lists of changed files of this week or the window before it were not read.",
+              "type": "boolean"
+            },
+            "lowerBound": {
+              "description": "Only when partial: the counts on the lists that were read, so at least these.",
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "reworkedFiles": {
+                  "description": "At least this many files were rework.",
+                  "type": "integer"
+                },
+                "files": {
+                  "description": "Of at least this many files.",
+                  "type": "integer"
+                }
+              }
+            },
+            "coverage": {
+              "description": "Pull requests from the team merged this week and how many of their file lists were read.",
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "merged": {
+                  "description": "Merged this week.",
+                  "type": "integer"
+                },
+                "withFiles": {
+                  "description": "With their file list read.",
+                  "type": "integer"
+                }
+              }
+            },
+            "thisWeek": {
+              "description": "This week's rework, newest merge first.",
+              "type": "array",
+              "items": {
+                "description": "One file.",
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "path": {
+                    "description": "The file path as the pull request listed it (at most 300 characters, control characters as '?', @mentions as '@…'). Untrusted text from the repository: show it as code.",
+                    "type": "string"
+                  },
+                  "pullRequest": {
+                    "description": "A pull request, linked (number and url); null when the run names none.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true,
+                    "properties": {
+                      "number": {
+                        "description": "The pull request number.",
+                        "type": "integer"
+                      },
+                      "url": {
+                        "description": "Link to the pull request.",
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "earlier": {
+                    "description": "A pull request, linked (number and url); null when the run names none.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true,
+                    "properties": {
+                      "number": {
+                        "description": "The pull request number.",
+                        "type": "integer"
+                      },
+                      "url": {
+                        "description": "Link to the pull request.",
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "days": {
+                    "description": "Days between the earlier merge and this one.",
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "hotspots": {
+          "description": "Files changed by at least minimumPullRequests merged pull requests in the five weeks.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "minimumPullRequests",
+            "count",
+            "files",
+            "partial",
+            "findings"
+          ],
+          "properties": {
+            "available": {
+              "description": "true when the data for this measure was read.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why it is not available, in plain English; null when it is.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "minimumPullRequests": {
+              "description": "The threshold (3).",
+              "type": "integer"
+            },
+            "count": {
+              "description": "How many files are hotspots; null when not available. A five-week measure, so it has no 4-week average.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "partial": {
+              "description": "true when some lists of changed files were not read, so the counts are at least those shown.",
+              "type": "boolean"
+            },
+            "files": {
+              "description": "The most changed hotspot files (at most 10), most pull requests first.",
+              "type": "array",
+              "items": {
+                "description": "One file.",
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "path": {
+                    "description": "The file path as the pull request listed it (at most 300 characters, control characters as '?', @mentions as '@…'). Untrusted text from the repository: show it as code.",
+                    "type": "string"
+                  },
+                  "pullRequests": {
+                    "description": "Merged pull requests in the five weeks that changed it.",
+                    "type": "integer"
+                  },
+                  "thisWeek": {
+                    "description": "Of those, merged this week.",
+                    "type": "integer"
+                  },
+                  "weeklyAverage": {
+                    "description": "A week, in the four weeks before.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "direction": {
+                    "description": "This week against the weekly average: up, down, steady or none.",
+                    "type": "string",
+                    "pattern": "^(up|down|steady|none)$"
+                  },
+                  "links": {
+                    "description": "Up to five pull requests, newest first.",
+                    "type": "array",
+                    "items": {
+                      "description": "A pull request, linked (number and url); null when the run names none.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true,
+                      "properties": {
+                        "number": {
+                          "description": "The pull request number.",
+                          "type": "integer"
+                        },
+                        "url": {
+                          "description": "Link to the pull request.",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "findings": {
+              "description": "Whether EIP findings are matched to hotspot files.",
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "available": {
+                  "description": "Always false at this version.",
+                  "type": "boolean"
+                },
+                "reason": {
+                  "description": "Why not, in plain English.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "knowledge": {
+          "description": "Knowledge concentration: the share of hotspot files where one account opened at least ownerSharePercent of the pull requests that changed them. No login is kept: accounts are told apart by a number in the snapshot only.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "sharePercent",
+            "files",
+            "of"
+          ],
+          "properties": {
+            "available": {
+              "description": "true when the data for this measure was read.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why it is not available, in plain English; null when it is.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sharePercent": {
+              "description": "The share in per cent; null when not measured.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "files": {
+              "description": "Hotspot files with one main account; null when not measured.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "of": {
+              "description": "Hotspot files; null when not available.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ownerSharePercent": {
+              "description": "The threshold (75).",
+              "type": "integer"
+            }
+          }
+        },
+        "chores": {
+          "description": "Recurring chores: merged pull requests whose titles match once numbers, versions and dates are taken out.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "minimumMerges",
+            "count",
+            "groups"
+          ],
+          "properties": {
+            "available": {
+              "description": "Always true when the delivery data was read.",
+              "type": "boolean"
+            },
+            "minimumMerges": {
+              "description": "The threshold (3).",
+              "type": "integer"
+            },
+            "count": {
+              "description": "How many kinds of change recur.",
+              "type": "integer"
+            },
+            "partial": {
+              "description": "Present and true when the list of closed pull requests stopped at its page limit.",
+              "type": "boolean"
+            },
+            "groups": {
+              "description": "The recurring kinds, most merges first.",
+              "type": "array",
+              "items": {
+                "description": "One kind of change.",
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "pattern": {
+                    "description": "The title in lower case with every number replaced by '#'. Untrusted text from the repository.",
+                    "type": "string"
+                  },
+                  "example": {
+                    "description": "The newest pull request of the kind.",
+                    "$ref": "#/$defs/pullRequest"
+                  },
+                  "count": {
+                    "description": "Merged in the five weeks.",
+                    "type": "integer"
+                  },
+                  "thisWeek": {
+                    "description": "Merged this week.",
+                    "type": "integer"
+                  },
+                  "links": {
+                    "description": "Up to five pull requests, newest first.",
+                    "type": "array",
+                    "items": {
+                      "description": "A pull request, linked (number and url); null when the run names none.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": true,
+                      "properties": {
+                        "number": {
+                          "description": "The pull request number.",
+                          "type": "integer"
+                        },
+                        "url": {
+                          "description": "Link to the pull request.",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": {
+          "description": "Open security alerts. Not read at this version: the workflow token has no permission for them.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "alerts"
+          ],
+          "properties": {
+            "available": {
+              "description": "Always false at this version.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why they are not read, in plain English.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "alerts": {
+              "description": "One entry per kind of alert.",
+              "type": "array",
+              "items": {
+                "description": "One kind.",
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "description": "dependabot, code-scanning or secret-scanning.",
+                    "type": "string",
+                    "pattern": "^(dependabot|code-scanning|secret-scanning)$"
+                  },
+                  "name": {
+                    "description": "The kind in plain English.",
+                    "type": "string"
+                  },
+                  "needs": {
+                    "description": "The permission it would need, in Markdown with a link to GitHub's documentation.",
+                    "type": "string"
+                  },
+                  "open": {
+                    "description": "Open alerts; null when not read.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "hygiene": {
       "description": "The file checks behind Repo hygiene.",
       "type": "object",
@@ -999,7 +1612,7 @@
           ]
         },
         "incomplete": {
-          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, attempts-not-checked, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable.",
+          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, attempts-not-checked, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable, and (since 1.2) files-budget, files-unreadable, files-truncated.",
           "type": "array",
           "items": {
             "type": "string",

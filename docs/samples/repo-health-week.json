@@ -258,8 +258,8 @@
     }
   },
   "limits": {
-    "apiBudget": 300,
-    "apiCalls": 49,
+    "apiBudget": 400,
+    "apiCalls": 56,
     "available": true,
     "incomplete": [],
     "listCap": 20,
@@ -414,9 +414,191 @@
       "thisWeekCount": 1
     }
   },
+  "repeated": {
+    "available": true,
+    "chores": {
+      "available": true,
+      "count": 0,
+      "groups": [],
+      "minimumMerges": 3
+    },
+    "hotspots": {
+      "available": true,
+      "count": 1,
+      "files": [
+        {
+          "direction": "up",
+          "links": [
+            {
+              "number": 40,
+              "url": "https://github.com/acme-co/acme-orders-web/pull/40"
+            },
+            {
+              "number": 35,
+              "url": "https://github.com/acme-co/acme-orders-web/pull/35"
+            },
+            {
+              "number": 34,
+              "url": "https://github.com/acme-co/acme-orders-web/pull/34"
+            },
+            {
+              "number": 30,
+              "url": "https://github.com/acme-co/acme-orders-web/pull/30"
+            }
+          ],
+          "path": "src/checkout/service.ts",
+          "pullRequests": 4,
+          "thisWeek": 1,
+          "weeklyAverage": 0.8
+        }
+      ],
+      "findings": {
+        "available": false,
+        "reason": "EIP findings are not matched to hotspot files: the whole-repository EIP review on the default branch saves only fingerprints (one code per finding) in its baseline, without file names, and a pull request's review covers only the files it touched, so matching would cost one more download per pull request and still leave most files unknown"
+      },
+      "minimumPullRequests": 3,
+      "partial": false,
+      "reason": null
+    },
+    "knowledge": {
+      "available": false,
+      "files": null,
+      "of": 1,
+      "ownerSharePercent": 75,
+      "reason": "fewer than 3 hotspot files, too few to give a meaningful share",
+      "sharePercent": null
+    },
+    "pointsOff": 0,
+    "recurringFailures": {
+      "available": true,
+      "partial": false,
+      "reason": null,
+      "thisWeek": [
+        {
+          "defaultBranch": true,
+          "failures": 3,
+          "pullRequests": 2,
+          "runs": [
+            {
+              "pullRequest": null,
+              "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9002",
+              "where": "default-branch"
+            },
+            {
+              "pullRequest": {
+                "number": 46,
+                "url": "https://github.com/acme-co/acme-orders-web/pull/46"
+              },
+              "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7146",
+              "where": "pull-request"
+            },
+            {
+              "pullRequest": {
+                "number": 41,
+                "url": "https://github.com/acme-co/acme-orders-web/pull/41"
+              },
+              "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7241",
+              "where": "pull-request"
+            }
+          ],
+          "weeklyAverage": 0.5,
+          "workflow": "CI"
+        }
+      ],
+      "workflows": {
+        "average": 0.0,
+        "averageWeeks": 4,
+        "better": false,
+        "direction": "up",
+        "thisWeek": 1
+      }
+    },
+    "rework": {
+      "available": true,
+      "coverage": {
+        "merged": 3,
+        "withFiles": 3
+      },
+      "files": 5,
+      "partial": false,
+      "ratePercent": {
+        "average": 50.0,
+        "averageWeeks": 2,
+        "better": false,
+        "direction": "up",
+        "thisWeek": 60.0
+      },
+      "reason": null,
+      "reworkedFiles": 3,
+      "thisWeek": [
+        {
+          "days": 0.8,
+          "earlier": {
+            "number": 40,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/40"
+          },
+          "path": "src/basket/rounding.ts",
+          "pullRequest": {
+            "number": 41,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/41"
+          }
+        },
+        {
+          "days": 9.2,
+          "earlier": {
+            "number": 35,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/35"
+          },
+          "path": "src/checkout/service.ts",
+          "pullRequest": {
+            "number": 40,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/40"
+          }
+        },
+        {
+          "days": 13.2,
+          "earlier": {
+            "number": 34,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/34"
+          },
+          "path": "src/images/cache.ts",
+          "pullRequest": {
+            "number": 38,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/38"
+          }
+        }
+      ],
+      "windowDays": 14
+    },
+    "scored": false,
+    "security": {
+      "alerts": [
+        {
+          "kind": "dependabot",
+          "name": "Dependabot alerts (known vulnerable dependencies)",
+          "needs": "the `security-events: read` permission for the workflow token; [GitHub's token reference](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/controlling-permissions-for-github_token) lists it for code scanning and Dependabot alerts",
+          "open": null
+        },
+        {
+          "kind": "code-scanning",
+          "name": "Code scanning alerts (problems found by a code analysis tool such as CodeQL)",
+          "needs": "the `security-events: read` permission for the workflow token ([GitHub's token reference](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/controlling-permissions-for-github_token))",
+          "open": null
+        },
+        {
+          "kind": "secret-scanning",
+          "name": "Secret scanning alerts (passwords or keys committed to the repository)",
+          "needs": "a GitHub App or fine-grained token with the 'Secret scanning alerts' read permission, because the workflow token cannot be given it ([GitHub's permission list](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens))",
+          "open": null
+        }
+      ],
+      "available": false,
+      "reason": "not read: the report's workflow token can only read the repository's contents, pull requests and workflow runs, and EIP adds no permission on its own"
+    }
+  },
   "repository": "acme-co/acme-orders-web",
   "schema": "eip-repo-health-week",
-  "schemaVersion": "1.1",
+  "schemaVersion": "1.2",
   "scores": {
     "delivery": {
       "deductions": [
@@ -474,6 +656,31 @@
       "newFindingsAtLeast": 3,
       "pullRequestsMinimumRuns": 10,
       "pullRequestsUnderPercent": 60
+    },
+    "repeatedRules": {
+      "choreAtLeast": 3,
+      "hotspotMinimumPullRequests": 3,
+      "knowledgeMinimumHotspots": 3,
+      "knowledgeOwnerSharePercent": 75,
+      "recurringFailuresAtLeast": 3,
+      "recurringFailuresPlaces": 2,
+      "reworkWindowDays": 14,
+      "sharedFiles": [
+        "CHANGELOG.md",
+        "CHANGES.md",
+        "HISTORY.md",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "Pipfile.lock",
+        "Cargo.lock",
+        "Gemfile.lock",
+        "composer.lock",
+        "go.sum",
+        "packages.lock.json"
+      ]
     },
     "reviewArtifact": "eip-run-summary",
     "reviewWaitHours": 24,

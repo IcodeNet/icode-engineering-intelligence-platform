@@ -2,24 +2,24 @@
 
 Each run of the weekly [repo health report](../reporting/repo-health/README.md) writes the week's numbers as one JSON document, `repo-health-week.json`, so that a dashboard can read them without parsing the issue text.
 
-- **Schema:** [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json), version 1.1, the field reference. The [versioning rules](schema-versioning.md) apply: read the major part of `schemaVersion` and ignore properties you do not know. A new property raises the minor version; a removed or renamed one raises the major version.
+- **Schema:** [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json), version 1.2, the field reference. The [versioning rules](schema-versioning.md) apply: read the major part of `schemaVersion` and ignore properties you do not know. A new property raises the minor version; a removed or renamed one raises the major version.
 - **Where it is:** the `repo-health-week` artefact of each run of `eip-repo-health.yml` (kept for the repository's artefact retention period, 90 days unless the repository sets less), and a hidden block at the end of the issue body.
 - **Sample:** [`docs/samples/repo-health-week.json`](samples/repo-health-week.json), built from the synthetic fixtures for the invented repository `acme-co/acme-orders-web`; a test fails when it differs from what the code writes.
-- **No AI, and numbers for the team.** The numbers come from the GitHub REST API and the checked-out files. No login, no comment text, no branch name and no commit message is collected, and every `@mention` in a pull request title or workflow name is written as `@…`. Titles and workflow names are otherwise as written, so they can still name a person.
+- **No AI, and numbers for the team.** The numbers come from the GitHub REST API and the checked-out files. No login, no comment text, no branch name and no commit message is collected, and every `@mention` in a pull request title, workflow name or file path is written as `@…`. Titles, workflow names and file paths are otherwise as written, so they can still name a person. Knowledge concentration tells accounts apart by a number that exists only in the run's snapshot; no login reaches the document.
 
 ## Reading it from the issue
 
 The hidden block is three lines at the end of the issue body. GitHub does not show it:
 
 ```text
-<!-- eip-repo-health-week 1.1
-{"blockages":{...},"flow":{...},"quality":{...},"schema":"eip-repo-health-week","schemaVersion":"1.1",...}
+<!-- eip-repo-health-week 1.2
+{"blockages":{...},"flow":{...},"quality":{...},"repeated":{...},"schema":"eip-repo-health-week","schemaVersion":"1.2",...}
 -->
 ```
 
 **Trust only the workflow's own issues.** Anyone who can open an issue can write a block that looks like this one. Read it only from an issue that `github-actions[bot]` opened (user type `Bot`) with the repo health label, or read the `repo-health-week` artefact of the workflow's run instead.
 
-**Escape the text fields.** `headline`, every pull request `title` and every `workflow` name (in `blockages` and `quality`) are raw, untrusted text from the repository: the headline sentences hold pull request titles. Escape them before showing them as HTML or Markdown, and build no link from them; the `url` fields are built from the server, the repository and a number.
+**Escape the text fields.** `headline`, every pull request `title`, every `workflow` name (in `blockages`, `quality` and `repeated`), every file `path` and every chore `pattern` (in `repeated`) are raw, untrusted text from the repository: the headline sentences hold pull request titles. Escape them before showing them as HTML or Markdown, and build no link from them; the `url` fields are built from the server, the repository and a number.
 
 Find the line that starts with `<!-- eip-repo-health-week `, parse the next line as JSON and check that the line after it is `-->`. Split the body on line feeds only (after turning CRLF into LF). The JSON is written with ASCII escapes, and every `--` inside it is written as `-\u002d` (a hyphen, then the JSON escape of a second hyphen), so the block can never end early; a JSON parser reads both back as the original text. `read_hidden_block` in `reporting/repo-health/delivery_flow.py` does this.
 
@@ -27,19 +27,20 @@ Find the line that starts with `<!-- eip-repo-health-week `, parse the next line
 
 | Property | What it is |
 |----------|------------|
-| `schema`, `schemaVersion` | Always `eip-repo-health-week`, and the version, `1.1` |
+| `schema`, `schemaVersion` | Always `eip-repo-health-week`, and the version, `1.2` |
 | `repository`, `generatedAt` | `<owner>/<repo>`, and when the delivery data was read |
 | `window` | The 7 days the numbers cover (`start`, `end`) and the number of earlier 7-day periods the averages use, 4 |
-| `settings` | The settings the numbers were computed with: `stuckAfterDays`, `reviewWaitHours` (24), `verdictPattern`, `excludeAuthorReviews`, the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks), an engineering-metrics company, publishes (`greatUnderHours` 24; `goodUnderWorkingHours` 120, that is 5 working days × 24 hours, counted Monday to Friday in UTC) and the small pull request size (400 lines, a common guideline); since 1.1 also `qualityRules` (the thresholds of the quality rules: 85% of default branch runs and 60% of pull request runs passing first time, more than 2% flaky runs and at least 2, 3 new EIP findings a week, and the minimum numbers of runs) and `reviewArtifact` (the EIP review artefact read for the findings, `<prefix>-run-summary`) |
+| `settings` | The settings the numbers were computed with: `stuckAfterDays`, `reviewWaitHours` (24), `verdictPattern`, `excludeAuthorReviews`, the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks), an engineering-metrics company, publishes (`greatUnderHours` 24; `goodUnderWorkingHours` 120, that is 5 working days × 24 hours, counted Monday to Friday in UTC) and the small pull request size (400 lines, a common guideline); since 1.1 also `qualityRules` (the thresholds of the quality rules: 85% of default branch runs and 60% of pull request runs passing first time, more than 2% flaky runs and at least 2, 3 new EIP findings a week, and the minimum numbers of runs) and `reviewArtifact` (the EIP review artefact read for the findings, `<prefix>-run-summary`); since 1.2 also `repeatedRules` (the thresholds of the repeated issues and hotspots section and `sharedFiles`, the file names left out of rework and hotspots) |
 | `scores` | `delivery` (score, traffic light and the `deductions` that applied, each with its rule code, points, count and a plain-English explanation; since 1.1 a rate rule, `ci-default-branch`, `ci-pull-requests` or `flaky-runs`, also has `percent`, the share it measured, and its `count` is the runs it counted) and `hygiene` (score and traffic light) |
 | `headline` | The three headline sentences of the issue as plain text |
 | `flow` | Merged pull requests, dependency updates merged, cycle time and its stages in hours (each stage its own median, so they do not add up to the total), the band of this week's median cycle time and the count per band, the share merged without review (`mergedWithoutReviewPercent`) and the count (`mergedWithoutReviewCount`), size and the share of small pull requests, and this week's merged pull requests; `null` when the delivery data is missing |
 | `blockages` | The default branch's state and failing workflow runs, the stuck pull requests with their reason codes (`external` marks one from outside the team, which takes no points), the pull requests waiting for review, and the dependency updates left open, each list with its full count; `null` when the delivery data is missing |
 | `quality` | Since 1.1. Quality and stability, described below; `null` when the delivery data is missing |
+| `repeated` | Since 1.2. Repeated issues and hotspots, described below; `null` when the delivery data is missing. Information only: it takes no points off either score |
 | `hygiene` | The Repo hygiene score, how many file checks ran and failed, the category scores and the weakest category |
 | `limits` | Whether the delivery data was read (`available`, and `reason` when not), `listCap` (the most entries kept per list: 20, or fewer when long titles would take the issue over its size limit), the API calls made and the budget, and `incomplete` codes for data that is only partly read |
 
-Every measure in `flow` and `quality` has the same shape:
+Every measure in `flow`, `quality` and `repeated` has the same shape:
 
 | Property | What it is |
 |----------|------------|
@@ -64,6 +65,21 @@ Every measure in `flow` and `quality` has the same shape:
 
 A run in `ci.failedThisWeek`, `flaky.thisWeek` or `flaky.restartedThisWeek` has `workflow` (untrusted text: escape it), `url` (built from the server, the repository and the run id), `where` (`default-branch` or `pull-request`), `attempt`, and `pullRequest` (`number` and `url`, or `null`).
 
+## Repeated issues and hotspots
+
+`repeated` (since 1.2) holds six parts. [Repeated issues and hotspots](../reporting/repo-health/README.md#repeated-issues-and-hotspots) explains how each is counted. `scored` is always `false` and `pointsOff` always `0`: the section is information only.
+
+| Property | What it is |
+|----------|------------|
+| `recurringFailures` | Workflows that failed at least 3 times this week on at least 2 places (different pull requests, or the default branch): `workflows` per week (a measure; a week the run list did not fully cover has no value), and `thisWeek`, each with `workflow` (untrusted text), `failures`, `pullRequests`, `defaultBranch`, `weeklyAverage` and up to five linked `runs`; `partial`; `available` and `reason` |
+| `rework` | Files changed by pull requests merged this week that another merged pull request changed in the 14 days (`windowDays`) before: `ratePercent` per week (a measure; only weeks whose 14 days before lie inside the five weeks read are measured, so the average covers at most two weeks), `files`, `reworkedFiles`, `coverage` (merged this week, and with their file list read), `partial` and, when partial, `lowerBound`; `thisWeek`, each with `path`, `pullRequest`, `earlier` and `days` |
+| `hotspots` | Files changed by at least 3 merged pull requests in the five weeks: `count` (a five-week measure, so no average), `files` (at most 10, each with `path`, `pullRequests`, `thisWeek`, `weeklyAverage`, `direction` and up to five `links`), `partial`, and `findings` (`available` is `false`, with the `reason` EIP findings are not matched to files) |
+| `knowledge` | Knowledge concentration: `sharePercent`, the share of hotspot files where one account opened at least 75% of the pull requests that changed them, with `files` and `of`; `null` values and a `reason` when there are fewer than 3 hotspot files or only one account |
+| `chores` | Recurring chores: `count` and `groups`, each with `pattern` (the title in lower case with numbers as `#`; untrusted text), `example` (the newest pull request), `count`, `thisWeek` and `links` |
+| `security` | Open security alerts: `available` is `false`; `alerts` names each kind (`dependabot`, `code-scanning`, `secret-scanning`) and the permission it would need (`needs`, Markdown); `open` is `null` |
+
+Dependency updates and pull requests from forks are left out of all six parts, and a fork's file list is never read.
+
 Times are in hours, UTC timestamps are ISO 8601, and the reason codes are those of [Why a pull request is stuck](../reporting/repo-health/README.md#why-a-pull-request-is-stuck).
 
 ### Incomplete codes
@@ -83,3 +99,6 @@ Times are in hours, UTC timestamps are ISO 8601, and the reason codes are those 
 | `findings-list-unreadable` | Since 1.1. The list of EIP review results could not be read; the findings are not available. |
 | `findings-budget` | Since 1.1. The budget of API calls (or the cap of 30 review results per report) ran out before every EIP review result was read. |
 | `findings-unreadable` | Since 1.1. Some EIP review results could not be read: too large, not a zip with exactly one `run-summary.json`, or not version 1. |
+| `files-budget` | Since 1.2. The budget of API calls (or the cap of 100 file lists per report) ran out before every merged pull request's list of changed files was read; rework and hotspots are measured on the lists read and marked `partial`. |
+| `files-unreadable` | Since 1.2. Some merged pull requests' lists of changed files could not be read. |
+| `files-truncated` | Since 1.2. A merged pull request changed more than 100 files; only its first 100 were read. |
