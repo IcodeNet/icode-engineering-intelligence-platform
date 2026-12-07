@@ -371,8 +371,8 @@ class LinkCountTests(unittest.TestCase):
         snap = snapshot()[0]
         doc = flow.analyse(snap, base.hygiene(), dict(flow.options_from(), docs_url=mirror))
         doc["scores"]["delivery"]["deductions"] = [d for d in doc["scores"]["delivery"]["deductions"] if d["rule"] == "new-findings"]
-        findings = self.every_action(doc)  # without a docs URL the default page is used
-        self.assertTrue(findings["handle-new-findings"]["links"][0]["url"].startswith("https://github.com/IcodeNet/"))
+        actions = self.every_action(doc)  # without a docs URL the default page is used
+        self.assertTrue(actions["handle-new-findings"]["links"][0]["url"].startswith("https://github.com/IcodeNet/"))
         old = flow.MAX_ACTIONS
         try:
             flow.MAX_ACTIONS = len(flow.ACTION_RULES)

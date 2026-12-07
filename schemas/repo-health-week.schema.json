@@ -433,7 +433,7 @@
                   ]
                 },
                 "url": {
-                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text; for a doc, a fixed link of EIP's own.",
+                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text; for a doc, a link to EIP's baseline decisions page worked out from the report's documentation page (--docs-url), or to Swarmia's cycle time benchmarks.",
                   "type": "string",
                   "pattern": "^https://"
                 },
