@@ -19,7 +19,7 @@
 #
 # The calling workflow grants these permissions; each job takes only the ones it needs:
 #   contents: read        checks out the repository and EIP (both jobs)
-#   pull-requests: read   lists pull requests, their sizes and timelines (flow job only)
+#   pull-requests: read   lists pull requests, their sizes and timelines, and the changed files of merged pull requests (flow job only)
 #   actions: read         lists workflow runs (default branch, open pull requests, the CI pass rate, and the first attempt of each re-run) and reads
 #                         the EIP review results (<prefix>-run-summary artefacts) of merged pull requests (flow job only)
 #   issues: write         creates the label, opens the issue, posts the comments, closes last week's issue (health job only)

@@ -190,7 +190,7 @@
               "type": "integer"
             },
             "sharedFiles": {
-              "description": "File names (in any folder) that most pull requests change on purpose, left out of rework and hotspots: changelogs and dependency lock files.",
+              "description": "File names (in any folder, matched ignoring case) that most pull requests change on purpose, left out of rework and hotspots: changelogs and dependency lock files.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -956,7 +956,7 @@
           "type": "integer"
         },
         "recurringFailures": {
-          "description": "Workflows that failed at least settings.repeatedRules.recurringFailuresAtLeast times this week on at least recurringFailuresPlaces places. Runs on forks' branches are left out.",
+          "description": "Workflows that failed at least settings.repeatedRules.recurringFailuresAtLeast times this week on at least recurringFailuresPlaces places. Runs on forks' branches and runs of dependency updates' pull requests are left out.",
           "type": "object",
           "additionalProperties": true,
           "required": [
@@ -1003,7 +1003,11 @@
                     "type": "integer"
                   },
                   "pullRequests": {
-                    "description": "Different pull requests it failed on (a run whose pull request is not known counts as one).",
+                    "description": "Different identified pull requests it failed on.",
+                    "type": "integer"
+                  },
+                  "unidentifiedRuns": {
+                    "description": "Failed runs whose pull request is not known; together they count as one place.",
                     "type": "integer"
                   },
                   "defaultBranch": {
@@ -1104,7 +1108,7 @@
               "type": "integer"
             },
             "partial": {
-              "description": "true when some lists of changed files of this week or the window before it were not read.",
+              "description": "true when some lists of changed files of this week or the window before it were not read, or were cut at 100 files.",
               "type": "boolean"
             },
             "lowerBound": {

@@ -56,6 +56,8 @@ BODY_BUDGET = 55000  # bytes; publish-repo-health.sh refuses a body over 60,000
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Characters that break a line or reorder text when shown: line and paragraph separators, NEL and the bidi controls.
+UNSAFE_IN_PATH = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 
 DEPENDENCY_BOTS = {"dependabot[bot]", "dependabot-preview[bot]", "renovate[bot]", "renovate-bot"}
 DEPENDENCY_BRANCHES = ("dependabot/", "renovate/")
@@ -107,8 +109,10 @@ KNOWLEDGE_MIN_HOTSPOTS = 3
 CHORE_AT_LEAST = 3  # merged pull requests in the five weeks with the same title once numbers are taken out
 # Files that most pull requests change on purpose; they are left out of rework and hotspots.
 SHARED_FILES = ("CHANGELOG.md", "CHANGES.md", "HISTORY.md", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
-                "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum",
-                "packages.lock.json")
+                "pnpm-lock.yaml", "bun.lock", "bun.lockb", "poetry.lock", "Pipfile.lock", "uv.lock", "Cargo.lock",
+                "Gemfile.lock", "composer.lock", "go.sum", "packages.lock.json", "Podfile.lock", "pubspec.lock", "mix.lock",
+                "flake.lock", "gradle.lockfile", ".terraform.lock.hcl", "Package.resolved")  # matched ignoring case
+SHARED_NAMES = {name.lower() for name in SHARED_FILES}
 FLOW_REWORK_URL = "https://appfire.atlassian.net/wiki/spaces/FD/pages/1802207621/Rework"
 TORNHILL_URL = "https://www.infoq.com/news/2015/03/code-as-a-crime-scene"
 TRUCK_FACTOR_URL = "https://en.wikipedia.org/wiki/Bus_factor"
@@ -119,10 +123,12 @@ REPEATED_SOURCES = {
     "recurring": "EIP's own choice: three failures of the same workflow on at least two different pull requests (or the "
                  "default branch) show a pattern, not one pull request's fix-and-retry loop.",
     "rework": "EIP's own choice of {} days. It follows the idea of rework in [Flow]({}) (an engineering-metrics product), "
-              "which counts code an engineer rewrites or deletes within 30 days of writing it; EIP looks at whole files, not "
-              "lines, so a shorter window keeps unrelated changes to a busy file from counting.".format(REWORK_DAYS, FLOW_REWORK_URL),
+              "which counts engineers rewriting or deleting their own code within 30 days of writing it. EIP counts changes by "
+              "anyone, because it compares files, not authors, and it looks at whole files, not lines, so a shorter window "
+              "keeps unrelated changes to a busy file from counting.".format(REWORK_DAYS, FLOW_REWORK_URL),
     "hotspots": "EIP's own choice of {} pull requests in five weeks. The idea of hotspots (files that change often, where "
-                "problems gather) comes from Adam Tornhill's book Your Code as a Crime Scene ([summary]({})).".format(HOTSPOT_AT_LEAST, TORNHILL_URL),
+                "problems gather) comes from Adam Tornhill's book Your Code as a Crime Scene ([summary]({})), which weighs change "
+                "frequency with code size; EIP uses change frequency only, without code size.".format(HOTSPOT_AT_LEAST, TORNHILL_URL),
     "knowledge": "EIP's own choice of {}%, at least {} hotspot files and at least two accounts. It follows the idea of the "
                  "[bus factor]({}): how many people could leave before nobody knows a part of the code.".format(
                      OWNER_SHARE, KNOWLEDGE_MIN_HOTSPOTS, TRUCK_FACTOR_URL),
@@ -746,21 +752,24 @@ def plan_review_results(pulls, artefacts, now):
 
 
 def clean_path(value):
-    """A file path as one line of at most MAX_PATH characters, or None. Control characters become "?" and every
-    @mention becomes "@…" (as in titles), so a file name can name no person."""
+    """A file path as one line of at most MAX_PATH characters, or None. Control characters, line and paragraph
+    separators and bidi controls become "?", a backslash becomes "∖" (U+2216, so it cannot escape the table's pipe), and
+    every @mention becomes "@…" (as in titles), so a file name can name no person."""
     if not isinstance(value, str) or not value or len(value) > 4096:
         return None
-    return redact(CONTROL.sub("?", value))[:MAX_PATH]
+    return redact(UNSAFE_IN_PATH.sub("?", value).replace("\\", "\u2216"))[:MAX_PATH]
 
 
-def file_list(api, repo, number):
+def file_list(api, repo, number, changed=None):
     """The paths a merged pull request changed (one call, at most 100 files) as {"paths": [...], "truncated": bool}.
-    A renamed file counts under its new path."""
+    A renamed file counts under its new path. `changed` is the pull request's changed_files when its detail was read:
+    a full page is truncated only when that is over 100, or unknown."""
     data = api.get("repos/{}/pulls/{}/files?per_page={}&page=1".format(repo, number, PAGE_SIZE))
     if not isinstance(data, list):
         raise FetchError("the file list is not a list")
     paths = {clean_path(entry.get("filename")) for entry in data if isinstance(entry, dict)}
-    return {"paths": sorted(p for p in paths if p), "truncated": len(data) >= PAGE_SIZE}
+    truncated = len(data) >= PAGE_SIZE and (changed is None or changed > PAGE_SIZE)
+    return {"paths": sorted(p for p in paths if p), "truncated": truncated}
 
 
 def file_targets(pulls, now):
@@ -950,7 +959,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 incomplete.add("files-unreadable")
                 break
             try:
-                pull["files"] = file_list(api, repo, pull["number"])
+                pull["files"] = file_list(api, repo, pull["number"], (pull.get("detail") or {}).get("changedFiles"))
                 if pull["files"]["truncated"]:
                     incomplete.add("files-truncated")
                 failures = 0
@@ -1517,7 +1526,7 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
     return section, rules
 
 
-CHORE_NUMBERS = re.compile(r"v?[0-9][0-9a-z._-]*", re.IGNORECASE)
+CHORE_NUMBERS = re.compile(r"\b(?:v?\d[\w.-]*|[0-9a-f]{7,40})\b", re.IGNORECASE)
 
 
 def chore_key(title):
@@ -1528,7 +1537,7 @@ def chore_key(title):
 
 def is_shared_file(path):
     """True for a file that most pull requests change on purpose (a changelog or a dependency lock file)."""
-    return path.rsplit("/", 1)[-1] in SHARED_FILES
+    return path.rsplit("/", 1)[-1].lower() in SHARED_NAMES
 
 
 def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
@@ -1549,10 +1558,13 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
     recurring = {"available": runs is not None, "reason": None if runs is not None else (
         "the list of workflow runs could not be read" if "runs-list-unreadable" in incomplete else "the workflow runs were not collected"),
         "workflows": metric([None] * weeks, False, 1), "thisWeek": [], "partial": runs is not None and not full[0]}
+    dependency_pulls = {p["number"] for p in pulls if p.get("dependency")}
     if runs is not None:
         failures = [{} for _ in range(weeks)]  # workflow -> list of runs
         for run in sorted((r for r in runs if isinstance(r, dict)), key=lambda r: (str(r.get("createdAt")), str(r.get("runId"))), reverse=True):
             if run.get("where") not in WHERE_WORDS or not whole(run.get("runId"), 1, 10 ** 15) or run.get("conclusion") not in FAILING:
+                continue
+            if run.get("pullRequest") in dependency_pulls:  # a dependency update's runs are left out, like the update
                 continue
             index = week_index(parse_time(run.get("createdAt")), now)
             if index is None:
@@ -1562,7 +1574,8 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
         def place(run):
             if run["where"] == "default-branch":
                 return "default-branch"
-            return "pull-request-{}".format(run.get("pullRequest")) if whole(run.get("pullRequest"), 1) else "pull-request-unknown-{}".format(run["runId"])
+            # Runs whose pull request is not known count as one place together: they may all be one pull request.
+            return "pull-request-{}".format(run.get("pullRequest")) if whole(run.get("pullRequest"), 1) else "pull-request-unknown"
 
         def is_recurring(items):
             return len(items) >= RECURRING_AT_LEAST and len({place(r) for r in items}) >= RECURRING_PLACES
@@ -1575,7 +1588,8 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
             places = {place(r) for r in items}
             recurring["thisWeek"].append({
                 "workflow": name, "failures": len(items),
-                "pullRequests": len({p for p in places if p.startswith("pull-request-")}),
+                "pullRequests": len({p for p in places if p.startswith("pull-request-") and p != "pull-request-unknown"}),
+                "unidentifiedRuns": sum(1 for r in items if place(r) == "pull-request-unknown"),
                 "defaultBranch": "default-branch" in places,
                 "weeklyAverage": rounded(sum(earlier) / len(earlier)) if earlier else None,
                 "runs": [{"url": "{}/{}/actions/runs/{}".format(server, repo, r["runId"]), "where": r["where"],
@@ -1591,7 +1605,8 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
         if paths is not None:
             listed.append((pull, parse_time(pull["mergedAt"]),
                            sorted({clean_path(x) for x in paths if clean_path(x) and not is_shared_file(clean_path(x))})))
-    missing = [parse_time(p["mergedAt"]) for p in targets if not isinstance(p.get("files"), dict)]
+    # A merge without its file list, or with a list cut at 100 files, leaves the weeks that need it incomplete.
+    missing = [parse_time(p["mergedAt"]) for p in targets if not isinstance(p.get("files"), dict) or p["files"].get("truncated")]
     window_start = now - WEEK * weeks
     files_reason = None
     if targets and not listed:
@@ -1655,7 +1670,7 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
                 "count": len(hot) if files_reason is None else None, "files": hotspot_files, "partial": bool(missing),
                 "findings": {"available": False, "reason": (
                     "EIP findings are not matched to hotspot files: the whole-repository EIP review on the default branch "
-                    "saves only fingerprints (one code per finding) in its baseline, without file names, and a pull request's "
+                    "saves only fingerprints (one code per finding) in its baseline (the list of findings the team has accepted), without file names, and a pull request's "
                     "review covers only the files it touched, so matching would cost one more download per pull request and "
                     "still leave most files unknown")}}
 
@@ -2197,19 +2212,23 @@ def render_repeated(doc, w, escape, docs_url):
         return lines + ["Not available this week: {}.".format(doc["limits"]["reason"]), ""]
     lines += ["Problems that come back and the parts of the code that change most. These numbers are **information only**: "
               "they take no points off Delivery health, because the failing runs already count in the CI pass rate above, and "
-              "rework and hotspots are prompts for a conversation, not faults. Dependency updates and pull requests from forks "
-              "are left out, and so are files that most pull requests change on purpose (changelogs and dependency lock files, "
+              "rework and hotspots are prompts for a conversation, not faults. Dependency updates (and their workflow runs) and "
+              "pull requests from forks (and their runs) are left out, and so are files that most pull requests change on purpose (changelogs and dependency lock files, "
               "for example `CHANGELOG.md` and `package-lock.json`).", "",
               "| Measure | This week | 4-week average | Direction | What it means |", "| --- | --- | --- | --- | --- |"]
     na = "not available"
     rec, rework, hot, know, chores = r["recurringFailures"], r["rework"], r["hotspots"], r["knowledge"], r["chores"]
     if rec["available"]:
         m = rec["workflows"]
+        this = "no data" if m["thisWeek"] is None else plural(int(m["thisWeek"]), "workflow")
+        average = average_text(m, "count")
+        if m["average"] is not None:
+            average = average.replace(value_text(m["average"], "count"), value_text(m["average"], "count") + " workflows a week", 1)
         lines.append("| Workflows failing again and again | {} | {} | {} | Workflows (automatic build and test jobs) that failed at "
                      "least {} times this week on at least {} different places (pull requests, or the default branch). One pull "
                      "request failing while it is fixed is normal; the same workflow failing across the team points to an "
                      "unreliable test or a broken shared setup. Lower is better. |".format(
-                         value_text(m["thisWeek"], "count"), average_text(m, "count"), arrow(m), RECURRING_AT_LEAST, RECURRING_PLACES))
+                         this, average, arrow(m), RECURRING_AT_LEAST, RECURRING_PLACES))
     else:
         lines.append("| Workflows failing again and again | {} | | | {}. |".format(na, rec["reason"][0].upper() + rec["reason"][1:]))
     meaning = ("Share of the files changed by pull requests merged this week that another pull request had already changed "
@@ -2245,7 +2264,7 @@ def render_repeated(doc, w, escape, docs_url):
     lines.append("| Recurring chores | {} | {} | | Kinds of change merged at least {} times in five weeks, matched by title with "
                  "numbers, versions and dates taken out. Candidates for automation. |".format(
                      plural(chores["count"], "kind"), five, CHORE_AT_LEAST))
-    lines.append("| Open security alerts | not read | | | Open Dependabot, code scanning and secret scanning alerts. See "
+    lines.append("| Open security alerts | not checked | | | Open Dependabot, code scanning and secret scanning alerts. See "
                  "the note below for the permission each needs. |")
     lines.append("")
     notes = []
@@ -2256,26 +2275,36 @@ def render_repeated(doc, w, escape, docs_url):
         cov = rework["coverage"]
         notes.append("Rework and hotspots compare whole files, not lines: a file counts when two pull requests changed any part "
                      "of it. The lists of changed files were read for {} of the {} pull requests from the team merged this week{}. "
-                     "The 4-week average of rework covers only the weeks whose {} days before are inside the five weeks read."
-                     .format(cov["withFiles"], cov["merged"], "; not every list these numbers need was read (see the limits "
-                             "below), so they are at least those shown" if rework["partial"] or hot["partial"] else "", REWORK_DAYS))
+                     "The 4-week average of rework uses at most the 2 most recent earlier weeks: older weeks would need file "
+                     "lists from before the five weeks read."
+                     .format(cov["withFiles"], cov["merged"], "; not every list these numbers need was read in full (see the "
+                             "limits below), so they are at least those shown" if rework["partial"] or hot["partial"] else ""))
     else:
         notes.append("**Rework, hotspots and knowledge concentration:** not available: {}.".format(rework["reason"]))
     notes.append("**EIP findings in hotspot files:** not shown. {}.".format(hot["findings"]["reason"][0].upper() + hot["findings"]["reason"][1:]))
-    notes.append("**Open security alerts:** {}. Whether to grant them is the repository owner's decision. Each count needs:\n\n{}".format(
+    notes.append("**Open security alerts:** {}. Whether to grant these permissions is the repository owner's decision. Each count needs:\n\n{}".format(
         r["security"]["reason"][0].upper() + r["security"]["reason"][1:],
         "\n".join("- {}: {}.".format(a["name"], a["needs"]) for a in r["security"]["alerts"])))
-    notes.append("See [repeated issues and hotspots]({}#repeated-issues-and-hotspots) for how each number is counted and "
-                 "where each threshold comes from.".format(docs_url))
+    notes.append("See [repeated issues and hotspots]({}#repeated-issues-and-hotspots) for how each number is counted.".format(docs_url))
     for note in notes:
         lines += [note, ""]
+
+    lines += ["<details><summary>Where these thresholds come from</summary>", ""]
+    lines += ["- {}: {}".format(name, REPEATED_SOURCES[key]) for key, name in (
+        ("recurring", "Workflows failing again and again ({} failures on {} places)".format(RECURRING_AT_LEAST, RECURRING_PLACES)),
+        ("rework", "Rework ({} days)".format(REWORK_DAYS)),
+        ("hotspots", "Hotspot files ({} pull requests)".format(HOTSPOT_AT_LEAST)),
+        ("knowledge", "Knowledge concentration ({}%)".format(OWNER_SHARE)),
+        ("chores", "Recurring chores ({} merges)".format(CHORE_AT_LEAST)))]
+    lines += ["", "</details>", ""]
 
     def link(item):
         return w.link("#{}".format(item["number"]), item["url"]) if item else "not identified"
 
     def path(text):
-        # In a code span GitHub shows the name as typed: no Markdown, no link and no @mention.
-        return cell(w.code(text))
+        # In a code span GitHub shows the name as typed: no Markdown, no link and no @mention. clean_path already made
+        # every character safe; this repeats it for a document that did not come from it.
+        return cell(w.code(clean_path(text) or "?"))
     if rec["thisWeek"]:
         lines += ["<details><summary>Workflows failing again and again this week ({})</summary>".format(len(rec["thisWeek"])), "",
                   "| Workflow | Failed runs this week | Failed runs a week, 4-week average | Where | Newest failed runs |",

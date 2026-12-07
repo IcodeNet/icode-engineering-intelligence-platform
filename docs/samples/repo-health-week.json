@@ -454,7 +454,7 @@
       ],
       "findings": {
         "available": false,
-        "reason": "EIP findings are not matched to hotspot files: the whole-repository EIP review on the default branch saves only fingerprints (one code per finding) in its baseline, without file names, and a pull request's review covers only the files it touched, so matching would cost one more download per pull request and still leave most files unknown"
+        "reason": "EIP findings are not matched to hotspot files: the whole-repository EIP review on the default branch saves only fingerprints (one code per finding) in its baseline (the list of findings the team has accepted), without file names, and a pull request's review covers only the files it touched, so matching would cost one more download per pull request and still leave most files unknown"
       },
       "minimumPullRequests": 3,
       "partial": false,
@@ -501,6 +501,7 @@
               "where": "pull-request"
             }
           ],
+          "unidentifiedRuns": 0,
           "weeklyAverage": 0.5,
           "workflow": "CI"
         }
@@ -673,13 +674,23 @@
         "npm-shrinkwrap.json",
         "yarn.lock",
         "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
         "poetry.lock",
         "Pipfile.lock",
+        "uv.lock",
         "Cargo.lock",
         "Gemfile.lock",
         "composer.lock",
         "go.sum",
-        "packages.lock.json"
+        "packages.lock.json",
+        "Podfile.lock",
+        "pubspec.lock",
+        "mix.lock",
+        "flake.lock",
+        "gradle.lockfile",
+        ".terraform.lock.hcl",
+        "Package.resolved"
       ]
     },
     "reviewArtifact": "eip-run-summary",

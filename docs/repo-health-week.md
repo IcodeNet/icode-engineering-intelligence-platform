@@ -71,14 +71,14 @@ A run in `ci.failedThisWeek`, `flaky.thisWeek` or `flaky.restartedThisWeek` has 
 
 | Property | What it is |
 |----------|------------|
-| `recurringFailures` | Workflows that failed at least 3 times this week on at least 2 places (different pull requests, or the default branch): `workflows` per week (a measure; a week the run list did not fully cover has no value), and `thisWeek`, each with `workflow` (untrusted text), `failures`, `pullRequests`, `defaultBranch`, `weeklyAverage` and up to five linked `runs`; `partial`; `available` and `reason` |
+| `recurringFailures` | Workflows that failed at least 3 times this week on at least 2 places (different pull requests, or the default branch): `workflows` per week (a measure; a week the run list did not fully cover has no value), and `thisWeek`, each with `workflow` (untrusted text), `failures`, `pullRequests` (different identified pull requests), `unidentifiedRuns` (failed runs whose pull request is not known; together they count as one place), `defaultBranch`, `weeklyAverage` and up to five linked `runs`; `partial`; `available` and `reason` |
 | `rework` | Files changed by pull requests merged this week that another merged pull request changed in the 14 days (`windowDays`) before: `ratePercent` per week (a measure; only weeks whose 14 days before lie inside the five weeks read are measured, so the average covers at most two weeks), `files`, `reworkedFiles`, `coverage` (merged this week, and with their file list read), `partial` and, when partial, `lowerBound`; `thisWeek`, each with `path`, `pullRequest`, `earlier` and `days` |
 | `hotspots` | Files changed by at least 3 merged pull requests in the five weeks: `count` (a five-week measure, so no average), `files` (at most 10, each with `path`, `pullRequests`, `thisWeek`, `weeklyAverage`, `direction` and up to five `links`), `partial`, and `findings` (`available` is `false`, with the `reason` EIP findings are not matched to files) |
 | `knowledge` | Knowledge concentration: `sharePercent`, the share of hotspot files where one account opened at least 75% of the pull requests that changed them, with `files` and `of`; `null` values and a `reason` when there are fewer than 3 hotspot files or only one account |
 | `chores` | Recurring chores: `count` and `groups`, each with `pattern` (the title in lower case with numbers as `#`; untrusted text), `example` (the newest pull request), `count`, `thisWeek` and `links` |
 | `security` | Open security alerts: `available` is `false`; `alerts` names each kind (`dependabot`, `code-scanning`, `secret-scanning`) and the permission it would need (`needs`, Markdown); `open` is `null` |
 
-Dependency updates and pull requests from forks are left out of all six parts, and a fork's file list is never read.
+Dependency updates and pull requests from forks are left out of all six parts, and so are their workflow runs (a run of a dependency update's pull request, and every run on a fork's branch); a fork's file list is never read. A file list of exactly 100 files is cut (`files-truncated`) only when the pull request changed more than 100 files; a week that needs a cut list is `partial`.
 
 Times are in hours, UTC timestamps are ISO 8601, and the reason codes are those of [Why a pull request is stuck](../reporting/repo-health/README.md#why-a-pull-request-is-stuck).
 
@@ -101,4 +101,4 @@ Times are in hours, UTC timestamps are ISO 8601, and the reason codes are those 
 | `findings-unreadable` | Since 1.1. Some EIP review results could not be read: too large, not a zip with exactly one `run-summary.json`, or not version 1. |
 | `files-budget` | Since 1.2. The budget of API calls (or the cap of 100 file lists per report) ran out before every merged pull request's list of changed files was read; rework and hotspots are measured on the lists read and marked `partial`. |
 | `files-unreadable` | Since 1.2. Some merged pull requests' lists of changed files could not be read. |
-| `files-truncated` | Since 1.2. A merged pull request changed more than 100 files; only its first 100 were read. |
+| `files-truncated` | Since 1.2. A merged pull request changed more than 100 files; only its first 100 were read, and the rework and hotspot weeks that need it are `partial`. |

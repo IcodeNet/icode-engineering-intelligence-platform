@@ -329,7 +329,8 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual(API[zip_path(6041)]["__zip__"]["run-summary.json"]["Baseline"]["ResolvedCount"], 40)
         doc, snap, _ = quality()
         body, _ = base.report_module.flow_report(base.hygiene(), snap, flow.options_from())
-        for text in (json.dumps(snap["quality"]), json.dumps(doc["quality"]), json.dumps(doc["settings"])):
+        settings = dict(doc["settings"], repeatedRules=None)  # its sharedFiles name the lock file Package.resolved
+        for text in (json.dumps(snap["quality"]), json.dumps(doc["quality"]), json.dumps(settings)):
             self.assertNotIn('"fixed"', text)
             self.assertNotIn("esolved", text)
         self.assertEqual(doc["quality"]["findings"]["new"]["thisWeek"], 4)

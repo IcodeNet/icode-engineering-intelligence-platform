@@ -124,7 +124,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(sum("/files?" in p for p in gh.paths), 3)
         rework = week(snap)["repeated"]["rework"]
         self.assertEqual((rework["available"], rework["partial"], rework["lowerBound"]), (True, True, {"reworkedFiles": 1, "files": 5}))
-        self.assertIn("not every list these numbers need was read (see the limits below)", section(render(snap)))
+        self.assertIn("not every list these numbers need was read in full (see the limits below)", section(render(snap)))
 
     def test_a_partly_read_week_gives_at_least_numbers(self):
         api = copy.deepcopy(API)
@@ -153,6 +153,31 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual((item["workflow"], item["failures"], item["pullRequests"], item["defaultBranch"], item["weeklyAverage"]),
                          ("CI", 3, 2, True, 0.5))
         self.assertEqual([r["url"].rsplit("/", 1)[1] for r in item["runs"]], ["9002", "7146", "7241"])
+
+    def test_runs_without_a_known_pull_request_are_one_place(self):
+        snap = copy.deepcopy(self.snap)
+        runs = [r for r in snap["quality"]["runs"] if r["runId"] not in (9002, 7146, 7241)]
+        for index in range(3):
+            runs.append({"runId": 8800 + index, "workflow": "Lint", "where": "pull-request", "conclusion": "failure",
+                         "attempt": 1, "previousAttempt": None, "createdAt": "2026-11-2{}T10:00:00Z".format(index), "pullRequest": None})
+        snap["quality"]["runs"] = runs
+        rec = week(snap)["repeated"]["recurringFailures"]
+        self.assertEqual(rec["thisWeek"], [], "three unidentified runs could all be one pull request")
+        runs.append(dict(runs[-1], runId=8810, pullRequest=46))
+        item = week(snap)["repeated"]["recurringFailures"]["thisWeek"][0]
+        self.assertEqual((item["workflow"], item["failures"], item["pullRequests"], item["unidentifiedRuns"]), ("Lint", 4, 1, 3))
+
+    def test_dependency_update_runs_are_left_out(self):
+        snap = copy.deepcopy(self.snap)
+        for run in snap["quality"]["runs"]:
+            if run["runId"] == 7146:
+                run["pullRequest"] = 48  # the open Dependabot update
+        self.assertEqual(week(snap)["repeated"]["recurringFailures"]["thisWeek"], [])
+
+    def test_shared_files_match_ignoring_case(self):
+        for name in ("docs/changelog.md", "app/uv.lock", "infra/.terraform.lock.hcl", "ios/Package.resolved", "Bun.lockb"):
+            self.assertTrue(flow.is_shared_file(name), name)
+        self.assertFalse(flow.is_shared_file("src/lock.ts"))
 
     def test_one_pull_request_failing_three_times_is_not_recurring(self):
         snap = copy.deepcopy(self.snap)
@@ -207,6 +232,10 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual((group["pattern"], group["count"], group["thisWeek"], group["example"]["number"]), ("release #", 4, 1, 41))
         self.assertIn("Release 1.3.0", section(render(snap)))
         self.assertEqual(flow.chore_key("Bump to 2026-11-20 (#41)"), "bump to # (##)")
+        # Numbers inside a word stay, a commit id goes, and "#123" keeps its hash sign.
+        self.assertEqual(flow.chore_key("Deploy dev2 at 3f9a2c1d"), "deploy dev2 at #")
+        self.assertEqual(flow.chore_key("Close #123"), "close ##")
+        self.assertEqual(flow.chore_key("Refresh deadbee5cafe0123456789abcdef0123456789ab"), "refresh #")
 
     def test_the_section_is_information_only(self):
         self.assertFalse(self.repeated["scored"])
@@ -245,12 +274,48 @@ class RenderTests(unittest.TestCase):
 
     def test_every_number_has_a_meaning_and_a_link(self):
         text = section(render(snapshot()[0]))
-        self.assertIn("| Workflows failing again and again | 1 | 0 | \u2191 up (worse) |", text)
+        self.assertIn("| Workflows failing again and again | 1 workflow | 0 workflows a week | \u2191 up (worse) |", text)
         self.assertIn("| Files changed again within 14 days (rework) | 60% (3 of 5 files) | 50% (2 of 4 weeks had data) |", text)
         self.assertIn("| `src/checkout/service.ts` | 4 | 1 | 0.8 | [#40](https://github.com/acme-co/acme-orders-web/pull/40),", text)
         self.assertIn("[run](https://github.com/acme-co/acme-orders-web/actions/runs/7146) (pull request "
                       "[#46](https://github.com/acme-co/acme-orders-web/pull/46))", text)
         self.assertIn("#repeated-issues-and-hotspots", text)
+
+    def test_backslashes_and_bidi_controls_cannot_break_a_row(self):
+        snap, _ = snapshot()
+        pulls = base.by_number(snap["pulls"])
+        names = ["src/back\\|slash.ts", "src/inv\u202eoice\u2066.txt\u2069", "src/line\u2028two\x85.ts"]
+        for number in (40, 41):
+            pulls[number]["files"]["paths"] += [flow.clean_path(n) for n in names]
+        self.assertEqual(flow.clean_path(names[0]), "src/back\u2216|slash.ts")
+        self.assertEqual(flow.clean_path(names[1]), "src/inv?oice?.txt?")
+        self.assertEqual(flow.clean_path(names[2]), "src/line?two?.ts")
+        text = section(render(snap))
+        rows = [line for line in text.split("\n") if line.startswith("| `src/back") or line.startswith("| `src/inv")
+                or line.startswith("| `src/line")]
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            # Four cells: five pipes once the escaped pipes inside the code span are taken out.
+            self.assertEqual(row.replace("\\|", "").count("|"), 5, row)
+            self.assertNotIn("\\\\", row)
+        for bad in ("\u202e", "\u2066", "\u2069", "\u2028", "\x85"):
+            self.assertNotIn(bad, text)
+
+    def test_a_cut_file_list_makes_the_week_partial(self):
+        snap = copy.deepcopy(snapshot()[0])
+        base.by_number(snap["pulls"])[35]["files"]["truncated"] = True
+        rework = week(snap)["repeated"]["rework"]
+        self.assertTrue(rework["partial"])
+        self.assertIsNone(rework["ratePercent"]["thisWeek"])
+
+    def test_a_full_page_is_cut_only_when_the_pull_request_changed_more(self):
+        page = [{"filename": "f{}.ts".format(i)} for i in range(100)]
+        gh = FakeGh({files_path(7): page})
+        api = flow.Api(gh, 10)
+        self.assertFalse(flow.file_list(api, REPO, 7, 100)["truncated"])
+        self.assertTrue(flow.file_list(api, REPO, 7, 101)["truncated"])
+        self.assertTrue(flow.file_list(api, REPO, 7, None)["truncated"])
+        self.assertFalse(flow.file_list(api, REPO, 7, 99)["truncated"])
 
     def test_long_lists_are_capped(self):
         doc = week(self.hostile_rework())
