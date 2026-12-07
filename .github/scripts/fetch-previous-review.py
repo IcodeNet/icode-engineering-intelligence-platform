@@ -10,13 +10,15 @@ Which earlier run counts (docs/design/incremental-review.md):
 
   - The Actions API decides. A candidate counts only when `is_review_run` of eip-baseline-command.py accepts it: a completed
     `pull_request` run of exactly the caller workflow file (from github.workflow_ref), from a branch of this repository, with
-    this pull request, into the default branch, in its `pull_requests` list. It must also be older than this run (a smaller
-    run id), on another head commit, not cancelled, and hold an unexpired `<artifact-prefix>-findings` artefact of its own run
-    and head commit; otherwise the next older run is tried. Its gate result does not matter.
+    this pull request, into the default branch, in its `pull_requests` list. It must also be another, earlier run (a smaller
+    run id; a re-run keeps its run id, so it never finds itself), not cancelled, and hold an unexpired
+    `<artifact-prefix>-findings` artefact of its own run and head commit. Its head commit may be the current one (a new run on
+    the same head, for example after a change of base), which the compare endpoint reports as `identical`. Its gate result
+    does not matter. The newest such run wins.
   - The hidden marker `<!-- eip-last-reviewed head=<40-hex> run=<digits> -->` in the sticky comment (written by
-    build-pr-comment.sh from the trusted event) names the first candidate only, because anyone with write access can edit the
-    comment. Without it, or when its run does not count, the runs of the caller workflow on the pull request's head branch are
-    searched, newest first, one page of 100.
+    build-pr-comment.sh from the trusted event) only adds its run to the candidates, because anyone with write access can edit
+    the comment; it wins only when no newer run counts. The other candidates are the runs of the caller workflow on the pull
+    request's head branch, one page of 100. All are checked newest first.
   - Fork pull requests get the status `fork` and pull requests into another branch `not-default-base`, without any API call.
   - The compare endpoint decides the view: `ahead` and `identical` compare findings; `diverged`, `behind` or a missing commit
     give `rewritten` (after a force-push or rebase only the full review shows).
@@ -29,7 +31,8 @@ repository; at most 5,000 findings are read, only those with a 32-character lowe
 rule id, file, severity and suppression flag. AI and EIP-Config findings are left out. A failure gives a status and a
 reason code that the Review Host turns into one line. Standard library only; REST calls go through `gh`. Exit codes: 0 when
 the file is written (whatever the status) or the event is not a pull request; 1 for a wiring fault (a missing or malformed
-environment value), which leaves no file, so the block says the lookup gave no result.
+environment value), which leaves no file. The workflow passes the path to the Review Host in either case, so a missing file
+gives the block's `no-lookup` line.
 """
 import importlib.util
 import json
@@ -128,35 +131,36 @@ def marker_hint(gh, repo, pr_number, comment_key):
 
 
 def candidate_runs(gh, ctx):
-    """(run, source) pairs: the marker's run first, then the runs of the caller workflow on the head branch, newest first."""
+    """(run, source) pairs, newest first: the runs of the caller workflow on the head branch, and the marker's run among them."""
     hint = marker_hint(gh, ctx["repo"], ctx["pr"], ctx["comment_key"])
-    seen = set()
+    marked = None
     if hint:
         try:
             run = gh.get_optional(f"repos/{ctx['repo']}/actions/runs/{hint[1]}")
         except (RuntimeError, ValueError, OSError):
             run = None
-        if isinstance(run, dict) and run.get("head_sha") == hint[0]:
-            seen.add(run.get("id"))
-            yield run, "marker"
+        if isinstance(run, dict) and type(run.get("id")) is int and run.get("head_sha") == hint[0]:
+            marked = run
     workflow_file = urllib.parse.quote(ctx["workflow"].rsplit("/", 1)[-1], safe="")
     branch = urllib.parse.quote(ctx["head_ref"], safe="")
     listing = gh.get_optional(f"repos/{ctx['repo']}/actions/workflows/{workflow_file}/runs?branch={branch}"
                               f"&event=pull_request&status=completed&per_page=100") or {}
     runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
     runs = [r for r in (runs if isinstance(runs, list) else []) if isinstance(r, dict) and type(r.get("id")) is int]
-    for run in sorted(runs, key=lambda r: r["id"], reverse=True):
-        if run["id"] not in seen:
-            seen.add(run["id"])
-            yield run, "search"
+    by_id = {r["id"]: r for r in runs}
+    if marked is not None:
+        by_id[marked["id"]] = marked
+    for run_id in sorted(by_id, reverse=True):
+        yield by_id[run_id], "marker" if marked is not None and run_id == marked["id"] else "search"
 
 
 def counts(run, ctx):
-    """The base commit of this pull request's entry in `run` when the run counts as an earlier review, else None."""
+    """The base commit of this pull request's entry in `run` when the run counts as an earlier review, else None. The run may be
+    on the current head commit; it must be another run than this one, with a smaller id."""
     if not isinstance(run, dict) or type(run.get("id")) is not int or run["id"] >= ctx["run_id"]:
         return None
     head = run.get("head_sha")
-    if not (isinstance(head, str) and COMMIT.fullmatch(head)) or head == ctx["head"] or run.get("conclusion") == "cancelled":
+    if not (isinstance(head, str) and COMMIT.fullmatch(head)) or run.get("conclusion") == "cancelled":
         return None
     return bc.is_review_run(run, ctx["repo"], head, ctx["workflow"], ctx["pr"], ctx["default_branch"])
 

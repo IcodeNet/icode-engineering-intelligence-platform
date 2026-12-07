@@ -164,13 +164,39 @@ class LookupTests(unittest.TestCase):
         doc = self.lookup(EIP_WORKFLOW_REF=f"other-co/tools/{WORKFLOW}@refs/heads/main")
         self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "workflow-unknown"))
 
-    def test_the_marker_names_the_first_candidate(self):
+    def test_the_marker_run_wins_only_when_no_newer_run_counts(self):
         comments = [{"user": {"login": "github-actions[bot]"}, "body": f"<!-- REVIEW_HOST_REPORT -->\n**Run:** x\n<!-- eip-last-reviewed head={OLDER} run=700 -->"}]
-        setup(self.gh, [run(800), run(700, head=OLDER)], comments=comments,
-              doc=None)
-        self.gh.zips[f"repos/{REPO}/actions/artifacts/7000/zip"] = zip_bytes([("findings.json", json.dumps(findings_doc([finding(1)], head=OLDER)))])
+        setup(self.gh, [run(700, head=OLDER)], comments=comments)
+        self.gh.routes[f"repos/{REPO}/actions/workflows/eip-review.yml/runs"] = {"workflow_runs": []}  # beyond the search page
         doc = self.lookup()
-        self.assertEqual((doc["source"], doc["previousRunId"]), ("marker", 700))
+        self.assertEqual((doc["source"], doc["previousRunId"], doc["previousHeadSha"]), ("marker", 700, OLDER))
+        setup(self.gh, [run(800), run(700, head=OLDER)], comments=comments)
+        doc = self.lookup()
+        self.assertEqual((doc["source"], doc["previousRunId"]), ("search", 800))
+
+    def test_a_marker_run_newer_than_this_run_is_ignored(self):
+        comments = [{"user": {"login": "github-actions[bot]"}, "body": f"<!-- REVIEW_HOST_REPORT -->\n<!-- eip-last-reviewed head={OLDER} run=950 -->"}]
+        setup(self.gh, [run(800)], comments=comments)
+        self.gh.routes[f"repos/{REPO}/actions/runs/950"] = run(950, head=OLDER)
+        doc = self.lookup()
+        self.assertEqual((doc["source"], doc["previousRunId"]), ("search", 800))
+        self.assertNotIn(f"repos/{REPO}/actions/runs/950/artifacts?name=eip-findings&per_page=100", self.gh.calls)
+
+    def test_an_artefact_of_another_run_does_not_count(self):
+        setup(self.gh, [run(820), run(810, head=OLDER)],
+              artefacts={820: [{"id": 8200, "name": "eip-findings", "expired": False, "size_in_bytes": 100, "workflow_run": {"id": 810, "head_sha": PREV}}]})
+        doc = self.lookup()
+        self.assertEqual((doc["status"], doc["previousRunId"]), ("found", 810))
+        self.assertNotIn(f"repos/{REPO}/actions/artifacts/8200/zip", self.gh.calls)
+
+    def test_an_earlier_run_on_the_same_head_compares_as_no_new_commits(self):
+        setup(self.gh, [run(850, head=HEAD), run(800)], compare={"status": "identical", "total_commits": 0, "commits": [], "files": []},
+              blobs={DEFAULT_SHA: BLOB, HEAD: BLOB, BASE: BLOB})
+        doc = self.lookup()
+        self.assertEqual((doc["status"], doc["previousRunId"], doc["previousHeadSha"], doc["compareStatus"]), ("found", 850, HEAD, "identical"))
+        self.assertFalse(doc["workflowMismatch"])
+        # A re-run keeps its run id, so it never finds itself.
+        self.assertEqual(self.lookup(GITHUB_RUN_ID="850")["previousRunId"], 800)
 
     def test_a_forged_marker_is_checked_like_any_run(self):
         # The marker names a run of another workflow, a person's comment carries another marker, and the bot comment names a
@@ -190,7 +216,7 @@ class LookupTests(unittest.TestCase):
     def test_the_search_skips_runs_that_do_not_count(self):
         runs = [
             run(950),                                          # newer than this run
-            run(890, head=HEAD),                               # the same head commit
+            run(900),                                          # this run (a re-run keeps its id)
             run(880, conclusion="cancelled"),
             run(870, path=".github/workflows/other.yml"),
             run(860, pr=8),
@@ -203,7 +229,7 @@ class LookupTests(unittest.TestCase):
         setup(self.gh, runs, artefacts={820: []})
         doc = self.lookup()
         self.assertEqual((doc["status"], doc["previousRunId"]), ("found", 810))
-        for skipped in (950, 890, 880, 870, 860, 850, 840, 830):
+        for skipped in (950, 900, 880, 870, 860, 850, 840, 830):
             self.assertNotIn(f"repos/{REPO}/actions/runs/{skipped}/artifacts?name=eip-findings&per_page=100", self.gh.calls)
 
     def test_no_run_that_counts_is_no_previous_run(self):

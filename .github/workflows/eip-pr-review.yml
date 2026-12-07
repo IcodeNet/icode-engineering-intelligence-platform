@@ -750,10 +750,9 @@ jobs:
             echo "EIP since last review: this eip-ref has no fetch-previous-review.py; no block is built"
             exit 0
           fi
-          python3 -I "${EIP_SCRIPT}"
-          if [[ -f "${EIP_OUT}" && ! -L "${EIP_OUT}" ]]; then
-            echo "path=${EIP_OUT}" >> "${GITHUB_OUTPUT}"
-          fi
+          # The path goes to the Review Host even when the script wrote no file (a wiring fault), so the block says the lookup gave no result.
+          python3 -I "${EIP_SCRIPT}" || echo "::warning title=EIP since last review::the lookup of the last reviewed commit failed; the block says so"
+          echo "path=${EIP_OUT}" >> "${GITHUB_OUTPUT}"
 
       # The baseline decisions file (decisions-path) is read like a base policy: as data from the base commit (git cat-file blob),
       # written to runner.temp outside the checkout, never from the pull request. resolve-decisions.sh runs from the EIP checkout;
@@ -893,7 +892,7 @@ jobs:
           EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
           # Empty unless the base commit holds the decisions file; the copy is outside the checkout (see Resolve baseline decisions).
           EIP_DECISIONS_PATH: ${{ steps.decisions.outputs.path }}
-          # Empty unless the lookup of the last reviewed commit wrote its result (pull request runs only); the file is outside the checkout.
+          # Set on pull request runs whose EIP checkout has the lookup script; the file is outside the checkout (missing: the block says no lookup result).
           EIP_PREVIOUS_REVIEW_PATH: ${{ steps.previousreview.outputs.path }}
           # Empty unless ingest-artifacts is set; the directory is outside the checkout.
           EIP_INGEST_DIR: ${{ steps.ingest.outputs.dir }}

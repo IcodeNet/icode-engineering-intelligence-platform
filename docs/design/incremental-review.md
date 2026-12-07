@@ -22,7 +22,7 @@ The last reviewed commit would be the head SHA of the newest earlier review run 
 
 **The comment marker is a hint.** Each run would add a second hidden marker to the sticky comment, `<!-- eip-last-reviewed head=<40-hex> run=<digits> -->`, written from `github.event.pull_request.head.sha` and `github.run_id`. Anyone with write access can edit the comment, so the run it names would only be the first candidate, checked exactly as a searched run is. Without a marker, the search would list the runs of the current workflow for the pull request's head branch, newest first, one page of 100.
 
-**The Actions API decides.** A candidate run would count only when the REST API reports a completed `pull_request` run of the same workflow as the current run, from a branch of this repository, created before the current run, on another head SHA, and with this pull request in its `pull_requests` list. The fetch step would also compare the caller workflow file's blob on the earlier run's head commit and on the base commit (`base.sha`) of this pull request's entry in that list with the default branch's copy, because the merge ref of a `pull_request` run takes the base's copy: a mismatch on either would add a warning line to the block and, in AI delta mode, force a full AI review (see [Trust](#trust)).
+**The Actions API decides.** A candidate run would count only when the REST API reports a completed `pull_request` run of the same workflow as the current run, from a branch of this repository, created before the current run (another run with a smaller run id, on the same or another head SHA), and with this pull request in its `pull_requests` list. The fetch step would also compare the caller workflow file's blob on the earlier run's head commit and on the base commit (`base.sha`) of this pull request's entry in that list with the default branch's copy, because the merge ref of a `pull_request` run takes the base's copy: a mismatch on either would add a warning line to the block and, in AI delta mode, force a full AI review (see [Trust](#trust)).
 
 **Pull requests into the default branch only.** `is_review_run` as it stands counts a run only when its `pull_requests` entry has the default branch as its base. The first step would reuse it unchanged, so the block would be built only for pull requests into the default branch; any other pull request would get one line, "Since last review is built only for pull requests into the default branch". A variant for other bases is not planned.
 
@@ -38,7 +38,7 @@ A push ruleset that restricts `.github/workflows/**` closes both routes and woul
 | `status` | Meaning | View |
 |----------|---------|------|
 | `ahead` | The last reviewed commit is an ancestor of the head | The full block |
-| `identical` | No new commit, for example a re-run or a change of base | "No new commits", and findings are still compared, because a policy or base change can change them |
+| `identical` | No new commit: an earlier run on the same head, for example after a change of base or a manual new run (a re-run keeps its run id and never compares with itself) | "No new commits", and findings are still compared, because a policy or base change can change them |
 | `diverged`, `behind` or 404 | The branch was rewritten, or the old commit is gone | Full review only, with one line: the last reviewed commit is not in the branch history |
 
 After a merge of the base branch into the pull request, the file list would keep only files that the pull request changes against its base, and the block would note "includes a merge from the base branch".
@@ -139,7 +139,7 @@ The maintainer accepted the recommended defaults below, and step 1 implements th
 
 | Question | Accepted default |
 |----------|---------------------|
-| Which source is primary, the marker or the run search? | The Actions API always decides; the marker only names the first candidate |
+| Which source is primary, the marker or the run search? | The Actions API always decides; the marker only adds its run to the candidates, and the newest run that counts wins |
 | Should the block itself require the caller workflow blob to match the default branch, as delta mode does? | No; a mismatch would add a warning line, because the block cannot hide a current finding |
 | Should the fork publisher build the block for fork pull requests? | No; fork pull requests get the one-line note |
 | After a force-push or rebase, compare findings anyway, since fingerprint v2 has no line numbers? | Not in the first step: full review only |
