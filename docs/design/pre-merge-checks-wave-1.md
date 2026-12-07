@@ -89,7 +89,7 @@ The Review Host reads the issues through the GitHub REST API with a new provider
 | 200 (OK) | The issue, or a pull request with that number | Checks it as above |
 | 301 (moved permanently) | The issue was transferred to another repository | Does not follow the redirect; adds `PrHygiene-LinkedIssueMoved` |
 | 404 (not found) | No such issue, or a private repository the token cannot see | A finding in this repository; `no-access` under Analysis limits in another repository |
-| 410 (gone) | Issues are turned off in that repository | Adds `PrHygiene-LinkedIssuesDisabled` |
+| 410 (gone) | Issues are turned off in that repository | Adds `PrHygiene-LinkedIssueDisabled` |
 | 403 or 429 with a rate-limit header, 500 or more, a time-out, a network failure | GitHub could not answer now | No finding; Analysis limits |
 
 **The token.**
@@ -134,7 +134,7 @@ Every finding has rule `PrHygiene-LinkedIssue`, no file, and a fixed message:
 | `PrHygiene-LinkedIssueIsPullRequest` | The number is a pull request | `#123` is a pull request, not an issue. |
 | `PrHygiene-LinkedIssueClosed` | The issue is closed and not accepted by the rule above; the message gives GitHub's close reason in words: completed, not planned, duplicate, or reason unknown | Linked issue `#123` is closed (not planned). |
 | `PrHygiene-LinkedIssueMoved` | GitHub answers 301: the issue was transferred | Linked issue `#123` has moved to another repository. Reference it at its new place. |
-| `PrHygiene-LinkedIssuesDisabled` | GitHub answers 410: issues are turned off in that repository | Issues are turned off in the repository of `<org>/<repo>#123`, so it cannot be a linked issue. |
+| `PrHygiene-LinkedIssueDisabled` | GitHub answers 410: issues are turned off in that repository | Issues are turned off in the repository of `<org>/<repo>#123`, so it cannot be a linked issue. |
 | `PrHygiene-LinkedIssueRepository` | The issue is in a repository outside this one and `allowedRepositories` | Linked issue `<org>/<repo>#123` is in a repository the policy does not allow (`prHygiene.linkedIssue.allowedRepositories`). |
 | `PrHygiene-LinkedIssueLabel` | The issue lacks `requiredLabel` | Linked issue `#123` lacks the label 'ready' that the policy requires (`prHygiene.linkedIssue.requiredLabel`). |
 
@@ -286,7 +286,7 @@ With `source: repo-file`, `sections` is ignored; every level-2 heading (`## ...`
 
 ### How the base copies are read
 
-The template file, with `source: repo-file`, and `CODEOWNERS`, for the override ([item 6](#6-per-check-modes-and-the-one-pr-override)), are read from the base commit, never from the pull request: the Review Host runs `git show "$EIP_BASE_SHA:<path>"` in the checkout. Today `CodeownersParser` reads the checked-out merge ref for reviewer routing (`review-host/src/ReviewHost/Program.cs`); routing keeps that, and the new reads take the base copy. The reusable workflow already fetches the base commit into its shallow checkout (the fetch step of `eip-pr-review.yml` before the policy is resolved), so the workflow needs no change. A caller of the composite action must have the base commit in its checkout (`fetch-depth: 0`, or a fetch of the base commit); when `git show` cannot find it, the template-based checks and code owner overrides do not run, and Analysis limits says `base-unavailable`.
+The template file, with `source: repo-file`, and `CODEOWNERS`, for the override ([item 6](#6-per-check-modes-and-the-one-pr-override)), are read from the base commit, never from the pull request: the Review Host runs `git show "$EIP_BASE_SHA:<path>"` in the checkout. `CodeownersParser` reads `CODEOWNERS` from the checkout for reviewer routing (`review-host/src/ReviewHost/Program.cs`). When the workflow input `request-reviewers` is true, the step "Use base CODEOWNERS for reviewer routing" of `eip-pr-review.yml` has already replaced the checkout's copies with the base commit's; when it is false, the checkout holds the merge ref's copy. The override never depends on that step: it always reads the base copy with `git show`, trying GitHub's locations in GitHub's order, `.github/CODEOWNERS`, then `CODEOWNERS`, then `docs/CODEOWNERS`, and using the first that exists. The template path comes from the policy, so before any `git show` it is refused, with an Info `EIP-Config` note, when it starts with `-` (it could be read as an option), contains `..` or is absolute. The reusable workflow already fetches the base commit into its shallow checkout (the fetch step of `eip-pr-review.yml` before the policy is resolved), so the workflow needs no change. A caller of the composite action must have the base commit in its checkout (`fetch-depth: 0`, or a fetch of the base commit); when `git show` cannot find it, the template-based checks and code owner overrides do not run, and Analysis limits says `base-unavailable`.
 
 `areas` lives in `templates` because the issue forms are rendered from it; the scope check reads the same map.
 
@@ -533,10 +533,10 @@ prHygiene:
 ### The override command
 
 ```text
-/eip override scope The change to docs/ was agreed in the design review
+/eip override scope@1a2b3c4 The change to docs/ was agreed in the design review
 ```
 
-`/eip override <check-id> <reason>` tells EIP to treat one check as passed for **this pull request only**. It is meant for the rare case where the rule is right in general and wrong here.
+`/eip override <check-id>@<commit> <reason>` tells EIP to treat one check as passed for **this pull request, on that commit only**. `<commit>` is the head commit the person looked at, as a short SHA (at least 7 hexadecimal characters) or the full 40-character SHA, so the override names exactly what was reviewed. It is meant for the rare case where the rule is right in general and wrong here.
 
 - **Who can use it:** one of
   - a person whose **approved** review is on the current head commit (the newest review of that person has state `APPROVED` and its `commit_id` is the head SHA); a review that only comments, or being a requested reviewer, does not count;
@@ -545,30 +545,36 @@ prHygiene:
 
   **Never the pull request's author**, whatever else applies.
 - **Teams in `CODEOWNERS`:** the run token cannot read team membership, so a person named only through a team counts only when the caller passes an optional `org-read-token` secret with organisation members read access; otherwise the override is refused with `team-unresolved`.
-- **Bound to one commit:** an override applies only to the head commit it was given on. A new push ends it, and the person must comment again on the new head.
+- **Bound to the commit the person saw:** the command names the commit, and the command workflow refuses it (`not-head`) when that commit is not the pull request's head when the command runs. An override applies only to that commit; a new push ends it, and the person must comment again with the new head. For an approver the approval itself must also be on that commit (its `commit_id`).
 - **What it changes:** the check's findings are marked suppressed with `SuppressionSource: override`, the row shows `pass (overridden)` with "Overridden by `<login>` on commit `<short SHA>`: see the comment", and the merge risk line names the override.
 - **Reason:** required, 10 to 300 characters, sanitised as a dismissal reason is ([Baseline decisions](../baseline-decisions.md)), never shown in a table cell.
-- **Undo:** `/eip override-clear <check-id>` by the same set of people.
+- **Undo:** `/eip override-clear <check-id>` by the same set of people; it ends the override of that check on every commit.
 - **Not allowed:** a check not in `overrides.checks`, a check in `off` mode, any check when `overrides.enabled` is false.
 
 ### How it works
 
 It follows the baseline command workflow pattern, but nothing is committed, because the override belongs to one pull request and one commit:
 
-1. **Command workflow.** `eip-baseline-command.yml` learns the `override` and `override-clear` verbs, with no new permission. Its read-only `check` job refuses bots, edited comments, fork pull requests and people who are not allowed, with a reply that says why. When allowed, the reply job posts a confirmation that carries a hidden line, `<!-- eip-override v1 check=<check-id> comment=<comment id> head=<40-character SHA> -->`, naming the command comment and the head commit the job read from the API. **The command starts no review run.** The override takes effect in the next review run, after a push, an edit (with `edited` in the caller's types) or [`/eip recheck`](#7-eip-recheck-and-the-rule-dry-run).
-2. **Review run decides.** The Review Host's override step:
-   - reads the pull request's comments with `GET /repos/<org>/<repo>/issues/<n>/comments?per_page=100`, at most 10 pages (1,000 comments), and the reviews with `GET /repos/<org>/<repo>/pulls/<n>/reviews?per_page=100`, at most 5 pages (500 reviews); past those caps it stops and lists `override-comments-capped` under Analysis limits;
-   - takes each `/eip override` comment that was never edited (its `created_at` equals its `updated_at`), checks its author again with the rules above, and finds the confirmation written by `github-actions[bot]` that names that comment id;
-   - applies the override only when the confirmation's head SHA is the head SHA of this run.
+1. **Command workflow.** `eip-baseline-command.yml` learns the `override` and `override-clear` verbs, with no new permission. Its read-only `check` job refuses bots, edited comments, fork pull requests, people who are not allowed and a named commit that is not the current head, with a reply that says why. When allowed, the reply job posts a confirmation that shows the short SHA to the person, for example "Override of the `scope` check recorded for commit `1a2b3c4`", and carries a hidden line, `<!-- eip-override v1 check=<check-id> comment=<comment id> head=<40-character SHA> -->`, naming the command comment and the full SHA of the commit it names.
 
-   The authority comes from the person's comment, checked by the review run itself; the confirmation only binds it to a commit. Posting a false confirmation as `github-actions[bot]` needs a workflow edited in a branch of the repository, which the push ruleset on `.github/workflows/**` closes, and even then it could only move a real override to another commit.
-3. **Record.** `run-summary.json` gets `Overrides`: one entry per override applied or refused, with `Check`, `By` (login), `CommentId`, `CommentUrl`, `HeadSha`, `Status` (`applied` or `refused`) and a reason code: `not-approver` (no approved review on the head, not a code owner and not allowed by the policy), `is-author`, `not-overridable` (not in `overrides.checks`), `check-off`, `edited` (the comment was edited), `team-unresolved`, `stale-head` (the override was given on an earlier commit), `no-confirmation` and `fork`. The reason text stays in the comment and is not copied to the artefact.
+   **The command starts no review run**, and a push would end the override. The override takes effect in the next review run of the same commit, started by one of:
+   - an edit of the title or description, when the caller lists `edited` in its `pull_request` types;
+   - [`/eip recheck`](#7-eip-recheck-and-the-rule-dry-run), when the repository has added that opt-in workflow;
+   - a person choosing "Re-run jobs" on the review run in the Actions tab.
+2. **Review run decides.** The Review Host's override step:
+   - reads the pull request's comments with `GET /repos/<org>/<repo>/issues/<n>/comments?per_page=100`, at most 10 pages (1,000 comments), and the reviews with `GET /repos/<org>/<repo>/pulls/<n>/reviews?per_page=100`, at most 5 pages (500 reviews); past those caps it stops and lists `override-comments-capped` under Analysis limits, which means "the pull request has more comments or reviews than the run reads, so a later override may not have been seen";
+   - takes each `/eip override` comment that was never edited (its `created_at` equals its `updated_at`), checks its author again with the rules above, and checks that the commit it names is the head commit of this run (a short SHA must be a prefix of the head SHA);
+   - finds a confirmation for that comment, which counts only when all of these hold: it was posted by `github-actions[bot]`; it was never edited (`created_at` equals `updated_at`); its hidden line matches the marker form above exactly, with that comment id and the full SHA the comment names; and it is newer than the override comment;
+   - applies the override only when the comment and its confirmation both pass.
+
+   The authority and the commit come from the person's own comment, checked by the review run itself; the confirmation shows that the command workflow accepted it while that commit was the head. **Residual risk:** any workflow on the default branch that posts text a user supplies, with the run token, posts as `github-actions[bot]` and could therefore forge a confirmation. A forged confirmation can only make a real override, written by an allowed person and naming a commit, count where the command workflow refused it or never ran (for example when that commit was not the head at the time of the comment and later became the head again). It cannot create an override that no allowed person wrote, and it cannot apply one to a commit the comment does not name. Keep such workflows from echoing user text, and protect `.github/workflows/**` with a push ruleset.
+3. **Record.** `run-summary.json` gets `Overrides`: one entry per override applied or refused, with `Check`, `By` (login), `CommentId`, `CommentUrl`, `HeadSha`, `Status` (`applied` or `refused`) and a reason code: `not-approver` (no approved review on the head, not a code owner and not allowed by the policy), `is-author` (the person wrote the pull request), `not-overridable` (not in `overrides.checks`), `check-off` (the check's mode is `off`), `edited` (the comment was edited), `team-unresolved` (the person is a code owner only through a team that the run cannot resolve), `stale-head` (the override names another commit than the head of this run), `no-confirmation` (no valid confirmation from the command workflow was found for the comment, so the command workflow did not accept it, is not installed, or its reply was edited) and `fork` (the pull request comes from a fork, where overrides never apply). The reason text stays in the comment and is not copied to the artefact.
 
 ### Edge cases
 
 - **Fork pull requests:** the command workflow refuses the command, as for dismissals, and the review side refuses too: on a run whose head repository is not this repository, every override is recorded as `fork` and none is applied.
 - **Merge queue runs:** the merge group's branch name has the form `gh-readonly-queue/<base>/pr-<number>-<sha>`. The base branch name can itself contain `/`, so the run reads the name from the end, with the pattern `pr-([0-9]+)-([0-9a-f]{40})$`, and applies the overrides of that pull request whose head SHA equals the SHA at the end of the name. When the name does not match, overrides are not applied and the skip is listed under Analysis limits; since merge queue runs do not run the pull request text checks, this matters only for the `scope` check.
-- **New pushes:** a push ends every override (`stale-head`); the person comments again on the new head.
+- **New pushes:** a push ends every override (`stale-head`); the person comments again, naming the new head.
 - **API unavailable:** no override is applied; the run lists it under Analysis limits. A check in `error` mode then blocks, which is the safe side.
 
 ### Workflow and permission impact
@@ -580,7 +586,7 @@ It follows the baseline command workflow pattern, but nothing is committed, beca
 
 ### How to test it
 
-Policy tests for each mode, the legacy keys and their conflict; gate tests that `error` blocks whatever the threshold and nothing blocks under an advisory gate; command parser tests; eligibility tests with stubbed API answers (approved on the head, approved on an earlier commit, comment-only review, requested reviewer, code owner at the base commit, allow-list, team, author, edited comment, missing or mismatched confirmation, fork, paging caps, a merge queue name whose base holds `/`); workflow structure tests that the `check` job stays read-only; schema tests for `Overrides`.
+Policy tests for each mode, the legacy keys and their conflict; gate tests that `error` blocks whatever the threshold and nothing blocks under an advisory gate; command parser tests; command parser tests for `<check-id>@<commit>` with a short and a full SHA, and the `not-head` refusal; eligibility tests with stubbed API answers (approved on the head, approved on an earlier commit, comment-only review, requested reviewer, code owner at the base commit, allow-list, team, author, edited comment, missing, edited, older or mismatched confirmation, a confirmation by another account, fork, paging caps, a merge queue name whose base holds `/`); workflow structure tests that the `check` job stays read-only; schema tests for `Overrides`.
 
 ## 7. `/eip recheck` and the rule dry run
 
@@ -590,7 +596,7 @@ Policy tests for each mode, the legacy keys and their conflict; gate tests that 
 
 - **Who:** a person with write, maintain or admin permission.
 - **Where:** a new opt-in reusable workflow, `eip-recheck-command.yml`, with its own caller template, `docs/recheck-command-template.yml`, started by `issue_comment`. It is separate from `eip-baseline-command.yml` on purpose: starting a rerun needs `actions: write`, and GitHub checks every job of a called workflow against the caller's permissions when the run starts, so adding that scope to the baseline command workflow would fail every existing caller of it. Only repositories that add the new caller get the command.
-- **How:** the workflow finds the newest review run of the head commit with the run matching of the existing commands (`is_review_run`), and asks GitHub to run it again (`POST /repos/<org>/<repo>/actions/runs/<run-id>/rerun`). A rerun reads the pull request event again, so the title and description would be those of the original event. To see an edited description, the review workflow gains a step that, on a rerun (`github.run_attempt` above 1), reads the current title and body from `GET /repos/<org>/<repo>/pulls/<n>` and passes them as `EIP_PR_TITLE` and `EIP_PR_BODY`.
+- **How:** the workflow finds the newest review run of the head commit with the run matching of the existing commands (`is_review_run`), and asks GitHub to run it again (`POST /repos/<org>/<repo>/actions/runs/<run-id>/rerun`). A rerun reads the pull request event again, so the title and description would be those of the original event. To see an edited description, the review workflow gains a step that, on a rerun (`github.run_attempt` above 1), reads the current title and body from `GET /repos/<org>/<repo>/pulls/<n>` and hands them to the Review Host. They are untrusted text, so they never pass through `$GITHUB_ENV` with a fixed delimiter (a body that holds the delimiter could set other variables): the step writes them to two files outside the checkout under `runner.temp`, and the Review Host step reads them from there (or a single step fetches them and sets `EIP_PR_TITLE` and `EIP_PR_BODY` in its own `env:`). The body is cut to its first 8,192 characters, as for the event's body.
 - **Permissions of the new caller:** `actions: write` and `pull-requests: write` on the job that starts the rerun and replies, `actions: read`, `contents: read` and `pull-requests: read` on the read-only `check` job, and nothing at the top level.
 - **Limits:** one recheck per pull request at a time (a concurrency group); a run still in progress is not started again. GitHub refuses to re-run a run older than 30 days; the reply then says to push a commit instead.
 - **Fork pull requests:** refused, as the other commands.
@@ -689,7 +695,7 @@ Each pull request ships on its own, keeps the existing inputs, outputs and permi
 | 9 | Template-aware description check | 2 | `docs/wiki/Policy-cookbook.md` (PR hygiene, Pre-merge checks) |
 | 10 | Out-of-scope check, and `/eip dismiss` refusing `PrHygiene-OutOfScope` | 4 | `docs/wiki/Policy-cookbook.md` (PR hygiene), `docs/baseline-decisions.md` (list `PrHygiene-OutOfScope` among the findings that cannot be dismissed), `docs/eip-commands.md` |
 | 11 | `/eip recheck` in the new `eip-recheck-command.yml`, its template, and the rerun title and body step of the review workflow (separate so that `eip-baseline-command.yml` gains no `actions: write`) | 7 | `docs/eip-commands.md`, `docs/recheck-command-template.yml` (new), `docs/cross-repo-consumption.md`, `docs/wiki/Troubleshooting.md`, `AGENTS.md` (workflow list) |
-| 12 | `/eip override` and `override-clear`, the review-side check and the `Overrides` record | 6 | `docs/eip-commands.md`, `docs/wiki/Policy-cookbook.md` (overrides), `docs/artefact-schemas.md`, `schemas/run-summary.schema.json`, `docs/cross-repo-consumption.md` (`org-read-token`, the action's permissions), `docs/wiki/Fork-pull-requests.md` |
+| 12 | `/eip override` and `override-clear`, the review-side check and the `Overrides` record | 6 | `docs/eip-commands.md` (the command with its commit, and the three ways an override takes effect: an edit with `edited` in the types, `/eip recheck`, or "Re-run jobs"), `docs/wiki/Policy-cookbook.md` (overrides, with the same three routes), `docs/artefact-schemas.md`, `schemas/run-summary.schema.json`, `docs/cross-repo-consumption.md` (`org-read-token`, the action's permissions), `docs/wiki/Fork-pull-requests.md` |
 | 13 | `ReviewHost --dry-run-pr-hygiene` | 7 | `review-host/README.md`, `docs/wiki/Policy-cookbook.md` (PR hygiene) |
 | 14 | `eip-check-runs.yml`, `report.checkRuns.enabled` and the caller job | 8 | `docs/cross-repo-consumption.md`, `docs/workflow-template.yml` (commented job), `docs/wiki/Adoption-2-Enforce.md` (requiring one check), `docs/wiki/Fork-pull-requests.md`, `AGENTS.md` (workflow list) |
 
@@ -704,7 +710,7 @@ Pull requests 1 and 2 come first because the others build on modes and on the re
 | Is a separate check run per pre-merge check on by default? | No: opt-in and off by default. A repository needs both `checks: write` on a caller job and `report.checkRuns.enabled: true` |
 | What happens when the issues API is unavailable? | No finding; the reference is listed under Analysis limits and the row shows `not run` |
 | Where does `/eip recheck` live? | In a separate opt-in workflow, `eip-recheck-command.yml`, with its own template; `eip-baseline-command.yml` gains no `actions: write`. An override starts no recheck; the next review run reads it |
-| How long does an override last? | Only for the head commit it was given on; a new push ends it |
+| How long does an override last? | Only for the commit the command names (`/eip override <check-id>@<commit> <reason>`), which must be the head when the command runs; a new push ends it. An approver's approval must be on that commit too |
 | Who may override? | A person whose approved review is on the current head, a code owner of a changed file by `CODEOWNERS` at the base commit, or a login in `prHygiene.overrides.allowedUsers`; never the author. A comment-only review or a review request does not count |
 | Can `PrHygiene-OutOfScope` be dismissed? | No; the one-PR override is its only escape |
 
@@ -718,4 +724,4 @@ Pull requests 1 and 2 come first because the others build on modes and on the re
 | Should `/eip dry-run` exist as a comment command? | No in wave 1; offer only the local `ReviewHost --dry-run-pr-hygiene`, because a comment rule would run text from any commenter inside a workflow with write scopes |
 | Should the per-check check runs support fork pull requests through a `workflow_run` publisher? | Later, after the same-repository route has been used |
 | Should auto-merge be allowed at Moderate? | No; `Minimal` and `Low` only |
-| A push between the override comment and the command run binds the override to the new head. Should the command compare the comment's time with the head? | No in the first release: the confirmation shows the commit, and the person can clear it; revisit if it happens in practice |
+| Should `/eip override-clear` also name a commit? | No; clearing ends the override on every commit, so it needs no commit |
