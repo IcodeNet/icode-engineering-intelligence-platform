@@ -149,6 +149,8 @@ jobs:
 | `incidents-path` | empty | Path of `incidents.json`. With `deployments-path` it adds the change failure rate |
 | `deployment-environment` | `production` | The environment of the deployment events to count |
 
+The workflow takes one optional secret, `eip-repo-token`: a token that can read the EIP repository, needed only when EIP is private or in another organisation that the run's own token cannot read. It has one output, `pull-requests-analysed`, the number of pull requests in the report.
+
 The workflow writes the Markdown report to the job summary and uploads `<prefix>-delivery-metrics` with `delivery-metrics.md`, `delivery-metrics.html` and `delivery.json` for 30 days. The event files are read from the default branch of the calling repository, whichever ref triggered the caller, with a sparse checkout of just those two paths. A first step checks both paths before anything is checked out: a path must be relative, of letters, digits, `.`, `_`, `-` and `/`, without `..`, an empty part or a glob such as `*`, or the run fails early. A symbolic link is refused. Every input reaches the scripts through environment variables.
 
 ### Permissions

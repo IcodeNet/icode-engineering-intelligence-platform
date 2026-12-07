@@ -4,7 +4,8 @@
 # In a private repository, LICENSE and CODEOWNERS are "not applicable" by default: they are listed but neither count nor
 # cost points in the Repo hygiene score. To choose yourself, add under `with:` `not-applicable: none` (every file check
 # counts) or check ids from the fixed list, for example `not-applicable: license,codeowners,security`; see "Not applicable
-# checks" in reporting/repo-health/README.md.
+# checks" in reporting/repo-health/README.md. The not-applicable input needs the first EIP release after 1.9.0 (listed
+# under Unreleased in CHANGELOG.md until then); with v1.9.0 every check counts, and the run fails if you add the input.
 # See reporting/repo-health/README.md.
 name: Repo health report
 

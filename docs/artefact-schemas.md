@@ -1,6 +1,6 @@
 # Artefact schemas
 
-Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the reporting module read. Five of them have a published JSON Schema (draft 2020-12) in the [`schemas/`](../schemas/findings.schema.json) folder of this repository. A consumer can validate what it reads, generate types from the schema, or read the schema as the field reference.
+Every EIP run writes JSON artefacts that dashboards, follow-on workflows and the reporting module read. Six of them have a published JSON Schema (draft 2020-12) in the [`schemas/`](../schemas/findings.schema.json) folder of this repository. A consumer can validate what it reads, generate types from the schema, or read the schema as the field reference.
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
