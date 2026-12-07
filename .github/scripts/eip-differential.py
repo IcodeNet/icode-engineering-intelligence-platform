@@ -117,13 +117,28 @@ def read_stamp(path):
     return _plain(eip.get("version"), VERSION), _plain(eip.get("commit"), COMMIT)
 
 
+# The plugins whose findings come from a model (AIPluginNames in review-host/src/ReviewHost.Contracts/IAIReviewPlugin.cs).
+AI_PLUGINS = frozenset({"aicodereview", "reasoningstub"})
+
+
+def is_ai_finding(f):
+    """True for a finding of an AI review plugin: its source plugin is one of AI_PLUGINS, or its rule id starts with `AI-`.
+    These findings are left out on both sides: the model's reply differs from run to run, and only the released review
+    receives the AI key, so comparing them would show differences that no check caused."""
+    plugin = bc._field(f, "sourcePlugin", "SourcePlugin")
+    if isinstance(plugin, str) and plugin.lower() in AI_PLUGINS:
+        return True
+    rule = bc._field(f, "Rule", "rule")
+    return isinstance(rule, str) and rule.upper().startswith("AI-")
+
+
 def read_findings(path):
     """(records by fingerprint, not compared count, partial, None) for a readable file, or (None, 0, False, reason code).
     `read_stamp` reads the file's `eip` block: (version, commit), each None unless it has its exact form.
 
     A record holds only values in their exact forms: the fingerprint, the rule id (or None), the finding id (only to look up
     the catalogue), the severity (or None), the file (or None) and the line (or None). Suppressed findings are left out, as
-    the report leaves them out. A finding without a valid version 2 fingerprint is counted as not compared.
+    the report leaves them out, and so are AI review findings (`is_ai_finding`). A finding without a valid version 2 fingerprint is counted as not compared.
     """
     p = Path(path) if path else None
     if p is None or not p.is_file():
@@ -150,7 +165,7 @@ def read_findings(path):
         if not isinstance(f, dict):
             not_compared += 1
             continue
-        if bc._field(f, "IsSuppressed", "isSuppressed") is True:
+        if bc._field(f, "IsSuppressed", "isSuppressed") is True or is_ai_finding(f):
             continue
         fp = bc._field(f, "fingerprintV2", "FingerprintV2")
         if not (isinstance(fp, str) and bc.FINGERPRINT.fullmatch(fp)):
@@ -275,8 +290,9 @@ def render_markdown(summary):
     out = ["## EIP differential signal", ""]
     out.append(f"Compares the findings of {released}, run by `EIP review (released)`, with the findings of {candidate}, "
                "both reviewing this pull request with EIP's own policy (`.github/eip/policy.yml`, read from the base commit). "
-               "Findings are matched by their version 2 fingerprint, the finding id that stays the same when lines move. This "
-               "is advisory: a difference never fails the run.")
+               "Findings are matched by their version 2 fingerprint, the finding id that stays the same when lines move. AI "
+               "review findings are not compared: they come from a model, change from run to run, and only the released "
+               "review runs the AI review. This is advisory: a difference never fails the run.")
     out.append("")
     out.append("> **Read the differences as \"since the release\", not \"caused by this pull request\".** This pull request's "
                "version is the default branch plus this pull request, so the differences include every change to the checks "
