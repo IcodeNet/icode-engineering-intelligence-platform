@@ -21,6 +21,8 @@ concurrency: wiki
 jobs:
   publish:
     name: Publish docs/wiki to the Wiki tab
+    # A manual run can be started from any branch; only master is published, so the Wiki tab always matches master.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,8 +45,11 @@ jobs:
           set -euo pipefail
           auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
           echo "::add-mask::${auth}"
-          if ! git -c "http.extraheader=AUTHORIZATION: basic ${auth}" clone --depth 1 "${SERVER_URL}/${REPO}.wiki.git" "${RUNNER_TEMP}/wiki"; then
-            echo "::error title=The wiki repository could not be cloned::The wiki of ${REPO} has no repository yet. GitHub creates it when the first page is saved. Open the Wiki tab of the repository, click \"Create the first page\", save any text, then rerun this workflow."
+          # The token reaches git as an HTTP header for this server only, through git's environment settings, so it is
+          # neither in the command line nor in the remote URL, and is not saved in the checkout.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}"
+          if ! git clone --depth 1 "${SERVER_URL}/${REPO}.wiki.git" "${RUNNER_TEMP}/wiki"; then
+            echo "::error title=The wiki repository could not be cloned::The wiki of ${REPO} probably has no repository yet: GitHub creates it when the first page is saved. Check that Wikis is turned on in the repository's Settings, under Features. Then open the Wiki tab, click \"Create the first page\", save any text, and rerun this workflow."
             exit 1
           fi
 
@@ -79,5 +84,6 @@ jobs:
             commit --quiet -m "Publish docs/wiki from ${SOURCE_SHA}" -m "Source: ${SERVER_URL}/${REPO}/tree/${SOURCE_SHA}/docs/wiki"
           auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
           echo "::add-mask::${auth}"
-          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" push --quiet origin HEAD
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}"
+          git push --quiet origin HEAD
           echo "Published docs/wiki from ${SOURCE_SHA} to the Wiki tab."

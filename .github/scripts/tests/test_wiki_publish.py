@@ -67,7 +67,7 @@ class LinkRewriting(unittest.TestCase):
 
     def test_external_links_anchors_and_climbing_links_are_kept(self):
         for text in ("[site](https://example.com/a.md)", "[mail](mailto:team@example.com)", "[here](#booleans)",
-                     "[root](/docs/quickstart.md)", "[out](../../../elsewhere.md)", "[pr](https://github.com/acme-co/acme-orders-web/pull/9)"):
+                     "[out](../../../elsewhere.md)", "[net](//example.com/a.md)", "[query](?tab=readme)", "[pr](https://github.com/acme-co/acme-orders-web/pull/9)"):
             self.assertEqual(self.rewrite(text), text)
 
     def test_titles_and_angle_brackets_are_kept(self):
@@ -86,6 +86,60 @@ class LinkRewriting(unittest.TestCase):
     def test_several_links_on_one_line(self):
         self.assertEqual(self.rewrite("[a](FAQ.md) and [b](../quickstart.md)"),
                          f"[a](FAQ) and [b]({BASE}/blob/master/docs/quickstart.md)")
+
+
+class LinkRewritingEdges(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Repo(self.tmp.name)
+        self.warnings = []
+        self.links = wp.WikiLinks("docs/wiki", self.repo.root, {"Home", "FAQ"}, BASE, "master", warn=self.warnings.append)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rewrite(self, text):
+        return self.links.rewrite(text)
+
+    def test_a_fence_closes_only_on_the_same_character_and_at_least_the_same_length(self):
+        text = "````\n```\n[a](FAQ.md)\n````\n[b](FAQ.md)"
+        self.assertEqual(self.rewrite(text), "````\n```\n[a](FAQ.md)\n````\n[b](FAQ)")
+        text = "~~~\n```\n[a](FAQ.md)\n~~~\n[b](FAQ.md)"
+        self.assertEqual(self.rewrite(text), "~~~\n```\n[a](FAQ.md)\n~~~\n[b](FAQ)")
+        text = "```\n``` not a close\n[a](FAQ.md)\n```\n[b](FAQ.md)"
+        self.assertEqual(self.rewrite(text), "```\n``` not a close\n[a](FAQ.md)\n```\n[b](FAQ)")
+
+    def test_an_indented_code_block_is_left_alone_but_an_indented_list_paragraph_is_not(self):
+        text = "Text\n\n    [a](FAQ.md)\n\tb [b](FAQ.md)\n\n- item\n\n    [c](FAQ.md)\n\nAfter\n\n    [d](FAQ.md)"
+        self.assertEqual(self.rewrite(text),
+                         "Text\n\n    [a](FAQ.md)\n\tb [b](FAQ.md)\n\n- item\n\n    [c](FAQ)\n\nAfter\n\n    [d](FAQ.md)")
+
+    def test_a_query_is_kept_with_the_anchor(self):
+        self.assertEqual(self.rewrite("[q](../quickstart.md?plain=1#L3)"), f"[q]({BASE}/blob/master/docs/quickstart.md?plain=1#L3)")
+        self.assertEqual(self.rewrite("[f](FAQ.md?x=1#top)"), "[f](FAQ?x=1#top)")
+
+    def test_a_link_from_the_repository_root_is_read_as_github_reads_it(self):
+        self.assertEqual(self.rewrite("[q](/docs/quickstart.md)"), f"[q]({BASE}/blob/master/docs/quickstart.md)")
+        self.assertEqual(self.rewrite("[f](/docs/wiki/FAQ.md#a)"), "[f](FAQ#a)")
+        self.assertEqual(self.rewrite("[r](/)"), f"[r]({BASE}/tree/master)")
+
+    def test_a_page_name_in_another_letter_case_matches_with_a_warning(self):
+        self.assertEqual(self.rewrite("[f](faq.md)"), "[f](FAQ)")
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn("faq.md", self.warnings[0])
+        self.rewrite("[f](FAQ.md)")
+        self.assertEqual(len(self.warnings), 1, "no warning when the case matches")
+
+    def test_reference_definitions_are_rewritten(self):
+        self.assertEqual(self.rewrite("See [the FAQ][faq].\n\n[faq]: FAQ.md#top"), "See [the FAQ][faq].\n\n[faq]: FAQ#top")
+        self.assertEqual(self.rewrite('[q]: ../quickstart.md "Quickstart"'), f'[q]: {BASE}/blob/master/docs/quickstart.md "Quickstart"')
+        self.assertEqual(self.rewrite("[q]: <../quickstart.md>"), f"[q]: <{BASE}/blob/master/docs/quickstart.md>")
+        for text in ("[^1]: FAQ.md", "[x]: https://example.com/FAQ.md", "```\n[faq]: FAQ.md\n```", "Text\n\n    [faq]: FAQ.md"):
+            self.assertEqual(self.rewrite(text), text)
+
+    def test_html_links_are_a_known_limit_and_left_as_written(self):
+        text = '<a href="FAQ.md">FAQ</a> and <img src="../images/flow.png">'
+        self.assertEqual(self.rewrite(text), text)
 
 
 class PlanAndSidebar(unittest.TestCase):
@@ -112,6 +166,17 @@ class PlanAndSidebar(unittest.TestCase):
         self.assertEqual([l for l in lines if l.startswith("- ")],
                          ["- [Home](Home)", "- [Adoption 1 Observe](Adoption-1-Observe)", "- [Frequently asked questions](FAQ)"])
         self.assertIn(f"[docs/wiki]({BASE}/tree/master/docs/wiki)", lines[-1])
+
+    def test_a_page_that_is_a_symbolic_link_is_refused(self):
+        outside = Path(self.tmp.name) / "outside.md"
+        outside.write_text("# Not a wiki page\n", encoding="utf-8")
+        (self.repo.root / "docs" / "wiki" / "Linked.md").symlink_to(outside)
+        with self.assertRaises(wp.SourceError) as caught:
+            self.plan()
+        self.assertIn("Linked.md", str(caught.exception))
+
+    def test_the_sidebar_says_when_the_pages_are_published(self):
+        self.assertIn("on every merge that changes docs/wiki", self.plan()["_Sidebar.md"])
 
     def test_a_sidebar_in_docs_wiki_is_used_instead_of_the_generated_one(self):
         self.repo.page("_Sidebar.md", "[Start](Home.md)\n")
@@ -140,6 +205,25 @@ class Sync(unittest.TestCase):
         self.assertEqual((self.wiki / "Home.md").read_text(encoding="utf-8"), "# Home\n")
         self.assertTrue((self.wiki / ".git" / "HEAD").is_file())
 
+    def test_symbolic_links_in_the_checkout_are_replaced_and_never_followed(self):
+        with tempfile.TemporaryDirectory() as outside_dir:
+            outside = Path(outside_dir)
+            (outside / "target.md").write_text("outside\n", encoding="utf-8")
+            (outside / "folder").mkdir()
+            (outside / "folder" / "kept.md").write_text("outside folder\n", encoding="utf-8")
+            (self.wiki / "Home.md").symlink_to(outside / "target.md")
+            (self.wiki / "notes").symlink_to(outside / "folder", target_is_directory=True)
+            (self.wiki / "Dangling.md").symlink_to(outside / "missing.md")
+            written, deleted = wp.sync({"Home.md": "# Home\n"}, self.wiki)
+            self.assertEqual(written, ["Home.md"])
+            self.assertEqual(deleted, ["Dangling.md", "Home.md", "notes"])
+            self.assertFalse((self.wiki / "Home.md").is_symlink())
+            self.assertEqual((self.wiki / "Home.md").read_text(encoding="utf-8"), "# Home\n")
+            self.assertEqual((outside / "target.md").read_text(encoding="utf-8"), "outside\n")
+            self.assertEqual((outside / "folder" / "kept.md").read_text(encoding="utf-8"), "outside folder\n")
+            self.assertEqual(sorted(p.name for p in outside.iterdir()), ["folder", "target.md"])
+            self.assertEqual(sorted(p.name for p in self.wiki.iterdir()), [".git", "Home.md"])
+
     def test_a_wiki_that_already_matches_is_not_written(self):
         (self.wiki / "Home.md").write_text("# Home\n", encoding="utf-8")
         self.assertEqual(wp.sync({"Home.md": "# Home\n"}, self.wiki), ([], []))
@@ -159,6 +243,19 @@ class CommandLine(unittest.TestCase):
             self.assertIn("written: 2; deleted: 0", result.stdout)
             self.assertEqual((wiki / "Home.md").read_text(encoding="utf-8"),
                              f"# Home\n\n[Quickstart]({BASE}/blob/master/docs/quickstart.md)\n")
+
+    def test_a_symbolic_link_in_docs_wiki_fails_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp) / "repo")
+            repo.page("Home.md", "# Home\n")
+            (repo.root / "docs" / "wiki" / "Linked.md").symlink_to(repo.root / "README.md")
+            wiki = Path(tmp) / "wiki"
+            subprocess.run(["git", "init", "-q", str(wiki)], check=True)
+            result = subprocess.run([sys.executable, str(SCRIPT), "--source", "docs/wiki", "--wiki", str(wiki),
+                                     "--repo", "acme-co/acme-orders-web"], cwd=repo.root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("::error::docs/wiki holds symbolic links", result.stderr)
+            self.assertEqual(sorted(p.name for p in wiki.iterdir()), [".git"])
 
     def test_a_malformed_repository_name_or_a_missing_checkout_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

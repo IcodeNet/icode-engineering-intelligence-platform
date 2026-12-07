@@ -1,12 +1,14 @@
 """Structure test for .github/workflows/eip-wiki-publish.yml.
 
 The workflow pushes to the wiki repository, so its shape is pinned here. The test reads the file as text and fails when:
-  - it starts from anything but a push to master that changes docs/wiki or the workflow file, or a manual run,
+  - it starts from anything but a push to master that changes docs/wiki or the workflow file, or a manual run, or the job
+    can publish from a branch other than master,
   - it does not run one publish at a time (concurrency: wiki),
   - the workflow grants a permission at the top level, or the job holds anything but contents: write,
   - an action is not pinned to a full commit SHA with its version, the checkout keeps credentials, or an expression is written
     inside a run script,
   - a failed clone of the wiki repository does not stop the run with an ::error that tells the owner how to create the first page,
+  - the token reaches git other than through the GIT_CONFIG_* environment settings, unmasked, or in a URL,
   - it commits when nothing changed, or the commit message does not name the source commit,
   - it does not run .github/scripts/wiki-publish.py on docs/wiki.
 """
@@ -37,6 +39,9 @@ class WikiPublishWorkflowTests(unittest.TestCase):
         self.assertIn("    branches: [master]\n", match.group(1))
         self.assertEqual(re.findall(r'^      - "([^"]+)"$', match.group(1), re.M),
                          ["docs/wiki/**", ".github/workflows/eip-wiki-publish.yml"])
+
+    def test_only_master_is_published(self):
+        self.assertIn("    if: github.ref == 'refs/heads/master'\n", self.publish)
 
     def test_one_publish_at_a_time(self):
         self.assertRegex(self.text, r"(?m)^concurrency: wiki$")
@@ -71,7 +76,8 @@ class WikiPublishWorkflowTests(unittest.TestCase):
         self.assertIn('.wiki.git"', clone)
         self.assertRegex(clone, r"if ! git .*clone ")
         self.assertIn("::error title=", clone)
-        for words in ("Open the Wiki tab", 'click \\"Create the first page\\"', "save any text", "rerun this workflow"):
+        for words in ("probably has no repository yet", "Wikis is turned on in the repository's Settings, under Features",
+                      "open the Wiki tab", 'click \\"Create the first page\\"', "save any text", "rerun this workflow"):
             self.assertIn(words, clone)
         self.assertIn("exit 1", clone)
         self.assertNotIn("continue-on-error", self.text)
@@ -85,8 +91,16 @@ class WikiPublishWorkflowTests(unittest.TestCase):
         self.assertIn('-m "Publish docs/wiki from ${SOURCE_SHA}"', commit)
         self.assertLess(commit.index("commit --quiet"), commit.index("push --quiet origin HEAD"))
 
-    def test_the_token_is_masked_and_not_written_into_a_url(self):
+    def test_the_token_is_masked_and_passed_through_the_git_environment_only(self):
         self.assertEqual(self.text.count('echo "::add-mask::${auth}"'), 2)
+        setting = ('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL}/.extraheader" '
+                   'GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}"')
+        for name in ("Clone the wiki repository", "Commit and push when something changed"):
+            step = self.steps[name]
+            self.assertIn(setting, step)
+            self.assertLess(step.index("::add-mask::"), step.index(setting))
+        self.assertNotRegex(self.text, r"-c \"?http")
+        self.assertNotIn("extraheader=", self.text)
         self.assertNotRegex(self.text, r"https://[^\s\"]*@")
 
 
