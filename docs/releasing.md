@@ -265,7 +265,7 @@ A guard test (`.github/scripts/tests/test_eip_review_workflow.py`) fails when th
 
 ### Protect the reviewer
 
-A pull request runs its own copy of `.github/workflows/eip-review.yml`, so it can move the pin to another commit or remove the review. A push ruleset that restricts changes to `.github/workflows/**` (or `CODEOWNERS` on that path with required code owner review) is recommended, so that a pull request cannot rewrite its own reviewer.
+A pull request runs its own copy of `.github/workflows/eip-review.yml`, so it can move the pin to another commit or remove the review. This repository protects it with `.github/CODEOWNERS` (the owner owns `.github/workflows/`, `.github/eip/` and the code owners file itself) and a default-branch ruleset, "Protect workflows and policy", that requires a pull request and code owner review; the repository admin role may bypass it only through a pull request. A pull request from anyone else that changes the reviewer, the policy or the code owners file then needs the owner's review before it merges.
 
 ## Verify a published release
 
