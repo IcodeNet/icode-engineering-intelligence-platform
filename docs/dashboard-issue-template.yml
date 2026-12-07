@@ -24,8 +24,9 @@ jobs:
       # Optional. Which file checks are not applicable, so they neither count nor cost points in the repo health score:
       # default (LICENSE and CODEOWNERS when the repository is private), none (every check counts), or check ids from
       # the fixed list in docs/dashboard-issue.md#inputs, for example license,codeowners. The weekly repo health
-      # workflow takes the same input; set both to the same value so the two scores agree. It needs the first EIP
-      # release after 1.9.0 (listed under Unreleased in CHANGELOG.md until then); with v1.9.0 leave it out.
+      # workflow takes the same input; set both to the same value so the two scores agree.
+      # It needs the first EIP release after 1.9.0 (listed under Unreleased in CHANGELOG.md until then); with v1.9.0
+      # leave it out.
       # not-applicable: default
       # Optional. Also keep the controls issue, a list of checkboxes beside the status issue (off by default; a tick
       # acts only with the controls workflow, docs/dashboard-controls-template.yml). See docs/dashboard-issue.md#controls-issue.

@@ -489,7 +489,7 @@ To run the built-in generator locally:
       [--history /tmp/history.json] [--issue-label repo-health] [--stuck-after-days N] [--exclude-author-reviews] \
       [--not-applicable SETTING]
 
-`--api-budget N` is the most GitHub REST API calls that `collect` makes in one run. The default is 400 (300 in 1.9.0; 400 needs the first release after 1.9.0). A value under 10 is raised to 10 and a value over 900 is lowered to 900, because GitHub allows a workflow's token 1,000 REST calls an hour per repository. When the budget runs out, the report says which numbers are incomplete (see the codes that end in `budget` under [Incomplete codes](../../docs/repo-health-week.md#incomplete-codes)).
+`--api-budget N` is the most GitHub REST API calls that `collect` makes in one run. The default is 400 (300 in 1.9.0; 400 needs the first release after 1.9.0). A value under 10 is raised to 10 and a value over 900 is lowered to 900; both limits are set in [`delivery_flow.py`](delivery_flow.py). When the budget runs out, the report says which numbers are incomplete (see the codes that end in `budget` under [Incomplete codes](../../docs/repo-health-week.md#incomplete-codes)).
 
 ### Sample output
 
