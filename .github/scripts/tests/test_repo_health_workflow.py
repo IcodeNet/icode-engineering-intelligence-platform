@@ -74,11 +74,13 @@ class TriggerAndInputTests(unittest.TestCase):
     def test_inputs_and_defaults(self):
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]
         self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "issue-label", "report-command", "details-dir",
-                                        "close-previous", "stuck-after-days", "review-verdict-pattern", "exclude-author-reviews", "dry-run"])
+                                        "close-previous", "stuck-after-days", "review-verdict-pattern", "exclude-author-reviews",
+                                        "review-artifact-prefix", "dry-run"])
         self.assertTrue(inputs["eip-ref"]["required"])
         for name, default in (("eip-repository", "IcodeNet/icode-engineering-intelligence-platform"), ("issue-label", "repo-health"),
                               ("report-command", ""), ("details-dir", ""), ("close-previous", True), ("dry-run", False),
-                              ("stuck-after-days", 5), ("review-verdict-pattern", ""), ("exclude-author-reviews", False)):
+                              ("stuck-after-days", 5), ("review-verdict-pattern", ""), ("exclude-author-reviews", False),
+                              ("review-artifact-prefix", "eip")):
             self.assertFalse(inputs[name]["required"], name)
             self.assertEqual(inputs[name]["default"], default, name)
         self.assertEqual(inputs["close-previous"]["type"], "boolean")
@@ -100,6 +102,8 @@ class PermissionAndCheckoutTests(unittest.TestCase):
         self.assertEqual(collect["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertEqual(collect["env"]["REVIEW_VERDICT_PATTERN"], "${{ inputs.review-verdict-pattern }}")
         self.assertIn('--review-verdict-pattern "${REVIEW_VERDICT_PATTERN}"', collect["run"])
+        self.assertEqual(collect["env"]["REVIEW_ARTIFACT_PREFIX"], "${{ inputs.review-artifact-prefix }}")
+        self.assertIn('--review-artifact-prefix "${REVIEW_ARTIFACT_PREFIX}"', collect["run"])
         self.assertIn('echo "sha256=$(sha256sum', collect["run"])
         self.assertEqual(FLOW["outputs"], {"snapshot-artifact-id": "${{ steps.upload.outputs.artifact-id }}",
                                            "snapshot-sha256": "${{ steps.collect.outputs.sha256 }}",
@@ -421,6 +425,7 @@ class SelfTestTests(unittest.TestCase):
         job = SELF_TEST["jobs"]["health"]
         self.assertEqual(job["uses"], "./.github/workflows/eip-repo-health.yml")
         self.assertIs(job["with"]["dry-run"], True)
+        self.assertEqual(job["with"]["review-artifact-prefix"], "eip-released", "the prefix that eip-review.yml uploads with")
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job["if"])
         self.assertIn("dependabot[bot]", job["if"])
 
@@ -440,6 +445,8 @@ class SelfTestTests(unittest.TestCase):
         week = steps[-1]["run"]
         self.assertIn("eip-repo-health-week", week)
         self.assertIn('week["limits"]["available"] is True', week)
+        self.assertIn('quality["ci"] is not None', week)
+        self.assertIn('"## Quality and stability"', title)
         for s in steps:
             self.assertNotIn("${{", s.get("run", ""))
 
