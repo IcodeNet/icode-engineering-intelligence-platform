@@ -1,6 +1,6 @@
 # Pre-merge checks, wave 1 (design note)
 
-> **Status: plan, partly built.** Pull requests 1 and 2 of the [order of small pull requests](#order-of-small-pull-requests) are built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)); and `PreMergeChecks` in `run-summary.json` with `CheckRunsEnabled` and the check list, and the key `report.checkRuns.enabled` that it records ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
+> **Status: plan, partly built.** Pull requests 1 and 2 of the [order of small pull requests](#order-of-small-pull-requests) are built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)); and `PreMergeChecks` in `run-summary.json` with `CheckRunsEnabled` and the check list, and the key `report.checkRuns.enabled` that it records ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). Pull request 4 is built: item 1, the linked issue state check, its provider and the `issues-token` secret and input ([Linked issue state](../wiki/Policy-cookbook.md#linked-issue-state)). The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
 
 Wave 1 is the first group of these additions, agreed as one set. Its eight items are:
 
@@ -19,7 +19,7 @@ All of them stay deterministic: no AI decides any result on this page, and each 
 
 | Term | Meaning |
 |------|---------|
-| Pre-merge check | One row of the "Pre-merge checks" table in `report.md` and the sticky pull request comment. Today there are three: `PR title`, `PR description` and `Linked work item`, one per rule of the `prHygiene` policy section. |
+| Pre-merge check | One row of the "Pre-merge checks" table in `report.md` and the sticky pull request comment. There are four: `PR title`, `PR description`, `Linked work item` and `Linked issue state`, one per rule of the `prHygiene` policy section. |
 | Check id | The short, fixed name of a pre-merge check that people type in a command and that policy keys use: `title`, `description`, `linked-work-item`, `linked-issue` and `scope`. Each is listed with its title in [Check ids](#check-ids). |
 | Finding id | The fixed id of one kind of problem, for example `PrHygiene-TitleTooShort`, which means "the title is shorter than the policy minimum". Every new finding id on this page is listed with its message. |
 | Run token | The `GITHUB_TOKEN` that GitHub gives each workflow run. Its scopes (what it may read or write) come from the `permissions:` of the workflow and of its caller. |
@@ -40,7 +40,7 @@ All of them stay deterministic: no AI decides any result on this page, and each 
 | `title` | PR title | `prHygiene.title` | Yes |
 | `description` | PR description | `prHygiene.description` | Yes; item 2 extends it |
 | `linked-work-item` | Linked work item | `prHygiene.linkedWorkItem` | Yes |
-| `linked-issue` | Linked issue state | `prHygiene.linkedIssue` | No; item 1 |
+| `linked-issue` | Linked issue state | `prHygiene.linkedIssue` | Yes; item 1 |
 | `scope` | Changes in scope | `prHygiene.scope` | No; item 4 |
 
 ## Where it fits
@@ -95,7 +95,7 @@ The Review Host reads the issues through the GitHub REST API with a new provider
 **The token.**
 
 - **Reusable workflow:** the Review Host step receives `github.token`, the run token, as `EIP_ISSUES_TOKEN`. The workflow already grants `issues: write`, which includes `issues: read`, so callers need **no new permission**.
-- **Composite action:** a composite action has no permissions of its own; it uses the token and scopes of the caller's job. The action passes `github.token` by default, so **the caller's job needs `issues: read`**. Without it GitHub answers 403 or 404, and the references go under Analysis limits as `no-access`.
+- **Composite action:** a composite action has no permissions of its own; it uses the token and scopes of the caller's job. The action passes `github.token` by default, so **the caller's job needs `issues: read`**. Without it GitHub answers 403 (forbidden), and the reference goes under Analysis limits as `no-access`, or 404 (not found), which for an issue in this repository is the finding `PrHygiene-LinkedIssueNotFound`.
 - **Other private repositories:** an optional new secret of the workflow and input of the action, `issues-token`, with `issues: read` on those repositories; without it such issues are listed under Analysis limits.
 - **Where the token goes:** only to the issue provider, as an `Authorization` header. It is never logged, never written to an artefact, never passed to a plugin and never sent to an AI provider.
 

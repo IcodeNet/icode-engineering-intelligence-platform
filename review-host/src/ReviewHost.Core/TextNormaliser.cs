@@ -95,4 +95,28 @@ public static class TextNormaliser
         || c is '\u034F' or '\u115F' or '\u1160' or '\u17B4' or '\u17B5' or (>= '\u180B' and <= '\u180F') or '\u2800' or '\u3164' or (>= '\uFE00' and <= '\uFE0F') or '\uFFA0' or '\uFFFC'
         || (char.IsControl(c) && c is not ('\t' or '\n' or '\r' or '\u0085'))
         || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
+
+    /// <summary>Removes HTML comments (<c>&lt;!-- ... --&gt;</c>), which pull request templates use for guidance, and folds CRLF line ends to LF. An unclosed comment runs to the end of the text.</summary>
+    public static string StripHtmlComments(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "";
+        var sb = new StringBuilder(text.Length);
+        var i = 0;
+        while (i < text.Length)
+        {
+            var start = text.IndexOf("<!--", i, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                sb.Append(text, i, text.Length - i);
+                break;
+            }
+            sb.Append(text, i, start - i);
+            var end = text.IndexOf("-->", start + 4, StringComparison.Ordinal);
+            if (end < 0)
+                break;
+            i = end + 3;
+        }
+        return sb.ToString().Replace("\r\n", "\n");
+    }
 }

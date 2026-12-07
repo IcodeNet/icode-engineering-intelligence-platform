@@ -320,7 +320,7 @@ jobs:
           # PreMergeChecks is written on every run; the fixture policy leaves report.checkRuns off, so the switch is false.
           pre_merge = summary["PreMergeChecks"]
           assert pre_merge["CheckRunsEnabled"] is False, pre_merge
-          assert [c["Id"] for c in pre_merge["Checks"]] == ["title", "description", "linked-work-item"], pre_merge
+          assert [c["Id"] for c in pre_merge["Checks"]] == ["title", "description", "linked-work-item", "linked-issue"], pre_merge
           assert all({"Id", "Title", "Mode", "Result", "Reason"} <= set(c) for c in pre_merge["Checks"]), pre_merge
           # The fixture policy leaves report.reviewEffort on and the pull request has a diff, so the estimate is written.
           effort = summary["ReviewEffort"]

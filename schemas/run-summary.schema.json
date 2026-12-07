@@ -898,7 +898,7 @@
           "type": "boolean"
         },
         "Checks": {
-          "description": "One entry per pre-merge check that EIP knows, off ones included, in the order title, description, linked-work-item. Later minor versions can add checks; read an Id you do not know as unknown.",
+          "description": "One entry per pre-merge check that EIP knows, off ones included, in the order title, description, linked-work-item, linked-issue. Later minor versions can add checks; read an Id you do not know as unknown.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/preMergeCheck"
@@ -916,12 +916,12 @@
       "type": "object",
       "properties": {
         "Id": {
-          "description": "The check id, the short fixed name of the check: title (the policy rule prHygiene.title), description (prHygiene.description) or linked-work-item (prHygiene.linkedWorkItem). Lower-case letters, digits and hyphens.",
+          "description": "The check id, the short fixed name of the check: title (the policy rule prHygiene.title), description (prHygiene.description), linked-work-item (prHygiene.linkedWorkItem) or linked-issue (prHygiene.linkedIssue). Lower-case letters, digits and hyphens.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },
         "Title": {
-          "description": "The name of the check in the Pre-merge checks table of report.md: PR title, PR description or Linked work item.",
+          "description": "The name of the check in the Pre-merge checks table of report.md: PR title, PR description, Linked work item or Linked issue state.",
           "type": "string"
         },
         "Mode": {

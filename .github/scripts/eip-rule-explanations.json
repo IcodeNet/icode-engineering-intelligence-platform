@@ -206,6 +206,69 @@
       "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
       "suppress": "PrHygiene-WorkItem"
     },
+    "PrHygiene-LinkedIssue": {
+      "title": "Linked issue state",
+      "checks": "Reads each GitHub issue that the pull request closes (`Closes #123`, `Fixes acme-co/acme-orders-web#123` or an issue URL after a closing keyword) and checks `prHygiene.linkedIssue`: the issue exists, is not a pull request, is open, is in this repository or an allowed one, and carries the required label. An issue that could not be read gives no finding.",
+      "fix": "Fix the closing reference or the issue it names, as the finding says.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueMissing": {
+      "title": "No closing reference",
+      "checks": "Reports a pull request whose title and description name no issue after a closing keyword such as `Closes`, while `prHygiene.linkedIssue.requireClosingReference` is true. A mention such as `see #12` does not count.",
+      "fix": "Add a line such as `Closes #123` to the description.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueNotFound": {
+      "title": "Linked issue not found",
+      "checks": "Reports a closing reference for which GitHub answered 404 (not found): the issue does not exist, or the run token cannot see it.",
+      "fix": "Check the issue number and the repository in the closing reference.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueIsPullRequest": {
+      "title": "Closing reference names a pull request",
+      "checks": "Reports a closing reference whose number is a pull request. GitHub numbers issues and pull requests in one sequence, so `#123` can name either.",
+      "fix": "Reference the issue the pull request delivers.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueClosed": {
+      "title": "Linked issue closed",
+      "checks": "Reports a linked issue that is closed. The message gives GitHub's close reason: completed, not planned, duplicate or reason unknown. A closed issue passes only when it was closed as completed and `prHygiene.linkedIssue.allowClosedCompleted` is true.",
+      "fix": "Reopen the issue if the work is still to do, or reference the open issue the pull request delivers.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueMoved": {
+      "title": "Linked issue moved",
+      "checks": "Reports a closing reference for which GitHub answered 301 (moved permanently): the issue was transferred to another repository. EIP does not follow the redirect.",
+      "fix": "Reference the issue at its new repository.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueDisabled": {
+      "title": "Issues turned off",
+      "checks": "Reports a closing reference for which GitHub answered 410 (gone): issues are turned off in that repository.",
+      "fix": "Reference an issue in a repository that has issues turned on.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueRepository": {
+      "title": "Linked issue in another repository",
+      "checks": "Reports a linked issue in a repository that is neither this one nor listed in `prHygiene.linkedIssue.allowedRepositories`. GitHub is not asked about it.",
+      "fix": "Reference an issue in this repository, or add the repository to `prHygiene.linkedIssue.allowedRepositories`.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
+    "PrHygiene-LinkedIssueLabel": {
+      "title": "Linked issue lacks the required label",
+      "checks": "Reports a linked issue without the label that `prHygiene.linkedIssue.requiredLabel` names. Case is ignored.",
+      "fix": "Add the label to the issue and run the review again.",
+      "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
+      "suppress": "PrHygiene-LinkedIssue"
+    },
     "SecretScan": {
       "title": "Secret scan",
       "checks": "Matches the added lines of the diff against secret patterns, such as API keys, tokens, private keys and connection strings. The finding names the pattern and the line, never the value.",
