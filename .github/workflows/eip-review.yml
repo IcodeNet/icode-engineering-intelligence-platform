@@ -8,11 +8,11 @@
 # (.github/scripts/tests/test_eip_review_workflow.py) checks that the SHA is full and that the version comment names a release
 # in CHANGELOG.md.
 #
-# The sticky comment: this review uses the default comment marker, <!-- REVIEW_HOST_REPORT -->. The release it pins predates
-# the comment-key input, so it cannot use any other marker. The self-test reviews run the pull request's own code, which has
-# comment-key, and set comment-key: self-test, so the two reviews keep a comment each instead of replacing each other's. The
-# pinned release also takes any bot comment that contains the old report title "EIP Review Report" for its own, so a keyed
-# comment never carries that text (its report title reads "EIP review (self-test)").
+# The sticky comment: this review uses the default comment marker, <!-- REVIEW_HOST_REPORT -->, and sets no comment-key. The
+# self-test reviews run the pull request's own code and set comment-key: self-test, so the two reviews keep a comment each
+# instead of replacing each other's. Since 1.8.0 a review edits or deletes only a github-actions comment whose first line is
+# its own marker; a review without a key also adopts an old-layout github-actions comment that has the report title
+# "EIP Review Report" and no marker at all (docs/releasing.md, "EIP reviews itself with its newest release").
 #
 # Protection: a pull request runs its own copy of this file, so it could change the pin or drop the review. A push ruleset on
 # .github/workflows/** (or code owner review of that path) is the control that stops a pull request from rewriting its reviewer.
