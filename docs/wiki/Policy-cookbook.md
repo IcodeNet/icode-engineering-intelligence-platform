@@ -709,6 +709,8 @@ The template, the catalogue and the trust boundary are in [EIP commands](../eip-
 
 The gate fails when the worst active finding is at or above `failThreshold`. Both the policy and the workflow must be set to block (see [Adoption 2](Adoption-2-Enforce.md)).
 
+One exception: a finding of a [PR hygiene](#pr-hygiene) rule in `error` mode (`prHygiene.<rule>.mode: error`) blocks a gating run whatever its severity and whatever `failThreshold` is, and `newFindingsOnly` does not exempt it. It still does not block under an advisory gate (`advisoryOnly: true`, or the workflow input `advisory-only: true`), when it is suppressed, or when `plugins.PrHygiene.advisoryOnly` is `true`. A rule in `warning` mode never blocks. `findings.json` marks an `error` mode finding with `blocksAtAnySeverity: true` ([Findings that block at any severity](../artefact-schemas.md#findings-that-block-at-any-severity)).
+
 Advisory rollout:
 
 ```yaml
@@ -851,17 +853,17 @@ businessContext:
 
 ## PR hygiene
 
-`prHygiene` holds rules about the pull request itself: its title, its description and a linked issue or work item. Each rule is off until its `enabled` is `true`, so a policy without the section, or with a rule left out, reports nothing.
+`prHygiene` holds rules about the pull request itself: its title, its description and a linked issue or work item. Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
 
 ```yaml
 prHygiene:
   title:
-    enabled: true
+    mode: error
     minLength: 12
     pattern: '^(feat|fix|docs|chore|refactor|test|ci)(\([a-z0-9-]+\))?!?: .+'
     severity: Minor
   description:
-    enabled: true
+    mode: warning
     minLength: 40
     requiredLines:
       - '## Summary'
@@ -869,22 +871,39 @@ prHygiene:
       - '- [x] No secrets or personal data in the diff'
     severity: Minor
   linkedWorkItem:
-    enabled: true
+    mode: off
     patterns: ['ACME-[0-9]+']
     severity: Major
 ```
 
+#### Modes
+
+`mode` says whether a rule runs and whether its findings can block a merge:
+
+| Mode | What it does |
+|------|--------------|
+| `off` | The rule does not run and has no row in the [Pre-merge checks](#pre-merge-checks) table. |
+| `warning` | The rule runs. Its findings are advisory: they are reported but never block a merge, whatever their severity (`advisoryOnly: true` in `findings.json`). |
+| `error` | The rule runs. Its findings block a gating run whatever their severity, so `severity` only sets how they are shown. `gate.failThreshold` (the lowest severity that fails the run) and `gate.newFindingsOnly` (which lets a finding already in the baseline pass) do not apply to them. Under an advisory gate nothing blocks ([Advisory versus gating](#advisory-versus-gating)). |
+
+Write the value in lower case; the loader and the [policy schema](../../review-host/policy/policy.schema.json) also accept other letter case, such as `Error`. A value that is not `off`, `warning` or `error` is reported as an Info `EIP-Config` note (EIP's note about its own setup, which never blocks) and ignored, so `enabled` decides instead.
+
+**Without `mode`.** A policy written before `mode` keeps working: `enabled: true` runs the rule and its findings gate by their `severity`, like other deterministic findings; `enabled: false`, or no `enabled`, is the same as `off`. When a rule sets both and they disagree (for example `mode: error` with `enabled: false`), `mode` wins and an Info `EIP-Config` note names the conflict. Set only `mode` in the policy layer you own: an `enabled` may come from the base or the organisation policy, and it is read only when no layer sets `mode`. An organisation policy can lock a mode, for example `prHygiene.title.mode` ([Lock the mode of a pull request rule](Organisation-policy.md#lock-the-mode-of-a-pull-request-rule)).
+
 | Key | Meaning | Default |
 |-----|---------|---------|
-| `title.enabled` | Turns the title rule on. | `false` |
+| `title.mode` | `off`, `warning` or `error`; see [Modes](#modes). | Not set, so `title.enabled` applies |
+| `title.enabled` | Turns the title rule on when `mode` is not set; its findings then gate by `title.severity`. | `false` |
 | `title.minLength` | Fewest characters of the trimmed title, from 0 to 2000. `0` checks no length. | `10` |
 | `title.pattern` | A .NET regular expression the title must match, at most 500 characters. It is case-sensitive; start it with `(?i)` to ignore case. | None |
 | `title.severity` | `Info`, `Minor`, `Major` or `Blocker`, in any case. | `Minor` |
-| `description.enabled` | Turns the description rule on. An empty description is then a finding. | `false` |
+| `description.mode` | As `title.mode`. | Not set, so `description.enabled` applies |
+| `description.enabled` | Turns the description rule on when `mode` is not set. An empty description is then a finding. | `false` |
 | `description.minLength` | Fewest characters of the trimmed description, from 0 to 2000. `0` checks only that it is not empty. | `20` |
 | `description.requiredLines` | Headings or checkbox lines the description must hold, at most 20 of 200 characters. | None |
 | `description.severity` | As `title.severity`. | `Minor` |
-| `linkedWorkItem.enabled` | Turns the linked work item rule on. | `false` |
+| `linkedWorkItem.mode` | As `title.mode`. | Not set, so `linkedWorkItem.enabled` applies |
+| `linkedWorkItem.enabled` | Turns the linked work item rule on when `mode` is not set. | `false` |
 | `linkedWorkItem.patterns` | More reference forms, as .NET regular expressions, at most 10 of 500 characters. | None |
 | `linkedWorkItem.severity` | As `title.severity`. | `Minor` |
 
@@ -906,15 +925,15 @@ How the rules read the pull request:
 - **Required lines.** A line of the description matches an entry when the two are equal after trimming, case ignored, so `## summary` matches `## Summary` and `### Summary` does not. An entry written as an unticked checkbox (`- [ ] Tests added`) matches a box with the same text, ticked or not, after any of the bullets `-`, `*` and `+`; an entry written ticked (`- [x] Tests added`) matches only a ticked box.
 - **Work item references.** The built-in forms are those of `WorkItemLinkage`: `#123`, `acme-co/acme-orders-web#123` (both also after a closing keyword such as `Closes` or `Fixes`) and the Azure DevOps `AB#123`, and also a closing keyword followed by an issue URL (`Fixes https://github.com/acme-co/acme-orders-web/issues/12`). Any `#` followed by digits counts, wherever it is in the title or the description. `linkedWorkItem.patterns` adds forms, such as the keys of another tracker.
 - **Regular expressions.** Each pattern has a 250 ms match timeout. A title pattern that times out counts as not matching, a work item pattern that times out counts as no match, and each adds an Info `EIP-Config` note.
-- **Configuration problems.** A `minLength` that is not a whole number from 0 to 2000, an unknown `severity`, an empty, over-long or invalid pattern and an empty or over-long required line are Info `EIP-Config` findings; the default is used or the entry is skipped, and the rule still runs.
-- **Pipeline.** Findings carry `SourcePlugin: PrHygiene` and gate by `gate.failThreshold` like the other deterministic checks. They appear in `findings.json`, `report.md` and the pull request comment and have fingerprints. Like the other findings that have no file, they are not in `results.sarif`, so Code Scanning does not annotate them. `plugins.PrHygiene.advisoryOnly: true` keeps them out of the gate, and a policy suppression with `rule: PrHygiene-Title` (no `file`) suppresses the title findings.
+- **Configuration problems.** A `mode` that is not `off`, `warning` or `error`, a `mode` that disagrees with `enabled`, a `minLength` that is not a whole number from 0 to 2000, an unknown `severity`, an empty, over-long or invalid pattern and an empty or over-long required line are Info `EIP-Config` findings; the default is used or the entry is skipped, and the rule still runs.
+- **Pipeline.** Findings carry `SourcePlugin: PrHygiene`. How they gate depends on the [mode](#modes): `warning` never blocks, `error` blocks at any severity, and a rule turned on with `enabled` and no `mode` gates by `gate.failThreshold` like the other deterministic checks. They appear in `findings.json`, `report.md` and the pull request comment and have fingerprints. Like the other findings that have no file, they are not in `results.sarif`, so Code Scanning does not annotate them. `plugins.PrHygiene.advisoryOnly: true` keeps them out of the gate, and a policy suppression with `rule: PrHygiene-Title` (no `file`) suppresses the title findings.
 - **Overlay.** A `prHygiene` section in your repository policy replaces the whole base section, so list every rule you want in your file. The base policy has no `prHygiene` section.
 
 `businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
 
 ### Pre-merge checks
 
-When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`; a rule that is off has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them, adds no finding and is on by default.
+When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
 
 ```yaml
 report:
@@ -925,8 +944,8 @@ report:
 | Result | When |
 |--------|------|
 | `pass` | The rule ran and reported nothing. |
-| `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only, not exempt under `gate.newFindingsOnly`) and its severity is at or above `gate.failThreshold`. |
-| `warning` | The rule reported a problem that does not block the merge: below the threshold, under an advisory-only gate or plugin, or suppressed. |
+| `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only), and either the rule is in `error` mode or the finding is not exempt under `gate.newFindingsOnly` and its severity is at or above `gate.failThreshold`. |
+| `warning` | The rule reported a problem that does not block the merge: the rule is in `warning` mode, the finding is below the threshold, the gate or the plugin is advisory only, or the finding is suppressed. |
 | `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. |
 
 - **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.

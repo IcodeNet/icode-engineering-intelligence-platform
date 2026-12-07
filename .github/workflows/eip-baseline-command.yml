@@ -90,6 +90,7 @@ jobs:
       status: ${{ steps.check.outputs.status }}
       suppressed: ${{ steps.check.outputs.suppressed }}
       advisory: ${{ steps.check.outputs.advisory }}
+      blocks-any-severity: ${{ steps.check.outputs.blocks-any-severity }}
       message: ${{ steps.check.outputs.message }}
 
     steps:
@@ -222,5 +223,6 @@ jobs:
           EIP_STATUS: ${{ needs.check.outputs.status }}
           EIP_SUPPRESSED: ${{ needs.check.outputs.suppressed }}
           EIP_ADVISORY: ${{ needs.check.outputs.advisory }}
+          EIP_BLOCKS_ANY_SEVERITY: ${{ needs.check.outputs.blocks-any-severity }}
           EIP_MESSAGE: ${{ needs.check.outputs.message }}
         run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py explain

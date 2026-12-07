@@ -4,9 +4,9 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
-| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.6 |
+| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
 | `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.8 |
-| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.6 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.0 |
 | `repo-health-week.json` | The numbers of one weekly repo health report (scores, recommended actions, delivery flow, blockages, quality and stability, repeated issues and hotspots, file checks, and the earlier weeks the trends were read from), uploaded as the `repo-health-week` artefact of the repo health workflow and kept in the issue as a hidden block ([The repo health week document](repo-health-week.md)) | [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json) | 1.5 |
@@ -25,11 +25,11 @@ The sets of values that the descriptions list (severities, statuses, reason code
 
 The schemas describe the files exactly as the Review Host writes them, so the casing differs between files and, inside `findings.json`, between properties.
 
-- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix` and `decidedBy` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
+- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix`, `decidedBy`, `secret` and `blocksAtAnySeverity` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
 - `run-summary.json`: every property is PascalCase, at every level.
 - `routing.json`, `baseline.json` and `dashboard-record.json`: lower camel case.
 
-Property names are case-sensitive in the schemas. A property that does not apply is written as `null`, not left out, except `fix` (only when a finding has a fix) and `suggestions` (only when the policy sets `review.suggestions.enabled`). The schemas allow `null` where the writer can write it and list as `required` only what every run writes.
+Property names are case-sensitive in the schemas. A property that does not apply is written as `null`, not left out, except `fix` (only when a finding has a fix), `decidedBy`, `secret` and `blocksAtAnySeverity` (only when they apply, as their sections below say) and `suggestions` (only when the policy sets `review.suggestions.enabled`). The schemas allow `null` where the writer can write it and list as `required` only what every run writes.
 
 ## Versioning
 
@@ -68,6 +68,14 @@ A finding from a dedicated secret scanner that is read through [SARIF ingest](wi
 - no fix is written on its line, and no suggestion is posted for it.
 
 A reader of 1.5 or earlier does not see `secret` and treats the finding as an ordinary ingested finding.
+
+## Findings that block at any severity
+
+A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true in `findings.json` (since 1.7). The pull request rules are the `prHygiene` rules `title`, `description` and `linkedWorkItem` ([PR hygiene](wiki/Policy-cookbook.md#pr-hygiene)); `error` mode means the policy sets `prHygiene.<rule>.mode: error`. `blocksAtAnySeverity` is present only when it is true and is a boolean.
+
+Such a finding fails a gating run whatever its severity: the severity test against `gate.failThreshold` (the lowest severity that fails the run) and the `gate.newFindingsOnly` exemption (which lets a finding already in the baseline pass) do not apply to it. It still does not block when the gate is advisory, when the finding is suppressed, or when `advisoryOnly` is true (for example `plugins.PrHygiene.advisoryOnly: true`). A finding of a rule in `warning` mode has `advisoryOnly` true instead and never blocks.
+
+A reader of 1.6 or earlier does not see `blocksAtAnySeverity`. To tell whether a finding blocked the run, read `run-summary.json` (the gate result) rather than comparing `severity` with the threshold.
 
 ## Code Scanning annotations
 

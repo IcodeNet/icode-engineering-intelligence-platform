@@ -298,7 +298,7 @@ jobs:
           expected = os.environ["EXPECTED_COMMIT"]
           findings = json.load(open("artefacts/findings.json"))
           summary = json.load(open("artefacts/run-summary.json"))
-          assert findings["schemaVersion"] == "1.6", findings["schemaVersion"]
+          assert findings["schemaVersion"] == "1.7", findings["schemaVersion"]
           for f in findings["findings"]:
               assert "sourcePlugin" in f and isinstance(f["advisoryOnly"], bool), f"finding {f.get('id', f.get('Id'))}: missing sourcePlugin or advisoryOnly"
               # Schema 1.5: decidedBy appears only on a finding that a recorded dismissal suppresses.

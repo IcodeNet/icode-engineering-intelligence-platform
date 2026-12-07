@@ -83,7 +83,7 @@ public static class PolicyExplainer
             OrgPolicyLayer.ReadLayer(composition.BasePolicyPath, "base", ref unread),
             composition.OrgPolicy?.Policy,
             OrgPolicyLayer.ReadLayer(composition.FullRepoPolicyPath, "repository", ref unread),
-            composition.OrgPolicy?.Locked ?? Array.Empty<string>());
+            composition.OrgPolicy != null ? OrgPolicyLayer.EffectiveLocks(composition.OrgPolicy.Locked) : Array.Empty<string>());
 
         var gate = PolicyLoader.LoadGate(effectivePath);
         var orgBlocksRun = composition.OrgPolicy != null
@@ -141,6 +141,9 @@ public static class PolicyExplainer
         sb.Append(gate.AdvisoryOnly
             ? "  The policy is advisory: no finding fails the job.\n"
             : $"  The policy gates: the job fails when the worst active finding is {gate.FailThreshold} or above (the workflow input advisory-only must be false too).\n");
+        var errorModeRules = PolicyLoader.LoadPrHygiene(effectivePath).ErrorModeRuleKeys;
+        if (!gate.AdvisoryOnly && errorModeRules.Count > 0)
+            sb.Append("  Pull request rules in error mode also fail the job at any severity, whatever failThreshold is: ").Append(string.Join(", ", errorModeRules)).Append('\n');
         sb.Append('\n');
 
         // Test expectation.

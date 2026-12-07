@@ -70,6 +70,9 @@ public sealed record ReviewRunConfiguration
     /// <summary>The gate of the policy.</summary>
     public GateConfig Gate { get; init; } = new();
 
+    /// <summary>The policy keys of the pull request rules in <c>error</c> mode (<see cref="PrHygieneConfig.ErrorModeRuleKeys"/>), whose findings fail a gating run at any severity.</summary>
+    public IReadOnlyList<string> ErrorModeRules { get; init; } = [];
+
     /// <summary>The workflow run id (<c>GITHUB_RUN_ID</c>).</summary>
     public string? RunId { get; init; }
 }
@@ -173,6 +176,8 @@ public static class ReviewDetailsMarkdown
             : $"fails on {gate.FailThreshold} or above";
         if (gate.NewFindingsOnly)
             gateText += "; new findings only";
+        if (!gate.AdvisoryOnly && config.ErrorModeRules.Count > 0)
+            gateText += $"; also fails on any finding of {string.Join(", ", config.ErrorModeRules.Select(Span))} (pull request rules in error mode, which block at any severity)";
         lines.Add($"- Gate: {gateText}");
         lines.Add($"- Run id: {(string.IsNullOrWhiteSpace(config.RunId) ? "—" : Span(config.RunId))}");
         return lines;

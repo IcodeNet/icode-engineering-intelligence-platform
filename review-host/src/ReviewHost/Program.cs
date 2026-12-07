@@ -374,6 +374,7 @@ if (PolicyLoader.LoadReportReviewDetails(effectivePolicyPath).Enabled)
             AiProvider = aiAudit.Provider ?? aiAuditConfig.Provider,
             AiModel = aiAudit.Model ?? aiAuditConfig.Model,
             Gate = gate,
+            ErrorModeRules = PolicyLoader.LoadPrHygiene(effectivePolicyPath).ErrorModeRuleKeys,
             RunId = metadata.RunId
         },
         pathsConfig.Exclude,
@@ -489,7 +490,8 @@ if (orgBlocksRun)
 
 if (!passed)
 {
-    Console.Error.WriteLine($"EIP gate failed: worst severity >= {gate.FailThreshold}");
+    // A PrHygiene rule in error mode blocks at any severity, so the line names the rules that blocked, and the threshold only when a finding blocked by severity.
+    Console.Error.WriteLine(GateLogic.FailureMessage(findings, gate, advisoryOnlyPlugins, ReviewHost.Skills.PrHygieneSkill.PolicyKeyOfRule));
     return 1;
 }
 

@@ -83,7 +83,7 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
         for name, output in (("EIP_PR_NUMBER", "pr"), ("EIP_FINGERPRINT", "fingerprint"), ("EIP_HEAD_SHA", "head-sha"),
                              ("EIP_EXPLAIN_KEY", "explain-key"), ("EIP_SEVERITY", "severity"), ("EIP_FILE", "file"),
                              ("EIP_LINE", "line"), ("EIP_STATUS", "status"), ("EIP_SUPPRESSED", "suppressed"),
-                             ("EIP_ADVISORY", "advisory"), ("EIP_MESSAGE", "message")):
+                             ("EIP_ADVISORY", "advisory"), ("EIP_BLOCKS_ANY_SEVERITY", "blocks-any-severity"), ("EIP_MESSAGE", "message")):
             expected[name] = f"${{{{ needs.check.outputs.{output} }}}}"
             self.assertEqual(JOBS["check"]["outputs"][output], f"${{{{ steps.check.outputs.{output} }}}}")
         self.assertEqual(step["env"], expected)

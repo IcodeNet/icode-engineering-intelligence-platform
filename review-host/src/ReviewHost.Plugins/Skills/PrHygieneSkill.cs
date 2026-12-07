@@ -24,6 +24,15 @@ public sealed class PrHygieneSkill : IReviewSkill
     /// <summary>Rule of the linked work item finding.</summary>
     public const string WorkItemRule = "PrHygiene-WorkItem";
 
+    /// <summary>The policy key of a PrHygiene rule id, for messages (<c>PrHygiene-Title</c> is <c>prHygiene.title</c>); null for any other rule.</summary>
+    public static string? PolicyKeyOfRule(string rule) => rule switch
+    {
+        TitleRule => "prHygiene.title",
+        DescriptionRule => "prHygiene.description",
+        WorkItemRule => "prHygiene.linkedWorkItem",
+        _ => null
+    };
+
     // The finding ids below are also written as literals in the checks, where the rule catalogue scan of /eip explain reads them; PreMergeChecksTests checks that the two agree.
     /// <summary>Finding id: the title is shorter than <c>prHygiene.title.minLength</c>.</summary>
     public const string TitleTooShortId = "PrHygiene-TitleTooShort";
@@ -51,8 +60,9 @@ public sealed class PrHygieneSkill : IReviewSkill
         if (string.IsNullOrEmpty(context.PolicyPath))
             return [];
         var config = PolicyLoader.LoadPrHygiene(context.PolicyPath);
+        // With every rule off there is nothing to check, but a mode that cannot be read (which leaves its rule off) is still reported.
         if (!config.AnyEnabled)
-            return [];
+            return ConfigFindings.FromWarnings(config.Warnings).ToList();
 
         var warnings = new List<string>(config.Warnings);
         var findings = new List<Finding>();
@@ -82,7 +92,7 @@ public sealed class PrHygieneSkill : IReviewSkill
     private static void CheckTitle(PrTitleRule rule, string title, List<Finding> findings, List<string> warnings)
     {
         if (rule.MinLength > 0 && title.Length < rule.MinLength)
-            findings.Add(Make("PrHygiene-TitleTooShort", TitleRule, rule.Severity,
+            findings.Add(Make("PrHygiene-TitleTooShort", TitleRule, rule.Severity, rule.Mode,
                 $"The pull request title has {title.Length} characters; the policy asks for at least {rule.MinLength}.",
                 "Write a title that says what the change does."));
 
@@ -99,7 +109,7 @@ public sealed class PrHygieneSkill : IReviewSkill
                 matches = false;
             }
             if (!matches)
-                findings.Add(Make("PrHygiene-TitlePattern", TitleRule, rule.Severity,
+                findings.Add(Make("PrHygiene-TitlePattern", TitleRule, rule.Severity, rule.Mode,
                     "The pull request title does not match the title pattern of the policy (prHygiene.title.pattern).",
                     "Rename the pull request to follow the title convention of the repository."));
         }
@@ -109,13 +119,13 @@ public sealed class PrHygieneSkill : IReviewSkill
     {
         if (body.Length == 0)
         {
-            findings.Add(Make("PrHygiene-DescriptionEmpty", DescriptionRule, rule.Severity,
+            findings.Add(Make("PrHygiene-DescriptionEmpty", DescriptionRule, rule.Severity, rule.Mode,
                 "The pull request description is empty.",
                 "Describe what the change does and why, and how it was tested."));
         }
         else if (rule.MinLength > 0 && body.Length < rule.MinLength)
         {
-            findings.Add(Make("PrHygiene-DescriptionTooShort", DescriptionRule, rule.Severity,
+            findings.Add(Make("PrHygiene-DescriptionTooShort", DescriptionRule, rule.Severity, rule.Mode,
                 $"The pull request description has {body.Length} characters; the policy asks for at least {rule.MinLength}.",
                 "Describe what the change does and why, and how it was tested."));
         }
@@ -126,7 +136,7 @@ public sealed class PrHygieneSkill : IReviewSkill
         foreach (var required in rule.RequiredLines)
         {
             if (!lines.Any(line => LineMatches(required, line)))
-                findings.Add(Make("PrHygiene-DescriptionMissingLine", DescriptionRule, rule.Severity,
+                findings.Add(Make("PrHygiene-DescriptionMissingLine", DescriptionRule, rule.Severity, rule.Mode,
                     $"The pull request description lacks the line '{PolicyLoader.SanitiseForMessage(required)}' that the policy requires.",
                     "Add the line from the pull request template to the description."));
         }
@@ -148,7 +158,7 @@ public sealed class PrHygieneSkill : IReviewSkill
                 warnings.Add($"prHygiene.linkedWorkItem.patterns: pattern number {i + 1} timed out; it counts as no match");
             }
         }
-        findings.Add(Make("PrHygiene-NoWorkItem", WorkItemRule, rule.Severity,
+        findings.Add(Make("PrHygiene-NoWorkItem", WorkItemRule, rule.Severity, rule.Mode,
             "The pull request title and description reference no issue or work item.",
             "Link the issue or work item, for example 'Closes #123' or 'AB#456'."));
     }
@@ -207,7 +217,12 @@ public sealed class PrHygieneSkill : IReviewSkill
         return sb.ToString().Replace("\r\n", "\n");
     }
 
-    private static Finding Make(string id, string rule, Severity severity, string message, string suggestion) => new()
+    /// <summary>
+    /// One finding of a rule. The rule's mode decides how it gates: <see cref="PrCheckMode.Warning"/> marks it <see cref="Finding.Advisory"/>, so it never blocks;
+    /// <see cref="PrCheckMode.Error"/> marks it <see cref="Finding.BlocksAtAnySeverity"/>, so it blocks a gating run whatever <c>gate.failThreshold</c> is;
+    /// <see cref="PrCheckMode.BySeverity"/> (no <c>mode</c> key) leaves both false, so it gates by its severity.
+    /// </summary>
+    internal static Finding Make(string id, string rule, Severity severity, PrCheckMode mode, string message, string suggestion) => new()
     {
         Id = id,
         Severity = severity,
@@ -216,6 +231,8 @@ public sealed class PrHygieneSkill : IReviewSkill
         Suggestion = suggestion,
         File = "",
         Category = Category,
-        Confidence = 1.0
+        Confidence = 1.0,
+        Advisory = mode == PrCheckMode.Warning,
+        BlocksAtAnySeverity = mode == PrCheckMode.Error
     };
 }
