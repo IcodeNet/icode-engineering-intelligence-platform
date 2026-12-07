@@ -72,7 +72,7 @@ jobs:
           fi
 
       - name: Checkout the scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .github/scripts
@@ -87,7 +87,7 @@ jobs:
 
       - name: Upload the results
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-live-verify-result-release
           path: ${{ runner.temp }}/eip-live-verify/results/
@@ -105,7 +105,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout the scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .github/scripts
@@ -121,7 +121,7 @@ jobs:
 
       - name: Upload the results
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-live-verify-result-reports
           path: ${{ runner.temp }}/eip-live-verify/results/
@@ -138,7 +138,7 @@ jobs:
       security-events: read
     steps:
       - name: Checkout the scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .github/scripts
@@ -151,7 +151,7 @@ jobs:
 
       - name: Upload the results
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-live-verify-result-code-scanning
           path: ${{ runner.temp }}/eip-live-verify/results/
@@ -169,7 +169,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout the scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .github/scripts
@@ -182,7 +182,7 @@ jobs:
 
       - name: Upload the results
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-live-verify-result-pr-artefacts
           path: ${{ runner.temp }}/eip-live-verify/results/
@@ -199,7 +199,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout the scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .github/scripts
@@ -219,7 +219,7 @@ jobs:
 
       - name: Upload the summary
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-live-verify
           path: ${{ runner.temp }}/eip-live-verify/out/

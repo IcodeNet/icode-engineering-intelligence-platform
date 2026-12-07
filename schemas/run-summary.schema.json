@@ -916,7 +916,7 @@
       "type": "object",
       "properties": {
         "Id": {
-          "description": "The check id, the short fixed name of the check: title (the rule prHygiene.title), description (prHygiene.description), linked-work-item (prHygiene.linkedWorkItem) or linked-issue (prHygiene.linkedIssue).",
+          "description": "The check id, the short fixed name of the check: title (the policy rule prHygiene.title), description (prHygiene.description), linked-work-item (prHygiene.linkedWorkItem) or linked-issue (prHygiene.linkedIssue). Lower-case letters, digits and hyphens.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },

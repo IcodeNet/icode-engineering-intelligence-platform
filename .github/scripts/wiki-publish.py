@@ -25,11 +25,19 @@ What the script does:
     Every symbolic link in the checkout is removed first, so a write never goes through one to a file outside the
     checkout. The .git folder of the checkout is never touched.
 
-Limits: these links keep their repository form and may not work in the wiki:
+Limits: the script reads Markdown more simply than GitHub does, so in these cases a link keeps its repository form and
+may not work in the wiki, or a link shown as code changes:
   - links in HTML (<a href>, <img src>), links that span more than one line, and link targets with a space or a ")" that
     are not written inside <...>: they are not rewritten;
-  - a link inside a fenced code block (``` or ~~~) that is indented by 4 or more spaces, as a code block inside a list item
-    often is: the script does not see the block as code, so the link is rewritten and the code shown in the wiki changes;
+  - inside a list item, including an item of a nested list, a link inside a fenced code block (``` or ~~~) whose fence is
+    indented by 4 or more spaces: the script does not see the block as code, so the link is rewritten and the code shown in
+    the wiki changes. Outside a list, a block indented by 4 or more spaces is an indented code block and is kept;
+  - a link in inline code that continues onto the next line: code spans are found one line at a time, so the link is
+    rewritten;
+  - a backtick escaped with a backslash is read as the start of inline code, so a real link between it and a later
+    backtick on the same line is not rewritten;
+  - after either of the two cases above, the later backticks on the line pair one along (a closing backtick is read as
+    an opening one), so a real link between two later pieces of inline code on that line is not rewritten either;
   - a reference-style image (![text][label] with its target on a [label]: line): the [label]: line becomes a blob link (the
     GitHub page of the file) instead of a raw link (the file itself), so the image does not show.
 

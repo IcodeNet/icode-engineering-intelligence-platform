@@ -70,7 +70,7 @@ jobs:
           python3 -I -c 'import json; json.load(open("scan-out/results.sarif"))'
 
       - name: Upload the synthetic scanner artefact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selftest-scan
           path: scan-out/results.sarif
@@ -450,7 +450,7 @@ jobs:
       pull-requests: read      # list the pull request files for the caller-workflow-changed check
     steps:
       - name: Checkout PR merge ref
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
@@ -614,7 +614,7 @@ jobs:
       actions: read            # list the released review's runs and download its findings artefact
     steps:
       - name: Checkout PR merge ref
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
           fetch-depth: 0
@@ -672,7 +672,7 @@ jobs:
 
       - name: Upload the differential summary
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-differential-summary
           path: |

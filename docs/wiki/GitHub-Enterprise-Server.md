@@ -21,7 +21,7 @@ EIP has not been run on a GitHub Enterprise Server (GHES) instance. This page sa
 | Build provenance of a prebuilt binary | Not available: `gh` 2.89.0 refuses GHES for attestation verification, so the run stops. See the next section. |
 | Sticky comment, risk label, reviewer requests | Not verified. They use the run's token against the API of the instance. |
 | SARIF upload to Code Scanning | Not verified. The step continues on error when Code Scanning is unavailable, and the review itself is not affected. |
-| Third-party actions the workflow uses (checkout, artefact upload and download, .NET setup, SARIF upload) | Not verified. The workflow pins them by commit SHA. On GHES they must be available on the instance at those SHAs, for example in a synchronised copy of the actions. Whether your GHES version supports the artefact actions at the pinned versions is not confirmed. |
+| Third-party actions the workflow uses (checkout, artefact upload and download, .NET setup, SARIF upload) | Not verified. The workflow pins them by commit SHA. On GHES they must be available on the instance at those SHAs, for example in a synchronised copy of the actions. The pinned `actions/setup-dotnet`, `actions/upload-artifact` and `actions/github-script` run on Node.js 24, so the runner must be Actions Runner [v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1) or later. The upstream pages of `actions/upload-artifact` and `actions/download-artifact` say that their version 4 and later are not supported on GHES, so the artefact steps may fail there. |
 | Calling the workflow from a repository on the instance | Not verified. The workflow file must be on the instance (the mirror), and your organisation's policy must allow the reusable workflow and the actions it uses. |
 
 ## Build provenance on GHES
@@ -63,7 +63,7 @@ Pass `eip-repo-token` only when the run's own token cannot read the mirror. Use 
 
 ## Runner requirements
 
-The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, a Linux operating system, and for a source build access to the .NET download host or a runner image with .NET 10. A prebuilt binary also needs the GitHub CLI (`gh`). See [Self-hosted runners](../cross-repo-consumption.md#self-hosted-runners).
+The runner needs `bash`, `git`, `jq`, `python3`, `tar` and `curl`, a Linux operating system, and for a source build access to the .NET download host or a runner image with .NET 10. A prebuilt binary also needs the GitHub CLI (`gh`). The pinned `actions/checkout` runs on Node.js 24, the JavaScript runtime of GitHub Actions, so the runner must be Actions Runner [v2.327.1](https://github.com/actions/runner/releases/tag/v2.327.1) or later. See [Self-hosted runners](../cross-repo-consumption.md#self-hosted-runners).
 
 ## Other EIP workflows
 

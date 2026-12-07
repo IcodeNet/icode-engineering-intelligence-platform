@@ -67,7 +67,7 @@ jobs:
 
       # The release under test, by its tag; its commit (eip-ref) is passed to every later job, which checks out exactly that commit.
       - name: Checkout the release under test
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.eip-version }}
           path: .eip-repo
@@ -84,7 +84,7 @@ jobs:
 
       # The harness (eip-fix-self-test.py) comes from this run's commit on the default branch.
       - name: Checkout the self-test harness
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .eip-harness
           sparse-checkout: .github/scripts
@@ -171,7 +171,7 @@ jobs:
     steps:
       # The EIP repository at the release commit, only for the scripts (and in propose EIP's base policy).
       - name: Checkout the EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ needs.fixture.outputs.eip-ref }}
@@ -216,7 +216,7 @@ jobs:
     steps:
       # The EIP repository at the release commit, only for the scripts (and in propose EIP's base policy).
       - name: Checkout the EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ needs.fixture.outputs.eip-ref }}
@@ -263,7 +263,7 @@ jobs:
 
       - name: Claim the head commit and finding set
         if: ${{ steps.prepare.outputs.outcome == 'ready' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.prepare.outputs.claim-name }}
           path: ${{ runner.temp }}/eip-fix/claim.txt
@@ -274,7 +274,7 @@ jobs:
       # The pull request's head commit, read as data only. No credential is kept and nothing in it is run.
       - name: Checkout the pull request head as data
         if: ${{ steps.prepare.outputs.outcome == 'ready' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.head-sha }}
           path: head
@@ -299,7 +299,7 @@ jobs:
       - name: Upload fix-proposals.json
         id: upload
         if: ${{ steps.propose.outputs.outcome == 'proposed' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-released-fix-proposals
           path: ${{ runner.temp }}/eip-fix-out/fix-proposals.json
@@ -308,7 +308,7 @@ jobs:
 
       - name: Upload fix-summary.json
         if: ${{ steps.propose.outputs.outcome == 'proposed' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eip-released-fix-summary
           path: ${{ runner.temp }}/eip-fix-out/fix-summary.json
@@ -327,7 +327,7 @@ jobs:
     steps:
       # The EIP repository at the release commit, only for the scripts (and in propose EIP's base policy).
       - name: Checkout the EIP scripts
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: IcodeNet/icode-engineering-intelligence-platform
           ref: ${{ needs.fixture.outputs.eip-ref }}
@@ -373,7 +373,7 @@ jobs:
       pull-requests: read    # read the review comments and the reply on the fixture pull request
     steps:
       - name: Checkout the self-test harness
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .eip-harness
           sparse-checkout: .github/scripts
@@ -407,7 +407,7 @@ jobs:
       pull-requests: write   # close the fixture pull request
     steps:
       - name: Checkout the self-test harness
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .eip-harness
           sparse-checkout: .github/scripts

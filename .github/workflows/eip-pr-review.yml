@@ -387,7 +387,7 @@ jobs:
           fi
 
       - name: Checkout PR merge ref
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request run reviews the merge ref; a merge queue run reviews the merge group's own head commit.
           ref: ${{ github.event.pull_request.number != null && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.event.merge_group.head_sha }}
@@ -577,7 +577,7 @@ jobs:
       # --- Review Host path (when eip-ref set) ---
       - name: Checkout EIP (Review Host)
         if: ${{ inputs.eip-ref != '' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -653,7 +653,7 @@ jobs:
       # eip-ref is empty on this path (the engine check enforces it), so the checkout takes the EIP default branch.
       - name: Checkout EIP (scripts for bootstrap path)
         if: ${{ inputs.engine == 'bootstrap' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -686,7 +686,7 @@ jobs:
 
       - name: Setup .NET
         if: ${{ inputs.eip-ref != '' && inputs.eip-version == '' }}
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
 
@@ -847,7 +847,7 @@ jobs:
       - name: Checkout organisation policy
         id: orgcheckout
         if: ${{ steps.orgvalidate.outcome == 'success' }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.org-policy-repo }}
           ref: ${{ inputs.org-policy-ref }}
@@ -1002,7 +1002,7 @@ jobs:
       # upload artefacts even when job fails (so failed runs still leave findings/report for inspection)
       - name: Upload findings artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-findings
           path: findings.json
@@ -1011,7 +1011,7 @@ jobs:
 
       - name: Upload report artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-report
           path: report.md
@@ -1021,7 +1021,7 @@ jobs:
       # optional routing.json (suggested reviewers from CODEOWNERS)
       - name: Upload routing artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-routing
           path: routing.json
@@ -1031,7 +1031,7 @@ jobs:
       # run-summary.json for dashboards and n8n
       - name: Upload run-summary artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-run-summary
           path: run-summary.json
@@ -1041,7 +1041,7 @@ jobs:
       # dashboard-record.json: one compact record of the run for dashboards (docs/dashboard-record.md)
       - name: Upload dashboard-record artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-dashboard-record
           path: dashboard-record.json
@@ -1051,7 +1051,7 @@ jobs:
       # Upload SARIF to GitHub Code Scanning (only for Review Host path, not forks)
       - name: Upload SARIF artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-sarif
           path: results.sarif
@@ -1072,7 +1072,7 @@ jobs:
       # GitHub API 422: cannot request the PR author as reviewer — we exclude the author from the list.
       - name: Request reviewers from routing.json
         if: ${{ github.event.pull_request.number != null && inputs.request-reviewers == true && github.event.pull_request.head.repo.fork == false && always() }}
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require("fs");
@@ -1137,7 +1137,7 @@ jobs:
       # risk-label false (two reviews on one pull request) leaves the label to the other review.
       - name: Apply EIP risk label to PR
         if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && inputs.risk-label && always() }}
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require("fs");
@@ -1262,7 +1262,7 @@ jobs:
 
       - name: Upload Setup status artifact
         if: ${{ inputs.eip-ref != '' && always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-setup-status
           path: ${{ runner.temp }}/eip-setup-status/
@@ -1273,7 +1273,7 @@ jobs:
         id: setupcomments
         if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && steps.setupstatus.outputs.needs-attention != '' && steps.setupstatus.outputs.needs-attention != '0' && always() }}
         continue-on-error: true
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const list = require(process.env.GITHUB_WORKSPACE + "/.eip-repo/.github/scripts/list-pr-comments.js");
@@ -1299,7 +1299,7 @@ jobs:
         if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && always() }}
         env:
           EIP_COMMENT_KEY: ${{ inputs.comment-key }}
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const upsert = require(process.env.GITHUB_WORKSPACE + "/.eip-repo/.github/scripts/upsert-sticky-comment.js");
@@ -1447,12 +1447,12 @@ jobs:
           echo "EIP runner: ${EIP_RUNNER_OS} ${EIP_RUNNER_ARCH}"
 
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Checkout EIP (Review Host)
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.eip-repository }}
           ref: ${{ inputs.eip-ref }}
@@ -1526,7 +1526,7 @@ jobs:
 
       - name: Setup .NET
         if: ${{ inputs.eip-version == '' }}
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
 
@@ -1571,7 +1571,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload baseline artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-baseline
           path: ${{ runner.temp }}/eip-baseline-out/baseline.json
