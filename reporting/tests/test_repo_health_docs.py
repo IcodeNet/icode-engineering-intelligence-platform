@@ -19,11 +19,15 @@ TEMPLATE = (ROOT / "docs" / "repo-health-template.yml").read_text(encoding="utf-
 WORKFLOW = yaml.safe_load((ROOT / ".github" / "workflows" / "eip-repo-health.yml").read_text(encoding="utf-8"))
 
 
-def load_generator():
-    spec = importlib.util.spec_from_file_location("default_report", REPO_HEALTH / "default_report.py")
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_generator():
+    return load_module("default_report", REPO_HEALTH / "default_report.py")
 
 
 def fenced_blocks(text, lang):
@@ -53,16 +57,33 @@ class ReadmeTests(unittest.TestCase):
         body = "\n".join(line for line in TEMPLATE.splitlines() if not line.startswith("#")).strip() + "\n"
         self.assertEqual(fenced_blocks(section(README, "Set up in two minutes"), "yaml")[0].strip() + "\n", body)
 
-    def test_the_sample_issue_matches_the_generator_on_the_fixture(self):
+    def test_the_sample_issue_matches_the_generator_on_the_fixtures(self):
         module = load_generator()
         report = module.build(ROOT / "reporting" / "tests" / "fixtures" / "acme-orders-web")
         self.assertEqual(report, json.loads((REPO_HEALTH / "sample-report.json").read_text(encoding="utf-8")))
+        flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
+        api = json.loads((ROOT / "reporting" / "tests" / "fixtures" / "repo-health-flow" / "api.json").read_text(encoding="utf-8"))
+        snapshot = flow.collect("acme-co/acme-orders-web", flow.parse_time("2026-11-23T06:17:00Z"),
+                                gh=lambda args: json.dumps(api[args[-1]]).encode(), log=lambda _m: None)
+        body, _ = module.flow_report(report, snapshot, flow.options_from())
+        head = body.split("\n## Delivery flow")[0].split("\n")
         blocks = fenced_blocks(section(README, "What the issue looks like"), "markdown")
-        lines = module.markdown(report).splitlines()
-        self.assertIn(f"**{lines[0][2:]}**", README)
-        self.assertEqual(blocks[0].strip(), "\n".join(lines[1:]).strip())
+        self.assertIn(f"**{head[0][2:]}**", README)
+        self.assertEqual(blocks[0].strip(), "\n".join(head[2:]).strip())
         ci = next(c for c in report["categories"] if c["id"] == "ci")
         self.assertEqual(blocks[1].strip(), module.detail(ci).strip())
+
+    def test_the_score_rules_table_lists_every_rule_with_its_points(self):
+        flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
+        table = section(README, "How the scores are worked out")
+        rows = re.findall(r"^\| (?!Rule|-)(.+?) \| (\d+)(?: each, at most (\d+))? \|$", table, re.M)
+        self.assertEqual([(int(points), int(cap) if cap else None) for _, points, cap in rows],
+                         [(points, flow.RULE_CAPS.get(rule)) for rule, (points, _) in flow.RULES.items()])
+
+    def test_every_stuck_reason_is_documented(self):
+        flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
+        table = section(README, "Why a pull request is stuck")
+        self.assertEqual(sorted(re.findall(r"^\| `([a-z-]+)` \|", table, re.M)), sorted(flow.REASONS))
 
     def test_the_inputs_table_names_every_workflow_input(self):
         inputs = WORKFLOW.get("on", WORKFLOW.get(True))["workflow_call"]["inputs"]

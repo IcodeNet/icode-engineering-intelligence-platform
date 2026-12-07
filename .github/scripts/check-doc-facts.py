@@ -31,7 +31,8 @@ patterns, then compared with what the Markdown pages state:
      routing.json: `ArtifactWriter.SchemaVersion`; run-summary.json:
      `RunSummaryWriter`; baseline.json: `BaselineStore.SchemaVersion`;
      dashboard-record.json: `DashboardRecordWriter.SchemaVersion`; the
-     baseline decisions file: `SCHEMA_VERSION` of eip-baseline-command.py), and
+     baseline decisions file: `SCHEMA_VERSION` of eip-baseline-command.py;
+     repo-health-week.json: `SCHEMA_VERSION` of delivery_flow.py), and
      each `$id` against the file's path in the repository.
   9. The version table of docs/schema-versioning.md: one row per versioned
      artefact (including outcomes.json, delivery.json and the policy file) with
@@ -81,6 +82,7 @@ DECISIONS_WRITER = ".github/scripts/eip-baseline-command.py"
 TREND_AGGREGATE = "reporting/trend/aggregate.py"
 TREND_OUTCOMES = "reporting/trend/outcomes.py"
 TREND_DELIVERY = "reporting/trend/delivery.py"
+REPO_HEALTH_FLOW = "reporting/repo-health/delivery_flow.py"
 POLICY_STARTER = "review-host/src/ReviewHost/PolicyStarter.cs"
 VERSIONING_DOC = "docs/schema-versioning.md"
 SCHEMAS_DOC = "docs/artefact-schemas.md"
@@ -91,6 +93,7 @@ SCHEMA_FILES = {
     "baseline.json": "schemas/baseline.schema.json",
     "baseline-decisions.json": "schemas/baseline-decisions.schema.json",
     "dashboard-record.json": "schemas/dashboard-record.schema.json",
+    "repo-health-week.json": "schemas/repo-health-week.schema.json",
 }
 SCHEMA_ID_BASE = "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/"
 AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
@@ -178,6 +181,7 @@ def schema_versions(root):
         ("delivery.json", TREND_DELIVERY, r'SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
         ("policy.yml", POLICY_STARTER, r'^schemaVersion:\s*"(\d+\.\d+)"'),
         ("baseline-decisions.json", DECISIONS_WRITER, r'^SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
+        ("repo-health-week.json", REPO_HEALTH_FLOW, r'^SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
     ):
         lines = read_lines(root, rel)
         hits = [(n, m.group(1)) for n, line in enumerate(lines, 1) for m in [re.match(pattern, line)] if m]

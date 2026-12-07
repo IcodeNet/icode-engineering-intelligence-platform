@@ -10,8 +10,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read # check out the repository
-  issues: write  # create the label, open the issue, close last week's issue
+  contents: read      # check out the repository
+  pull-requests: read # read pull requests for the delivery flow and blockages
+  actions: read       # read workflow runs: is the default branch failing
+  issues: write       # create the label, open the issue, close last week's issue
 
 jobs:
   repo-health:
