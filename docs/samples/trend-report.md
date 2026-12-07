@@ -113,9 +113,8 @@ Tokens: 31900 in, 5050 out.
 | --- | --- |
 | New | 4 |
 | Existing | 1 |
-| Resolved | 3 |
 
-Totals over 3 runs that compared against a baseline.
+Totals over 3 runs that compared against a baseline (the findings already on the default branch). Each run counts the findings in the files its pull request touched, and a pull request with several runs counts once per run. Findings that pull requests fixed are under Per-finding outcomes.
 
 ## Per-finding outcomes
 

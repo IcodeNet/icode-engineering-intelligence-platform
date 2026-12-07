@@ -590,6 +590,10 @@ def section_ai(runs, options):
 
 
 def section_baseline(runs, options):
+    # Only pull request (and merge queue) runs compare against a baseline, and each checks only the files its pull request touched.
+    # The baseline lists every finding of the default branch, so a run's ResolvedCount also counts baseline findings
+    # in files it did not check. "resolved" keeps that sum for readers of trend-report.json 1.x, is deprecated, and
+    # is not rendered; findings a pull request fixed are in the outcomes section.
     with_baseline = [run.baseline for run in runs if run.baseline]
     return {
         "runs": len(with_baseline),

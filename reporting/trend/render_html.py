@@ -284,8 +284,11 @@ def render(report, title="EIP trend report", repository=None):
             out.append("<h2>Baseline comparison</h2>")
             out.append(table("Findings against the baseline, over {} runs".format(base["runs"]),
                              ["Measure", "Findings"],
-                             [["New", base["new"]], ["Existing", base["existing"]], ["Resolved", base["resolved"]]],
+                             [["New", base["new"]], ["Existing", base["existing"]]],
                              numeric=(1,)))
+            out.append("<p>The baseline is the findings already on the default branch. Each run counts the findings in "
+                       "the files its pull request touched, and a pull request with several runs counts once per run. "
+                       "Findings that pull requests fixed are under per-finding outcomes.</p>")
 
         out += outcomes_html(report["outcomes"])
         out += rule_health_html(report["ruleHealth"], report["outcomes"]["pullRequests"]["seen"] > 0)

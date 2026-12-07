@@ -14,12 +14,20 @@ The trend report shows how a repository's EIP runs change from week to week. It 
 | Top files | `findings.json`, else `Trend.TopFilesByFindings` | Active findings and runs affected for the busiest files |
 | Suppressions and advisory findings | `findings.json`, `SuppressedFindings` | Suppressed findings by source, advisory and gating active findings |
 | AI review | `Ai` block | Runs by status (`completed`, `skipped`, `failed`, `disabled`, `unrecorded`), skip and failure reasons, token totals and estimated cost per currency |
-| Baseline comparison | `Baseline` block | New, existing and resolved findings over the runs that compared against a baseline |
+| Baseline comparison | `Baseline` block | New and existing findings over the runs that compared against a baseline (the findings already on the default branch); see [Baseline comparison](#baseline-comparison) |
 | Per-finding outcomes | `findings.json` of every run of a pull request, `run-meta.json` | For each pull request, which findings were fixed, suppressed or still present when it merged or closed, and the fix and suppression rate per rule |
 | Data quality | the reader | Runs that were skipped and why, and runs read from the run summary alone |
 | Rule health | the same as per-finding outcomes | For each rule, findings, pull requests, suppressed, fixed and present-at-merge shares, and a plain hint; see [Rule health](#rule-health) |
 
 A run counts when its `run-summary.json` has a supported schema (major version 1), a timestamp and a gate result. Older schema versions are read for the fields they have. A `findings.json` that is missing, too large, unreadable or of an unsupported schema leaves the run in the report with rule and file counts taken from its run summary, and the run appears under data quality. Files that come from a run summary's own top-file list cover only the ten busiest files of each run, and the report says how many runs that affects.
+
+## Baseline comparison
+
+Only the review runs of pull requests (including their merge queue runs) compare against a baseline: the newest list of findings that a run on the default branch published (the `publish-baseline` and `use-baseline` inputs of the review workflow). Each pull request run checks only the files its pull request touched, so its `NewFindings` and `ExistingFindings` (findings in those files that are not on the baseline, and that are) describe the change. The section adds them up over every such run, so a pull request with three runs counts three times.
+
+The section does not show a count of findings fixed. A pull request run's `Baseline.ResolvedCount` is the number of baseline findings that the run did not report, and the run did not look at the files the pull request left alone, so the count includes every baseline finding in those files ([Reading the result](../cross-repo-consumption.md#10-baseline-for-new-findings-only)). The findings that a pull request did fix are under [Per-finding outcomes](#per-finding-outcomes).
+
+**Deprecated: `baseline.resolved` in `trend-report.json`.** The key is the sum of `Baseline.ResolvedCount` over the runs in the section. It is not a count of findings fixed: it also counts, once per run, every baseline finding in files that the run's pull request did not touch. It is still written in schema 1.x, so a reader of 1.x keeps working, and may be removed in a later major version ([Schema versioning](../schema-versioning.md#deprecation-notice)). Use `outcomes` for findings fixed.
 
 ## Per-finding outcomes
 

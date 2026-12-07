@@ -156,6 +156,36 @@ class AggregateFixtureTests(unittest.TestCase):
         self.assertIn("No run summaries", render_html.render(report))
 
 
+class BaselineResolvedTests(unittest.TestCase):
+    """A pull request run checks only the files it touched, but the baseline lists every finding of the default
+    branch, so its ResolvedCount also counts baseline findings in untouched files. The reports must not show that
+    sum as findings fixed."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            # One pull request, two runs. Each fixed one finding in a touched file; the other 40 baseline findings
+            # are in files the pull request did not touch, so the run never saw them.
+            for name, stamp in (("2001", "2026-11-17T09:00:00Z"), ("2002", "2026-11-18T09:00:00Z")):
+                write_run(tmp, name, summary=summary(
+                    Timestamp=stamp, ActiveFindings=2,
+                    Baseline={"Provided": True, "NewFindings": 1, "ExistingFindings": 1, "ResolvedCount": 41}))
+            cls.report = aggregate.aggregate(tmp, when(NOW), days=None)
+        cls.markdown = render_markdown.render(cls.report)
+        cls.page = render_html.render(cls.report)
+
+    def test_json_keeps_the_deprecated_field_for_1x_readers(self):
+        self.assertEqual(self.report["schemaVersion"], "1.2")
+        self.assertEqual(self.report["baseline"], {"runs": 2, "new": 2, "existing": 2, "resolved": 82})
+
+    def test_reports_do_not_show_resolved_as_fixed(self):
+        for text in (self.markdown, self.page):
+            self.assertIn("Baseline comparison", text)
+            self.assertNotIn("Resolved", text)
+            self.assertNotIn("82", text)
+            self.assertIn("files its pull request touched", text)
+
+
 class RunSummarySchema14Tests(unittest.TestCase):
     """A run-summary 1.4 (with AnalysedFileCount) is read like an earlier 1.x summary. The fixture is outside
     trend-runs so that the committed samples, which are built from trend-runs, do not change."""
