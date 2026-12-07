@@ -15,7 +15,8 @@
 # read at the head commit of the default branch through the contents API (never from the checkout): the review caller
 # and its inputs, the effective policy, which AI secrets are present (true or false only, never a value) and the pinned
 # and latest EIP releases. It is owned under the same rules as the status issue and edited only when the body changes
-# in more than its ticks. No workflow acts on a tick yet (planned: eip-dashboard-controls.yml).
+# in more than its ticks. The boxes that start a workflow act once a workflow file on the default branch calls
+# eip-dashboard-controls.yml (the fact actions.acting, read from the version currency data); the setting boxes are planned.
 #
 # Informational only: there is no pull_request trigger and the run never fails on a bad score. Only schedule and
 # workflow_dispatch runs write to the issue; a call from any other event builds the body in dry-run mode, writes it
@@ -71,7 +72,7 @@ on:
         default: 30
         type: number
       controls:
-        description: "If true, also keep the controls issue (title EIP dashboard controls, label eip-dashboard-controls) up to date: a list of checkboxes that will start existing workflows or open one-change policy pull requests, with the current policy settings in plain words. Off by default. No workflow acts on a tick yet."
+        description: "If true, also keep the controls issue (title EIP dashboard controls, label eip-dashboard-controls) up to date: a list of checkboxes that will start existing workflows or open one-change policy pull requests, with the current policy settings in plain words. Off by default. A tick acts only once a workflow calls eip-dashboard-controls.yml (docs/dashboard-controls.md)."
         required: false
         default: false
         type: boolean

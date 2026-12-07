@@ -231,7 +231,11 @@ class BodyTests(unittest.TestCase):
     def test_acting_drops_the_warning(self):
         body = ctl.render_body(facts(actions__acting=True))
         self.assertNotIn("No workflow acts", body)
-        self.assertIn("Tick a box to start one action.", body)
+        self.assertIn("Tick a box to start one action; EIP replies on this issue with a link to what it started.", body)
+        # part 3 acts on the workflow boxes only, so the issue says that a setting box does not act yet
+        self.assertIn("a setting box does not act yet", body)
+        quiet = ctl.render_body(facts(actions__acting=True, policy__source="head"))
+        self.assertNotIn("does not act yet", quiet)  # no setting box is offered, so there is nothing to warn about
         self.assertIs(facts(actions__acting="yes")["actions"]["acting"], False)
 
     def test_secrets_present_or_missing_only(self):

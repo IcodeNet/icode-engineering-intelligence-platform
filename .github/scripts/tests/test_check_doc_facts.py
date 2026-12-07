@@ -18,7 +18,7 @@ facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 
 COPIED = ["README.md", "AGENTS.md", "CHANGELOG.md", "docs", "action.yml", ".github/workflows/eip-pr-review.yml", ".github/workflows/eip-findings-to-workitems.yml",
-          facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC, facts.DASHBOARD_ISSUE_WORKFLOW,
+          facts.REPO_HEALTH_WORKFLOW, facts.REPO_HEALTH_DOC, facts.DASHBOARD_ISSUE_WORKFLOW, facts.DASHBOARD_CONTROLS_WORKFLOW,
           "review-host/VERIFICATION.md", "review-host/policy/policy.schema.json",
           facts.ARTIFACT_WRITER, facts.RUN_SUMMARY_WRITER, facts.DASHBOARD_WRITER, facts.BASELINE_STORE, facts.TREND_AGGREGATE, facts.TREND_OUTCOMES, facts.TREND_DELIVERY, facts.REPO_HEALTH_FLOW, facts.POLICY_STARTER, facts.DECISIONS_WRITER, facts.AI_AUDIT, facts.AI_FACTORY, "schemas"]
 

@@ -7,7 +7,8 @@
            organisation policy and the repository policy, merged as the Review Host merges them), which of the AI
            secrets the review caller passes are present (names and true or false only, never a value), the pinned and
            the latest EIP release (from the records document that collect of eip-dashboard-issue.py wrote) and the EIP
-           commit whose docs the issue links to
+           commit whose docs the issue links to, and whether a workflow on the default branch calls the act workflow
+           (eip-dashboard-controls.yml), which makes the boxes that start a workflow act
   publish  renders the body from the facts and finds or creates the one controls issue that the github-actions app
            owns (its first line is the controls marker); it edits the issue only when the body changes in more than
            its ticks, so a tick alone never causes an edit
@@ -408,6 +409,17 @@ def releases(records):
     return cur["running"], setup_checks.plain(cur["latest"]) if cur["latest"] else None
 
 
+CONTROLS_WORKFLOW_FILE = "eip-dashboard-controls.yml"  # the act workflow (step 4, part 3)
+
+
+def acting(records):
+    """True when a workflow file on the default branch calls the act workflow, eip-dashboard-controls.yml, of EIP: the
+    version currency data of the same run lists every caller of an EIP workflow, so the act workflow needs no input of
+    its own here. Only the boxes that start a workflow act; the setting boxes are part 4."""
+    setup = setup_checks.clean_setup((records or {}).get("setup"))
+    return bool(setup) and any(c["workflow"] == CONTROLS_WORKFLOW_FILE for c in setup["callers"])
+
+
 def secret_facts(caller, env):
     """Each AI secret the review caller passes: the repository secret name it maps and whether this run received a
     value for it (true or false from the workflow, never the value)."""
@@ -432,7 +444,7 @@ def collect(gh, env, records):
     pinned, latest = releases(records)
     facts = {"repository": repo, "serverUrl": env.get("SERVER_URL"), "statusIssue": status_issue(env.get("STATUS_ISSUE_URL")),
              "eipDocs": {"repository": eip_repository, "ref": env.get("EIP_REF")},
-             "actions": {"acting": False, "reviewDispatch": False, "publishBaseline": False, "appToken": False,
+             "actions": {"acting": acting(records), "reviewDispatch": False, "publishBaseline": False, "appToken": False,
                          "latestRelease": latest, "pinnedRelease": pinned},
              "policy": unreadable_policy(None, {}, "no-review-caller"), "secrets": [], "head": None}
     try:
@@ -537,7 +549,8 @@ def main(argv=None, env=None, gh=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("collect")
-    c.add_argument("--records", required=True, help="the records document that collect of eip-dashboard-issue.py wrote")
+    c.add_argument("--records", help="the records document that collect of eip-dashboard-issue.py wrote; the act "
+                                     "workflow passes none, because the boxes it checks do not depend on it")
     c.add_argument("--out", required=True)
     p = sub.add_parser("publish")
     p.add_argument("--facts", required=True)
@@ -552,7 +565,7 @@ def main(argv=None, env=None, gh=None):
         if not status.REVIEW_WORKFLOW.fullmatch(workflow) or ".." in workflow:
             raise SystemExit("::error::review-workflow must be a workflow path such as .github/workflows/eip-review.yml")
         try:
-            with open(args.records, encoding="utf-8") as handle:
+            with open(args.records or "", encoding="utf-8") as handle:
                 records = json.load(handle)
         except (OSError, ValueError):
             records = None

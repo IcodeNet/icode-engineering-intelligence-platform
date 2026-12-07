@@ -43,12 +43,14 @@ patterns, then compared with what the Markdown pages state:
       reporting/repo-health/README.md, and the `with:` keys of every call of
       that workflow in the docs and in docs/repo-health-template.yml; the same
       for eip-dashboard-issue.yml (with its `secrets:` keys), docs/dashboard-issue.md and
-      docs/dashboard-issue-template.yml.
+      docs/dashboard-issue-template.yml, and for eip-dashboard-controls.yml,
+      docs/dashboard-controls.md and docs/dashboard-controls-template.yml.
   12. The release pins of the caller templates: the version comment of the
       `uses:` line in docs/repo-health-template.yml, in the set-up block of
       reporting/repo-health/README.md, in docs/dashboard-aggregate-template.yml,
       in docs/baseline-command-template.yml, in the caller example of
       docs/baseline-decisions.md, in docs/dashboard-issue-template.yml, in
+      docs/dashboard-controls-template.yml,
       docs/fix-command-template.yml and in the fork comment caller of
       docs/wiki/Fork-pull-requests.md, and the `eip-version:` value of
       docs/fix-command-template.yml, against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
@@ -108,6 +110,9 @@ DASHBOARD_TEMPLATE = "docs/dashboard-aggregate-template.yml"
 DASHBOARD_ISSUE_WORKFLOW = ".github/workflows/eip-dashboard-issue.yml"
 DASHBOARD_ISSUE_DOC = "docs/dashboard-issue.md"
 DASHBOARD_ISSUE_TEMPLATE = "docs/dashboard-issue-template.yml"
+DASHBOARD_CONTROLS_WORKFLOW = ".github/workflows/eip-dashboard-controls.yml"
+DASHBOARD_CONTROLS_DOC = "docs/dashboard-controls.md"
+DASHBOARD_CONTROLS_TEMPLATE = "docs/dashboard-controls-template.yml"
 BASELINE_COMMAND_TEMPLATE = "docs/baseline-command-template.yml"
 BASELINE_DECISIONS_DOC = "docs/baseline-decisions.md"
 FIX_COMMAND_TEMPLATE = "docs/fix-command-template.yml"
@@ -121,6 +126,7 @@ TEMPLATE_PINS = (
     (BASELINE_COMMAND_TEMPLATE, "eip-baseline-command.yml"),
     (BASELINE_DECISIONS_DOC, "eip-baseline-command.yml"),
     (DASHBOARD_ISSUE_TEMPLATE, "eip-dashboard-issue.yml"),
+    (DASHBOARD_CONTROLS_TEMPLATE, "eip-dashboard-controls.yml"),
     (FIX_COMMAND_TEMPLATE, "eip-fix-command.yml"),
     (FORK_COMMENT_DOC, "eip-publish-fork-comment.yml"),
 )
@@ -577,6 +583,7 @@ def check_repo_health_workflow(root, problems):
 
 def check_dashboard_issue_workflow(root, problems):
     check_called_inputs(root, problems, DASHBOARD_ISSUE_WORKFLOW, DASHBOARD_ISSUE_DOC, DASHBOARD_ISSUE_TEMPLATE)
+    check_called_inputs(root, problems, DASHBOARD_CONTROLS_WORKFLOW, DASHBOARD_CONTROLS_DOC, DASHBOARD_CONTROLS_TEMPLATE)
 
 
 def latest_release(root):

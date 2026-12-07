@@ -1,0 +1,29 @@
+# EIP dashboard controls: acts on a tick in the controls issue that the dashboard issue workflow keeps with
+# controls: true. Copy to .github/workflows/eip-dashboard-controls.yml, replace both <sha> with the full commit SHA of the
+# EIP release tag in the comment (the same release as your dashboard issue caller), and commit to the default branch.
+# The next rebuild of the dashboard then marks the boxes that start a workflow as acting. See docs/dashboard-controls.md.
+name: EIP dashboard controls
+
+on:
+  issues:
+    types: [edited]
+
+# The most the called workflow's jobs may use. Its check job narrows this to contents: read; only its act job gets
+# issues: write and actions: write.
+permissions:
+  contents: read  # read the review caller and the policy files on the default branch
+  issues: write   # reply on the controls issue
+  actions: write  # start the dashboard issue workflow and the review workflow by hand
+
+# No concurrency group: a tick exists only in its own edit event, and GitHub cancels an older pending run of a group.
+
+jobs:
+  controls:
+    # Only edits of an issue that the github-actions app opened; the called workflow checks the rest.
+    if: ${{ github.event.issue.user.login == 'github-actions[bot]' }}
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-controls.yml@<sha> # v1.8.0
+    with:
+      eip-ref: <sha>
+      # Optional, when your callers have other names (the same values as in your dashboard issue caller):
+      # review-workflow: .github/workflows/eip-review.yml
+      # dashboard-workflow: .github/workflows/eip-dashboard-issue.yml

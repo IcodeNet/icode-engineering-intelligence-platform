@@ -1,0 +1,196 @@
+# EIP dashboard controls (step 4, part 3, of docs/design/eip-dashboard-issue.md), as a reusable workflow.
+#
+# A caller needs one small file: docs/dashboard-controls-template.yml, on `issues: edited`. When a person ticks a box in
+# the controls issue (kept by eip-dashboard-issue.yml with controls: true), this workflow starts the matching existing
+# workflow and replies on the issue with a link to the run. Two boxes act:
+#   rerun-health      Rebuild the dashboard now: starts the dashboard issue caller (dashboard-workflow) by hand
+#   refresh-baseline  Refresh the baseline: starts the review caller (review-workflow) by hand on the default branch, whose
+#                     publish-baseline job runs on that workflow_dispatch event and publishes a new baseline
+# A setting box (a one-change policy pull request) does not act yet: ticking one gets a reply and changes nothing.
+#
+# Trust boundary (docs/dashboard-controls.md):
+#   - only an edit whose event carries changes.body (never a title-only edit) of the controls issue (opened by
+#     github-actions[bot], with its marker on the first line) counts, and only from a person (sender type User, never a
+#     bot or an app) whose permission from the REST collaborators endpoint is write or admin;
+#   - the tamper check runs before any tick is read: the control lines before and after the edit, tick state ignored,
+#     must be exactly the list that the current default-branch facts render, which eip-dashboard-controls-issue.py collect
+#     rebuilds here through the contents API; only boxes that go from unticked to ticked count;
+#   - nothing from the issue is run or passed on as a value: only control ids of the fixed list leave the check job, and
+#     the act job checks them again; every value reaches a script through env only;
+#   - the workflow never edits the issue body (no tick is reset); it only comments;
+#   - a refusal, a failed start and a failure to read the facts each get a reply in plain words;
+#   - there is no concurrency group: GitHub keeps one pending run per group and cancels an older pending one, and a tick
+#     exists only in the change of its own edited event, so a cancelled run would lose it silently.
+# Edits and comments made with the run's token start no workflow run, so a reply cannot start this workflow again. A
+# workflow started by hand with the run's token (workflow_dispatch) does run.
+#
+# The calling workflow grants these permissions; each job narrows them:
+#   contents: read   check job: reads the review caller, the policy files and the default branch through the contents API
+#   issues: write    act job: replies on the controls issue
+#   actions: write   act job: starts the dashboard issue caller and the review caller by hand, and lists their waiting runs
+name: EIP Dashboard Controls (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP commit that supplies the scripts: the full commit SHA of a release tag, the same SHA as the uses: line of the caller and as the eip-ref of the dashboard issue caller (a different commit can render a different controls list, and every tick is then refused as not matching the current data)."
+        required: true
+        type: string
+      eip-repository:
+        description: "Repository (<owner>/<name>) that eip-ref is read from. Default: the upstream EIP repository. Set it to a mirror or a fork, the same as for the dashboard issue caller."
+        required: false
+        default: IcodeNet/icode-engineering-intelligence-platform
+        type: string
+      review-workflow:
+        description: "Path of the caller's review workflow, the same as the review-workflow input of the dashboard issue caller. The Refresh the baseline box starts it by hand on the default branch."
+        required: false
+        default: .github/workflows/eip-review.yml
+        type: string
+      dashboard-workflow:
+        description: "Path of the caller's dashboard issue workflow. The Rebuild the dashboard now box starts it by hand on the default branch."
+        required: false
+        default: .github/workflows/eip-dashboard-issue.yml
+        type: string
+
+permissions: {}
+
+jobs:
+  check:
+    name: Dashboard controls check
+    # Only an edit of the issue body by a person on an issue the github-actions app opened; the script checks it all again.
+    if: >-
+      ${{ github.event_name == 'issues'
+      && github.event.action == 'edited'
+      && github.event.changes.body
+      && github.event.issue.user.login == 'github-actions[bot]'
+      && github.event.sender.type == 'User' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.ticks.outputs.outcome || steps.check.outputs.outcome }}
+      code: ${{ steps.ticks.outputs.code || steps.check.outputs.code }}
+      controls: ${{ steps.ticks.outputs.controls }}
+      setting: ${{ steps.ticks.outputs.setting }}
+    steps:
+      - name: Check inputs
+        env:
+          EIP_REF: ${{ inputs.eip-ref }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+        run: |
+          set -euo pipefail
+          [[ -n "${EIP_REF}" ]] || { echo "::error title=eip-ref is empty::set eip-ref to the full commit SHA of an EIP release"; exit 1; }
+          [[ "${EIP_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::eip-repository must look like owner/name"; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/eip-dashboard-controls"
+
+      # actions/checkout writes only inside the workspace, so EIP lands there and moves to the runner's temporary folder.
+      # The caller's repository is never checked out: its files are read through the contents API.
+      - name: Checkout EIP
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ inputs.eip-repository }}
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-dashboard-controls
+          persist-credentials: false
+
+      - name: Move EIP outside the workspace
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-dashboard-controls "${EIP_DIR}"
+
+      - name: Check the edit and the sender
+        id: check
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" check
+
+      - name: Read the controls facts
+        if: ${{ steps.check.outputs.outcome == 'go' }}
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" collect \
+            --out "${RUNNER_TEMP}/eip-dashboard-controls/controls-facts.json"
+
+      - name: Run the tamper check and find the new ticks
+        id: ticks
+        if: ${{ steps.check.outputs.outcome == 'go' }}
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" ticks \
+            --facts "${RUNNER_TEMP}/eip-dashboard-controls/controls-facts.json"
+
+  act:
+    name: Dashboard controls act
+    needs: check
+    # always(), so a check job that passed its checks but failed to read the facts (outcome go) still gets a reply.
+    if: >-
+      ${{ always()
+      && (needs.check.outputs.outcome == 'refuse'
+      || needs.check.outputs.outcome == 'act'
+      || needs.check.outputs.outcome == 'go') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: write
+    steps:
+      - name: Checkout EIP
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ inputs.eip-repository }}
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-dashboard-controls
+          persist-credentials: false
+
+      - name: Move EIP outside the workspace
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-dashboard-controls "${EIP_DIR}"
+
+      # Starts the workflow of each newly ticked box and replies on the issue; never edits the issue body.
+      - name: Start the workflows and reply
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SERVER_URL: ${{ github.server_url }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DASHBOARD_WORKFLOW: ${{ inputs.dashboard-workflow }}
+          REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          RUN_ID: ${{ github.run_id }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          OUTCOME: ${{ needs.check.outputs.outcome }}
+          CODE: ${{ needs.check.outputs.code }}
+          CONTROLS: ${{ needs.check.outputs.controls }}
+          SETTING: ${{ needs.check.outputs.setting }}
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" act
