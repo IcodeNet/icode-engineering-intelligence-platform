@@ -215,7 +215,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  issues: write          # Required for PR labels (issues API: get/update labels on PR)
+  issues: write          # Required for PR labels (issues API: get/update labels on PR); the linked issue check (prHygiene.linkedIssue) also reads issues with it
   security-events: write   # upload-sarif for Code Scanning
   # actions:read is not requested; GITHUB_TOKEN scopes are kept to the minimum, and a called workflow that
   # requests a scope its caller does not grant fails at startup, which would break existing callers.

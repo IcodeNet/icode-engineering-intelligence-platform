@@ -95,6 +95,47 @@ public class LinkedIssueProviderTests
         Assert.Empty(LinkedIssueReferenceParser.Parse(text, Repo));
     }
 
+    [Theory]
+    // A repository named ".." would make the API path climb a level, so it is not a reference at all.
+    [InlineData("Closes acme-co/..#1")]
+    [InlineData("Closes acme-co/.#1")]
+    // A percent sign is not allowed in a repository name, so an encoded slash cannot smuggle a path segment in.
+    [InlineData("Closes acme-co/a%2F..#1")]
+    [InlineData("Fixes https://github.com/acme-co/a%2F../issues/1")]
+    // A ".." segment in an issue URL is not a reference, in the repository place or the organisation place.
+    [InlineData("Fixes https://github.com/acme-co/../issues/1")]
+    [InlineData("Fixes https://github.com/../acme-co/issues/1")]
+    // An issue URL on another host than the run's GitHub server is not a reference.
+    [InlineData("Fixes https://evil.example/acme-co/acme-billing/issues/7")]
+    [InlineData("Fixes https://github.com.evil.example/acme-co/acme-billing/issues/7")]
+    [InlineData("Fixes https://token@github.com/acme-co/acme-billing/issues/7")]
+    public void Parser_HostileReferences_AreNotReferences(string text)
+    {
+        Assert.Empty(LinkedIssueReferenceParser.Parse(text, Repo));
+    }
+
+    [Theory]
+    // A link to a comment of the issue still names the issue, so the reference is issue 7.
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/7#issuecomment-123456")]
+    // The host is compared without regard to case.
+    [InlineData("Fixes https://GitHub.com/acme-co/acme-billing/issues/7")]
+    public void Parser_IssueUrlForms_NameTheIssue(string text)
+    {
+        var reference = Assert.Single(LinkedIssueReferenceParser.Parse(text, Repo));
+        Assert.Equal("acme-co/acme-billing", reference.Repository);
+        Assert.Equal(7, reference.Number);
+    }
+
+    [Fact]
+    public void Parser_OnGitHubEnterpriseServer_ReadsOnlyUrlsOfItsHost()
+    {
+        const string server = "https://GHE.acme-co.example";
+        var refs = LinkedIssueReferenceParser.Parse(
+            "Fixes https://ghe.acme-co.example/acme-co/acme-billing/issues/7\nFixes https://github.com/acme-co/acme-billing/issues/8", Repo, server);
+        var reference = Assert.Single(refs);
+        Assert.Equal(7, reference.Number);
+    }
+
     [Fact]
     public void Parser_KeepsTheOrder_AndCountsAReferenceOnce()
     {
@@ -178,7 +219,15 @@ public class LinkedIssueProviderTests
     }
 
     [Fact]
-    public async Task Provider_DoesNotFollowA301()
+    public void Provider_TheHandlerOfARun_DoesNotFollowRedirects()
+    {
+        // The provider built without a handler (as Program.cs builds it) uses this one, so a 301 (moved permanently) reaches the check as a 301.
+        using var handler = GitHubIssueProvider.CreateDefaultHandler();
+        Assert.False(handler.AllowAutoRedirect);
+    }
+
+    [Fact]
+    public async Task Provider_A301WithALocation_IsMoved_AndIsReadOnce()
     {
         var handler = new StubHandler(_ =>
         {
@@ -270,8 +319,29 @@ public class LinkedIssueProviderTests
         await Read(handler, "https://ghe.acme-co.example/api/v3/");
         Assert.Equal("https://ghe.acme-co.example/api/v3/repos/acme-co/acme-orders-web/issues/12", handler.Requests[0].RequestUri!.ToString());
 
-        using var fallback = new GitHubIssueProvider(handler, "not a url");
-        Assert.Equal(GitHubIssueProvider.DefaultApiBaseUrl, fallback.ApiBaseUrl);
+        using var unset = new GitHubIssueProvider(handler, null);
+        Assert.Equal(GitHubIssueProvider.DefaultApiBaseUrl, unset.ApiBaseUrl);
+    }
+
+    [Theory]
+    [InlineData("http://ghe.acme-co.example/api/v3")]
+    [InlineData("not a url")]
+    [InlineData("ftp://ghe.acme-co.example/api/v3")]
+    [InlineData("/api/v3")]
+    public async Task Provider_AnApiUrlThatIsNotHttps_SendsNothing_AndIsUnavailable(string apiBase)
+    {
+        // The token must never travel unencrypted, so only an https GITHUB_API_URL is used.
+        var handler = new StubHandler(_ => Status(200, IssueJson("open", null)));
+        using var provider = new GitHubIssueProvider(handler, apiBase);
+        Assert.Null(provider.ApiBaseUrl);
+        var answer = await provider.GetIssueAsync("acme-co", "acme-orders-web", 12, GitHubIssueToken.From(RunTokenValue)!, CancellationToken.None);
+        Assert.Equal(GitHubIssueAnswerKind.Unavailable, answer.Kind);
+        Assert.Empty(handler.Requests);
+
+        var check = Assert.Single((await Run("Closes #12", provider, RunOnly)).References);
+        Assert.Equal(LinkedIssueStatus.NotChecked, check.Status);
+        Assert.Equal(LinkedIssueReasons.ApiUnavailable, check.ReasonCode);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
@@ -405,6 +475,13 @@ public class LinkedIssueProviderTests
         Assert.DoesNotContain(OtherTokenValue, json, StringComparison.Ordinal);
         Assert.DoesNotContain("Synthetic title", json, StringComparison.Ordinal);
         Assert.DoesNotContain("Synthetic body", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unread_TreatsThisRepositoryInAnyCase_AsThisRepository()
+    {
+        var lookup = LinkedIssueLookupRunner.Unread("feat: export", "Closes ACME-CO/Acme-Orders-Web#1 and closes acme-co/acme-billing#2", Repo);
+        Assert.Equal(new[] { ("#1", true), ("acme-co/acme-billing#2", false) }, lookup.References.Select(r => (r.Reference, r.InThisRepository)));
     }
 
     [Fact]

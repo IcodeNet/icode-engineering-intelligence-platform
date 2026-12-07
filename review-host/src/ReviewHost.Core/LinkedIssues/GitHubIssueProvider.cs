@@ -86,7 +86,8 @@ public interface IGitHubIssueReader
 
 /// <summary>
 /// Reads issues through <c>GET /repos/&lt;org&gt;/&lt;repo&gt;/issues/&lt;number&gt;</c> of the GitHub REST API at the run's API base URL (<c>GITHUB_API_URL</c>,
-/// default <c>https://api.github.com</c>, so GitHub Enterprise Server works too). No other endpoint is called. Redirects are not followed, an answer is read up to
+/// default <c>https://api.github.com</c>, so GitHub Enterprise Server works too). Only an absolute <c>https</c> base URL is used: with any other value the provider
+/// sends nothing and every read answers <see cref="GitHubIssueAnswerKind.Unavailable"/>, so the token never travels unencrypted. No other endpoint is called. Redirects are not followed, an answer is read up to
 /// <see cref="PrHygieneLimits.MaxIssueResponseBytes"/> bytes, and only the state, the close reason, the labels and the <c>pull_request</c> field are kept.
 /// The token goes only into the <c>Authorization</c> header of the request; no message of this class holds it.
 /// </summary>
@@ -96,16 +97,16 @@ public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
     public const string DefaultApiBaseUrl = "https://api.github.com";
 
     private readonly HttpClient _httpClient;
-    private readonly Uri _apiBase;
+    private readonly Uri? _apiBase;
     private readonly int _maxResponseBytes;
 
-    /// <param name="handler">The HTTP handler; tests pass an in-process one. Null uses a handler that does not follow redirects.</param>
-    /// <param name="apiBaseUrl">The API base URL; null, blank or not an absolute http(s) URL uses <see cref="DefaultApiBaseUrl"/>.</param>
+    /// <param name="handler">The HTTP handler; tests pass an in-process one. Null uses <see cref="CreateDefaultHandler"/>, which does not follow redirects.</param>
+    /// <param name="apiBaseUrl">The API base URL. Null or blank uses <see cref="DefaultApiBaseUrl"/>; a value that is not an absolute <c>https</c> URL leaves the provider unusable (<see cref="ApiBaseUrl"/> is null).</param>
     /// <param name="maxResponseBytes">The largest answer read, in bytes.</param>
     public GitHubIssueProvider(HttpMessageHandler? handler = null, string? apiBaseUrl = null, int maxResponseBytes = PrHygieneLimits.MaxIssueResponseBytes)
     {
         _httpClient = handler == null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+            ? new HttpClient(CreateDefaultHandler(), disposeHandler: true)
             : new HttpClient(handler, disposeHandler: false);
         // The caller's time limit cancels a read; the client's own timeout stays out of the way.
         _httpClient.Timeout = Timeout.InfiniteTimeSpan;
@@ -113,21 +114,27 @@ public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
         _maxResponseBytes = maxResponseBytes;
     }
 
-    /// <summary>The API base URL in use, with no trailing slash.</summary>
-    public string ApiBaseUrl => _apiBase.ToString().TrimEnd('/');
+    /// <summary>The handler the provider uses in a run: it does not follow redirects, so a 301 (moved permanently) answer reaches the check as it is.</summary>
+    internal static HttpClientHandler CreateDefaultHandler() => new() { AllowAutoRedirect = false };
 
-    private static Uri ParseBase(string? value)
+    /// <summary>The API base URL in use, with no trailing slash, or null when <c>GITHUB_API_URL</c> is set to something that is not an absolute <c>https</c> URL.</summary>
+    public string? ApiBaseUrl => _apiBase?.ToString().TrimEnd('/');
+
+    /// <summary>The base URL, or null when the value is set but is not an absolute <c>https</c> URL.</summary>
+    internal static Uri? ParseBase(string? value)
     {
-        if (!string.IsNullOrWhiteSpace(value)
-            && Uri.TryCreate(value.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+        if (string.IsNullOrWhiteSpace(value))
+            return new Uri(DefaultApiBaseUrl + "/");
+        if (Uri.TryCreate(value.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
             return uri;
-        return new Uri(DefaultApiBaseUrl + "/");
+        return null;
     }
 
     /// <inheritdoc />
     public async Task<GitHubIssueAnswer> GetIssueAsync(string owner, string repo, int number, GitHubIssueToken token, CancellationToken cancellationToken)
     {
+        if (_apiBase == null)
+            return new GitHubIssueAnswer(GitHubIssueAnswerKind.Unavailable);
         var url = new Uri(_apiBase, $"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{number.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
         try
         {

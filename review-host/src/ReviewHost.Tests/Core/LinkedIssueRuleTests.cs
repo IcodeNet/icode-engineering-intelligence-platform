@@ -117,6 +117,20 @@ public class LinkedIssueRuleTests : IDisposable
     }
 
     [Fact]
+    public void BooleanKeys_ThatAreNotBooleans_AreReported_AndTakeTheirDefault()
+    {
+        var path = Policy("prHygiene:\n  linkedIssue:\n    enabled: sometimes\n    allowClosedCompleted: perhaps\n    requireClosingReference: maybe\n");
+        var warnings = PolicyLoader.GetBooleanWarnings(path);
+        Assert.Contains("prHygiene.linkedIssue.enabled: 'sometimes' is not a boolean; using false", warnings);
+        Assert.Contains("prHygiene.linkedIssue.allowClosedCompleted: 'perhaps' is not a boolean; using false", warnings);
+        Assert.Contains("prHygiene.linkedIssue.requireClosingReference: 'maybe' is not a boolean; using true", warnings);
+
+        var config = PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  linkedIssue:\n    mode: warning\n    allowClosedCompleted: perhaps\n    requireClosingReference: maybe\n"));
+        Assert.False(config.LinkedIssue.AllowClosedCompleted);
+        Assert.True(config.LinkedIssue.RequireClosingReference);
+    }
+
+    [Fact]
     public void Validator_KnowsEveryKey_AndReportsAnUnknownOne()
     {
         Assert.Empty(PolicyValidator.Validate(Policy(

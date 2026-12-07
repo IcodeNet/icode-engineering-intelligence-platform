@@ -95,7 +95,7 @@ The Review Host reads the issues through the GitHub REST API with a new provider
 **The token.**
 
 - **Reusable workflow:** the Review Host step receives `github.token`, the run token, as `EIP_ISSUES_TOKEN`. The workflow already grants `issues: write`, which includes `issues: read`, so callers need **no new permission**.
-- **Composite action:** a composite action has no permissions of its own; it uses the token and scopes of the caller's job. The action passes `github.token` by default, so **the caller's job needs `issues: read`**. Without it GitHub answers 403 or 404, and the references go under Analysis limits as `no-access`.
+- **Composite action:** a composite action has no permissions of its own; it uses the token and scopes of the caller's job. The action passes `github.token` by default, so **the caller's job needs `issues: read`**. Without it GitHub answers 403 (forbidden), and the reference goes under Analysis limits as `no-access`, or 404 (not found), which for an issue in this repository is the finding `PrHygiene-LinkedIssueNotFound`.
 - **Other private repositories:** an optional new secret of the workflow and input of the action, `issues-token`, with `issues: read` on those repositories; without it such issues are listed under Analysis limits.
 - **Where the token goes:** only to the issue provider, as an `Authorization` header. It is never logged, never written to an artefact, never passed to a plugin and never sent to an AI provider.
 

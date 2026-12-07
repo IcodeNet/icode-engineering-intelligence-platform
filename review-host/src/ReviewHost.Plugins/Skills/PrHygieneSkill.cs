@@ -105,7 +105,8 @@ public sealed class PrHygieneSkill : IReviewSkill
         if (config.LinkedWorkItem.Enabled)
             CheckLinkedWorkItem(config.LinkedWorkItem, title + "\n" + body, findings, warnings);
         if (config.LinkedIssue.Enabled)
-            CheckLinkedIssues(config.LinkedIssue, context.LinkedIssues ?? LinkedIssueLookupRunner.Unread(context.PrTitle, context.PrBody), findings, context.Limits);
+            CheckLinkedIssues(config.LinkedIssue, context.LinkedIssues ?? LinkedIssueLookupRunner.Unread(context.PrTitle, context.PrBody,
+                Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), Environment.GetEnvironmentVariable("GITHUB_SERVER_URL")), findings, context.Limits);
 
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
         result.AddRange(findings);

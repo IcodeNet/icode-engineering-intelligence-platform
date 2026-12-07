@@ -17,13 +17,15 @@ public sealed record LinkedIssueReference(string? Owner, string? Repo, int Numbe
 /// <summary>
 /// Reads the closing references of pull request text: a closing keyword (<c>close</c>, <c>closes</c>, <c>closed</c>, <c>fix</c>, <c>fixes</c>, <c>fixed</c>,
 /// <c>resolve</c>, <c>resolves</c>, <c>resolved</c>, in any case, optionally followed by a colon) and then <c>#123</c>, <c>&lt;org&gt;/&lt;repo&gt;#123</c> or a full issue URL
-/// (<c>https://&lt;host&gt;/&lt;org&gt;/&lt;repo&gt;/issues/123</c>). A mention without a keyword (<c>see #12</c>) is not a closing reference. Callers remove HTML comments first.
+/// (<c>https://&lt;host&gt;/&lt;org&gt;/&lt;repo&gt;/issues/123</c>, optionally ending in a comment anchor such as <c>#issuecomment-456</c>) on the run's GitHub server
+/// (<c>GITHUB_SERVER_URL</c>, default <c>https://github.com</c>; the host is compared without regard to case). A URL on another host, a mention without a keyword
+/// (<c>see #12</c>), issue number 0 and a repository named <c>.</c> or <c>..</c> are not closing references. Callers remove HTML comments first.
 /// </summary>
 public static class LinkedIssueReferenceParser
 {
     private static readonly Regex Closing = new(
         @"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:" +
-        @"https?://[^/\s]+/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>\d{1,9})" +
+        @"https?://(?<uhost>[^/\s]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>\d{1,9})(?:\#issuecomment-\d{1,12})?" +
         @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>\d{1,9})" +
         @"|#(?<bnum>\d{1,9})" +
         @")(?![\w/#-])",
@@ -32,9 +34,20 @@ public static class LinkedIssueReferenceParser
 
     private static int Number(Group group) => int.Parse(group.Value, System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>The reference of one match, or null for issue number 0 or a repository named <c>.</c> or <c>..</c>.</summary>
-    private static LinkedIssueReference? ToReference(Match m)
+    /// <summary>The server whose issue URLs count when the run does not name one (<c>GITHUB_SERVER_URL</c> not set).</summary>
+    public const string DefaultServerUrl = "https://github.com";
+
+    /// <summary>The host (with its port, when it has one) of <paramref name="serverUrl"/>, or of <see cref="DefaultServerUrl"/> when it is null, blank or not an absolute URL.</summary>
+    internal static string ServerAuthority(string? serverUrl) =>
+        !string.IsNullOrWhiteSpace(serverUrl) && Uri.TryCreate(serverUrl.Trim(), UriKind.Absolute, out var uri) && uri.Authority.Length > 0
+            ? uri.Authority
+            : new Uri(DefaultServerUrl).Authority;
+
+    /// <summary>The reference of one match, or null for issue number 0, a repository named <c>.</c> or <c>..</c>, or an issue URL on another host than <paramref name="serverAuthority"/>.</summary>
+    private static LinkedIssueReference? ToReference(Match m, string serverAuthority)
     {
+        if (m.Groups["uhost"].Success && !string.Equals(m.Groups["uhost"].Value, serverAuthority, StringComparison.OrdinalIgnoreCase))
+            return null;
         LinkedIssueReference reference;
         if (m.Groups["bnum"].Success)
             reference = new LinkedIssueReference(null, null, Number(m.Groups["bnum"]));
@@ -47,10 +60,12 @@ public static class LinkedIssueReferenceParser
 
     /// <summary>
     /// The distinct closing references of <paramref name="text"/>, in the order of their first place in it. <c>#123</c> and <c>&lt;org&gt;/&lt;repo&gt;#123</c> naming
-    /// <paramref name="thisRepository"/> count as one reference. A match that times out ends the scan with the references found so far.
+    /// <paramref name="thisRepository"/> count as one reference. <paramref name="serverUrl"/> is the run's <c>GITHUB_SERVER_URL</c>; only issue URLs on its host count.
+    /// A match that times out ends the scan with the references found so far.
     /// </summary>
-    public static IReadOnlyList<LinkedIssueReference> Parse(string? text, string? thisRepository)
+    public static IReadOnlyList<LinkedIssueReference> Parse(string? text, string? thisRepository, string? serverUrl = null)
     {
+        var serverAuthority = ServerAuthority(serverUrl);
         var result = new List<LinkedIssueReference>();
         if (string.IsNullOrWhiteSpace(text))
             return result;
@@ -59,7 +74,7 @@ public static class LinkedIssueReferenceParser
         {
             foreach (Match m in Closing.Matches(text))
             {
-                var reference = ToReference(m);
+                var reference = ToReference(m, serverAuthority);
                 if (reference != null && seen.Add($"{reference.Repository ?? thisRepository ?? ""}#{reference.Number}"))
                     result.Add(reference);
             }

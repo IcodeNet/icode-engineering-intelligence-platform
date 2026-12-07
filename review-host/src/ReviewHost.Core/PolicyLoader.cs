@@ -262,10 +262,15 @@ public static class PolicyLoader
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
-            foreach (var rule in new[] { "title", "description", "linkedWorkItem" })
+            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue" })
             {
                 if (AsMap(prHygiene, rule) is { } ruleMap)
                     Check(ruleMap, $"prHygiene.{rule}.", "enabled", false);
+            }
+            if (AsMap(prHygiene, "linkedIssue") is { } linkedIssueMap)
+            {
+                Check(linkedIssueMap, "prHygiene.linkedIssue.", "allowClosedCompleted", false);
+                Check(linkedIssueMap, "prHygiene.linkedIssue.", "requireClosingReference", true);
             }
         }
 

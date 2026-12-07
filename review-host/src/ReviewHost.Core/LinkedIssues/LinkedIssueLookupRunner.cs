@@ -10,7 +10,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class LinkedIssueReasons
 {
-    /// <summary>GitHub answered with a status of 500 or more or another unexpected status, the network failed, the answer was larger than 2 MB, or it was not an issue.</summary>
+    /// <summary>GitHub answered with a status of 500 or more or another unexpected status, the network failed, the answer was larger than 2 MB or was not an issue, or <c>GITHUB_API_URL</c> is not an <c>https</c> address.</summary>
     public const string ApiUnavailable = "api-unavailable";
     /// <summary>GitHub answered 429, or 403 with a rate-limit header: the token has used up its API requests for now.</summary>
     public const string RateLimited = "rate-limited";
@@ -29,7 +29,7 @@ public static class LinkedIssueReasons
     /// <summary>One plain sentence that says what a reason code means, for the Analysis limits entry.</summary>
     public static string Explain(string code) => code switch
     {
-        ApiUnavailable => "GitHub could not answer (a server error, a network failure or an answer that is not an issue)",
+        ApiUnavailable => "GitHub could not answer (a server error, a network failure or an answer that is not an issue), or GITHUB_API_URL is not an https address",
         RateLimited => "the token has used up its GitHub API requests for now",
         Timeout => "the 10-second limit for reading the linked issues ran out",
         NoToken => "no token for the GitHub issues API reached the Review Host",
@@ -51,8 +51,9 @@ public static class LinkedIssueLookupRunner
         (title ?? "").Trim() + "\n" + TextNormaliser.StripHtmlComments(body).Trim();
 
     /// <summary>
-    /// Reads the issues. <paramref name="thisRepository"/> is <c>&lt;org&gt;/&lt;repo&gt;</c> of the run (<c>GITHUB_REPOSITORY</c>). <paramref name="timeLimit"/>
-    /// defaults to <see cref="PrHygieneLimits.LinkedIssueTimeLimitSeconds"/> seconds. Never throws for an API failure: each one is a reason code.
+    /// Reads the issues. <paramref name="thisRepository"/> is <c>&lt;org&gt;/&lt;repo&gt;</c> of the run (<c>GITHUB_REPOSITORY</c>) and <paramref name="serverUrl"/>
+    /// its GitHub server (<c>GITHUB_SERVER_URL</c>), whose host an issue URL must have. <paramref name="timeLimit"/> defaults to
+    /// <see cref="PrHygieneLimits.LinkedIssueTimeLimitSeconds"/> seconds. Never throws for an API failure: each one is a reason code.
     /// </summary>
     public static async Task<LinkedIssueLookup> RunAsync(
         PrLinkedIssueRule rule,
@@ -62,9 +63,10 @@ public static class LinkedIssueLookupRunner
         IGitHubIssueReader? reader,
         GitHubIssueTokens tokens,
         TimeSpan? timeLimit = null,
+        string? serverUrl = null,
         CancellationToken cancellationToken = default)
     {
-        var references = LinkedIssueReferenceParser.Parse(ReferenceText(title, body), thisRepository);
+        var references = LinkedIssueReferenceParser.Parse(ReferenceText(title, body), thisRepository, serverUrl);
         var taken = references.Take(PrHygieneLimits.MaxLinkedIssues).ToList();
         var beyond = references.Count - taken.Count;
 
@@ -124,11 +126,16 @@ public static class LinkedIssueLookupRunner
     /// The lookup of a run in which the host read no issue (the PrHygiene check runs without the host, as in tests): every closing reference, up to the cap,
     /// is listed as not checked with <see cref="LinkedIssueReasons.NoToken"/>, so the check never decides without reading.
     /// </summary>
-    public static LinkedIssueLookup Unread(string? title, string? body)
+    public static LinkedIssueLookup Unread(string? title, string? body, string? thisRepository = null, string? serverUrl = null)
     {
-        var references = LinkedIssueReferenceParser.Parse(ReferenceText(title, body), null);
+        var references = LinkedIssueReferenceParser.Parse(ReferenceText(title, body), thisRepository, serverUrl);
         var taken = references.Take(PrHygieneLimits.MaxLinkedIssues)
-            .Select(r => NotChecked(r.Repository == null ? $"#{r.Number}" : $"{r.Repository}#{r.Number}", r.Repository == null, LinkedIssueReasons.NoToken))
+            .Select(r =>
+            {
+                // <this org>/<this repo>#N is this repository, whatever the letter case.
+                var inThis = r.Repository == null || string.Equals(r.Repository, thisRepository, StringComparison.OrdinalIgnoreCase);
+                return NotChecked(inThis ? $"#{r.Number}" : $"{r.Repository}#{r.Number}", inThis, LinkedIssueReasons.NoToken);
+            })
             .ToList();
         return new LinkedIssueLookup { References = taken, ReferencesBeyondCap = references.Count - taken.Count };
     }
