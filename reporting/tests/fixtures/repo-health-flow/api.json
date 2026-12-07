@@ -1,7 +1,8 @@
 {
  "repos/acme-co/acme-orders-web": {
   "default_branch": "main",
-  "id": 4242
+  "id": 4242,
+  "private": false
  },
  "repos/acme-co/acme-orders-web/actions/artifacts/6041/zip": {
   "__zip__": {

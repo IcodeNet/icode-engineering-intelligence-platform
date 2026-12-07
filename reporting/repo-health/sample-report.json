@@ -85,5 +85,9 @@
         }
       ]
     }
-  ]
+  ],
+  "private": null,
+  "notApplicableSetting": "default",
+  "notApplicableChecks": [],
+  "notApplicable": []
 }

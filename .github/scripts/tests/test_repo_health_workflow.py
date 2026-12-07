@@ -75,12 +75,12 @@ class TriggerAndInputTests(unittest.TestCase):
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]
         self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "issue-label", "report-command", "details-dir",
                                         "close-previous", "stuck-after-days", "review-verdict-pattern", "exclude-author-reviews",
-                                        "review-artifact-prefix", "dry-run"])
+                                        "review-artifact-prefix", "not-applicable", "dry-run"])
         self.assertTrue(inputs["eip-ref"]["required"])
         for name, default in (("eip-repository", "IcodeNet/icode-engineering-intelligence-platform"), ("issue-label", "repo-health"),
                               ("report-command", ""), ("details-dir", ""), ("close-previous", True), ("dry-run", False),
                               ("stuck-after-days", 5), ("review-verdict-pattern", ""), ("exclude-author-reviews", False),
-                              ("review-artifact-prefix", "eip")):
+                              ("review-artifact-prefix", "eip"), ("not-applicable", "default")):
             self.assertFalse(inputs[name]["required"], name)
             self.assertEqual(inputs[name]["default"], default, name)
         self.assertEqual(inputs["close-previous"]["type"], "boolean")
@@ -128,7 +128,7 @@ class PermissionAndCheckoutTests(unittest.TestCase):
 
     def test_the_generator_gets_the_snapshot_settings_and_writes_the_week_json(self):
         generate = step("Generate report (built-in generator)")
-        for flag in ("--flow-snapshot", "--week-json", "--stuck-after-days", "--docs-url"):
+        for flag in ("--flow-snapshot", "--week-json", "--stuck-after-days", "--docs-url", '--not-applicable "${NOT_APPLICABLE}"'):
             self.assertIn(flag, generate["run"])
         self.assertNotIn("REVIEW_VERDICT_PATTERN", generate["env"], "the pattern is applied when the data is read")
         upload = step("Upload the week's numbers")
@@ -422,6 +422,27 @@ class CheckInputsTests(unittest.TestCase):
         for days in ("0", "91", "", "-1", "2.5", "5; rm -rf /", "100"):
             self.assertNotEqual(self.check(stuck_after_days=days)[0], 0, days)
 
+    def test_not_applicable_takes_only_default_none_or_allowed_check_ids(self):
+        for value in ("", "default", "none", "license", "license,codeowners", "license, codeowners", " todos ",
+                      "readme,license,codeowners,security,workflows,pinned,tests,large-files,todos"):
+            self.assertEqual(self.check(not_applicable=value)[0], 0, repr(value))
+        for value in ("licence", "license,", ",license", "license,,todos", "license,license", "LICENSE", "license;rm -rf /",
+                      "license\ncodeowners", "license\tcodeowners", "$(id)", "all", "default,security", "none,license"):
+            code, output, _ = self.check(not_applicable=value)
+            self.assertNotEqual(code, 0, repr(value))
+            self.assertIn("::error::", output)
+            self.assertNotIn("$(id)", output.replace("::error::", ""), "the value is never printed")
+
+    def test_the_input_check_and_the_generator_allow_the_same_check_ids(self):
+        allowed = re.search(r'allowed="([a-z -]+)"', step("Check inputs")["run"]).group(1).split(" ")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("default_report", ROOT / "reporting/repo-health/default_report.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(tuple(allowed), module.NOT_APPLICABLE_IDS)
+        description = on(WORKFLOW)["workflow_call"]["inputs"]["not-applicable"]["description"]
+        self.assertIn(", ".join(module.NOT_APPLICABLE_IDS), description)
+
     def test_details_dir_needs_report_command_and_a_safe_relative_path(self):
         self.assertNotEqual(self.check(details_dir="health-details")[0], 0)
         code, output, env = self.check(details_dir="out/health-details", report_command="make report")
@@ -478,7 +499,9 @@ class SelfTestTests(unittest.TestCase):
 
     def test_assert_job_checks_the_title_line_and_the_week_numbers(self):
         steps = SELF_TEST["jobs"]["assert"]["steps"]
-        title = next(s for s in steps if s.get("name") == "Check the report file, its title line and the detail files")["run"]
+        title = next(s for s in steps if s.get("name") == "Check the report file, its title line and the folded file checks")["run"]
+        self.assertIn("<details><summary>", title)
+        self.assertIn('-eq 0 ]]', title, "no detail file is written")
         self.assertIn("# Repo health: ", title)
         self.assertIn("delivery [0-9]+/100, hygiene [0-9]+/100", title)
         week = steps[-1]["run"]

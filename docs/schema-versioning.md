@@ -16,7 +16,7 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 | `outcomes.json` | `1.0` | Reporting module (`reporting/trend/outcomes.py`) | lower camel case |
 | `trend-report.json` | `1.2` | Reporting module (`reporting/trend/aggregate.py`) | lower camel case |
 | `delivery.json` | `1.0` | Reporting module (`reporting/trend/delivery.py`) | lower camel case |
-| `repo-health-week.json` | `1.4` | Reporting module (`SCHEMA_VERSION` in `reporting/repo-health/delivery_flow.py`) | lower camel case |
+| `repo-health-week.json` | `1.5` | Reporting module (`SCHEMA_VERSION` in `reporting/repo-health/delivery_flow.py`) | lower camel case |
 | `policy.yml` | `1.0` | Written by `ReviewHost --init-policy` and the rollout kit | lower camel case |
 
 `baseline-decisions.json` stands for the baseline decisions file (default `.github/eip/baseline-decisions.json`, see [Baseline decisions](baseline-decisions.md)). It is an input that reviewers change by pull request, not a run artefact. Its schema, `schemas/baseline-decisions.schema.json`, keeps the top level open but is strict for an entry (`additionalProperties: false`), so a misspelt property such as `expires` makes its entry invalid instead of being dropped. The Review Host validates each entry on its own and skips an invalid entry with an Info note; an invalid top level voids the whole file, with an Info note. The baseline command workflow keeps unknown properties when it edits the file, so an entry with an unknown property stays in the file and the Review Host skips it.

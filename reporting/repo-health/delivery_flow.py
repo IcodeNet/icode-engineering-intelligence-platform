@@ -41,7 +41,7 @@ import urllib.parse
 import zipfile
 
 SCHEMA = "eip-repo-health-week"
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.5"
 SNAPSHOT_SCHEMA = "eip-repo-health-snapshot"
 SNAPSHOT_VERSION = 2  # the fields added since (files, authorKey, fork) are optional to the reader
 
@@ -73,6 +73,14 @@ TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}
 SERVER_PATTERN = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?$")
 MENTION = re.compile(r"@[A-Za-z0-9-]+")
 SWARMIA_URL = "https://www.swarmia.com/benchmarks"
+# The file checks that can be marked "not applicable", and the ones that are by default in a private repository. The
+# same lists as default_report.py, which applies them; here they are written into the week's settings.
+NOT_APPLICABLE_IDS = ("readme", "license", "codeowners", "security", "workflows", "pinned", "tests", "large-files", "todos")
+PRIVATE_DEFAULT = ("license", "codeowners")
+# How the headline names each check that is not applicable.
+NOT_APPLICABLE_NAMES = {"readme": "README", "license": "LICENSE", "codeowners": "CODEOWNERS", "security": "SECURITY.md",
+                        "workflows": "the CI workflows check", "pinned": "the pinned actions check", "tests": "the tests check",
+                        "large-files": "the large files check", "todos": "the TODO and FIXME check"}
 
 # Quality and stability.
 # Completed workflow runs read per report, newest first: GitHub returns at most 1,000 runs for a filtered list. A busy
@@ -950,7 +958,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
     snapshot = {"schema": SNAPSHOT_SCHEMA, "version": SNAPSHOT_VERSION, "repository": repo, "server": server,
                 "collectedAt": iso(now), "windowStart": iso(window_start), "defaultBranch": None, "defaultBranchRuns": None,
                 "verdictPattern": verdict.pattern, "pulls": [], "incomplete": [], "error": None, "apiCalls": 0, "apiBudget": budget,
-                "quality": None}
+                "quality": None, "private": None}
     review_prefix = review_prefix if PREFIX_PATTERN.match(review_prefix or "") else DEFAULT_REVIEW_PREFIX
     quality = {"runs": None, "forkRuns": None, "runsReadFrom": None, "reviewArtifact": review_prefix + "-run-summary",
                "reviewResults": None, "baseline": None}
@@ -966,6 +974,8 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
         if not isinstance(branch, str) or not 0 < len(branch) <= 255 or CONTROL.search(branch):
             raise FetchError("the repository has no readable default branch")
         snapshot["defaultBranch"] = branch
+        # GitHub's own flag; only a true or false is kept. It decides which file checks apply (default_report.py).
+        snapshot["private"] = info.get("private") if isinstance(info.get("private"), bool) else None
         repo_id = whole(info.get("id"), 1, 10 ** 15)
 
         pulls, done = [], False
@@ -1347,12 +1357,17 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
     `history` is the saved list of the report's earlier issues (load_history), or None; the numbers stored in them give
     the two scores their trend and fill the earlier weeks that today's API data cannot show (fill_from_history)."""
     hygiene_score = hygiene.get("score")
-    checks = [c for cat in hygiene.get("categories", []) for c in cat.get("checks", []) if c.get("status") != "skipped"]
+    every = [c for cat in hygiene.get("categories", []) for c in cat.get("checks", [])]
+    checks = [c for c in every if c.get("status") in ("pass", "fail")]
     failing_checks = [c for c in checks if c.get("status") == "fail"]
     worst = min((c for c in hygiene.get("categories", []) if c.get("score") is not None), key=lambda c: c["score"], default=None)
     hygiene_doc = {"score": hygiene_score, "light": light(hygiene_score), "checks": len(checks), "failing": len(failing_checks),
+                   "skipped": sum(c.get("status") == "skipped" for c in every),
                    "categories": [{"id": c.get("id"), "name": c.get("name"), "score": c.get("score")} for c in hygiene.get("categories", [])],
-                   "weakest": {"id": worst["id"], "name": worst["name"], "score": worst["score"]} if worst and worst["score"] < 100 else None}
+                   "weakest": {"id": worst["id"], "name": worst["name"], "score": worst["score"]} if worst and worst["score"] < 100 else None,
+                   "private": hygiene.get("private") if isinstance(hygiene.get("private"), bool) else None,
+                   "notApplicable": [{"id": n["id"], "category": n["category"], "title": n["title"], "reason": n["reason"],
+                                      "explanation": n["text"]} for n in hygiene.get("notApplicable", [])]}
     snapshot = snapshot if isinstance(snapshot, dict) else {}
     now = now or parse_time(snapshot.get("collectedAt")) or datetime.datetime.now(datetime.timezone.utc)
     doc = {
@@ -1374,6 +1389,9 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
                                        "reworkWindowDays": REWORK_DAYS, "hotspotMinimumPullRequests": HOTSPOT_AT_LEAST,
                                        "knowledgeOwnerSharePercent": OWNER_SHARE, "knowledgeMinimumHotspots": KNOWLEDGE_MIN_HOTSPOTS,
                                        "choreAtLeast": CHORE_AT_LEAST, "sharedFiles": list(SHARED_FILES)},
+                     "notApplicable": {"setting": hygiene.get("notApplicableSetting", "default"),
+                                       "checks": list(hygiene.get("notApplicableChecks", [])),
+                                       "privateDefault": list(PRIVATE_DEFAULT), "allowed": list(NOT_APPLICABLE_IDS)},
                      "actionRules": {"maxShown": MAX_ACTIONS, "order": [code for code, _, _, _ in ACTION_RULES],
                                      "deliveryDropPoints": DELIVERY_FALL_POINTS,
                                      "deliveryDropMinimumWeeks": DELIVERY_FALL_MIN_WEEKS}},
@@ -2506,16 +2524,40 @@ def headline(doc, markdown, escape=None):
             second = ("Nothing is blocked: no pull request has been open longer than {}, none waits more than a day for a "
                       "review, and the default branch {} {}.").format(
                 plural(doc["settings"]["stuckAfterDays"], "day"), w.code(branch["name"] or "?"), branch_words)
-    if hygiene["score"] is None:
+    marked = hygiene.get("notApplicable") or []
+    names = [NOT_APPLICABLE_NAMES.get(n["id"], n["id"]) for n in marked]
+    joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
+    if all(n["reason"] == "private-repository" for n in marked):
+        why = "the repository is private"
+    else:
+        why = "the team marked {} not applicable in the workflow's {} setting".format(
+            "it" if len(marked) == 1 else "them", w.code("not-applicable"))
+    extra = "; {} {} not applicable, because {}".format(joined, "is" if len(marked) == 1 else "are", why) if marked else ""
+    if hygiene["score"] is None and marked and not hygiene["checks"] and not hygiene.get("skipped"):
+        third = ("Repo hygiene is not scored this week: the team marked every file check not applicable in the workflow's {} "
+                 "setting.").format(w.code("not-applicable"))
+    elif hygiene["score"] is None and marked:
+        third = "Repo hygiene is not scored this week: no file check applies{}{}.".format(extra, skipped_words(hygiene.get("skipped")))
+    elif hygiene["score"] is None:
         third = "Repo hygiene could not be scored: no file check could run."
     elif not hygiene["failing"]:
-        third = "Repo hygiene is {}/100 ({}): all {} file checks pass.".format(
-            hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["checks"])
+        third = "Repo hygiene is {}/100 ({}): all {} file checks pass{}.".format(
+            hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["checks"], extra)
     else:
         weakest = hygiene["weakest"]
-        third = "Repo hygiene is {}/100 ({}): {} of {} file checks fail, most in {} ({}/100); the detail comments below list them.".format(
-            hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["failing"], hygiene["checks"], weakest["name"], weakest["score"])
+        third = ("Repo hygiene is {}/100 ({}): {} of {} file checks fail, most in {} ({}/100){}; the folded Repo hygiene "
+                 "section at the end lists them.").format(
+            hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["failing"], hygiene["checks"], weakest["name"],
+            weakest["score"], extra)
     return [first, second, third]
+
+
+def skipped_words(count):
+    """The checks that could not run, when nothing applies: in practice only the pinned actions check, skipped when the
+    repository has no workflows."""
+    if not count:
+        return ""
+    return ", and the pinned actions check could not run" if count == 1 else ", and {} checks could not run".format(count)
 
 
 def score_trend(score):
@@ -2589,8 +2631,11 @@ def render_sections(doc, escape, docs_url):
              "stable the builds and changes are. It starts at 100 and loses points by the fixed rules under \"How the scores are "
              "worked out\" below. |".format(light_text(delivery.get("score")), score_average(trends["delivery"]), arrow(trends["delivery"])),
              "| Repo hygiene | {} | {} | {} | Whether the repository has its basic files and safe settings: the share of file "
-             "checks that pass, averaged over the four categories in the detail comments below. |".format(
-                 light_text(doc["hygiene"]["score"]), score_average(trends["hygiene"]), arrow(trends["hygiene"])),
+             "checks that pass, averaged over the categories in the folded Repo hygiene section at the end. Checks marked not "
+             "applicable are left out. |".format(
+                 light_text(doc["hygiene"]["score"]),
+                 score_average(trends["hygiene"], (doc.get("history") or {}).get("hygieneDifferentSetupWeeks", 0)),
+                 arrow(trends["hygiene"])),
              "", "Traffic lights: green is 80 or more, amber 50 to 79, red under 50.", ""]
     lines += render_history(doc, w, escape, docs_url)
     lines += render_actions(doc, escape, docs_url)
@@ -2722,18 +2767,26 @@ def render_sections(doc, escape, docs_url):
     lines += ["", "Where the quality thresholds come from:", ""]
     lines += ["- {}: {}".format(QUALITY_LABELS[rule], QUALITY_SOURCES[rule]) for rule in QUALITY_RULES]
     lines += ["", "Repo hygiene is the mean of the category scores of the file checks; each category score is the share of its "
-              "checks that pass. See [how the scores are worked out]({}#how-the-scores-are-worked-out).".format(docs_url), "",
+              "checks that pass, counting only the checks that apply. See [how the scores are worked out]({}#how-the-scores-are-worked-out).".format(docs_url), "",
               "</details>", ""]
     if doc["limits"]["incomplete"]:
         lines += ["**Limits this week:** " + "; ".join(INCOMPLETE[code] for code in doc["limits"]["incomplete"]) + ".", ""]
     return "\n".join(lines)
 
 
-def score_average(m):
+def score_average(m, left_out=None):
+    """The 4-week average cell of a score. `left_out` is given for Repo hygiene only: the earlier weeks left out because
+    they were scored over a different set of checks (history.hygieneDifferentSetupWeeks)."""
+    if left_out is None:
+        if m["average"] is None:
+            return "no earlier weekly report"
+        text = "{}/100".format(value_text(m["average"], "count"))
+        return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 earlier weekly reports found)".format(text, m["averageWeeks"])
     if m["average"] is None:
+        if left_out:
+            return "no earlier week scored over the same checks ({} left out; see the note below)".format(left_out)
         return "no earlier weekly report"
-    text = "{}/100".format(value_text(m["average"], "count"))
-    return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 earlier weekly reports found)".format(text, m["averageWeeks"])
+    return "{}/100 ({} of 4 earlier weeks scored over the same checks)".format(value_text(m["average"], "count"), m["averageWeeks"])
 
 
 def render_history(doc, w, escape, docs_url):
@@ -2758,6 +2811,9 @@ def render_history(doc, w, escape, docs_url):
         text += " Of the {} listed, {} not used: {}.".format(
             plural(h["listed"], "issue"), "it was" if sum(h["skipped"].values()) == 1 else "these were",
             "; ".join("{} {}".format(count, HISTORY_SKIPS[code]) for code, count in sorted(h["skipped"].items())))
+    if h.get("hygieneDifferentSetupWeeks"):
+        text += (" The Repo hygiene average leaves out {} scored with a different set of checks marked not applicable, "
+                 "so it compares like with like.").format(plural(h["hygieneDifferentSetupWeeks"], "earlier week"))
     return [text, ""]
 
 
@@ -3167,11 +3223,31 @@ def stored_values(doc):
             values[key] = value
     # The codes of the actions the week recommended (since 1.4), for "the Nth week running": known codes only, and only
     # as many entries as a report shows.
+    setup = stored_setup(doc)
+    if setup is not None:
+        values["hygieneSetup"] = setup
     actions = doc.get("actions") if isinstance(doc.get("actions"), list) else []
     codes = {a.get("code") for a in actions[:MAX_ACTIONS] if isinstance(a, dict) and a.get("code") in ACTION_PRIORITY}
     if codes:
         values["actions"] = frozenset(codes)
     return values
+
+
+def stored_setup(doc):
+    """The set of check ids a stored week marked not applicable, so that Repo hygiene is compared only with weeks scored
+    over the same checks. A document before 1.5 could not mark any, so its set is empty; a 1.5 or later document whose
+    list is malformed gives None (unknown), and its hygiene score is not compared."""
+    match = re.fullmatch(r"1\.([0-9]{1,4})", str(doc.get("schemaVersion")))
+    if match and int(match.group(1)) < 5:
+        return frozenset()
+    hygiene = doc.get("hygiene") if isinstance(doc.get("hygiene"), dict) else {}
+    marked = hygiene.get("notApplicable")
+    if not isinstance(marked, list) or len(marked) > len(NOT_APPLICABLE_IDS):
+        return None
+    ids = [n.get("id") if isinstance(n, dict) else None for n in marked]
+    if not all(cid in NOT_APPLICABLE_IDS for cid in ids):
+        return None
+    return frozenset(ids)
 
 
 def vet_issue(item, repo, label):
@@ -3284,9 +3360,18 @@ def fill_from_history(doc, stored):
                 m["_weeks"][index], m["_partial"][index] = value, False
                 m["storedWeeks"] += 1
         recompute(m)
+    # Repo hygiene is compared only with weeks scored over the same checks: a week with another set of not applicable
+    # checks (or an unknown one) is left out of its average, and the history section says how many.
+    setup = frozenset(n["id"] for n in (doc.get("hygiene") or {}).get("notApplicable", []))
+    different = [i for i in range(1, AVERAGE_WEEKS + 1)
+                 if stored.get(i, {}).get("scores.hygiene") is not None and stored[i].get("hygieneSetup") != setup]
+    if isinstance(doc.get("history"), dict):
+        doc["history"]["hygieneDifferentSetupWeeks"] = len(different)
     for name in ("delivery", "hygiene"):
         score = doc["scores"][name]
-        trend = metric([score.get("score")] + [stored.get(i, {}).get("scores." + name) for i in range(1, AVERAGE_WEEKS + 1)], True, 0)
+        earlier = [None if name == "hygiene" and i in different else stored.get(i, {}).get("scores." + name)
+                   for i in range(1, AVERAGE_WEEKS + 1)]
+        trend = metric([score.get("score")] + earlier, True, 0)
         trend["storedWeeks"] = trend["averageWeeks"]
         score["trend"] = trend
 

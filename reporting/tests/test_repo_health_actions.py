@@ -404,6 +404,52 @@ class SizeTests(unittest.TestCase):
         self.assertLessEqual(len(body.encode("utf-8")), flow.BODY_BUDGET)
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
 
+    @staticmethod
+    def hostile_pulls(snap, count=300):
+        stuck = by_number(snap["pulls"])[45]
+        merged = by_number(snap["pulls"])[40]
+        for i in range(count):
+            for template, offset in ((stuck, 1000), (merged, 2000)):
+                item = json.loads(json.dumps(template))
+                item["number"] = offset + i
+                item["title"] = ("@<\U0001F600|`[" * 30)[:120]
+                snap["pulls"].append(item)
+        return snap
+
+    @staticmethod
+    def ampersand_report(checks=None):
+        """The file checks with each detail (or the first `checks` of them) 200 ampersands long: the longest detail the
+        folded section shows, and each "&" becomes "&amp;" when escaped."""
+        report = base.hygiene()
+        every = [c for cat in report["categories"] for c in cat["checks"]]
+        for c in every[:checks]:
+            c["detail"] = "&" * 200
+        return report
+
+    def test_the_worst_case_with_long_file_check_details_stays_under_the_body_budget(self):
+        snap = self.hostile_pulls(snapshot()[0])
+        long_name = ("@<\U0001F600|`[" * 30)[:100]
+        for run in snap["defaultBranchRuns"] + snap["quality"]["runs"]:
+            run["workflow"] = long_name
+        snap["defaultBranch"] = ("[`<@" * 70)[:255]
+        body, doc = base.report_module.flow_report(self.ampersand_report(), snap, flow.options_from(), history=STORED)
+        self.assertLessEqual(len(body.encode("utf-8")), flow.BODY_BUDGET)
+        self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
+        hygiene = body.split("\n## Repo hygiene\n")[1]
+        self.assertEqual(hygiene.count("&amp;" * 200), 9, "every detail is escaped in full")
+        self.assertLess(hygiene.index("</details>"), hygiene.index("<!-- eip-repo-health-week"))
+
+    def test_long_file_check_details_can_stop_the_lists_at_two_or_one_entry(self):
+        snap = self.hostile_pulls(snapshot()[0])
+        body, doc = base.report_module.flow_report(base.hygiene(), snap, flow.options_from())
+        self.assertEqual(doc["limits"]["listCap"], 2)
+        self.assertLessEqual(len(body.encode("utf-8")), flow.BODY_BUDGET)
+        body, doc = base.report_module.flow_report(self.ampersand_report(5), snap, flow.options_from())
+        self.assertEqual(doc["limits"]["listCap"], 1)
+        self.assertLessEqual(len(body.encode("utf-8")), flow.BODY_BUDGET)
+        self.assertIn("| and ", body)
+        self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
+
 
 class SchemaTests(unittest.TestCase):
     def test_documents_with_actions_validate(self):

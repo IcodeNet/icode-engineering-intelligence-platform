@@ -74,8 +74,8 @@ def snapshot(**kwargs):
     return flow.collect(REPO, flow.parse_time(NOW), gh=gh, log=lambda _m: None, **kwargs), gh
 
 
-def hygiene():
-    return report_module.build(HYGIENE_FIXTURE)
+def hygiene(setting="default", private=False):
+    return report_module.build(HYGIENE_FIXTURE, setting, private)
 
 
 def week(snap=None, history=None, **options):
@@ -461,7 +461,7 @@ class ScoreAndHeadlineTests(unittest.TestCase):
         self.assertTrue(second.startswith("Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45"))
         self.assertIn("the default branch main failing", second)
         self.assertEqual(third, "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); "
-                                "the detail comments below list them.")
+                                "the folded Repo hygiene section at the end lists them.")
 
     def test_nothing_blocked_sentence(self):
         snap = snapshot()[0]
@@ -559,14 +559,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Not available this week: the delivery data was not collected", body)
         self.assertIs(doc["limits"]["available"], False)
 
-    def test_the_command_line_writes_the_week_json_and_keeps_the_detail_files(self):
+    def test_the_command_line_writes_the_week_json_and_no_detail_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             snap = pathlib.Path(tmp) / "snapshot.json"
             snap.write_text(json.dumps(snapshot()[0]), encoding="utf-8")
             week_file = pathlib.Path(tmp) / "out" / "week.json"
             details = pathlib.Path(tmp) / "details"
             result = subprocess.run([sys.executable, "-I", str(REPO_HEALTH / "default_report.py"), "--repo", str(HYGIENE_FIXTURE),
-                                     "--details-dir", str(details), "--flow-snapshot", str(snap), "--week-json", str(week_file),
+                                     "--flow-snapshot", str(snap), "--week-json", str(week_file),
                                      "--stuck-after-days", "7", "--exclude-author-reviews"],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -574,7 +574,16 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(written, flow.read_hidden_block(result.stdout))
             self.assertEqual(written["settings"]["stuckAfterDays"], 7)
             self.assertIs(written["settings"]["excludeAuthorReviews"], True)
-            self.assertEqual(len(list(details.glob("0*.md"))), 4)
+            # The file checks sit in the folded Repo hygiene section of the body, so no detail comment is posted, and
+            # --details-dir is refused together with --flow-snapshot.
+            self.assertFalse(details.exists())
+            refused = subprocess.run([sys.executable, "-I", str(REPO_HEALTH / "default_report.py"), "--repo", str(HYGIENE_FIXTURE),
+                                      "--details-dir", str(details), "--flow-snapshot", str(snap)],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(refused.returncode, 2)
+            self.assertEqual(refused.stdout, "")
+            self.assertFalse(details.exists())
+            self.assertIn("<details><summary>", result.stdout.split("## Repo hygiene")[1])
 
     def test_a_missing_snapshot_file_still_exits_zero(self):
         result = subprocess.run([sys.executable, "-I", str(REPO_HEALTH / "default_report.py"), "--repo", str(HYGIENE_FIXTURE),

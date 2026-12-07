@@ -56,7 +56,7 @@ jobs:
           name: repo-health-week
           path: ${{ runner.temp }}/week
 
-      - name: Check the report file, its title line and the detail files
+      - name: Check the report file, its title line and the folded file checks
         env:
           TITLE: ${{ needs.health.outputs.title }}
           ISSUE_URL: ${{ needs.health.outputs.issue-url }}
@@ -72,12 +72,15 @@ jobs:
           [[ "${first}" =~ ${expected} ]] || { echo "::error::unexpected title line: ${first}"; exit 1; }
           [[ "${TITLE}" == "${first#\# }" ]] || { echo "::error::title output '${TITLE}' does not match line 1"; exit 1; }
           [[ -z "${ISSUE_URL}" ]] || { echo "::error::a dry run opened an issue: ${ISSUE_URL}"; exit 1; }
-          count="$(find "${dir}/details" -maxdepth 1 -name '0*.md' | wc -l)"
-          [[ "${count}" -eq 4 ]] || { echo "::error::expected 4 detail files, found ${count}"; exit 1; }
+          # The built-in generator puts the file checks in the folded Repo hygiene section and writes no detail file.
+          count="$(find "${dir}" -type f -name '0*.md' | wc -l)"
+          [[ "${count}" -eq 0 ]] || { echo "::error::expected no detail files, found ${count}"; exit 1; }
+          grep -Eq -- '^<details><summary>.*Repo hygiene [0-9]+/100 \([a-z]+\): [0-9]+ of [0-9]+ file checks fail' "${report}" \
+            || { echo "::error::the report has no folded Repo hygiene section with its summary line"; exit 1; }
           for heading in "## Headline" "## Recommended actions" "## Delivery flow" "## Blockages" "## Quality and stability" "## How the scores are worked out" "## Repo hygiene"; do
             grep -Fxq -- "${heading}" "${report}" || { echo "::error::the report has no '${heading}' section"; exit 1; }
           done
-          echo "ok: ${first} with ${count} detail files"
+          echo "ok: ${first} with the file checks folded"
 
       # The week's numbers: the artefact parses, has the published schema and version, says the delivery data was read
       # (EIP's own repository has pull requests), and equals the hidden block at the end of the report.
