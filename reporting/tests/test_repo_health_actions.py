@@ -158,13 +158,22 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(actions["fix-flaky-runs"]["trigger"], {"value": 4.5, "threshold": 2, "unit": "percent"})
         self.assertEqual(actions["reduce-ci-failures"]["why"],
                          "Only 66.7% of this week's 6 finished runs on the default branch passed first time, under EIP's limit "
-                         "of 85% and 50.0% of this week's 12 finished runs on pull requests passed first time, under EIP's "
-                         "limit of 60%.")
+                         "of 85%; and only 50.0% of this week's 12 finished runs on pull requests passed first time, under "
+                         "EIP's limit of 60%.")
+        self.assertEqual(actions["reduce-ci-failures"]["trigger"], {"value": 66.7, "threshold": 85, "unit": "percent"},
+                         "the trigger holds the first rate")
         self.assertEqual({link["where"] for link in actions["reduce-ci-failures"]["links"]}, {"default-branch", "pull-request"})
         self.assertEqual(actions["learn-from-reverts"]["links"][0]["number"], 38)
         findings = actions["handle-new-findings"]
-        self.assertEqual([link["number"] for link in findings["links"]], [None, 41], "the how-to page, then only pull requests with new findings")
-        self.assertEqual(findings["links"][0]["url"], flow.DECISIONS_URL)
+        self.assertEqual([link["number"] for link in findings["links"]], [None, None, 41],
+                         "the two how-to links, then only pull requests with new findings")
+        self.assertEqual([link["url"] for link in findings["links"][:2]],
+                         ["https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/baseline-decisions.md",
+                          "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/baseline-decisions.md"
+                          "#caller-template"])
+        self.assertIn("where the finding id is in the Id column of the EIP comment; the commands work only once the repository "
+                      "has turned on the opt-in baseline command workflow", findings["do"])
+        self.assertIn("was 8.3 calendar days (130 working hours, Monday to Friday in UTC)", actions["shorten-cycle-time"]["why"])
         self.assertIn("\"/eip accept <finding id>\" (the finding is valid) or \"/eip dismiss <finding id> <reason>\"", findings["do"])
         cycle = actions["shorten-cycle-time"]
         self.assertEqual(cycle["do"], flow.STAGE_STEPS["pickup"])
@@ -251,14 +260,14 @@ class HostileTextTests(unittest.TestCase):
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
 
     def test_line_breaking_and_bidi_characters_in_workflow_and_branch_names_become_question_marks(self):
-        snap = self.hostile(workflow="CI\u202enur\u2028x\x85y\u2066z")
+        snap = self.hostile(workflow="CI\u202enur\u2028x\x85y\u2066z\u200ea\u200fb\u061cc")
         snap["defaultBranch"] = "main\u202e`x` [y](https://evil.example)\u2029z"
         body, doc = render(snap, history=base.HISTORY)
-        for character in ("\u202e", "\u2028", "\u2029", "\x85", "\u2066"):
+        for character in ("\u202e", "\u2028", "\u2029", "\x85", "\u2066", "\u200e", "\u200f", "\u061c"):
             self.assertNotIn(character, body)
             self.assertNotIn(character, json.dumps(doc, ensure_ascii=False))
         self.assertEqual(doc["blockages"]["defaultBranch"]["name"], "main?`x` [y](https://evil.example)?z")
-        self.assertIn("CI?nur?x?y?z", doc["actions"][0]["why"])
+        self.assertIn("CI?nur?x?y?z?a?b?c", doc["actions"][0]["why"])
         text = actions_text(body)
         self.assertIn("**Get the default branch `main?'x' [y](https://evil.example)?z` passing again", text)
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
@@ -322,6 +331,56 @@ class LinkCapTests(unittest.TestCase):
             flow.MAX_ACTIONS = old
         self.assertIn("(from 2 of 3 merged pull requests read)", actions["shorten-cycle-time"]["why"])
         self.assertIn("(from 2 of 3 merged pull requests read)", actions["handle-new-findings"]["why"])
+
+
+class LinkCountTests(unittest.TestCase):
+    def every_action(self, doc):
+        old = flow.MAX_ACTIONS
+        try:
+            flow.MAX_ACTIONS = len(flow.ACTION_RULES)
+            return {a["code"]: a for a in flow.analyse_actions(doc, {})[0]}
+        finally:
+            flow.MAX_ACTIONS = old
+
+    def test_a_recurring_failure_links_its_listed_runs_without_a_pointer(self):
+        snap = snapshot()[0]
+        for run in snap["defaultBranchRuns"]:
+            if run["workflow"] == "CI":
+                run["workflow"] = "Deploy"
+        doc = week(snap)
+        top = doc["repeated"]["recurringFailures"]["thisWeek"][0]
+        top["failures"] = 9  # more failures than the five runs the section lists
+        top["runs"] = top["runs"] * 2
+        top["runs"] = top["runs"][:5]
+        recurring = self.every_action(doc)["fix-recurring-failure"]
+        self.assertEqual((len(recurring["links"]), recurring["linksNotShown"]), (5, 0),
+                         "the section lists at most these runs, so there is no 'and N more'")
+
+    def test_failed_ci_runs_count_every_failed_run_of_the_week(self):
+        doc = week(history=base.HISTORY)
+        doc["scores"]["delivery"]["deductions"].append({"rule": "ci-pull-requests", "points": 5, "count": 12, "percent": 50.0})
+        doc["quality"]["ci"]["failedCount"] = 26
+        ci = self.every_action(doc)["reduce-ci-failures"]
+        self.assertEqual(ci["linksNotShown"], 26 - len(ci["links"]))
+        body = "\n".join(flow.render_actions(dict(doc, actions=[ci], actionsNotShown=[]), escape, "DOCS"))
+        self.assertIn("and {} more under Quality and stability.".format(26 - len(ci["links"])), body)
+
+    def test_the_baseline_decisions_link_follows_the_docs_url(self):
+        mirror = "https://git.example.org/acme-co/eip/blob/v1/reporting/repo-health/README.md"
+        self.assertEqual(flow.decisions_url(mirror), "https://git.example.org/acme-co/eip/blob/v1/docs/baseline-decisions.md")
+        snap = snapshot()[0]
+        doc = flow.analyse(snap, base.hygiene(), dict(flow.options_from(), docs_url=mirror))
+        doc["scores"]["delivery"]["deductions"] = [d for d in doc["scores"]["delivery"]["deductions"] if d["rule"] == "new-findings"]
+        actions = self.every_action(doc)  # without a docs URL the default page is used
+        self.assertTrue(actions["handle-new-findings"]["links"][0]["url"].startswith("https://github.com/IcodeNet/"))
+        old = flow.MAX_ACTIONS
+        try:
+            flow.MAX_ACTIONS = len(flow.ACTION_RULES)
+            shown = {a["code"]: a for a in flow.analyse_actions(doc, {}, mirror)[0]}
+        finally:
+            flow.MAX_ACTIONS = old
+        self.assertEqual(shown["handle-new-findings"]["links"][1]["url"],
+                         "https://git.example.org/acme-co/eip/blob/v1/docs/baseline-decisions.md#caller-template")
 
 
 class SizeTests(unittest.TestCase):

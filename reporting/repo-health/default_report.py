@@ -25,7 +25,6 @@ import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-DOCS_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/reporting/repo-health/README.md"
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "bin", "obj"}
 LARGE_FILE_BYTES = 1024 * 1024
@@ -234,12 +233,13 @@ def _load(name, path):
     return module
 
 
-def flow_report(report, snapshot, options, docs_url=DOCS_URL, history=None):
+def flow_report(report, snapshot, options, docs_url=None, history=None):
     """The Markdown report with headline, two scores, delivery flow, blockages, quality and stability, and the week document.
     `history` is the saved list of the report's earlier issues (delivery_flow.load_history), for the stored weeks."""
     flow = _load("delivery_flow", HERE / "delivery_flow.py")
     escape = _load("eip_markdown", HERE.parents[1] / ".github" / "scripts" / "eip_markdown.py").md_escape
-    week = flow.analyse(snapshot, report, options, history=history)
+    docs_url = docs_url or flow.DEFAULT_DOCS_URL  # the report's own page, which its links point to
+    week = flow.analyse(snapshot, report, dict(options, docs_url=docs_url), history=history)
     # The issue body must stay under the 60,000-byte budget of publish-repo-health.sh: long, heavily escaped titles
     # shorten the pull request lists (in the issue and the JSON alike) until it fits.
     for cap in (flow.MAX_LISTED, 10, 5, 3, 0):
@@ -272,7 +272,8 @@ def main(argv):
     parser.add_argument("--week-json", help="with --flow-snapshot: write the week's numbers (eip-repo-health-week) here")
     parser.add_argument("--stuck-after-days", type=int, default=5, help="an open pull request older than this is stuck (1 to 90)")
     parser.add_argument("--exclude-author-reviews", action="store_true", help="ignore reviews and verdicts by the author")
-    parser.add_argument("--docs-url", default=DOCS_URL, help="the page the report links to for its rules")
+    parser.add_argument("--docs-url", default=None,
+                        help="the page the report links to for its rules (default: DEFAULT_DOCS_URL of delivery_flow.py)")
     parser.add_argument("--history", help="with --flow-snapshot: the earlier report issues that delivery_flow.py history saved")
     parser.add_argument("--issue-label", default="repo-health", help="the label the earlier report issues carry (default repo-health)")
     args = parser.parse_args(argv[1:])

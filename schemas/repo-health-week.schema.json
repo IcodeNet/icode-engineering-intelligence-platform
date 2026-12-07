@@ -378,7 +378,7 @@
             "type": "string"
           },
           "trigger": {
-            "description": "The number that triggered the action and the rule's threshold.",
+            "description": "The number that triggered the action and the rule's threshold. When both pass rate rules took points, reduce-ci-failures holds the first rate (the default branch's); the why sentence names both.",
             "type": "object",
             "additionalProperties": true,
             "required": [
@@ -433,7 +433,7 @@
                   ]
                 },
                 "url": {
-                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text; for a doc, a fixed link of EIP's own.",
+                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text; for a doc, a link to EIP's baseline decisions page worked out from the report's documentation page (--docs-url), or to Swarmia's cycle time benchmarks.",
                   "type": "string",
                   "pattern": "^https://"
                 },
@@ -470,7 +470,8 @@
           },
           "linksNotShown": {
             "description": "How many more pull requests or runs are behind the number than the links show; the issue says \"and N more under <section>\".",
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "weeksRunning": {
             "description": "1, or how many weeks running the action has been recommended: this week plus each earlier week in a row, back from 1 week ago, whose stored report (history) showed the same code. At most 5.",
