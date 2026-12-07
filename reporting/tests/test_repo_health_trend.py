@@ -276,9 +276,15 @@ class FetchTests(unittest.TestCase):
             os.symlink(path, link)
             self.assertIn("error", flow.load_history(str(link)))
             self.assertIn("error", flow.load_history(str(path), limit=10))
-            for text in (b"[NaN]", b"\xff", b"[" * 100000 + b"]" * 100000):
+            for text in (b"[NaN]", b"\xff", b"[1,"):
                 path.write_bytes(text)
                 self.assertEqual(flow.load_history(str(path)), {"error": "the saved list of earlier reports is not JSON"})
+            # Deep nesting never raises: some Python versions refuse it, others read it, and then no entry is an issue.
+            path.write_bytes(b"[" * 100000 + b"]" * 100000)
+            raw = flow.load_history(str(path))
+            self.assertIn(raw if isinstance(raw, dict) else "list", ({"error": "the saved list of earlier reports is not JSON"}, "list"))
+            history = week(history=raw)["history"]
+            self.assertEqual(history["used"], 0)
 
     def test_the_label_option_must_match(self):
         doc = flow.analyse(snapshot()[0], base.hygiene(), flow.options_from(issue_label="weekly-health"), history=HISTORY)
