@@ -353,7 +353,7 @@ class BodyTests(unittest.TestCase):
         rep = report()
         rep["score"] = None
         rep["categories"][0]["score"] = None
-        self.assertIn("not scored (every check skipped)", body_for(rep))
+        self.assertIn("not scored (no check counts: each was skipped or not applicable)", body_for(rep))
 
 
 class CommandLineTests(unittest.TestCase):
@@ -422,7 +422,7 @@ class NotApplicableSectionTests(unittest.TestCase):
         self.assertIn("Not applicable, so left out of the scores, because the repository is private (GitHub's private "
                       "flag), and by default these files are not needed there: LICENSE present (`license`) "
                       "([not applicable checks](https://docs/README.md#not-applicable-checks)).", text)
-        self.assertIn("same checks and the same rules", text)
+        self.assertIn("so the overall repo health score here is the weekly report's Repo hygiene score.", text)
 
     def test_the_setting_reason_and_an_unknown_reason(self):
         marked = [{"id": "license", "title": "LICENSE present", "reason": "setting"},

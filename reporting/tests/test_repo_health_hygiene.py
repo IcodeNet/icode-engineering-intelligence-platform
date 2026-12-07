@@ -163,7 +163,8 @@ class PrivateArgumentTests(unittest.TestCase):
         self.assertEqual(self.marked("--private", "false", "--not-applicable", "license")[1], ["license"])
 
     def test_a_bad_value_and_a_snapshot_are_refused(self):
-        for args in (("--private", "yes"), ("--private", "True"), ("--private", "true", "--flow-snapshot", "x.json")):
+        for args in (("--private", "yes"), ("--private", "True"), ("--private", "true", "--flow-snapshot", "x.json"),
+                     ("--private", "unknown", "--flow-snapshot", "x.json"), ("--private", "", "--flow-snapshot", "x.json")):
             result = run_cli(*args)
             self.assertEqual(result.returncode, 2, args)
             self.assertEqual(result.stdout, "")

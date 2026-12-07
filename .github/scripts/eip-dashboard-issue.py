@@ -209,7 +209,7 @@ def safe_truncate(text, budget, notice):
 # ---------------------------------------------------------------- body
 
 def score_text(score):
-    return "not scored (every check skipped)" if score is None else "%d/100" % score
+    return "not scored (no check counts: each was skipped or not applicable)" if score is None else "%d/100" % score
 
 
 def _cell(text):
@@ -249,8 +249,8 @@ def section_repo_health(report, eip_docs, checks_line=None):
            "The repo health score runs from 0 to 100. Each category score is the share of its checks that pass (a skipped "
            "or not applicable check does not count), and the overall score is the average of the category scores that "
            "have a check to count. The checks read only the repository's files at the commit this run checked out; "
-           "[what each check looks for](%s). The weekly repo health report scores Repo hygiene with the same checks and "
-           "the same rules." % eip_docs, "",
+           "[what each check looks for](%s). The weekly repo health report uses the same checks and the same rules, so "
+           "the overall repo health score here is the weekly report's Repo hygiene score." % eip_docs, "",
            "| Category | Score | Checks passed |", "| --- | --- | --- |"]
     for c in categories:
         checks = c.get("checks") or []

@@ -455,7 +455,7 @@ def main(argv):
     parser.add_argument("--format", choices=["markdown", "json"], default="markdown")
     parser.add_argument("--not-applicable", type=not_applicable_arg, default="default",
                         help="default, none, or check ids separated by commas from: " + ", ".join(NOT_APPLICABLE_IDS))
-    parser.add_argument("--private", type=private_arg, default=None, metavar="true|false|unknown",
+    parser.add_argument("--private", default=None, metavar="true|false|unknown",
                         help="the repository's private flag, without --flow-snapshot (default: unknown)")
     parser.add_argument("--flow-snapshot", help="delivery flow snapshot from delivery_flow.py collect (adds delivery flow)")
     parser.add_argument("--week-json", help="with --flow-snapshot: write the week's numbers (eip-repo-health-week) here")
@@ -468,8 +468,12 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     if args.details_dir and args.flow_snapshot is not None:
         parser.error("--details-dir is not used with --flow-snapshot: the file checks are in the folded Repo hygiene section")
-    if args.private is not None and args.flow_snapshot is not None:
+    if args.private is not None and args.flow_snapshot is not None:  # any value given, even "unknown" or empty
         parser.error("--private is not used with --flow-snapshot: the private flag comes from the snapshot")
+    try:
+        args.private = private_arg(args.private if args.private is not None else "unknown")
+    except argparse.ArgumentTypeError as err:
+        parser.error("argument --private: " + str(err))
     try:
         root = pathlib.Path(args.repo).resolve()
         if args.flow_snapshot is not None and args.format == "markdown":

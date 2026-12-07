@@ -31,6 +31,7 @@ def _load(name, path):
 
 
 REPORT = _load("default_report", ROOT / "reporting/repo-health/default_report.py")
+DASH = _load("eip_dashboard_issue", ROOT / ".github/scripts/eip-dashboard-issue.py")
 
 
 def on(doc):
@@ -142,7 +143,7 @@ def run_step(name, values, extra_env=None, tmp=None):
 
 def validation_block(run):
     """The not-applicable check of a Check inputs step: from the comment above `allowed=` to the closing `fi`."""
-    match = re.search(r"(?ms)^ *# not-applicable: .*?^ *fi$", run)
+    match = re.search(r"(?ms)^( *)# not-applicable: .*?^\1fi$", run)
     return match.group(0) if match else None
 
 
@@ -158,6 +159,8 @@ class NotApplicableTests(unittest.TestCase):
         ours = validation_block(step("Check inputs")["run"])
         theirs = validation_block(step("Check inputs", REPO_HEALTH["jobs"]["health"])["run"])
         self.assertIsNotNone(ours)
+        for part in ('allowed="', "seen=", "done"):
+            self.assertIn(part, ours, "the whole check is compared, up to the closing fi of the outer if")
         self.assertEqual(ours, theirs, "copy the not-applicable check of eip-repo-health.yml unchanged")
         allowed = re.search(r'allowed="([a-z -]+)"', ours).group(1).split(" ")
         self.assertEqual(tuple(allowed), REPORT.NOT_APPLICABLE_IDS)
@@ -236,6 +239,17 @@ class NotApplicableTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(self.marked(report), ["security", "todos"])
         self.assertEqual(report, REPORT.build(FIXTURE, ("security", "todos"), False))
+
+    def test_a_category_with_no_check_that_counts_is_not_scored(self):
+        # workflows and pinned are the two CI checks: with both not applicable, the CI category has no score
+        code, output, report = self.score("false", "workflows,pinned")
+        self.assertEqual(code, 0, output)
+        ci = next(c for c in report["categories"] if c["id"] == "ci")
+        self.assertIsNone(ci["score"])
+        text = "\n".join(DASH.section_repo_health(report, "https://docs/README.md"))
+        self.assertIn("CI not scored (no check counts: each was skipped or not applicable)", text)
+        self.assertIn("| CI | not scored (no check counts: each was skipped or not applicable) | 0 of 0 |", text)
+        self.assertIn("because the workflow's `not-applicable` input lists them: ", text)
 
     def test_a_bad_value_stops_the_build_too(self):
         # Python checks the setting again (parse_not_applicable), so a value that slips past bash still stops the run

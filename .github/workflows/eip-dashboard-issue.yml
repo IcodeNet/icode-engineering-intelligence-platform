@@ -238,7 +238,7 @@ jobs:
             echo "::error::the event payload's repository.private is not true or false"; exit 1
           fi
           if [[ "${private}" == "unknown" ]]; then
-            echo "::warning title=Private flag not read::the event payload has no repository.private, so LICENSE and CODEOWNERS count in the repo health score whatever the repository's visibility; set not-applicable to choose the checks yourself"
+            echo "::warning title=Private flag not read::the data GitHub sent with the event that started this run has no private flag (repository.private), so LICENSE and CODEOWNERS count in the repo health score whatever the repository's visibility; set not-applicable to choose the checks yourself"
           fi
           # default_report.py checks not-applicable again with parse_not_applicable and stops with exit code 2 on a bad value.
           python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" --format json \
