@@ -1,6 +1,6 @@
 # Weekly repo health report
 
-Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, opens a GitHub issue that answers the questions a product manager or CTO asks first: how fast work is delivered, what is stuck and why, how stable the builds and changes are, and whether the repository has its basic files and safe settings. The issue opens with three plain sentences and two scores, **Delivery health** and **Repo hygiene**, each with a traffic light, a 4-week average and a direction ([weekly trends](#weekly-trends)), then at most three [recommended actions](#recommended-actions), then shows the delivery flow, the blockages, and quality and stability, with every pull request and workflow run linked. One comment per category lists the file checks behind Repo hygiene. The week's numbers are also written as machine-readable JSON ([the week's numbers](#the-weeks-numbers-json)). The workflow closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
+Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, opens a GitHub issue that answers the questions a product manager or CTO asks first: how fast work is delivered, what is stuck and why, how stable the builds and changes are, and whether the repository has its basic files and safe settings. The issue opens with three plain sentences and two scores, **Delivery health** and **Repo hygiene**, each with a traffic light, a 4-week average and a direction ([weekly trends](#weekly-trends)), then at most three [recommended actions](#recommended-actions), then shows the delivery flow, the blockages, and quality and stability, with every pull request and workflow run linked. A folded section at the end lists the file checks behind Repo hygiene, and a check that does not fit the repository can be marked [not applicable](#not-applicable-checks). The week's numbers are also written as machine-readable JSON ([the week's numbers](#the-weeks-numbers-json)). The workflow closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
 
 Everything comes from the GitHub REST API and the checked-out files: there is no AI call and no cost. Numbers are for the team only: the report collects no login and no comment text (only the verdict a comment's first line carries, see [Review rule](#review-rule)), and every `@mention` in a pull request title is shown as `@…`. Pull request titles and workflow names are otherwise shown as written, so they can still name a person.
 
@@ -54,12 +54,12 @@ For the invented repository `acme-orders-web` (the synthetic fixtures under `rep
 ```markdown
 ## Headline
 
-Delivery health is 58/100 (amber, down from its 4-week average of 73): 3 pull requests merged in the last 7 days (the 4-week average is 1 a week, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks) (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings. Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;… to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber, about the same as its 4-week average of 65): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them.
+Delivery health is 58/100 (amber, down from its 4-week average of 73): 3 pull requests merged in the last 7 days (the 4-week average is 1 a week, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks) (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings. Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;… to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber, about the same as its 4-week average of 65): 4 of 9 file checks fail, most in Documentation (25/100); the folded Repo hygiene section at the end lists them.
 
 | Score | This week | 4-week average | Direction | What it measures |
 | --- | --- | --- | --- | --- |
 | Delivery health | 🟡 58/100 (amber) | 73/100 (3 of 4 earlier weekly reports found) | ↓ down (worse) | How smoothly work moves from first commit to merge, how much is stuck, and how stable the builds and changes are. It starts at 100 and loses points by the fixed rules under "How the scores are worked out" below. |
-| Repo hygiene | 🟡 69/100 (amber) | 65/100 (3 of 4 earlier weekly reports found) | → steady | Whether the repository has its basic files and safe settings: the share of file checks that pass, averaged over the four categories in the detail comments below. |
+| Repo hygiene | 🟡 69/100 (amber) | 65/100 (3 of 4 earlier weekly reports found) | → steady | Whether the repository has its basic files and safe settings: the share of file checks that pass, averaged over the categories in the folded Repo hygiene section at the end. Checks marked not applicable are left out. |
 
 Traffic lights: green is 80 or more, amber 50 to 79, red under 50.
 
@@ -85,18 +85,60 @@ The [recommended actions](#recommended-actions) come right after the headline, a
 3. **Quality and stability.** The share of CI runs that passed first time, on the default branch and on pull requests; flaky runs (passed only after a failed attempt); reverts merged; new EIP findings; and EIP findings fixed on the default branch, each with its 4-week average and direction, folded lists that link each run and pull request, and the points the section took off Delivery health. See [Quality and stability](#quality-and-stability).
 4. **Repeated issues and hotspots.** Information only; see [Repeated issues and hotspots](#repeated-issues-and-hotspots).
 5. **How the scores are worked out.** This week's deductions in words, and the fixed rules in a folded table.
-6. **Repo hygiene.** The category scores of the file checks.
+6. **Repo hygiene.** Folded, so it takes one line until it is opened: that line gives the Repo hygiene score, its traffic light, how many file checks fail and how many are not applicable. Opened, it shows the category scores and every file check with its result and detail.
 7. A hidden block with [the week's numbers](#the-weeks-numbers-json). GitHub does not show it.
 
-Then one comment per category lists its file checks, for example:
+The file checks are not posted as comments. For the same repository if it were private, the folded section reads as below when opened; closed, only its summary line shows: "🟡 Repo hygiene 75/100 (amber): 2 of 7 file checks fail, 2 not applicable". LICENSE and CODEOWNERS are not applicable there, so Documentation scores 1 of its 2 remaining checks, 50/100, and Repo hygiene is (50 + 50 + 100 + 100) / 4 = 75/100.
 
 ```markdown
-## CI: 50/100
+## Repo hygiene
+
+<details><summary>🟡 Repo hygiene 75/100 (amber): 2 of 7 file checks fail, 2 not applicable (select to open each check)</summary>
+
+Whether the repository has its basic files and safe settings. Every check runs on the checked-out files only, with no AI. CI stands for continuous integration: the automatic build and test runs, here the workflows in `.github/workflows`. A full SHA is the 40-character commit id that fixes the exact code a third-party action runs. TODO and FIXME are notes left in the code to mark unfinished work.
+
+GitHub reports this repository as private, so LICENSE and CODEOWNERS are not applicable by EIP's default.
+A check marked not applicable neither counts nor costs points. To change which checks apply, set the workflow's `not-applicable` input; see [not applicable checks](https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/reporting/repo-health/README.md#not-applicable-checks).
+
+| Category | Score |
+| --- | --- |
+| Documentation | 50/100 |
+| CI | 50/100 |
+| Testing | 100/100 |
+| Hygiene | 100/100 |
+
+Repo hygiene is the mean of these category scores, 75/100. A category score is the share of its checks that pass, counting only the checks that apply; a category where no check applies has no score and is left out of the mean.
+
+### Documentation: 50/100
 
 | Check | Result | Detail |
 | --- | --- | --- |
-| CI workflows present | pass | 1 workflow file(s) |
-| Third-party actions pinned to full SHAs | FAIL | unpinned: ci.yml:8 actions/setup-python@v5 |
+| README present | pass | found |
+| LICENSE present | not applicable | the repository is private, so by EIP's default this file is not needed: a licence tells people outside the team how they may reuse the code, and only people with access can see it |
+| CODEOWNERS present | not applicable | the repository is private, so by EIP's default this file is not needed: a CODEOWNERS file names who must review each part of the code, which matters most when outsiders can propose changes |
+| SECURITY.md present | FAIL | none of: SECURITY.md, .github/SECURITY.md |
+
+### CI: 50/100
+
+| Check | Result | Detail |
+| --- | --- | --- |
+| CI workflows present | pass | 1 workflow file\(s\) |
+| Third-party actions pinned to full SHAs | FAIL | unpinned: ci.yml:8 actions/setup-python⁠&#64;v5 |
+
+### Testing: 100/100
+
+| Check | Result | Detail |
+| --- | --- | --- |
+| Tests present | pass | found: tests |
+
+### Hygiene: 100/100
+
+| Check | Result | Detail |
+| --- | --- | --- |
+| No files over 1 MB | pass | none |
+| At most 10 TODO/FIXME markers | pass | 1 marker\(s\) |
+
+</details>
 ```
 
 When the delivery data cannot be read (the API refused the token, for example), the issue keeps the same layout, the title says `delivery n/a`, and the delivery sections say why.
@@ -134,16 +176,59 @@ When the quality rules take points off, the first headline sentence ends with th
 
 A pull request **from outside the team** comes from a fork, by someone who is not an owner, member or collaborator of the repository. It is listed under Blockages, marked as such, but takes no points.
 
-**Repo hygiene** is the mean of the category scores of the file checks below. Each category score is the percentage of its checks that pass, and a check marked `skipped` is left out.
+**Repo hygiene** is the mean of the category scores of the file checks below. Each category score is the percentage of its checks that pass, counting only the checks that apply: a check marked `skipped` (it cannot run, for example no workflows to inspect) or [not applicable](#not-applicable-checks) is left out of both the passes and the total, so it neither counts nor costs points. A category in which no check applies has no score and is left out of the mean. When no check applies at all, Repo hygiene has no score that week: the title says `hygiene n/a` and the traffic light is white.
 
 | Category | Checks |
 |----------|--------|
-| Documentation | README, LICENSE, CODEOWNERS and SECURITY.md are present. |
+| Documentation | README, LICENSE, CODEOWNERS (the file that names who must review each part of the code) and SECURITY.md (how to report a security problem) are present. |
 | CI (continuous integration: the automatic build and test runs) | Workflows exist in `.github/workflows`, and every third-party action is pinned to a full commit SHA (skipped when there are no workflows). |
 | Testing | A test folder (`test`, `tests`, `__tests__`, `spec`) or test-named files exist. |
 | Hygiene | No file is larger than 1 MB, and the repository holds at most 10 `TODO` or `FIXME` markers. |
 
 `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `bin` and `obj` are not scanned.
+
+## Not applicable checks
+
+Not every file check fits every repository. A check marked **not applicable** is still listed in the folded Repo hygiene section, with "not applicable" as its result and the reason as its detail, but it neither counts nor costs points (see [how the scores are worked out](#how-the-scores-are-worked-out)).
+
+**By default**, when GitHub reports the repository as private (the `private` flag of the repository, which the read-only `flow` job reads with its other calls), two checks are not applicable:
+
+- **LICENSE present** (`license`): a licence tells people outside the team how they may reuse the code, and in a private repository only people with access can see it.
+- **CODEOWNERS present** (`codeowners`): a CODEOWNERS file names who must review each part of the code, which matters most when outsiders can propose changes.
+
+In a public repository, or when the flag could not be read, every check applies.
+
+**To change it**, set the workflow's `not-applicable` input to one of:
+
+| Value | Meaning |
+|-------|---------|
+| `default` (or empty) | The default above. |
+| `none` | Every check applies, also in a private repository: use it to count LICENSE and CODEOWNERS again. |
+| Check ids separated by commas, for example `license,codeowners` | Exactly these checks are not applicable, whether the repository is private or public. List the private-repository defaults too if you still want them left out. |
+
+Only these check ids are accepted, a fixed list; any other value stops the report job at its first step with an error that names the allowed ids, so no free text reaches the report:
+
+| Check id | Check | Category |
+|----------|-------|----------|
+| `readme` | README present | Documentation |
+| `license` | LICENSE present | Documentation |
+| `codeowners` | CODEOWNERS present | Documentation |
+| `security` | SECURITY.md present | Documentation |
+| `workflows` | CI workflows present | CI |
+| `pinned` | Third-party actions pinned to full SHAs (the 40-character commit id) | CI |
+| `tests` | Tests present | Testing |
+| `large-files` | No files over 1 MB | Hygiene |
+| `todos` | At most 10 TODO/FIXME markers | Hygiene |
+
+For example, a private repository that also has no need for a SECURITY.md:
+
+```yaml
+    with:
+      eip-ref: <sha>
+      not-applicable: license,codeowners,security
+```
+
+The week's numbers record the setting (`settings.notApplicable`), the private flag (`hygiene.private`) and each check that was not applicable with its reason (`hygiene.notApplicable`); see [The repo health week document](../../docs/repo-health-week.md).
 
 ## Quality and stability
 
@@ -324,10 +409,10 @@ A pull request is marked as **from outside the team** when it comes from a fork 
 
 ## The week's numbers (JSON)
 
-Each run writes the week's numbers as one JSON document with a stable, versioned schema, `eip-repo-health-week` version 1.4, for dashboards such as an organisation-wide status page:
+Each run writes the week's numbers as one JSON document with a stable, versioned schema, `eip-repo-health-week` version 1.5, for dashboards such as an organisation-wide status page:
 
 - as the `repo-health-week` artefact of the run (`repo-health-week.json`), kept for the repository's artefact retention period;
-- as a hidden block at the end of the issue body: a line `<!-- eip-repo-health-week 1.4`, the JSON on the next line, then `-->`.
+- as a hidden block at the end of the issue body: a line `<!-- eip-repo-health-week 1.5`, the JSON on the next line, then `-->`.
 
 The fields are described in [The repo health week document](../../docs/repo-health-week.md) and in [`schemas/repo-health-week.schema.json`](../../schemas/repo-health-week.schema.json); [`docs/samples/repo-health-week.json`](../../docs/samples/repo-health-week.json) is a synthetic sample.
 
@@ -346,6 +431,7 @@ Every input except `eip-ref` is optional.
 | `stuck-after-days` | `5` | An open pull request older than this many days is listed as stuck, and so is a dependency update. A whole number from 1 to 90. |
 | `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). A slow pattern can hold the job until it times out. |
 | `exclude-author-reviews` | `false` | Leave out reviews and verdict comments from the pull request author's own account. |
+| `not-applicable` | `default` | Which file checks are [not applicable](#not-applicable-checks), so they neither count nor cost points in Repo hygiene: `default` (LICENSE and CODEOWNERS in a private repository), `none`, or check ids from the fixed list, separated by commas, for example `license,codeowners`. Any other value stops the report job. Used by the built-in generator only. |
 | `review-artifact-prefix` | `eip` | The `artifact-prefix` of your EIP review workflow. The report reads the `<prefix>-run-summary` artefacts for the new EIP findings and the `<prefix>-baseline` artefacts for the findings fixed on the default branch; see [Quality and stability](#quality-and-stability). 1 to 80 letters, digits, `.`, `_` or `-`. |
 | `dry-run` | `false` | Build the report and write it to the job summary, and upload it with the week's numbers as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
 
@@ -354,12 +440,12 @@ The workflow has two outputs: `title` (the issue title) and `issue-url` (empty i
 ## How it works
 
 1. **Trigger.** Your caller runs on its schedule or by hand. Issues are opened only by scheduled or manual runs (`schedule` and `workflow_dispatch` events). A call from any other event, such as `pull_request`, `merge_group`, `workflow_run` or `push`, always runs as a dry run, so it never opens issues from a pull request. The reusable workflow has no `pull_request` trigger of its own.
-2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest completed push run of each workflow on the default branch within the last five weeks, the completed workflow runs of the five weeks with the attempt before the passing one of each run that passed on a later attempt, the list of EIP review results (`<prefix>-run-summary` artefacts), the default branch's baselines at the start and the end of the week (`<prefix>-baseline` artefacts), and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit, then the review results of merged pull requests, then the list of changed files of each merged pull request from the team (newest merge first, at most 100). It makes at most 400 calls by default, under GitHub's limit of 1,000 an hour for a workflow token, which the repository's other workflows share in that hour; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login and no comment text (only verdicts), and passes a snapshot file to the next job as a one-day artefact, with its artefact id, size and SHA-256 as job outputs. It never fails the run.
+2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest completed push run of each workflow on the default branch within the last five weeks, the completed workflow runs of the five weeks with the attempt before the passing one of each run that passed on a later attempt, the list of EIP review results (`<prefix>-run-summary` artefacts), the default branch's baselines at the start and the end of the week (`<prefix>-baseline` artefacts), and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit, then the review results of merged pull requests, then the list of changed files of each merged pull request from the team (newest merge first, at most 100). The reply about the repository also gives its `private` flag, which decides the [not applicable](#not-applicable-checks) checks. It makes at most 400 calls by default, under GitHub's limit of 1,000 an hour for a workflow token, which the repository's other workflows share in that hour; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login and no comment text (only verdicts), and passes a snapshot file to the next job as a one-day artefact, with its artefact id, size and SHA-256 as job outputs. It never fails the run.
 3. **Check the hand-over.** The `health` job downloads the snapshot by that artefact id, not by name, and passes it on only when its size (at most 20 MiB) and SHA-256 match the `flow` job's outputs. Anything else counts as "delivery data not available".
 4. **Set-up (job `health`).** With `contents: read` and `issues: write` only, it checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs.
 5. **Read the earlier weeks.** With the built-in generator, `delivery_flow.py history` makes one REST call that lists the newest 30 issues with `issue-label` and saves the reply outside the checkout, without reading inside it ([Weekly trends](#weekly-trends)). It never fails the run.
-6. **Generate.** It runs `default_report.py` with the snapshot and the saved list of earlier issues (or your `report-command`) and writes the report and the week's numbers outside the checkout. This step has no token.
-7. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order, then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text. It uploads the week's numbers as the `repo-health-week` artefact.
+6. **Generate.** It runs `default_report.py` with the snapshot, the saved list of earlier issues and the `not-applicable` setting (or your `report-command`) and writes the report and the week's numbers outside the checkout. The built-in generator puts the file checks in the folded Repo hygiene section and writes no detail files. This step has no token.
+7. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order (only a `report-command` writes them), then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text. It uploads the week's numbers as the `repo-health-week` artefact.
 
 The report itself always succeeds: a low score never fails the run.
 
@@ -385,15 +471,16 @@ Set `details-dir` when the command always writes to a fixed folder; `REPO_HEALTH
 
 To run the built-in generator locally:
 
-    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
+    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json] [--not-applicable SETTING]
 
-It uses the Python 3 standard library only, makes no network calls, and always exits 0. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
+It uses the Python 3 standard library only, makes no network calls, and exits 0 whatever the repository holds; an invalid argument, such as a `--not-applicable` value that is not on the list, is refused with exit code 2. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
 
     python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json [--review-verdict-pattern REGEX] \
       [--review-artifact-prefix PREFIX]
     python3 delivery_flow.py history --repository <org>/<repo> [--label repo-health] --out /tmp/history.json
     python3 default_report.py --repo PATH --flow-snapshot /tmp/snapshot.json --week-json /tmp/repo-health-week.json \
-      [--history /tmp/history.json] [--issue-label repo-health] [--stuck-after-days N] [--exclude-author-reviews]
+      [--history /tmp/history.json] [--issue-label repo-health] [--stuck-after-days N] [--exclude-author-reviews] \
+      [--not-applicable SETTING]
 
 ### Sample output
 
@@ -417,11 +504,12 @@ The templates and `render.py` keep working for repositories that already use the
 
 - `.github/scripts/tests/test_repo_health_workflow.py` checks the reusable workflow's trigger, inputs, permissions, pinned actions, checkouts without credentials, that no `run:` script holds a `${{ }}` expression, the label creation and close-previous order, the dry run, and that the caller template is valid YAML that calls the workflow.
 - `.github/scripts/tests/test-publish-repo-health.sh` runs the publish script with a stubbed `gh`: the title, label creation only when missing, comment order, closing last week's issues, the dry run and shell syntax in the title.
-- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line, its sections (Quality and stability included) and detail files, and that the `repo-health-week` artefact parses, read the delivery data and the workflow runs, and equals the hidden block.
+- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line, its sections (Quality and stability included), the folded Repo hygiene section and that no detail file is written, and that the `repo-health-week` artefact parses, read the delivery data and the workflow runs, and equals the hidden block.
 - `reporting/tests/test_delivery_flow.py` checks the collector and the analysis against the recorded REST replies in `reporting/tests/fixtures/repo-health-flow/api.json`: the window, pagination and its cap, the API budget (also before the lists are complete), failures, no login or comment text kept, forks, old default branch runs, the stages (draft time included) and the bands, the review rule (whole-word verdicts, formal comment reviews by the author or a bot, line splitting, custom and invalid patterns, author exclusion), each stuck reason, the score rules and caps, the headline, escaping and @mention redaction of titles, links rebuilt from the number, the hidden block, the snapshot check (size, SHA-256, links), the JSON Schema and the sample.
 - `reporting/tests/test_repo_health_quality.py` checks quality and stability against the same recorded replies: the CI pass rate and what it leaves out (forks, cancelled runs, other events), pull requests found by their head commit, flaky runs from the attempt before the passing one (failed, cancelled and restarted, passed, not checked, the cap, at least 2), runs matched by an earlier commit, runs read past the page limit, reverts, new EIP findings from zipped review results (and `ResolvedCount` never read), refused artefacts (older, expired, from a fork, oversized, malformed or of another major version), the "not available" reasons and their order, the budget, the quality rules and their thresholds, escaping and the JSON Schema.
 - `reporting/tests/test_repo_health_repeated.py` checks repeated issues and hotspots against the same recorded replies: file lists read only for merged pull requests from the team (never for a fork), accounts kept as numbers, hostile file names (one line, no mention, kept inside their code span in the table and the hidden block), no security alert call, an exhausted budget ("not available" and "at least" counts), recurring failures and what does not recur, rework within 14 days and its 4-week average, hotspots without shared files, knowledge concentration and its minimums, recurring chores, that the section takes no points, the list cap and missing data.
 - `reporting/tests/test_repo_health_trend.py` checks the weekly trends against the recorded list of earlier issues in `reporting/tests/fixtures/repo-health-flow/history.json` and the findings fixed against recorded baselines: forged issues (opened by a person, a pull request, without the label, another repository, a block dated before its issue, two blocks, a newer or unknown schema version, numbers of the wrong type or out of range, hostile text), missing weeks, a same-week report and the closest report of a week, the size caps, the saved reply that is never parsed while the token is held, the score trends and the measures filled from stored weeks, and the baselines (pull request branches, forks, runs of other events or workflows, unsafe archives, the same artefact at both ends, the budget).
 - `reporting/tests/test_repo_health_actions.py` checks the recommended actions against the same recorded replies and earlier issues: a week where no rule triggers ("No action stands out this week"), more than three triggered (ranking by priority and the line naming the others), every rule with its trigger value, threshold and links, the actions repeated for the 2nd and 3rd week running from stored codes and not after a gap, forged or unknown stored codes, missing delivery data, hostile pull request titles and workflow names (titles never reach an action; links are built from numbers), and the JSON Schema.
+- `reporting/tests/test_repo_health_hygiene.py` checks the folded Repo hygiene section and the not applicable checks: a public and a private repository, the `not-applicable` setting opting checks out and back in, an unknown or repeated check id refused (also by the workflow's input check, whose list must equal the generator's), every check not applicable, the score maths, the three-sentence headline, escaping of file names and the JSON Schema.
 - `reporting/tests/test_default_report.py` checks the generator against the fixture, its edge cases, the rendered `--default` workflow and that `sample-report.json` matches the generator output; `reporting/tests/test_repo_health_docs.py` keeps this page's template block and sample in step with the files.
 - `reporting/tests/test_render.py` checks `render.py`.

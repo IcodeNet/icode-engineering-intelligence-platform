@@ -341,7 +341,7 @@
   "headline": [
     "Delivery health is 58/100 (amber, down from its 4-week average of 73): 3 pull requests merged in the last 7 days (the 4-week average is 1 a week, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings.",
     "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @… to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
-    "Repo hygiene is 69/100 (amber, about the same as its 4-week average of 65): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
+    "Repo hygiene is 69/100 (amber, about the same as its 4-week average of 65): 4 of 9 file checks fail, most in Documentation (25/100); the folded Repo hygiene section at the end lists them."
   ],
   "history": {
     "apiCalls": 1,
@@ -421,6 +421,8 @@
     "checks": 9,
     "failing": 4,
     "light": "amber",
+    "notApplicable": [],
+    "private": false,
     "score": 69,
     "weakest": {
       "id": "documentation",
@@ -808,7 +810,7 @@
   },
   "repository": "acme-co/acme-orders-web",
   "schema": "eip-repo-health-week",
-  "schemaVersion": "1.4",
+  "schemaVersion": "1.5",
   "scores": {
     "delivery": {
       "deductions": [
@@ -891,6 +893,25 @@
       "greatUnderHours": 24
     },
     "excludeAuthorReviews": false,
+    "notApplicable": {
+      "allowed": [
+        "readme",
+        "license",
+        "codeowners",
+        "security",
+        "workflows",
+        "pinned",
+        "tests",
+        "large-files",
+        "todos"
+      ],
+      "checks": [],
+      "privateDefault": [
+        "license",
+        "codeowners"
+      ],
+      "setting": "default"
+    },
     "qualityRules": {
       "defaultBranchMinimumRuns": 5,
       "defaultBranchUnderPercent": 85,

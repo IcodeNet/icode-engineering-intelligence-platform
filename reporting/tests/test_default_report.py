@@ -182,7 +182,7 @@ class DefaultReportTests(unittest.TestCase):
     def test_unexpected_error_still_exits_zero_with_fallback_output(self):
         module = load_module()
 
-        def boom(_root):
+        def boom(*_args):
             raise ValueError("unexpected failure")
 
         module.build = boom

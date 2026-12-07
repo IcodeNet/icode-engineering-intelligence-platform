@@ -2,7 +2,7 @@
 
 Each run of the weekly [repo health report](../reporting/repo-health/README.md) writes the week's numbers as one JSON document, `repo-health-week.json`, so that a dashboard can read them without parsing the issue text.
 
-- **Schema:** [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json), version 1.4, the field reference. The [versioning rules](schema-versioning.md) apply: read the major part of `schemaVersion` and ignore properties you do not know. A new property raises the minor version; a removed or renamed one raises the major version.
+- **Schema:** [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json), version 1.5, the field reference. The [versioning rules](schema-versioning.md) apply: read the major part of `schemaVersion` and ignore properties you do not know. A new property raises the minor version; a removed or renamed one raises the major version.
 - **Where it is:** the `repo-health-week` artefact of each run of `eip-repo-health.yml` (kept for the repository's artefact retention period, 90 days unless the repository sets less), and a hidden block at the end of the issue body.
 - **Sample:** [`docs/samples/repo-health-week.json`](samples/repo-health-week.json), built from the synthetic fixtures for the invented repository `acme-co/acme-orders-web`; a test fails when it differs from what the code writes.
 - **No AI, and numbers for the team.** The numbers come from the GitHub REST API and the checked-out files. No login, no comment text, no branch name except the default branch's and no commit message is collected, and every `@mention` in a pull request title, workflow name or file path is written as `@…`. In workflow names and the default branch's name, line breaks (NEL, U+0085, and the line and paragraph separators, U+2028 and U+2029) and the characters that reorder text (the bidi controls U+200E, U+200F, U+061C, U+202A to U+202E and U+2066 to U+2069) are written as `?`. Titles, workflow names and file paths are otherwise as written, so they can still name a person. Knowledge concentration tells accounts apart by a number that exists only in the run's snapshot; no login reaches the document.
@@ -12,8 +12,8 @@ Each run of the weekly [repo health report](../reporting/repo-health/README.md) 
 The hidden block is three lines at the end of the issue body. GitHub does not show it:
 
 ```text
-<!-- eip-repo-health-week 1.4
-{"actions":[...],"blockages":{...},"flow":{...},"history":{...},"quality":{...},"repeated":{...},"schema":"eip-repo-health-week","schemaVersion":"1.4",...}
+<!-- eip-repo-health-week 1.5
+{"actions":[...],"blockages":{...},"flow":{...},"history":{...},"quality":{...},"repeated":{...},"schema":"eip-repo-health-week","schemaVersion":"1.5",...}
 -->
 ```
 
@@ -27,10 +27,10 @@ Find the line that starts with `<!-- eip-repo-health-week `, parse the next line
 
 | Property | What it is |
 |----------|------------|
-| `schema`, `schemaVersion` | Always `eip-repo-health-week`, and the version, `1.4` |
+| `schema`, `schemaVersion` | Always `eip-repo-health-week`, and the version, `1.5` |
 | `repository`, `generatedAt` | `<owner>/<repo>`, and when the delivery data was read |
 | `window` | The 7 days the numbers cover (`start`, `end`) and the number of earlier 7-day periods the averages use, 4 |
-| `settings` | The settings the numbers were computed with: `stuckAfterDays`, `reviewWaitHours` (24), `verdictPattern`, `excludeAuthorReviews`, the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks), an engineering-metrics company, publishes (`greatUnderHours` 24; `goodUnderWorkingHours` 120, that is 5 working days × 24 hours, counted Monday to Friday in UTC) and the small pull request size (400 lines, a common guideline); since 1.1 also `qualityRules` (the thresholds of the quality rules: 85% of default branch runs and 60% of pull request runs passing first time, more than 2% flaky runs and at least 2, 3 new EIP findings a week, and the minimum numbers of runs) and `reviewArtifact` (the EIP review artefact read for the findings, `<prefix>-run-summary`); since 1.2 also `repeatedRules` (the thresholds of the repeated issues and hotspots section and `sharedFiles`, the file names left out of rework and hotspots); since 1.4 also `actionRules` (`maxShown`, 3; `order`, every action code in priority order; and the threshold of the `check-delivery-drop` rule, `deliveryDropPoints` 15 and `deliveryDropMinimumWeeks` 2) |
+| `settings` | The settings the numbers were computed with: `stuckAfterDays`, `reviewWaitHours` (24), `verdictPattern`, `excludeAuthorReviews`, the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks), an engineering-metrics company, publishes (`greatUnderHours` 24; `goodUnderWorkingHours` 120, that is 5 working days × 24 hours, counted Monday to Friday in UTC) and the small pull request size (400 lines, a common guideline); since 1.1 also `qualityRules` (the thresholds of the quality rules: 85% of default branch runs and 60% of pull request runs passing first time, more than 2% flaky runs and at least 2, 3 new EIP findings a week, and the minimum numbers of runs) and `reviewArtifact` (the EIP review artefact read for the findings, `<prefix>-run-summary`); since 1.2 also `repeatedRules` (the thresholds of the repeated issues and hotspots section and `sharedFiles`, the file names left out of rework and hotspots); since 1.4 also `actionRules` (`maxShown`, 3; `order`, every action code in priority order; and the threshold of the `check-delivery-drop` rule, `deliveryDropPoints` 15 and `deliveryDropMinimumWeeks` 2); since 1.5 also `notApplicable` (see [Not applicable checks](#not-applicable-checks)) |
 | `scores` | `delivery` (score, traffic light and the `deductions` that applied, each with its rule code, points, count and a plain-English explanation; since 1.1 a rate rule, `ci-default-branch`, `ci-pull-requests` or `flaky-runs`, also has `percent`, the share it measured, and its `count` is the runs it counted) and `hygiene` (score and traffic light); since 1.3 each also has `trend`, a measure (see below) whose 4-week average and direction come only from the scores stored in the report's earlier issues (`history`) |
 | `headline` | The three headline sentences of the issue as plain text |
 | `actions` | Since 1.4. At most 3 [recommended actions](#recommended-actions), highest priority first; empty when no rule triggered or the delivery data is missing |
@@ -40,7 +40,7 @@ Find the line that starts with `<!-- eip-repo-health-week `, parse the next line
 | `quality` | Since 1.1. Quality and stability, described below; `null` when the delivery data is missing |
 | `repeated` | Since 1.2. Repeated issues and hotspots, described below; `null` when the delivery data is missing. Information only: it takes no points off either score |
 | `history` | Since 1.3. The earlier weekly reports the averages were read from, described [below](#history); `null` only in documents written before 1.3 |
-| `hygiene` | The Repo hygiene score, how many file checks ran and failed, the category scores and the weakest category |
+| `hygiene` | The Repo hygiene score, how many file checks ran and apply (`checks`) and how many failed, the category scores and the weakest category; since 1.5 also `private` and `notApplicable` (see [Not applicable checks](#not-applicable-checks)) |
 | `limits` | Whether the delivery data was read (`available`, and `reason` when not), `listCap` (the most entries kept per list: 20, or fewer when long titles would take the issue over its size limit), the API calls made and the budget, and `incomplete` codes for data that is only partly read |
 
 Every measure in `flow`, `quality` and `repeated` has the same shape:
@@ -100,6 +100,21 @@ Dependency updates and pull requests from forks are left out of all six parts, a
 | `linksNotShown` | How many more pull requests or runs are behind the number than the links show; the issue says "and N more under" the section that lists them. For `reduce-ci-failures` it counts every failed run of the week in the Quality and stability table (`quality.ci.failedCount`), on the default branch and on pull requests |
 | `weeksRunning` | 1, or how many weeks running the action was recommended: this week and each earlier week in a row, back from 1 week ago, whose stored report showed the same code (at most 5) |
 | `earlierIssues` | Those earlier reports (`number` and `url`), newest first |
+
+## Not applicable checks
+
+Since 1.5. A file check marked not applicable neither counts nor costs points in Repo hygiene; see [Not applicable checks](../reporting/repo-health/README.md#not-applicable-checks) for the rule and the workflow's `not-applicable` input.
+
+| Field | What it holds |
+|-------|---------------|
+| `settings.notApplicable.setting` | `default` (LICENSE and CODEOWNERS are not applicable when the repository is private), `none` (every check applies) or `list` (exactly the checks in `checks`) |
+| `settings.notApplicable.checks` | With `list`, the check ids the input names; otherwise empty |
+| `settings.notApplicable.privateDefault` | The checks that are not applicable by default in a private repository: `license` and `codeowners` |
+| `settings.notApplicable.allowed` | Every check id the input accepts, a fixed list: `readme`, `license`, `codeowners`, `security`, `workflows`, `pinned`, `tests`, `large-files`, `todos` |
+| `hygiene.private` | GitHub's `private` flag of the repository: `true`, `false`, or `null` when it could not be read (then every check applies under `default`) |
+| `hygiene.notApplicable` | Each check that was not applicable this week: `id`, `category`, `title` (the check's fixed title), `reason` (`private-repository` or `setting`, the input) and `explanation` (the reason in plain English, a fixed text). Empty when every check applies |
+
+`hygiene.checks` counts only the checks that apply. When no check applies, `hygiene.score` and `scores.hygiene.score` are `null`.
 
 ## History
 

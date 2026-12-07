@@ -1,6 +1,10 @@
 # Weekly repo health report from EIP. Copy to .github/workflows/repo-health.yml, replace both <sha> with the
 # full commit SHA of the EIP release tag in the comment (or of a later release tag, with the comment set to that
 # tag), commit, then run it once from the Actions tab.
+# In a private repository, LICENSE and CODEOWNERS are "not applicable" by default: they are listed but neither count nor
+# cost points in the Repo hygiene score. To choose yourself, add under `with:` `not-applicable: none` (every file check
+# counts) or check ids from the fixed list, for example `not-applicable: license,codeowners,security`; see "Not applicable
+# checks" in reporting/repo-health/README.md.
 # See reporting/repo-health/README.md.
 name: Repo health report
 

@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/repo-health-week.schema.json",
   "title": "EIP repo-health-week.json",
-  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.4' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.4. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.4",
+  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.5' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.5. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.5",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -26,7 +26,7 @@
       "const": "eip-repo-health-week"
     },
     "schemaVersion": {
-      "description": "Schema version of this document. Currently \"1.3\". Match on the major part only.",
+      "description": "Schema version of this document. Currently \"1.5\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -224,6 +224,42 @@
               "type": "integer"
             }
           }
+        },
+        "notApplicable": {
+          "description": "Since 1.5. Which file checks are marked not applicable (reporting/repo-health/README.md, 'Not applicable checks'): the workflow's not-applicable input. A check that is not applicable neither counts nor costs points in Repo hygiene. Absent in a document written before 1.5.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "setting": {
+              "description": "default: the checks in privateDefault are not applicable when the repository is private; none: every check applies; list: exactly the checks in checks are not applicable.",
+              "type": "string",
+              "pattern": "^(default|none|list)$"
+            },
+            "checks": {
+              "description": "With the setting list, the check ids it names; otherwise empty.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(readme|license|codeowners|security|workflows|pinned|tests|large-files|todos)$"
+              }
+            },
+            "privateDefault": {
+              "description": "The checks that are not applicable by default in a private repository: license and codeowners.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(readme|license|codeowners|security|workflows|pinned|tests|large-files|todos)$"
+              }
+            },
+            "allowed": {
+              "description": "Every check id the setting accepts, a fixed allow-list.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(readme|license|codeowners|security|workflows|pinned|tests|large-files|todos)$"
+              }
+            }
+          }
         }
       }
     },
@@ -304,7 +340,7 @@
           }
         },
         "hygiene": {
-          "description": "Repo hygiene: the mean of the file check category scores.",
+          "description": "Repo hygiene: the mean of the file check category scores; each category score counts only the checks that apply (since 1.5, a check marked not applicable is left out, like a skipped one).",
           "type": "object",
           "additionalProperties": true,
           "required": [
@@ -313,7 +349,7 @@
           ],
           "properties": {
             "score": {
-              "description": "0 to 100; null when no check could run.",
+              "description": "0 to 100; null when no check could run or every check is marked not applicable.",
               "type": [
                 "integer",
                 "null"
@@ -1858,7 +1894,7 @@
           ]
         },
         "checks": {
-          "description": "File checks that ran (skipped ones left out).",
+          "description": "File checks that ran and apply (skipped and not applicable ones left out).",
           "type": "integer"
         },
         "failing": {
@@ -1910,6 +1946,54 @@
             "score": {
               "description": "Its score.",
               "type": "integer"
+            }
+          }
+        },
+        "private": {
+          "description": "Since 1.5. GitHub's private flag of the repository, read by the delivery flow job: true, false, or null when it could not be read (then every check applies under the default setting).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "notApplicable": {
+          "description": "Since 1.5. The file checks marked not applicable this week, each with its reason. Empty when every check applies.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "One check that is not applicable.",
+            "additionalProperties": true,
+            "required": [
+              "id",
+              "category",
+              "title",
+              "reason",
+              "explanation"
+            ],
+            "properties": {
+              "id": {
+                "description": "The check id, from settings.notApplicable.allowed.",
+                "type": "string",
+                "pattern": "^(readme|license|codeowners|security|workflows|pinned|tests|large-files|todos)$"
+              },
+              "category": {
+                "description": "The category id: documentation, ci, testing or hygiene.",
+                "type": "string",
+                "pattern": "^(documentation|ci|testing|hygiene)$"
+              },
+              "title": {
+                "description": "The check's fixed title, for example 'LICENSE present'.",
+                "type": "string"
+              },
+              "reason": {
+                "description": "private-repository: the repository is private and the default setting applies; setting: the workflow's not-applicable input lists the check.",
+                "type": "string",
+                "pattern": "^(private-repository|setting)$"
+              },
+              "explanation": {
+                "description": "The reason in plain English, a fixed text.",
+                "type": "string"
+              }
             }
           }
         }

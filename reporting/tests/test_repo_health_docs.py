@@ -67,13 +67,25 @@ class ReadmeTests(unittest.TestCase):
         snapshot = flow.collect("acme-co/acme-orders-web", flow.parse_time("2026-11-23T06:17:00Z"),
                                 gh=lambda args: reply(api[args[-1]]), log=lambda _m: None)
         history = json.loads((ROOT / "reporting" / "tests" / "fixtures" / "repo-health-flow" / "history.json").read_text(encoding="utf-8"))
+        report = module.build(ROOT / "reporting" / "tests" / "fixtures" / "acme-orders-web", "default", snapshot["private"])
         body, _ = module.flow_report(report, snapshot, flow.options_from(), history=history)
         head = body.split("\n## Delivery flow")[0].split("\n")
         blocks = fenced_blocks(section(README, "What the issue looks like"), "markdown")
         self.assertIn(f"**{head[0][2:]}**", README)
         self.assertEqual(blocks[0].strip(), "\n".join(head[2:]).strip())
-        ci = next(c for c in report["categories"] if c["id"] == "ci")
-        self.assertEqual(blocks[1].strip(), module.detail(ci).strip())
+        # The folded Repo hygiene section, shown for the same repository as if it were private.
+        escape = load_module("eip_markdown", ROOT / ".github" / "scripts" / "eip_markdown.py").md_escape
+        private = module.build(ROOT / "reporting" / "tests" / "fixtures" / "acme-orders-web", "default", True)
+        section_text = module.hygiene_section(private, escape, flow.DEFAULT_DOCS_URL, flow.LIGHT_MARK)
+        self.assertEqual(blocks[1].strip(), section_text.strip())
+        self.assertIn('"{}"'.format(section_text.split("<summary>")[1].split(" (select")[0]), section(README, "What the issue looks like"))
+
+    def test_the_not_applicable_tables_list_every_allowed_check_id(self):
+        module = load_generator()
+        table = section(README, "Not applicable checks")
+        self.assertEqual(re.findall(r"^\| `([a-z-]+)` \| ", table, re.M)[-len(module.NOT_APPLICABLE_IDS):], list(module.NOT_APPLICABLE_IDS))
+        for cid in module.PRIVATE_DEFAULT:
+            self.assertIn("(`{}`)".format(cid), table)
 
     def test_the_score_rules_table_lists_every_rule_with_its_points(self):
         flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")

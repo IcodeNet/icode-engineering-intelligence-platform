@@ -2,15 +2,15 @@
 #
 # A caller needs one small file: docs/repo-health-template.yml. It runs the caller on a schedule and by hand
 # (workflow_dispatch). Two jobs:
-#   flow     reads pull requests, workflow runs, EIP review results and the default branch's EIP baselines through the GitHub REST API with read-only
+#   flow     reads the repository's default branch and private flag, pull requests, workflow runs, EIP review results and the default branch's EIP baselines through the GitHub REST API with read-only
 #            scopes (delivery_flow.py collect) and hands a snapshot file to the next job as an artefact. It never
 #            fails the run: a failure is written into the snapshot and the report says the delivery data is missing.
 #   health   checks out the caller repository, saves one page of the report's earlier issues (their hidden blocks hold
 #            the numbers of earlier weeks, for the 4-week averages), builds the report with EIP's dependency-free
 #            default_report.py (headline, Delivery health and Repo hygiene scores with their trend, delivery flow, blockages,
-#            quality and stability and the file checks), or
+#            quality and stability, and the file checks in a folded section at the end, with the not-applicable setting), or
 #            the caller's own report-command, opens an issue with the report as its body, posts one comment per
-#            category detail file, closes last week's report issue and uploads the week's numbers as the
+#            detail file (only a report-command writes them), closes last week's report issue and uploads the week's numbers as the
 #            repo-health-week artefact (schema eip-repo-health-week, docs/repo-health-week.md).
 #
 # Informational only: there is no pull_request trigger and the report never fails on a bad score. Issues are
@@ -78,6 +78,11 @@ on:
         description: "The artifact-prefix of the EIP review workflow (1 to 80 letters, digits, '.', '_' or '-'). The report reads its <prefix>-run-summary artefacts of merged pull requests for the new EIP findings, and its <prefix>-baseline artefacts of the default branch for the findings fixed there. Default eip, the review workflow's default."
         required: false
         default: eip
+        type: string
+      not-applicable:
+        description: "Which file checks are not applicable, so they neither count nor cost points in Repo hygiene. default (or empty): LICENSE and CODEOWNERS when the repository is private (GitHub's private flag), none otherwise. none: every check applies. Or check ids separated by commas, only from this fixed list: readme, license, codeowners, security, workflows, pinned, tests, large-files, todos (for example license,codeowners). Any other value stops the run. See reporting/repo-health/README.md, 'Not applicable checks'."
+        required: false
+        default: default
         type: string
       dry-run:
         description: "If true, build the report and write it to the job summary, and upload it as the repo-health-report artefact, instead of opening an issue. No label, issue or comment is written. Every run whose event is not schedule or workflow_dispatch is a dry run whatever this input says."
@@ -181,8 +186,25 @@ jobs:
           DETAILS_DIR: ${{ inputs.details-dir }}
           REPORT_COMMAND: ${{ inputs.report-command }}
           STUCK_AFTER_DAYS: ${{ inputs.stuck-after-days }}
+          NOT_APPLICABLE: ${{ inputs.not-applicable }}
         run: |
           set -euo pipefail
+          # not-applicable: default, none, or check ids from the fixed list below (the same list as NOT_APPLICABLE_IDS in
+          # default_report.py). The value is never printed, so no free text reaches the log or the report.
+          allowed="readme license codeowners security workflows pinned tests large-files todos"
+          na="${NOT_APPLICABLE// /}"
+          if [[ -n "${na}" && "${na}" != "default" && "${na}" != "none" ]]; then
+            if [[ ! "${na}" =~ ^[a-z-]+(,[a-z-]+)*$ ]]; then
+              echo "::error::not-applicable must be default, none or check ids separated by commas, from: ${allowed}"; exit 1
+            fi
+            seen=" "
+            IFS=',' read -r -a ids <<< "${na}"
+            for id in "${ids[@]}"; do
+              [[ " ${allowed} " == *" ${id} "* ]] || { echo "::error::not-applicable lists a check id that is not allowed; use only: ${allowed}"; exit 1; }
+              [[ "${seen}" != *" ${id} "* ]] || { echo "::error::not-applicable lists a check id twice"; exit 1; }
+              seen+="${id} "
+            done
+          fi
           if [[ ! "${STUCK_AFTER_DAYS}" =~ ^[0-9]{1,2}$ ]] || (( 10#${STUCK_AFTER_DAYS} < 1 || 10#${STUCK_AFTER_DAYS} > 90 )); then
             echo "::error::stuck-after-days must be a whole number from 1 to 90"; exit 1
           fi
@@ -280,6 +302,7 @@ jobs:
           ISSUE_LABEL: ${{ inputs.issue-label }}
           STUCK_AFTER_DAYS: ${{ inputs.stuck-after-days }}
           EXCLUDE_AUTHOR_REVIEWS: ${{ inputs.exclude-author-reviews }}
+          NOT_APPLICABLE: ${{ inputs.not-applicable }}
           DOCS_URL: ${{ github.server_url }}/${{ inputs.eip-repository }}/blob/${{ inputs.eip-ref }}/reporting/repo-health/README.md
         run: |
           set -euo pipefail
@@ -290,7 +313,7 @@ jobs:
             --flow-snapshot "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json" \
             --week-json "${RUNNER_TEMP}/eip-repo-health/repo-health-week.json" \
             --history "${RUNNER_TEMP}/eip-repo-health-history/issues.json" --issue-label "${ISSUE_LABEL}" \
-            --stuck-after-days "${STUCK_AFTER_DAYS}" \
+            --stuck-after-days "${STUCK_AFTER_DAYS}" --not-applicable "${NOT_APPLICABLE}" \
             --docs-url "${DOCS_URL}" "${extra[@]+"${extra[@]}"}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
 
       # The caller supplies this command in its own workflow file. It runs with the run's token and can change
