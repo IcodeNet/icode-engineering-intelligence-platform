@@ -155,7 +155,7 @@ public class SinceLastReviewTests : IDisposable
     [Fact]
     public void HostileValues_AreDroppedOrCut()
     {
-        var hostileFindings = "[{\"fingerprint\":\"" + Fp1.ToUpperInvariant() + "\",\"rule\":\"A\"},"
+        var hostileFindings = "[{\"fingerprint\":\"" + new string('a', 32).ToUpperInvariant() + "\",\"rule\":\"A\"},"
             + "{\"fingerprint\":\"" + Fp2 + "\",\"rule\":\"[x](https://example.test)\",\"file\":\"" + new string('a', 5000) + "\",\"severity\":\"Critical\"},"
             + "{\"fingerprint\":\"" + Fp2 + "\",\"rule\":\"Dup\"},"
             + "{\"fingerprint\":12,\"rule\":\"N\"}, \"text\", null]";
