@@ -18,7 +18,7 @@ Tests for the template renderer, the default report and the trend report are in 
 
 The reports follow the same integration routes as the rest of the platform:
 
-- **GitHub CLI (`gh`)**: the repo health report opens its issue with `gh`, and posts the detail files of your own generator (`report-command`) as comments; the built-in generator writes none.
+- **GitHub CLI (`gh`)**: the repo health report opens its issue with `gh`, then closes last week's open repo health issues (those the github-actions app opened with the same label) with a comment "Superseded by" and the new issue's link, unless `close-previous` is `false`. It also posts the detail files of your own generator (`report-command`) as comments; the built-in generator writes none.
 - **Azure DevOps (REST API)**: the daily digest calls the Azure DevOps Work Items REST API directly (no CLI needed) to read work items linked from PRs with `AB#<id>`. To turn findings into work items with `az boards`, see [docs/integrations.md](../docs/integrations.md).
 - **GitHub Actions**: both reports are scheduled workflows (with a manual "Run workflow" option), so they hook in beside the EIP review workflow.
 - **Dashboards and chat**: the digest posts to Teams through Power Automate; EIP's `run-summary.json` and the weekly trend report can feed the same channels.
