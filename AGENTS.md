@@ -18,7 +18,7 @@ The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering
 | `.github/scripts/` | Helpers for the PR comment, baseline, ingest, outcome payload and the composite action |
 | `tools/rollout/` | Rollout kit: `onboard.sh` opens the onboarding pull request across a repository list, and ruleset recipes that require the EIP check |
 | `tools/integrations/` | `findings-to-issues.sh` opens GitHub issues from `findings.json`; `findings-to-boards.sh` runs `.github/scripts/create-ado-work-items.sh` for Azure Boards |
-| `schemas/` | JSON Schemas of `findings.json`, `run-summary.json`, `routing.json`, `baseline.json` and `dashboard-record.json` (`docs/artefact-schemas.md`), and of the baseline decisions file (`docs/baseline-decisions.md`) and the dashboard controls record file (`docs/dashboard-controls.md`) |
+| `schemas/` | JSON Schemas of the run artefacts `findings.json`, `run-summary.json`, `routing.json`, `baseline.json` and `dashboard-record.json`, of the weekly repo health report's `repo-health-week.json`, and of the fix proposal command's `fix-proposals.json` and `fix-summary.json` (all in `docs/artefact-schemas.md`), and of the baseline decisions file (`baseline-decisions.schema.json`, `docs/baseline-decisions.md`) and the dashboard controls record file (`controls-record.schema.json`, `docs/dashboard-controls.md`) |
 | `PRD-Consolidated.md` | A pointer to the pages that describe the product; it holds no requirements, so change the code and `docs/` instead |
 | `docs/` | Onboarding, integrations, AI providers, Azure AI setup, AI evaluation, roadmap, workflow template, design notes for planned work under `docs/design/`, and the wiki pages under `docs/wiki/` |
 
