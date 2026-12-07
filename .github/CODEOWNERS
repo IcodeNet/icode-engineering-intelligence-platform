@@ -1,0 +1,7 @@
+# Code owners: a pull request that changes these paths needs the owner's review before it merges,
+# once the default-branch ruleset "Protect workflows and policy" requires code owner review
+# (docs/releasing.md, "EIP reviews itself with its newest release").
+# The workflows run EIP's own review of every pull request; the policy decides what that review checks.
+/.github/workflows/ @IcodeNet
+/.github/eip/ @IcodeNet
+/.github/CODEOWNERS @IcodeNet
