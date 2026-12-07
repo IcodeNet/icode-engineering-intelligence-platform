@@ -12,7 +12,7 @@ WORKFLOW = yaml.safe_load(TEXT)
 JOBS = WORKFLOW["jobs"]
 PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 CHECKOUT = "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
-DOWNLOAD = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
+DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 
 
 def on():
@@ -125,7 +125,7 @@ class StepTests(unittest.TestCase):
 
     def test_pins_have_version_comments_and_reuse_the_existing_pins(self):
         self.assertEqual(len(re.findall(re.escape(CHECKOUT) + r" # v4\.3\.1\n", TEXT)), 2)
-        self.assertEqual(len(re.findall(re.escape(DOWNLOAD) + r" # v4\.3\.0\n", TEXT)), 2)
+        self.assertEqual(len(re.findall(re.escape(DOWNLOAD) + r" # v8\.0\.2\n", TEXT)), 2)
         for other in (ROOT / ".github/workflows/eip-publish-fork-comment.yml", ROOT / ".github/workflows/eip-pr-review.yml"):
             body = other.read_text()
             self.assertTrue(CHECKOUT in body or DOWNLOAD in body)
