@@ -484,7 +484,7 @@ public class AnalysisLimitsTests : IDisposable
 
         RunSummaryWriter.Write(dir, summary);
 
-        Assert.Equal("1.9", summary.SchemaVersion);
+        Assert.Equal("1.10", summary.SchemaVersion);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "run-summary.json")));
         var written = doc.RootElement.GetProperty("Limits");
         Assert.Equal(2, written.GetArrayLength());

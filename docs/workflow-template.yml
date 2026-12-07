@@ -85,3 +85,30 @@ jobs:
     #   # Work-item context (businessContext.fetchFullContext): a token with Work Items: Read, mapped to EIP_AZURE_DEVOPS_PAT.
     #   azure-devops-pat: ${{ secrets.AZURE_DEVOPS_PAT }}
     #   openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+
+  # Optional. Merge automatically only at low merge risk (docs/wiki/Adoption-2-Enforce.md, "Merge automatically only at low risk").
+  # A person opts a pull request in with the `eip-auto-merge` label; add `labeled` to the pull_request types above so that adding
+  # the label starts a run. The job merges only when the merge risk is Minimal or Low for the commit that is still the head, through
+  # the REST merge endpoint with `sha=`, so GitHub refuses the merge (HTTP 409, conflict) if the head moved after the review. It never
+  # runs for a pull request from a fork. The label is a signal, not a control: anyone with triage access can add it. The real protection
+  # is the required approvals of your ruleset or branch protection, which the merge endpoint still enforces, and a push ruleset on
+  # .github/workflows/** so that a pull request cannot edit this condition. Merges made with the run token start no workflow on the
+  # default branch; use a GitHub App token if later workflows must run.
+  # auto-merge:
+  #   needs: eip
+  #   if: >-
+  #     github.event_name == 'pull_request' &&
+  #     github.event.pull_request.head.repo.full_name == github.repository &&
+  #     contains(github.event.pull_request.labels.*.name, 'eip-auto-merge') &&
+  #     (needs.eip.outputs.merge-risk == 'Minimal' || needs.eip.outputs.merge-risk == 'Low') &&
+  #     needs.eip.outputs.merge-risk-sha == github.event.pull_request.head.sha
+  #   runs-on: ubuntu-latest
+  #   permissions:
+  #     contents: write
+  #     pull-requests: write
+  #   steps:
+  #     - env:
+  #         GH_TOKEN: ${{ github.token }}
+  #         SHA: ${{ needs.eip.outputs.merge-risk-sha }}
+  #         PR: ${{ github.event.pull_request.number }}
+  #       run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash

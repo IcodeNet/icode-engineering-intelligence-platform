@@ -378,6 +378,17 @@ public sealed record ReportCheckRunsConfig
     public bool Enabled { get; init; }
 }
 
+/// <summary>
+/// The <c>report.mergeRisk</c> key: whether the run works out the merge risk, the level from Minimal to Critical for the reviewed commit. On by default. Off
+/// leaves the line out of <c>report.md</c> and the pull request comment, writes <c>MergeRisk: null</c> to <c>run-summary.json</c> and
+/// <c>dashboard-record.json</c>, and leaves the workflow outputs <c>merge-risk</c> and <c>merge-risk-sha</c> empty.
+/// </summary>
+public sealed record ReportMergeRiskConfig
+{
+    /// <summary><c>report.mergeRisk.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>The <c>report.reviewDetails</c> key: whether <c>report.md</c>, and so the pull request comment, ends with the collapsed "Review details" block. On by default.</summary>
 public sealed record ReportReviewDetailsConfig
 {

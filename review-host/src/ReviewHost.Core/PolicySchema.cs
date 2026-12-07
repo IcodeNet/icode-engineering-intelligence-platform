@@ -104,7 +104,7 @@ public static class PolicySchema
             Obj("linkedWorkItem", S("mode"), B("enabled"), L("patterns"), S("severity"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),
-        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("preMergeChecks", B("enabled")), Obj("checkRuns", B("enabled")), Obj("reviewDetails", B("enabled")), Obj("agentPrompt", B("enabled")), Obj("sinceLastReview", B("enabled"))),
+        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("preMergeChecks", B("enabled")), Obj("checkRuns", B("enabled")), Obj("mergeRisk", B("enabled")), Obj("reviewDetails", B("enabled")), Obj("agentPrompt", B("enabled")), Obj("sinceLastReview", B("enabled"))),
         Obj("dashboard", B("details")));
 
     /// <summary>

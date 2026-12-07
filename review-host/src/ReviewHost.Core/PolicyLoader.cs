@@ -253,6 +253,8 @@ public static class PolicyLoader
             Check(checksMap, "report.preMergeChecks.", "enabled", true);
         if (GetSection(root, "report") is { } checkRunsReport && AsMap(checkRunsReport, "checkRuns") is { } checkRunsMap)
             Check(checkRunsMap, "report.checkRuns.", "enabled", false);
+        if (GetSection(root, "report") is { } mergeRiskReport && AsMap(mergeRiskReport, "mergeRisk") is { } mergeRiskMap)
+            Check(mergeRiskMap, "report.mergeRisk.", "enabled", true);
         if (GetSection(root, "report") is { } detailsReport && AsMap(detailsReport, "reviewDetails") is { } detailsMap)
             Check(detailsMap, "report.reviewDetails.", "enabled", true);
         if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
@@ -1635,6 +1637,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "checkRuns") is not { } checkRuns)
             return new ReportCheckRunsConfig();
         return new ReportCheckRunsConfig { Enabled = GetBool(checkRuns, "enabled", false) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.mergeRisk.enabled</c>: whether the run works out the merge risk. On when the file, section or key is missing; off only for a
+    /// recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportMergeRiskConfig LoadReportMergeRisk(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportMergeRiskConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "mergeRisk") is not { } mergeRisk)
+            return new ReportMergeRiskConfig();
+        return new ReportMergeRiskConfig { Enabled = GetBool(mergeRisk, "enabled", true) };
     }
 
     /// <summary>

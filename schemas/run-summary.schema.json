@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.9. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.9",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.10. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.10",
   "type": "object",
   "properties": {
     "SchemaVersion": {
-      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.9\". Match on the major part only.",
+      "description": "Schema version of this file, run-summary.json's own version. Currently \"1.10\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -157,6 +157,10 @@
     "PreMergeChecks": {
       "$ref": "#/$defs/preMergeChecks",
       "description": "The pre-merge checks of the run (since 1.9): whether report.checkRuns.enabled is on, and one entry per pre-merge check with its check id, title, mode, result and reason. Always written by the Review Host, whatever report.preMergeChecks.enabled says (that key only controls the table in report.md). A reader of 1.8 or earlier finds no PreMergeChecks and treats it as absent."
+    },
+    "MergeRisk": {
+      "$ref": "#/$defs/mergeRisk",
+      "description": "The merge risk of the run (since 1.10): one level from Minimal (nothing found) to Critical (do not merge) for the reviewed commit, the commit SHA it covers and every reason, highest level first. report.md and the pull request comment show the level, the commit and the first 3 reasons; the workflow outputs merge-risk and merge-risk-sha carry the level and the SHA. null when report.mergeRisk.enabled is false. A reader of 1.9 or earlier finds no MergeRisk and treats it as absent. AI findings never count."
     }
   },
   "required": [
@@ -943,6 +947,61 @@
         "Mode",
         "Result",
         "Reason"
+      ],
+      "additionalProperties": true
+    },
+    "mergeRisk": {
+      "description": "The merge risk of the run (since 1.10). The level is the highest that any rule gives; see docs/artefact-schemas.md#merge-risk for the rules.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Level": {
+          "description": "Critical (do not merge: an active secret, Blocker or EIP-Policy-Lock finding), High (merge only after a careful review: PR risk tier High, an active finding that blocks the gate, or a pre-merge check that failed), Moderate (a normal review is needed: PR risk tier Medium, an active Major finding that does not block, or a pre-merge check that gave a warning or did not run), Low (a light review is enough: active Minor findings) or Minimal (nothing found).",
+          "type": "string",
+          "pattern": "^(Critical|High|Moderate|Low|Minimal)$"
+        },
+        "Sha": {
+          "description": "The 40-character commit SHA the level covers: the pull request head commit, or the merge group head commit in a merge queue run. null when the run had no valid head commit SHA.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "Reasons": {
+          "description": "Every reason, highest level first and then in the order of the rules. The first 3 are shown in report.md; the reason risk-not-measured is shown as its own sentence.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mergeRiskReason"
+          }
+        }
+      },
+      "required": [
+        "Level",
+        "Sha",
+        "Reasons"
+      ],
+      "additionalProperties": true
+    },
+    "mergeRiskReason": {
+      "description": "One reason of the merge risk (since 1.10). No text of the pull request reaches it.",
+      "type": "object",
+      "properties": {
+        "Code": {
+          "description": "The fixed reason code: secret-findings, blocker-findings, policy-lock-findings, risk-tier-high, blocking-findings, check-failed, risk-tier-medium, major-findings, check-warning, check-not-run, minor-findings, risk-tier-low, nothing-found or risk-not-measured. Read a code you do not know as unknown.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "Text": {
+          "description": "The fixed sentence of the reason, with counts, for example \"PR risk tier is Medium (score 64 of 100).\" Never the pull request title, description or a finding message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Code",
+        "Text"
       ],
       "additionalProperties": true
     }

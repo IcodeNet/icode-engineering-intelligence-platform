@@ -1,0 +1,168 @@
+// Merge risk: one level from Minimal to Critical for the reviewed commit, with fixed reasons. Display and outputs only: it never changes a finding or the gate.
+
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+
+namespace ReviewHost.Skills;
+
+/// <summary>
+/// Works out the merge risk of a run from its findings, the gate, the PR risk tier and the pre-merge checks. The level is the highest that any rule gives:
+/// <list type="bullet">
+/// <item><b>Critical:</b> an active secret finding (<see cref="SecretFindings.IsSecret"/>), an active <c>Blocker</c> finding, or an active
+/// <c>EIP-Policy-Lock</c> finding (present only when the organisation policy sets <c>lockViolation: block</c>).</item>
+/// <item><b>High:</b> PR risk tier <c>High</c>, an active finding that blocks the gate (<see cref="GateLogic.Blocks"/>), or a pre-merge check that failed.</item>
+/// <item><b>Moderate:</b> PR risk tier <c>Medium</c>, an active <c>Major</c> finding that does not block, or a pre-merge check that gave a warning or is on but did not run.</item>
+/// <item><b>Low:</b> active <c>Minor</c> findings.</item>
+/// <item><b>Minimal:</b> none of the above.</item>
+/// </list>
+/// Not counted: suppressed and dismissed findings, AI findings (advisory only), <c>EIP-Config</c> findings, and the PrHygiene findings, which count through
+/// their pre-merge check instead. Each other finding counts once, under the first of these that applies: secret, Blocker, policy lock, blocks the gate,
+/// Major, Minor. The PR risk tier counts only when PR risk was measured (the check is on and finished). Reasons are sorted by level, highest first, then
+/// in the order above; every reason is a fixed sentence with counts.
+/// </summary>
+public static class MergeRiskBuilder
+{
+    private sealed record Ranked(MergeRiskLevel Level, int Order, MergeRiskReason Reason);
+
+    /// <summary>
+    /// Builds the merge risk. <paramref name="findings"/> are every finding of the run, suppressed ones included. <paramref name="prRisk"/> is the PR risk
+    /// summary of the run and <paramref name="prRiskMeasured"/> says whether it counts (false when the PR risk check is off, failed or timed out).
+    /// <paramref name="preMergeChecks"/> is the <c>PreMergeChecks</c> object of <c>run-summary.json</c>. <paramref name="headSha"/> is the commit the level
+    /// covers; a value that is not a 40-character lower-case SHA gives a null <see cref="MergeRiskSummary.Sha"/>.
+    /// </summary>
+    public static MergeRiskSummary Build(
+        IReadOnlyList<Finding> findings,
+        GateConfig gate,
+        IReadOnlySet<string>? advisoryOnlyPluginNames,
+        PrRiskMetricsSummary? prRisk,
+        bool prRiskMeasured,
+        PreMergeChecksSummary? preMergeChecks,
+        string? headSha)
+    {
+        var reasons = new List<Ranked>();
+        void Add(MergeRiskLevel level, int order, string code, string text) => reasons.Add(new Ranked(level, order, new MergeRiskReason(code, text)));
+
+        // Findings: each counted finding goes to the first bucket that applies.
+        int secrets = 0, blockers = 0, locks = 0, blocking = 0, majors = 0, minors = 0;
+        foreach (var f in findings.Where(Counts))
+        {
+            if (SecretFindings.IsSecret(f))
+                secrets++;
+            else if (f.Severity == Severity.Blocker)
+                blockers++;
+            else if (f.Rule == OrgPolicyLayer.LockViolationRule)
+                locks++;
+            else if (GateLogic.Blocks(f, gate, advisoryOnlyPluginNames))
+                blocking++;
+            else if (f.Severity == Severity.Major)
+                majors++;
+            else if (f.Severity == Severity.Minor)
+                minors++;
+        }
+
+        if (secrets > 0)
+            Add(MergeRiskLevel.Critical, 0, MergeRiskCodes.SecretFindings, $"{Count(secrets, "active secret finding", "active secret findings")}.");
+        if (blockers > 0)
+            Add(MergeRiskLevel.Critical, 1, MergeRiskCodes.BlockerFindings, $"{Count(blockers, "active Blocker finding", "active Blocker findings")}.");
+        if (locks > 0)
+            Add(MergeRiskLevel.Critical, 2, MergeRiskCodes.PolicyLockFindings,
+                $"{Count(locks, "active EIP-Policy-Lock finding", "active EIP-Policy-Lock findings")}: the repository policy changes a setting that the organisation policy locks.");
+
+        var tier = prRiskMeasured ? prRisk?.RiskTier : null;
+        if (prRiskMeasured && prRisk != null)
+        {
+            switch (tier)
+            {
+                case "High":
+                    Add(MergeRiskLevel.High, 0, MergeRiskCodes.RiskTierHigh, TierText(prRisk));
+                    break;
+                case "Medium":
+                    Add(MergeRiskLevel.Moderate, 0, MergeRiskCodes.RiskTierMedium, TierText(prRisk));
+                    break;
+                case "Low":
+                    Add(MergeRiskLevel.Minimal, 0, MergeRiskCodes.RiskTierLow, TierText(prRisk));
+                    break;
+            }
+        }
+
+        if (blocking > 0)
+            Add(MergeRiskLevel.High, 1, MergeRiskCodes.BlockingFindings, $"{Count(blocking, "active finding blocks", "active findings block")} the merge gate.");
+        if (majors > 0)
+            Add(MergeRiskLevel.Moderate, 1, MergeRiskCodes.MajorFindings, $"{Count(majors, "active Major finding does", "active Major findings do")} not block the merge gate.");
+
+        // Pre-merge checks, in their order: title, description, linked work item. Order 10 and up keeps them after the findings of the same level.
+        var checks = preMergeChecks?.Checks ?? [];
+        for (var i = 0; i < checks.Count; i++)
+        {
+            var check = checks[i];
+            var name = CheckName(check);
+            switch (check.Result)
+            {
+                case PreMergeCheckCodes.ResultFail:
+                    Add(MergeRiskLevel.High, 10 + i, MergeRiskCodes.CheckFailed, $"The {name} check failed, so it blocks the merge.");
+                    break;
+                case PreMergeCheckCodes.ResultWarning:
+                    Add(MergeRiskLevel.Moderate, 10 + i, MergeRiskCodes.CheckWarning, $"The {name} check gave a warning.");
+                    break;
+                case PreMergeCheckCodes.ResultNotRun:
+                    Add(MergeRiskLevel.Moderate, 20 + i, MergeRiskCodes.CheckNotRun, $"The {name} check did not run, so it decided nothing.");
+                    break;
+            }
+        }
+
+        if (minors > 0)
+            Add(MergeRiskLevel.Low, 0, MergeRiskCodes.MinorFindings, $"{Count(minors, "active Minor finding", "active Minor findings")}.");
+
+        var level = reasons.Count == 0 ? MergeRiskLevel.Minimal : reasons.Max(r => r.Level);
+        if (level == MergeRiskLevel.Minimal)
+            Add(MergeRiskLevel.Minimal, 1, MergeRiskCodes.NothingFound, "No active finding above Info, and every pre-merge check passed or is off.");
+
+        var ordered = reasons
+            .OrderByDescending(r => r.Level)
+            .ThenBy(r => r.Order)
+            .Select(r => r.Reason)
+            .ToList();
+        if (!prRiskMeasured)
+            ordered.Add(new MergeRiskReason(MergeRiskCodes.RiskNotMeasured, "PR risk was not measured, because the PR risk check is off or did not finish."));
+
+        return new MergeRiskSummary
+        {
+            Level = level.ToString(),
+            Sha = MergeRiskMarkdown.IsFullSha(headSha?.Trim()) ? headSha!.Trim() : null,
+            Reasons = ordered
+        };
+    }
+
+    /// <summary>
+    /// True when a finding counts towards the merge risk: it is active, it is not an AI finding, not an <c>EIP-Config</c> note and not a PrHygiene finding
+    /// (which counts through its pre-merge check).
+    /// </summary>
+    internal static bool Counts(Finding f) =>
+        !f.IsSuppressed
+        && !AIPluginNames.IsAIPlugin(f.SourcePlugin)
+        && f.Rule != GateLogic.ConfigurationRule
+        && f.SourcePlugin != PrHygieneSkill.PluginName;
+
+    /// <summary>
+    /// The tier sentence, naming where the tier comes from: the risk score from 0 to 100 (High from 85, Medium from 60) or, without a score, the count of
+    /// active PR risk findings (High from 4, Medium from 2).
+    /// </summary>
+    internal static string TierText(PrRiskMetricsSummary prRisk) => prRisk.RiskScore is { } score
+        ? string.Create(CultureInfo.InvariantCulture, $"PR risk tier is {prRisk.RiskTier} (score {score} of 100).")
+        : string.Create(CultureInfo.InvariantCulture, $"PR risk tier is {prRisk.RiskTier} ({Count(prRisk.ActivePrRiskFindings, "PR risk finding", "PR risk findings")}; no score).");
+
+    /// <summary>The check's name in a sentence: "PR title", "PR description", "linked work item".</summary>
+    private static string CheckName(PreMergeCheckEntry check)
+    {
+        var title = check.Title;
+        if (string.IsNullOrEmpty(title))
+            return check.Id;
+        return title.StartsWith("PR ", System.StringComparison.Ordinal) ? title : char.ToLowerInvariant(title[0]) + title[1..];
+    }
+
+    private static string Count(int n, string one, string many) =>
+        string.Create(CultureInfo.InvariantCulture, $"{n} {(n == 1 ? one : many)}");
+}

@@ -64,19 +64,19 @@ class FactsGuardTests(unittest.TestCase):
 
     def test_stale_run_summary_schema_is_reported(self):
         tree = Tree(self)
-        tree.edit("README.md", "(schema 1.9, with an `Ai`", "(schema 1.2, with an `Ai`")
+        tree.edit("README.md", "(schema 1.10, with an `Ai`", "(schema 1.2, with an `Ai`")
         self.assertTrue(any("run-summary.json is documented as schema 1.2" in p for p in tree.problems()))
 
     def test_since_and_or_later_mentions_pass_unless_newer_than_the_code(self):
         tree = Tree(self)
         tree.edit("README.md", "(schema v1.7,", "(since schema 1.2, schema 1.3 or later,")
         self.assertEqual(tree.problems(), [])
-        tree.edit("README.md", "since schema 1.2", "since schema 1.9")
+        tree.edit("README.md", "since schema 1.2", "since schema 1.11")
         self.assertTrue(any("newer than" in p for p in tree.problems()))
 
     def test_stale_version_in_the_artefact_schemas_table_is_reported(self):
         tree = Tree(self)
-        tree.edit("docs/artefact-schemas.md", "run-summary.schema.json) | 1.9 |", "run-summary.schema.json) | 1.7 |")
+        tree.edit("docs/artefact-schemas.md", "run-summary.schema.json) | 1.10 |", "run-summary.schema.json) | 1.7 |")
         problems = tree.problems()
         self.assertTrue(any(p.startswith("docs/artefact-schemas.md:") and "run-summary.json is listed as schema version 1.7" in p for p in problems), problems)
 
@@ -244,6 +244,12 @@ class FactsGuardTests(unittest.TestCase):
         self.assertTrue(any("input `baseline-retention-days` is not documented" in p for p in problems))
         self.assertTrue(any("documents workflow input `baseline-retention-dayz`" in p for p in problems))
 
+    def test_undocumented_workflow_output_is_reported(self):
+        tree = Tree(self)
+        tree.edit(facts.CONSUMPTION_DOC, "`merge-risk-sha`", "`merge-risk-commit`", count=50)
+        problems = tree.problems()
+        self.assertTrue(any(p.startswith(facts.WORKFLOW) and "workflow output `merge-risk-sha` is not documented" in p for p in problems), problems)
+
     def test_deprecated_input_missing_from_the_deprecated_section(self):
         tree = Tree(self)
         tree.edit(facts.CONSUMPTION_DOC, "`secret-regex-overrides`.", "`secret-regex-override`.")
@@ -335,7 +341,7 @@ class FactsGuardTests(unittest.TestCase):
 
     def test_run_summary_and_baseline_schema_versions_follow_their_own_constants(self):
         tree = Tree(self)
-        tree.edit(facts.RUN_SUMMARY_WRITER, 'SchemaVersion = "1.9"', 'SchemaVersion = "1.10"')
+        tree.edit(facts.RUN_SUMMARY_WRITER, 'SchemaVersion = "1.10"', 'SchemaVersion = "1.11"')
         tree.edit(facts.BASELINE_STORE, 'SchemaVersion = "1.0"', 'SchemaVersion = "1.1"')
         files = sorted(p.split(":")[0] for p in tree.problems() if p.startswith("schemas/"))
         self.assertEqual(files, ["schemas/baseline.schema.json", "schemas/run-summary.schema.json"])
@@ -350,7 +356,7 @@ class FactsGuardTests(unittest.TestCase):
     def test_versioning_page_follows_every_constant(self):
         for rel, old, new, name in (
             (facts.ARTIFACT_WRITER, 'SchemaVersion = "1.7"', 'SchemaVersion = "1.8"', "findings.json"),
-            (facts.RUN_SUMMARY_WRITER, 'SchemaVersion = "1.9"', 'SchemaVersion = "1.10"', "run-summary.json"),
+            (facts.RUN_SUMMARY_WRITER, 'SchemaVersion = "1.10"', 'SchemaVersion = "1.11"', "run-summary.json"),
             (facts.BASELINE_STORE, 'SchemaVersion = "1.0"', 'SchemaVersion = "1.1"', "baseline.json"),
             (facts.TREND_OUTCOMES, 'SCHEMA_VERSION = "1.0"', 'SCHEMA_VERSION = "1.1"', "outcomes.json"),
             (facts.TREND_DELIVERY, 'SCHEMA_VERSION = "1.0"', 'SCHEMA_VERSION = "1.1"', "delivery.json"),

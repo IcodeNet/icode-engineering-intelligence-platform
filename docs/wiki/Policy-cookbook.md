@@ -35,6 +35,7 @@ Defaults that matter when you write a section:
 | `report` | `relatedPullRequests.enabled` | On: `report.md` and the comment list [related pull requests](#related-pull-requests) |
 | `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
 | `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`; see [pre-merge checks](#pre-merge-checks) |
+| `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
@@ -959,6 +960,40 @@ report:
 report:
   checkRuns:
     enabled: true   # default false; recorded in run-summary.json
+```
+
+## Merge risk
+
+The merge risk answers "how careful should the merge be?" in one word, for one commit. `report.md` and the sticky comment carry one line near the top: in `report.md` right after the header, above the pre-merge checks table; in the comment right after its first line (the risk badge, findings and gate). For example:
+
+> **Merge risk: Moderate** (a normal review is needed), for commit [`1a2b3c4`](https://github.com/acme-co/acme-orders-web/commit/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b). Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.
+
+The short commit SHA (the first 7 characters of the commit's 40-character hexadecimal id) links to the full commit, so nobody reads the level for a later push. It is the pull request head commit, or the merge group head commit in a merge queue run. The line shows at most 3 reasons; `run-summary.json` lists them all. The merge risk adds no finding and never changes the gate.
+
+### Levels
+
+The level is the highest that any rule gives. Each rule that applies adds its reason.
+
+| Level | Plain meaning | Rules that give it |
+|-------|---------------|--------------------|
+| Critical | Do not merge | An active secret finding; an active `Blocker` finding; an active `EIP-Policy-Lock` finding, which the run adds only when the organisation policy sets `lockViolation: block` and the repository policy changes a locked key ([What a violation causes](Organisation-policy.md#what-a-violation-causes)) |
+| High | Merge only after a careful review | PR risk tier `High`; an active finding that blocks the gate; a pre-merge check that failed |
+| Moderate | A normal review is needed | PR risk tier `Medium`; an active `Major` finding that does not block the gate; a pre-merge check that gave a warning; a pre-merge check that is on but did not run, because it checked nothing |
+| Low | A light review is enough | Active `Minor` findings |
+| Minimal | Nothing found | None of the above: PR risk tier `Low` (or not measured), no active finding above `Info`, and every pre-merge check passed or is off |
+
+- **What does not count.** Suppressed and dismissed findings, AI findings (AI review is advisory only, so it never changes the level), `EIP-Config` notes about EIP's own setup, and the PR hygiene findings, which count through their row of the [pre-merge checks](#pre-merge-checks) instead. Every other finding counts once, under the first of these that applies: secret, `Blocker`, policy lock, blocks the gate, `Major`, `Minor`.
+- **Blocks the gate.** The same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`). Under an advisory gate (`gate.advisoryOnly: true`) nothing blocks, so those findings count by their severity instead.
+- **Where the tier comes from.** The [PR risk tier](#risk-thresholds-and-critical-paths) has two sources. With a risk score from 0 to 100 it is `High` from 85, `Medium` from 60 and `Low` below. Without a score it comes from the count of active PR risk findings: `High` from 4, `Medium` from 2 and `Low` below. The reason names the source: "PR risk tier is Medium (score 64 of 100)." or "PR risk tier is Medium (2 PR risk findings; no score)."
+- **PR risk not measured.** When the PR risk check is off (`prRisk.enabled: false` or `plugins.PrRisk.enabled: false`), failed or timed out, the tier does not count and the line says "PR risk was not measured."
+- **Order of reasons.** Highest level first, then in the order of the table. Each reason is a fixed sentence with counts, never pull request text. The codes, such as `risk-tier-medium`, are listed in [Merge risk](../artefact-schemas.md#merge-risk).
+- **Outputs and records.** The reusable workflow and the composite action expose the outputs `merge-risk` (one of the five levels) and `merge-risk-sha` (the 40-character commit SHA it covers); `run-summary.json` has `MergeRisk` and `dashboard-record.json` has `mergeRisk` ([Merge risk](../artefact-schemas.md#merge-risk)). [Merge automatically only at low risk](Adoption-2-Enforce.md#merge-automatically-only-at-low-risk) uses the two outputs.
+- **Switch.** On by default. `false` leaves the line out, writes `MergeRisk: null` and `mergeRisk: null`, and leaves both outputs empty. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on. `report` replaces the whole base section, and the key defaults to on, so a repository policy that sets only another `report` key keeps it on.
+
+```yaml
+report:
+  mergeRisk:
+    enabled: false   # default true
 ```
 
 ## AI reviewer notes per path

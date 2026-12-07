@@ -1,6 +1,6 @@
 # Pre-merge checks, wave 1 (design note)
 
-> **Status: plan, partly built.** Pull requests 1 and 2 of the [order of small pull requests](#order-of-small-pull-requests) are built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)); and `PreMergeChecks` in `run-summary.json` with `CheckRunsEnabled` and the check list, and the key `report.checkRuns.enabled` that it records ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
+> **Status: plan, partly built.** Pull requests 1, 2 and 3 of the [order of small pull requests](#order-of-small-pull-requests) are built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)); and `PreMergeChecks` in `run-summary.json` with `CheckRunsEnabled` and the check list, and the key `report.checkRuns.enabled` that it records ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)); and the [merge risk line](#5-merge-risk-line), `report.mergeRisk.enabled`, the outputs `merge-risk` and `merge-risk-sha`, and `MergeRisk` in the records ([Merge risk](../wiki/Policy-cookbook.md#merge-risk)). The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
 
 Wave 1 is the first group of these additions, agreed as one set. Its eight items are:
 
@@ -406,6 +406,8 @@ None beyond item 1.
 Unit tests for parsing the Scope section (bullets, commas, case, unknown names), the Affected areas section of an issue body, glob matching with `alwaysInScope`, renames and deletions, the `maxFiles` cap, and a golden case with a recorded issue body.
 
 ## 5. Merge risk line
+
+> **Built**, as [Merge risk](../wiki/Policy-cookbook.md#merge-risk) describes, with three details settled in the code: a PR hygiene finding counts only through its pre-merge check (a failed check gives High whatever its mode, so a finding that blocks the gate is not counted twice), every other finding counts once under the first rule that applies, and the rule and reason for an overridden check come with the override of [item 6](#6-per-check-modes-and-the-one-pr-override), which is not built yet. The line also gives the plain meaning of the level in brackets.
 
 ### What it does
 

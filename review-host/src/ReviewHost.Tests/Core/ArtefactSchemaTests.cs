@@ -105,6 +105,18 @@ public class ArtefactSchemaTests : IDisposable
         ]
     };
 
+    private static MergeRiskSummary RichMergeRisk() => new()
+    {
+        Level = "High",
+        Sha = "0123456789abcdef0123456789abcdef01234567",
+        Reasons =
+        [
+            new MergeRiskReason(MergeRiskCodes.BlockingFindings, "1 active finding blocks the merge gate."),
+            new MergeRiskReason(MergeRiskCodes.CheckFailed, "The PR title check failed, so it blocks the merge."),
+            new MergeRiskReason(MergeRiskCodes.RiskTierMedium, "PR risk tier is Medium (score 64 of 100).")
+        ]
+    };
+
     private static AnalysisLimit[] RichLimits() =>
     [
         new AnalysisLimit("PrRisk.BlastRadius", AnalysisLimitKinds.Cap, "The importer scan stopped at its limit of 20000 source files; the blast radius count is a lower bound.", 20000),
@@ -132,7 +144,8 @@ public class ArtefactSchemaTests : IDisposable
         var summary = RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits,
             new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 },
             ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true),
-            RichPreMergeChecks());
+            RichPreMergeChecks(),
+            RichMergeRisk());
         RunSummaryWriter.Write(dir, summary);
         DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, findings, advisory: false, includeDetails: true, baseRef: "main", runAttempt: "2", eventName: "pull_request"));
     }
@@ -362,6 +375,60 @@ public class ArtefactSchemaTests : IDisposable
         noChecks["PreMergeChecks"]!.AsObject().Remove("Checks");
         using (var doc = JsonDocument.Parse(noChecks.ToJsonString()))
             Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Checks", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RunSummary_MergeRisk_HasTheLevelShaAndReasons_AndIsNullWhenNotGiven()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var risk = rich.RootElement.GetProperty("MergeRisk");
+        Assert.Equal(new[] { "Level", "Sha", "Reasons" }, risk.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("High", risk.GetProperty("Level").GetString());
+        Assert.Equal("0123456789abcdef0123456789abcdef01234567", risk.GetProperty("Sha").GetString());
+        Assert.Equal(new[] { "Code", "Text" }, risk.GetProperty("Reasons")[0].EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("blocking-findings", risk.GetProperty("Reasons")[0].GetProperty("Code").GetString());
+        Assert.Equal(JsonValueKind.Null, minimal.RootElement.GetProperty("MergeRisk").ValueKind);
+
+        using var record = ReadJson(Path.Combine(Sample("rich"), "dashboard-record.json"));
+        var recordRisk = record.RootElement.GetProperty("mergeRisk");
+        Assert.Equal(new[] { "level", "sha" }, recordRisk.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("High", recordRisk.GetProperty("level").GetString());
+        Assert.Equal("0123456789abcdef0123456789abcdef01234567", recordRisk.GetProperty("sha").GetString());
+        using var bareRecord = ReadJson(Path.Combine(Sample("minimal"), "dashboard-record.json"));
+        Assert.Equal(JsonValueKind.Null, bareRecord.RootElement.GetProperty("mergeRisk").ValueKind);
+    }
+
+    [Fact]
+    public void Validator_RejectsAMergeRiskWithAnUnknownLevel_AShortSha_OrAReasonWithoutACode()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        var level = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        level["MergeRisk"]!.AsObject()["Level"] = "Severe";
+        using (var doc = JsonDocument.Parse(level.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("MergeRisk.Level", StringComparison.Ordinal));
+
+        var sha = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        sha["MergeRisk"]!.AsObject()["Sha"] = "0123456";
+        using (var doc = JsonDocument.Parse(sha.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("MergeRisk.Sha", StringComparison.Ordinal));
+
+        var code = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        code["MergeRisk"]!["Reasons"]![0]!.AsObject().Remove("Code");
+        using (var doc = JsonDocument.Parse(code.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Code", StringComparison.Ordinal));
+
+        using var recordSchemaDoc = ReadJson(SchemaPath("dashboard-record.schema.json"));
+        var recordSchema = new MiniJsonSchema(recordSchemaDoc.RootElement);
+        var record = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "dashboard-record.json")))!.AsObject();
+        record["mergeRisk"]!.AsObject()["level"] = "Severe";
+        using (var doc = JsonDocument.Parse(record.ToJsonString()))
+            Assert.Contains(recordSchema.Validate(doc.RootElement, false), e => e.Contains("mergeRisk.level", StringComparison.Ordinal));
     }
 
     [Fact]

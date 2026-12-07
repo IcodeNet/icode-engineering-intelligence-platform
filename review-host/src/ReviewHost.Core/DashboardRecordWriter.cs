@@ -14,7 +14,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class DashboardRecordWriter
 {
-    public const string SchemaVersion = "1.0";
+    public const string SchemaVersion = "1.1";
     public const string FileName = "dashboard-record.json";
     public const string RunAttemptVariable = "GITHUB_RUN_ATTEMPT";
     public const string BaseRefVariable = "GITHUB_BASE_REF";
@@ -98,6 +98,7 @@ public static class DashboardRecordWriter
                 Currency = Clean(ai.Currency)
             },
             ReviewEffort = summary.ReviewEffort is { } effort ? new DashboardReviewEffort { Score = effort.Score, Minutes = effort.Minutes } : null,
+            MergeRisk = summary.MergeRisk is { } risk ? new DashboardMergeRisk { Level = Clean(risk.Level) ?? "", Sha = MergeRiskMarkdown.IsFullSha(risk.Sha) ? risk.Sha : null } : null,
             Details = includeDetails ? Details(findings) : null
         };
     }
@@ -166,7 +167,7 @@ public static class DashboardRecordWriter
     }
 }
 
-/// <summary>The dashboard record of one run (<c>dashboard-record.json</c>, schema 1.0).</summary>
+/// <summary>The dashboard record of one run (<c>dashboard-record.json</c>, schema 1.1).</summary>
 public sealed record DashboardRecord
 {
     public required string SchemaVersion { get; init; }
@@ -189,6 +190,8 @@ public sealed record DashboardRecord
     public required DashboardCounts Counts { get; init; }
     public required DashboardAi Ai { get; init; }
     public DashboardReviewEffort? ReviewEffort { get; init; }
+    /// <summary>The merge risk level and the commit it covers (<c>run-summary.json</c> <c>MergeRisk</c>, schema 1.1); null when <c>report.mergeRisk.enabled</c> is false.</summary>
+    public DashboardMergeRisk? MergeRisk { get; init; }
     /// <summary>One entry per finding, suppressed ones included; null when <c>dashboard.details</c> is false.</summary>
     public IReadOnlyList<DashboardFinding>? Details { get; init; }
 }
@@ -236,6 +239,15 @@ public sealed record DashboardReviewEffort
 {
     public int Score { get; init; }
     public int Minutes { get; init; }
+}
+
+/// <summary>The level and commit of the merge risk (<c>run-summary.json</c> <c>MergeRisk</c>), without its reasons.</summary>
+public sealed record DashboardMergeRisk
+{
+    /// <summary><c>Critical</c>, <c>High</c>, <c>Moderate</c>, <c>Low</c> or <c>Minimal</c>.</summary>
+    public required string Level { get; init; }
+    /// <summary>The 40-character commit SHA the level covers; null when the run had none.</summary>
+    public string? Sha { get; init; }
 }
 
 /// <summary>One finding of <c>details</c>. <c>message</c> is null for a secret finding.</summary>
