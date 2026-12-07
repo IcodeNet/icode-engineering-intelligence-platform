@@ -482,7 +482,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(lines[0], "# Repo health: acme-orders-web (delivery 58/100, hygiene 69/100)")
         headings = [line for line in lines if line.startswith("## ")]
         self.assertEqual(headings, ["## Headline", "## Delivery flow", "## Blockages", "## Quality and stability",
-                                    "## How the scores are worked out", "## Repo hygiene"])
+                                    "## Repeated issues and hotspots", "## How the scores are worked out", "## Repo hygiene"])
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
         self.assertLess(len(body.encode("utf-8")), 60000)
 

@@ -6,6 +6,21 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Added
+
+- **Repo health report: repeated issues and hotspots.** The weekly repo health issue has a **Repeated issues and hotspots** section after Quality and stability ([how each number is counted](reporting/repo-health/README.md#repeated-issues-and-hotspots)). It is information only and takes no points off either score. Each row has a plain-English meaning, and the 4-week average and direction where the data allows:
+  - workflows failing again and again: at least 3 failed runs of one workflow in the week on at least 2 places (different pull requests, or the default branch), linked to the runs;
+  - files changed again within 14 days of an earlier merge (rework), from each merged pull request's list of changed files;
+  - hotspot files: files changed by at least 3 merged pull requests in five weeks;
+  - knowledge concentration: the share of hotspot files where one account opened at least 75% of the pull requests, as one team-level number with no names (not measured with one account or fewer than 3 hotspots);
+  - recurring chores: titles merged at least 3 times in five weeks once numbers are taken out;
+  - open security alerts: not checked, with the permission each count would need, for the repository owner to decide. No permission is added.
+  Dependency updates and pull requests from forks, and their workflow runs, are left out, a fork's file list is never read, and changelogs and dependency lock files are left out of rework and hotspots. File names are shown in code spans with `@mentions` as `@…`. EIP findings are not matched to hotspot files, and the issue says why. The week document is version 1.2 (adds `repeated` and `settings.repeatedRules`, and the `files-budget`, `files-unreadable` and `files-truncated` [codes](docs/repo-health-week.md#incomplete-codes)).
+
+### Changed
+
+- **Repo health report defaults.** The default API budget of the repo health report is 400 calls (was 300); the week document is version 1.2.
+
 ## [1.9.0]
 
 For what an adopter must or may change, see [Upgrade to 1.9](docs/upgrade-to-1.9.md).
