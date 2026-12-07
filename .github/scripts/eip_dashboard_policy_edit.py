@@ -108,8 +108,8 @@ def _top_key(name):
     return re.compile(re.escape(name) + r":(?=[ \t]|$)")
 
 
-def _edit_lines(lines, section, key, value, may_add_section):
-    skip = setup_checks.block_scalar_lines(lines)
+def _section_range(lines, skip, section, may_add_section):
+    """(header index, end index) of the section's block, or None when it is missing and may be added."""
     starts = _top_key(section)
     heads = [i for i, line in enumerate(lines) if i not in skip and starts.match(line)]
     if len(heads) > 1:
@@ -117,9 +117,7 @@ def _edit_lines(lines, section, key, value, may_add_section):
     if not heads:
         if not may_add_section:
             raise EditRefused("section-missing")
-        while lines and lines[-1] == "":
-            lines.pop()
-        return lines + ["%s:" % section, "  %s: %s" % (key, _literal(value)), ""]
+        return None
     head = heads[0]
     if not re.fullmatch(re.escape(section) + r":[ \t]*(?:#[^\n]*)?", lines[head]):
         raise EditRefused("section-not-block")
@@ -127,6 +125,24 @@ def _edit_lines(lines, section, key, value, may_add_section):
     while end < len(lines) and (end in skip or not setup_checks._content(lines[end])
                                 or setup_checks._indent(lines[end]) > 0):
         end += 1
+    return head, end
+
+
+def _replace_value(line, indent, key, value):
+    match = re.fullmatch(" " * indent + re.escape(key) + r":([ \t]+)([^ \t#]+)((?:[ \t]+#[^\n]*)?)[ \t]*", line)
+    if not match or not PLAIN_VALUE.fullmatch(match.group(2)):
+        raise EditRefused("value-not-plain")
+    return "%s%s:%s%s%s" % (" " * indent, key, match.group(1), _literal(value), match.group(3))
+
+
+def _edit_lines(lines, section, key, value, may_add_section):
+    skip = setup_checks.block_scalar_lines(lines)
+    found = _section_range(lines, skip, section, may_add_section)
+    if found is None:
+        while lines and lines[-1] == "":
+            lines.pop()
+        return lines + ["%s:" % section, "  %s: %s" % (key, _literal(value)), ""]
+    head, end = found
     children = [i for i in range(head + 1, end) if i not in skip and setup_checks._content(lines[i])]
     if not children:
         return lines[:head + 1] + ["  %s: %s" % (key, _literal(value))] + lines[head + 1:]
@@ -138,12 +154,8 @@ def _edit_lines(lines, section, key, value, may_add_section):
     if len(hits) > 1:
         raise EditRefused("key-repeated")
     if hits:
-        match = re.fullmatch(" " * indent + re.escape(key) + r":([ \t]+)([^ \t#]+)((?:[ \t]+#[^\n]*)?)[ \t]*",
-                             lines[hits[0]])
-        if not match or not PLAIN_VALUE.fullmatch(match.group(2)):
-            raise EditRefused("value-not-plain")
         out = list(lines)
-        out[hits[0]] = "%s%s:%s%s%s" % (" " * indent, key, match.group(1), _literal(value), match.group(3))
+        out[hits[0]] = _replace_value(lines[hits[0]], indent, key, value)
         return out
     last = max(i for i in range(head + 1, end) if i in skip or setup_checks._content(lines[i]))
     return lines[:last + 1] + ["%s%s: %s" % (" " * indent, key, _literal(value))] + lines[last + 1:]

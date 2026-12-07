@@ -469,6 +469,13 @@ def _refused(setting, code, words=None):
     return "EIP did nothing for this box: %s%s." % (reason, " (%s)" % code if code else "")
 
 
+def _created_sha(answer):
+    """The sha of an object that a POST created (HTTP status 201), or None."""
+    code, data = answer
+    sha = data.get("sha") if code == 201 and isinstance(data, dict) else None
+    return sha if isinstance(sha, str) and SHA.fullmatch(sha) else None
+
+
 def _commit(gh, repo, head, files, message):
     """The id of a new commit on head that writes files ({path: text}), or None. Nothing points at it yet."""
     code, data = gh.request("GET", "/repos/%s/git/commits/%s" % (repo, head))
@@ -477,19 +484,16 @@ def _commit(gh, repo, head, files, message):
         return None
     entries = []
     for path, text in files.items():
-        code, blob = gh.request("POST", "/repos/%s/git/blobs" % repo, {
-            "content": base64.b64encode(text.encode("utf-8")).decode("ascii"), "encoding": "base64"})
-        if code != 201 or not isinstance(blob, dict) or not SHA.fullmatch(str(blob.get("sha") or "")):
+        blob = _created_sha(gh.request("POST", "/repos/%s/git/blobs" % repo, {
+            "content": base64.b64encode(text.encode("utf-8")).decode("ascii"), "encoding": "base64"}))
+        if blob is None:
             return None
-        entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
-    code, new_tree = gh.request("POST", "/repos/%s/git/trees" % repo, {"base_tree": tree, "tree": entries})
-    if code != 201 or not isinstance(new_tree, dict) or not SHA.fullmatch(str(new_tree.get("sha") or "")):
+        entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob})
+    new_tree = _created_sha(gh.request("POST", "/repos/%s/git/trees" % repo, {"base_tree": tree, "tree": entries}))
+    if new_tree is None:
         return None
-    code, commit = gh.request("POST", "/repos/%s/git/commits" % repo,
-                              {"message": message, "tree": new_tree["sha"], "parents": [head]})
-    if code != 201 or not isinstance(commit, dict) or not SHA.fullmatch(str(commit.get("sha") or "")):
-        return None
-    return commit["sha"]
+    return _created_sha(gh.request("POST", "/repos/%s/git/commits" % repo,
+                                   {"message": message, "tree": new_tree, "parents": [head]}))
 
 
 def _pull_link(pull):
@@ -499,113 +503,157 @@ def _pull_link(pull):
     return "a pull request"
 
 
-def open_policy_pull(gh, env, event, setting, facts, day):
-    """The reply line for a ticked setting box that acts: the pull request it opened or linked, or why it did nothing."""
-    control, target = setting.split("=")
-    title = SETTING_TITLES[control][target]
-    login = sender_login(event)
-    head = "`%s` ticked **%s** (the box `%s`)." % (login or "someone", title, setting)
+def _preflight(gh, env, event, setting, facts, day):
+    """The refusal or replay line when the box must not open a pull request now, else None: the checks at act time,
+    then an open pull request of the same box, then an existing branch of the same name."""
     code = offered_check(setting, facts)
+    if not code and sender_login(event) is None:
+        code = "sender-unknown"
+    if not code and not RUN_ID.fullmatch(env.get("RUN_ID", "")):
+        code = "run-unknown"
     if code:
-        return "%s %s" % (head, _refused(setting, code))
-    if login is None:
-        return "%s %s" % (head, _refused(setting, "sender-unknown"))
-    run_id = env.get("RUN_ID", "")
-    if not RUN_ID.fullmatch(run_id):
-        return "%s %s" % (head, _refused(setting, "run-unknown"))
-    repo, server, base = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
-    branch = branch_name(setting, day)
-    branch_link = "[`%s`](%s/%s/tree/%s)" % (branch, server, repo, branch)
+        return _refused(setting, code)
+    repo = env["EIP_REPO"]
     try:
         pull = existing_pull(gh, repo, setting)
     except RuntimeError:
-        return "%s %s %s" % (head, _refused(setting, "", "EIP could not list the open pull requests"), see_run(env))
+        return "%s %s" % (_refused(setting, "", "EIP could not list the open pull requests"), see_run(env))
     if pull:
-        return ("%s A pull request for this box is already open, so EIP opened no other: see %s. It takes effect once a "
-                "person reviews and merges it." % (head, _pull_link(pull)))
+        return ("A pull request for this box is already open, so EIP opened no other: see %s. It takes effect once a "
+                "person reviews and merges it." % _pull_link(pull))
+    branch = branch_name(setting, day)
     if branch_exists(gh, repo, branch):
         earlier = _pull_of_branch(gh, repo, branch)
         where = (" Its pull request is %s." % _pull_link(earlier)) if earlier else ""
-        return ("%s This tick was already handled today: the branch %s exists, so EIP opened no other pull request.%s "
-                "To tick it again today, delete that branch first." % (head, branch_link, where))
+        return ("This tick was already handled today: the branch %s exists, so EIP opened no other pull request.%s To "
+                "tick it again today, delete that branch first." % (_branch_link(env, branch), where))
+    return None
+
+
+def _branch_link(env, branch):
+    return "[`%s`](%s/%s/tree/%s)" % (branch, env.get("SERVER_URL") or "https://github.com", env["EIP_REPO"], branch)
+
+
+def _edited_files(gh, env, event, setting, facts, day):
+    """({path: text} of the commit, None), or (None, the refusal line) when the policy file cannot be read or edited."""
     policy_path = ctl.clean_facts(facts)["policy"]["path"]
-    text, code = read_policy_file(gh, repo, policy_path, facts["head"])
+    text, code = read_policy_file(gh, env["EIP_REPO"], policy_path, facts["head"])
     if code:
-        return "%s %s" % (head, _refused(setting, code))
+        return None, _refused(setting, code)
     section, key, value = editor.change(setting)
     try:
         edited = editor.set_value(text, section, key, value, (facts.get("policy") or {}).get("orgPolicy") is True,
                                   facts_reader.load_yaml_map)
     except editor.EditRefused as error:
-        return ("%s %s Change `%s.%s` in `%s` by hand in a pull request instead." % (
-            head, _refused(setting, error.code, "EIP could not change `%s` safely: %s" % (
-                policy_path, editor.refusal_words(error.code))), section, key, policy_path))
-    record_path = "%s/%s-%s-%s.json" % (RECORD_DIR, control, target, run_id)
-    issue = issue_number(event)
-    files = {policy_path: edited, record_path: record(setting, facts, login, issue, run_id, day, policy_path)}
+        return None, "%s Change `%s.%s` in `%s` by hand in a pull request instead." % (
+            _refused(setting, error.code, "EIP could not change `%s` safely: %s" % (
+                policy_path, editor.refusal_words(error.code))), section, key, policy_path)
+    control, target = setting.split("=")
+    record_path = "%s/%s-%s-%s.json" % (RECORD_DIR, control, target, env["RUN_ID"])
+    return {policy_path: edited, record_path: record(setting, facts, sender_login(event), issue_number(event),
+                                                     env["RUN_ID"], day, policy_path)}, None
+
+
+def _open_pull(gh, env, event, setting, facts, branch, files):
+    """The line for the pull request opened from branch, or why it could not be opened (its branch then removed)."""
+    repo = env["EIP_REPO"]
+    policy_path, record_path = list(files)
+    code, pull = gh.request("POST", "/repos/%s/pulls" % repo, {
+        "title": pull_title(setting), "head": branch, "base": env["DEFAULT_BRANCH"],
+        "body": pull_body(env, setting, facts, sender_login(event), issue_number(event), policy_path, record_path,
+                          branch)})
+    if code == 201 and isinstance(pull, dict):
+        section, key, value = editor.change(setting)
+        return ("EIP opened %s, titled \"%s\", on the branch %s. It changes only `%s.%s` in `%s` (to `%s`) and adds a "
+                "record of this tick. The setting takes effect once a person reviews and merges it; EIP never merges "
+                "or approves it. Its checks start once a person closes and reopens it." % (
+                    _pull_link(pull), pull_title(setting), _branch_link(env, branch), section, key, policy_path,
+                    "true" if value else "false"))
+    gh.request("DELETE", "/repos/%s/git/refs/heads/%s" % (repo, urllib.parse.quote(branch, safe="/")))
+    if code == 403:
+        why = ("GitHub refused to open the pull request (HTTP status 403): the repository or organisation setting "
+               "\"Allow GitHub Actions to create and approve pull requests\" is off, or the controls caller does not "
+               "grant `pull-requests: write`. EIP removed the branch it had created")
+    else:
+        why = "EIP could not open the pull request (GitHub answered with HTTP status %s) and removed its branch" % code
+    return "%s %s" % (_refused(setting, "", why), see_run(env))
+
+
+def _write_and_open(gh, env, event, setting, facts, day):
+    files, refusal = _edited_files(gh, env, event, setting, facts, day)
+    if refusal:
+        return refusal
+    repo, branch = env["EIP_REPO"], branch_name(setting, day)
+    section, key, value = editor.change(setting)
     message = "%s\n\nSet %s.%s to %s in %s, ticked by %s in the EIP dashboard controls issue.\n" % (
-        pull_title(setting), section, key, "true" if value else "false", policy_path, login)
+        pull_title(setting), section, key, "true" if value else "false", list(files)[0], sender_login(event))
     commit = _commit(gh, repo, facts["head"], files, message)
     if commit is None:
-        return "%s %s %s" % (head, _refused(setting, "", "EIP could not write the commit"), see_run(env))
+        return "%s %s" % (_refused(setting, "", "EIP could not write the commit"), see_run(env))
     code, _ = gh.request("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/heads/" + branch, "sha": commit})
     if code == 422:  # the branch exists: another run handled the same tick first
         earlier = _pull_of_branch(gh, repo, branch)
-        where = (" See %s." % _pull_link(earlier)) if earlier else " See the branch %s." % branch_link
-        return "%s %s%s" % (head, _refused(setting, "branch-exists"), where)
+        where = (" See %s." % _pull_link(earlier)) if earlier else " See the branch %s." % _branch_link(env, branch)
+        return _refused(setting, "branch-exists") + where
     if code != 201:
-        return "%s %s %s" % (head, _refused(setting, "", "EIP could not create the branch `%s` (GitHub answered "
-                                                         "with HTTP status %s)" % (branch, code)), see_run(env))
-    code, pull = gh.request("POST", "/repos/%s/pulls" % repo, {
-        "title": pull_title(setting), "head": branch, "base": base,
-        "body": pull_body(env, setting, facts, login, issue, policy_path, record_path, branch)})
-    if code != 201 or not isinstance(pull, dict):
-        gh.request("DELETE", "/repos/%s/git/refs/heads/%s" % (repo, urllib.parse.quote(branch, safe="/")))
-        if code == 403:
-            why = ("GitHub refused to open the pull request (HTTP status 403): the repository or organisation setting "
-                   "\"Allow GitHub Actions to create and approve pull requests\" is off, or the controls caller does not "
-                   "grant `pull-requests: write`. EIP removed the branch it had created")
-        else:
-            why = "EIP could not open the pull request (GitHub answered with HTTP status %s) and removed its branch" % code
-        return "%s %s %s" % (head, _refused(setting, "", why), see_run(env))
-    return ("%s EIP opened %s, titled \"%s\", on the branch %s. It changes only `%s.%s` in `%s` (to `%s`) and adds a "
-            "record of this tick. The setting takes effect once a person reviews and merges it; EIP never merges or "
-            "approves it. Its checks start once a person closes and reopens it." % (
-                head, _pull_link(pull), pull_title(setting), branch_link, section, key, policy_path,
-                "true" if value else "false"))
+        return "%s %s" % (_refused(setting, "", "EIP could not create the branch `%s` (GitHub answered with HTTP "
+                                                "status %s)" % (branch, code)), see_run(env))
+    return _open_pull(gh, env, event, setting, facts, branch, files)
+
+
+def open_policy_pull(gh, env, event, setting, facts, day):
+    """The reply line for a ticked setting box that acts: the pull request it opened or linked, or why it did nothing."""
+    control, target = setting.split("=")
+    head = "`%s` ticked **%s** (the box `%s`)." % (sender_login(event) or "someone", SETTING_TITLES[control][target],
+                                                    setting)
+    line = _preflight(gh, env, event, setting, facts, day) or _write_and_open(gh, env, event, setting, facts, day)
+    return "%s %s" % (head, line)
+
+
+def _workflow_paths(env):
+    return {"rerun-health": env.get("DASHBOARD_WORKFLOW") or DEFAULT_DASHBOARD_WORKFLOW,
+            "refresh-baseline": env.get("REVIEW_WORKFLOW") or status.DEFAULT_REVIEW_WORKFLOW}
+
+
+def _not_acting_reply(env, event, outcome, code):
+    """The reply to a refused edit, or to an edit whose facts or ticks could not be read (None: no reply)."""
+    login = sender_login(event) or "someone"
+    if outcome == "refuse":
+        reply = "%s\n`%s` edited the controls. %s" % (REPLY_MARKER, login, ctl.refusal_reply(code))
+        if code.startswith("block-mismatch-"):
+            reply += "\n\n" + mismatch_help(env, _workflow_paths(env)["rerun-health"])
+        return reply
+    raw = raw_ticked(event)  # outcome go: the check passed, but the facts or the ticks could not be read
+    if raw is False:
+        return None  # the list was read and no box went from unticked to ticked, such as an untick: no reply
+    retry = ("Untick the box, then tick it again to retry." if raw
+             else "If you ticked a box, untick it and tick it again to retry.")
+    return ("%s\n`%s` edited the controls. EIP could not read the current settings, so nothing started. %s %s"
+            % (REPLY_MARKER, login, see_run(env), retry))
+
+
+def _setting_reply(gh, env, event, setting, facts, day):
+    if editor.change(setting):
+        return open_policy_pull(gh, env, event, setting, facts, day or _today())
+    return "`%s` ticked a setting. %s" % (sender_login(event) or "someone", setting_line(setting))
 
 
 def act(gh, env, event, outcome, code, controls, setting, facts=None, day=None):
     """The reply for one edit, after starting the workflow of each newly ticked box that starts a workflow and opening
     the pull request of a newly ticked setting box that acts. facts are the controls facts read in the act job."""
-    login = sender_login(event) or "someone"
-    paths = {"rerun-health": env.get("DASHBOARD_WORKFLOW") or DEFAULT_DASHBOARD_WORKFLOW,
-             "refresh-baseline": env.get("REVIEW_WORKFLOW") or status.DEFAULT_REVIEW_WORKFLOW}
-    if outcome == "refuse":
-        reply = "%s\n`%s` edited the controls. %s" % (REPLY_MARKER, login, ctl.refusal_reply(code))
-        if code.startswith("block-mismatch-"):
-            reply += "\n\n" + mismatch_help(env, paths["rerun-health"])
-        return reply
-    if outcome == "go":  # the check passed, but the facts or the ticks could not be read
-        raw = raw_ticked(event)
-        if raw is False:
-            return None  # the list was read and no box went from unticked to ticked, such as an untick: no reply
-        retry = ("Untick the box, then tick it again to retry." if raw
-                 else "If you ticked a box, untick it and tick it again to retry.")
-        return ("%s\n`%s` edited the controls. EIP could not read the current settings, so nothing started. %s %s"
-                % (REPLY_MARKER, login, see_run(env), retry))
+    if outcome in ("refuse", "go"):
+        return _not_acting_reply(env, event, outcome, code)
+    login, paths = sender_login(event) or "someone", _workflow_paths(env)
     repo, server, branch = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
-    lines = [REPLY_MARKER]
+    lines = []
     for cid in controls:
         result, detail = start(gh, repo, server, paths[cid], branch)
         lines.append("`%s` ticked **%s** (the box `%s`). %s" % (
             login, ctl.ACTION_TITLES[cid], cid, started_line(cid, result, detail, server, repo, paths[cid], branch, env)))
-    if setting and editor.change(setting):
-        lines.append(open_policy_pull(gh, env, event, setting, facts, day or _today()))
-    elif setting:
-        lines.append("`%s` ticked a setting. %s" % (login, setting_line(setting)))
+    if setting:
+        lines.append(_setting_reply(gh, env, event, setting, facts, day))
     lines.append("EIP never edits the controls list, so your tick stays until the next rebuild redraws the list.")
-    return REPLY_MARKER + "\n" + "\n\n".join(lines[1:])
+    return REPLY_MARKER + "\n" + "\n\n".join(lines)
 
 
 # ---------------------------------------------------------------- command line
