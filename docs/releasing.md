@@ -260,6 +260,7 @@ The pin is moved by hand, in a pull request after each full release (step 4 of [
 
 1. Look up the commit of the tag: `gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v<x.y.z> --jq .object.sha` (a lightweight tag points at the commit itself).
 2. Set that full 40-character SHA in `uses: ...eip-pr-review.yml@<sha> # v<x.y.z>` and in `eip-ref`, and the tag in `eip-version` and in the version comment.
+3. In the same pull request, set the default of the `eip-version` input of `.github/workflows/eip-fix-self-test.yml` (the [live self-test of the AI fix command](fix-command.md#live-self-test)) to the same tag. `test_fix_self_test_workflow.py` fails while the two differ.
 
 A guard test (`.github/scripts/tests/test_eip_review_workflow.py`) fails when the `uses:` pin is not a full SHA with a `# v<x.y.z>` comment, when that version has no `## [X.Y.Z]` section in `CHANGELOG.md`, or when `eip-ref` and `eip-version` disagree with the pin. It does not demand the newest release, because the release commit carries the new `## [X.Y.Z]` section before its tag exists.
 

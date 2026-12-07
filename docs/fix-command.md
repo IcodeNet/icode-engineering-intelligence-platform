@@ -140,10 +140,41 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 - **Pinned actions and scripts.** Every action is pinned to a full commit SHA, and every job checks that the EIP scripts it runs are the commit of the `eip-version` tag.
 - **File paths.** A path shown in the reply is escaped as text, so no backtick, link or mention in a file name takes effect.
 
+## Live self-test
+
+`.github/workflows/eip-fix-self-test.yml` runs the released proposal path of the command end to end in this repository (the scripts of the `check`, `propose` and `reply` jobs, the prebuilt Review Host, the review of suggestions and the reply), started by hand (`workflow_dispatch`, a manual run from the Actions tab or `gh workflow run`) on the default branch. Pull request CI cannot run the command: an `issue_comment` run always takes the default branch's copy of the caller workflow, a comment made with the workflow's own token (`GITHUB_TOKEN`) starts no workflow, and a bot's comment is refused. So the self-test repeats the `check`, `propose` and `reply` jobs of `eip-fix-command.yml` with the same permissions and the same environment values, for the comment `/eip fix` by the person who started the run, and runs the scripts and the prebuilt Review Host of the release that its `eip-version` input names (by default the release that `eip-review.yml` pins). `test_fix_self_test_workflow.py` checks that the copies keep the same values. It does not exercise the `issue_comment` trigger or a caller workflow: a passing self-test shows that the proposal path works, not that a repository's caller is wired correctly.
+
+| Job | Permissions | What it does |
+|-----|-------------|--------------|
+| `fixture` | `contents: write`, `actions: read`; in the `eip-fix-self-test` environment | Creates one commit with two synthetic files under `eip-fix-self-test-fixture/` on the branch `eip-fix-self-test/fixture`, opens the fixture pull request with the self-test App's token, and waits up to 30 minutes for the EIP review (`eip-review.yml`) of that commit to complete. Each file has a `var` line that the custom rule `fix-self-test-var` of `.github/eip/policy.yml` reports: `greeting.js`, which the AI may fix, and `Jenkinsfile`, a CI pipeline file that the fix command always refuses |
+| `check`, `reply` | As in [Trust boundary](#trust-boundary) | As in `eip-fix-command.yml` |
+| `propose` | As in [Trust boundary](#trust-boundary); in the `eip-fix-self-test` environment | As in `eip-fix-command.yml`, with the policy `.github/eip-self-test/fix-policy.yml` (AI fix command on, at most one file, 10 changed lines and 0.25 USD per run) and the Anthropic key only |
+| `verify` | `actions: read`, `pull-requests: read` | Downloads `fix-proposals.json` by the artefact id that `propose` set and checks its run and SHA-256 checksum, then checks that exactly one AI fix suggestion is on the pull request (on `greeting.js`, at the head commit), that the `Jenkinsfile` finding was refused with `path-denied` (a file the fix command never changes) and that EIP's reply is there. The result is a table in the job summary |
+| `cleanup` | `contents: write`, `pull-requests: write` | Always runs, also after a failure: closes the fixture pull request and deletes the fixture branch. It touches no other branch |
+
+**Why an App opens the pull request.** GitHub starts no workflow for a pull request opened with the workflow's own token, and the fix command reads only the findings of a real completed review run. The App's token has Pull requests write on this repository only; the workflow's own token creates the branch.
+
+**Set up once.**
+
+1. Create a GitHub App with the repository permission Pull requests: Read and write and nothing else, and install it on this repository only.
+2. Create the environment `eip-fix-self-test` (repository settings, Environments) and allow only the default branch to deploy to it. That branch rule is the control that keeps the App's key away from a copy of the workflow edited on another branch: a job on any other branch cannot read the environment's secrets. You can also add required reviewers; each run then asks for approval twice, because both the `fixture` job and the `propose` job use the environment.
+3. Add the environment secrets `FIX_SELF_TEST_APP_CLIENT_ID` (the App's client ID) and `FIX_SELF_TEST_APP_PRIVATE_KEY` (a private key of the App).
+4. The AI key is `ANTHROPIC_API_KEY`: an environment secret of `eip-fix-self-test` when it has one, otherwise the repository secret that `eip-review.yml` uses.
+
+**Run it.**
+
+```bash
+gh workflow run eip-fix-self-test.yml --ref master -f eip-version=v1.8.0
+```
+
+If the check that the fix for `greeting.js` was accepted fails, read the reason in the summary table first: the AI model's answer can vary from run to run, so one failure can be model variance rather than a bug. Run it again before you look for a fault.
+
+A run pays for two AI runs: the advisory AI review of the fixture pull request (which can add a repair call when the model's reply is not valid JSON) and the fix call. `ai.maxCostPerRun` stops each run before a call whose estimated cost would take it over 0.25 USD. The estimate uses planning rates, not the provider's bill, so set a spending limit with the provider for a hard cap.
+
 ## Not covered yet
 
-- The command has not run live yet; see [Verification status](verification-status.md).
+- The command has not run live yet. The [live self-test](#live-self-test) exercises its proposal path once the App and the environment are set up, but not the `issue_comment` trigger. See [Verification status](verification-status.md).
 
 ## Verification
 
-`test_eip_fix_command.py` covers the parser, eligibility, every refusal of the check, the repeat marker, the repeat check of `propose` (a reply, or a claim of another unfinished run of the same caller workflow, refuses before anything is downloaded), the artefact checks, the base policy, the `.git` folder, the Review Host call and the reply paths with the real renderer, and gives every Review Host reason code a label. `test_fix_command_workflow.py` covers the workflow's trigger, permissions, AI secrets in one step only, the prebuilt binary, the checkout, the concurrency group, the claim upload before the model call, environment-only inputs and the caller template. `FixCommandTests` and `PolicyLoaderAutofixTests` (.NET) cover the `ai.autofix` keys: the refusals `autofix-disabled` and `no-secret-patterns` before any call, the limits taken from the policy and kept within the hard maximums, `ciFiles`, the configuration notes, the validator and an organisation lock.
+`test_eip_fix_command.py` covers the parser, eligibility, every refusal of the check, the repeat marker, the repeat check of `propose` (a reply, or a claim of another unfinished run of the same caller workflow, refuses before anything is downloaded), the artefact checks, the base policy, the `.git` folder, the Review Host call and the reply paths with the real renderer, and gives every Review Host reason code a label. `test_eip_fix_self_test.py` and `test_fix_self_test_workflow.py` cover the [live self-test](#live-self-test): its fixture, wait, checks and cleanup, and that its jobs keep the permissions and environment values of `eip-fix-command.yml`. `test_fix_command_workflow.py` covers the workflow's trigger, permissions, AI secrets in one step only, the prebuilt binary, the checkout, the concurrency group, the claim upload before the model call, environment-only inputs and the caller template. `FixCommandTests` and `PolicyLoaderAutofixTests` (.NET) cover the `ai.autofix` keys: the refusals `autofix-disabled` and `no-secret-patterns` before any call, the limits taken from the policy and kept within the hard maximums, `ciFiles`, the configuration notes, the validator and an organisation lock.

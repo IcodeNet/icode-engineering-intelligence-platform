@@ -88,6 +88,20 @@ ai:
   autofix:
     enabled: false
 
+# The live self-test of the AI fix command (.github/workflows/eip-fix-self-test.yml) needs a rule-based finding without a
+# rule-based fix on a line its fixture pull request adds. This rule reads only the fixture folder, which exists only on the
+# self-test's throwaway branch, so it never reports on any other pull request.
+customRules:
+  enabled: true
+  rules:
+    - id: fix-self-test-var
+      pattern: '^\s*var\s'
+      include: ['eip-fix-self-test-fixture/**']
+      severity: Minor
+      message: 'Use const or let instead of var.'
+      suggestion: 'Replace var with const.'
+      addedLinesOnly: true
+
 persistence:
   enabled: false
 
