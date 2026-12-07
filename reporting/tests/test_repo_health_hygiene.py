@@ -142,6 +142,34 @@ class PublicAndPrivateTests(unittest.TestCase):
             self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["settings"]["notApplicable"]["setting"], "none")
 
 
+class PrivateArgumentTests(unittest.TestCase):
+    """--private gives the flag without a snapshot, for the dashboard issue's JSON report."""
+
+    def marked(self, *args):
+        result = run_cli("--format", "json", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        return report["private"], sorted(n["id"] for n in report["notApplicable"]), report["score"]
+
+    def test_true_false_unknown_and_empty(self):
+        self.assertEqual(self.marked("--private", "true"), (True, ["codeowners", "license"], 75))
+        self.assertEqual(self.marked("--private", "false"), (False, [], 69))
+        self.assertEqual(self.marked("--private", "unknown"), (None, [], 69))
+        self.assertEqual(self.marked("--private", ""), (None, [], 69))
+        self.assertEqual(self.marked(), (None, [], 69))
+
+    def test_the_setting_still_wins_over_the_private_default(self):
+        self.assertEqual(self.marked("--private", "true", "--not-applicable", "none"), (True, [], 69))
+        self.assertEqual(self.marked("--private", "false", "--not-applicable", "license")[1], ["license"])
+
+    def test_a_bad_value_and_a_snapshot_are_refused(self):
+        for args in (("--private", "yes"), ("--private", "True"), ("--private", "true", "--flow-snapshot", "x.json"),
+                     ("--private", "unknown", "--flow-snapshot", "x.json"), ("--private", "", "--flow-snapshot", "x.json")):
+            result = run_cli(*args)
+            self.assertEqual(result.returncode, 2, args)
+            self.assertEqual(result.stdout, "")
+
+
 class SettingTests(unittest.TestCase):
     def test_none_opts_license_and_codeowners_back_in_for_a_private_repository(self):
         report = report_module.build(FIXTURE, "none", True)

@@ -353,7 +353,7 @@ class BodyTests(unittest.TestCase):
         rep = report()
         rep["score"] = None
         rep["categories"][0]["score"] = None
-        self.assertIn("not scored (every check skipped)", body_for(rep))
+        self.assertIn("not scored (no check counts: each was skipped or not applicable)", body_for(rep))
 
 
 class CommandLineTests(unittest.TestCase):
@@ -401,6 +401,40 @@ class CommandLineTests(unittest.TestCase):
         for env in ({"ISSUE_LABEL": "a,b"}, {"ISSUE_LABEL": "-x"}, {"ISSUE_LABEL": "a\nb"}, {"EIP_REPO": "bad repo"}):
             with self.assertRaises(SystemExit):
                 self.run_main(["publish"], EVENT_NAME="pull_request", **env)
+
+
+class NotApplicableSectionTests(unittest.TestCase):
+    """The repo health section leaves not applicable checks out of the counts and names them with the reason."""
+
+    def health(self, marked):
+        checks = [{"id": "readme", "title": "README present", "status": "pass", "detail": "found"},
+                  {"id": "license", "title": "LICENSE present", "status": "not-applicable", "detail": "private"},
+                  {"id": "security", "title": "SECURITY.md present", "status": "fail", "detail": "missing"}]
+        return {"title": "Repo health: acme-orders-web (50/100)", "score": 50, "private": True,
+                "categories": [{"id": "documentation", "name": "Documentation", "score": 50, "checks": checks}],
+                "notApplicable": marked}
+
+    def test_counts_and_names_the_checks_with_the_reason(self):
+        marked = [{"id": "license", "category": "documentation", "title": "LICENSE present", "reason": "private-repository"}]
+        text = "\n".join(dash.section_repo_health(self.health(marked), "https://docs/README.md"))
+        self.assertIn("| Documentation | 50/100 | 1 of 2 |", text)
+        self.assertIn("| LICENSE present | not applicable | private |", text)
+        self.assertIn("Not applicable, so left out of the scores, because the repository is private (GitHub's private "
+                      "flag), and by default these files are not needed there: LICENSE present (`license`) "
+                      "([not applicable checks](https://docs/README.md#not-applicable-checks)).", text)
+        self.assertIn("so the overall repo health score here is the weekly report's Repo hygiene score.", text)
+
+    def test_the_setting_reason_and_an_unknown_reason(self):
+        marked = [{"id": "license", "title": "LICENSE present", "reason": "setting"},
+                  {"id": "readme", "title": "README present", "reason": "<b>made up</b>"}]
+        text = "\n".join(dash.section_repo_health(self.health(marked), "https://docs/README.md"))
+        self.assertIn("because the workflow's `not-applicable` input lists them: LICENSE present (`license`)", text)
+        self.assertNotIn("made up", text)
+        self.assertNotIn("README present (`readme`)", text)
+
+    def test_no_line_when_every_check_applies(self):
+        text = "\n".join(dash.section_repo_health(self.health([]), "https://docs/README.md"))
+        self.assertNotIn("Not applicable, so left out", text)
 
 
 if __name__ == "__main__":
