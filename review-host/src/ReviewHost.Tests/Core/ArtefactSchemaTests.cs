@@ -94,6 +94,17 @@ public class ArtefactSchemaTests : IDisposable
         Chain = new[] { new AiChainEntry("azure-openai", "review-model", "completed") }
     };
 
+    private static PreMergeChecksSummary RichPreMergeChecks() => new()
+    {
+        CheckRunsEnabled = true,
+        Checks =
+        [
+            new PreMergeCheckEntry("title", "PR title", "error", "fail", "The title is shorter than the policy minimum, so it blocks the merge."),
+            new PreMergeCheckEntry("description", "PR description", "warning", "pass", "The description is not empty."),
+            new PreMergeCheckEntry("linked-work-item", "Linked work item", "off", "off", PreMergeCheckCodes.OffReason)
+        ]
+    };
+
     private static AnalysisLimit[] RichLimits() =>
     [
         new AnalysisLimit("PrRisk.BlastRadius", AnalysisLimitKinds.Cap, "The importer scan stopped at its limit of 20000 source files; the blast radius count is a lower bound.", 20000),
@@ -120,7 +131,8 @@ public class ArtefactSchemaTests : IDisposable
         };
         var summary = RunSummaryWriter.Build(findings, metadata, gatePassed: false, RichAi(), baseline, organisation, limits,
             new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 },
-            ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true));
+            ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true),
+            RichPreMergeChecks());
         RunSummaryWriter.Write(dir, summary);
         DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, findings, advisory: false, includeDetails: true, baseRef: "main", runAttempt: "2", eventName: "pull_request"));
     }
@@ -301,6 +313,55 @@ public class ArtefactSchemaTests : IDisposable
         Assert.Equal(60, effort.GetProperty("Minutes").GetInt32());
         Assert.Equal("Lines", effort.GetProperty("Drivers")[0].GetProperty("Signal").GetString());
         Assert.Equal(JsonValueKind.Null, minimal.RootElement.GetProperty("ReviewEffort").ValueKind);
+    }
+
+    [Fact]
+    public void RunSummary_PreMergeChecks_IsWrittenOnEveryRun_AndTheSwitchIsOffByDefault()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var checks = rich.RootElement.GetProperty("PreMergeChecks");
+        Assert.True(checks.GetProperty("CheckRunsEnabled").GetBoolean());
+        Assert.Equal(new[] { "title", "description", "linked-work-item" }, checks.GetProperty("Checks").EnumerateArray().Select(c => c.GetProperty("Id").GetString()).ToArray());
+        var first = checks.GetProperty("Checks")[0];
+        Assert.Equal("PR title", first.GetProperty("Title").GetString());
+        Assert.Equal("error", first.GetProperty("Mode").GetString());
+        Assert.Equal("fail", first.GetProperty("Result").GetString());
+        Assert.EndsWith("so it blocks the merge.", first.GetProperty("Reason").GetString(), StringComparison.Ordinal);
+        var bare = minimal.RootElement.GetProperty("PreMergeChecks");
+        Assert.Equal(JsonValueKind.Object, bare.ValueKind);
+        Assert.False(bare.GetProperty("CheckRunsEnabled").GetBoolean());
+        Assert.Equal(0, bare.GetProperty("Checks").GetArrayLength());
+    }
+
+    [Fact]
+    public void Validator_RejectsPreMergeChecksWithATextSwitch_ACheckWithoutAnId_OrAnIdWithCapitals()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        var text = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        text["PreMergeChecks"]!.AsObject()["CheckRunsEnabled"] = "yes";
+        using (var doc = JsonDocument.Parse(text.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("PreMergeChecks.CheckRunsEnabled", StringComparison.Ordinal));
+
+        var noId = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        noId["PreMergeChecks"]!["Checks"]![0]!.AsObject().Remove("Id");
+        using (var doc = JsonDocument.Parse(noId.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Id", StringComparison.Ordinal));
+
+        var capitals = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        capitals["PreMergeChecks"]!["Checks"]![0]!.AsObject()["Id"] = "PR title";
+        using (var doc = JsonDocument.Parse(capitals.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Id", StringComparison.Ordinal));
+
+        var noChecks = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        noChecks["PreMergeChecks"]!.AsObject().Remove("Checks");
+        using (var doc = JsonDocument.Parse(noChecks.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("Checks", StringComparison.Ordinal));
     }
 
     [Fact]

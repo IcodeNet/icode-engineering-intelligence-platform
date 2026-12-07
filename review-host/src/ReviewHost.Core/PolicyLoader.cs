@@ -251,6 +251,8 @@ public static class PolicyLoader
             Check(related, "report.relatedPullRequests.", "enabled", true);
         if (GetSection(root, "report") is { } checksReport && AsMap(checksReport, "preMergeChecks") is { } checksMap)
             Check(checksMap, "report.preMergeChecks.", "enabled", true);
+        if (GetSection(root, "report") is { } checkRunsReport && AsMap(checkRunsReport, "checkRuns") is { } checkRunsMap)
+            Check(checkRunsMap, "report.checkRuns.", "enabled", false);
         if (GetSection(root, "report") is { } detailsReport && AsMap(detailsReport, "reviewDetails") is { } detailsMap)
             Check(detailsMap, "report.reviewDetails.", "enabled", true);
         if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
@@ -1619,6 +1621,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "preMergeChecks") is not { } checks)
             return new ReportPreMergeChecksConfig();
         return new ReportPreMergeChecksConfig { Enabled = GetBool(checks, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.checkRuns.enabled</c>: whether the repository asks for one GitHub check run per pre-merge check. Off when the file, section or key is
+    /// missing; on only for a recognised true spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportCheckRunsConfig LoadReportCheckRuns(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportCheckRunsConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "checkRuns") is not { } checkRuns)
+            return new ReportCheckRunsConfig();
+        return new ReportCheckRunsConfig { Enabled = GetBool(checkRuns, "enabled", false) };
     }
 
     /// <summary>

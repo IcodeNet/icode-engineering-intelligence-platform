@@ -469,6 +469,17 @@
           },
           "additionalProperties": false
         },
+        "checkRuns": {
+          "description": "The switch for one GitHub check run per pre-merge check. The Review Host writes its value to run-summary.json as PreMergeChecks.CheckRunsEnabled and creates no check run itself. It never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Ask for one check run per pre-merge check. Default false.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "reviewDetails": {
           "description": "The Review details block: a collapsed block at the bottom of report.md and the pull request comment with the base and head commits, the files reviewed, the files skipped with their reasons and the run configuration (EIP version, policy source, AI review status with provider and model, gate, run id). File names are redacted and written as code spans. It never adds a finding or affects the gate.",
           "type": "object",
