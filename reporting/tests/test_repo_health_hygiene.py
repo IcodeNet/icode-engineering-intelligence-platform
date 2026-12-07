@@ -200,6 +200,9 @@ class NoApplicableCheckTests(unittest.TestCase):
         self.assertEqual(doc["hygiene"]["skipped"], 1)
         self.assertNotIn("every file check", doc["headline"][2])
         self.assertTrue(doc["headline"][2].startswith("Repo hygiene is not scored this week: no file check applies; README, "))
+        self.assertTrue(doc["headline"][2].endswith(", and the pinned actions check could not run."))
+        self.assertIn("not scored, because no file check applies and the pinned actions check could not run, 8 not applicable",
+                      report_module.hygiene_summary(report))
         self.assertEqual(len(doc["headline"]), 3)
 
 
@@ -249,12 +252,18 @@ class TrendSetupTests(unittest.TestCase):
         self.assertIsNone(doc["scores"]["hygiene"]["trend"]["average"])
         self.assertIn("The Repo hygiene average leaves out 3 earlier weeks scored with a different set of checks marked "
                       "not applicable, so it compares like with like.", text)
+        row = next(line for line in text.split("\n") if line.startswith("| Repo hygiene |"))
+        self.assertIn("| no earlier week scored over the same checks (3 left out; see the note below) |", row)
         self.assertEqual(len(doc["headline"]), 3)
         public, public_doc = report_module.flow_report(report_module.build(FIXTURE, "default", False), snap, flow.options_from(),
                                                        history=tests.HISTORY)
         self.assertEqual(public_doc["history"]["hygieneDifferentSetupWeeks"], 0)
         self.assertEqual(public_doc["scores"]["hygiene"]["trend"]["average"], 65)
         self.assertNotIn("Repo hygiene average leaves out", public)
+        row = next(line for line in public.split("\n") if line.startswith("| Repo hygiene |"))
+        self.assertIn("| 65/100 (3 of 4 earlier weeks scored over the same checks) |", row)
+        delivery = next(line for line in public.split("\n") if line.startswith("| Delivery health |"))
+        self.assertIn("(3 of 4 earlier weekly reports found)", delivery)
 
 
 class ScoreTests(unittest.TestCase):

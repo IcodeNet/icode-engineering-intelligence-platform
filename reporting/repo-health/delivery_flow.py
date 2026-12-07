@@ -2537,7 +2537,7 @@ def headline(doc, markdown, escape=None):
         third = ("Repo hygiene is not scored this week: the team marked every file check not applicable in the workflow's {} "
                  "setting.").format(w.code("not-applicable"))
     elif hygiene["score"] is None and marked:
-        third = "Repo hygiene is not scored this week: no file check applies{}.".format(extra)
+        third = "Repo hygiene is not scored this week: no file check applies{}{}.".format(extra, skipped_words(hygiene.get("skipped")))
     elif hygiene["score"] is None:
         third = "Repo hygiene could not be scored: no file check could run."
     elif not hygiene["failing"]:
@@ -2550,6 +2550,14 @@ def headline(doc, markdown, escape=None):
             hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["failing"], hygiene["checks"], weakest["name"],
             weakest["score"], extra)
     return [first, second, third]
+
+
+def skipped_words(count):
+    """The checks that could not run, when nothing applies: in practice only the pinned actions check, skipped when the
+    repository has no workflows."""
+    if not count:
+        return ""
+    return ", and the pinned actions check could not run" if count == 1 else ", and {} checks could not run".format(count)
 
 
 def score_trend(score):
@@ -2625,7 +2633,9 @@ def render_sections(doc, escape, docs_url):
              "| Repo hygiene | {} | {} | {} | Whether the repository has its basic files and safe settings: the share of file "
              "checks that pass, averaged over the categories in the folded Repo hygiene section at the end. Checks marked not "
              "applicable are left out. |".format(
-                 light_text(doc["hygiene"]["score"]), score_average(trends["hygiene"]), arrow(trends["hygiene"])),
+                 light_text(doc["hygiene"]["score"]),
+                 score_average(trends["hygiene"], (doc.get("history") or {}).get("hygieneDifferentSetupWeeks", 0)),
+                 arrow(trends["hygiene"])),
              "", "Traffic lights: green is 80 or more, amber 50 to 79, red under 50.", ""]
     lines += render_history(doc, w, escape, docs_url)
     lines += render_actions(doc, escape, docs_url)
@@ -2764,11 +2774,19 @@ def render_sections(doc, escape, docs_url):
     return "\n".join(lines)
 
 
-def score_average(m):
+def score_average(m, left_out=None):
+    """The 4-week average cell of a score. `left_out` is given for Repo hygiene only: the earlier weeks left out because
+    they were scored over a different set of checks (history.hygieneDifferentSetupWeeks)."""
+    if left_out is None:
+        if m["average"] is None:
+            return "no earlier weekly report"
+        text = "{}/100".format(value_text(m["average"], "count"))
+        return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 earlier weekly reports found)".format(text, m["averageWeeks"])
     if m["average"] is None:
+        if left_out:
+            return "no earlier week scored over the same checks ({} left out; see the note below)".format(left_out)
         return "no earlier weekly report"
-    text = "{}/100".format(value_text(m["average"], "count"))
-    return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 earlier weekly reports found)".format(text, m["averageWeeks"])
+    return "{}/100 ({} of 4 earlier weeks scored over the same checks)".format(value_text(m["average"], "count"), m["averageWeeks"])
 
 
 def render_history(doc, w, escape, docs_url):

@@ -59,7 +59,7 @@ Delivery health is 58/100 (amber, down from its 4-week average of 73): 3 pull re
 | Score | This week | 4-week average | Direction | What it measures |
 | --- | --- | --- | --- | --- |
 | Delivery health | 🟡 58/100 (amber) | 73/100 (3 of 4 earlier weekly reports found) | ↓ down (worse) | How smoothly work moves from first commit to merge, how much is stuck, and how stable the builds and changes are. It starts at 100 and loses points by the fixed rules under "How the scores are worked out" below. |
-| Repo hygiene | 🟡 69/100 (amber) | 65/100 (3 of 4 earlier weekly reports found) | → steady | Whether the repository has its basic files and safe settings: the share of file checks that pass, averaged over the categories in the folded Repo hygiene section at the end. Checks marked not applicable are left out. |
+| Repo hygiene | 🟡 69/100 (amber) | 65/100 (3 of 4 earlier weeks scored over the same checks) | → steady | Whether the repository has its basic files and safe settings: the share of file checks that pass, averaged over the categories in the folded Repo hygiene section at the end. Checks marked not applicable are left out. |
 
 Traffic lights: green is 80 or more, amber 50 to 79, red under 50.
 
@@ -230,7 +230,7 @@ For example, a private repository that also has no need for a SECURITY.md:
 
 The third headline sentence names the checks that are not applicable and why, for example "LICENSE and CODEOWNERS are not applicable, because the repository is private".
 
-**The first run in a private repository.** With the default, a private repository's Repo hygiene score rises from its first run when LICENSE or CODEOWNERS is missing. Set `not-applicable: none` to keep scoring every check. The 4-week average of Repo hygiene leaves out earlier weeks scored with a different set of not applicable checks (a report from before this setting existed counts as none marked), so the direction compares like with like; the note under the score table says how many weeks it left out.
+**The first run in a private repository.** With the default, a private repository's Repo hygiene score rises from its first run when LICENSE or CODEOWNERS is missing. Set `not-applicable: none` to keep scoring every check. The 4-week average of Repo hygiene leaves out earlier weeks scored with a different set of not applicable checks (a report from before this setting existed counts as none marked), so the direction compares like with like: its cell says "N of 4 earlier weeks scored over the same checks", or "no earlier week scored over the same checks (N left out; see the note below)", and the note under the score table says how many weeks it left out.
 
 The week's numbers record the setting (`settings.notApplicable`), the private flag (`hygiene.private`) and each check that was not applicable with its reason (`hygiene.notApplicable`); see [The repo health week document](../../docs/repo-health-week.md).
 

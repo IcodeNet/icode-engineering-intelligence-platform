@@ -345,8 +345,12 @@ def hygiene_summary(report):
     failing = sum(c["status"] == "fail" for c in applies)
     marked = sum(c["status"] == "not-applicable" for c in checks)
     score = report["score"]
+    skipped = sum(c["status"] == "skipped" for c in checks)
     if score is None:
         text = "Repo hygiene: not scored, because no file check applies"
+        if skipped:
+            text += (" and the pinned actions check could not run" if skipped == 1
+                     else " and {} checks could not run".format(skipped))
     else:
         text = "Repo hygiene {}/100 ({}): {} of {} file checks fail".format(score, score_light(score), failing, len(applies))
     if marked:
