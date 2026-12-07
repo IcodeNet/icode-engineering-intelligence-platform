@@ -298,13 +298,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}" || { echo "::error::checked-out commit differs from the commit ${TAG} the run started from"; exit 1; }
 
       - name: Download build output
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-${{ matrix.rid }}
           path: dist
 
       - name: Download the SBOM
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-${{ matrix.rid }}-sbom
           path: sbom-dist
@@ -385,25 +385,25 @@ jobs:
 
       # One artefact per architecture and kind, each downloaded into a directory of its own.
       - name: Download the linux-x64 build output
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64
           path: dist-linux-x64
 
       - name: Download the linux-x64 SBOM
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-x64-sbom
           path: sbom-dist-linux-x64
 
       - name: Download the linux-arm64 build output
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-arm64
           path: dist-linux-arm64
 
       - name: Download the linux-arm64 SBOM
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: eip-review-host-linux-arm64-sbom
           path: sbom-dist-linux-arm64
