@@ -13,7 +13,7 @@ permissions:
   contents: read      # check out the repository
   pull-requests: read # read pull requests for the delivery flow and blockages
   actions: read       # read workflow runs and EIP review results: CI pass rate, flaky runs, findings
-  issues: write       # create the label, open the issue, close last week's issue
+  issues: write       # read earlier reports for the trends, open this week's issue, close last week's
 
 jobs:
   repo-health:

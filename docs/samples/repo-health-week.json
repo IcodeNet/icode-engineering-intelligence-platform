@@ -114,6 +114,7 @@
         "averageWeeks": 4,
         "better": null,
         "direction": "steady",
+        "storedWeeks": 0,
         "thisWeek": 1.0
       },
       "merge": {
@@ -121,6 +122,7 @@
         "averageWeeks": 4,
         "better": true,
         "direction": "down",
+        "storedWeeks": 0,
         "thisWeek": 4.0
       },
       "pickup": {
@@ -128,6 +130,7 @@
         "averageWeeks": 4,
         "better": true,
         "direction": "down",
+        "storedWeeks": 0,
         "thisWeek": 2.5
       },
       "review": {
@@ -135,6 +138,7 @@
         "averageWeeks": 4,
         "better": false,
         "direction": "up",
+        "storedWeeks": 0,
         "thisWeek": 10.0
       },
       "total": {
@@ -142,6 +146,7 @@
         "averageWeeks": 4,
         "better": true,
         "direction": "down",
+        "storedWeeks": 0,
         "thisWeek": 5.5
       }
     },
@@ -150,6 +155,7 @@
       "averageWeeks": 4,
       "better": true,
       "direction": "up",
+      "storedWeeks": 0,
       "thisWeek": 1
     },
     "detailCoverage": {
@@ -161,6 +167,7 @@
       "averageWeeks": 4,
       "better": true,
       "direction": "up",
+      "storedWeeks": 0,
       "thisWeek": 3
     },
     "mergedThisWeek": [
@@ -201,6 +208,7 @@
       "averageWeeks": 4,
       "better": false,
       "direction": "up",
+      "storedWeeks": 0,
       "thisWeek": 33.0
     },
     "sizeLines": {
@@ -208,6 +216,7 @@
       "averageWeeks": 4,
       "better": true,
       "direction": "down",
+      "storedWeeks": 0,
       "thisWeek": 30
     },
     "smallSharePercent": {
@@ -215,15 +224,68 @@
       "averageWeeks": 4,
       "better": true,
       "direction": "up",
+      "storedWeeks": 0,
       "thisWeek": 100.0
     }
   },
   "generatedAt": "2026-11-23T06:17:00Z",
   "headline": [
-    "Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings.",
+    "Delivery health is 58/100 (amber, down from its 4-week average of 73): 3 pull requests merged in the last 7 days (the 4-week average is 1 a week, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings.",
     "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @… to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
-    "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
+    "Repo hygiene is 69/100 (amber, about the same as its 4-week average of 65): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
   ],
+  "history": {
+    "apiCalls": 1,
+    "available": true,
+    "label": "repo-health",
+    "listed": 11,
+    "reason": null,
+    "skipped": {
+      "no-block": 2,
+      "no-label": 1,
+      "not-an-issue": 1,
+      "not-the-workflow": 1,
+      "other-repository": 1,
+      "same-week": 1,
+      "time-mismatch": 1
+    },
+    "used": 3,
+    "weeks": [
+      {
+        "found": true,
+        "generatedAt": "2026-11-16T06:19:00Z",
+        "issue": {
+          "number": 70,
+          "url": "https://github.com/acme-co/acme-orders-web/issues/70"
+        },
+        "weeksAgo": 1
+      },
+      {
+        "found": true,
+        "generatedAt": "2026-11-09T06:18:00Z",
+        "issue": {
+          "number": 67,
+          "url": "https://github.com/acme-co/acme-orders-web/issues/67"
+        },
+        "weeksAgo": 2
+      },
+      {
+        "found": false,
+        "generatedAt": null,
+        "issue": null,
+        "weeksAgo": 3
+      },
+      {
+        "found": true,
+        "generatedAt": "2026-10-26T06:18:00Z",
+        "issue": {
+          "number": 61,
+          "url": "https://github.com/acme-co/acme-orders-web/issues/61"
+        },
+        "weeksAgo": 4
+      }
+    ]
+  },
   "hygiene": {
     "categories": [
       {
@@ -259,7 +321,7 @@
   },
   "limits": {
     "apiBudget": 400,
-    "apiCalls": 56,
+    "apiCalls": 61,
     "available": true,
     "incomplete": [],
     "listCap": 20,
@@ -275,6 +337,7 @@
         "direction": "down",
         "passedFirstTime": 3,
         "runs": 4,
+        "storedWeeks": 0,
         "thisWeek": 75.0
       },
       "failedCount": 3,
@@ -316,6 +379,7 @@
         "direction": "down",
         "passedFirstTime": 6,
         "runs": 9,
+        "storedWeeks": 0,
         "thisWeek": 67.0
       },
       "readFrom": {
@@ -332,10 +396,11 @@
         "withResults": 2
       },
       "new": {
-        "average": 1.5,
-        "averageWeeks": 2,
+        "average": 1.7,
+        "averageWeeks": 3,
         "better": false,
         "direction": "up",
+        "storedWeeks": 1,
         "thisWeek": 4
       },
       "reason": null,
@@ -354,6 +419,37 @@
         }
       ]
     },
+    "findingsFixed": {
+      "added": 1,
+      "artifact": "eip-baseline",
+      "available": true,
+      "end": {
+        "at": "2026-11-21T10:05:00Z",
+        "count": 5,
+        "run": {
+          "id": 9550,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9550"
+        }
+      },
+      "fixed": {
+        "average": null,
+        "averageWeeks": 0,
+        "better": null,
+        "direction": "none",
+        "storedWeeks": 0,
+        "thisWeek": 2
+      },
+      "reason": null,
+      "sameBaseline": false,
+      "start": {
+        "at": "2026-11-12T09:05:00Z",
+        "count": 6,
+        "run": {
+          "id": 9540,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9540"
+        }
+      }
+    },
     "flaky": {
       "byWorkflow": [
         {
@@ -368,6 +464,7 @@
         "averageWeeks": 4,
         "better": false,
         "direction": "up",
+        "storedWeeks": 0,
         "thisWeek": 7.7
       },
       "restartedCount": 1,
@@ -402,6 +499,7 @@
         "averageWeeks": 4,
         "better": false,
         "direction": "up",
+        "storedWeeks": 0,
         "thisWeek": 1
       },
       "thisWeek": [
@@ -511,6 +609,7 @@
         "averageWeeks": 4,
         "better": false,
         "direction": "up",
+        "storedWeeks": 0,
         "thisWeek": 1
       }
     },
@@ -523,10 +622,11 @@
       "files": 5,
       "partial": false,
       "ratePercent": {
-        "average": 50.0,
-        "averageWeeks": 2,
+        "average": 37.0,
+        "averageWeeks": 3,
         "better": false,
         "direction": "up",
+        "storedWeeks": 1,
         "thisWeek": 60.0
       },
       "reason": null,
@@ -599,7 +699,7 @@
   },
   "repository": "acme-co/acme-orders-web",
   "schema": "eip-repo-health-week",
-  "schemaVersion": "1.2",
+  "schemaVersion": "1.3",
   "scores": {
     "delivery": {
       "deductions": [
@@ -635,11 +735,27 @@
         }
       ],
       "light": "amber",
-      "score": 58
+      "score": 58,
+      "trend": {
+        "average": 73.0,
+        "averageWeeks": 3,
+        "better": false,
+        "direction": "down",
+        "storedWeeks": 3,
+        "thisWeek": 58
+      }
     },
     "hygiene": {
       "light": "amber",
-      "score": 69
+      "score": 69,
+      "trend": {
+        "average": 65.0,
+        "averageWeeks": 3,
+        "better": null,
+        "direction": "steady",
+        "storedWeeks": 3,
+        "thisWeek": 69
+      }
     }
   },
   "settings": {

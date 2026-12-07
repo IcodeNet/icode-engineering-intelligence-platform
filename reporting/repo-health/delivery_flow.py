@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """Delivery flow and blockages for the weekly repo health report (Python 3 standard library plus gh).
 
-Two steps, so that the code that reads the GitHub API never holds a token that can write:
+Three steps, so that the code that reads what the GitHub API returns never holds a token that can write:
 
   collect   reads pull requests, their timelines, the workflow runs of the last five weeks, the EIP review results
-            (the `<prefix>-run-summary` artefacts) and the changed file names of merged pull requests through the GitHub REST API (`gh api`, REST
+            (the `<prefix>-run-summary` artefacts), the default branch's EIP baselines (the `<prefix>-baseline` artefacts)
+            and the changed file names of merged pull requests through the GitHub REST API (`gh api`, REST
             only, no GraphQL) and writes a snapshot file. It needs a token with `pull-requests: read`, `actions: read`
             and `contents: read`. It always exits 0: a failure is written into the snapshot.
+  history   runs in the report job, whose token can write issues, so it only saves the API's reply: one page of the
+            report's earlier issues, for the stored weeks. It always exits 0. analyse alone reads inside the reply.
   analyse   (a library call from default_report.py, which needs no token) turns the snapshot into the week's numbers:
             the Delivery health score, cycle time split into stages and banded with Swarmia's bands, pull request size,
-            the blockages, and quality and stability (CI pass rate, runs that passed only on a re-run, reverts and EIP
-            new EIP findings), and repeated issues and hotspots (information only). It returns the week document (schema `eip-repo-health-week`, see
+            the blockages, and quality and stability (CI pass rate, runs that passed only on a re-run, reverts,
+            new EIP findings, and the findings fixed on the default branch), repeated issues and hotspots (information only),
+            and the trend of earlier weeks stored in the report's own issues. It returns the week document (schema `eip-repo-health-week`, see
             docs/repo-health-week.md) and renders the Markdown sections of the report.
 
 Usage:
     delivery_flow.py collect --repository <owner>/<repo> --out FILE [--now ISO] [--api-budget N] [--review-verdict-pattern REGEX]
                              [--review-artifact-prefix PREFIX]
+    delivery_flow.py history --repository <owner>/<repo> [--label LABEL] --out FILE
 
 Numbers are for the team only: no login of any person and no comment text is kept in the snapshot or the week document
 (only the verdict a comment's first line carries), and @mentions in pull request titles are redacted in the week document.
@@ -36,7 +41,7 @@ import urllib.parse
 import zipfile
 
 SCHEMA = "eip-repo-health-week"
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"
 SNAPSHOT_SCHEMA = "eip-repo-health-snapshot"
 SNAPSHOT_VERSION = 2  # the fields added since (files, authorKey, fork) are optional to the reader
 
@@ -76,6 +81,53 @@ MAX_ATTEMPT_CHECKS = 20  # earlier attempts read per report, to tell a flaky run
 MAX_FINDINGS_DOWNLOADS = 30  # EIP review results read per report, this week's merges first
 ARCHIVE_CAP = 1024 * 1024  # bytes of one zipped review result
 SUMMARY_CAP = 5 * 1024 * 1024  # bytes of run-summary.json inside it
+# Stored weeks: the numbers of earlier weeks, read back from the hidden block of the report's own earlier issues.
+DEFAULT_LABEL = "repo-health"  # the issue-label input's default
+HISTORY_BOT = "github-actions[bot]"  # the account that the workflow token opens issues as
+HISTORY_PAGE = 30  # issues listed (one call); at most a few reports a week, so this reaches back past four weeks
+HISTORY_CAP = 4 * 1024 * 1024  # bytes of the saved list
+HISTORY_BODY_CAP = 65536  # characters of one issue body: GitHub's own limit
+HISTORY_LINE_CAP = 60000  # characters of the JSON line of one block
+HISTORY_TOLERANCE_HOURS = 36  # EIP's own choice: a report counts for a week when it is within 36 hours of a whole week old
+HISTORY_GENERATED_BEFORE = datetime.timedelta(days=1)  # a block dated more than a day before its issue was opened is not used
+HISTORY_GENERATED_AFTER = datetime.timedelta(minutes=10)
+# The numbers read from a stored week: (key, path of the value, highest value, a flag that must be false for the value
+# to count, or None). The path without its last part names the measure of today's document that the value fills.
+HISTORY_VALUES = (
+    ("scores.delivery", ("scores", "delivery", "score"), 100, None),
+    ("scores.hygiene", ("scores", "hygiene", "score"), 100, None),
+    ("flow.merged", ("flow", "merged", "thisWeek"), 10 ** 6, None),
+    ("quality.ci.defaultBranch", ("quality", "ci", "defaultBranch", "thisWeek"), 100, ("quality", "ci", "partial")),
+    ("quality.ci.pullRequests", ("quality", "ci", "pullRequests", "thisWeek"), 100, ("quality", "ci", "partial")),
+    ("quality.flaky.ratePercent", ("quality", "flaky", "ratePercent", "thisWeek"), 100, ("quality", "flaky", "partial")),
+    ("quality.reverts.count", ("quality", "reverts", "count", "thisWeek"), 10 ** 6, None),
+    ("quality.findings.new", ("quality", "findings", "new", "thisWeek"), 10 ** 6, None),
+    ("quality.findingsFixed.fixed", ("quality", "findingsFixed", "fixed", "thisWeek"), 200000, None),
+    ("repeated.recurringFailures.workflows", ("repeated", "recurringFailures", "workflows", "thisWeek"), 10 ** 6,
+     ("repeated", "recurringFailures", "partial")),
+    ("repeated.rework.ratePercent", ("repeated", "rework", "ratePercent", "thisWeek"), 100, ("repeated", "rework", "partial")),
+)
+HISTORY_SKIPS = {
+    "not-an-issue": "not an issue (a pull request or a malformed entry)",
+    "not-the-workflow": "not opened by `github-actions[bot]`, the account the workflow opens its issues as",
+    "no-label": "without the report's label",
+    "no-block": "without exactly one readable block of weekly numbers",
+    "schema-version": "not weekly numbers of version 1 (the `eip-repo-health-week` schema)",
+    "other-repository": "weekly numbers of another repository",
+    "time-mismatch": "weekly numbers not dated from a day before to 10 minutes after the issue was opened",
+    "same-week": "an earlier report of this same week",
+    "outside-the-weeks": "not 1 to 4 weeks old (give or take 36 hours)",
+    "duplicate": "a second report for a week that already has one closer to a whole number of weeks old",
+}
+
+# The default branch's own baseline (the <prefix>-baseline artefact), for the findings fixed on the whole branch. The caps
+# are those of .github/scripts/fetch-baseline.sh, which reads the same artefact for pull request reviews.
+BASELINE_ARCHIVE_CAP = 10 * 1024 * 1024  # bytes of the zipped artefact
+BASELINE_CAP = 5 * 1024 * 1024  # bytes of baseline.json inside it
+MAX_FINGERPRINTS = 200000  # EIP's own cap, far above any real baseline, so a hostile archive cannot fill the memory
+FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{32}$")  # a v2 fingerprint: 32 lowercase hex characters (FingerprintHelper.cs)
+BASELINE_EVENTS = {"push", "workflow_dispatch", "schedule"}
+BASELINE_CALLS = 5  # one list page, two run records, two downloads
 DEFAULT_REVIEW_PREFIX = "eip"
 PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 ID_PATTERN = re.compile(r"^[0-9]{1,15}$")
@@ -267,6 +319,7 @@ INCOMPLETE = {
     "files-budget": "the budget of API calls ran out (or the limit of 100 file lists was reached) before every merged pull request's list of changed files was read, so rework and hotspots are measured on the lists read",
     "files-unreadable": "some merged pull requests' lists of changed files could not be read",
     "files-truncated": "a merged pull request changed more than 100 files; only its first 100 were read",
+    "baseline-budget": "the budget of API calls ran out before the default branch's EIP baselines were read, so the findings fixed on it are not counted",
 }
 
 
@@ -291,11 +344,11 @@ def parse_time(value):
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
     try:
         moment = datetime.datetime.fromisoformat(text)
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=datetime.timezone.utc)
+        return moment.astimezone(datetime.timezone.utc)
+    except (ValueError, OverflowError):  # OverflowError: an offset that takes the time outside the years 1 to 9999
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=datetime.timezone.utc)
-    return moment.astimezone(datetime.timezone.utc)
 
 
 def whole(value, low=0, high=10 ** 9):
@@ -732,6 +785,107 @@ def review_result(api, repo, artefact):
     return "read", new
 
 
+def read_baseline(api, repo, artefact, branch):
+    """The set of fingerprints in one zipped baseline.json of the default branch. Raises ValueError when the artefact
+    cannot be read safely: the same zip checks as the review results (exactly one member, baseline.json, not a link,
+    within its size cap), then kind eip-baseline, schema version 1, the repository and branch it names (when it names
+    them) and a list of v2 fingerprints (32 lowercase hex characters each). Only the fingerprints are held, and only in memory: the snapshot keeps
+    their counts."""
+    if artefact["size"] > BASELINE_ARCHIVE_CAP:
+        raise ValueError("too large")
+    archive = api.get_bytes("repos/{}/actions/artifacts/{}/zip".format(repo, artefact["id"]))
+    if not isinstance(archive, bytes) or len(archive) > BASELINE_ARCHIVE_CAP:
+        raise ValueError("too large")
+    try:
+        data = json.loads(extract_member(archive, "baseline.json", BASELINE_CAP).decode("utf-8-sig"), parse_constant=no_constant)
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise ValueError(str(error) or "not JSON")
+    if not isinstance(data, dict) or data.get("kind") != "eip-baseline":
+        raise ValueError("not an EIP baseline")
+    version = data.get("schemaVersion")
+    if not isinstance(version, str) or not re.fullmatch(r"1\.[0-9]{1,4}", version):
+        raise ValueError("not baseline version 1")
+    if data.get("repository") not in (None, repo) or data.get("branch") not in (None, branch):
+        raise ValueError("another repository or branch")
+    prints = data.get("fingerprints")
+    if (not isinstance(prints, list) or len(prints) > MAX_FINGERPRINTS
+            or not all(isinstance(f, str) and FINGERPRINT_PATTERN.match(f) for f in prints)):
+        raise ValueError("no list of fingerprints")
+    return set(prints)
+
+
+def no_constant(name):
+    raise ValueError("{} is not a number JSON allows".format(name))
+
+
+def baseline_change(api, repo, name, branch, repo_id, now):
+    """How the default branch's own baseline changed over the week: the newest `name` artefact (the EIP review's
+    whole-repository list of findings) from before the week started and the newest one now, compared by fingerprint.
+
+    At most BASELINE_CALLS calls: one artefact list page, the two producing runs and the two downloads. An artefact is
+    used only when its run is a push, a manual or a scheduled run on the default branch of this repository (never a
+    pull request or a fork), both runs come from the same workflow file, and the archive passes the checks of
+    read_baseline. Returns a dict with status read, or a status that names why the count is not available."""
+    out = {"artifact": name, "status": None, "start": None, "end": None, "fixed": None, "added": None}
+    if repo_id is None:
+        out["status"] = "unreadable"
+        return out
+    if api.remaining() < BASELINE_CALLS:
+        out["status"] = "budget"
+        return out
+    data = api.get("repos/{}/actions/artifacts?name={}&per_page={}&page=1".format(repo, urllib.parse.quote(name, safe=""), PAGE_SIZE))
+    items = data.get("artifacts") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise FetchError("the artefact list has no artifacts")
+    found = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("expired") is not False or item.get("name") != name:
+            continue
+        run = item.get("workflow_run") if isinstance(item.get("workflow_run"), dict) else {}
+        created, size = parse_time(item.get("created_at")), whole(item.get("size_in_bytes"))
+        run_id = whole(run.get("id"), 1, 10 ** 15)
+        if (created is None or size is None or run_id is None or not ID_PATTERN.match(str(item.get("id")))
+                or run.get("head_branch") != branch or whole(run.get("repository_id"), 1, 10 ** 15) != repo_id
+                or whole(run.get("head_repository_id"), 1, 10 ** 15) != repo_id):
+            continue
+        found.append({"id": int(item["id"]), "created": created, "size": size, "runId": run_id})
+    found.sort(key=lambda a: (a["created"], a["id"]), reverse=True)
+    end = next((a for a in found if a["created"] <= now), None)
+    start = next((a for a in found if a["created"] <= now - WEEK), None)
+    if end is None:
+        out["status"] = "none"
+        return out
+    if start is None:
+        out["status"] = "list-truncated" if len(items) >= PAGE_SIZE else "no-start"
+        return out
+    workflows = set()
+    for artefact in {start["id"]: start, end["id"]: end}.values():
+        try:
+            run = api.get("repos/{}/actions/runs/{}".format(repo, artefact["runId"]))
+        except FetchError:
+            out["status"] = "run-unreadable"
+            return out
+        head = run.get("head_repository") if isinstance(run, dict) and isinstance(run.get("head_repository"), dict) else {}
+        if (not isinstance(run, dict) or run.get("event") not in BASELINE_EVENTS or run.get("head_branch") != branch
+                or whole(head.get("id"), 1, 10 ** 15) != repo_id or whole(run.get("workflow_id"), 1, 10 ** 15) is None):
+            out["status"] = "untrusted"
+            return out
+        workflows.add(run["workflow_id"])
+    if len(workflows) != 1:
+        out["status"] = "different-workflows"
+        return out
+    try:
+        before = read_baseline(api, repo, start, branch)
+        after = before if end["id"] == start["id"] else read_baseline(api, repo, end, branch)
+    except (ValueError, FetchError):
+        out["status"] = "unreadable"
+        return out
+    out.update(status="read", fixed=len(before - after), added=len(after - before),
+               start={"artifactId": start["id"], "createdAt": iso(start["created"]), "runId": start["runId"], "count": len(before)},
+               end={"artifactId": end["id"], "createdAt": iso(end["created"]), "runId": end["runId"], "count": len(after)})
+    return out
+
+
 def plan_review_results(pulls, artefacts, now):
     """(pull, artefact) pairs to read: merged pull requests that are not dependency updates, this week's first, each with
     the newest artefact of a run on its last commit. Pull requests whose only artefacts come from a fork are returned
@@ -796,7 +950,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 "quality": None}
     review_prefix = review_prefix if PREFIX_PATTERN.match(review_prefix or "") else DEFAULT_REVIEW_PREFIX
     quality = {"runs": None, "forkRuns": None, "runsReadFrom": None, "reviewArtifact": review_prefix + "-run-summary",
-               "reviewResults": None}
+               "reviewResults": None, "baseline": None}
     lists_done = False
     if not REPO_PATTERN.match(repo or ""):
         snapshot["error"] = "the repository name is not of the form <owner>/<repo>"
@@ -883,6 +1037,16 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
         except FetchError as error:
             incomplete.add("findings-list-unreadable")
             log("::warning title=EIP repo health::The EIP review results could not be listed ({}).".format(str(error)[:120]))
+        # The default branch's baseline at the start and the end of the week (at most BASELINE_CALLS calls), for the
+        # findings fixed on the whole branch.
+        try:
+            quality["baseline"] = baseline_change(api, repo, review_prefix + "-baseline", branch, repo_id, now)
+        except FetchError as error:
+            quality["baseline"] = {"artifact": review_prefix + "-baseline", "status": "list-unreadable", "start": None,
+                                   "end": None, "fixed": None, "added": None}
+            log("::warning title=EIP repo health::The default branch's EIP baselines could not be listed ({}).".format(str(error)[:120]))
+        if quality["baseline"]["status"] == "budget":
+            incomplete.add("baseline-budget")
         # Calls kept back from the pull request detail for reading the review results and the file lists.
         targets = file_targets(pulls, now)
         reserve = min(MAX_FINDINGS_DOWNLOADS, sum(1 for _, artefact in plan if artefact)) + min(FILE_LIST_RESERVE, len(targets))
@@ -1134,13 +1298,39 @@ def direction(this_week, average, higher_is_better):
     return change, (change == "up") == higher_is_better
 
 
-def metric(per_week, higher_is_better, digits=1):
-    """A metric from five weekly values (index 0 is this week): this week, the 4-week average and the direction."""
-    earlier = [v for v in per_week[1:] if v is not None]
+def metric(per_week, higher_is_better, digits=1, partial=None):
+    """A metric from five weekly values (index 0 is this week): this week, the 4-week average and the direction.
+
+    The weekly values, the per-week `partial` flags (a week the API data covers only in part) and the rounding are kept
+    under keys starting with "_", so that fill_from_history can replace an earlier week with the number stored in an
+    earlier weekly report; strip_private removes them before the document is written."""
+    m = {"_weeks": list(per_week), "_partial": list(partial or [False] * len(per_week)), "_digits": digits,
+         "_higher": higher_is_better, "thisWeek": rounded(per_week[0], digits), "storedWeeks": 0}
+    return recompute(m)
+
+
+def recompute(m):
+    """Set the average, averageWeeks, direction and better of a metric from its weekly values."""
+    earlier = [v for v in m["_weeks"][1:] if v is not None]
     average = sum(earlier) / len(earlier) if earlier else None
-    change, better = direction(per_week[0], average, higher_is_better)
-    return {"thisWeek": rounded(per_week[0], digits), "average": rounded(average, digits), "averageWeeks": len(earlier),
-            "direction": change, "better": better}
+    change, better = direction(m["_weeks"][0], average, m["_higher"])
+    m.update(average=rounded(average, m["_digits"]), averageWeeks=len(earlier), direction=change, better=better)
+    return m
+
+
+def drop_earlier_weeks(m):
+    """Forget a metric's earlier weeks (the API data cannot show them in full); stored weeks may still fill them."""
+    m["_weeks"][1:] = [None] * (len(m["_weeks"]) - 1)
+    return recompute(m)
+
+
+def strip_private(value):
+    """The document without the keys that start with "_" (the working values of metric)."""
+    if isinstance(value, dict):
+        return {k: strip_private(v) for k, v in value.items() if not k.startswith("_")}
+    if isinstance(value, list):
+        return [strip_private(v) for v in value]
+    return value
 
 
 def redact(title):
@@ -1148,8 +1338,11 @@ def redact(title):
     return MENTION.sub("@\u2026", title or "")
 
 
-def analyse(snapshot, hygiene, options, now=None):
-    """The week document: scores, headline, flow and blockages, from the snapshot and the hygiene report of default_report.py."""
+def analyse(snapshot, hygiene, options, now=None, history=None):
+    """The week document: scores, headline, flow and blockages, from the snapshot and the hygiene report of default_report.py.
+
+    `history` is the saved list of the report's earlier issues (load_history), or None; the numbers stored in them give
+    the two scores their trend and fill the earlier weeks that today's API data cannot show (fill_from_history)."""
     hygiene_score = hygiene.get("score")
     checks = [c for cat in hygiene.get("categories", []) for c in cat.get("checks", []) if c.get("status") != "skipped"]
     failing_checks = [c for c in checks if c.get("status") == "fail"]
@@ -1185,6 +1378,7 @@ def analyse(snapshot, hygiene, options, now=None):
         "quality": None,
         "repeated": None,
         "hygiene": hygiene_doc,
+        "history": None,
         "limits": {"available": False, "reason": None, "listCap": MAX_LISTED, "apiCalls": whole(snapshot.get("apiCalls")),
                    "apiBudget": whole(snapshot.get("apiBudget")), "incomplete": []},
     }
@@ -1195,17 +1389,19 @@ def analyse(snapshot, hygiene, options, now=None):
         problem = "the GitHub API could not be read: " + clean_text(snapshot["error"], 200)
     elif not REPO_PATTERN.match(str(snapshot.get("repository") or "")):
         problem = "the delivery data names no valid repository"
+    server = snapshot.get("server") if SERVER_PATTERN.match(str(snapshot.get("server") or "")) else "https://github.com"
+    doc["history"], stored = read_history(history, doc["repository"], options.get("issue_label", DEFAULT_LABEL), now, server)
     if problem:
         doc["limits"]["reason"] = problem
         doc["scores"]["delivery"] = {"score": None, "light": None, "deductions": []}
+        fill_from_history(doc, stored)
         doc["headline"] = headline(doc, markdown=False)
-        return doc
+        return strip_private(doc)
 
     doc["limits"]["available"] = True
     doc["limits"]["incomplete"] = [code for code in snapshot.get("incomplete", []) if code in INCOMPLETE]
     pulls = [p for p in snapshot.get("pulls", []) if isinstance(p, dict) and whole(p.get("number"), 1) and parse_time(p.get("createdAt"))]
     # Links are rebuilt here from the server, the repository and a number, never taken from the snapshot.
-    server = snapshot.get("server") if SERVER_PATTERN.match(str(snapshot.get("server") or "")) else "https://github.com"
     repo = snapshot["repository"]
 
     def pull_url(number):
@@ -1267,8 +1463,7 @@ def analyse(snapshot, hygiene, options, now=None):
     }
     # The merged count of a week is only known when the listing reached it.
     if "closed-list-truncated" in doc["limits"]["incomplete"]:
-        flow["merged"]["average"] = None
-        flow["merged"]["direction"], flow["merged"]["better"] = "none", None
+        drop_earlier_weeks(flow["merged"])
     doc["flow"] = flow
 
     # Blockages.
@@ -1348,8 +1543,9 @@ def analyse(snapshot, hygiene, options, now=None):
     quality["pointsOff"] = sum(d["points"] for d in deductions if d["rule"] in QUALITY_RULES)
     score = max(0, 100 - sum(d["points"] for d in deductions))
     doc["scores"]["delivery"] = {"score": score, "light": light(score), "deductions": deductions}
+    fill_from_history(doc, stored)
     doc["headline"] = headline(doc, markdown=False)
-    return doc
+    return strip_private(doc)
 
 
 def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_failing=False):
@@ -1410,7 +1606,8 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
         ci = {}
         for where in WHERE_WORDS:
             key = "defaultBranch" if where == "default-branch" else "pullRequests"
-            ci[key] = dict(metric([share(first_time[where][i], finished[where][i]) for i in range(weeks)], True, 0),
+            ci[key] = dict(metric([share(first_time[where][i], finished[where][i]) for i in range(weeks)], True, 0,
+                                  partial=[not full[i] for i in range(weeks)]),
                            runs=finished[where][0], passedFirstTime=first_time[where][0])
         forks = [parse_time(t) for t in raw.get("forkRuns") or [] if isinstance(t, str)]
         ci["failedThisWeek"] = failed_list[:MAX_LISTED]
@@ -1447,7 +1644,7 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
                                 "url": "{}/{}/pull/{}".format(server, repo, pull["number"])})
     reverts = {"count": metric(revert_n, False, 1), "thisWeek": revert_list[:MAX_LISTED], "thisWeekCount": len(revert_list)}
     if "closed-list-truncated" in incomplete:
-        reverts["count"].update(average=None, direction="none", better=None)
+        drop_earlier_weeks(reverts["count"])
 
     # New EIP findings from the review results of merged pull requests. "Fixed" is not measured: a pull request's review
     # covers only the files it touched, so its Baseline.ResolvedCount also holds the baseline findings of every other file.
@@ -1505,7 +1702,7 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
         "thisWeek": sorted(findings_list, key=lambda f: -f["number"])[:MAX_LISTED],
     }
     section = {"available": runs is not None or results is not None, "ci": ci, "flaky": flaky_doc, "reverts": reverts,
-               "findings": findings, "pointsOff": 0}
+               "findings": findings, "findingsFixed": findings_fixed(raw.get("baseline"), server, repo, weeks), "pointsOff": 0}
 
     rules = []
     if ci:
@@ -1524,6 +1721,57 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
     if usable[0] and new_n[0] >= NEW_FINDINGS_AT_LEAST:
         rules.append(("new-findings", new_n[0], None))
     return section, rules
+
+
+BASELINE_REASONS = {
+    None: "the default branch's EIP baselines were not collected",
+    "budget": "the budget of API calls ran out before the default branch's EIP baselines were read",
+    "list-unreadable": "the list of the default branch's EIP baselines could not be read",
+    "none": ("no `{artifact}` artefact from the default branch was found. The EIP review saves one, the list of every finding "
+             "on the default branch, on each push to it when its `publish-baseline` input is true"),
+    "no-start": ("no `{artifact}` artefact from before this week was found, so the start of the week cannot be compared. "
+                 "Either none was published then, or it has expired: the EIP review keeps it for its `baseline-retention-days` "
+                 "input (30 days by default)"),
+    "list-truncated": ("the newest 100 `{artifact}` artefacts (one page of GitHub's list) are all from this week, so the "
+                       "start of the week was not reached"),
+    "untrusted": ("a `{artifact}` artefact did not come from a push, a manual or a scheduled run on the default branch of "
+                  "this repository, so it is not read"),
+    "different-workflows": ("the `{artifact}` artefacts of the start and the end of the week come from different workflow "
+                            "files, so they may not have used the same settings and are not compared"),
+    "run-unreadable": ("the run that saved a `{artifact}` artefact could not be read, so it cannot be checked that the "
+                       "artefact came from the default branch"),
+    "unreadable": ("a `{artifact}` artefact could not be downloaded or read safely (too large, not a zip with exactly one baseline.json, "
+                   "not an EIP baseline of version 1, for another repository or branch, or with a fingerprint that is not 32 hexadecimal characters)"),
+}
+
+
+CAVEAT = ("A fingerprint is made from the finding's rule, its file and its message, so a finding also leaves the baseline "
+          "when its file is deleted, it is suppressed, its rule is turned off or an EIP upgrade changes its fingerprint, "
+          "and it counts once as fixed and once as added when its file is renamed or moved or its message changes")
+
+
+def findings_fixed(raw, server, repo, weeks):
+    """The findings fixed on the whole default branch this week, from the change in its own baseline (see
+    baseline_change). The earlier weeks come only from the stored weekly reports (fill_from_history)."""
+    raw = raw if isinstance(raw, dict) else {}
+    artifact = raw.get("artifact") if PREFIX_PATTERN.match(str(raw.get("artifact") or "")) else None
+    status = raw.get("status") if raw.get("status") in BASELINE_REASONS or raw.get("status") == "read" else None
+
+    def side(value):
+        if not isinstance(value, dict) or whole(value.get("runId"), 1, 10 ** 15) is None or parse_time(value.get("createdAt")) is None:
+            return None
+        return {"count": whole(value.get("count"), 0, MAX_FINGERPRINTS), "at": iso(parse_time(value["createdAt"])),
+                "run": {"id": value["runId"], "url": "{}/{}/actions/runs/{}".format(server, repo, value["runId"])}}
+    start, end = side(raw.get("start")), side(raw.get("end"))
+    fixed, added = whole(raw.get("fixed"), 0, MAX_FINGERPRINTS), whole(raw.get("added"), 0, MAX_FINGERPRINTS)
+    if status == "read" and (start is None or end is None or fixed is None or added is None):
+        status = "unreadable"
+    reason = None if status == "read" else BASELINE_REASONS[status].format(artifact=artifact or "eip-baseline")
+    return {"available": reason is None, "reason": reason, "artifact": artifact,
+            "fixed": metric([fixed if reason is None else None] + [None] * (weeks - 1), True, 1),
+            "added": added if reason is None else None,
+            "sameBaseline": (start["run"]["id"] == end["run"]["id"]) if reason is None else None,
+            "start": start if reason is None else None, "end": end if reason is None else None}
 
 
 CHORE_REFERENCES = re.compile(r"#\d+")  # an issue or pull request reference, such as "#123"
@@ -1831,7 +2079,7 @@ def headline(doc, markdown, escape=None):
         count = int(merged["thisWeek"] or 0)
         trend = ""
         if merged["average"] is not None:
-            trend = " (the 4-week average is {}, so this is {})".format(
+            trend = " (the 4-week average is {} a week, so this is {})".format(
                 value_text(merged["average"], "count"), {"up": "up", "down": "down", "steady": "about the same", "none": "not comparable"}[merged["direction"]])
         if count:
             cycle = flow["cycleTimeHours"]["total"]["thisWeek"]
@@ -1843,6 +2091,7 @@ def headline(doc, markdown, escape=None):
         else:
             first = "Delivery health is {}/100 ({}): no pull request was merged in the last 7 days{}.".format(
                 delivery["score"], delivery["light"], trend)
+        first = first.replace(" ({}): ".format(delivery["light"]), " ({}): ".format(score_trend(delivery)), 1)
         clause = quality_clause(delivery.get("deductions") or [])
         if clause:  # one sentence still: the clause replaces the full stop
             first = first[:-1] + clause + "."
@@ -1878,12 +2127,26 @@ def headline(doc, markdown, escape=None):
     if hygiene["score"] is None:
         third = "Repo hygiene could not be scored: no file check could run."
     elif not hygiene["failing"]:
-        third = "Repo hygiene is {}/100 ({}): all {} file checks pass.".format(hygiene["score"], light(hygiene["score"]), hygiene["checks"])
+        third = "Repo hygiene is {}/100 ({}): all {} file checks pass.".format(
+            hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["checks"])
     else:
         weakest = hygiene["weakest"]
         third = "Repo hygiene is {}/100 ({}): {} of {} file checks fail, most in {} ({}/100); the detail comments below list them.".format(
-            hygiene["score"], light(hygiene["score"]), hygiene["failing"], hygiene["checks"], weakest["name"], weakest["score"])
+            hygiene["score"], score_trend(doc["scores"]["hygiene"]), hygiene["failing"], hygiene["checks"], weakest["name"], weakest["score"])
     return [first, second, third]
+
+
+def score_trend(score):
+    """The traffic light, and how the score compares with its 4-week average when earlier weekly reports were found,
+    for example "amber, down from its 4-week average of 80"."""
+    name = light(score.get("score"))
+    trend = score.get("trend") or {}
+    if trend.get("average") is None or score.get("score") is None:
+        return name
+    average = value_text(trend["average"], "count")
+    if trend["direction"] == "steady":
+        return "{}, about the same as its 4-week average of {}".format(name, average)
+    return "{}, {} from its 4-week average of {}".format(name, trend["direction"], average)
 
 
 def light_text(score):
@@ -1920,7 +2183,12 @@ def average_text(m, kind):
     if m["average"] is None:
         return "no data"
     text = value_text(m["average"], kind)
-    return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 weeks had data)".format(text, m["averageWeeks"])
+    stored = m.get("storedWeeks") or 0
+    if m["averageWeeks"] == AVERAGE_WEEKS:
+        return text if not stored else "{} ({} from earlier weekly reports)".format(text, plural(stored, "week"))
+    if not stored:
+        return "{} ({} of 4 weeks had data)".format(text, m["averageWeeks"])
+    return "{} ({} of 4 weeks had data, {} from earlier weekly reports)".format(text, m["averageWeeks"], stored)
 
 
 def cell(text):
@@ -1931,16 +2199,18 @@ def render_sections(doc, escape, docs_url):
     """The Markdown of the headline, delivery flow, blockages, quality and stability, and score rules, in that order."""
     w = Words(True, escape)
     delivery = doc["scores"]["delivery"] or {}
+    trends = {name: doc["scores"][name].get("trend") or metric([None] * (AVERAGE_WEEKS + 1), True, 0)
+              for name in ("delivery", "hygiene")}
     lines = ["## Headline", "", " ".join(headline(doc, markdown=True, escape=escape)), "",
-             "| Score | This week | What it measures |", "| --- | --- | --- |",
-             "| Delivery health | {} | How smoothly work moves from first commit to merge, how much is stuck, and how stable the builds and "
-             "changes are. It starts at 100 and loses "
-             "points by the fixed rules under \"How the scores are worked out\" below. |".format(light_text(delivery.get("score"))),
-             "| Repo hygiene | {} | Whether the repository has its basic files and safe settings: the share of file checks that pass, "
-             "averaged over the four categories in the detail comments below. |".format(light_text(doc["hygiene"]["score"])),
-             "",
-             "Traffic lights: green is 80 or more, amber 50 to 79, red under 50. A 4-week average and direction for the two scores "
-             "are planned: they need the numbers of earlier weeks to be stored.", ""]
+             "| Score | This week | 4-week average | Direction | What it measures |", "| --- | --- | --- | --- | --- |",
+             "| Delivery health | {} | {} | {} | How smoothly work moves from first commit to merge, how much is stuck, and how "
+             "stable the builds and changes are. It starts at 100 and loses points by the fixed rules under \"How the scores are "
+             "worked out\" below. |".format(light_text(delivery.get("score")), score_average(trends["delivery"]), arrow(trends["delivery"])),
+             "| Repo hygiene | {} | {} | {} | Whether the repository has its basic files and safe settings: the share of file "
+             "checks that pass, averaged over the four categories in the detail comments below. |".format(
+                 light_text(doc["hygiene"]["score"]), score_average(trends["hygiene"]), arrow(trends["hygiene"])),
+             "", "Traffic lights: green is 80 or more, amber 50 to 79, red under 50.", ""]
+    lines += render_history(doc, w, escape, docs_url)
     flow, blockages = doc.get("flow"), doc.get("blockages")
     window = doc["window"]
     lines += ["## Delivery flow", ""]
@@ -2076,6 +2346,38 @@ def render_sections(doc, escape, docs_url):
     return "\n".join(lines)
 
 
+def score_average(m):
+    if m["average"] is None:
+        return "no earlier weekly report"
+    text = "{}/100".format(value_text(m["average"], "count"))
+    return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 earlier weekly reports found)".format(text, m["averageWeeks"])
+
+
+def render_history(doc, w, escape, docs_url):
+    """The note under the score table: where the 4-week averages of the scores come from, and which weeks were found."""
+    h = doc.get("history") or {}
+    about = ("The 4-week averages of the two scores, and the earlier weeks that today's data from GitHub cannot show for some "
+             "measures below, come from the numbers this report stored in its own earlier weekly issues (the hidden block "
+             "of numbers at the end of each issue). Only issues that `github-actions[bot]` (the account the workflow posts "
+             "as) opened with the {} label are read, and only their numbers, each checked; see [weekly trends]({}#weekly-trends).").format(
+                 w.code(h.get("label") or DEFAULT_LABEL), docs_url)
+    if not h.get("available"):
+        return [about + " Not available this week: {}.".format(escape(h.get("reason") or "the earlier weekly reports were not read")), ""]
+    found = []
+    missing = ("no report in the newest {} issues with the label".format(HISTORY_PAGE) if h["listed"] >= HISTORY_PAGE
+               else "no report found")
+    for week in h["weeks"]:
+        ago = "1 week ago" if week["weeksAgo"] == 1 else "{} weeks ago".format(week["weeksAgo"])
+        found.append("{}: {}".format(ago, w.link("#{}".format(week["issue"]["number"]), week["issue"]["url"])
+                                     if week["found"] else missing))
+    text = about + " Earlier weeks: " + "; ".join(found) + "."
+    if h["skipped"]:
+        text += " Of the {} listed, {} not used: {}.".format(
+            plural(h["listed"], "issue"), "it was" if sum(h["skipped"].values()) == 1 else "these were",
+            "; ".join("{} {}".format(count, HISTORY_SKIPS[code]) for code, count in sorted(h["skipped"].items())))
+    return [text, ""]
+
+
 def render_quality(doc, w, escape, docs_url):
     """The Markdown lines of the quality and stability section."""
     lines = ["## Quality and stability", ""]
@@ -2122,14 +2424,25 @@ def render_quality(doc, w, escape, docs_url):
                  "names them so): a merged change that had to be undone. Dependency updates are left out. Lower is better. |".format(
                      value_text(m["thisWeek"], "count"), weekly(m), arrow(m)))
     meaning = ("Problems that the EIP code review found in the pull requests merged this week and that were not already on "
-               "the default branch (its baseline: the findings recorded there). Lower is better. Findings fixed are not "
-               "shown: a pull request's review checks only the files it touched, so it cannot tell which baseline findings "
-               "it fixed.")
+               "the default branch (its baseline: the findings recorded there). Lower is better.")
     m = findings["new"]
     if findings["available"]:
         lines.append("| New EIP findings | {} | {} | {} | {} |".format(value_text(m["thisWeek"], "count"), weekly(m), arrow(m), meaning))
     else:
         lines.append("| New EIP findings | {} | | | {} |".format(na, meaning))
+    fixed = q.get("findingsFixed") or {}
+    meaning = ("Findings that were in the default branch's baseline at the start of the week and are gone from it at the end. "
+               "The baseline lists every finding of a whole-repository EIP review, by fingerprint (a code made from the "
+               "finding's rule, file and message). Moving or renaming a file, or a change to a finding's message, counts "
+               "that finding once as fixed and once as added. Higher is better.")
+    m = fixed.get("fixed")
+    if fixed.get("available"):
+        building = m["average"] is None  # earlier weeks come only from the stored weekly reports
+        lines.append("| EIP findings fixed on the default branch | {} | {} | {} | {} |".format(
+            value_text(m["thisWeek"], "count"), "builds up from the weekly reports" if building else weekly(m),
+            "none yet" if building else arrow(m), meaning))
+    else:
+        lines.append("| EIP findings fixed on the default branch | {} | | | {} |".format(na, meaning))
     lines.append("")
     notes = []
     if ci:
@@ -2161,6 +2474,25 @@ def render_quality(doc, w, escape, docs_url):
                      "commit of {} of the {} pull requests merged this week. A review result without a baseline cannot tell "
                      "new findings from old ones and is left out ({} this week).".format(
                          findings["artifact"], coverage["withResults"], coverage["merged"], coverage["noBaseline"]))
+    if fixed.get("available"):
+        start, end = fixed["start"], fixed["end"]
+        if fixed["sameBaseline"]:
+            notes.append("**EIP findings fixed** compare the default branch's baseline (the `{}` artefact) at the start and the end "
+                         "of the week. No push to the default branch published a new one this week, so the newest, from {} UTC "
+                         "({}, {}), is both and nothing changed.".format(
+                             fixed["artifact"], start["at"].replace("T", " ")[:16], w.link("its run", start["run"]["url"]),
+                             plural(start["count"], "finding")))
+        else:
+            notes.append("**EIP findings fixed** compare the default branch's baseline (the `{}` artefact, which the EIP review "
+                         "saves on each push to the default branch) from before the week started, {} UTC ({}, {}), with the "
+                         "newest, {} UTC ({}, {}): {} gone and {} added. {}. Information only: it takes no points.".format(
+                             fixed["artifact"], start["at"].replace("T", " ")[:16], w.link("its run", start["run"]["url"]),
+                             plural(start["count"], "finding"), end["at"].replace("T", " ")[:16],
+                             w.link("its run", end["run"]["url"]), plural(end["count"], "finding"), fixed["fixed"]["thisWeek"],
+                             fixed["added"], CAVEAT))
+    else:
+        notes.append("**EIP findings fixed on the default branch:** not available: {}. A pull request's own review cannot "
+                     "count them: it checks only the files it touched.".format(fixed.get("reason") or "not collected"))
     points = q["pointsOff"]
     notes.append("This section took {} off Delivery health, by the quality rules under \"How the scores are worked out\" "
                  "below.".format(plural(points, "point")) if points else "This section took no points off Delivery health.")
@@ -2370,13 +2702,215 @@ def read_hidden_block(body):
     return None
 
 
-def options_from(stuck_days=DEFAULT_STUCK_DAYS, verdict_pattern="", exclude_author=False, log=None):
-    """The analysis options; an invalid verdict pattern falls back to the default with a warning."""
+# ------------------------------------------------------------------------------------------------- stored weeks
+
+def history_path(repo, label):
+    """The one REST call that lists the report's earlier issues: newest first, open and closed, with the label."""
+    return "repos/{}/issues?labels={}&state=all&sort=created&direction=desc&per_page={}".format(
+        repo, urllib.parse.quote(label, safe=""), HISTORY_PAGE)
+
+
+def valid_label(label):
+    return isinstance(label, str) and 0 < len(label) <= 50 and not CONTROL.search(label) and "," not in label and not label.startswith("-")
+
+
+def fetch_history(repo, label, gh=run_gh):
+    """The bytes to save for the history step: the API's reply as it came (at most HISTORY_CAP bytes), or a small JSON
+    object with "error". The step that runs this holds the report job's token (issues: write), so it only saves the
+    reply; read_history, which runs in the step without a token, is the only code that looks inside it."""
+    if not REPO_PATTERN.match(repo or ""):
+        return json.dumps({"error": "the repository name is not of the form <owner>/<repo>", "apiCalls": 0}).encode()
+    if not valid_label(label):
+        return json.dumps({"error": "the issue label is not one line of 1 to 50 characters without a comma", "apiCalls": 0}).encode()
+    try:
+        raw = Api(gh, 1).get_bytes(history_path(repo, label))
+    except FetchError as error:
+        return json.dumps({"error": clean_text(str(error), 200) or "the API could not be read", "apiCalls": 1}).encode()
+    if not isinstance(raw, bytes) or len(raw) > HISTORY_CAP:
+        return json.dumps({"error": "the list of earlier reports is larger than {} bytes".format(HISTORY_CAP), "apiCalls": 1}).encode()
+    return raw
+
+
+def load_history(path, limit=HISTORY_CAP):
+    """The saved list of earlier issues (parsed JSON), {"error": ...} when it cannot be read, or None when no file was
+    saved. Never raises."""
+    if path is None:
+        return None
+    try:
+        file = pathlib.Path(path)
+        if not os.path.lexists(file):
+            return None
+        if file.is_symlink() or not file.is_file() or file.stat().st_size > limit:
+            return {"error": "the saved list of earlier reports is not a regular file of at most {} bytes".format(limit)}
+        return json.loads(file.read_bytes().decode("utf-8"), parse_constant=no_constant)
+    except (OSError, ValueError, RecursionError):
+        return {"error": "the saved list of earlier reports is not JSON"}
+
+
+def dig(value, path):
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def block_of(body):
+    """The week document of an issue body by the strict rules for stored weeks: exactly one marker line, of schema
+    version 1, followed by one line of JSON of at most HISTORY_LINE_CAP characters and the closing "-->". None otherwise."""
+    lines = body.replace("\r\n", "\n").split("\n")
+    marker = "<!-- {} ".format(SCHEMA)
+    found = [i for i, line in enumerate(lines) if line.startswith(marker)]
+    if len(found) != 1:
+        return None
+    index = found[0]
+    if (not re.fullmatch(r"<!-- {} 1\.[0-9]{{1,4}}".format(re.escape(SCHEMA)), lines[index]) or index + 2 >= len(lines)
+            or lines[index + 2] != "-->" or len(lines[index + 1]) > HISTORY_LINE_CAP):
+        return None
+    try:
+        doc = json.loads(lines[index + 1], parse_constant=no_constant)
+    except (ValueError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def stored_values(doc):
+    """Only the whitelisted numbers of a stored week document, each checked for type and range; nothing else of it is
+    kept. A number whose own week was only partly read is left out."""
+    values = {}
+    for key, path, high, partial in HISTORY_VALUES:
+        value = dig(doc, path)
+        # The range is checked before isfinite, which raises OverflowError for an integer too large for a float.
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= high and math.isfinite(value)
+                and (partial is None or dig(doc, partial) is False)):
+            values[key] = value
+    return values
+
+
+def vet_issue(item, repo, label):
+    """(skip code, None) for an issue that is not used, or (None, (number, created, generatedAt, values))."""
+    if not isinstance(item, dict) or "pull_request" in item:
+        return "not-an-issue", None
+    number, created = whole(item.get("number"), 1, 10 ** 9), parse_time(item.get("created_at"))
+    if number is None or created is None:
+        return "not-an-issue", None
+    user = item.get("user") if isinstance(item.get("user"), dict) else {}
+    if user.get("login") != HISTORY_BOT or user.get("type") != "Bot":
+        return "not-the-workflow", None
+    labels = item.get("labels") if isinstance(item.get("labels"), list) else []
+    if not any(isinstance(entry, dict) and entry.get("name") == label for entry in labels[:100]):
+        return "no-label", None
+    body = item.get("body")
+    doc = block_of(body) if isinstance(body, str) and len(body) <= HISTORY_BODY_CAP else None
+    if doc is None:
+        return "no-block", None
+    version = doc.get("schemaVersion")
+    if doc.get("schema") != SCHEMA or not isinstance(version, str) or not re.fullmatch(r"1\.[0-9]{1,4}", version):
+        return "schema-version", None
+    if doc.get("repository") != repo:
+        return "other-repository", None
+    generated = parse_time(doc.get("generatedAt"))
+    try:
+        in_time = generated is not None and created - HISTORY_GENERATED_BEFORE <= generated <= created + HISTORY_GENERATED_AFTER
+    except OverflowError:  # an issue time at the very start or end of the calendar
+        in_time = False
+    if not in_time:
+        return "time-mismatch", None
+    return None, (number, created, generated, stored_values(doc))
+
+
+def read_history(raw, repo, label, now, server):
+    """The history section of the week document and the stored values per earlier week ({weeks ago: {key: value}}).
+
+    Earlier weeks are read only from issues that github-actions[bot] opened with the report's label, whose single hidden
+    block is an eip-repo-health-week document of version 1 for this repository, dated within a day before the issue was
+    opened. Of each, only the whitelisted numbers are kept (stored_values); no text of the issue is used. A report counts
+    for the week it is 1 to 4 weeks old, within HISTORY_TOLERANCE_HOURS; when two do, the one closer to a whole number
+    of weeks is used."""
+    weeks = [{"weeksAgo": i, "found": False, "issue": None, "generatedAt": None} for i in range(1, AVERAGE_WEEKS + 1)]
+    section = {"available": False, "reason": None, "label": label if valid_label(label) else None, "listed": 0, "used": 0,
+               "skipped": {}, "weeks": weeks, "apiCalls": None}
+    if raw is None:
+        section["reason"] = "the earlier weekly reports were not read (the step that lists them did not run)"
+        return section, {}
+    if isinstance(raw, dict):
+        section["apiCalls"] = whole(raw.get("apiCalls"), 0, 10)
+        section["reason"] = "the earlier weekly reports could not be listed: " + (clean_text(raw.get("error"), 200) or "unknown error")
+        return section, {}
+    if not isinstance(raw, list):
+        section["reason"] = "the list of earlier weekly reports is not a list"
+        return section, {}
+    if not REPO_PATTERN.match(str(repo or "")):
+        section["reason"] = ("the repository's name is not known, because the delivery data is missing, so no earlier "
+                             "report can be checked against it")
+        return section, {}
+    if not valid_label(label):
+        section["reason"] = "the issue label is not one line of 1 to 50 characters without a comma"
+        return section, {}
+    section["apiCalls"] = 1
+    section["listed"] = min(len(raw), HISTORY_PAGE)
+    tolerance = datetime.timedelta(hours=HISTORY_TOLERANCE_HOURS)
+    candidates = {}
+
+    def skip(code):
+        section["skipped"][code] = section["skipped"].get(code, 0) + 1
+    for item in raw[:HISTORY_PAGE]:
+        code, found = vet_issue(item, repo, label)
+        if code:
+            skip(code)
+            continue
+        number, _, generated, values = found
+        offset = now - generated
+        index = int(round(offset / WEEK))
+        if index == 0 and abs(offset) <= tolerance:
+            skip("same-week")
+        elif not 1 <= index <= AVERAGE_WEEKS or abs(offset - WEEK * index) > tolerance:
+            skip("outside-the-weeks")
+        else:
+            candidates.setdefault(index, []).append((abs(offset - WEEK * index), -number, number, generated, values))
+    stored = {}
+    for index, items in candidates.items():
+        items.sort()
+        _, _, number, generated, values = items[0]
+        for _ in items[1:]:
+            skip("duplicate")
+        stored[index] = values
+        weeks[index - 1].update(found=True, generatedAt=iso(generated),
+                                issue={"number": number, "url": "{}/{}/issues/{}".format(server, repo, number)})
+    section["used"] = len(stored)
+    section["available"] = True
+    return section, stored
+
+
+def fill_from_history(doc, stored):
+    """Give each whitelisted measure the stored number of an earlier week that today's API data shows not at all or only
+    in part, then the two scores a trend from the stored scores. Today's API data wins wherever it is complete."""
+    for key, path, _, _ in HISTORY_VALUES:
+        if key.startswith("scores."):
+            continue
+        m = dig(doc, path[:-1])
+        if not isinstance(m, dict) or "_weeks" not in m:
+            continue
+        for index in range(1, AVERAGE_WEEKS + 1):
+            value = stored.get(index, {}).get(key)
+            if value is not None and (m["_weeks"][index] is None or m["_partial"][index]):
+                m["_weeks"][index], m["_partial"][index] = value, False
+                m["storedWeeks"] += 1
+        recompute(m)
+    for name in ("delivery", "hygiene"):
+        score = doc["scores"][name]
+        trend = metric([score.get("score")] + [stored.get(i, {}).get("scores." + name) for i in range(1, AVERAGE_WEEKS + 1)], True, 0)
+        trend["storedWeeks"] = trend["averageWeeks"]
+        score["trend"] = trend
+
+
+def options_from(stuck_days=DEFAULT_STUCK_DAYS, verdict_pattern="", exclude_author=False, log=None, issue_label=None):
+    """The analysis options; an invalid verdict pattern falls back to the default with a warning. `issue_label` is the
+    label of the report's issues, which the stored weeks must carry (default repo-health)."""
     regex, problem = compile_verdict(verdict_pattern)
     if problem and log:
         log("::warning title=EIP repo health::review-verdict-pattern is not used: {}; the default pattern applies.".format(problem))
     days = stuck_days if whole(stuck_days, 1, 90) else DEFAULT_STUCK_DAYS
-    return {"stuck_days": days, "verdict": regex, "exclude_author": bool(exclude_author)}
+    return {"stuck_days": days, "verdict": regex, "exclude_author": bool(exclude_author),
+            "issue_label": issue_label if valid_label(issue_label) else DEFAULT_LABEL}
 
 
 SNAPSHOT_CAP = 20 * 1024 * 1024
@@ -2437,12 +2971,27 @@ def main(argv=None):
     c.add_argument("--review-verdict-pattern", default="", help="regular expression with a group named verdict (default: built in)")
     c.add_argument("--review-artifact-prefix", default=DEFAULT_REVIEW_PREFIX,
                    help="artefact prefix of the EIP review workflow (default %(default)s); its <prefix>-run-summary artefacts are read")
+    h = sub.add_parser("history", help="save the list of the report's earlier issues (one REST call) for the stored weeks")
+    h.add_argument("--repository", required=True, help="<owner>/<repo>")
+    h.add_argument("--label", default=DEFAULT_LABEL, help="the label of the report's issues (default %(default)s)")
+    h.add_argument("--out", required=True, help="file to write (outside the checkout)")
     v = sub.add_parser("verify", help="check a downloaded snapshot against its size and SHA-256")
     v.add_argument("--download", required=True, help="the folder the artefact was downloaded to")
     v.add_argument("--sha256", default="", help="the SHA-256 that the flow job wrote")
     v.add_argument("--size", default="", help="the size in bytes that the flow job wrote")
     v.add_argument("--out", required=True, help="where to write the verified snapshot")
     args = parser.parse_args(argv)
+    if args.command == "history":
+        raw = fetch_history(args.repository, args.label)
+        out = pathlib.Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(raw)
+        if raw.startswith(b'{"error"'):
+            print("::warning title=EIP repo health::The earlier weekly reports could not be listed; the report shows no "
+                  "4-week average for the two scores this week.")
+        else:
+            print("Earlier weekly reports: saved one page of the issues labelled with the report's label ({} bytes, 1 API call).".format(len(raw)))
+        return 0
     if args.command == "verify":
         code = verify(args.download, args.sha256, args.size, args.out)
         if code != "ok":

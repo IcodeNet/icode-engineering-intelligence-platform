@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/repo-health-week.schema.json",
   "title": "EIP repo-health-week.json",
-  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.2' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.2. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.2",
+  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.3' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.3. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.3",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -26,7 +26,7 @@
       "const": "eip-repo-health-week"
     },
     "schemaVersion": {
-      "description": "Schema version of this document. Currently \"1.2\". Match on the major part only.",
+      "description": "Schema version of this document. Currently \"1.3\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },
@@ -269,6 +269,10 @@
                   }
                 }
               }
+            },
+            "trend": {
+              "$ref": "#/$defs/metric",
+              "description": "Since 1.3. The score's trend, a measure (see $defs.metric): thisWeek is the score, and the 4-week average and direction come only from the scores stored in the report's earlier weekly issues (history), so storedWeeks equals averageWeeks."
             }
           }
         },
@@ -294,6 +298,10 @@
                 "string",
                 "null"
               ]
+            },
+            "trend": {
+              "$ref": "#/$defs/metric",
+              "description": "Since 1.3. The score's trend, a measure (see $defs.metric): thisWeek is the score, and the 4-week average and direction come only from the scores stored in the report's earlier weekly issues (history), so storedWeeks equals averageWeeks."
             }
           }
         }
@@ -561,7 +569,7 @@
                   ]
                 },
                 "average": {
-                  "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+                  "description": "The mean of the four 7-day periods before this week that have data; null when none has. Since 1.3 an earlier period that the API data does not show, or shows only in part, takes the number stored in that week's own report (see storedWeeks).",
                   "type": [
                     "number",
                     "null"
@@ -589,6 +597,10 @@
                 },
                 "passedFirstTime": {
                   "description": "Of those, the runs that passed on their first attempt.",
+                  "type": "integer"
+                },
+                "storedWeeks": {
+                  "description": "Since 1.3. How many of the averageWeeks periods took their number from the report's earlier weekly issues (history) rather than from the GitHub API data read this week (0 to 4).",
                   "type": "integer"
                 }
               }
@@ -615,7 +627,7 @@
                   ]
                 },
                 "average": {
-                  "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+                  "description": "The mean of the four 7-day periods before this week that have data; null when none has. Since 1.3 an earlier period that the API data does not show, or shows only in part, takes the number stored in that week's own report (see storedWeeks).",
                   "type": [
                     "number",
                     "null"
@@ -643,6 +655,10 @@
                 },
                 "passedFirstTime": {
                   "description": "Of those, the runs that passed on their first attempt.",
+                  "type": "integer"
+                },
+                "storedWeeks": {
+                  "description": "Since 1.3. How many of the averageWeeks periods took their number from the report's earlier weekly issues (history) rather than from the GitHub API data read this week (0 to 4).",
                   "type": "integer"
                 }
               }
@@ -669,7 +685,7 @@
                   ]
                 },
                 "average": {
-                  "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+                  "description": "The mean of the four 7-day periods before this week that have data; null when none has. Since 1.3 an earlier period that the API data does not show, or shows only in part, takes the number stored in that week's own report (see storedWeeks).",
                   "type": [
                     "number",
                     "null"
@@ -697,6 +713,10 @@
                 },
                 "passedFirstTime": {
                   "description": "Of those, the runs that passed on their first attempt.",
+                  "type": "integer"
+                },
+                "storedWeeks": {
+                  "description": "Since 1.3. How many of the averageWeeks periods took their number from the report's earlier weekly issues (history) rather than from the GitHub API data read this week (0 to 4).",
                   "type": "integer"
                 }
               }
@@ -833,7 +853,7 @@
           }
         },
         "findings": {
-          "description": "New EIP findings, from Baseline.NewFindings of run-summary.json in the EIP review artefact of each merged pull request's last commit. Findings fixed are not reported: a pull request's review checks only the files it touched, so its Baseline.ResolvedCount also counts the baseline findings of every other file.",
+          "description": "New EIP findings, from Baseline.NewFindings of run-summary.json in the EIP review artefact of each merged pull request's last commit. Baseline.ResolvedCount is never read: a pull request's review checks only the files it touched, so that count also holds the baseline findings of every other file. Findings fixed on the whole default branch are in findingsFixed (since 1.3).",
           "type": "object",
           "additionalProperties": true,
           "required": [
@@ -912,6 +932,129 @@
                   "new": {
                     "description": "New findings.",
                     "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "findingsFixed": {
+          "description": "Since 1.3. EIP findings fixed on the whole default branch this week: the fingerprints (codes that identify one finding each) in the default branch's own baseline, the <prefix>-baseline artefact that the EIP review saves on each push to the default branch, from before the week started that are gone from the newest one. Information only: it takes no points. A fingerprint is made from the finding's rule, file and message, so a finding also leaves the baseline when its file is deleted, it is suppressed, its rule is turned off or an EIP upgrade changes its fingerprint, and it counts once as fixed and once as added when its file is renamed or moved or its message changes.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "required": [
+            "available",
+            "reason",
+            "fixed"
+          ],
+          "properties": {
+            "available": {
+              "description": "true when both baselines were read and checked.",
+              "type": "boolean"
+            },
+            "reason": {
+              "description": "Why the count is not available, in plain English; null when available.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "artifact": {
+              "description": "The artefact name read, '<prefix>-baseline'.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fixed": {
+              "$ref": "#/$defs/metric",
+              "description": "Fingerprints in the start-of-week baseline that are not in the newest one. thisWeek comes from the baselines; the earlier weeks come only from the report's earlier weekly issues (history). Higher is better."
+            },
+            "added": {
+              "description": "Fingerprints in the newest baseline that were not in the start-of-week one; null when not available.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sameBaseline": {
+              "description": "true when no new baseline was published this week, so the start and the end are the same artefact and nothing changed; null when not available.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "start": {
+              "description": "The newest baseline saved before the week started; null when not available.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "count": {
+                  "description": "Fingerprints (findings) it lists.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "at": {
+                  "description": "When the artefact was saved, UTC.",
+                  "type": "string"
+                },
+                "run": {
+                  "description": "The run that saved it.",
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "id": {
+                      "description": "The run id.",
+                      "type": "integer"
+                    },
+                    "url": {
+                      "description": "Link to the run, built from the server, the repository and the run id.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "end": {
+              "description": "The newest baseline; null when not available.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "count": {
+                  "description": "Fingerprints (findings) it lists.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "at": {
+                  "description": "When the artefact was saved, UTC.",
+                  "type": "string"
+                },
+                "run": {
+                  "description": "The run that saved it.",
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "id": {
+                      "description": "The run id.",
+                      "type": "integer"
+                    },
+                    "url": {
+                      "description": "Link to the run, built from the server, the repository and the run id.",
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -1576,6 +1719,110 @@
         }
       }
     },
+    "history": {
+      "description": "Since 1.3. The earlier weekly reports this week's averages were read from: the hidden block of numbers in the report's own earlier issues. Only issues that github-actions[bot] (user type Bot) opened with the report's label are read; of each, only a fixed list of numbers is kept, each checked for type and range, and no text. null in a document written before 1.3.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "required": [
+        "available",
+        "reason",
+        "weeks"
+      ],
+      "properties": {
+        "available": {
+          "description": "true when the list of earlier issues was read (even when no earlier week was found in it).",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why the earlier weeks are not available, in plain English; null when available.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "The issue label the earlier reports must carry (the issue-label input).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "listed": {
+          "description": "Issues listed (at most 30, newest first, one REST call).",
+          "type": "integer"
+        },
+        "used": {
+          "description": "Earlier weeks found (0 to 4).",
+          "type": "integer"
+        },
+        "skipped": {
+          "description": "Issues listed but not used, counted per reason code: not-an-issue, not-the-workflow, no-label, no-block, schema-version, other-repository, time-mismatch, same-week, outside-the-weeks, duplicate (see docs/repo-health-week.md).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "weeks": {
+          "description": "The four earlier weeks, 1 to 4 weeks ago.",
+          "type": "array",
+          "items": {
+            "description": "One earlier week.",
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "weeksAgo",
+              "found",
+              "issue"
+            ],
+            "properties": {
+              "weeksAgo": {
+                "description": "1 to 4.",
+                "type": "integer"
+              },
+              "found": {
+                "description": "true when a report of that week was found and used.",
+                "type": "boolean"
+              },
+              "issue": {
+                "description": "The issue it was read from, linked (the url is built from the server, the repository and the number); null when none was found.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true,
+                "properties": {
+                  "number": {
+                    "description": "The issue number.",
+                    "type": "integer"
+                  },
+                  "url": {
+                    "description": "Link to the issue.",
+                    "type": "string"
+                  }
+                }
+              },
+              "generatedAt": {
+                "description": "When that report's data was read, UTC; null when none was found.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "apiCalls": {
+          "description": "REST calls made to list the earlier issues (1), by the report job; they are not part of limits.apiBudget, which is the flow job's. null when the list was not read.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
     "limits": {
       "description": "Whether the delivery data is complete.",
       "type": "object",
@@ -1616,7 +1863,7 @@
           ]
         },
         "incomplete": {
-          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, attempts-not-checked, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable, and (since 1.2) files-budget, files-unreadable, files-truncated.",
+          "description": "Codes for data that is only partly read: budget, closed-list-truncated, open-list-truncated, timeline-truncated, runs-unreadable, detail-failures, and (since 1.1) runs-list-truncated, runs-list-unreadable, attempts-not-checked, findings-list-truncated, findings-list-unreadable, findings-budget, findings-unreadable, and (since 1.2) files-budget, files-unreadable, files-truncated, and (since 1.3) baseline-budget.",
           "type": "array",
           "items": {
             "type": "string",
@@ -1647,7 +1894,7 @@
           ]
         },
         "average": {
-          "description": "The mean of the four 7-day periods before this week that have data; null when none has.",
+          "description": "The mean of the four 7-day periods before this week that have data; null when none has. Since 1.3 an earlier period that the API data does not show, or shows only in part, takes the number stored in that week's own report (see storedWeeks).",
           "type": [
             "number",
             "null"
@@ -1668,6 +1915,10 @@
             "boolean",
             "null"
           ]
+        },
+        "storedWeeks": {
+          "description": "Since 1.3. How many of the averageWeeks periods took their number from the report's earlier weekly issues (history) rather than from the GitHub API data read this week (0 to 4).",
+          "type": "integer"
         }
       }
     },

@@ -104,7 +104,7 @@ class CollectTests(unittest.TestCase):
 
     def test_an_exhausted_budget_is_reported_honestly(self):
         # Enough for the lists and runs, not for the file lists: rework and hotspots say why they are missing.
-        snap, gh = snapshot(budget=15)
+        snap, gh = snapshot(budget=20)
         self.assertIn("files-budget", snap["incomplete"])
         self.assertFalse(any("/files?" in p for p in gh.paths))
         doc = week(snap)
@@ -120,7 +120,7 @@ class CollectTests(unittest.TestCase):
         # Recurring failures come from the runs already read, so they are still there.
         self.assertTrue(doc["repeated"]["recurringFailures"]["available"])
         # A little more budget reads this week's three lists but not the weeks before: the numbers are a lower bound.
-        snap, gh = snapshot(budget=18)
+        snap, gh = snapshot(budget=23)
         self.assertEqual(sum("/files?" in p for p in gh.paths), 3)
         rework = week(snap)["repeated"]["rework"]
         self.assertEqual((rework["available"], rework["partial"], rework["lowerBound"]), (True, True, {"reworkedFiles": 1, "files": 5}))

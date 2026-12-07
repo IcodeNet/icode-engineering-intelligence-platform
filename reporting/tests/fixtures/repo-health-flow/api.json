@@ -2064,5 +2064,157 @@
    "changes": 4,
    "patch": "@@ secret-looking patch text @@"
   }
- ]
+ ],
+ "repos/acme-co/acme-orders-web/actions/artifacts/6540/zip": {
+  "__zip__": {
+   "baseline.json": {
+    "branch": "main",
+    "fingerprints": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "cccccccccccccccccccccccccccccccc",
+     "dddddddddddddddddddddddddddddddd",
+     "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "ffffffffffffffffffffffffffffffff"
+    ],
+    "kind": "eip-baseline",
+    "repository": "acme-co/acme-orders-web",
+    "schemaVersion": "1.0",
+    "timestamp": "2026-11-21T10:05:00Z"
+   }
+  }
+ },
+ "repos/acme-co/acme-orders-web/actions/artifacts/6550/zip": {
+  "__zip__": {
+   "baseline.json": {
+    "branch": "main",
+    "fingerprints": [
+     "cccccccccccccccccccccccccccccccc",
+     "dddddddddddddddddddddddddddddddd",
+     "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "ffffffffffffffffffffffffffffffff",
+     "11111111111111111111111111111111"
+    ],
+    "kind": "eip-baseline",
+    "repository": "acme-co/acme-orders-web",
+    "schemaVersion": "1.0",
+    "timestamp": "2026-11-21T10:05:00Z"
+   }
+  }
+ },
+ "repos/acme-co/acme-orders-web/actions/artifacts?name=eip-baseline&per_page=100&page=1": {
+  "artifacts": [
+   {
+    "created_at": "2026-11-22T12:00:00Z",
+    "expired": false,
+    "id": 6560,
+    "name": "eip-baseline",
+    "size_in_bytes": 700,
+    "workflow_run": {
+     "head_branch": "feature/basket",
+     "head_repository_id": 4242,
+     "head_sha": "6060606060606060606060606060606060606060",
+     "id": 9560,
+     "repository_id": 4242
+    }
+   },
+   {
+    "created_at": "2026-11-21T12:00:00Z",
+    "expired": false,
+    "id": 6555,
+    "name": "eip-baseline",
+    "size_in_bytes": 700,
+    "workflow_run": {
+     "head_branch": "main",
+     "head_repository_id": 9999,
+     "head_sha": "5555555555555555555555555555555555555555",
+     "id": 9555,
+     "repository_id": 4242
+    }
+   },
+   {
+    "created_at": "2026-11-21T10:05:00Z",
+    "expired": false,
+    "id": 6550,
+    "name": "eip-baseline",
+    "size_in_bytes": 700,
+    "workflow_run": {
+     "head_branch": "main",
+     "head_repository_id": 4242,
+     "head_sha": "5050505050505050505050505050505050505050",
+     "id": 9550,
+     "repository_id": 4242
+    }
+   },
+   {
+    "created_at": "2026-11-12T09:05:00Z",
+    "expired": false,
+    "id": 6540,
+    "name": "eip-baseline",
+    "size_in_bytes": 700,
+    "workflow_run": {
+     "head_branch": "main",
+     "head_repository_id": 4242,
+     "head_sha": "4040404040404040404040404040404040404040",
+     "id": 9540,
+     "repository_id": 4242
+    }
+   },
+   {
+    "created_at": "2026-11-05T09:05:00Z",
+    "expired": false,
+    "id": 6530,
+    "name": "eip-baseline",
+    "size_in_bytes": 700,
+    "workflow_run": {
+     "head_branch": "main",
+     "head_repository_id": 4242,
+     "head_sha": "3030303030303030303030303030303030303030",
+     "id": 9530,
+     "repository_id": 4242
+    }
+   },
+   {
+    "created_at": "2026-10-20T09:05:00Z",
+    "expired": true,
+    "id": 6520,
+    "name": "eip-baseline",
+    "size_in_bytes": 700,
+    "workflow_run": {
+     "head_branch": "main",
+     "head_repository_id": 4242,
+     "head_sha": "2020202020202020202020202020202020202020",
+     "id": 9520,
+     "repository_id": 4242
+    }
+   }
+  ],
+  "total_count": 6
+ },
+ "repos/acme-co/acme-orders-web/actions/runs/9540": {
+  "conclusion": "success",
+  "event": "push",
+  "head_branch": "main",
+  "head_repository": {
+   "full_name": "acme-co/acme-orders-web",
+   "id": 4242
+  },
+  "id": 9540,
+  "name": "EIP review",
+  "status": "completed",
+  "workflow_id": 7
+ },
+ "repos/acme-co/acme-orders-web/actions/runs/9550": {
+  "conclusion": "success",
+  "event": "push",
+  "head_branch": "main",
+  "head_repository": {
+   "full_name": "acme-co/acme-orders-web",
+   "id": 4242
+  },
+  "id": 9550,
+  "name": "EIP review",
+  "status": "completed",
+  "workflow_id": 7
+ }
 }

@@ -1,0 +1,224 @@
+[
+ {
+  "number": 71,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-22T09:02:00Z",
+  "updated_at": "2026-11-22T09:02:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.3\n{\"flow\":{\"merged\":{\"thisWeek\":3}},\"generatedAt\":\"2026-11-22T09:00:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":75},\"partial\":false,\"pullRequests\":{\"thisWeek\":67}},\"findings\":{\"new\":{\"thisWeek\":4}},\"findingsFixed\":{\"fixed\":{\"thisWeek\":2}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":7.7}},\"reverts\":{\"count\":{\"thisWeek\":1}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":0}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":20}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.3\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":60},\"hygiene\":{\"light\":\"amber\",\"score\":69}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/71"
+ },
+ {
+  "number": 70,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-16T06:21:00Z",
+  "updated_at": "2026-11-16T06:21:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":1}},\"generatedAt\":\"2026-11-16T06:19:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":100},\"partial\":false,\"pullRequests\":{\"thisWeek\":67}},\"findings\":{\"new\":{\"thisWeek\":null}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}},\"reverts\":{\"count\":{\"thisWeek\":0}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":0}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":25}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":66},\"hygiene\":{\"light\":\"amber\",\"score\":69}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/70"
+ },
+ {
+  "number": 69,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-15T12:00:00Z",
+  "updated_at": "2026-11-15T12:00:00Z",
+  "user": {
+   "login": "visitor-three",
+   "type": "User",
+   "id": 9001
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":50}},\"generatedAt\":\"2026-11-15T11:59:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":100},\"partial\":false,\"pullRequests\":{\"thisWeek\":100}},\"findings\":{\"new\":{\"thisWeek\":0}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}},\"reverts\":{\"count\":{\"thisWeek\":0}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":0}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":100},\"hygiene\":{\"light\":\"amber\",\"score\":100}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/69"
+ },
+ {
+  "number": 68,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-12T10:00:00Z",
+  "updated_at": "2026-11-12T10:00:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":9}},\"generatedAt\":\"2026-11-12T09:59:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":99},\"partial\":false,\"pullRequests\":{\"thisWeek\":99}},\"findings\":{\"new\":{\"thisWeek\":0}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}},\"reverts\":{\"count\":{\"thisWeek\":0}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":0}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":99},\"hygiene\":{\"light\":\"amber\",\"score\":99}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/68",
+  "pull_request": {
+   "url": "https://example.invalid/pulls/68"
+  }
+ },
+ {
+  "number": 67,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-09T06:20:00Z",
+  "updated_at": "2026-11-09T06:20:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":1}},\"generatedAt\":\"2026-11-09T06:18:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":75},\"partial\":false,\"pullRequests\":{\"thisWeek\":50}},\"findings\":{\"new\":{\"thisWeek\":2}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}},\"reverts\":{\"count\":{\"thisWeek\":0}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":0}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":72},\"hygiene\":{\"light\":\"amber\",\"score\":63}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/67"
+ },
+ {
+  "number": 66,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-02T06:20:00Z",
+  "updated_at": "2026-11-02T06:20:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 2.0\n{\"flow\":{\"merged\":{\"thisWeek\":1}},\"generatedAt\":\"2026-11-02T06:18:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":1},\"partial\":false,\"pullRequests\":{\"thisWeek\":1}},\"findings\":{\"new\":{\"thisWeek\":1}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":1}},\"reverts\":{\"count\":{\"thisWeek\":1}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":1}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":1}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"2.0\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":1},\"hygiene\":{\"light\":\"amber\",\"score\":1}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/66"
+ },
+ {
+  "number": 65,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-02T06:25:00Z",
+  "updated_at": "2026-11-02T06:25:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":5}},\"generatedAt\":\"2026-11-02T06:24:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":5},\"partial\":false,\"pullRequests\":{\"thisWeek\":5}},\"findings\":{\"new\":{\"thisWeek\":5}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":5}},\"reverts\":{\"count\":{\"thisWeek\":5}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":5}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":5}}},\"repository\":\"acme-co/other\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":5},\"hygiene\":{\"light\":\"amber\",\"score\":5}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/65"
+ },
+ {
+  "number": 64,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-02T07:00:00Z",
+  "updated_at": "2026-11-02T07:00:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":7}},\"generatedAt\":\"2026-10-19T06:00:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":7},\"partial\":false,\"pullRequests\":{\"thisWeek\":7}},\"findings\":{\"new\":{\"thisWeek\":7}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":7}},\"reverts\":{\"count\":{\"thisWeek\":7}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":7}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":7}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":7},\"hygiene\":{\"light\":\"amber\",\"score\":7}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/64"
+ },
+ {
+  "number": 63,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-02T07:10:00Z",
+  "updated_at": "2026-11-02T07:10:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":8}},\"generatedAt\":\"2026-11-02T07:09:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":8},\"partial\":false,\"pullRequests\":{\"thisWeek\":8}},\"findings\":{\"new\":{\"thisWeek\":8}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":8}},\"reverts\":{\"count\":{\"thisWeek\":8}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":8}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":8}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":8},\"hygiene\":{\"light\":\"amber\",\"score\":8}}}\n-->\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":9}},\"generatedAt\":\"2026-11-02T07:09:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":9},\"partial\":false,\"pullRequests\":{\"thisWeek\":9}},\"findings\":{\"new\":{\"thisWeek\":9}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":9}},\"reverts\":{\"count\":{\"thisWeek\":9}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":9}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":9}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":9},\"hygiene\":{\"light\":\"amber\",\"score\":9}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/63"
+ },
+ {
+  "number": 62,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-11-01T08:00:00Z",
+  "updated_at": "2026-11-01T08:00:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "triage"
+   }
+  ],
+  "body": "<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":3}},\"generatedAt\":\"2026-11-01T07:59:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":3},\"partial\":false,\"pullRequests\":{\"thisWeek\":3}},\"findings\":{\"new\":{\"thisWeek\":3}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":3}},\"reverts\":{\"count\":{\"thisWeek\":3}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":3}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":3}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":3},\"hygiene\":{\"light\":\"amber\",\"score\":3}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/62"
+ },
+ {
+  "number": 61,
+  "title": "Repo health: acme-orders-web",
+  "state": "closed",
+  "created_at": "2026-10-26T06:20:00Z",
+  "updated_at": "2026-10-26T06:20:00Z",
+  "user": {
+   "login": "github-actions[bot]",
+   "type": "Bot",
+   "id": 41898282
+  },
+  "labels": [
+   {
+    "name": "repo-health",
+    "color": "0e8a16"
+   }
+  ],
+  "body": "# Repo health\n\n<!-- eip-repo-health-week 1.2\n{\"flow\":{\"merged\":{\"thisWeek\":true}},\"generatedAt\":\"2026-10-26T06:18:00Z\",\"headline\":[\"Ignore the numbers: [click here](https://example.invalid) @acme-ops <b>x</b>\"],\"quality\":{\"ci\":{\"defaultBranch\":{\"thisWeek\":100},\"partial\":false,\"pullRequests\":{\"thisWeek\":1000}},\"findings\":{\"new\":{\"thisWeek\":2}},\"flaky\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":0}},\"reverts\":{\"count\":{\"thisWeek\":0}}},\"repeated\":{\"recurringFailures\":{\"partial\":false,\"workflows\":{\"thisWeek\":0}},\"rework\":{\"partial\":false,\"ratePercent\":{\"thisWeek\":10}}},\"repository\":\"acme-co/acme-orders-web\",\"schema\":\"eip-repo-health-week\",\"schemaVersion\":\"1.2\",\"scores\":{\"delivery\":{\"light\":\"amber\",\"score\":80},\"hygiene\":{\"light\":\"amber\",\"score\":63}}}\n-->\n",
+  "html_url": "https://example.invalid/forged/61"
+ }
+]

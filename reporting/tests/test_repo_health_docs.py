@@ -66,7 +66,8 @@ class ReadmeTests(unittest.TestCase):
         reply = load_module("test_delivery_flow", ROOT / "reporting" / "tests" / "test_delivery_flow.py").reply
         snapshot = flow.collect("acme-co/acme-orders-web", flow.parse_time("2026-11-23T06:17:00Z"),
                                 gh=lambda args: reply(api[args[-1]]), log=lambda _m: None)
-        body, _ = module.flow_report(report, snapshot, flow.options_from())
+        history = json.loads((ROOT / "reporting" / "tests" / "fixtures" / "repo-health-flow" / "history.json").read_text(encoding="utf-8"))
+        body, _ = module.flow_report(report, snapshot, flow.options_from(), history=history)
         head = body.split("\n## Delivery flow")[0].split("\n")
         blocks = fenced_blocks(section(README, "What the issue looks like"), "markdown")
         self.assertIn(f"**{head[0][2:]}**", README)

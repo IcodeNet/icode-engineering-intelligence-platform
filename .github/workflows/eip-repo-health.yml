@@ -2,12 +2,13 @@
 #
 # A caller needs one small file: docs/repo-health-template.yml. It runs the caller on a schedule and by hand
 # (workflow_dispatch). Two jobs:
-#   flow     reads pull requests, workflow runs and EIP review results through the GitHub REST API with read-only
+#   flow     reads pull requests, workflow runs, EIP review results and the default branch's EIP baselines through the GitHub REST API with read-only
 #            scopes (delivery_flow.py collect) and hands a snapshot file to the next job as an artefact. It never
 #            fails the run: a failure is written into the snapshot and the report says the delivery data is missing.
-#   health   checks out the caller repository, builds the report with EIP's dependency-free default_report.py
-#            (headline, Delivery health and Repo hygiene scores, delivery flow, blockages, quality and stability and the
-#            file checks), or
+#   health   checks out the caller repository, saves one page of the report's earlier issues (their hidden blocks hold
+#            the numbers of earlier weeks, for the 4-week averages), builds the report with EIP's dependency-free
+#            default_report.py (headline, Delivery health and Repo hygiene scores with their trend, delivery flow, blockages,
+#            quality and stability and the file checks), or
 #            the caller's own report-command, opens an issue with the report as its body, posts one comment per
 #            category detail file, closes last week's report issue and uploads the week's numbers as the
 #            repo-health-week artefact (schema eip-repo-health-week, docs/repo-health-week.md).
@@ -21,8 +22,9 @@
 #   contents: read        checks out the repository and EIP (both jobs)
 #   pull-requests: read   lists pull requests, their sizes and timelines, and the changed files of merged pull requests (flow job only)
 #   actions: read         lists workflow runs (default branch, open pull requests, the CI pass rate, and the first attempt of each re-run) and reads
-#                         the EIP review results (<prefix>-run-summary artefacts) of merged pull requests (flow job only)
-#   issues: write         creates the label, opens the issue, posts the comments, closes last week's issue (health job only)
+#                         the EIP review results (<prefix>-run-summary artefacts) of merged pull requests and the default
+#                         branch's baselines (<prefix>-baseline artefacts) at the start and the end of the week (flow job only)
+#   issues: write         lists the report's earlier issues, creates the label, opens the issue, posts the comments, closes last week's issue (health job only)
 name: EIP Repo Health (Reusable)
 
 on:
@@ -73,7 +75,7 @@ on:
         default: false
         type: boolean
       review-artifact-prefix:
-        description: "The artifact-prefix of the EIP review workflow (1 to 80 letters, digits, '.', '_' or '-'). The report reads its <prefix>-run-summary artefacts of merged pull requests for the new EIP findings. Default eip, the review workflow's default."
+        description: "The artifact-prefix of the EIP review workflow (1 to 80 letters, digits, '.', '_' or '-'). The report reads its <prefix>-run-summary artefacts of merged pull requests for the new EIP findings, and its <prefix>-baseline artefacts of the default branch for the findings fixed there. Default eip, the review workflow's default."
         required: false
         default: eip
         type: string
@@ -252,10 +254,30 @@ jobs:
             --download "${RUNNER_TEMP}/eip-repo-health-flow-download" --sha256 "${SNAPSHOT_SHA256}" --size "${SNAPSHOT_SIZE}" \
             --out "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
 
+      # The 4-week averages of the two scores, and earlier weeks that the API data cannot show, come from the numbers
+      # that earlier reports stored in their own issues (one REST call). This step holds the job's token (issues: write),
+      # so it only saves the reply to a file outside the checkout; the next step, which has no token, is the only one
+      # that reads inside it. It always exits 0: without the file the report says the averages are not available.
+      - name: Save the earlier weekly reports
+        if: ${{ inputs.report-command == '' }}
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPO: ${{ github.repository }}
+          ISSUE_LABEL: ${{ inputs.issue-label }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          python3 -I "${EIP_DIR}/reporting/repo-health/delivery_flow.py" history --repository "${EIP_REPO}" \
+            --label "${ISSUE_LABEL}" --out "${RUNNER_TEMP}/eip-repo-health-history/issues.json"
+
       - name: Generate report (built-in generator)
         if: ${{ inputs.report-command == '' }}
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
+          ISSUE_LABEL: ${{ inputs.issue-label }}
           STUCK_AFTER_DAYS: ${{ inputs.stuck-after-days }}
           EXCLUDE_AUTHOR_REVIEWS: ${{ inputs.exclude-author-reviews }}
           DOCS_URL: ${{ github.server_url }}/${{ inputs.eip-repository }}/blob/${{ inputs.eip-ref }}/reporting/repo-health/README.md
@@ -267,6 +289,7 @@ jobs:
             --details-dir "${REPO_HEALTH_DETAILS_DIR}" \
             --flow-snapshot "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json" \
             --week-json "${RUNNER_TEMP}/eip-repo-health/repo-health-week.json" \
+            --history "${RUNNER_TEMP}/eip-repo-health-history/issues.json" --issue-label "${ISSUE_LABEL}" \
             --stuck-after-days "${STUCK_AFTER_DAYS}" \
             --docs-url "${DOCS_URL}" "${extra[@]+"${extra[@]}"}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
 
