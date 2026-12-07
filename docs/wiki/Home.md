@@ -68,3 +68,13 @@ The policy is YAML. The base file is [review-host/policy/policy.yml](../../revie
 ## Capabilities that are planned
 
 Planned work is listed in the [roadmap](../roadmap.md), and pages mark it as planned wherever it matters. The leadership dashboard across repositories is delivered: see [Dashboard aggregate](../dashboard-aggregate.md).
+
+## Where these pages come from
+
+The folder [docs/wiki](.) in the repository is the source of this wiki. The Wiki tab is a published copy: the workflow [`eip-wiki-publish.yml`](../../.github/workflows/eip-wiki-publish.yml) copies `docs/wiki` to it after every merge to `master` that changes `docs/wiki`. It can also be run by hand from the Actions tab, but only a run on `master` publishes; a run started from another branch is skipped, so the Wiki tab always shows `master`. Each publish overwrites every page and deletes pages that `docs/wiki` no longer has, so an edit made in the Wiki tab is lost. To change a page, open a pull request that changes `docs/wiki`.
+
+When the pages are copied, a link to another wiki page becomes the page name without `.md` (the page name matches in any letter case, with a warning in the run log when the case differs), and a link to any other file or folder of the repository, relative or starting with `/`, becomes a full link to it on `master`. The `?query` and `#anchor` parts of a link are kept. Links in code blocks and inline code are left as written. The menu beside each page (`_Sidebar.md`) is built from the page list unless `docs/wiki` has its own. A page in `docs/wiki` that is a symbolic link (a file that only points at another file) stops the publish. Each wiki commit names the repository commit it was published from.
+
+Some links are not rewritten and may not work in the Wiki tab: links written in HTML (`<a href>`, `<img src>`), links that span more than one line, link targets that hold a space or a `)` without `<...>` around them, and links inside inline code written with two or more backticks. Use Markdown links on one line in `docs/wiki`.
+
+GitHub creates the wiki's own git repository only when its first page is saved. If the workflow fails with "The wiki repository could not be cloned", check that Wikis is turned on in the repository's Settings, under Features. Then open the Wiki tab, click "Create the first page", save any text, and rerun the workflow.

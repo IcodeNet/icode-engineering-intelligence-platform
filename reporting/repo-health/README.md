@@ -24,7 +24,7 @@ The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality 
      contents: read      # check out the repository
      pull-requests: read # read pull requests for the delivery flow and blockages
      actions: read       # read workflow runs and EIP review results: CI pass rate, flaky runs, findings
-     issues: write       # read earlier reports for the trends, open this week's issue, close last week's
+     issues: write       # create the label, open this week's issue, close last week's (the first release after 1.9.0 also reads earlier reports for the trends)
 
    jobs:
      repo-health:
@@ -437,7 +437,7 @@ Every input except `eip-ref` is optional.
 | `stuck-after-days` | `5` | An open pull request older than this many days is listed as stuck, and so is a dependency update. A whole number from 1 to 90. |
 | `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). A slow pattern can hold the job until it times out. |
 | `exclude-author-reviews` | `false` | Leave out reviews and verdict comments from the pull request author's own account. |
-| `not-applicable` | `default` | Which file checks are [not applicable](#not-applicable-checks), so they neither count nor cost points in Repo hygiene: `default` (LICENSE and CODEOWNERS in a private repository), `none`, or check ids from the fixed list, separated by commas, for example `license,codeowners`. Any other value stops the report job. Used by the built-in generator only. |
+| `not-applicable` | `default` | Which file checks are [not applicable](#not-applicable-checks), so they neither count nor cost points in Repo hygiene: `default` (LICENSE and CODEOWNERS in a private repository), `none`, or check ids from the fixed list, separated by commas, for example `license,codeowners`. Any other value stops the report job. Used by the built-in generator only. Needs the first release after 1.9.0; with 1.9.0, leave it out, because GitHub refuses a call that passes an input the called workflow does not have. |
 | `review-artifact-prefix` | `eip` | The `artifact-prefix` of your EIP review workflow. The report reads the `<prefix>-run-summary` artefacts for the new EIP findings and the `<prefix>-baseline` artefacts for the findings fixed on the default branch; see [Quality and stability](#quality-and-stability). 1 to 80 letters, digits, `.`, `_` or `-`. |
 | `dry-run` | `false` | Build the report and write it to the job summary, and upload it with the week's numbers as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
 
@@ -488,6 +488,8 @@ To run the built-in generator locally:
     python3 default_report.py --repo PATH --flow-snapshot /tmp/snapshot.json --week-json /tmp/repo-health-week.json \
       [--history /tmp/history.json] [--issue-label repo-health] [--stuck-after-days N] [--exclude-author-reviews] \
       [--not-applicable SETTING]
+
+`--api-budget N` is the most GitHub REST API calls that `collect` makes in one run. The default is 400 (300 in 1.9.0; 400 needs the first release after 1.9.0). A value under 10 is raised to 10 and a value over 900 is lowered to 900; both limits are set in [`delivery_flow.py`](delivery_flow.py). When the budget runs out, the report says which numbers are incomplete (see the codes that end in `budget` under [Incomplete codes](../../docs/repo-health-week.md#incomplete-codes)).
 
 ### Sample output
 

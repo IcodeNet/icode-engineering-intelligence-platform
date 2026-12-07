@@ -117,6 +117,14 @@ After each release candidate tag, run the `EIP live verify` workflow with `-f ch
 
 A pre-release tag (`vX.Y.Z-rc.1`) uses its own section, or an `[Unreleased]` section that names that exact version; otherwise it gets generated notes. The release commit renames the `[Unreleased]` heading to `## [X.Y.Z]` (without a date), drops the "becomes" sentence and adds an empty `[Unreleased]` section above it. The release candidate and the release are both tagged on that commit, so the release candidate has no section of its own and gets generated notes. Relative `docs/...` links in the notes are rewritten to absolute links at the tag, so they resolve on the release page.
 
+The release commit also removes every note that says a part "needs the first release after" the previous release, because the release it makes contains that part. Reword each note to name the new release, for example "needs X.Y.Z or later", or drop it where every supported release has the part. With 1.9.0 as the previous release, this lists the notes (replace `1\.9\.0` with the previous release):
+
+```bash
+grep -rnE "first (EIP )?release after 1\.9\.0" --include='*.md' --include='*.yml' --include='*.py' --exclude=CHANGELOG.md .
+```
+
+The release commit is ready when the command prints nothing.
+
 ## Cut a release
 
 The `EIP cut release` workflow (`.github/workflows/cut-release.yml`) creates a version tag on a commit of `master` once the owner approves it. The tag push starts the release workflow. An agent or a person starts it from `master` with the tag and the full commit SHA:
@@ -196,7 +204,7 @@ These steps need repository settings or an approval in the `release` environment
 
 1. **Tag ruleset.** Create a ruleset for the tag pattern `v*` that restricts creation, update and deletion, with the repository admin role on the bypass list. A pushed version tag then cannot be moved or deleted.
    For [Cut a release](#cut-a-release), the release App is on the bypass list too; see [Set up the release App and environment](#set-up-the-release-app-and-environment).
-2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading) whose `EIP CI` run is green, start [Cut a release](#cut-a-release) for a tag with a suffix on it, and approve the run in the `release` environment:
+2. **Release candidate.** Choose the release commit on the default branch (the one that carries the `## [X.Y.Z]` heading and no "needs the first release after" note; see [Changelog](#changelog)) whose `EIP CI` run is green, start [Cut a release](#cut-a-release) for a tag with a suffix on it, and approve the run in the `release` environment:
 
    ```bash
    gh workflow run cut-release.yml --repo IcodeNet/icode-engineering-intelligence-platform --ref master \
