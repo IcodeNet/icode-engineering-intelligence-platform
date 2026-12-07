@@ -85,10 +85,10 @@ class ControlListTests(unittest.TestCase):
         self.assertNotIn("upgrade", ids(facts(actions__appToken="true")))  # only the boolean true counts
 
     def test_patterns_and_unlisted_providers_are_not_offered(self):
-        clean = facts(policy__ai__allowedProviders=["anthropic", "acme-llm", "ollama"], policy__ai__model=MISSING,
+        clean = facts(policy__ai__allowedProviders=["anthropic", "acme-llm", "openai"], policy__ai__model=MISSING,
                       policy__ai__allowedModels=["*", "gpt-4o*", "acme-model-small", "bad name", "x--y", "a" * 65])
         offered = ids(clean)
-        self.assertIn("ai-provider=ollama", offered)
+        self.assertIn("ai-provider=openai", offered)
         self.assertNotIn("ai-provider=acme-llm", offered)  # not a provider EIP knows
         self.assertFalse([c for c in offered if c.startswith("ai-model=")])
 
@@ -176,7 +176,9 @@ class ControlListTests(unittest.TestCase):
         self.assertIn("0.00 USD (the change sent is cut to its first 500 characters)", zero)
         self.assertNotIn("this amount: 0.00 USD (no AI call is made)", zero)
         self.assertIn("this amount: unknown (the value could not be read)",
-                      ctl.render_body(facts(policy__ai__costBudgetPerRun="0.10")))
+                      ctl.render_body(facts(policy__ai__costBudgetPerRun="ten cents")))
+        # a quoted number counts as that number
+        self.assertIn("this amount: 0.10 USD.", ctl.render_body(facts(policy__ai__costBudgetPerRun="0.10")))
 
     def test_one_box_per_on_off_setting(self):
         for key in ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details"):
@@ -224,6 +226,25 @@ class ControlListTests(unittest.TestCase):
         self.assertIn("ai-model=acme-model-large", ids(facts(policy__ai__provider="azure-openai",
                                                             policy__ai__allowedProviders=["azure-openai"])))
         self.assertIs(facts(policy__deploymentSecret="yes")["policy"]["deploymentSecret"], False)
+
+    def test_providers_that_need_a_model_are_not_offered_without_one(self):
+        # without ai.model reviews use gpt-4o, which anthropic, ollama and openai-compatible refuse
+        clean = facts(policy__ai__provider="openai", policy__ai__model=MISSING,
+                      policy__ai__allowedProviders=["openai", "anthropic", "ollama", "openai-compatible", "azure-openai"])
+        self.assertEqual([c for c in ids(clean) if c.startswith("ai-provider=")], ["ai-provider=azure-openai"])
+        body = ctl.render_body(clean)
+        self.assertIn("- Not offered: `anthropic`, `ollama`, `openai-compatible`, because the policy names no AI model, so "
+                      "reviews would use `gpt-4o`, the policy reader's default", body)
+        self.assertIn("(provider-needs-model)", body)
+        self.assertEqual(ctl.pairing_problem(clean, "ai-provider", "anthropic"), "provider-needs-model")
+        self.assertIsNone(ctl.pairing_problem(clean, "ai-provider", "azure-openai"))
+
+    def test_a_quoted_cost_counts_as_that_amount(self):
+        clean = facts(policy__ai__maxCostPerRun="0.10")
+        self.assertEqual(clean["policy"]["ai"]["maxCostPerRun"], 0.10)
+        self.assertNotIn("ai-max-cost=0.10", ids(clean))  # never a box that writes the same amount again
+        self.assertIn("ai-max-cost=0.25", ids(clean))
+        self.assertIsNone(facts(policy__ai__maxCostPerRun="0.10 USD")["policy"]["ai"]["maxCostPerRun"])
 
     def test_gating_box_names_the_threshold_and_the_input(self):
         text = dict(ctl.controls(facts()))["gate-advisory=off"]

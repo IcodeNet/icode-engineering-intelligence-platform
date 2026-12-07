@@ -46,7 +46,12 @@
       "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details|ai\\.provider|ai\\.model|ai\\.maxCostPerRun)$"
     },
     "value": {
-      "description": "The value the pull request writes to the key: true or false (a boolean) for the on and off boxes, the provider or model name (a string) for ai.provider and ai.model, and the amount (a number) for ai.maxCostPerRun."
+      "description": "The value the pull request writes to the key: a boolean for ai.enabled, gate.advisoryOnly, gate.newFindingsOnly and dashboard.details, a string (the provider or the exact model name) for ai.provider and ai.model, and a number (the amount per run in the policy's cost currency) for ai.maxCostPerRun. The allOf rules below tie the type to setting.",
+      "type": [
+        "boolean",
+        "string",
+        "number"
+      ]
     },
     "policyFile": {
       "description": "Repository-relative path of the policy file the pull request changes, for example .github/eip/policy.yml.",
@@ -76,5 +81,70 @@
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "setting"
+        ],
+        "properties": {
+          "setting": {
+            "description": "The keys this rule covers.",
+            "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details)$"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "value": {
+            "description": "The type of value for these keys.",
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "setting"
+        ],
+        "properties": {
+          "setting": {
+            "description": "The keys this rule covers.",
+            "pattern": "^(ai\\.provider|ai\\.model)$"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "value": {
+            "description": "The type of value for these keys.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "setting"
+        ],
+        "properties": {
+          "setting": {
+            "description": "The keys this rule covers.",
+            "pattern": "^ai\\.maxCostPerRun$"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "value": {
+            "description": "The type of value for these keys.",
+            "type": "number"
+          }
+        }
+      }
+    }
+  ]
 }

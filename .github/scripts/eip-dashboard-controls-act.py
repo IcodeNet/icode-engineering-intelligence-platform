@@ -363,6 +363,13 @@ def _branch_prefix(setting):
     return "%s%s-%s-" % (BRANCH_PREFIX, setting.split("=")[0], target_slug(setting))
 
 
+def is_branch_of(setting, ref):
+    """True only for the branch of this exact box on some day: the prefix, then a date and nothing else. A prefix match
+    alone would let `openai` match `openai-compatible`, or a crafted model name match another model's branch."""
+    return isinstance(ref, str) and re.fullmatch(re.escape(_branch_prefix(setting)) + r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+                                                 ref) is not None
+
+
 def setting_title(setting, facts=None):
     """The short title of a setting box, for the reply and the pull request."""
     control, target = setting.split("=")
@@ -404,7 +411,7 @@ def offered_check(setting, facts):
         return "setting-locked"
     control, target = setting.split("=")
     if control in ("ai-provider", "ai-model"):
-        pairing = ctl.pairing_problem(clean, control)
+        pairing = ctl.pairing_problem(clean, control, target)
         if pairing:
             return pairing
         allowed = policy["ai"]["allowedProviders" if control == "ai-provider" else "allowedModels"] or []
@@ -435,10 +442,9 @@ def _current_words(setting, facts):
 def existing_pull(gh, repo, setting):
     """The open pull request of the same control and target that the github-actions app opened from this repository,
     as a dict, or None."""
-    prefix = _branch_prefix(setting)
     for pull in gh.pages("/repos/%s/pulls?state=open" % repo):
         head = pull.get("head") or {}
-        if (str(head.get("ref") or "").startswith(prefix) and (head.get("repo") or {}).get("full_name") == repo
+        if (is_branch_of(setting, head.get("ref")) and (head.get("repo") or {}).get("full_name") == repo
                 and (pull.get("user") or {}).get("login") == status.BOT_LOGIN):
             return pull
     return None
@@ -545,10 +551,12 @@ def _pairing_note(env, setting, facts):
     control, target = setting.split("=")
     ai = ctl.clean_facts(facts)["policy"]["ai"]
     if control == "ai-provider":
-        return ["", "Note: the policy names no AI model, so the provider `%s` uses its own default model; if "
-                    "`ai.allowedModels` does not allow that model, AI review is skipped (it never blocks a merge). The "
-                    "review workflow must also pass that provider's key secret (see [AI providers](%s)); without it, "
-                    "AI review is skipped." % (target, eip_doc(env, "docs/ai-providers.md#workflow-secrets"))]
+        return ["", "Note: the policy names no model, so reviews use `gpt-4o`, the policy reader's default ([Default "
+                    "model](%s)); set `ai.model` if `%s` does not serve it. If `ai.allowedModels` does not allow "
+                    "`gpt-4o`, AI review is skipped (it never blocks a merge). The review workflow must also pass that "
+                    "provider's key secret ([Workflow secrets](%s)); without it, AI review is skipped." % (
+                        eip_doc(env, "docs/ai-providers.md#azure-openai"), target,
+                        eip_doc(env, "docs/ai-providers.md#workflow-secrets"))]
     if control == "ai-model":
         return ["", "Note: EIP offered this model because `ai.allowedProviders` lists only the provider `%s`, the one "
                     "in use, so the model is for that provider. Check that `%s` serves the model `%s` before you "

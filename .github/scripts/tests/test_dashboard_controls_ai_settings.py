@@ -108,8 +108,24 @@ class SlugTests(unittest.TestCase):
             result = subprocess.run(["git", "check-ref-format", "refs/heads/" + branch], capture_output=True)
             self.assertEqual(result.returncode, 0, branch)
         self.assertEqual(act.branch_name("ai-max-cost=0.25", DAY), "eip-controls/ai-max-cost-0-25-%s" % DAY)
-        # a replay prefix of one model never matches the branch of another
-        self.assertFalse(branches[1].startswith(act._branch_prefix("ai-model=" + names[0])))
+        # a replay match of one box never takes the branch of another
+        self.assertTrue(act.is_branch_of("ai-model=" + names[0], branches[0]))
+        self.assertFalse(act.is_branch_of("ai-model=" + names[0], branches[1]))
+
+    def test_openai_never_matches_openai_compatible_and_a_crafted_name_never_matches_another_model(self):
+        self.assertFalse(act.is_branch_of("ai-provider=openai", act.branch_name("ai-provider=openai-compatible", DAY)))
+        self.assertTrue(act.is_branch_of("ai-provider=openai", act.branch_name("ai-provider=openai", DAY)))
+        crafted = "foo-%s-x" % act.hashlib.sha256(b"foo").hexdigest()[:10]
+        crafted_branch = act.branch_name("ai-model=" + crafted, DAY)
+        self.assertTrue(crafted_branch.startswith(act._branch_prefix("ai-model=foo")))  # what a prefix match would take
+        self.assertFalse(act.is_branch_of("ai-model=foo", crafted_branch))
+        open_pull = {"number": 3, "state": "open", "html_url": "https://github.com/%s/pull/3" % REPO,
+                     "head": {"ref": crafted_branch, "repo": {"full_name": REPO}}, "user": {"login": "github-actions[bot]"}}
+        self.assertIsNone(act.existing_pull(FakeGitHub(pulls=[open_pull]), REPO, "ai-model=foo"))
+        compatible = dict(open_pull, head={"ref": act.branch_name("ai-provider=openai-compatible", DAY),
+                                           "repo": {"full_name": REPO}})
+        self.assertIsNone(act.existing_pull(FakeGitHub(pulls=[compatible]), REPO, "ai-provider=openai"))
+        self.assertFalse(act.is_branch_of("ai-provider=openai", act.branch_name("ai-provider=openai", DAY) + "-x"))
 
 
 class EditTests(unittest.TestCase):
@@ -126,6 +142,18 @@ class EditTests(unittest.TestCase):
                          [("  maxCostPerRun: 0.25", "  maxCostPerRun: 0.50")])
         out = editor.set_value(POLICY, "ai", "provider", "ollama", False, load)
         self.assertIn('  provider: "ollama"   # the approved provider\n', out)
+
+    def test_a_quoted_current_cost_equal_to_the_preset_is_no_change(self):
+        quoted = POLICY.replace("  maxCostPerRun: 0.25", '  maxCostPerRun: "0.10"')
+        with self.assertRaises(editor.EditRefused) as caught:
+            editor.set_value(quoted, "ai", "maxCostPerRun", 0.1, False, load)
+        self.assertEqual(caught.exception.code, "no-change")
+        self.assertEqual(load(editor.set_value(quoted, "ai", "maxCostPerRun", 0.5, False, load))["ai"]["maxCostPerRun"],
+                         0.5)
+        facts = facts_with(maxCostPerRun="0.10")
+        gh = FakeGitHub(policy=quoted)
+        self.assertIn("(setting-not-offered)", reply_for(gh, "ai-max-cost=0.10", facts))
+        self.assertEqual(gh.commits, {})
 
     def test_no_change_and_a_value_that_is_not_one_word_are_refused(self):
         with self.assertRaises(editor.EditRefused) as caught:
@@ -152,12 +180,30 @@ class PullTests(unittest.TestCase):
         self.assertEqual((record["target"], record["value"], record["setting"]),
                          ("acme/model:v1.2", "acme/model:v1.2", "ai.model"))
         base.validate_record(self, record)
+
         pull = gh.pulls[0]
         self.assertEqual(pull["title"], 'EIP controls: use the AI model `acme/model:v1.2` (ai.model: "acme/model:v1.2")')
         self.assertIn("| `acme-model-small` | `acme/model:v1.2` (written as `\"acme/model:v1.2\"`) |", pull["body"])
         self.assertIn("Check that `anthropic` serves the model `acme/model:v1.2` before you merge.", pull["body"])
         self.assertIn("first 10 characters of a SHA-256 hash (a fingerprint) of the exact model name", pull["body"])
         self.assertIn("EIP opened [pull request #15]", reply)
+
+    def test_the_record_schema_ties_the_value_type_to_the_setting(self):
+        import importlib
+        try:
+            jsonschema = importlib.import_module("jsonschema")
+        except ImportError:
+            self.skipTest("jsonschema is not installed")
+        schema = json.loads((HERE.parents[2] / "schemas" / "controls-record.schema.json").read_text(encoding="utf-8"))
+        record = {"schema": "eip-controls-record", "schemaVersion": "1.0", "control": "ai-max-cost", "target": "0.25",
+                  "setting": "ai.maxCostPerRun", "value": 0.25, "policyFile": ".github/eip/policy.yml",
+                  "tickedBy": "acme-dev", "issue": 7, "run": 5150, "baseCommit": HEAD, "date": DAY}
+        jsonschema.validate(record, schema)
+        for setting, good, bad in (("ai.maxCostPerRun", 0.25, "0.25"), ("ai.model", "1.0", 1.0),
+                                   ("ai.provider", "openai", True), ("ai.enabled", True, "true")):
+            jsonschema.validate(dict(record, setting=setting, value=good), schema)
+            with self.assertRaises(jsonschema.ValidationError, msg=setting):
+                jsonschema.validate(dict(record, setting=setting, value=bad), schema)
 
     def test_a_cost_tick_names_the_currency_and_the_provisional_presets(self):
         gh = FakeGitHub(policy=POLICY)
@@ -171,14 +217,25 @@ class PullTests(unittest.TestCase):
 
     def test_a_provider_tick_without_a_named_model(self):
         policy = POLICY.replace("  model: 'acme-model-small'  # chosen by the platform team\n", "").replace(
-            "allowedProviders: [anthropic]", "allowedProviders: [anthropic, ollama]")
-        facts = facts_with(model=None, allowedProviders=["anthropic", "ollama"])
+            "allowedProviders: [anthropic]", "allowedProviders: [anthropic, openai]")
+        facts = facts_with(model=None, allowedProviders=["anthropic", "openai"])
         gh = FakeGitHub(policy=policy)
-        reply = reply_for(gh, "ai-provider=ollama", facts)
+        reply = reply_for(gh, "ai-provider=openai", facts)
         self.assertIn("EIP opened [pull request #15]", reply)
-        self.assertEqual(load(gh.files()[".github/eip/policy.yml"])["ai"]["provider"], "ollama")
-        self.assertIn("uses its own default model", gh.pulls[0]["body"])
-        self.assertIn("docs/ai-providers.md#workflow-secrets", gh.pulls[0]["body"])
+        self.assertEqual(load(gh.files()[".github/eip/policy.yml"])["ai"]["provider"], "openai")
+        body = gh.pulls[0]["body"]
+        self.assertIn("the policy names no model, so reviews use `gpt-4o`, the policy reader's default ([Default model]"
+                      "(https://github.com/acme-co/eip/blob/%s/docs/ai-providers.md#azure-openai)); set `ai.model` if "
+                      "`openai` does not serve it." % ("e" * 40), body)
+        self.assertIn("docs/ai-providers.md#workflow-secrets", body)
+
+    def test_providers_that_need_a_model_are_refused_without_one(self):
+        for target in ("anthropic", "ollama", "openai-compatible"):
+            facts = facts_with(provider="openai", model=None, allowedProviders=["openai", target])
+            gh = FakeGitHub(policy=POLICY)
+            reply = reply_for(gh, "ai-provider=" + target, facts)
+            self.assertIn("(provider-needs-model)", reply, target)
+            self.assertEqual([c for c in gh.calls if c[0] != "GET"], [], target)
 
     def test_pairs_that_cannot_be_checked_are_refused_in_plain_words(self):
         cases = (

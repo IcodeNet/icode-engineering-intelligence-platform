@@ -39,6 +39,7 @@ REF = re.compile(r"[A-Za-z0-9._/-]{1,255}", re.ASCII)
 SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?", re.ASCII)
 POLICY_PATH = re.compile(r"[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,9}\.ya?ml", re.ASCII)
 CURRENCY = re.compile(r"[A-Z]{3}", re.ASCII)
+AMOUNT_TEXT = re.compile(r"[0-9]{1,7}(\.[0-9]{1,6})?", re.ASCII)
 CONTROL_ID = re.compile(r"[a-z]+(?:-[a-z]+)*(?:=" + NAME.pattern + r")?", re.ASCII)
 CONTROL_LINE = re.compile(r"- \[( |x|X)\] ([ -~]+?) <!-- eip-control:(" + CONTROL_ID.pattern + r") -->", re.ASCII)
 PROVIDERS = ("azure-openai", "openai", "openai-compatible", "anthropic", "ollama")  # docs/ai-providers.md
@@ -66,6 +67,9 @@ PAIRING_WORDS = {
     "provider-endpoint-unchecked": "the policy sets an endpoint (`ai.baseUrl`) for the current provider, and EIP "
                                    "cannot tell whether it works with another provider; change them together by pull "
                                    "request",
+    "provider-needs-model": "the policy names no AI model, so reviews would use `gpt-4o`, the policy reader's default, "
+                            "and this provider refuses to run without a model of its own; set `ai.model` and the "
+                            "provider together by pull request",
     "model-provider-unchecked": "models are offered only when the policy sets the provider (`ai.provider`) and "
                                 "`ai.allowedProviders` lists exactly that one provider, because EIP cannot tell which "
                                 "provider serves each model in `ai.allowedModels`",
@@ -123,6 +127,10 @@ def _is_locked(key, locked):
 
 
 def _amount(value):
+    """A number from 0 to a million; a quoted number such as "0.10" counts as that number, so no box offers to write
+    the same amount again."""
+    if isinstance(value, str) and AMOUNT_TEXT.fullmatch(value.strip()):
+        value = float(value.strip())
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 10 ** 6:
         return None
     return float(value)
@@ -294,14 +302,22 @@ def config_offered(facts):
     return policy["readable"] and policy["path"] is not None and policy["source"] == "base"
 
 
-def pairing_problem(facts, control):
-    """The code of PAIRING_WORDS that keeps a provider or model box from being offered, or None."""
+# The providers that refuse the policy reader's default model (`gpt-4o`) and need `ai.model` set (ModelProblem in
+# review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs).
+NEEDS_MODEL = ("anthropic", "ollama", "openai-compatible")
+
+
+def pairing_problem(facts, control, target=None):
+    """The code of PAIRING_WORDS that keeps a provider or model box (for target, when given) from being offered, or
+    None."""
     policy, ai = facts["policy"], facts["policy"]["ai"]
     if control == "ai-provider":
         if ai["model"] is not None:
             return "provider-model-unchecked"
         if ai["baseUrlSet"]:
             return "provider-endpoint-unchecked"
+        if target in NEEDS_MODEL:
+            return "provider-needs-model"
     if control == "ai-model":
         allowed = [p.lower() for p in ai["allowedProviders"] or []]
         if ai["provider"] is None or allowed != [ai["provider"]]:
@@ -337,7 +353,8 @@ def config_controls(facts):
                   "a merge.",
                   "Turn AI review off: the next reviews make no AI call and cost nothing.")
     if not pairing_problem(facts, "ai-provider"):
-        out += _list_choices("ai-provider", ai["allowedProviders"], ai["provider"],
+        providers = [p for p in ai["allowedProviders"] or [] if not pairing_problem(facts, "ai-provider", p)]
+        out += _list_choices("ai-provider", providers, ai["provider"],
                              "Use the AI provider `%s` (allowed by the policy's `ai.allowedProviders` list).")
     if not pairing_problem(facts, "ai-model"):
         out += _list_choices("ai-model", ai["allowedModels"], ai["model"],
@@ -440,6 +457,11 @@ def settings_lines(facts):
         if code and not (control == "ai-model" and ai["allowedModels"] is None) \
                 and not (control == "ai-provider" and not ai["allowedProviders"]):
             lines.append("- %s: %s (%s)." % (what, PAIRING_WORDS[code], code))
+    held = [p for p in ai["allowedProviders"] or [] if p != ai["provider"]
+            and pairing_problem(facts, "ai-provider", p) == "provider-needs-model"]
+    if held and not pairing_problem(facts, "ai-provider"):
+        lines.append("- Not offered: %s, because %s (provider-needs-model)." % (
+            ", ".join("`%s`" % p for p in held), PAIRING_WORDS["provider-needs-model"]))
     if policy["advisoryOnlyInput"]:
         lines.append("- The review caller sets the `advisory-only` workflow input (default true), which keeps every "
                      "run advisory whatever the policy says; a box here cannot change it.")

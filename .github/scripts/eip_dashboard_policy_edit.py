@@ -252,6 +252,17 @@ def _edit_lines(lines, section, key, value, may_add_section):
     return lines[:last + 1] + ["%s%s: %s" % (" " * indent, key, _literal(value))] + lines[last + 1:]
 
 
+def _same(current, value):
+    """True when the current value already is the value: the same type and value, or, for an amount, a number or a
+    quoted number (such as "0.10") equal to it."""
+    if isinstance(value, float) and not isinstance(current, bool):
+        try:
+            return abs(float(str(current).strip()) - value) < 1e-9
+        except ValueError:
+            return False
+    return type(current) is type(value) and current == value
+
+
 def _effective_check(before, after, section, key, value, effective):
     """effective(layer) is the policy reviews use with that repository layer; it must change in section.key only."""
     try:
@@ -290,8 +301,7 @@ def set_value(text, section, key, value, may_add_section, load_yaml_map, effecti
         raise EditRefused("section-not-a-map")
     if current is None and not may_add_section:
         raise EditRefused("section-missing")
-    if isinstance(current, dict) and key in current and current[key] == value \
-            and type(current[key]) is type(value):
+    if isinstance(current, dict) and key in current and _same(current[key], value):
         raise EditRefused("no-change")
     lines = text.replace("\r\n", "\n").split("\n")
     edited = newline.join(_edit_lines(lines, section, key, value, may_add_section))

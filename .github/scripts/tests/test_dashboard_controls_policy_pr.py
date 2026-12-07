@@ -162,7 +162,8 @@ def validate_record(case, record):
     except ImportError:
         return
     jsonschema.validate(record, schema)
-    for bad in ({"setting": "ai.baseUrl"}, {"run": "5150"}, {"tickedBy": "acme dev"}, {"control": "ai-base-url"}, {"target": "a b"}):
+    for bad in ({"setting": "ai.baseUrl"}, {"run": "5150"}, {"tickedBy": "acme dev"}, {"control": "ai-base-url"}, {"target": "a b"},
+                {"value": "true"} if isinstance(record["value"], bool) else {"value": True}):
         with case.assertRaises(jsonschema.ValidationError, msg=bad):
             jsonschema.validate(dict(record, **bad), schema)
 

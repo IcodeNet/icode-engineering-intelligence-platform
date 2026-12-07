@@ -18,6 +18,8 @@ facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 SUPPORTED = {"$schema", "$id", "$defs", "$ref", "$comment", "title", "description", "type", "properties", "required", "items",
              "additionalProperties", "const", "pattern", "format"}
+# Schemas that no .NET contract test reads, validated only with a full JSON Schema validator, may also use these keywords.
+PYTHON_ONLY = {"controls-record.schema.json": {"allOf", "if", "then"}}
 
 
 def walk(schema, path):
@@ -62,7 +64,8 @@ class ArtefactSchemaStructureTests(unittest.TestCase):
             data = json.loads(path.read_text(encoding="utf-8"))
             for where, node in walk(data, "$"):
                 with self.subTest(schema=path.name, at=where):
-                    unknown = [k for k in node if k not in SUPPORTED and not k.startswith("x-")]
+                    allowed = SUPPORTED | PYTHON_ONLY.get(path.name, set())
+                    unknown = [k for k in node if k not in allowed and not k.startswith("x-")]
                     if "$ref" in node:
                         unknown += [k for k in node if k not in ("$ref", "description", "title", "$comment")]
                     self.assertEqual(unknown, [], "the .NET contract tests read only the keywords in SUPPORTED")
