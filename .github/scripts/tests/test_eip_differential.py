@@ -1,6 +1,6 @@
 """Offline tests for eip-differential.py: the comparison of the released review's findings with the pull request's own.
 
-Covered: matching by version 2 fingerprint in both directions, suppressed and fingerprint-less findings, missing, oversized
+Covered: matching by version 2 fingerprint in both directions, suppressed, AI review, configuration-note and fingerprint-less findings, missing, oversized
 and malformed files, hostile values (Markdown, HTML, mentions, workflow commands, bad paths, lines and severities), the list
 caps of the Markdown and JSON summaries, the plain-words rendering, and the fetch mode's lookup, wait and notices with a fake
 GitHub client.
@@ -84,6 +84,30 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(s["counts"]["notComparedReleased"], 2)
         self.assertEqual(s["counts"]["notComparedCandidate"], 1)
         self.assertEqual([i["fingerprint"] for i in s["onlyCandidate"]], [fp(1)])
+
+    def test_ai_review_findings_are_left_out_on_both_sides(self):
+        ai = finding(5, rule="AI-Security", sourcePlugin="AICodeReview")
+        by_rule = finding(6, rule="AI-General")
+        by_plugin = finding(7, rule="Correctness", sourcePlugin="aicodereview")
+        stub = finding(8, rule="Reasoning", sourcePlugin="ReasoningStub")
+        s = self.run_compare([finding(1), ai, by_rule, stub], [finding(1), by_plugin])
+        self.assertEqual((s["counts"]["released"], s["counts"]["candidate"], s["counts"]["both"]), (1, 1, 1))
+        self.assertEqual((s["counts"]["onlyReleased"], s["counts"]["onlyCandidate"]), (0, 0))
+        self.assertEqual((s["counts"]["notComparedReleased"], s["counts"]["notComparedCandidate"]), (0, 0))
+        # A deterministic rule whose name merely contains "AI" is still compared.
+        s = self.run_compare([finding(2, rule="EmailAIConfig", sourcePlugin="SecretScan")], [])
+        self.assertEqual(s["counts"]["onlyReleased"], 1)
+        self.assertIn("AI review findings and EIP configuration notes are not compared", diff.render_markdown(s))
+
+    def test_configuration_notes_are_left_out_on_both_sides(self):
+        key_note = finding(5, rule="EIP-Config", file=None, line=None, severity="Info")
+        by_id = {"Id": "EIP-Config", "Rule": None, "severity": "Info", "fingerprintV2": fp(6), "IsSuppressed": False}
+        s = self.run_compare([finding(1)], [finding(1), key_note, by_id])
+        self.assertEqual((s["counts"]["released"], s["counts"]["candidate"], s["counts"]["both"]), (1, 1, 1))
+        self.assertEqual((s["counts"]["onlyCandidate"], s["counts"]["notComparedCandidate"]), (0, 0))
+        # Another rule from the host is still compared.
+        s = self.run_compare([finding(2, rule="EIP-ConfigX")], [])
+        self.assertEqual(s["counts"]["onlyReleased"], 1)
 
     def test_title_link_and_severity_come_from_the_catalogue_and_fixed_words(self):
         s = self.run_compare([finding(1, rule="SecretScan", severity="Blocker")], [])
