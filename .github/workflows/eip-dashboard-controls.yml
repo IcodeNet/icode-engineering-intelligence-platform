@@ -146,9 +146,10 @@ jobs:
   act:
     name: Dashboard controls act
     needs: check
-    # always(), so a check job that passed its checks but failed to read the facts (outcome go) still gets a reply.
+    # !cancelled(), so a check job that passed its checks but failed to read the facts (outcome go) still gets a reply,
+    # while a cancelled run never starts a workflow.
     if: >-
-      ${{ always()
+      ${{ !cancelled()
       && (needs.check.outputs.outcome == 'refuse'
       || needs.check.outputs.outcome == 'act'
       || needs.check.outputs.outcome == 'go') }}

@@ -1,6 +1,7 @@
 """Structure test for eip-dashboard-controls.yml (step 4, part 3, of docs/design/eip-dashboard-issue.md) and its caller
 template: called only, least-privilege permissions per job, no concurrency group, pinned actions, every value through
 env, EIP outside the workspace, and no checkout of the caller's repository."""
+import re
 import unittest
 from pathlib import Path
 
@@ -44,8 +45,13 @@ class WorkflowTests(unittest.TestCase):
         for part in ("github.event.action == 'edited'", "github.event.changes.body",
                      "github.event.issue.user.login == 'github-actions[bot]'", "github.event.sender.type == 'User'"):
             self.assertIn(part, condition)
-        self.assertIn("needs.check.outputs.outcome == 'refuse'", JOBS["act"]["if"])
-        self.assertIn("needs.check.outputs.outcome == 'act'", JOBS["act"]["if"])
+        condition = JOBS["act"]["if"]
+        self.assertEqual(sorted(re.findall(r"needs\.check\.outputs\.outcome == '([a-z]+)'", condition)),
+                         ["act", "go", "refuse"])
+        self.assertNotIn("!=", condition)
+        self.assertEqual(len(re.findall(r"needs\.check\.outputs\.outcome", condition)), 3)  # no other test of it
+        self.assertIn("!cancelled()", condition)  # a cancelled run never starts a workflow
+        self.assertNotIn("always()", condition)
 
     def test_values_through_env_only_and_actions_pinned(self):
         for job in JOBS.values():

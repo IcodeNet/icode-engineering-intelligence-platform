@@ -22,6 +22,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 - **Breaking: the repo health workflow needs two more permissions.** `eip-repo-health.yml` has a second job, `flow`, that reads the delivery data with `contents: read`, `pull-requests: read` and `actions: read` and hands a snapshot to the `health` job by artefact id, with its size and SHA-256 checked before it is read; `health` keeps `contents: read` and `issues: write` and makes no API call before it publishes. A caller that grants only `contents: read` and `issues: write` fails at startup, because GitHub checks every job of a called workflow against the caller's grant when the run starts. **Upgrade:** add `pull-requests: read` and `actions: read` to the `permissions:` of your repo health caller when you move its pin, as [`docs/repo-health-template.yml`](docs/repo-health-template.yml) shows.
 
+### Fixed
+
+- **EIP dashboard controls: safer replies when something fails.** The act job of `eip-dashboard-controls.yml` runs only when the run was not cancelled (`!cancelled()`), so a cancelled run never starts a workflow. When the current settings cannot be read, it replies only if a box went from unticked to ticked in the edit, read from the two bodies alone (and says "If you ticked a box, untick it and tick it again" when the list cannot be read), so an untick gets no reply. A network error while starting a workflow says the run may not have started and links the workflow's runs page. See [EIP dashboard controls](docs/dashboard-controls.md).
+
 ## [1.8.0]
 
 For what an adopter must or may change, see [Upgrade to 1.8](docs/upgrade-to-1.8.md).
