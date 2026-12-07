@@ -444,14 +444,47 @@ class PolicyPullTests(unittest.TestCase):
                       % DAY, reply)
         self.assertNotIn("EIP removed", reply)
 
-    def test_any_unexpected_error_still_gets_a_reply(self):
+    def test_an_error_on_a_setting_box_keeps_the_lines_of_started_workflows(self):
         class Exploding(FakeGitHub):
             def pages(self, path):
                 raise KeyError("boom")
-        reply = act.act(Exploding(), ENV, event(tick(BODY, "ai-enabled=on")), "act", "", [], "ai-enabled=on",
-                        copy.deepcopy(FACTS), DAY)
+        gh = Exploding()
+        gh.request = lambda m, u, b=None: ((200, {"workflow_runs": []}) if "/runs?" in u else
+                                           (200, {"workflow_run_id": 4242}) if u.endswith("/dispatches") else
+                                           FakeGitHub.request(gh, m, u, b))
+        reply = act.act(gh, ENV, event(tick(BODY, "rerun-health", "ai-enabled=on")), "act", "", ["rerun-health"],
+                        "ai-enabled=on", copy.deepcopy(FACTS), DAY)
         self.assertTrue(reply.startswith(act.REPLY_MARKER))
-        self.assertIn("EIP stopped with an unexpected error while acting on this edit", reply)
+        self.assertIn("EIP started [this run](https://github.com/%s/actions/runs/4242)" % REPO, reply)
+        self.assertIn("`acme-dev` ticked the setting box `ai-enabled=on`. EIP stopped with an unexpected error while "
+                      "acting on it", reply)
+        self.assertIn("[the controls workflow run](https://github.com/%s/actions/runs/5150)" % REPO, reply)
+
+    def test_an_error_while_creating_the_branch_removes_only_this_runs_branch(self):
+        branch = "eip-controls/ai-enabled-on-%s" % DAY
+        for other_run_first in (False, True):
+            gh = FakeGitHub()
+            real = gh.request
+
+            def lost_answer(method, url, body=None, gh=gh, real=real, other=other_run_first):
+                if method == "POST" and url.endswith("/git/refs"):
+                    if other:
+                        gh.refs[branch] = "d" * 40  # another run's branch, at another commit
+                    else:
+                        real(method, url, body)  # the branch is created, but the answer is lost
+                    raise act.urllib.error.URLError("connection reset")
+                return real(method, url, body)
+            gh.request = lost_answer
+            reply = reply_for(gh, "ai-enabled=on")
+            self.assertIn("EIP stopped with an unexpected error while creating the branch.", reply)
+            if other_run_first:
+                self.assertEqual(gh.refs, {branch: "d" * 40})
+                self.assertIn("points at another commit, so EIP left it alone", reply)
+                self.assertFalse(any(c[0] == "DELETE" for c in gh.calls))
+            else:
+                self.assertEqual(gh.refs, {})
+                self.assertIn("EIP removed the branch `%s` it had created." % branch, reply)
+            self.assertEqual(gh.pulls, [])
 
     def test_facts_without_the_policy_layers_are_refused(self):
         facts = copy.deepcopy(FACTS)

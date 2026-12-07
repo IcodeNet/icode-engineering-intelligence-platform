@@ -311,8 +311,10 @@ SETTING_REFUSALS = {
     "sender-unknown": "the person who ticked could not be read from the event",
     "run-unknown": "the id of this run could not be read, so no record file can be named",
     "branch-exists": "a branch for this tick was created by another run first",
-    "policy-layers-unreadable": "EIP could not read the EIP base policy and the organisation policy again, so it cannot "
-                                "check what the change does to the settings that reviews use",
+    "policy-layers-unreadable": "EIP could not read the EIP base policy and the organisation policy again, or could "
+                                "not carry them over to the step that checks the change (a value such as a date does "
+                                "not survive being saved as JSON), so it cannot check what the change does to the "
+                                "settings that reviews use",
 }
 
 
@@ -603,6 +605,26 @@ def _open_pull(gh, env, event, setting, facts, branch, files):
     return "%s %s %s" % (_refused(setting, "", why), remove_branch(gh, env, branch), see_run(env))
 
 
+def remove_own_branch(gh, env, branch, commit):
+    """After an error while creating the branch: reads the branch, and deletes it only when it points at this run's
+    commit (so a branch another run created is never touched)."""
+    try:
+        code, data = gh.request("GET", "/repos/%s/git/ref/heads/%s" % (env["EIP_REPO"],
+                                                                        urllib.parse.quote(branch, safe="/")))
+    except Exception:  # noqa: BLE001 - unknown state: name the branch for a person to check
+        code, data = None, None
+    if code == 404:
+        return "The branch `%s` was not created." % branch
+    sha = ((data or {}).get("object") or {}).get("sha") if code == 200 and isinstance(data, dict) else None
+    if sha == commit:
+        return remove_branch(gh, env, branch)
+    if code == 200:
+        return ("The branch `%s` exists but points at another commit, so EIP left it alone; it may belong to another "
+                "run of the same tick." % branch)
+    return ("EIP could not check whether the branch `%s` was created; if it exists and has no pull request, please "
+            "delete it." % branch)
+
+
 def remove_branch(gh, env, branch):
     """Deletes the branch this run created, and says so only when GitHub confirms it (HTTP status 204); otherwise names
     the branch for a person to delete."""
@@ -628,7 +650,11 @@ def _write_and_open(gh, env, event, setting, facts, day):
     commit = _commit(gh, repo, facts["head"], files, message)
     if commit is None:
         return "%s %s" % (_refused(setting, "", "EIP could not write the commit"), see_run(env))
-    code, _ = gh.request("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/heads/" + branch, "sha": commit})
+    try:
+        code, _ = gh.request("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/heads/" + branch, "sha": commit})
+    except Exception:  # noqa: BLE001 - the branch may exist without an answer; remove it only if it is this run's
+        return "%s %s %s" % (_refused(setting, "", "EIP stopped with an unexpected error while creating the branch"),
+                             remove_own_branch(gh, env, branch, commit), see_run(env))
     if code == 422:  # the branch exists: another run handled the same tick first
         earlier = _pull_of_branch(gh, repo, branch)
         where = (" See %s." % _pull_link(earlier)) if earlier else " See the branch %s." % _branch_link(env, branch)
@@ -675,9 +701,17 @@ def _not_acting_reply(env, event, outcome, code):
 
 
 def _setting_reply(gh, env, event, setting, facts, day):
-    if editor.change(setting):
-        return open_policy_pull(gh, env, event, setting, facts, day or _today())
-    return "`%s` ticked a setting. %s" % (sender_login(event) or "someone", setting_line(setting))
+    """The line of the setting box. An unexpected error here becomes this box's line only, so the lines of the
+    workflows already started, with their links, stay in the reply."""
+    try:
+        if editor.change(setting):
+            return open_policy_pull(gh, env, event, setting, facts, day or _today())
+        return "`%s` ticked a setting. %s" % (sender_login(event) or "someone", setting_line(setting))
+    except Exception as error:  # noqa: BLE001 - a person ticked the box and must hear back
+        print("::warning::the setting box stopped with %s" % type(error).__name__)
+        return ("`%s` ticked the setting box `%s`. EIP stopped with an unexpected error while acting on it, so it may "
+                "not have opened a pull request. %s Untick the box, then tick it again to retry."
+                % (sender_login(event) or "someone", setting, see_run(env)))
 
 
 def act(gh, env, event, outcome, code, controls, setting, facts=None, day=None):
