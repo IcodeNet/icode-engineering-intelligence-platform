@@ -355,6 +355,7 @@
           "why",
           "trigger",
           "links",
+          "linksNotShown",
           "weeksRunning",
           "earlierIssues"
         ],
@@ -387,21 +388,24 @@
             ],
             "properties": {
               "value": {
-                "description": "This week's value that met the threshold.",
-                "type": "number"
+                "description": "This week's value that met the threshold; null only for shorten-cycle-time when the median in working hours is not known.",
+                "type": [
+                  "number",
+                  "null"
+                ]
               },
               "threshold": {
                 "description": "The rule's threshold: the action triggers at this value or more (for fix-flaky-runs: over it; for reduce-ci-failures: under it).",
                 "type": "number"
               },
               "unit": {
-                "description": "What the value counts, in words: workflows, pull requests, failed runs, percent, reverts, findings, hours, dependency updates or points.",
+                "description": "What the value counts, in words: workflows, pull requests, failed runs, percent, reverts, findings, working hours (Monday to Friday, UTC), dependency updates or points.",
                 "type": "string"
               }
             }
           },
           "links": {
-            "description": "At most 5 links to the pull requests, runs or earlier report behind the number.",
+            "description": "At most 5 links to the pull requests, runs, earlier report or page behind the action.",
             "type": "array",
             "items": {
               "type": "object",
@@ -412,23 +416,24 @@
                 "url",
                 "workflow",
                 "where",
-                "pullRequest"
+                "pullRequest",
+                "title"
               ],
               "properties": {
                 "kind": {
-                  "description": "pull-request, run (a workflow run) or issue (an earlier weekly report).",
+                  "description": "pull-request, run (a workflow run), issue (an earlier weekly report) or doc (a page that explains the step, such as EIP's baseline decisions or Swarmia's cycle time benchmarks).",
                   "type": "string",
-                  "pattern": "^(pull-request|run|issue)$"
+                  "pattern": "^(pull-request|run|issue|doc)$"
                 },
                 "number": {
-                  "description": "The pull request or issue number; null for a run.",
+                  "description": "The pull request or issue number; null for a run or a doc.",
                   "type": [
                     "integer",
                     "null"
                   ]
                 },
                 "url": {
-                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text.",
+                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text; for a doc, a fixed link of EIP's own.",
                   "type": "string",
                   "pattern": "^https://"
                 },
@@ -452,9 +457,20 @@
                     "integer",
                     "null"
                   ]
+                },
+                "title": {
+                  "description": "For a doc: what the page explains, in plain words; otherwise null.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
+          },
+          "linksNotShown": {
+            "description": "How many more pull requests or runs are behind the number than the links show; the issue says \"and N more under <section>\".",
+            "type": "integer"
           },
           "weeksRunning": {
             "description": "1, or how many weeks running the action has been recommended: this week plus each earlier week in a row, back from 1 week ago, whose stored report (history) showed the same code. At most 5.",

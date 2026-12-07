@@ -9,60 +9,7 @@
           "kind": "run",
           "number": null,
           "pullRequest": null,
-          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9002",
-          "where": "default-branch",
-          "workflow": "CI"
-        }
-      ],
-      "priority": 1,
-      "trigger": {
-        "threshold": 1,
-        "unit": "workflows",
-        "value": 1
-      },
-      "weeksRunning": 1,
-      "why": "The newest completed run of 1 workflow on a push to main failed, which took 20 points off Delivery health; every new change is built on this branch."
-    },
-    {
-      "code": "decide-stuck-pull-requests",
-      "do": "Decide on each pull request from the team open longer than 5 days: review it, merge it or close it.",
-      "earlierIssues": [],
-      "links": [
-        {
-          "kind": "pull-request",
-          "number": 45,
-          "pullRequest": null,
-          "url": "https://github.com/acme-co/acme-orders-web/pull/45",
-          "where": null,
-          "workflow": null
-        },
-        {
-          "kind": "pull-request",
-          "number": 49,
-          "pullRequest": null,
-          "url": "https://github.com/acme-co/acme-orders-web/pull/49",
-          "where": null,
-          "workflow": null
-        }
-      ],
-      "priority": 2,
-      "trigger": {
-        "threshold": 1,
-        "unit": "pull requests",
-        "value": 2
-      },
-      "weeksRunning": 1,
-      "why": "2 pull requests from the team, not drafts, have been open longer than 5 days; the oldest, #45, for 12.9 days: nobody has reviewed it yet."
-    },
-    {
-      "code": "fix-recurring-failure",
-      "do": "Find out why the workflow \"CI\" keeps failing and fix the cause, rather than running it again.",
-      "earlierIssues": [],
-      "links": [
-        {
-          "kind": "run",
-          "number": null,
-          "pullRequest": null,
+          "title": null,
           "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9002",
           "where": "default-branch",
           "workflow": "CI"
@@ -71,6 +18,7 @@
           "kind": "run",
           "number": null,
           "pullRequest": 46,
+          "title": null,
           "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7146",
           "where": "pull-request",
           "workflow": "CI"
@@ -79,23 +27,83 @@
           "kind": "run",
           "number": null,
           "pullRequest": 41,
+          "title": null,
           "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7241",
           "where": "pull-request",
           "workflow": "CI"
         }
       ],
-      "priority": 4,
+      "linksNotShown": 0,
+      "priority": 1,
       "trigger": {
-        "threshold": 3,
-        "unit": "failed runs",
-        "value": 3
+        "threshold": 1,
+        "unit": "workflows",
+        "value": 1
       },
       "weeksRunning": 1,
-      "why": "The workflow \"CI\" failed 3 times this week, on 2 pull requests and the default branch; a workflow counts as failing again and again at 3 failures on 2 places, EIP's own choice."
+      "why": "The newest completed run of 1 workflow on a push to the default branch main failed, which took 20 points off Delivery health; every new change is built on this branch; the workflow \"CI\" has also failed 3 times this week, on 2 pull requests and the default branch, so it fails again and again (3 or more failures in at least 2 places, EIP's own choice)."
+    },
+    {
+      "code": "decide-stuck-pull-requests",
+      "do": "Review, merge or close each pull request from the team that has been open longer than 5 days.",
+      "earlierIssues": [],
+      "links": [
+        {
+          "kind": "pull-request",
+          "number": 45,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/pull/45",
+          "where": null,
+          "workflow": null
+        },
+        {
+          "kind": "pull-request",
+          "number": 49,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/pull/49",
+          "where": null,
+          "workflow": null
+        }
+      ],
+      "linksNotShown": 0,
+      "priority": 2,
+      "trigger": {
+        "threshold": 1,
+        "unit": "pull requests",
+        "value": 2
+      },
+      "weeksRunning": 1,
+      "why": "2 pull requests from the team, not drafts, have been open longer than 5 days; the oldest, #45, for 12.9 days, and nobody has reviewed it yet."
+    },
+    {
+      "code": "learn-from-reverts",
+      "do": "For each reverted change, find what let it through and add the test or check that would have caught it.",
+      "earlierIssues": [],
+      "links": [
+        {
+          "kind": "pull-request",
+          "number": 38,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/pull/38",
+          "where": null,
+          "workflow": null
+        }
+      ],
+      "linksNotShown": 0,
+      "priority": 7,
+      "trigger": {
+        "threshold": 1,
+        "unit": "reverts",
+        "value": 1
+      },
+      "weeksRunning": 1,
+      "why": "1 revert was merged this week; each undoes an earlier change that had to come out again."
     }
   ],
   "actionsNotShown": [
-    "learn-from-reverts",
     "handle-new-findings",
     "close-dependency-updates",
     "check-delivery-drop"

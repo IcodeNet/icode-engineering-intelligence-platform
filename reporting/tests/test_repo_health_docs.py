@@ -90,6 +90,18 @@ class ReadmeTests(unittest.TestCase):
                          [(i + 1, t, c, trig, what) for i, (c, t, trig, what) in enumerate(flow.ACTION_RULES)])
         self.assertIn(flow.ACTION_ORDER_REASON, table)
 
+    def test_the_schema_and_the_week_document_list_every_action_code(self):
+        flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
+        codes = [code for code, _, _, _ in flow.ACTION_RULES]
+        schema = json.loads((ROOT / "schemas" / "repo-health-week.schema.json").read_text(encoding="utf-8"))
+        pattern = "^(" + "|".join(codes) + ")$"
+        self.assertEqual(schema["properties"]["actions"]["items"]["properties"]["code"]["pattern"], pattern)
+        self.assertEqual(schema["properties"]["actionsNotShown"]["items"]["pattern"], pattern)
+        self.assertEqual(schema["properties"]["settings"]["properties"]["actionRules"]["properties"]["order"]["items"]["pattern"], pattern)
+        week_doc = (ROOT / "docs" / "repo-health-week.md").read_text(encoding="utf-8")
+        row = next(line for line in week_doc.splitlines() if line.startswith("| `code` |"))
+        self.assertEqual(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", row), codes)
+
     def test_every_stuck_reason_is_documented(self):
         flow = load_module("delivery_flow", REPO_HEALTH / "delivery_flow.py")
         table = section(README, "Why a pull request is stuck")

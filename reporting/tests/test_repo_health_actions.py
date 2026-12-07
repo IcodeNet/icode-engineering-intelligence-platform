@@ -77,10 +77,9 @@ class NoActionTests(unittest.TestCase):
 class RankingTests(unittest.TestCase):
     def test_more_than_three_triggered_shows_the_three_highest_priorities(self):
         doc = week(history=base.HISTORY)
-        self.assertEqual(codes(doc), ["fix-default-branch", "decide-stuck-pull-requests", "fix-recurring-failure"])
-        self.assertEqual([a["priority"] for a in doc["actions"]], [1, 2, 4])
-        self.assertEqual(doc["actionsNotShown"], ["learn-from-reverts", "handle-new-findings", "close-dependency-updates",
-                                                  "check-delivery-drop"])
+        self.assertEqual(codes(doc), ["fix-default-branch", "decide-stuck-pull-requests", "learn-from-reverts"])
+        self.assertEqual([a["priority"] for a in doc["actions"]], [1, 2, 7])
+        self.assertEqual(doc["actionsNotShown"], ["handle-new-findings", "close-dependency-updates", "check-delivery-drop"])
         self.assertEqual(doc["settings"]["actionRules"]["order"], [code for code, _, _, _ in flow.ACTION_RULES])
 
     def test_the_issue_lists_three_names_the_rest_and_says_the_order_is_eips_own(self):
@@ -89,8 +88,9 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(sum(1 for line in text.split("\n") if line[:3] in ("1. ", "2. ", "3. ")), 3)
         self.assertNotIn("\n4. ", text)
         self.assertIn("Priority 1 of 11 in EIP's own order; rule: Fix the failing default branch (`fix-default-branch`).", text)
-        self.assertIn("4 more rules also triggered and are not shown, to keep the list to 3: Learn from reverted changes "
-                      "(`learn-from-reverts`); Handle new EIP findings (`handle-new-findings`)", text)
+        self.assertIn("3 more rules also triggered and are not shown, to keep the list to 3: Handle new EIP findings "
+                      "(`handle-new-findings`); Merge or close old dependency updates (`close-dependency-updates`)", text)
+        self.assertIn("**Get the default branch `main` passing again before merging more changes.**", text)
         self.assertIn("The order is EIP's own choice", text)
         self.assertLess(body.index("## Headline"), body.index("## Recommended actions"))
         self.assertLess(body.index("## Recommended actions"), body.index("## Delivery flow"))
@@ -100,14 +100,34 @@ class RankingTests(unittest.TestCase):
         stuck = actions["decide-stuck-pull-requests"]
         self.assertEqual(stuck["trigger"], {"value": 2, "threshold": 1, "unit": "pull requests"})
         self.assertIn("2 pull requests from the team, not drafts, have been open longer than 5 days; the oldest, #45, for "
-                      "12.9 days: nobody has reviewed it yet.", stuck["why"])
+                      "12.9 days, and nobody has reviewed it yet.", stuck["why"])
+        self.assertEqual(stuck["do"], "Review, merge or close each pull request from the team that has been open longer than 5 days.")
         self.assertEqual([link["number"] for link in stuck["links"]], [45, 49], "drafts and outside pull requests are left out")
         branch = actions["fix-default-branch"]
         self.assertEqual(branch["do"], "Get the default branch main passing again before merging more changes.")
-        self.assertEqual(branch["links"][0]["url"], SERVER + "actions/runs/9002")
-        recurring = actions["fix-recurring-failure"]
+        self.assertEqual([link["url"] for link in branch["links"]],
+                         [SERVER + "actions/runs/9002", SERVER + "actions/runs/7146", SERVER + "actions/runs/7241"])
+
+    def test_a_recurring_failure_of_a_failing_default_branch_workflow_is_folded_in(self):
+        doc = week(history=base.HISTORY)
+        self.assertNotIn("fix-recurring-failure", codes(doc) + doc["actionsNotShown"])
+        self.assertIn("; the workflow \"CI\" has also failed 3 times this week, on 2 pull requests and the default branch, "
+                      "so it fails again and again (3 or more failures in at least 2 places, EIP's own choice).",
+                      doc["actions"][0]["why"])
+
+    def test_a_recurring_failure_of_another_workflow_keeps_its_own_action(self):
+        snap = snapshot()[0]
+        for run in snap["defaultBranchRuns"]:
+            if run["workflow"] == "CI":
+                run["workflow"] = "Deploy"
+        doc = week(snap)
+        self.assertEqual(codes(doc), ["fix-default-branch", "decide-stuck-pull-requests", "fix-recurring-failure"])
+        recurring = doc["actions"][2]
+        self.assertNotIn("has also failed", doc["actions"][0]["why"])
         self.assertEqual(recurring["trigger"], {"value": 3, "threshold": 3, "unit": "failed runs"})
         self.assertEqual([link["pullRequest"] for link in recurring["links"]], [None, 46, 41])
+        self.assertIn("a workflow counts as failing again and again at 3 or more failures in at least 2 places (different "
+                      "pull requests or the default branch), EIP's own choice", recurring["why"])
 
     def test_every_rule_triggers_on_its_own_number(self):
         doc = week(history=base.HISTORY)
@@ -120,6 +140,9 @@ class RankingTests(unittest.TestCase):
                                                      external=False, waitingHours=30.0, url=SERVER + "pull/52")]
         doc["flow"]["cycleTimeHours"]["total"]["thisWeek"] = 200.0
         doc["flow"]["cycleTimeHours"]["pickup"]["thisWeek"] = 150.0
+        doc["flow"]["_medianWorkingHours"] = 130.0
+        doc["scores"]["delivery"]["deductions"].append({"rule": "ci-default-branch", "points": 10, "count": 6, "percent": 66.7})
+        doc["blockages"]["defaultBranch"]["failing"][0]["workflow"] = "Deploy"  # so CI failing again and again has its own action
         shown, hidden = flow.analyse_actions(doc, {})
         every = shown + [None] * len(hidden)
         self.assertEqual(len(every), len(flow.ACTION_RULES), "every rule triggered once")
@@ -133,17 +156,25 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(actions["review-waiting-pull-requests"]["links"][0]["number"], 52)
         self.assertIn("the longest has waited 30 hours", actions["review-waiting-pull-requests"]["why"])
         self.assertEqual(actions["fix-flaky-runs"]["trigger"], {"value": 4.5, "threshold": 2, "unit": "percent"})
-        self.assertIn("Only 50.0% of this week's 12 finished runs on pull requests passed first time, under EIP's limit of 60%.",
-                      actions["reduce-ci-failures"]["why"])
+        self.assertEqual(actions["reduce-ci-failures"]["why"],
+                         "Only 66.7% of this week's 6 finished runs on the default branch passed first time, under EIP's limit "
+                         "of 85% and 50.0% of this week's 12 finished runs on pull requests passed first time, under EIP's "
+                         "limit of 60%.")
+        self.assertEqual({link["where"] for link in actions["reduce-ci-failures"]["links"]}, {"default-branch", "pull-request"})
         self.assertEqual(actions["learn-from-reverts"]["links"][0]["number"], 38)
-        self.assertEqual([link["number"] for link in actions["handle-new-findings"]["links"]], [41], "only pull requests with new findings")
-        self.assertEqual(actions["shorten-cycle-time"]["do"], "Shorten the waiting for a first review stage, the longest part of "
-                                                              "this week's cycle time.")
+        findings = actions["handle-new-findings"]
+        self.assertEqual([link["number"] for link in findings["links"]], [None, 41], "the how-to page, then only pull requests with new findings")
+        self.assertEqual(findings["links"][0]["url"], flow.DECISIONS_URL)
+        self.assertIn("\"/eip accept <finding id>\" (the finding is valid) or \"/eip dismiss <finding id> <reason>\"", findings["do"])
+        cycle = actions["shorten-cycle-time"]
+        self.assertEqual(cycle["do"], flow.STAGE_STEPS["pickup"])
+        self.assertEqual(cycle["trigger"], {"value": 130.0, "threshold": 120, "unit": "working hours"})
+        self.assertEqual(cycle["links"][0]["url"], flow.SWARMIA_URL)
         self.assertEqual(actions["close-dependency-updates"]["links"][0]["number"], 48)
         drop = actions["check-delivery-drop"]
         self.assertEqual(drop["trigger"], {"value": 15, "threshold": 15, "unit": "points"})
         self.assertEqual(drop["links"], [{"kind": "issue", "number": 70, "url": SERVER + "issues/70", "workflow": None,
-                                          "where": None, "pullRequest": None}])
+                                          "where": None, "pullRequest": None, "title": None}])
 
     def test_the_delivery_drop_needs_two_earlier_reports_and_15_points(self):
         doc = week(history=base.HISTORY)
@@ -161,7 +192,7 @@ class PersistenceTests(unittest.TestCase):
         running = {a["code"]: (a["weeksRunning"], [i["number"] for i in a["earlierIssues"]]) for a in doc["actions"]}
         self.assertEqual(running, {"fix-default-branch": (3, [70, 67]),
                                    "decide-stuck-pull-requests": (2, [70]),  # 2 weeks ago did not show it: the count stops
-                                   "fix-recurring-failure": (2, [70])})
+                                   "learn-from-reverts": (1, [])})  # past the three entries of 1 week ago, so not read
 
     def test_the_issue_says_the_nth_week_running_with_links_to_the_reports(self):
         text = actions_text(render(history=STORED)[0])
@@ -173,7 +204,7 @@ class PersistenceTests(unittest.TestCase):
         only_two_weeks_ago = [copy.deepcopy(i) for i in STORED if i["number"] == 67]
         doc = week(history=only_two_weeks_ago)
         self.assertEqual({a["code"]: a["weeksRunning"] for a in doc["actions"]},
-                         {"fix-default-branch": 1, "decide-stuck-pull-requests": 1, "fix-recurring-failure": 1})
+                         {"fix-default-branch": 1, "decide-stuck-pull-requests": 1, "learn-from-reverts": 1})
 
     def test_reports_written_before_the_actions_give_no_count(self):
         self.assertEqual({a["weeksRunning"] for a in week(history=base.HISTORY)["actions"]}, {1})
@@ -190,13 +221,13 @@ class PersistenceTests(unittest.TestCase):
 
 
 class HostileTextTests(unittest.TestCase):
-    def hostile(self):
+    def hostile(self, workflow=HOSTILE_WORKFLOW):
         snap = snapshot()[0]
         for number in (38, 41, 45, 48, 49):
             by_number(snap["pulls"])[number]["title"] = HOSTILE_TITLE
         for run in snap["defaultBranchRuns"] + snap["quality"]["runs"]:
             if run.get("workflow") == "CI":
-                run["workflow"] = HOSTILE_WORKFLOW
+                run["workflow"] = workflow
         return snap
 
     def test_titles_never_reach_an_action_and_links_are_built_from_numbers(self):
@@ -204,17 +235,114 @@ class HostileTextTests(unittest.TestCase):
         actions = json.dumps({"actions": doc["actions"]})
         for part in ("evil.example/x", "<script>", "Fix [it]", "--> `x`"):
             self.assertNotIn(part, actions)
-        links = [link["url"] for action in doc["actions"] for link in action["links"]]
+        links = [link["url"] for action in doc["actions"] for link in action["links"] if link["kind"] != "doc"]
         self.assertTrue(links)
         self.assertTrue(all(url.startswith(SERVER) for url in links), links)
 
     def test_workflow_names_are_escaped_in_the_issue(self):
         body, doc = render(self.hostile(), history=base.HISTORY)
         text = actions_text(body)
-        self.assertIn(HOSTILE_WORKFLOW, doc["actions"][2]["do"], "the JSON keeps the raw name, documented as untrusted")
-        for part in ("](https://evil.example", "<b>", "@acme-ops", "<script>"):
+        self.assertIn("CI [now](https://evil.example/run) @\u2026 <b>bold</b>", doc["actions"][0]["why"],
+                      "the JSON keeps the name with mentions redacted, documented as untrusted")
+        for part in ("](https://evil.example", "<b>", "@acme-ops"):
             self.assertNotIn(part, text)
-        self.assertIn(escape(HOSTILE_WORKFLOW) + " run on the default branch](" + SERVER + "actions/runs/9002)", text)
+        self.assertIn(escape("CI [now](https://evil.example/run) @\u2026 <b>bold</b>") + " run on the default branch](" + SERVER
+                      + "actions/runs/9002)", text)
+        self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
+
+    def test_line_breaking_and_bidi_characters_in_workflow_and_branch_names_become_question_marks(self):
+        snap = self.hostile(workflow="CI\u202enur\u2028x\x85y\u2066z")
+        snap["defaultBranch"] = "main\u202e`x` [y](https://evil.example)\u2029z"
+        body, doc = render(snap, history=base.HISTORY)
+        for character in ("\u202e", "\u2028", "\u2029", "\x85", "\u2066"):
+            self.assertNotIn(character, body)
+            self.assertNotIn(character, json.dumps(doc, ensure_ascii=False))
+        self.assertEqual(doc["blockages"]["defaultBranch"]["name"], "main?`x` [y](https://evil.example)?z")
+        self.assertIn("CI?nur?x?y?z", doc["actions"][0]["why"])
+        text = actions_text(body)
+        self.assertIn("**Get the default branch `main?'x' [y](https://evil.example)?z` passing again", text)
+        self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
+
+
+class LinkCapTests(unittest.TestCase):
+    def many_stuck(self, count):
+        snap = snapshot()[0]
+        stuck = by_number(snap["pulls"])[45]
+        for i in range(count):
+            item = json.loads(json.dumps(stuck))
+            item["number"] = 1000 + i
+            snap["pulls"].append(item)
+        return snap
+
+    def test_a_capped_link_list_says_how_many_more_and_where(self):
+        body, doc = render(self.many_stuck(30))
+        stuck = next(a for a in doc["actions"] if a["code"] == "decide-stuck-pull-requests")
+        self.assertEqual((len(stuck["links"]), stuck["linksNotShown"], stuck["trigger"]["value"]), (5, 27, 32))
+        self.assertIn(", and 27 more under Blockages.", actions_text(body))
+
+    def test_the_waiting_list_leaves_out_every_stuck_pull_request_not_only_the_first_20(self):
+        snap = self.many_stuck(30)
+        doc = flow.analyse(snap, base.hygiene(), flow.options_from())
+        everything_stuck = {item["number"] for item in doc["blockages"]["stuck"]} | {1000 + i for i in range(30)}
+        doc["scores"]["delivery"]["deductions"].append({"rule": "waiting-for-review", "points": 5, "count": 1})
+        doc["blockages"]["waitingForReview"] = [dict(doc["blockages"]["stuck"][0], number=1029, longWait=True, waitingHours=40.0,
+                                                     url=SERVER + "pull/1029")]
+        doc["blockages"]["_stuckNumbers"] = sorted(everything_stuck)
+        old = flow.MAX_ACTIONS
+        try:
+            flow.MAX_ACTIONS = len(flow.ACTION_RULES)
+            waiting = next(a for a in flow.analyse_actions(doc, {})[0] if a["code"] == "review-waiting-pull-requests")
+        finally:
+            flow.MAX_ACTIONS = old
+        self.assertEqual(waiting["links"], [], "#1029 is stuck (past the 20 listed), so it is not linked again")
+
+    def test_partly_read_data_is_said(self):
+        snap = snapshot()[0]
+        snap["incomplete"] = ["open-list-truncated"]
+        doc = week(snap)
+        stuck = next(a for a in doc["actions"] if a["code"] == "decide-stuck-pull-requests")
+        self.assertTrue(stuck["why"].startswith("At least 2 pull requests from the team"), stuck["why"])
+        snap = snapshot()[0]
+        for run in snap["defaultBranchRuns"]:
+            if run["workflow"] == "CI":
+                run["workflow"] = "Deploy"
+        snap["incomplete"] = ["runs-list-truncated"]
+        doc = week(snap)
+        recurring = next(a for a in doc["actions"] if a["code"] == "fix-recurring-failure")
+        self.assertIn("failed at least 3 times this week", recurring["why"])
+        doc = week(history=base.HISTORY)
+        doc["scores"]["delivery"]["deductions"].append({"rule": "cycle-time-slow", "points": 30, "count": 1})
+        doc["flow"]["detailCoverage"] = {"merged": 3, "withDetail": 2}
+        doc["quality"]["findings"]["coverage"].update(merged=3, withResults=2)
+        old = flow.MAX_ACTIONS
+        try:
+            flow.MAX_ACTIONS = len(flow.ACTION_RULES)
+            actions = {a["code"]: a for a in flow.analyse_actions(doc, {})[0]}
+        finally:
+            flow.MAX_ACTIONS = old
+        self.assertIn("(from 2 of 3 merged pull requests read)", actions["shorten-cycle-time"]["why"])
+        self.assertIn("(from 2 of 3 merged pull requests read)", actions["handle-new-findings"]["why"])
+
+
+class SizeTests(unittest.TestCase):
+    def test_the_worst_case_with_actions_stays_under_the_body_budget(self):
+        snap = snapshot()[0]
+        long_name = ("@<\U0001F600|`[" * 30)[:100]
+        for run in snap["defaultBranchRuns"] + snap["quality"]["runs"]:
+            run["workflow"] = long_name
+        snap["defaultBranch"] = ("[`<@" * 70)[:255]
+        stuck = by_number(snap["pulls"])[45]
+        merged = by_number(snap["pulls"])[40]
+        for i in range(300):
+            for template, offset in ((stuck, 1000), (merged, 2000)):
+                item = json.loads(json.dumps(template))
+                item["number"] = offset + i
+                item["title"] = ("@<\U0001F600|`[" * 30)[:120]
+                snap["pulls"].append(item)
+        body, doc = render(snap, history=STORED)
+        self.assertEqual(len(doc["actions"]), 3)
+        self.assertTrue(all(len(a["links"]) <= flow.MAX_ACTION_LINKS for a in doc["actions"]))
+        self.assertLessEqual(len(body.encode("utf-8")), flow.BODY_BUDGET)
         self.assertEqual(flow.read_hidden_block(body), json.loads(json.dumps(doc)))
 
 
