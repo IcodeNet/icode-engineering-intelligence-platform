@@ -41,6 +41,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.check.outputs.setting != ''", again["if"])
         self.assertTrue(again["continue-on-error"])  # without facts the act step refuses the setting box in words
         self.assertIn('--out "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"', again["run"])
+        self.assertIn("collect --with-layers", again["run"])  # the base and organisation layers, never uploaded
+        check_runs = "\n".join(step.get("run", "") for step in JOBS["check"]["steps"])
+        self.assertNotIn("--with-layers", check_runs)
+        self.assertNotIn("upload-artifact", TEXT)
         act_step = steps["Start the workflows, open the policy pull request and reply"]
         self.assertIn('act \\\n  --facts "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"',
                       act_step["run"])

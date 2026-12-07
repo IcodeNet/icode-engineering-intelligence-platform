@@ -8,6 +8,12 @@ on:
   issues:
     types: [edited]
 
+# The setting boxes also need "Allow GitHub Actions to create and approve pull requests" (Settings, Actions, General).
+# That setting applies repository- or organisation-wide and lets every workflow whose token has pull-requests: write
+# approve pull requests; such approvals can count towards required reviews, though not as a code owner's review. Require
+# a code owner's review (or a ruleset) on the policy file first, and check which other workflows grant
+# pull-requests: write. See docs/dashboard-controls.md#set-up.
+#
 # The most the called workflow's jobs may use. Its check job narrows this to contents: read; only its act job gets
 # the write scopes. GitHub checks every job against this grant when the run starts, so a grant without
 # contents: write and pull-requests: write fails every run of a release whose act job asks for them.

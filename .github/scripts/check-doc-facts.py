@@ -85,6 +85,7 @@ TREND_AGGREGATE = "reporting/trend/aggregate.py"
 TREND_OUTCOMES = "reporting/trend/outcomes.py"
 TREND_DELIVERY = "reporting/trend/delivery.py"
 REPO_HEALTH_FLOW = "reporting/repo-health/delivery_flow.py"
+CONTROLS_ACT = ".github/scripts/eip-dashboard-controls-act.py"
 POLICY_STARTER = "review-host/src/ReviewHost/PolicyStarter.cs"
 VERSIONING_DOC = "docs/schema-versioning.md"
 SCHEMAS_DOC = "docs/artefact-schemas.md"
@@ -96,6 +97,7 @@ SCHEMA_FILES = {
     "baseline-decisions.json": "schemas/baseline-decisions.schema.json",
     "dashboard-record.json": "schemas/dashboard-record.schema.json",
     "repo-health-week.json": "schemas/repo-health-week.schema.json",
+    "controls-record.json": "schemas/controls-record.schema.json",
 }
 SCHEMA_ID_BASE = "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/"
 AI_AUDIT = "review-host/src/ReviewHost.Core/AiAudit.cs"
@@ -188,6 +190,7 @@ def schema_versions(root):
         ("policy.yml", POLICY_STARTER, r'^schemaVersion:\s*"(\d+\.\d+)"'),
         ("baseline-decisions.json", DECISIONS_WRITER, r'^SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
         ("repo-health-week.json", REPO_HEALTH_FLOW, r'^SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
+        ("controls-record.json", CONTROLS_ACT, r'^RECORD_SCHEMA_VERSION\s*=\s*"(\d+\.\d+)"'),
     ):
         lines = read_lines(root, rel)
         hits = [(n, m.group(1)) for n, line in enumerate(lines, 1) for m in [re.match(pattern, line)] if m]
@@ -793,7 +796,7 @@ def check_versioning_page(root, problems):
 
 def check_schemas_page(root, problems):
     """The artefact table of docs/artefact-schemas.md: the schema version of each run artefact against the constant of its writer."""
-    truth = {name: value for name, value in schema_file_versions(root).items() if name in SCHEMA_FILES and name != "baseline-decisions.json"}
+    truth = {name: value for name, value in schema_file_versions(root).items() if name in SCHEMA_FILES and name not in ("baseline-decisions.json", "controls-record.json")}
     lines = read_lines(root, SCHEMAS_DOC)
     seen = set()
     for heading, header, rows in tables(lines):

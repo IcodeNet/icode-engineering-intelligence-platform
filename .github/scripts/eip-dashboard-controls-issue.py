@@ -333,7 +333,18 @@ def ai_facts(ai):
     return out
 
 
-def policy_facts(effective, locked, path, inputs):
+def _layers(base, org):
+    """The EIP base and organisation policy layers for the act job's check of a setting box, or None when they do not
+    survive a JSON round trip unchanged (a YAML date, for example). Never written for the dashboard rebuild, whose facts
+    are uploaded as an artefact: the organisation policy may live in a private repository."""
+    doc = {"base": _string_keys(base), "org": None if org is None else _string_keys(org)}
+    try:
+        return doc if json.loads(json.dumps(doc)) == doc else None
+    except (TypeError, ValueError):
+        return None
+
+
+def policy_facts(effective, locked, path, inputs, layers=None):
     """The policy part of the facts. orgPolicy says whether an organisation policy is in use, so the layers merge key by
     key; the act workflow reads it to decide whether a setting box may add a missing section to the policy file."""
     facts = {"readable": True, "path": path, "source": policy_source(inputs.get("policy-source")),
@@ -342,6 +353,8 @@ def policy_facts(effective, locked, path, inputs):
     for section in ("gate", "dashboard"):
         if section in effective:
             facts[section] = effective[section]
+    if layers is not None:
+        facts["layers"] = layers
     return facts
 
 
@@ -369,7 +382,7 @@ def read_base(gh, caller_sha, env):
     return load_yaml_map(setup_checks._file_text(gh, env.get("EIP_REPOSITORY") or "", BASE_POLICY, caller_sha))
 
 
-def read_policy(gh, repo, head, inputs, env, caller_sha=None):
+def read_policy(gh, repo, head, inputs, env, caller_sha=None, with_layers=False):
     """The policy facts at the head commit of the default branch. Anything that cannot be read makes the whole policy
     unreadable, so no setting is offered from a guess. A repository without a policy file has an empty layer, as in the
     Review Host."""
@@ -397,7 +410,7 @@ def read_policy(gh, repo, head, inputs, env, caller_sha=None):
         return unreadable_policy(path, inputs, str(error))
     except Exception:  # noqa: BLE001 - a file the token cannot read (missing, private, too large) is unreadable
         return unreadable_policy(path, inputs, "file-unreadable")
-    return policy_facts(effective, locked, path, inputs)
+    return policy_facts(effective, locked, path, inputs, _layers(base, org) if with_layers else None)
 
 
 # ---------------------------------------------------------------- facts
@@ -417,7 +430,8 @@ CONTROLS_WORKFLOW_FILE = "eip-dashboard-controls.yml"  # the act workflow (step 
 def acting(records):
     """True when a workflow file on the default branch calls the act workflow, eip-dashboard-controls.yml, of EIP: the
     version currency data of the same run lists every caller of an EIP workflow, so the act workflow needs no input of
-    its own here. Only the boxes that start a workflow act; the setting boxes are part 4."""
+    its own here. The boxes that start a workflow and the four on and off setting boxes act; the provider, model and
+    hard cost stop boxes are planned."""
     setup = setup_checks.clean_setup((records or {}).get("setup"))
     return bool(setup) and any(c["workflow"] == CONTROLS_WORKFLOW_FILE for c in setup["callers"])
 
@@ -438,8 +452,9 @@ def status_issue(url):
     return int(match.group(1)) if match else None
 
 
-def collect(gh, env, records):
-    """The facts document. Nothing here fails the run: what cannot be read is unknown, and unknown offers no box."""
+def collect(gh, env, records, with_layers=False):
+    """The facts document. Nothing here fails the run: what cannot be read is unknown, and unknown offers no box.
+    with_layers adds the EIP base and organisation policy layers, for the act job only (see _layers)."""
     repo, branch = env["EIP_REPO"], env.get("DEFAULT_BRANCH") or ""
     eip_repository = env.get("EIP_REPOSITORY") or ""
     workflow = env.get("REVIEW_WORKFLOW") or status.DEFAULT_REVIEW_WORKFLOW
@@ -464,7 +479,7 @@ def collect(gh, env, records):
     inputs = caller["inputs"]
     facts["actions"]["reviewDispatch"] = caller["dispatch"]
     facts["actions"]["publishBaseline"] = setup_checks._flag(inputs.get("publish-baseline")) is True
-    facts["policy"] = read_policy(gh, repo, head, inputs, env, caller.get("sha"))
+    facts["policy"] = read_policy(gh, repo, head, inputs, env, caller.get("sha"), with_layers)
     facts["secrets"] = secret_facts(caller, env)
     return facts
 
@@ -554,6 +569,9 @@ def main(argv=None, env=None, gh=None):
     c.add_argument("--records", help="the records document that collect of eip-dashboard-issue.py wrote; the act "
                                      "workflow passes none, because the boxes it checks do not depend on it")
     c.add_argument("--out", required=True)
+    c.add_argument("--with-layers", action="store_true",
+                   help="also write the EIP base and organisation policy layers, for the act job's check of a setting "
+                        "box; never for facts that are uploaded")
     p = sub.add_parser("publish")
     p.add_argument("--facts", required=True)
     p.add_argument("--body", required=True, help="where the rendered body is written")
@@ -571,7 +589,8 @@ def main(argv=None, env=None, gh=None):
                 records = json.load(handle)
         except (OSError, ValueError):
             records = None
-        facts = collect(gh or status.agg.GhClient(), env, records if isinstance(records, dict) else None)
+        facts = collect(gh or status.agg.GhClient(), env, records if isinstance(records, dict) else None,
+                        args.with_layers)
         write_new(args.out, json.dumps(facts, indent=2, sort_keys=True))
         print("controls facts read; policy readable: %s" % facts["policy"]["readable"])
         return 0

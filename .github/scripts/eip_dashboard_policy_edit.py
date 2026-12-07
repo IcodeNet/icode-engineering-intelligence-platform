@@ -49,15 +49,20 @@ REFUSAL_WORDS = {
     "section-repeated": "the section appears more than once at the top level of the file",
     "section-not-block": "the section is not written as an indented block (for example it is written on one line in "
                          "braces), so it cannot be edited one line at a time",
-    "section-missing": "the file has no such section, and adding one would replace every setting of that section in "
-                       "the EIP base policy (without an organisation policy, a section of the repository policy "
-                       "replaces the base section whole)",
+    "section-missing": "the file has no such section, or the section has no settings under it, and writing one "
+                       "would replace every setting of that section in the EIP base policy (without an organisation "
+                       "policy, a section of the repository policy replaces the base section whole)",
+    "byte-order-mark": "the file starts with a byte order mark (an invisible character some editors add), so its first "
+                       "line cannot be matched safely",
+    "key-not-plain": "the setting's or the section's name is quoted or has a space before its colon",
     "section-not-a-map": "the section does not hold settings (it is a list or a single value)",
-    "key-repeated": "the setting appears more than once in its section",
-    "value-not-plain": "the current value is not a single plain word on the setting's line (for example a reference "
-                       "to another part of the file, or a value spread over several lines)",
+    "key-repeated": "a name appears more than once in the same part of the file",
+    "value-not-plain": "the current value is not a single plain word on the setting's line, or the file uses a merge "
+                       "key (`<<`) or a reference to another part of the file",
     "no-change": "the file already holds that value",
     "edit-not-verified": "the edited file, read back, did not differ from the original in exactly that one setting",
+    "effective-not-verified": "the settings that reviews use, worked out from every policy layer (the EIP base, the "
+                              "organisation policy and this file), would not differ in exactly that one setting",
 }
 
 
@@ -94,6 +99,30 @@ def _newline(text):
     return "\r\n"
 
 
+def _strict_check(text):
+    """Reads the text again with a safe loader that refuses a repeated name in one mapping (key-repeated) and a merge key
+    `<<` (value-not-plain): with either, the line this edit changes may not be the value a reader takes."""
+    import yaml  # noqa: PLC0415 - load_yaml_map has already refused when PyYAML is missing
+
+    class StrictLoader(yaml.SafeLoader):
+        def construct_mapping(self, node, deep=False):
+            seen = set()
+            for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    raise EditRefused("value-not-plain")
+                key = self.construct_object(key_node, deep=True)
+                marker = repr(key)
+                if marker in seen:
+                    raise EditRefused("key-repeated")
+                seen.add(marker)
+            return super().construct_mapping(node, deep=deep)
+
+    try:
+        yaml.load(text, Loader=StrictLoader)  # noqa: S506 - a subclass of SafeLoader
+    except yaml.YAMLError:
+        raise EditRefused("not-yaml")
+
+
 def _load_map(text, load_yaml_map):
     try:
         data = load_yaml_map(text)
@@ -101,11 +130,24 @@ def _load_map(text, load_yaml_map):
         raise EditRefused("not-yaml")
     if not isinstance(data, dict):
         raise EditRefused("not-yaml")
+    _strict_check(text)
     return data
 
 
 def _top_key(name):
     return re.compile(re.escape(name) + r":(?=[ \t]|$)")
+
+
+def _any_spelling(indent, name):
+    """The name at that indent in any spelling a YAML reader takes as the same key: plain, quoted, or with spaces before
+    the colon."""
+    return re.compile(" " * indent + r"""(?:%s|"%s"|'%s')[ \t]*:(?=[ \t]|$)""" % ((re.escape(name),) * 3))
+
+
+def _refuse_other_spellings(lines, indexes, indent, name, plain_hits):
+    others = [i for i in indexes if setup_checks._indent(lines[i]) == indent and _any_spelling(indent, name).match(lines[i])]
+    if len(others) != len(plain_hits):
+        raise EditRefused("key-not-plain")
 
 
 def _section_range(lines, skip, section, may_add_section):
@@ -114,6 +156,7 @@ def _section_range(lines, skip, section, may_add_section):
     heads = [i for i, line in enumerate(lines) if i not in skip and starts.match(line)]
     if len(heads) > 1:
         raise EditRefused("section-repeated")
+    _refuse_other_spellings(lines, [i for i in range(len(lines)) if i not in skip], 0, section, heads)
     if not heads:
         if not may_add_section:
             raise EditRefused("section-missing")
@@ -145,6 +188,8 @@ def _edit_lines(lines, section, key, value, may_add_section):
     head, end = found
     children = [i for i in range(head + 1, end) if i not in skip and setup_checks._content(lines[i])]
     if not children:
+        if not may_add_section:  # an empty section is null, so the base section applies; filling it replaces that
+            raise EditRefused("section-missing")
         return lines[:head + 1] + ["  %s: %s" % (key, _literal(value))] + lines[head + 1:]
     indent = setup_checks._indent(lines[children[0]])
     if lines[children[0]].lstrip(" ").startswith("-") or "\t" in lines[children[0]][:indent + 1]:
@@ -153,6 +198,7 @@ def _edit_lines(lines, section, key, value, may_add_section):
     hits = [i for i in children if setup_checks._indent(lines[i]) == indent and starts.match(lines[i])]
     if len(hits) > 1:
         raise EditRefused("key-repeated")
+    _refuse_other_spellings(lines, children, indent, key, hits)
     if hits:
         out = list(lines)
         out[hits[0]] = _replace_value(lines[hits[0]], indent, key, value)
@@ -161,22 +207,43 @@ def _edit_lines(lines, section, key, value, may_add_section):
     return lines[:last + 1] + ["%s%s: %s" % (" " * indent, key, _literal(value))] + lines[last + 1:]
 
 
-def set_value(text, section, key, value, may_add_section, load_yaml_map):
+def _effective_check(before, after, section, key, value, effective):
+    """effective(layer) is the policy reviews use with that repository layer; it must change in section.key only."""
+    try:
+        old, new = effective(copy.deepcopy(before)), effective(copy.deepcopy(after))
+    except Exception:  # noqa: BLE001 - a layer the Review Host would refuse is not an edit EIP proposes
+        raise EditRefused("effective-not-verified")
+    expected = copy.deepcopy(old)
+    part = expected.get(section)
+    expected[section] = dict(part) if isinstance(part, dict) else {}
+    expected[section][key] = value
+    if new != expected or old == new:
+        raise EditRefused("effective-not-verified")
+
+
+def set_value(text, section, key, value, may_add_section, load_yaml_map, effective=None):
     """The policy text with section.key set to value (true or false), changing as few lines as it can.
 
     may_add_section is True only when an organisation policy is in use, where the layers merge key by key: without one,
     a section of the repository policy replaces the whole section of the EIP base policy, so adding a section would
-    change more than one setting. load_yaml_map reads a policy layer as the controls facts do (the safe loader within the
-    Review Host's limits). Raises EditRefused with a code of REFUSAL_WORDS."""
+    change more than one setting; an empty section (a header with nothing under it) counts as missing, because it is
+    null and the base section applies. load_yaml_map reads a policy layer as the controls facts do (the safe loader
+    within the Review Host's limits). effective, when given, turns a repository layer into the policy reviews use (every
+    layer merged, locks applied), and the edit must change it in section.key alone. Raises EditRefused with a code of
+    REFUSAL_WORDS."""
     if not isinstance(value, bool):
         raise ValueError("only true or false is written")
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise EditRefused("too-large")
+    if text.startswith("\ufeff"):
+        raise EditRefused("byte-order-mark")
     newline = _newline(text)
     before = _load_map(text, load_yaml_map)
     current = before.get(section)
     if current is not None and not isinstance(current, dict):
         raise EditRefused("section-not-a-map")
+    if current is None and not may_add_section:
+        raise EditRefused("section-missing")
     lines = text.replace("\r\n", "\n").split("\n")
     edited = newline.join(_edit_lines(lines, section, key, value, may_add_section))
     if edited == text:
@@ -184,8 +251,11 @@ def set_value(text, section, key, value, may_add_section, load_yaml_map):
     expected = copy.deepcopy(before)
     expected[section] = dict(current or {})
     expected[section][key] = value
-    if _load_map(edited, load_yaml_map) != expected:
+    after = _load_map(edited, load_yaml_map)
+    if after != expected:
         raise EditRefused("edit-not-verified")
+    if effective is not None:
+        _effective_check(before, after, section, key, value, effective)
     return edited
 
 

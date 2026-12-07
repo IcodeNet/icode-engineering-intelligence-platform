@@ -56,6 +56,7 @@ Lines are split on "\\n" only after CRLF becomes LF; str.splitlines is never use
 """
 import argparse
 import base64
+import copy
 import datetime
 import importlib.util
 import json
@@ -281,6 +282,7 @@ BRANCH_PREFIX = "eip-controls/"
 RECORD_DIR = ".github/eip/controls"
 PR_MARKER = "<!-- eip-dashboard-controls-pr v1 -->"
 RECORD_SCHEMA = "eip-controls-record"
+RECORD_SCHEMA_VERSION = "1.0"  # schemas/controls-record.schema.json
 # The short title of each setting box that acts, by its target: the words a person reads in the reply and the pull
 # request title.
 SETTING_TITLES = {
@@ -309,6 +311,8 @@ SETTING_REFUSALS = {
     "sender-unknown": "the person who ticked could not be read from the event",
     "run-unknown": "the id of this run could not be read, so no record file can be named",
     "branch-exists": "a branch for this tick was created by another run first",
+    "policy-layers-unreadable": "EIP could not read the EIP base policy and the organisation policy again, so it cannot "
+                                "check what the change does to the settings that reviews use",
 }
 
 
@@ -401,7 +405,7 @@ def record(setting, facts, login, issue, run_id, day, path):
     of a checked form."""
     control, target = setting.split("=")
     section, key, value = editor.change(setting)
-    doc = {"schema": RECORD_SCHEMA, "schemaVersion": "1.0", "control": control, "target": target,
+    doc = {"schema": RECORD_SCHEMA, "schemaVersion": RECORD_SCHEMA_VERSION, "control": control, "target": target,
            "setting": "%s.%s" % (section, key), "value": value, "policyFile": path, "tickedBy": login,
            "issue": issue, "run": int(run_id), "baseCommit": facts["head"], "date": day}
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
@@ -524,14 +528,32 @@ def _preflight(gh, env, event, setting, facts, day):
     branch = branch_name(setting, day)
     if branch_exists(gh, repo, branch):
         earlier = _pull_of_branch(gh, repo, branch)
-        where = (" Its pull request is %s." % _pull_link(earlier)) if earlier else ""
-        return ("This tick was already handled today: the branch %s exists, so EIP opened no other pull request.%s To "
-                "tick it again today, delete that branch first." % (_branch_link(env, branch), where))
+        state = " (closed)" if earlier and earlier.get("state") == "closed" else ""
+        where = (" Its pull request is %s%s." % (_pull_link(earlier), state)) if earlier else ""
+        return ("This tick was already handled today: the branch %s exists, so EIP opened no other pull request.%s The "
+                "branch name holds the day, so to tick the same box again today, delete that branch first; tomorrow a "
+                "tick opens a new pull request." % (_branch_link(env, branch), where))
     return None
 
 
 def _branch_link(env, branch):
     return "[`%s`](%s/%s/tree/%s)" % (branch, env.get("SERVER_URL") or "https://github.com", env["EIP_REPO"], branch)
+
+
+def effective_of(facts):
+    """A function from a repository policy layer to the policy reviews use, built as the Review Host builds it from the
+    EIP base and organisation layers that collect --with-layers read; None when the facts do not hold them."""
+    layers = (facts.get("policy") or {}).get("layers")
+    if not isinstance(layers, dict) or not isinstance(layers.get("base"), dict):
+        return None
+    org = layers.get("org")
+    if org is not None and not isinstance(org, dict):
+        return None
+
+    def effective(layer):
+        policy, _ = facts_reader.effective_policy(copy.deepcopy(layers["base"]), copy.deepcopy(org), layer)
+        return policy
+    return effective
 
 
 def _edited_files(gh, env, event, setting, facts, day):
@@ -541,9 +563,12 @@ def _edited_files(gh, env, event, setting, facts, day):
     if code:
         return None, _refused(setting, code)
     section, key, value = editor.change(setting)
+    effective = effective_of(facts)
+    if effective is None:
+        return None, _refused(setting, "policy-layers-unreadable")
     try:
         edited = editor.set_value(text, section, key, value, (facts.get("policy") or {}).get("orgPolicy") is True,
-                                  facts_reader.load_yaml_map)
+                                  facts_reader.load_yaml_map, effective)
     except editor.EditRefused as error:
         return None, "%s Change `%s.%s` in `%s` by hand in a pull request instead." % (
             _refused(setting, error.code, "EIP could not change `%s` safely: %s" % (
@@ -569,14 +594,27 @@ def _open_pull(gh, env, event, setting, facts, branch, files):
                 "or approves it. Its checks start once a person closes and reopens it." % (
                     _pull_link(pull), pull_title(setting), _branch_link(env, branch), section, key, policy_path,
                     "true" if value else "false"))
-    gh.request("DELETE", "/repos/%s/git/refs/heads/%s" % (repo, urllib.parse.quote(branch, safe="/")))
     if code == 403:
         why = ("GitHub refused to open the pull request (HTTP status 403): the repository or organisation setting "
                "\"Allow GitHub Actions to create and approve pull requests\" is off, or the controls caller does not "
-               "grant `pull-requests: write`. EIP removed the branch it had created")
+               "grant `pull-requests: write`")
     else:
-        why = "EIP could not open the pull request (GitHub answered with HTTP status %s) and removed its branch" % code
-    return "%s %s" % (_refused(setting, "", why), see_run(env))
+        why = "EIP could not open the pull request (GitHub answered with HTTP status %s)" % code
+    return "%s %s %s" % (_refused(setting, "", why), remove_branch(gh, env, branch), see_run(env))
+
+
+def remove_branch(gh, env, branch):
+    """Deletes the branch this run created, and says so only when GitHub confirms it (HTTP status 204); otherwise names
+    the branch for a person to delete."""
+    try:
+        code, _ = gh.request("DELETE", "/repos/%s/git/refs/heads/%s" % (env["EIP_REPO"],
+                                                                         urllib.parse.quote(branch, safe="/")))
+    except Exception:  # noqa: BLE001 - a network error is reported like any other failed delete
+        code = None
+    if code == 204:
+        return "EIP removed the branch `%s` it had created." % branch
+    return ("EIP could not remove the branch `%s` it had created; please delete it, or a tick of this box today links "
+            "the branch instead of opening a pull request." % branch)
 
 
 def _write_and_open(gh, env, event, setting, facts, day):
@@ -598,7 +636,11 @@ def _write_and_open(gh, env, event, setting, facts, day):
     if code != 201:
         return "%s %s" % (_refused(setting, "", "EIP could not create the branch `%s` (GitHub answered with HTTP "
                                                 "status %s)" % (branch, code)), see_run(env))
-    return _open_pull(gh, env, event, setting, facts, branch, files)
+    try:
+        return _open_pull(gh, env, event, setting, facts, branch, files)
+    except Exception:  # noqa: BLE001 - whatever stops the pull request, the branch must not stay behind
+        return "%s %s %s" % (_refused(setting, "", "EIP stopped with an unexpected error while opening the pull "
+                                                   "request"), remove_branch(gh, env, branch), see_run(env))
 
 
 def open_policy_pull(gh, env, event, setting, facts, day):
@@ -640,7 +682,18 @@ def _setting_reply(gh, env, event, setting, facts, day):
 
 def act(gh, env, event, outcome, code, controls, setting, facts=None, day=None):
     """The reply for one edit, after starting the workflow of each newly ticked box that starts a workflow and opening
-    the pull request of a newly ticked setting box that acts. facts are the controls facts read in the act job."""
+    the pull request of a newly ticked setting box that acts. facts are the controls facts read in the act job. Any
+    unexpected error still gets a reply in plain words."""
+    try:
+        return _act(gh, env, event, outcome, code, controls, setting, facts, day)
+    except Exception as error:  # noqa: BLE001 - a person ticked a box and must hear back, whatever went wrong
+        print("::warning::the act step stopped with %s" % type(error).__name__)
+        return ("%s\n`%s` edited the controls. EIP stopped with an unexpected error while acting on this edit, so some "
+                "actions may not have happened. %s Untick the box, then tick it again to retry."
+                % (REPLY_MARKER, sender_login(event) or "someone", see_run(env)))
+
+
+def _act(gh, env, event, outcome, code, controls, setting, facts, day):
     if outcome in ("refuse", "go"):
         return _not_acting_reply(env, event, outcome, code)
     login, paths = sender_login(event) or "someone", _workflow_paths(env)

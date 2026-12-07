@@ -1,4 +1,4 @@
-# EIP dashboard controls (step 4, part 3, of docs/design/eip-dashboard-issue.md), as a reusable workflow.
+# EIP dashboard controls (step 4, parts 3 and 4, of docs/design/eip-dashboard-issue.md), as a reusable workflow.
 #
 # A caller needs one small file: docs/dashboard-controls-template.yml, on `issues: edited`. When a person ticks a box in
 # the controls issue (kept by eip-dashboard-issue.yml with controls: true), this workflow starts the matching existing
@@ -7,9 +7,10 @@
 #   refresh-baseline  Refresh the baseline: starts the review caller (review-workflow) by hand on the default branch, whose
 #                     publish-baseline job runs on that workflow_dispatch event and publishes a new baseline
 #   ai-enabled, gate-advisory, gate-new-findings-only, dashboard-details (each =on or =off)
-#                     opens one pull request on eip-controls/<control>-<target>-<yyyy-mm-dd> that sets that one value in
-#                     the repository's policy file and adds one record file, .github/eip/controls/<control>-<target>-<run
-#                     id>.json; a person reviews and merges it, and EIP never merges or approves it
+#                     opens one pull request on eip-controls/<control>-<target>-<yyyy-mm-dd> (the day in UTC) that
+#                     sets that one value in the repository's policy file and adds one record file,
+#                     .github/eip/controls/<control>-<target>-<run id>.json; a person reviews and merges it, and EIP
+#                     never merges or approves it
 # The provider, model and hard cost stop boxes do not act yet: ticking one gets a reply and changes nothing.
 #
 # Trust boundary (docs/dashboard-controls.md):
@@ -208,7 +209,7 @@ jobs:
           # shellcheck source=/dev/null
           source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
           eip_gh_host_setup
-          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" collect \
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" collect --with-layers \
             --out "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"
 
       # Starts the workflow of each newly ticked box, opens the pull request of a setting box and replies on the issue;

@@ -55,7 +55,9 @@ FACTS = {
     "actions": {"acting": True, "reviewDispatch": True, "publishBaseline": True, "appToken": False},
     "policy": {"readable": True, "path": ".github/eip/policy.yml", "source": "base", "advisoryOnlyInput": True,
                "orgPolicy": False, "locked": [], "ai": {"enabled": False},
-               "gate": {"advisoryOnly": True, "newFindingsOnly": False}, "dashboard": {"details": True}},
+               "gate": {"advisoryOnly": True, "newFindingsOnly": False}, "dashboard": {"details": True},
+               "layers": {"base": {"gate": {"failThreshold": "Blocker", "advisoryOnly": True},
+                                   "ai": {"enabled": False}, "dashboard": {"details": True}}, "org": None}},
     "secrets": []}
 BODY = ctl.render_body(ctl.clean_facts(FACTS))
 ENV = {"EIP_REPO": REPO, "DEFAULT_BRANCH": "main", "SERVER_URL": "https://github.com", "RUN_ID": "5150",
@@ -150,6 +152,21 @@ class FakeGitHub:
         return {entry["path"]: self.blobs[entry["sha"]] for entry in tree["tree"]}
 
 
+def validate_record(case, record):
+    """The record against schemas/controls-record.schema.json, with jsonschema when it is installed."""
+    schema = json.loads((HERE.parents[2] / "schemas" / "controls-record.schema.json").read_text(encoding="utf-8"))
+    case.assertEqual(schema["x-eip-schemaVersion"], act.RECORD_SCHEMA_VERSION)
+    case.assertEqual(sorted(schema["required"]), sorted(record))
+    try:
+        import jsonschema  # noqa: PLC0415 - optional in CI
+    except ImportError:
+        return
+    jsonschema.validate(record, schema)
+    for bad in ({"value": "true"}, {"run": "5150"}, {"tickedBy": "acme dev"}, {"control": "ai-provider"}):
+        with case.assertRaises(jsonschema.ValidationError, msg=bad):
+            jsonschema.validate(dict(record, **bad), schema)
+
+
 def reply_for(gh, setting, facts=FACTS, env=ENV):
     return act.act(gh, env, event(tick(BODY, setting)), "act", "", [], setting, copy.deepcopy(facts), DAY)
 
@@ -188,27 +205,64 @@ class EditTests(unittest.TestCase):
         out = editor.set_value(without, "dashboard", "details", False, True, load)
         self.assertTrue(out.endswith("dashboard:\n  details: false\n"))
 
+    def refused(self, text, section, key, value=False, may_add_section=False, effective=None):
+        with self.assertRaises(editor.EditRefused) as caught:
+            editor.set_value(text, section, key, value, may_add_section, load, effective)
+        self.assertIn(caught.exception.code, editor.REFUSAL_WORDS)
+        return caught.exception.code
+
     def test_files_that_cannot_be_edited_one_line_at_a_time_are_refused(self):
-        cases = {
-            "section-not-block": POLICY.replace("dashboard:\n  details: true\n", "dashboard: {details: true}\n"),
-            "section-repeated": POLICY + "gate:\n  advisoryOnly: true\n",
-            "key-repeated": POLICY.replace("  newFindingsOnly: false\n", "  newFindingsOnly: false\n"
-                                                                         "  advisoryOnly: true\n"),
-            "value-not-plain": POLICY.replace("schemaVersion", "flag: &on true\nschemaVersion").replace(
-                "  details: true", "  details: *on"),
-            "not-yaml": "gate: [unclosed\n",
-            "section-not-a-map": POLICY.replace("dashboard:\n  details: true\n", "dashboard:\n  - details\n"),
-            "no-change": POLICY,
-        }
-        for code, text in cases.items():
-            with self.assertRaises(editor.EditRefused, msg=code) as refused:
-                value = True if code == "no-change" else False
-                editor.set_value(text, "dashboard" if code in ("section-not-block", "value-not-plain",
-                                                               "section-not-a-map", "no-change") else "gate",
-                                 "details" if code in ("section-not-block", "value-not-plain", "section-not-a-map",
-                                                       "no-change") else "advisoryOnly", value, False, load)
-            self.assertIn(refused.exception.code, (code, "edit-not-verified", "not-yaml"), code)
-            self.assertIn(refused.exception.code, editor.REFUSAL_WORDS)
+        cases = (
+            ("section-not-block", POLICY.replace("dashboard:\n  details: true\n", "dashboard: {details: true}\n"),
+             "dashboard", "details"),
+            ("key-repeated", POLICY + "gate:\n  advisoryOnly: true\n", "gate", "advisoryOnly"),
+            ("key-repeated", POLICY.replace("  newFindingsOnly: false\n", "  newFindingsOnly: false\n"
+                                                                          "  advisoryOnly: true\n"), "gate", "advisoryOnly"),
+            ("value-not-plain", POLICY.replace("schemaVersion", "flag: &on true\nschemaVersion").replace(
+                "  details: true", "  details: *on"), "dashboard", "details"),
+            ("not-yaml", "gate: [unclosed\n", "gate", "advisoryOnly"),
+            ("section-not-a-map", POLICY.replace("dashboard:\n  details: true\n", "dashboard:\n  - details\n"),
+             "dashboard", "details"),
+            ("no-change", POLICY, "dashboard", "details", True),
+        )
+        for code, text, section, key, *value in cases:
+            self.assertEqual(self.refused(text, section, key, *(value or [False])), code, code)
+
+    def test_an_empty_or_comment_only_section_counts_as_missing(self):
+        # a header with nothing under it is null, so the base section applies; filling it would replace the base
+        empty = POLICY.replace("dashboard:\n  details: true\n", "dashboard:\n")
+        comments = POLICY.replace("dashboard:\n  details: true\n", "dashboard:\n  # details: true\n\n# end\n")
+        for text in (empty, comments):
+            self.assertEqual(self.refused(text, "dashboard", "details"), "section-missing")
+            out = editor.set_value(text, "dashboard", "details", False, True, load)
+            self.assertEqual(load(out)["dashboard"], {"details": False})
+        self.assertEqual(self.refused(POLICY.replace("ai:\n  enabled: false\n  provider: anthropic\n", "ai: ~\n"),
+                                      "ai", "enabled", True), "section-missing")
+
+    def test_merge_keys_other_spellings_and_a_byte_order_mark_are_refused(self):
+        merged = POLICY.replace("gate:\n", "defaults: &d\n  advisoryOnly: true\ngate:\n  <<: *d\n", 1)
+        self.assertEqual(self.refused(merged, "gate", "newFindingsOnly", True), "value-not-plain")
+        spaced = POLICY.replace("  enabled: false", "  enabled : false")
+        self.assertEqual(self.refused(spaced, "ai", "enabled", True), "key-not-plain")
+        quoted = POLICY.replace("  enabled: false", '  "enabled": false')
+        self.assertEqual(self.refused(quoted, "ai", "enabled", True), "key-not-plain")
+        quoted_section = POLICY.replace("ai:\n", "'ai':\n")
+        self.assertEqual(self.refused(quoted_section, "ai", "enabled", True), "key-not-plain")
+        self.assertEqual(self.refused("\ufeff" + POLICY, "ai", "enabled", True), "byte-order-mark")
+
+    def test_the_effective_policy_must_change_in_that_one_setting(self):
+        base = {"gate": {"failThreshold": "Blocker", "advisoryOnly": True}, "ai": {"enabled": False}}
+
+        def overlay(layer):
+            return act.facts_reader.effective_policy(copy.deepcopy(base), None, layer)[0]
+        out = editor.set_value(POLICY, "ai", "enabled", True, False, load, overlay)
+        self.assertTrue(load(out)["ai"]["enabled"])
+        # an organisation lock removes the repository key, so the edit would change nothing that reviews use
+        org = {"locked": ["ai.enabled"], "ai": {"enabled": False}}
+
+        def locked(layer):
+            return act.facts_reader.effective_policy(copy.deepcopy(base), copy.deepcopy(org), layer)[0]
+        self.assertEqual(self.refused(POLICY, "ai", "enabled", True, effective=locked), "effective-not-verified")
 
     def test_a_key_inside_a_block_scalar_or_nested_deeper_is_not_touched(self):
         text = POLICY.replace("ai:\n", "ai:\n  notes: |\n    enabled: true\n  review:\n    enabled: true\n", 1)
@@ -231,6 +285,20 @@ class EditTests(unittest.TestCase):
             self.assertEqual(ctl.CONFIG_KEYS[control], "%s.%s" % (section, key))
 
 
+class LayerTests(unittest.TestCase):
+    def test_layers_are_written_only_on_request_and_only_when_they_survive_json(self):
+        import datetime
+        reader = act.facts_reader
+        base, org = {"gate": {"advisoryOnly": True}}, {"locked": ["ai"], "ai": {"enabled": False}}
+        self.assertEqual(reader._layers(base, org), {"base": base, "org": org})
+        self.assertEqual(reader._layers(base, None), {"base": base, "org": None})
+        self.assertIsNone(reader._layers({"review": {"since": datetime.date(2026, 1, 31)}}, None))
+        facts = reader.policy_facts({"ai": {}}, [], ".github/eip/policy.yml", {})
+        self.assertNotIn("layers", facts)  # the dashboard rebuild uploads its facts, so it never carries the layers
+        self.assertEqual(reader.policy_facts({}, [], ".github/eip/policy.yml", {}, {"base": {}, "org": None})["layers"],
+                         {"base": {}, "org": None})
+
+
 class PolicyPullTests(unittest.TestCase):
     def test_a_tick_opens_one_pull_request_with_one_change_and_one_record(self):
         gh = FakeGitHub()
@@ -242,6 +310,7 @@ class PolicyPullTests(unittest.TestCase):
         changed = [(a, b) for a, b in zip(POLICY.split("\n"), files[".github/eip/policy.yml"].split("\n")) if a != b]
         self.assertEqual(changed, [("  enabled: false", "  enabled: true")])
         record = json.loads(files[".github/eip/controls/ai-enabled-on-5150.json"])
+        validate_record(self, record)
         self.assertEqual(record, {"schema": "eip-controls-record", "schemaVersion": "1.0", "control": "ai-enabled",
                                   "target": "on", "setting": "ai.enabled", "value": True,
                                   "policyFile": ".github/eip/policy.yml", "tickedBy": "acme-dev", "issue": 7,
@@ -308,7 +377,7 @@ class PolicyPullTests(unittest.TestCase):
         gh = FakeGitHub(refs={branch: "c" * 40}, pulls=[closed])
         reply = reply_for(gh, "ai-enabled=on")
         self.assertIn("This tick was already handled today", reply)
-        self.assertIn("[pull request #9](https://github.com/%s/pull/9)" % REPO, reply)
+        self.assertIn("[pull request #9](https://github.com/%s/pull/9) (closed)" % REPO, reply)
         self.assertIn("delete that branch first", reply)
         self.assertEqual(gh.commits, {})
 
@@ -352,10 +421,50 @@ class PolicyPullTests(unittest.TestCase):
         missing = FakeGitHub(policy=None)
         self.assertIn("(policy-file-missing)", reply_for(missing, "ai-enabled=on"))
 
+    def test_an_error_while_opening_the_pull_request_removes_its_branch(self):
+        gh = FakeGitHub()
+        real = gh.request
+
+        def broken(method, url, body=None):
+            if method == "POST" and url.endswith("/pulls"):
+                raise act.urllib.error.URLError("connection reset")
+            return real(method, url, body)
+        gh.request = broken
+        reply = reply_for(gh, "ai-enabled=on")
+        self.assertIn("EIP stopped with an unexpected error while opening the pull request.", reply)
+        self.assertIn("EIP removed the branch `eip-controls/ai-enabled-on-%s` it had created." % DAY, reply)
+        self.assertEqual(gh.refs, {})
+
+    def test_a_branch_that_cannot_be_removed_is_named_for_a_person(self):
+        gh = FakeGitHub(pull_status=500)
+        real = gh.request
+        gh.request = lambda m, u, b=None: (403, None) if m == "DELETE" else real(m, u, b)
+        reply = reply_for(gh, "ai-enabled=on")
+        self.assertIn("EIP could not remove the branch `eip-controls/ai-enabled-on-%s` it had created; please delete it"
+                      % DAY, reply)
+        self.assertNotIn("EIP removed", reply)
+
+    def test_any_unexpected_error_still_gets_a_reply(self):
+        class Exploding(FakeGitHub):
+            def pages(self, path):
+                raise KeyError("boom")
+        reply = act.act(Exploding(), ENV, event(tick(BODY, "ai-enabled=on")), "act", "", [], "ai-enabled=on",
+                        copy.deepcopy(FACTS), DAY)
+        self.assertTrue(reply.startswith(act.REPLY_MARKER))
+        self.assertIn("EIP stopped with an unexpected error while acting on this edit", reply)
+
+    def test_facts_without_the_policy_layers_are_refused(self):
+        facts = copy.deepcopy(FACTS)
+        del facts["policy"]["layers"]
+        gh = FakeGitHub()
+        self.assertIn("(policy-layers-unreadable)", reply_for(gh, "ai-enabled=on", facts))
+        self.assertEqual(gh.commits, {})
+
     def test_a_refused_pull_request_removes_its_branch(self):
         gh = FakeGitHub(pull_status=403)
         reply = reply_for(gh, "ai-enabled=on")
         self.assertIn("\"Allow GitHub Actions to create and approve pull requests\" is off", reply)
+        self.assertIn("EIP removed the branch", reply)
         self.assertEqual(gh.refs, {})
         self.assertIn(("DELETE", "/repos/%s/git/refs/heads/eip-controls/ai-enabled-on-%s" % (REPO, DAY), None),
                       gh.calls)
