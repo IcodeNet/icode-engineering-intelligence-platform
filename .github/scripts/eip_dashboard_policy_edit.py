@@ -7,7 +7,10 @@ of docs/design/eip-dashboard-issue.md).
                blank lines, the order of keys, quoting) stays as it is; raises EditRefused with a reason code when the
                file cannot be edited safely, so the caller refuses in plain words instead of rewriting the whole file
 
-Only the values of the fixed list below are ever written: `true` or `false`. A value is never taken from the issue text.
+Only values of the fixed forms below are ever written: `true` or `false`, a provider EIP knows, an exact model name of the
+strict form (double-quoted, so the safe loader reads it back exactly), or a provisional cost preset. The act workflow
+writes a value only when its box is on the list that the current facts render from the policy's allow-lists; a value is
+never taken from the issue text.
 The edit is checked afterwards: the file, read with the safe YAML loader, must equal the file before the edit with only
 that one key set, or the edit is refused. Lines are split on "\\n" only, after CRLF becomes LF; str.splitlines is never
 used, and a file with a lone carriage return or with mixed line endings is refused.
@@ -28,16 +31,23 @@ def _load(name, file_name):
 
 
 setup_checks = _load("eip_dashboard_setup", "eip_dashboard_setup.py")
+ctl = _load("eip_dashboard_controls", "eip_dashboard_controls.py")
 
-# The setting boxes that act, as (policy section, key). The control id of a box is "<control>=<target>"; the target
-# "on" writes true and "off" writes false. Provider, model and the hard cost stop are a later part.
+# The setting boxes, as (policy section, key). The control id of a box is "<control>=<target>": for the on and off boxes
+# "on" writes true and "off" writes false; for ai-provider the target is a provider EIP knows, in lower case; for ai-model
+# it is an exact model name of the strict form (never a pattern such as `gpt-4o*`); for ai-max-cost it is one of the
+# provisional presets, an amount per run in the policy's cost currency (`ai.costCurrency`).
 SETTINGS = {"ai-enabled": ("ai", "enabled"), "gate-advisory": ("gate", "advisoryOnly"),
-            "gate-new-findings-only": ("gate", "newFindingsOnly"), "dashboard-details": ("dashboard", "details")}
+            "gate-new-findings-only": ("gate", "newFindingsOnly"), "dashboard-details": ("dashboard", "details"),
+            "ai-provider": ("ai", "provider"), "ai-model": ("ai", "model"), "ai-max-cost": ("ai", "maxCostPerRun")}
 TARGETS = {"on": True, "off": False}
+# The current value on the setting's line: a double-quoted text without escapes, a single-quoted text without a doubled
+# quote, or one plain word.
+CURRENT_VALUE = r"""("[^"\\\n]*"|'[^'\n]*'|[^ \t#"'][^ \t#]*)"""
 # Characters that some readers take as a line break (str.splitlines does, and YAML 1.1 takes NEL, U+2028 and U+2029);
 # a file that holds one is refused, so no reader sees a line that this edit does not.
 OTHER_BREAKS = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
-PLAIN_VALUE = re.compile(r"[A-Za-z0-9_.+-]{1,64}", re.ASCII)
+PLAIN_VALUE = re.compile(r"[A-Za-z0-9_.+:/-]{1,128}", re.ASCII)
 MAX_BYTES = 256 * 1024  # the most the contents API read of the controls facts takes (eip_dashboard_setup)
 
 # Why an edit was refused, in plain words; the reply keeps the code in brackets.
@@ -72,19 +82,53 @@ class EditRefused(Exception):
         self.code = code
 
 
+def _target_value(control, target):
+    """The value a box writes, or None when the target is not of the fixed form of its control."""
+    if control == "ai-provider":
+        return target if target in ctl.PROVIDERS else None
+    if control == "ai-model":
+        return target if ctl._name(target) and "*" not in target else None
+    if control == "ai-max-cost":
+        return float(target) if target in ctl.COST_PRESETS else None
+    return TARGETS.get(target)
+
+
 def change(setting):
-    """(section, key, value) of a setting box id such as "ai-enabled=on"; None for any id outside the fixed list."""
+    """(section, key, value) of a setting box id such as "ai-enabled=on" or "ai-model=acme-model-large"; None for any id
+    outside the fixed list or with a target of another form. Whether the value is on the policy's allow-lists is checked
+    by the act workflow against the boxes that the current facts render."""
     if not isinstance(setting, str) or setting.count("=") != 1:
         return None
     control, target = setting.split("=")
-    if control not in SETTINGS or target not in TARGETS:
+    if control not in SETTINGS:
+        return None
+    value = _target_value(control, target)
+    if value is None:
         return None
     section, key = SETTINGS[control]
-    return section, key, TARGETS[target]
+    return section, key, value
+
+
+def written(value):
+    """True for a value of a form this module writes: true or false, a cost preset, or a name of the strict form."""
+    return (isinstance(value, bool) or (isinstance(value, float) and "%.2f" % value in ctl.COST_PRESETS)
+            or (isinstance(value, str) and ctl._name(value) is not None))
+
+
+def literal(value):
+    """The YAML text of a value: true or false, an amount with two decimals, or a double-quoted name. A name of the
+    strict form holds no quote, backslash or line break, so the safe loader reads the quoted text back exactly."""
+    if not written(value):
+        raise ValueError("only true or false, a cost preset or a name of the strict form is written")
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return "%.2f" % value
+    return '"%s"' % value
 
 
 def _literal(value):
-    return "true" if value else "false"
+    return literal(value)
 
 
 def _newline(text):
@@ -172,8 +216,9 @@ def _section_range(lines, skip, section, may_add_section):
 
 
 def _replace_value(line, indent, key, value):
-    match = re.fullmatch(" " * indent + re.escape(key) + r":([ \t]+)([^ \t#]+)((?:[ \t]+#[^\n]*)?)[ \t]*", line)
-    if not match or not PLAIN_VALUE.fullmatch(match.group(2)):
+    match = re.fullmatch(" " * indent + re.escape(key) + r":([ \t]+)" + CURRENT_VALUE + r"((?:[ \t]+#[^\n]*)?)[ \t]*",
+                         line)
+    if not match or not (match.group(2)[0] in "\"'" or PLAIN_VALUE.fullmatch(match.group(2))):
         raise EditRefused("value-not-plain")
     return "%s%s:%s%s%s" % (" " * indent, key, match.group(1), _literal(value), match.group(3))
 
@@ -207,6 +252,17 @@ def _edit_lines(lines, section, key, value, may_add_section):
     return lines[:last + 1] + ["%s%s: %s" % (" " * indent, key, _literal(value))] + lines[last + 1:]
 
 
+def _same(current, value):
+    """True when the current value already is the value: the same type and value, or, for an amount, a number or a
+    quoted number (such as "0.10") equal to it."""
+    if isinstance(value, float) and not isinstance(current, bool):
+        try:
+            return abs(float(str(current).strip()) - value) < 1e-9
+        except ValueError:
+            return False
+    return type(current) is type(value) and current == value
+
+
 def _effective_check(before, after, section, key, value, effective):
     """effective(layer) is the policy reviews use with that repository layer; it must change in section.key only."""
     try:
@@ -222,7 +278,8 @@ def _effective_check(before, after, section, key, value, effective):
 
 
 def set_value(text, section, key, value, may_add_section, load_yaml_map, effective=None):
-    """The policy text with section.key set to value (true or false), changing as few lines as it can.
+    """The policy text with section.key set to value (true or false, a cost preset or a name), changing as few lines as
+    it can.
 
     may_add_section is True only when an organisation policy is in use, where the layers merge key by key: without one,
     a section of the repository policy replaces the whole section of the EIP base policy, so adding a section would
@@ -231,8 +288,8 @@ def set_value(text, section, key, value, may_add_section, load_yaml_map, effecti
     within the Review Host's limits). effective, when given, turns a repository layer into the policy reviews use (every
     layer merged, locks applied), and the edit must change it in section.key alone. Raises EditRefused with a code of
     REFUSAL_WORDS."""
-    if not isinstance(value, bool):
-        raise ValueError("only true or false is written")
+    if not written(value):
+        raise ValueError("only true or false, a cost preset or a name of the strict form is written")
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise EditRefused("too-large")
     if text.startswith("\ufeff"):
@@ -244,6 +301,8 @@ def set_value(text, section, key, value, may_add_section, load_yaml_map, effecti
         raise EditRefused("section-not-a-map")
     if current is None and not may_add_section:
         raise EditRefused("section-missing")
+    if isinstance(current, dict) and key in current and _same(current[key], value):
+        raise EditRefused("no-change")
     lines = text.replace("\r\n", "\n").split("\n")
     edited = newline.join(_edit_lines(lines, section, key, value, may_add_section))
     if edited == text:

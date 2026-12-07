@@ -22,19 +22,22 @@ Two boxes start a workflow: `rerun-health` (Rebuild the dashboard now) starts th
 `refresh-baseline` (Refresh the baseline) starts the review caller on the default branch, whose `publish-baseline` job
 runs on a `workflow_dispatch` event on the default branch.
 
-Four setting boxes act (step 4, part 4): AI review on or off (`ai-enabled`), advisory or gating (`gate-advisory`), gate
-on new findings only (`gate-new-findings-only`) and finding details in the dashboard record (`dashboard-details`). A tick
-opens one pull request on the branch `eip-controls/<control>-<target>-<yyyy-mm-dd>` (for example
-`eip-controls/ai-enabled-on-2026-01-31`) into the default branch, with one commit that sets that one value in the
-repository's policy file (eip_dashboard_policy_edit.py edits only that line, or refuses) and adds one new record file,
-`.github/eip/controls/<control>-<target>-<run id>.json`. Before it writes, it checks the setting again against facts that
-`eip-dashboard-controls-issue.py collect` reads in the act job itself: the policy file is readable, pull requests are
-reviewed under the base branch's policy (`policy-source: base`), the key is not locked by the organisation policy, and
-the box is still offered. Replay: while a pull request of the same control and target is open, or once a branch of the
-same name exists, it links that pull request or branch instead of opening another; when the branch is created by another
-run first, GitHub refuses the second branch and the reply links the first. It never merges, approves or enables
-auto-merge, and a secret is never set from the issue. The provider, model and hard cost stop boxes do not act yet: a tick
-gets a reply that says so.
+Every setting box acts (step 4, part 4): AI review on or off (`ai-enabled`), advisory or gating (`gate-advisory`), gate
+on new findings only (`gate-new-findings-only`), finding details in the dashboard record (`dashboard-details`), the AI
+provider (`ai-provider`, a provider of `ai.allowedProviders`), the AI model (`ai-model`, an exact name of
+`ai.allowedModels`) and the hard cost stop (`ai-max-cost`, a provisional preset of 0.10, 0.25, 0.50 or 1.00 per run in
+the policy's cost currency, `ai.costCurrency`). A tick opens one pull request on the branch
+`eip-controls/<control>-<target slug>-<yyyy-mm-dd>` (the day in UTC; a model name becomes a readable part and a hash, see
+target_slug) into the default branch, with one commit that sets that one value in the repository's policy file
+(eip_dashboard_policy_edit.py edits only that line, or refuses) and adds one new record file,
+`.github/eip/controls/<control>-<target slug>-<run id>.json`. Before it writes, it checks the setting again against facts
+that `eip-dashboard-controls-issue.py collect --with-layers` reads in the act job itself: the policy file is readable,
+pull requests are reviewed under the base branch's policy (`policy-source: base`), the key is not locked by the
+organisation policy, a provider or model change is one EIP can check (ctl.pairing_problem), the value is on the
+allow-list, a cost stop can be priced, and the box is still offered. Replay: while a pull request of the same control and
+target is open, or once a branch of the same name exists, it links that pull request or branch instead of opening
+another; when the branch is created by another run first, GitHub refuses the second branch and the reply links the
+first. It never merges, approves or enables auto-merge, and a secret is never set from the issue.
 
 This script never edits the issue body, so no tick is reset: it only adds comments. Nothing from the issue is run or
 passed on as a value; only control ids of the fixed list leave a step, and the branch name, the file content and every
@@ -58,6 +61,7 @@ import argparse
 import base64
 import copy
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -271,9 +275,8 @@ def started_line(cid, outcome, detail, server, repo, workflow_path, branch, env=
 
 def setting_line(setting):
     key = ctl.CONFIG_KEYS[setting.split("=")[0]]
-    return ("The setting box `%s` (it would change `%s` in the policy file) does not act yet, so EIP did nothing for "
-            "it. The boxes that change the AI provider, the AI model or the hard cost stop will open a one-change pull "
-            "request in a later release; until then, change the policy file by pull request." % (setting, key))
+    return ("The box `%s` (for `%s` in the policy file) does not carry a value of the fixed form EIP writes, so EIP did "
+            "nothing for it." % (setting, key))
 
 
 # ---------------------------------------------------------------- a setting box: the one-change policy pull request
@@ -283,8 +286,8 @@ RECORD_DIR = ".github/eip/controls"
 PR_MARKER = "<!-- eip-dashboard-controls-pr v1 -->"
 RECORD_SCHEMA = "eip-controls-record"
 RECORD_SCHEMA_VERSION = "1.0"  # schemas/controls-record.schema.json
-# The short title of each setting box that acts, by its target: the words a person reads in the reply and the pull
-# request title.
+# The short title of each on and off setting box, by its target: the words a person reads in the reply and the pull
+# request title. setting_title gives the titles of the provider, model and cost boxes.
 SETTING_TITLES = {
     "ai-enabled": {"on": "Turn AI review on", "off": "Turn AI review off"},
     "gate-advisory": {"on": "Make the EIP check advisory", "off": "Make the EIP check gating"},
@@ -296,7 +299,14 @@ SETTING_MEANING = {
     "ai-enabled": "AI review: advisory findings from an AI model, which never block a merge",
     "gate-advisory": "EIP check advisory: findings are reported but never block a merge",
     "gate-new-findings-only": "gate only on findings that are new against the baseline of the default branch",
-    "dashboard-details": "finding details (rule, file and line) in the dashboard record of each review"}
+    "dashboard-details": "finding details (rule, file and line) in the dashboard record of each review",
+    "ai-provider": "the AI provider that serves AI review, one of the policy's `ai.allowedProviders` list",
+    "ai-model": "the AI model that AI review asks, an exact name from the policy's `ai.allowedModels` list",
+    "ai-max-cost": "hard cost stop per run: no AI call is made once a run would cost more than this, an amount in the "
+                   "policy's cost currency (`ai.costCurrency`); the presets 0.10, 0.25, 0.50 and 1.00 are provisional"}
+# The longest part of a model name kept readable in a branch name; a hash of the whole name follows it.
+SLUG_CHARS = 40
+HASH_CHARS = 10
 # Why a setting box was refused at act time, in plain words; the reply keeps the code in brackets.
 SETTING_REFUSALS = {
     "facts-unreadable": "EIP could not read the current settings of the default branch",
@@ -315,21 +325,75 @@ SETTING_REFUSALS = {
                                 "not carry them over to the step that checks the change (a value such as a date does "
                                 "not survive being saved as JSON), so it cannot check what the change does to the "
                                 "settings that reviews use",
+    "value-not-allowed": "the value is not on the policy's allow-list (`ai.allowedProviders` or `ai.allowedModels`) "
+                         "any more",
+    "cost-unpriced": "the policy does not set both token rates (`ai.costPerMillionInputTokens` and "
+                     "`ai.costPerMillionOutputTokens`) and a readable cost currency (`ai.costCurrency`), so a hard cost "
+                     "stop cannot be priced",
 }
+SETTING_REFUSALS.update(ctl.PAIRING_WORDS)
 
 
 def _today(now=None):
     return (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%d")
 
 
-def branch_name(setting, day):
+def target_slug(setting):
+    """The target of a box as it appears in a branch and a record file name: letters, digits and hyphens only.
+
+    On and off, a provider and a cost preset come from fixed lists and map one to one ("0.25" becomes "0-25"). A model
+    name may hold characters a branch name cannot (such as `:`), so it becomes its first readable part, lower case with
+    every other character run turned into one hyphen, then a hyphen and the first 10 hexadecimal characters of the
+    SHA-256 hash of the exact name: two names that read the same in the slug still get different branches."""
     control, target = setting.split("=")
-    return "%s%s-%s-%s" % (BRANCH_PREFIX, control, target, day)
+    if control == "ai-max-cost":
+        return target.replace(".", "-")
+    if control != "ai-model":
+        return target
+    readable = re.sub(r"[^a-z0-9]+", "-", target.lower()).strip("-")[:SLUG_CHARS].strip("-") or "model"
+    return "%s-%s" % (readable, hashlib.sha256(target.encode("utf-8")).hexdigest()[:HASH_CHARS])
+
+
+def branch_name(setting, day):
+    """eip-controls/<control>-<target slug>-<yyyy-mm-dd>, the day in UTC."""
+    return "%s%s-%s-%s" % (BRANCH_PREFIX, setting.split("=")[0], target_slug(setting), day)
 
 
 def _branch_prefix(setting):
+    return "%s%s-%s-" % (BRANCH_PREFIX, setting.split("=")[0], target_slug(setting))
+
+
+def is_branch_of(setting, ref):
+    """True only for the branch of this exact box on some day: the prefix, then a date and nothing else. A prefix match
+    alone would let `openai` match `openai-compatible`, or a crafted model name match another model's branch."""
+    return isinstance(ref, str) and re.fullmatch(re.escape(_branch_prefix(setting)) + r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+                                                 ref) is not None
+
+
+def setting_title(setting, facts=None):
+    """The short title of a setting box, for the reply and the pull request."""
     control, target = setting.split("=")
-    return "%s%s-%s-" % (BRANCH_PREFIX, control, target)
+    if control in SETTING_TITLES:
+        return SETTING_TITLES[control][target]
+    if control == "ai-provider":
+        return "Use the AI provider `%s`" % target
+    if control == "ai-model":
+        return "Use the AI model `%s`" % target
+    currency = None
+    if isinstance(facts, dict):
+        currency = ctl.clean_facts(facts)["policy"]["ai"]["costCurrency"]
+    return "Stop AI review at %s %s per run" % (target, currency or "(in the policy's cost currency)")
+
+
+def value_words(setting, value, facts):
+    """A value of the setting in plain words: on or off, a name in code format, or an amount with its currency."""
+    control = setting.split("=")[0]
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if control == "ai-max-cost":
+        currency = ctl.clean_facts(facts)["policy"]["ai"]["costCurrency"] if isinstance(facts, dict) else None
+        return "%.2f %s" % (value, currency or "(in the policy's cost currency)")
+    return "`%s`" % value
 
 
 def offered_check(setting, facts):
@@ -345,6 +409,16 @@ def offered_check(setting, facts):
         return "policy-source-not-base"
     if ctl._is_locked(ctl.CONFIG_KEYS[setting.split("=")[0]], policy["locked"]):
         return "setting-locked"
+    control, target = setting.split("=")
+    if control in ("ai-provider", "ai-model"):
+        pairing = ctl.pairing_problem(clean, control, target)
+        if pairing:
+            return pairing
+        allowed = policy["ai"]["allowedProviders" if control == "ai-provider" else "allowedModels"] or []
+        if target not in allowed:
+            return "value-not-allowed"
+    if control == "ai-max-cost" and not (policy["ai"]["ratesSet"] and policy["ai"]["costCurrency"]):
+        return "cost-unpriced"
     if setting not in [cid for cid, _ in ctl.config_controls(clean)] or not SHA.fullmatch(str(facts.get("head") or "")):
         return "setting-not-offered"
     return None
@@ -355,7 +429,12 @@ def _current_words(setting, facts):
     clean = ctl.clean_facts(facts)
     section, key, _ = editor.change(setting)
     value = clean["policy"][section][key]
-    words = "unknown" if value is None else ("on" if value else "off")
+    if value is None:
+        words = "unknown" if setting.split("=")[0] in SETTING_TITLES else "not set"
+        if setting.startswith("ai-max-cost="):
+            words = "no limit set"
+    else:
+        words = value_words(setting, value, facts)
     path = "%s.%s" % (section, key)
     return words + (" (the default)" if path in clean["policy"]["defaults"] else "")
 
@@ -363,10 +442,9 @@ def _current_words(setting, facts):
 def existing_pull(gh, repo, setting):
     """The open pull request of the same control and target that the github-actions app opened from this repository,
     as a dict, or None."""
-    prefix = _branch_prefix(setting)
     for pull in gh.pages("/repos/%s/pulls?state=open" % repo):
         head = pull.get("head") or {}
-        if (str(head.get("ref") or "").startswith(prefix) and (head.get("repo") or {}).get("full_name") == repo
+        if (is_branch_of(setting, head.get("ref")) and (head.get("repo") or {}).get("full_name") == repo
                 and (pull.get("user") or {}).get("login") == status.BOT_LOGIN):
             return pull
     return None
@@ -413,12 +491,10 @@ def record(setting, facts, login, issue, run_id, day, path):
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 
-def pull_title(setting):
-    control, target = setting.split("=")
+def pull_title(setting, facts=None):
     section, key, value = editor.change(setting)
-    words = SETTING_TITLES[control][target]
-    return "EIP controls: %s (%s.%s: %s)" % (words[0].lower() + words[1:], section, key,
-                                             "true" if value else "false")
+    words = setting_title(setting, facts)
+    return "EIP controls: %s (%s.%s: %s)" % (words[0].lower() + words[1:], section, key, editor.literal(value))
 
 
 def pull_body(env, setting, facts, login, issue, path, record_path, branch):
@@ -432,13 +508,13 @@ def pull_body(env, setting, facts, login, issue, path, record_path, branch):
         "`%s` ticked **%s** (the box `%s`) in the [EIP dashboard controls issue](%s). EIP (Engineering Intelligence "
         "Platform, the code review and governance checks of this repository) opened this pull request to make that one "
         "change to the EIP policy file, the file of settings that EIP reads for each review." % (
-            login, SETTING_TITLES[control][target], setting, issue_link),
+            login, setting_title(setting, facts), setting, issue_link),
         "",
         "| File | Setting | Now | After merge |",
         "|------|---------|-----|-------------|",
-        "| `%s` | `%s.%s` (%s) | %s | %s (`%s`) |" % (path, section, key, SETTING_MEANING[control],
-                                                    _current_words(setting, facts), "on" if value else "off",
-                                                    "true" if value else "false"),
+        "| `%s` | `%s.%s` (%s) | %s | %s (written as `%s`) |" % (
+            path, section, key, SETTING_MEANING[control], _current_words(setting, facts),
+            value_words(setting, value, facts), editor.literal(value)),
         "",
         "Only that line of the policy file changes; its comments and the order of its keys stay as they are. The pull "
         "request also adds `%s`, a record of the tick (who ticked which box, the day, the issue and the run that opened "
@@ -449,6 +525,7 @@ def pull_body(env, setting, facts, login, issue, path, record_path, branch):
         lines += ["", "Note: the review caller workflow sets the `advisory-only` input (true unless it is set to "
                       "false), which keeps every review advisory whatever the policy says. The check blocks merges only "
                       "once that input is also false."]
+    lines += _pairing_note(env, setting, facts)
     lines += [
         "",
         "**What happens next**",
@@ -467,6 +544,30 @@ def pull_body(env, setting, facts, login, issue, path, record_path, branch):
         + (" Opened by [this run](%s) of the controls workflow." % run if run else ""),
     ]
     return "\n".join(lines) + "\n"
+
+
+def _pairing_note(env, setting, facts):
+    """What a reviewer of a provider, model or cost change should know, in plain words."""
+    control, target = setting.split("=")
+    ai = ctl.clean_facts(facts)["policy"]["ai"]
+    if control == "ai-provider":
+        return ["", "Note: the policy names no model, so reviews use `gpt-4o`, the policy reader's default ([Default "
+                    "model](%s)); set `ai.model` if `%s` does not serve it. If `ai.allowedModels` does not allow "
+                    "`gpt-4o`, AI review is skipped (it never blocks a merge). The review workflow must also pass that "
+                    "provider's key secret ([Workflow secrets](%s)); without it, AI review is skipped." % (
+                        eip_doc(env, "docs/ai-providers.md#azure-openai"), target,
+                        eip_doc(env, "docs/ai-providers.md#workflow-secrets"))]
+    if control == "ai-model":
+        return ["", "Note: EIP offered this model because `ai.allowedProviders` lists only the provider `%s`, the one "
+                    "in use, so the model is for that provider. Check that `%s` serves the model `%s` before you "
+                    "merge. The branch name ends with the first 10 characters of a SHA-256 hash (a fingerprint) of the "
+                    "exact model name, so that names that read alike get different branches." % (
+                        ai["provider"], ai["provider"], target)]
+    if control == "ai-max-cost":
+        return ["", "Note: the presets 0.10, 0.25, 0.50 and 1.00 (amounts per run in the policy's cost currency, "
+                    "`ai.costCurrency`) are provisional. The stop is priced with the policy's token rates "
+                    "(`ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`)."]
+    return []
 
 
 def _refused(setting, code, words=None):
@@ -576,7 +677,7 @@ def _edited_files(gh, env, event, setting, facts, day):
             _refused(setting, error.code, "EIP could not change `%s` safely: %s" % (
                 policy_path, editor.refusal_words(error.code))), section, key, policy_path)
     control, target = setting.split("=")
-    record_path = "%s/%s-%s-%s.json" % (RECORD_DIR, control, target, env["RUN_ID"])
+    record_path = "%s/%s-%s-%s.json" % (RECORD_DIR, control, target_slug(setting), env["RUN_ID"])
     return {policy_path: edited, record_path: record(setting, facts, sender_login(event), issue_number(event),
                                                      env["RUN_ID"], day, policy_path)}, None
 
@@ -586,7 +687,7 @@ def _open_pull(gh, env, event, setting, facts, branch, files):
     repo = env["EIP_REPO"]
     policy_path, record_path = list(files)
     code, pull = gh.request("POST", "/repos/%s/pulls" % repo, {
-        "title": pull_title(setting), "head": branch, "base": env["DEFAULT_BRANCH"],
+        "title": pull_title(setting, facts), "head": branch, "base": env["DEFAULT_BRANCH"],
         "body": pull_body(env, setting, facts, sender_login(event), issue_number(event), policy_path, record_path,
                           branch)})
     if code == 201 and isinstance(pull, dict):
@@ -594,8 +695,8 @@ def _open_pull(gh, env, event, setting, facts, branch, files):
         return ("EIP opened %s, titled \"%s\", on the branch %s. It changes only `%s.%s` in `%s` (to `%s`) and adds a "
                 "record of this tick. The setting takes effect once a person reviews and merges it; EIP never merges "
                 "or approves it. Its checks start once a person closes and reopens it." % (
-                    _pull_link(pull), pull_title(setting), _branch_link(env, branch), section, key, policy_path,
-                    "true" if value else "false"))
+                    _pull_link(pull), pull_title(setting, facts), _branch_link(env, branch), section, key,
+                    policy_path, editor.literal(value)))
     if code == 403:
         why = ("GitHub refused to open the pull request (HTTP status 403): the repository or organisation setting "
                "\"Allow GitHub Actions to create and approve pull requests\" is off, or the controls caller does not "
@@ -646,7 +747,7 @@ def _write_and_open(gh, env, event, setting, facts, day):
     repo, branch = env["EIP_REPO"], branch_name(setting, day)
     section, key, value = editor.change(setting)
     message = "%s\n\nSet %s.%s to %s in %s, ticked by %s in the EIP dashboard controls issue.\n" % (
-        pull_title(setting), section, key, "true" if value else "false", list(files)[0], sender_login(event))
+        pull_title(setting, facts), section, key, editor.literal(value), list(files)[0], sender_login(event))
     commit = _commit(gh, repo, facts["head"], files, message)
     if commit is None:
         return "%s %s" % (_refused(setting, "", "EIP could not write the commit"), see_run(env))
@@ -671,8 +772,7 @@ def _write_and_open(gh, env, event, setting, facts, day):
 
 def open_policy_pull(gh, env, event, setting, facts, day):
     """The reply line for a ticked setting box that acts: the pull request it opened or linked, or why it did nothing."""
-    control, target = setting.split("=")
-    head = "`%s` ticked **%s** (the box `%s`)." % (sender_login(event) or "someone", SETTING_TITLES[control][target],
+    head = "`%s` ticked **%s** (the box `%s`)." % (sender_login(event) or "someone", setting_title(setting, facts),
                                                     setting)
     line = _preflight(gh, env, event, setting, facts, day) or _write_and_open(gh, env, event, setting, facts, day)
     return "%s %s" % (head, line)
@@ -759,7 +859,8 @@ def checked_values(env):
         raise SystemExit("::error::CODE is not a known refusal")
     if any(c not in ACTING for c in controls) or len(set(controls)) != len(controls):
         raise SystemExit("::error::CONTROLS holds a control this workflow does not act on")
-    if setting and not (ctl.CONTROL_ID.fullmatch(setting) and setting.split("=")[0] in ctl.CONFIG_KEYS and "=" in setting):
+    if setting and not (ctl.CONTROL_ID.fullmatch(setting) and setting.split("=")[0] in ctl.CONFIG_KEYS and "=" in setting
+                        and editor.change(setting)):
         raise SystemExit("::error::SETTING is not a setting box")
     if outcome == "act" and not controls and not setting:
         raise SystemExit("::error::nothing to act on")

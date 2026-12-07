@@ -6,12 +6,14 @@
 #   rerun-health      Rebuild the dashboard now: starts the dashboard issue caller (dashboard-workflow) by hand
 #   refresh-baseline  Refresh the baseline: starts the review caller (review-workflow) by hand on the default branch, whose
 #                     publish-baseline job runs on that workflow_dispatch event and publishes a new baseline
-#   ai-enabled, gate-advisory, gate-new-findings-only, dashboard-details (each =on or =off)
+#   ai-enabled, gate-advisory, gate-new-findings-only, dashboard-details (each =on or =off), ai-provider=<provider>,
+#   ai-model=<exact name from ai.allowedModels> and ai-max-cost=<provisional preset, per run in ai.costCurrency>
 #                     opens one pull request on eip-controls/<control>-<target>-<yyyy-mm-dd> (the day in UTC) that
 #                     sets that one value in the repository's policy file and adds one record file,
 #                     .github/eip/controls/<control>-<target>-<run id>.json; a person reviews and merges it, and EIP
 #                     never merges or approves it
-# The provider, model and hard cost stop boxes do not act yet: ticking one gets a reply and changes nothing.
+# A provider or model change that EIP cannot check (a named model or an endpoint for the current provider, more than one
+# allowed provider, or the Azure OpenAI deployment secret) is never offered, and is refused in plain words at act time.
 #
 # Trust boundary (docs/dashboard-controls.md):
 #   - only an edit whose event carries changes.body (never a title-only edit) of the controls issue (opened by

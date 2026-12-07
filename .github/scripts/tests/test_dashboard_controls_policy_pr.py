@@ -162,7 +162,8 @@ def validate_record(case, record):
     except ImportError:
         return
     jsonschema.validate(record, schema)
-    for bad in ({"value": "true"}, {"run": "5150"}, {"tickedBy": "acme dev"}, {"control": "ai-provider"}):
+    for bad in ({"setting": "ai.baseUrl"}, {"run": "5150"}, {"tickedBy": "acme dev"}, {"control": "ai-base-url"}, {"target": "a b"},
+                {"value": "true"} if isinstance(record["value"], bool) else {"value": True}):
         with case.assertRaises(jsonschema.ValidationError, msg=bad):
             jsonschema.validate(dict(record, **bad), schema)
 
@@ -273,14 +274,21 @@ class EditTests(unittest.TestCase):
     def test_only_the_fixed_list_is_written(self):
         self.assertEqual(editor.change("ai-enabled=on"), ("ai", "enabled", True))
         self.assertEqual(editor.change("gate-advisory=off"), ("gate", "advisoryOnly", False))
-        for bad in ("ai-provider=openai", "ai-max-cost=0.25", "ai-enabled=yes", "ai-enabled", "upgrade", None):
-            self.assertIsNone(editor.change(bad))
-        with self.assertRaises(ValueError):
-            editor.set_value(POLICY, "ai", "enabled", "true", False, load)
+        self.assertEqual(editor.change("ai-provider=openai"), ("ai", "provider", "openai"))
+        self.assertEqual(editor.change("ai-model=acme/model:v1.2"), ("ai", "model", "acme/model:v1.2"))
+        self.assertEqual(editor.change("ai-max-cost=0.25"), ("ai", "maxCostPerRun", 0.25))
+        for bad in ("ai-provider=OpenAI", "ai-provider=acme-llm", "ai-max-cost=0.30", "ai-max-cost=1", "ai-model=gpt-4o*",
+                    "ai-model=*", "ai-enabled=yes", "ai-enabled", "upgrade", "ai-model=a=b", None):
+            self.assertIsNone(editor.change(bad), bad)
+        for bad in ("true\n", 'a"b', 0.3, 1, None, ["x"]):
+            with self.assertRaises(ValueError):
+                editor.set_value(POLICY, "ai", "model", bad, False, load)
 
     def test_the_acting_lists_agree(self):
         self.assertEqual(set(editor.SETTINGS), set(ctl.ACTING_SETTINGS))
-        self.assertEqual(set(editor.SETTINGS), set(act.SETTING_TITLES))
+        self.assertEqual(set(editor.SETTINGS), set(ctl.CONFIG_KEYS))
+        self.assertEqual(set(editor.SETTINGS), set(act.SETTING_MEANING))
+        self.assertLessEqual(set(act.SETTING_TITLES), set(editor.SETTINGS))
         for control, (section, key) in editor.SETTINGS.items():
             self.assertEqual(ctl.CONFIG_KEYS[control], "%s.%s" % (section, key))
 
@@ -320,7 +328,7 @@ class PolicyPullTests(unittest.TestCase):
         (pull,) = gh.pulls
         self.assertEqual(pull["title"], "EIP controls: turn AI review on (ai.enabled: true)")
         self.assertIn("| `.github/eip/policy.yml` | `ai.enabled` (AI review: advisory findings from an AI model, which "
-                      "never block a merge) | off | on (`true`) |", pull["body"])
+                      "never block a merge) | off | on (written as `true`) |", pull["body"])
         self.assertIn("EIP never merges or approves this pull request", pull["body"])
         self.assertIn("waits for one", pull["body"])  # a code owner's review, when the repository requires it
         self.assertIn("close and reopen this pull request", pull["body"])
@@ -347,7 +355,7 @@ class PolicyPullTests(unittest.TestCase):
         del facts["policy"]["dashboard"]
         gh = FakeGitHub()
         reply_for(gh, "dashboard-details=off", facts)
-        self.assertIn("| on (the default) | off (`false`) |", gh.pulls[0]["body"])
+        self.assertIn("| on (the default) | off (written as `false`) |", gh.pulls[0]["body"])
 
     def test_an_open_pull_request_of_the_same_box_is_linked(self):
         gh = FakeGitHub()
@@ -502,10 +510,10 @@ class PolicyPullTests(unittest.TestCase):
         self.assertIn(("DELETE", "/repos/%s/git/refs/heads/eip-controls/ai-enabled-on-%s" % (REPO, DAY), None),
                       gh.calls)
 
-    def test_provider_model_and_cost_boxes_do_not_act_yet(self):
+    def test_a_value_of_another_form_does_nothing(self):
         gh = FakeGitHub()
-        reply = act.act(gh, ENV, event(BODY), "act", "", [], "ai-provider=openai", copy.deepcopy(FACTS), DAY)
-        self.assertIn("does not act yet", reply)
+        reply = act.act(gh, ENV, event(BODY), "act", "", [], "ai-max-cost=0.30", copy.deepcopy(FACTS), DAY)
+        self.assertIn("does not carry a value of the fixed form EIP writes", reply)
         self.assertEqual([c for c in gh.calls if c[0] != "GET"], [])
 
 

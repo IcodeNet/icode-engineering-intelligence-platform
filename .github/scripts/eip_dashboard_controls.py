@@ -39,6 +39,7 @@ REF = re.compile(r"[A-Za-z0-9._/-]{1,255}", re.ASCII)
 SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?", re.ASCII)
 POLICY_PATH = re.compile(r"[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,9}\.ya?ml", re.ASCII)
 CURRENCY = re.compile(r"[A-Z]{3}", re.ASCII)
+AMOUNT_TEXT = re.compile(r"[0-9]{1,7}(\.[0-9]{1,6})?", re.ASCII)
 CONTROL_ID = re.compile(r"[a-z]+(?:-[a-z]+)*(?:=" + NAME.pattern + r")?", re.ASCII)
 CONTROL_LINE = re.compile(r"- \[( |x|X)\] ([ -~]+?) <!-- eip-control:(" + CONTROL_ID.pattern + r") -->", re.ASCII)
 PROVIDERS = ("azure-openai", "openai", "openai-compatible", "anthropic", "ollama")  # docs/ai-providers.md
@@ -53,9 +54,29 @@ REVIEW_DEPLOYMENTS = "https://docs.github.com/en/actions/how-tos/deploy/configur
 GATE_DOCS = "docs/wiki/Adoption-2-Enforce.md#how-the-gate-works"
 SOURCES = ("base", "head", "head-fallback", "unknown")
 ACTION_IDS = ("rerun-health", "refresh-baseline", "upgrade")
-# The setting boxes that the act workflow turns into a one-change policy pull request (eip_dashboard_policy_edit.py);
-# the provider, model and hard cost stop boxes are a later part.
-ACTING_SETTINGS = ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details")
+# The setting boxes that the act workflow turns into a one-change policy pull request (eip_dashboard_policy_edit.py):
+# every one of them.
+ACTING_SETTINGS = ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details", "ai-provider",
+                   "ai-model", "ai-max-cost")
+# Why a provider or model box is not offered: EIP cannot tell which provider serves which model, so it never proposes a
+# combination it cannot check. The act workflow refuses with the same codes when the facts changed after the tick.
+PAIRING_WORDS = {
+    "provider-model-unchecked": "the policy names an AI model (`ai.model`), and EIP cannot tell whether that model "
+                                "works with another provider; change the provider and the model together by pull "
+                                "request",
+    "provider-endpoint-unchecked": "the policy sets an endpoint (`ai.baseUrl`) for the current provider, and EIP "
+                                   "cannot tell whether it works with another provider; change them together by pull "
+                                   "request",
+    "provider-needs-model": "the policy names no AI model, so reviews would use `gpt-4o`, the policy reader's default, "
+                            "and this provider refuses to run without a model of its own; set `ai.model` and the "
+                            "provider together by pull request",
+    "model-provider-unchecked": "models are offered only when the policy sets the provider (`ai.provider`) and "
+                                "`ai.allowedProviders` lists exactly that one provider, because EIP cannot tell which "
+                                "provider serves each model in `ai.allowedModels`",
+    "model-deployment-secret": "the review workflow passes the `azure-ai-deployment` secret, which decides the Azure "
+                               "OpenAI deployment (the model) ahead of `ai.model`, so a change of `ai.model` would "
+                               "change nothing; change the secret instead",
+}
 CONFIG_KEYS = {"ai-enabled": "ai.enabled", "ai-provider": "ai.provider", "ai-model": "ai.model",
                "ai-max-cost": "ai.maxCostPerRun", "gate-advisory": "gate.advisoryOnly",
                "gate-new-findings-only": "gate.newFindingsOnly", "dashboard-details": "dashboard.details"}
@@ -77,7 +98,8 @@ def _bool(value):
 
 
 def _name(value):
-    return value if isinstance(value, str) and NAME.fullmatch(value) else None
+    """A name of the strict form; a name with ".." (a path step up) is refused too."""
+    return value if isinstance(value, str) and NAME.fullmatch(value) and ".." not in value else None
 
 
 def _names(value, limit):
@@ -105,6 +127,10 @@ def _is_locked(key, locked):
 
 
 def _amount(value):
+    """A number from 0 to a million; a quoted number such as "0.10" counts as that number, so no box offers to write
+    the same amount again."""
+    if isinstance(value, str) and AMOUNT_TEXT.fullmatch(value.strip()):
+        value = float(value.strip())
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 10 ** 6:
         return None
     return float(value)
@@ -185,13 +211,15 @@ def _clean_ai(raw, defaults):
     enabled = _flag(raw, "enabled", "ai.enabled", defaults)
     if raw is not None and not isinstance(raw, dict):
         return {"enabled": enabled, "provider": None, "model": None, "allowedProviders": None, "allowedModels": None,
-                "maxCostPerRun": None, "costBudgetPerRun": None, "ratesSet": False, "costCurrency": None}
+                "maxCostPerRun": None, "costBudgetPerRun": None, "ratesSet": False, "costCurrency": None,
+                "baseUrlSet": False}
     ai = raw or {}
     return {"enabled": enabled, "provider": _provider(ai.get("provider")),
             "model": _name(ai.get("model")), "allowedProviders": _clean_providers(ai.get("allowedProviders")),
             "allowedModels": _names(ai.get("allowedModels"), MAX_MODELS),
             "maxCostPerRun": _amount(ai.get("maxCostPerRun")), "costBudgetPerRun": _budget(ai, defaults),
-            "ratesSet": ai.get("ratesSet") is True, "costCurrency": _currency(ai)}
+            "ratesSet": ai.get("ratesSet") is True, "costCurrency": _currency(ai),
+            "baseUrlSet": ai.get("baseUrlSet") is True}
 
 
 def _clean_path(value):
@@ -204,6 +232,7 @@ def _clean_policy(policy):
     return {"readable": policy.get("readable") is True, "path": _clean_path(policy.get("path")),
             "source": policy.get("source") if policy.get("source") in SOURCES else "unknown",
             "advisoryOnlyInput": policy.get("advisoryOnlyInput") is not False,  # the input's default is true
+            "deploymentSecret": policy.get("deploymentSecret") is True,  # the review caller maps azure-ai-deployment
             "locked": _names(policy.get("locked"), 200) or [],
             "ai": _clean_ai(policy.get("ai"), defaults),
             "gate": {"advisoryOnly": _flag(gate, "advisoryOnly", "gate.advisoryOnly", defaults),
@@ -273,6 +302,31 @@ def config_offered(facts):
     return policy["readable"] and policy["path"] is not None and policy["source"] == "base"
 
 
+# The providers that refuse the policy reader's default model (`gpt-4o`) and need `ai.model` set (ModelProblem in
+# review-host/src/ReviewHost.Plugins.AI/Providers/AiClientFactory.cs).
+NEEDS_MODEL = ("anthropic", "ollama", "openai-compatible")
+
+
+def pairing_problem(facts, control, target=None):
+    """The code of PAIRING_WORDS that keeps a provider or model box (for target, when given) from being offered, or
+    None."""
+    policy, ai = facts["policy"], facts["policy"]["ai"]
+    if control == "ai-provider":
+        if ai["model"] is not None:
+            return "provider-model-unchecked"
+        if ai["baseUrlSet"]:
+            return "provider-endpoint-unchecked"
+        if target in NEEDS_MODEL:
+            return "provider-needs-model"
+    if control == "ai-model":
+        allowed = [p.lower() for p in ai["allowedProviders"] or []]
+        if ai["provider"] is None or allowed != [ai["provider"]]:
+            return "model-provider-unchecked"
+        if ai["provider"] == "azure-openai" and policy["deploymentSecret"]:
+            return "model-deployment-secret"
+    return None
+
+
 def _list_choices(key, names, current, text):
     """One box per name of an allow-list other than the current value, compared in any letter case. Pattern entries
     never get here: clean_facts drops them."""
@@ -298,10 +352,13 @@ def config_controls(facts):
                   "Turn AI review on: the next reviews also ask the AI model for advisory findings, which never block "
                   "a merge.",
                   "Turn AI review off: the next reviews make no AI call and cost nothing.")
-    out += _list_choices("ai-provider", ai["allowedProviders"], ai["provider"],
-                         "Use the AI provider `%s` (allowed by the policy's `ai.allowedProviders` list).")
-    out += _list_choices("ai-model", ai["allowedModels"], ai["model"],
-                         "Use the AI model `%s` (allowed by the policy's `ai.allowedModels` list).")
+    if not pairing_problem(facts, "ai-provider"):
+        providers = [p for p in ai["allowedProviders"] or [] if not pairing_problem(facts, "ai-provider", p)]
+        out += _list_choices("ai-provider", providers, ai["provider"],
+                             "Use the AI provider `%s` (allowed by the policy's `ai.allowedProviders` list).")
+    if not pairing_problem(facts, "ai-model"):
+        out += _list_choices("ai-model", ai["allowedModels"], ai["model"],
+                             "Use the AI model `%s` (allowed by the policy's `ai.allowedModels` list).")
     out += _cost_choices(ai)
     out += _on_off("gate-advisory", policy["gate"]["advisoryOnly"],
                    "Make the EIP check advisory: findings are reported but never block a merge.",
@@ -395,6 +452,16 @@ def settings_lines(facts):
                  _flag_value(policy, "dashboard.details", policy["dashboard"]["details"]), lock("dashboard.details"))]
     if ai["allowedModels"] is None:
         lines.append("- The policy has no `ai.allowedModels` list (no model restriction), so no model is offered.")
+    for control, what in (("ai-provider", "No provider is offered"), ("ai-model", "No model is offered")):
+        code = pairing_problem(facts, control)
+        if code and not (control == "ai-model" and ai["allowedModels"] is None) \
+                and not (control == "ai-provider" and not ai["allowedProviders"]):
+            lines.append("- %s: %s (%s)." % (what, PAIRING_WORDS[code], code))
+    held = [p for p in ai["allowedProviders"] or [] if p != ai["provider"]
+            and pairing_problem(facts, "ai-provider", p) == "provider-needs-model"]
+    if held and not pairing_problem(facts, "ai-provider"):
+        lines.append("- Not offered: %s, because %s (provider-needs-model)." % (
+            ", ".join("`%s`" % p for p in held), PAIRING_WORDS["provider-needs-model"]))
     if policy["advisoryOnlyInput"]:
         lines.append("- The review caller sets the `advisory-only` workflow input (default true), which keeps every "
                      "run advisory whatever the policy says; a box here cannot change it.")
@@ -426,9 +493,6 @@ def render_body(facts):
     acting = facts["actions"]["acting"]
     if not acting:
         not_acting = ["**No workflow acts on these boxes yet; ticking one does nothing.**", ""]
-    elif any(cid.split("=")[0] not in ACTING_SETTINGS for cid, _ in config_controls(facts)):
-        not_acting = ["**The boxes that change the AI provider, the AI model or the hard cost stop do not act yet: "
-                      "ticking one gets a reply and changes nothing.**", ""]
     else:
         not_acting = []
     start = ("Tick a box to start one action; EIP replies on this issue with a link to what it started."

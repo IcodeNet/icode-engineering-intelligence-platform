@@ -287,7 +287,10 @@ class PolicyTests(unittest.TestCase):
 
     def test_keys_no_layer_sets_stay_out_and_rates_need_both(self):
         facts = rb.ai_facts({"costPerMillionInputTokens": 1})
-        self.assertEqual(facts, {"ratesSet": False})
+        self.assertEqual(facts, {"ratesSet": False, "baseUrlSet": False})
+        self.assertTrue(rb.ai_facts({"baseUrl": "https://ai.acme-co.example"})["baseUrlSet"])
+        self.assertFalse(rb.ai_facts({"baseUrl": "  "})["baseUrlSet"])
+        self.assertNotIn("acme-co.example", str(rb.ai_facts({"baseUrl": "https://ai.acme-co.example"})))
         self.assertTrue(rb.ai_facts({"costPerMillionInputTokens": 0, "costPerMillionOutputTokens": 1.5})["ratesSet"])
         self.assertFalse(rb.ai_facts({"costPerMillionInputTokens": True, "costPerMillionOutputTokens": 1})["ratesSet"])
         self.assertEqual(rb.ai_facts(["not", "a", "map"]), ["not", "a", "map"])
@@ -378,8 +381,10 @@ class CollectTests(unittest.TestCase):
         ids = [cid for cid, _ in ctl.controls(clean)]
         self.assertIn("refresh-baseline", ids)
         self.assertNotIn("upgrade", ids)  # needs the App token of part 4
-        self.assertIn("ai-model=acme-model-large", ids)
-        self.assertNotIn("ai-model=acme-*", ids)  # a pattern entry is never offered
+        # two allowed providers: EIP cannot tell which serves which model, so no model box, and the issue says why
+        self.assertFalse([cid for cid in ids if cid.startswith(("ai-model=", "ai-provider="))])
+        self.assertIn("(model-provider-unchecked)", ctl.render_body(clean))
+        self.assertIs(clean["policy"]["deploymentSecret"], False)
         self.assertFalse(any(cid.startswith(("gate-", "ai-max-cost", "dashboard-details")) for cid in ids))  # locked
         body = ctl.render_body(clean)
         self.assertIn("`ACME_ANTHROPIC_KEY`: present", body)
