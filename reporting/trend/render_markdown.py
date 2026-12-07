@@ -226,8 +226,10 @@ def render(report, title="EIP trend report", repository=None):
             lines.append("")
             lines.append("Totals over {} runs that compared against a baseline (the findings already on the default "
                          "branch). Each run counts the findings in the files its pull request touched, and a pull "
-                         "request with several runs counts once per run. Findings that pull requests fixed are under "
-                         "Per-finding outcomes.".format(base["runs"]))
+                         "request with several runs counts once per run. New: findings in those files that are not on "
+                         "the baseline. Existing: findings that are. No EIP report counts the baseline findings that "
+                         "pull requests fixed. Per-finding outcomes shows what happened to findings that pull requests "
+                         "raised; it leaves out findings already on the baseline.".format(base["runs"]))
             lines.append("")
 
         lines += outcomes_lines(report["outcomes"])

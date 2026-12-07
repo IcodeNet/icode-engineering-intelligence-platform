@@ -178,12 +178,34 @@ class BaselineResolvedTests(unittest.TestCase):
         self.assertEqual(self.report["schemaVersion"], "1.2")
         self.assertEqual(self.report["baseline"], {"runs": 2, "new": 2, "existing": 2, "resolved": 82})
 
-    def test_reports_do_not_show_resolved_as_fixed(self):
-        for text in (self.markdown, self.page):
-            self.assertIn("Baseline comparison", text)
-            self.assertNotIn("Resolved", text)
-            self.assertNotIn("82", text)
-            self.assertIn("files its pull request touched", text)
+    @staticmethod
+    def section(text, start, next_heading):
+        """The text of one report section: from its heading up to the next heading."""
+        begin = text.index(start)
+        end = text.find(next_heading, begin + len(start))
+        return text[begin:end if end != -1 else len(text)]
+
+    def test_markdown_table_has_only_new_and_existing(self):
+        section = self.section(self.markdown, "## Baseline comparison", "\n## ")
+        rows = [line for line in section.splitlines() if line.startswith("| ") and "---" not in line]
+        self.assertEqual(rows, ["| Measure | Findings |", "| New | 2 |", "| Existing | 2 |"])
+
+    def test_html_table_has_only_new_and_existing(self):
+        section = self.section(self.page, "<h2>Baseline comparison</h2>", "<h2>")
+        cells = re.findall(r"<td[^>]*>([^<]*)</td>", section)
+        self.assertEqual(cells, ["New", "2", "Existing", "2"])
+
+    def test_text_explains_rows_and_says_no_report_counts_baseline_fixes(self):
+        for text, start, next_heading in ((self.markdown, "## Baseline comparison", "\n## "),
+                                          (self.page, "<h2>Baseline comparison</h2>", "<h2>")):
+            section = self.section(text, start, next_heading)
+            self.assertNotIn("Resolved", section)
+            self.assertIn("files its pull request touched", section)
+            self.assertIn("New: findings in those files that are not on the baseline. Existing: findings that are.",
+                          section)
+            self.assertIn("No EIP report counts the baseline findings that pull requests fixed.", section)
+            self.assertIn("Per-finding outcomes shows what happened to findings that pull requests raised; it leaves "
+                          "out findings already on the baseline.", section)
 
 
 class RunSummarySchema14Tests(unittest.TestCase):

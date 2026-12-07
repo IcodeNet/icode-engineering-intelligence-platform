@@ -94,7 +94,7 @@ Yes. Set `org-policy-repo`, `org-policy-ref` and `org-policy-path` in the caller
 
 ## Does EIP track a finding across pull requests?
 
-Yes, within one repository. Each finding carries a stable fingerprint, and with a baseline file each finding is `new` or `existing` and the run summary lists resolved findings. The reusable workflow can publish the default-branch baseline (`publish-baseline`) and supply it to pull requests (`use-baseline`), and the [trend report](Trend-report.md) records per-finding outcomes. A view across repositories is planned.
+Yes, within one repository. Each finding carries a stable fingerprint, and with a baseline file each finding is `new` or `existing` and the run summary lists resolved findings (per run; on a pull request this includes baseline findings in untouched files). The reusable workflow can publish the default-branch baseline (`publish-baseline`) and supply it to pull requests (`use-baseline`), and the [trend report](Trend-report.md) records per-finding outcomes. A view across repositories is planned.
 
 ## Where do the results go?
 
