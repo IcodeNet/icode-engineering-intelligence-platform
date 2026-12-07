@@ -106,6 +106,7 @@ class ControlListTests(unittest.TestCase):
     def test_currency_defaults_to_usd_and_is_read_in_upper_case(self):
         self.assertEqual(facts(policy__ai__costCurrency=MISSING)["policy"]["ai"]["costCurrency"], "USD")
         self.assertEqual(facts(policy__ai__costCurrency=" eur ")["policy"]["ai"]["costCurrency"], "EUR")
+        self.assertEqual(facts(policy__ai__costCurrency="  ")["policy"]["ai"]["costCurrency"], "USD")
         self.assertIn("ai-max-cost=0.10", ids(facts(policy__ai__costCurrency=MISSING)))
 
     def test_locks_cover_sections_in_any_letter_case(self):
@@ -161,6 +162,22 @@ class ControlListTests(unittest.TestCase):
         self.assertIn("(`dashboard.details`): on (the default).", body)
         self.assertIn("AI model): off (the default).", body)
         self.assertNotIn("(the default)", ctl.render_body(facts()))
+
+    def test_ai_section_that_is_not_a_mapping_offers_no_ai_box(self):
+        clean = facts(policy__ai="oops")
+        self.assertIsNone(clean["policy"]["ai"]["enabled"])
+        self.assertFalse([c for c in ids(clean) if c.startswith("ai-")])
+        self.assertIn("AI model): unknown (the value could not be read).", ctl.render_body(clean))
+        self.assertIn("gate-advisory=off", ids(clean))
+
+    def test_input_budget_default_and_zero(self):
+        missing = ctl.render_body(facts(policy__ai__costBudgetPerRun=MISSING))
+        self.assertIn("estimated cost stays under this amount: 0.10 USD (the default).", missing)
+        zero = ctl.render_body(facts(policy__ai__costBudgetPerRun=0))
+        self.assertIn("0.00 USD (the change sent is cut to its first 500 characters)", zero)
+        self.assertNotIn("this amount: 0.00 USD (no AI call is made)", zero)
+        self.assertIn("this amount: unknown (the value could not be read)",
+                      ctl.render_body(facts(policy__ai__costBudgetPerRun="0.10")))
 
     def test_one_box_per_on_off_setting(self):
         for key in ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details"):
@@ -361,6 +378,8 @@ class TransitionTests(unittest.TestCase):
             self.assertTrue(ctl.refusal_reply(code).startswith("The controls list was edited by hand; the next rebuild "
                                                                "restores it."), code)
             self.assertIn("(%s)" % code, ctl.refusal_reply(code))
+        self.assertTrue(ctl.refusal_reply(None).startswith("The controls changed or do not match the current data"))
+        self.assertIn("the edit was refused", ctl.refusal_reply(7))
         reply = ctl.refusal_reply("block-mismatch-after")
         self.assertTrue(reply.startswith("The controls changed or do not match the current data; tick again after the "
                                          "refresh."))

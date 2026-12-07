@@ -44,8 +44,10 @@ PROVIDERS = ("azure-openai", "openai", "openai-compatible", "anthropic", "ollama
 COST_PRESETS = ("0.10", "0.25", "0.50", "1.00")  # provisional hard cost stop presets: an open question of the design note
 DEFAULT_CURRENCY = "USD"  # the host's default for ai.costCurrency (PolicyConfig.CostCurrency)
 # The host's built-in defaults when no policy layer sets the key: AiConfig.Enabled, GateConfig.AdvisoryOnly,
-# GateConfig.NewFindingsOnly and DashboardConfig.Details.
-DEFAULTS = {"ai.enabled": False, "gate.advisoryOnly": True, "gate.newFindingsOnly": False, "dashboard.details": True}
+# GateConfig.NewFindingsOnly, DashboardConfig.Details and AiConfig.CostBudgetPerRun.
+DEFAULTS = {"ai.enabled": False, "gate.advisoryOnly": True, "gate.newFindingsOnly": False, "dashboard.details": True,
+            "ai.costBudgetPerRun": 0.10}  # PolicyConfig.CostBudgetPerRun
+MIN_DIFF_CHARS = 500  # the host keeps at least this many characters of the change (AICodeReviewPlugin)
 REVIEW_DEPLOYMENTS = "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments"
 GATE_DOCS = "docs/wiki/Adoption-2-Enforce.md#how-the-gate-works"
 SOURCES = ("base", "head", "head-fallback", "unknown")
@@ -145,11 +147,20 @@ def _clean_providers(value):
 
 
 def _currency(ai):
-    """The cost currency in upper case, as the host reads it; USD, the host's default, when the key is missing."""
-    if "costCurrency" not in ai:
+    """The cost currency in upper case, as the host reads it; USD, the host's default, when the key is missing or
+    blank."""
+    value = ai.get("costCurrency")
+    if "costCurrency" not in ai or (isinstance(value, str) and not value.strip()):
         return DEFAULT_CURRENCY
-    value = ai["costCurrency"]
     return _match(value.strip().upper(), CURRENCY) if isinstance(value, str) else None
+
+
+def _budget(ai, defaults):
+    """ai.costBudgetPerRun: its value, the host default when the key is missing, or None when it cannot be read."""
+    if "costBudgetPerRun" not in ai:
+        defaults.append("ai.costBudgetPerRun")
+        return DEFAULTS["ai.costBudgetPerRun"]
+    return _amount(ai["costBudgetPerRun"])
 
 
 def _flag(section, key, path, defaults):
@@ -163,11 +174,18 @@ def _flag(section, key, path, defaults):
     return _bool(section[key])
 
 
-def _clean_ai(ai, defaults):
-    return {"enabled": _flag(ai, "enabled", "ai.enabled", defaults), "provider": _provider(ai.get("provider")),
+def _clean_ai(raw, defaults):
+    """The ai section. A section that is there but is not a mapping cannot be read: every value is None or empty, so
+    nothing about AI is offered."""
+    enabled = _flag(raw, "enabled", "ai.enabled", defaults)
+    if raw is not None and not isinstance(raw, dict):
+        return {"enabled": enabled, "provider": None, "model": None, "allowedProviders": None, "allowedModels": None,
+                "maxCostPerRun": None, "costBudgetPerRun": None, "ratesSet": False, "costCurrency": None}
+    ai = raw or {}
+    return {"enabled": enabled, "provider": _provider(ai.get("provider")),
             "model": _name(ai.get("model")), "allowedProviders": _clean_providers(ai.get("allowedProviders")),
             "allowedModels": _names(ai.get("allowedModels"), MAX_MODELS),
-            "maxCostPerRun": _amount(ai.get("maxCostPerRun")), "costBudgetPerRun": _amount(ai.get("costBudgetPerRun")),
+            "maxCostPerRun": _amount(ai.get("maxCostPerRun")), "costBudgetPerRun": _budget(ai, defaults),
             "ratesSet": ai.get("ratesSet") is True, "costCurrency": _currency(ai)}
 
 
@@ -182,7 +200,7 @@ def _clean_policy(policy):
             "source": policy.get("source") if policy.get("source") in SOURCES else "unknown",
             "advisoryOnlyInput": policy.get("advisoryOnlyInput") is not False,  # the input's default is true
             "locked": _names(policy.get("locked"), 200) or [],
-            "ai": _clean_ai(_dict(policy.get("ai")), defaults),
+            "ai": _clean_ai(policy.get("ai"), defaults),
             "gate": {"advisoryOnly": _flag(gate, "advisoryOnly", "gate.advisoryOnly", defaults),
                      "newFindingsOnly": _flag(gate, "newFindingsOnly", "gate.newFindingsOnly", defaults)},
             "dashboard": {"details": _flag(dashboard, "details", "dashboard.details", defaults)},
@@ -351,7 +369,10 @@ def settings_lines(facts):
     def lock(key):
         return " Locked by the organisation policy, so it cannot be changed here." if _is_locked(key, policy["locked"]) else ""
     cost = _money(ai["maxCostPerRun"], ai["costCurrency"], "no AI call is made") or "no limit set"
-    budget = _money(ai["costBudgetPerRun"], ai["costCurrency"], "no AI call is made") or "not set"
+    budget = _money(ai["costBudgetPerRun"], ai["costCurrency"],
+                    "the change sent is cut to its first %d characters" % MIN_DIFF_CHARS)
+    budget = "unknown (the value could not be read)" if budget is None else budget + (
+        " (the default)" if "ai.costBudgetPerRun" in policy["defaults"] else "")
     lines = ["Read from `%s` on the default branch." % policy["path"], "",
              "- AI review (advisory findings from an AI model): %s.%s" % (
                  _flag_value(policy, "ai.enabled", ai["enabled"]), lock("ai.enabled")),
@@ -517,6 +538,9 @@ REFUSAL_WORDS = {
 
 def refusal_reply(code):
     """The reply to a refused edit, in plain words with the reason code kept in brackets."""
+    if not isinstance(code, str):
+        return ("The controls changed or do not match the current data; tick again after the refresh. EIP did "
+                "nothing: the edit was refused.")
     if code == "more-than-one-setting":
         return "EIP did nothing: %s (%s)." % (REFUSAL_WORDS[code], code)
     if code.startswith(("block-missing-", "control-outside-block-")):
