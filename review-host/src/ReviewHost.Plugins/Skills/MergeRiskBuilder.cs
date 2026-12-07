@@ -40,13 +40,19 @@ public static class MergeRiskBuilder
         PrRiskMetricsSummary? prRisk,
         bool prRiskMeasured,
         PreMergeChecksSummary? preMergeChecks,
-        string? headSha)
+        string? headSha,
+        MergeRiskRunState? runState = null)
     {
         var reasons = new List<Ranked>();
+        var state = runState ?? new MergeRiskRunState(!GateLogic.Passes(findings, gate, advisoryOnlyPluginNames));
+        AddRunReasons(reasons, state);
         AddFindingReasons(reasons, findings, gate, advisoryOnlyPluginNames);
         if (prRiskMeasured && prRisk != null)
             AddTierReason(reasons, prRisk);
-        AddCheckReasons(reasons, preMergeChecks?.Checks ?? []);
+        AddCheckReasons(reasons, preMergeChecks?.Checks ?? [], findings);
+        // A failed gate always gives at least High, so merge-risk and gate-passed never disagree.
+        if (state.GateFails && reasons.All(r => r.Level < MergeRiskLevel.High))
+            Add(reasons, MergeRiskLevel.High, 2, MergeRiskCodes.GateFailed, "The merge gate fails.");
 
         var level = reasons.Count == 0 ? MergeRiskLevel.Minimal : reasons.Max(r => r.Level);
         if (level == MergeRiskLevel.Minimal)
@@ -70,6 +76,20 @@ public static class MergeRiskBuilder
 
     private static void Add(List<Ranked> reasons, MergeRiskLevel level, int order, string code, string text) =>
         reasons.Add(new Ranked(level, order, new MergeRiskReason(code, text)));
+
+    /// <summary>The run reason: the gate fails for a policy reason that is not a finding. Each reason that applies is named in the one sentence.</summary>
+    private static void AddRunReasons(List<Ranked> reasons, MergeRiskRunState state)
+    {
+        var why = new List<string>();
+        if (state.RepositoryPolicyRefused)
+            why.Add("the repository policy file was refused");
+        if (state.OrganisationPolicyFailed)
+            why.Add("the organisation policy could not be used");
+        if (state.LockViolationBlocks)
+            why.Add("the repository policy changes a setting that the organisation policy locks, and the organisation policy sets lockViolation: block");
+        if (why.Count > 0)
+            Add(reasons, MergeRiskLevel.Critical, -1, MergeRiskCodes.GateFailedPolicy, $"The merge gate fails because {string.Join(", and ", why)}.");
+    }
 
     /// <summary>The finding reasons: each counted finding goes to the first bucket that applies, and each bucket with findings adds one reason.</summary>
     private static void AddFindingReasons(List<Ranked> reasons, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisoryOnlyPluginNames)
@@ -129,13 +149,19 @@ public static class MergeRiskBuilder
             Add(reasons, level, 0, code, TierText(prRisk));
     }
 
-    /// <summary>The pre-merge check reasons, in the order of the checks. Order 10 and up keeps them after the findings of the same level.</summary>
-    private static void AddCheckReasons(List<Ranked> reasons, IReadOnlyList<PreMergeCheckEntry> checks)
+    /// <summary>
+    /// The pre-merge check reasons, in the order of the checks. Order 10 and up keeps them after the findings of the same level. A warning whose findings
+    /// are all suppressed counts as a pass, because suppressed findings do not count.
+    /// </summary>
+    private static void AddCheckReasons(List<Ranked> reasons, IReadOnlyList<PreMergeCheckEntry> checks, IReadOnlyList<Finding> findings)
     {
         for (var i = 0; i < checks.Count; i++)
         {
             var name = CheckName(checks[i]);
-            switch (checks[i].Result)
+            var result = checks[i].Result == PreMergeCheckCodes.ResultWarning && !HasActiveFinding(findings, checks[i].Id)
+                ? PreMergeCheckCodes.ResultPass
+                : checks[i].Result;
+            switch (result)
             {
                 case PreMergeCheckCodes.ResultFail:
                     Add(reasons, MergeRiskLevel.High, 10 + i, MergeRiskCodes.CheckFailed, $"The {name} check failed, so it blocks the merge.");
@@ -148,6 +174,20 @@ public static class MergeRiskBuilder
                     break;
             }
         }
+    }
+
+    /// <summary>True when the check has at least one finding that is not suppressed; a check id this version does not know is treated as having one.</summary>
+    private static bool HasActiveFinding(IReadOnlyList<Finding> findings, string checkId)
+    {
+        var rule = checkId switch
+        {
+            PreMergeCheckCodes.TitleId => PrHygieneSkill.TitleRule,
+            PreMergeCheckCodes.DescriptionId => PrHygieneSkill.DescriptionRule,
+            PreMergeCheckCodes.LinkedWorkItemId => PrHygieneSkill.WorkItemRule,
+            PreMergeCheckCodes.LinkedIssueId => PrHygieneSkill.LinkedIssueRule,
+            _ => null,
+        };
+        return rule == null || findings.Any(f => !f.IsSuppressed && f.Rule == rule && (f.SourcePlugin == null || f.SourcePlugin == PrHygieneSkill.PluginName));
     }
 
     /// <summary>

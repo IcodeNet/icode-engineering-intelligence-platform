@@ -425,8 +425,8 @@ The level is the highest that any rule below gives. A rule that applies adds its
 
 | Level | Plain meaning | Rules that give it |
 |-------|---------------|--------------------|
-| Critical | Do not merge | An active secret finding; an active `Blocker` finding; an active `EIP-Policy-Lock` finding (only present when the organisation policy sets `lockViolation: block`; with `warn` the lock note is an `EIP-Config` finding and does not count) |
-| High | Merge only after a careful review | PR risk tier `High`; any active finding that blocks the gate; a pre-merge check that failed, in any mode (as built) |
+| Critical | Do not merge | An active secret finding; an active `Blocker` finding; an active `EIP-Policy-Lock` finding (only present when the organisation policy sets `lockViolation: block`; with `warn` the lock note is an `EIP-Config` finding and does not count); as built, also a gating run that fails for a policy reason that is not a finding (a refused repository policy file, an unusable organisation policy, a lock violation under `block`) |
+| High | Merge only after a careful review | PR risk tier `High`; any active finding that blocks the gate; a pre-merge check that failed, in any mode (as built); a gate that fails for any other reason (as built) |
 | Moderate | A normal review is needed | PR risk tier `Medium`; an active `Major` finding that does not block; a pre-merge check that gave a warning; a pre-merge check that is on but did not run (`not run`), because nothing was checked |
 | Low | A light review is enough | Active `Minor` findings, with PR risk tier `Low` or not measured |
 | Minimal | Nothing found | PR risk tier `Low` or not measured, no active finding above `Info`, and every pre-merge check passed or is off |
@@ -452,12 +452,12 @@ report:
 
 ### Recipe: merge automatically only at low risk
 
-A documented caller job, not part of the reusable workflow, merges only when the level is `Minimal` or `Low` **for the commit that is still the head**. The caller must list `labeled` in its `pull_request` types, so adding the label starts a run:
+A documented caller job, not part of the reusable workflow, merges only when the level is `Minimal` or `Low` **for the commit that is still the head**. As built, with every protection it needs, it is in [Merge automatically only at low risk](../wiki/Adoption-2-Enforce.md#merge-automatically-only-at-low-risk):
 
 ```yaml
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled]
 
 jobs:
   # review: the existing job that calls eip-pr-review.yml
@@ -471,22 +471,28 @@ jobs:
       needs.review.outputs.merge-risk-sha == github.event.pull_request.head.sha
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write       # the merge: the REST call "Merge a pull request" needs Contents: write
+      pull-requests: read   # read the labels again just before the merge
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.review.outputs.merge-risk-sha }}
           PR: ${{ github.event.pull_request.number }}
-        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash
+        run: |
+          # The label may have been removed while the review ran, so read it again now.
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.labels[].name' | grep -qx 'eip-auto-merge'; then
+            echo "The eip-auto-merge label is no longer on the pull request; not merging."
+            exit 0
+          fi
+          # sha= is the guard: GitHub refuses the merge (HTTP 409, conflict) when the head is no longer the reviewed commit.
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash
 ```
 
-- The `sha` field makes GitHub refuse the merge (HTTP 409, conflict) when the head moved after the review, so the level always belongs to the commit that is merged.
-- Branch protection and rulesets still apply: required reviews and checks are not bypassed.
-- A person opts in per pull request with the `eip-auto-merge` label. Anyone with triage access or more can add a label, so the label is a signal, not a control: **the real protection is the required approvals** of the branch's ruleset or branch protection, which the merge endpoint still enforces.
-- **The `if:` is not a security boundary** for pull requests from branches of the same repository: on a `pull_request` run the caller workflow comes from the merge ref, so a pull request can edit the condition. Protect `.github/workflows/**` with a push ruleset (and `CODEOWNERS` with code owner review), as for the [caller workflow](../wiki/Organisation-policy.md#protect-the-caller-workflow).
-- Fork pull requests never auto-merge (their token is read-only anyway).
-- A merge made with the run token starts no workflow on the default branch; use a GitHub App token if later workflows must run.
+- The `sha` field is the guard: GitHub refuses the merge (HTTP 409, conflict) when the head moved after the review. The `merge-risk-sha` comparison in the `if:` is only a sanity check, because both values come from the same event.
+- The job needs only `contents: write` for the merge (the REST call "Merge a pull request" asks for Contents: write) and `pull-requests: read` to read the labels again just before the merge.
+- A person opts in per pull request with the `eip-auto-merge` label. The label is a signal, not a control, and it stays on through later pushes, so each later push rated `Minimal` or `Low` merges.
+- **The real protection is in the ruleset:** required approvals; "Require approval of the most recent reviewable push" or at least "Dismiss stale pull request approvals when new commits are pushed", because an approval otherwise survives later pushes; "Require branches to be up to date before merging" or a merge queue, because the review reads the test merge as it was at the start of the run; and a push ruleset on `.github/workflows/**` with `CODEOWNERS`, because a `pull_request` run, also on a `labeled` event, uses the pull request's own copy of the caller workflow ([caller workflow](../wiki/Organisation-policy.md#protect-the-caller-workflow)).
+- Adding any label runs the whole review again, AI review included. Fork pull requests never auto-merge. A merge made with the run token starts no workflow on the default branch.
 
 ### Edge cases
 

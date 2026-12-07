@@ -51,9 +51,38 @@ public class MergeRiskTests : IDisposable
         ]
     };
 
+    /// <summary>
+    /// Builds the merge risk. A check row with a warning gets the active, advisory PrHygiene finding that gives a warning in a real run, because a warning
+    /// whose findings are all suppressed counts as a pass.
+    /// </summary>
     private static MergeRiskSummary Build(IReadOnlyList<Finding>? findings = null, GateConfig? gate = null, PrRiskMetricsSummary? tier = null,
-        bool measured = true, PreMergeChecksSummary? checks = null, string? head = Head) =>
-        MergeRiskBuilder.Build(findings ?? [], gate ?? MajorGate, null, tier ?? Tier("Low", 10), measured, checks ?? Checks(), head);
+        bool measured = true, PreMergeChecksSummary? checks = null, string? head = Head, MergeRiskRunState? state = null)
+    {
+        checks ??= Checks();
+        var all = (findings ?? []).Concat(checks.Checks.Where(c => c.Result == "warning").Select(c => Hygiene(RuleOf(c.Id)))).ToList();
+        return MergeRiskBuilder.Build(all, gate ?? MajorGate, null, tier ?? Tier("Low", 10), measured, checks, head, state);
+    }
+
+    private static string RuleOf(string checkId) => checkId switch
+    {
+        "title" => PrHygieneSkill.TitleRule,
+        "description" => PrHygieneSkill.DescriptionRule,
+        "linked-work-item" => PrHygieneSkill.WorkItemRule,
+        _ => PrHygieneSkill.LinkedIssueRule,
+    };
+
+    private static Finding Hygiene(string rule, bool suppressed = false) => new()
+    {
+        Id = rule + "-x",
+        Severity = Severity.Minor,
+        Rule = rule,
+        Message = "m",
+        File = "",
+        Category = "Governance",
+        SourcePlugin = PrHygieneSkill.PluginName,
+        Advisory = true,
+        IsSuppressed = suppressed
+    };
 
     private static string[] Codes(MergeRiskSummary risk) => risk.Reasons.Select(r => r.Code).ToArray();
 
@@ -392,6 +421,129 @@ public class MergeRiskTests : IDisposable
         Assert.Null(off.MergeRisk);
         Assert.Null(DashboardRecordWriter.Build(off, [], advisory: false, includeDetails: false).MergeRisk);
         Assert.Equal("1.10", off.SchemaVersion);
+    }
+
+    // --- A failed gate is never below High ---
+
+    [Theory]
+    [InlineData(true, false, false, "the repository policy file was refused")]
+    [InlineData(false, true, false, "the organisation policy could not be used")]
+    [InlineData(false, false, true, "the organisation policy sets lockViolation: block")]
+    public void AGateThatFailsForAPolicyReason_GivesCritical_AndNamesTheReason(bool refused, bool organisation, bool locked, string text)
+    {
+        var risk = Build(state: new MergeRiskRunState(true, refused, organisation, locked));
+        Assert.Equal("Critical", risk.Level);
+        Assert.Equal("gate-failed-policy", risk.Reasons[0].Code);
+        Assert.StartsWith("The merge gate fails because ", risk.Reasons[0].Text, StringComparison.Ordinal);
+        Assert.Contains(text, risk.Reasons[0].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AllThreePolicyReasons_AreNamedInOneSentence()
+    {
+        var risk = Build(state: new MergeRiskRunState(true, true, true, true));
+        Assert.Single(risk.Reasons, r => r.Code == "gate-failed-policy");
+        Assert.Contains("refused, and the organisation policy could not be used, and the repository policy changes", risk.Reasons[0].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFailedGateWithNoOtherHighRule_GivesHigh()
+    {
+        var risk = Build(state: new MergeRiskRunState(GateFails: true));
+        Assert.Equal("High", risk.Level);
+        Assert.Equal("gate-failed", risk.Reasons[0].Code);
+        Assert.Equal("The merge gate fails.", risk.Reasons[0].Text);
+        // Another High rule already explains the failed gate, so the safety reason is not added.
+        Assert.DoesNotContain(Build([F("m", Severity.Major)], state: new MergeRiskRunState(true)).Reasons, r => r.Code == "gate-failed");
+    }
+
+    [Fact]
+    public void WhenTheGateFails_TheLevelIsAtLeastHigh()
+    {
+        var gates = new[] { MajorGate, BlockerGate, AdvisoryGate, new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false, NewFindingsOnly = true } };
+        foreach (var gate in gates)
+        foreach (var severity in new[] { Severity.Info, Severity.Minor, Severity.Major, Severity.Blocker })
+        foreach (var plugin in new[] { "CustomRules", "SecretScan", AIPluginNames.AICodeReview, PrHygieneSkill.PluginName })
+        foreach (var suppressed in new[] { false, true })
+        foreach (var status in new[] { FindingStatus.New, FindingStatus.Existing })
+        foreach (var errorMode in new[] { false, true })
+        {
+            var hygiene = plugin == PrHygieneSkill.PluginName;
+            var finding = F("f", severity, rule: hygiene ? PrHygieneSkill.TitleRule : plugin, plugin: plugin, suppressed: suppressed)
+                with { Status = status, BlocksAtAnySeverity = hygiene && errorMode };
+            var findings = new[] { finding };
+            var result = !hygiene ? "pass" : GateLogic.Blocks(finding, gate) ? "fail" : "warning";
+            var checks = new PreMergeChecksSummary { Checks = [new PreMergeCheckEntry("title", "PR title", errorMode ? "error" : "severity", result, "r")] };
+            var fails = !GateLogic.Passes(findings, gate);
+            var risk = MergeRiskBuilder.Build(findings, gate, null, Tier("Low", 10), true, checks, Head, new MergeRiskRunState(fails));
+            if (fails)
+                Assert.True(Enum.Parse<MergeRiskLevel>(risk.Level) >= MergeRiskLevel.High, $"{gate} {severity} {plugin}: {risk.Level}");
+        }
+    }
+
+    // --- End to end through the PrHygiene skill and PreMergeChecksBuilder ---
+
+    private (List<Finding> Findings, PreMergeChecksSummary Summary) RunHygiene(string policyYaml, string title, string body, GateConfig gate, Func<Finding, Finding>? change = null)
+    {
+        var policy = Write(policyYaml);
+        var config = PolicyLoader.LoadPrHygiene(policy);
+        var findings = new PrHygieneSkill().Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, PrTitle = title, PrBody = body })
+            .Select(f => f with { SourcePlugin = PrHygieneSkill.PluginName })
+            .Select(change ?? (f => f))
+            .ToList();
+        return (findings, PreMergeChecksBuilder.BuildSummary(config, findings, title, "success", gate, false));
+    }
+
+    [Fact]
+    public void EndToEnd_AnErrorModeCheckThatFails_GivesFail_AndThenHigh()
+    {
+        var gate = new GateConfig { FailThreshold = Severity.Blocker, AdvisoryOnly = false };
+        var (findings, summary) = RunHygiene("prHygiene:\n  title: { mode: error, minLength: 40 }\n", "fix: typo", "Fixes the typo.", gate);
+        Assert.Equal("fail", summary.Checks[0].Result);
+        var risk = MergeRiskBuilder.Build(findings, gate, null, Tier("Low", 10), true, summary, Head, new MergeRiskRunState(!GateLogic.Passes(findings, gate)));
+        Assert.Equal("High", risk.Level);
+        Assert.Equal("check-failed", risk.Reasons[0].Code);
+        Assert.Equal("The PR title check failed, so it blocks the merge.", risk.Reasons[0].Text);
+    }
+
+    [Fact]
+    public void EndToEnd_ACheckWhoseOnlyFindingIsSuppressed_CountsAsAPass()
+    {
+        var gate = new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false };
+        var (findings, summary) = RunHygiene("prHygiene:\n  title: { mode: error, minLength: 40 }\n", "fix: typo", "Fixes the typo.", gate,
+            f => f with { IsSuppressed = true, SuppressionSource = "policy", SuppressionReason = "accepted" });
+        Assert.Equal("warning", summary.Checks[0].Result);
+        var risk = MergeRiskBuilder.Build(findings, gate, null, Tier("Low", 10), true, summary, Head, new MergeRiskRunState(!GateLogic.Passes(findings, gate)));
+        Assert.Equal("Minimal", risk.Level);
+        Assert.DoesNotContain(risk.Reasons, r => r.Code == "check-warning");
+
+        // The same check with its finding active gives a warning, and Moderate.
+        var (active, activeSummary) = RunHygiene("prHygiene:\n  title: { mode: warning, minLength: 40 }\n", "fix: typo", "Fixes the typo.", gate);
+        Assert.Equal("Moderate", MergeRiskBuilder.Build(active, gate, null, Tier("Low", 10), true, activeSummary, Head).Level);
+    }
+
+    [Fact]
+    public void EndToEnd_AFailedGateWithNoCountedFinding_GivesCritical()
+    {
+        var gate = new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false };
+        var (findings, summary) = RunHygiene("prHygiene:\n  title: { mode: warning, minLength: 5 }\n", "feat: add the order export", "Adds the order export.", gate);
+        Assert.Equal("pass", summary.Checks[0].Result);
+        Assert.True(GateLogic.Passes(findings, gate));
+        var risk = MergeRiskBuilder.Build(findings, gate, null, Tier("Low", 10), true, summary, Head, new MergeRiskRunState(true, LockViolationBlocks: true));
+        Assert.Equal("Critical", risk.Level);
+        Assert.Equal("gate-failed-policy", risk.Reasons[0].Code);
+    }
+
+    [Fact]
+    public void EndToEnd_AMergeQueueRunWithoutATitle_IsAtLeastModerate()
+    {
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false };
+        var policy = Write("prHygiene:\n  title: { mode: warning, minLength: 5 }\n");
+        var summary = PreMergeChecksBuilder.BuildSummary(PolicyLoader.LoadPrHygiene(policy), [], null, "success", gate, false);
+        Assert.Equal("not-run", summary.Checks[0].Result);
+        var risk = MergeRiskBuilder.Build([], gate, null, Tier("Low", 10), true, summary, Head);
+        Assert.Equal("Moderate", risk.Level);
+        Assert.Equal("check-not-run", risk.Reasons[0].Code);
     }
 
     // --- The policy key ---

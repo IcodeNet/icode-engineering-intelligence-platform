@@ -38,9 +38,19 @@ public sealed record MergeRiskSummary
     public IReadOnlyList<MergeRiskReason> Reasons { get; init; } = [];
 }
 
+/// <summary>
+/// What the run knows about its own result that is not a finding: whether the gate fails, and which of the three policy reasons that fail a gating run apply
+/// (the same flags that <c>Program.cs</c> combines with <c>GateLogic.Passes</c> into <c>GatePassed</c>).
+/// </summary>
+public sealed record MergeRiskRunState(bool GateFails, bool RepositoryPolicyRefused = false, bool OrganisationPolicyFailed = false, bool LockViolationBlocks = false);
+
 /// <summary>The fixed reason codes of <see cref="MergeRiskSummary.Reasons"/>. A reader treats a code it does not know as unknown, so a minor version can add codes.</summary>
 public static class MergeRiskCodes
 {
+    /// <summary>The run fails for a policy reason that is not a finding: a refused repository policy, an organisation policy that cannot be used, or a lock violation under <c>lockViolation: block</c>.</summary>
+    public const string GateFailedPolicy = "gate-failed-policy";
+    /// <summary>The gate fails but no other rule gave High or Critical; a safety net so that the level never says less than the gate.</summary>
+    public const string GateFailed = "gate-failed";
     public const string SecretFindings = "secret-findings";
     public const string BlockerFindings = "blocker-findings";
     public const string PolicyLockFindings = "policy-lock-findings";

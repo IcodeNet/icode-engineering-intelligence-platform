@@ -343,7 +343,13 @@ var prRiskMeasured = plugins.Contains(prRiskPlugin)
     && pluginOutcomes.Any(o => o.Name == prRiskPlugin.Name && o.Status == "success")
     && PolicyLoader.LoadPrRisk(effectivePolicyPath).Enabled;
 var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
-    ? ReviewHost.Skills.MergeRiskBuilder.Build(findings, gate, advisoryOnlyPlugins, metadata.PrRiskMetrics, prRiskMeasured, preMergeChecksSummary, headSha)
+    ? ReviewHost.Skills.MergeRiskBuilder.Build(findings, gate, advisoryOnlyPlugins, metadata.PrRiskMetrics, prRiskMeasured, preMergeChecksSummary, headSha,
+        // The same flags as GatePassed below, so a failed gate is always High or Critical.
+        new MergeRiskRunState(
+            GateFails: !GateLogic.Passes(findings, gate, advisoryOnlyPlugins) || policyRefusalFailsRun || orgPolicyFailsRun || orgBlocksRun,
+            RepositoryPolicyRefused: policyRefusalFailsRun,
+            OrganisationPolicyFailed: orgPolicyFailsRun,
+            LockViolationBlocks: orgBlocksRun))
     : null;
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled

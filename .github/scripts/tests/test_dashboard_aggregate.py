@@ -175,6 +175,14 @@ class ValidateTests(unittest.TestCase):
         rec = record()
         self.assertEqual(self.valid(rec), rec)
 
+    def test_a_1_1_record_with_merge_risk_is_accepted_and_a_bad_level_refused(self):
+        # dashboard-record.json 1.1 adds mergeRisk: an object with level and sha, sha null when the run had no head commit, or null when it is off.
+        for merge_risk in ({"level": "Low", "sha": "c" * 40}, {"level": "Minimal", "sha": None}, None):
+            rec = dict(record(), schemaVersion="1.1", mergeRisk=merge_risk)
+            self.assertEqual(self.valid(rec)["mergeRisk"], merge_risk)
+        self.assertTrue(self.reason(dict(record(), schemaVersion="1.1", mergeRisk={"level": "Severe", "sha": None})).startswith("schema:$.mergeRisk.level"))
+        self.assertTrue(self.reason(dict(record(), schemaVersion="1.1", mergeRisk={"level": "Low", "sha": "short"})).startswith("schema:$.mergeRisk.sha"))
+
     def test_details_null_stays_null(self):
         self.assertIsNone(self.valid(record(details=None))["details"])
 

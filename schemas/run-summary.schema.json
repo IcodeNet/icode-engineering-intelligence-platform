@@ -958,7 +958,7 @@
       ],
       "properties": {
         "Level": {
-          "description": "Critical (do not merge: an active secret, Blocker or EIP-Policy-Lock finding), High (merge only after a careful review: PR risk tier High, an active finding that blocks the gate, or a pre-merge check that failed), Moderate (a normal review is needed: PR risk tier Medium, an active Major finding that does not block, or a pre-merge check that gave a warning or did not run), Low (a light review is enough: active Minor findings) or Minimal (nothing found).",
+          "description": "Critical (do not merge: an active secret, Blocker or EIP-Policy-Lock finding, or a gating run that fails for a policy reason that is not a finding), High (merge only after a careful review: PR risk tier High, an active finding that blocks the gate, a pre-merge check that failed, or a gate that fails for any other reason), Moderate (a normal review is needed: PR risk tier Medium, an active Major finding that does not block, or a pre-merge check that gave a warning for a finding that is not suppressed or did not run), Low (a light review is enough: active Minor findings) or Minimal (nothing found). When GatePassed is false the level is High or Critical.",
           "type": "string",
           "pattern": "^(Critical|High|Moderate|Low|Minimal)$"
         },
@@ -990,7 +990,7 @@
       "type": "object",
       "properties": {
         "Code": {
-          "description": "The fixed reason code: secret-findings, blocker-findings, policy-lock-findings, risk-tier-high, blocking-findings, check-failed, risk-tier-medium, major-findings, check-warning, check-not-run, minor-findings, risk-tier-low, nothing-found or risk-not-measured. Read a code you do not know as unknown.",
+          "description": "The fixed reason code: gate-failed-policy, secret-findings, blocker-findings, policy-lock-findings, risk-tier-high, blocking-findings, check-failed, gate-failed, risk-tier-medium, major-findings, check-warning, check-not-run, minor-findings, risk-tier-low, nothing-found or risk-not-measured. Read a code you do not know as unknown.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },

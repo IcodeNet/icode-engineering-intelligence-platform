@@ -221,15 +221,17 @@ Each entry of `Checks` has five properties. None of them holds the pull request 
 
 | Code | Level | Text, for example |
 |------|-------|-------------------|
+| `gate-failed-policy` | Critical | The merge gate fails because the repository policy file was refused. (It names each policy reason that applies: a refused repository policy file, an organisation policy that could not be used, or a lock violation under `lockViolation: block`.) |
 | `secret-findings` | Critical | 1 active secret finding. |
 | `blocker-findings` | Critical | 2 active Blocker findings. |
 | `policy-lock-findings` | Critical | 1 active EIP-Policy-Lock finding: the repository policy changes a setting that the organisation policy locks. |
 | `risk-tier-high` | High | PR risk tier is High (score 90 of 100). |
 | `blocking-findings` | High | 1 active finding blocks the merge gate. |
 | `check-failed` | High | The PR title check failed, so it blocks the merge. |
+| `gate-failed` | High | The merge gate fails. (Only when the gate fails and no other rule gives High or Critical, so the level never says less than `GatePassed`.) |
 | `risk-tier-medium` | Moderate | PR risk tier is Medium (2 PR risk findings; no score). |
 | `major-findings` | Moderate | 2 active Major findings do not block the merge gate. |
-| `check-warning` | Moderate | The PR description check gave a warning. |
+| `check-warning` | Moderate | The PR description check gave a warning. (Not for a check whose only findings are suppressed: that counts as a pass.) |
 | `check-not-run` | Moderate | The linked work item check did not run, so it decided nothing. |
 | `minor-findings` | Low | 3 active Minor findings. |
 | `risk-tier-low` | Minimal | PR risk tier is Low (score 20 of 100). |
