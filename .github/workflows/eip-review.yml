@@ -58,3 +58,8 @@ jobs:
       advisory-only: true
       # Its own artefact names, apart from the self-test's (eip-self-test-*).
       artifact-prefix: eip-released
+    # Advisory AI review with the anthropic provider of .github/eip/policy.yml (at most 0.25 USD per pull request run). The
+    # pinned release maps this secret to ANTHROPIC_API_KEY on pull request runs only. While the repository has no such secret
+    # the value is empty, and the AI step is skipped with an Info note; the run stays green.
+    secrets:
+      anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
