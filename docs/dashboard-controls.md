@@ -24,7 +24,7 @@ EIP cannot tell which provider serves which model: `ai.allowedModels` is one lis
 
 - `provider-model-unchecked`: no provider box while the policy names a model (`ai.model`, or `ai.deployment`, its other name), because that model may not work with another provider. Change both together by pull request.
 - `provider-endpoint-unchecked`: no provider box while the policy sets an endpoint (`ai.baseUrl`) for the current provider.
-- `provider-needs-model`: no box for `anthropic`, `ollama` or `openai-compatible` while the policy names no model. Without `ai.model`, reviews use `gpt-4o`, the policy reader's default, and these providers refuse to run without a model of their own.
+- `provider-needs-model`: no box for `anthropic`, `ollama` or `openai-compatible` while the policy names no model. Without `ai.model`, reviews use `gpt-4o`, the policy reader's default: `anthropic` and `ollama` refuse to run without `ai.model`, and `openai-compatible` also needs an endpoint (`ai.baseUrl`) and a model its gateway serves.
 - `model-provider-unchecked`: no model box unless the policy sets `ai.provider` and `ai.allowedProviders` lists exactly that one provider, so every listed model is for the provider in use.
 - `model-deployment-secret`: no model box for Azure OpenAI (`azure-openai`) while the review workflow passes the `azure-ai-deployment` secret, which decides the deployment (the model) ahead of `ai.model`, so the change would do nothing.
 
