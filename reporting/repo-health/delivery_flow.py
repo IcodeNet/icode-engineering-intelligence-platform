@@ -1526,12 +1526,13 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
     return section, rules
 
 
-CHORE_NUMBERS = re.compile(r"\b(?:v?\d[\w.-]*|[0-9a-f]{7,40})\b", re.IGNORECASE)
+CHORE_REFERENCES = re.compile(r"#\d+")  # an issue or pull request reference, such as "#123"
+CHORE_NUMBERS = re.compile(r"\b(?:v?\d[\w.-]*|(?=[0-9a-f]*\d)[0-9a-f]{7,40})\b", re.IGNORECASE)
 
 
 def chore_key(title):
     """A title with every number, version, date or commit id replaced by "#", in lower case with single spaces."""
-    text = CHORE_NUMBERS.sub("#", (title or "").lower())
+    text = CHORE_NUMBERS.sub("#", CHORE_REFERENCES.sub("#", (title or "").lower()))
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -1719,7 +1720,7 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
         chores["partial"] = True
 
     security = {"available": False, "reason": (
-        "not read: the report's workflow token can only read the repository's contents, pull requests and workflow runs, "
+        "not checked: the report's workflow token can only read the repository's contents, pull requests and workflow runs, "
         "and EIP adds no permission on its own"),
         "alerts": [{"kind": kind, "name": name, "needs": needs, "open": None} for kind, name, needs in SECURITY_PERMISSIONS]}
 
@@ -2310,7 +2311,11 @@ def render_repeated(doc, w, escape, docs_url):
                   "| Workflow | Failed runs this week | Failed runs a week, 4-week average | Where | Newest failed runs |",
                   "| --- | --- | --- | --- | --- |"]
         for item in rec["thisWeek"]:
-            where = [plural(item["pullRequests"], "pull request")] + (["the default branch"] if item["defaultBranch"] else [])
+            where = (([plural(item["pullRequests"], "pull request")] if item["pullRequests"] else [])
+                     + (["the default branch"] if item["defaultBranch"] else [])
+                     + (["{} on pull requests that could not be identified".format(plural(item["unidentifiedRuns"], "failed run"))]
+                        if item.get("unidentifiedRuns") else []))
+            where = [", ".join(where[:-1]) + " and " + where[-1]] if len(where) > 2 else where
             runs = ", ".join("[run]({}) ({})".format(x["url"], "pull request " + link(x["pullRequest"]) if x["pullRequest"]
                                                       else WHERE_WORDS[x["where"]]) for x in item["runs"])
             lines.append("| {} | {} | {} | {} | {} |".format(escape(item["workflow"]), item["failures"],

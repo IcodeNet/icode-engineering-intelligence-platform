@@ -166,6 +166,13 @@ class AnalyseTests(unittest.TestCase):
         runs.append(dict(runs[-1], runId=8810, pullRequest=46))
         item = week(snap)["repeated"]["recurringFailures"]["thisWeek"][0]
         self.assertEqual((item["workflow"], item["failures"], item["pullRequests"], item["unidentifiedRuns"]), ("Lint", 4, 1, 3))
+        self.assertIn("| Lint | 4 | 0 | 1 pull request and 3 failed runs on pull requests that could not be identified |",
+                      section(render(snap)))
+        # With the default branch instead of an identified pull request, "0 pull requests" is left out.
+        runs[-1].update(where="default-branch", pullRequest=None)
+        row = next(l for l in section(render(snap)).split("\n") if l.startswith("| Lint |"))
+        self.assertIn("| the default branch and 3 failed runs on pull requests that could not be identified |", row)
+        self.assertNotIn("0 pull requests", row)
 
     def test_dependency_update_runs_are_left_out(self):
         snap = copy.deepcopy(self.snap)
@@ -231,10 +238,11 @@ class AnalyseTests(unittest.TestCase):
         group = chores["groups"][0]
         self.assertEqual((group["pattern"], group["count"], group["thisWeek"], group["example"]["number"]), ("release #", 4, 1, 41))
         self.assertIn("Release 1.3.0", section(render(snap)))
-        self.assertEqual(flow.chore_key("Bump to 2026-11-20 (#41)"), "bump to # (##)")
+        self.assertEqual(flow.chore_key("Bump to 2026-11-20 (#41)"), "bump to # (#)")
         # Numbers inside a word stay, a commit id goes, and "#123" keeps its hash sign.
         self.assertEqual(flow.chore_key("Deploy dev2 at 3f9a2c1d"), "deploy dev2 at #")
-        self.assertEqual(flow.chore_key("Close #123"), "close ##")
+        self.assertEqual(flow.chore_key("Close #123"), "close #")
+        self.assertEqual(flow.chore_key("Feed feedface to the parser"), "feed feedface to the parser")
         self.assertEqual(flow.chore_key("Refresh deadbee5cafe0123456789abcdef0123456789ab"), "refresh #")
 
     def test_the_section_is_information_only(self):

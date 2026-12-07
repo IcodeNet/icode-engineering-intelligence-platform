@@ -594,7 +594,7 @@
         }
       ],
       "available": false,
-      "reason": "not read: the report's workflow token can only read the repository's contents, pull requests and workflow runs, and EIP adds no permission on its own"
+      "reason": "not checked: the report's workflow token can only read the repository's contents, pull requests and workflow runs, and EIP adds no permission on its own"
     }
   },
   "repository": "acme-co/acme-orders-web",
