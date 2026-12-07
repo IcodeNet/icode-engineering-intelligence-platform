@@ -71,7 +71,7 @@ A reader of 1.5 or earlier does not see `secret` and treats the finding as an or
 
 ## Findings that block at any severity
 
-A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true in `findings.json` (since 1.7). The pull request rules are the `prHygiene` rules `title`, `description` and `linkedWorkItem` ([PR hygiene](wiki/Policy-cookbook.md#pr-hygiene)); `error` mode means the policy sets `prHygiene.<rule>.mode: error`. `blocksAtAnySeverity` is present only when it is true and is a boolean.
+A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true in `findings.json` (since 1.7). The pull request rules are the `prHygiene` rules `title`, `description`, `linkedWorkItem` and `linkedIssue` ([PR hygiene](wiki/Policy-cookbook.md#pr-hygiene)); `error` mode means the policy sets `prHygiene.<rule>.mode: error`. `blocksAtAnySeverity` is present only when it is true and is a boolean.
 
 Such a finding fails a gating run whatever its severity: the severity test against `gate.failThreshold` (the lowest severity that fails the run) and the `gate.newFindingsOnly` exemption (which lets a finding already in the baseline pass) do not apply to it. It still does not block when the gate is advisory, when the finding is suppressed, or when `advisoryOnly` is true (for example `plugins.PrHygiene.advisoryOnly: true`). A finding of a rule in `warning` mode has `advisoryOnly` true instead and never blocks.
 
@@ -183,16 +183,16 @@ A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as abse
 | Property | Meaning |
 |----------|---------|
 | `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself. |
-| `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, including the checks that are off. |
+| `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, `linked-issue`, including the checks that are off. |
 
 Each entry of `Checks` has five properties. None of them holds the pull request title, the description or a finding message.
 
 | Property | Meaning |
 |----------|---------|
-| `Id` | The check id, the short fixed name of the check: `title` (the policy rule `prHygiene.title`), `description` (`prHygiene.description`) or `linked-work-item` (`prHygiene.linkedWorkItem`). Lower-case letters, digits and hyphens. |
-| `Title` | The name of the check in the table: `PR title`, `PR description` or `Linked work item`. |
+| `Id` | The check id, the short fixed name of the check: `title` (the policy rule `prHygiene.title`), `description` (`prHygiene.description`), `linked-work-item` (`prHygiene.linkedWorkItem`) or `linked-issue` (`prHygiene.linkedIssue`, [Linked issue state](wiki/Policy-cookbook.md#linked-issue-state)). Lower-case letters, digits and hyphens. |
+| `Title` | The name of the check in the table: `PR title`, `PR description`, `Linked work item` or `Linked issue state`. |
 | `Mode` | How the check treats its findings ([Modes](wiki/Policy-cookbook.md#modes)): `off` (the check does not run), `warning` (its findings never block a merge), `error` (its findings block a gating run at any severity) or `severity` (the check is on through `enabled: true` without `mode`, so a finding blocks only at or above `gate.failThreshold`). |
-| `Result` | `pass` (the check ran and found nothing), `fail` (a finding of the check blocks the merge), `warning` (the check found a problem that does not block the merge), `not-run` (the check is on but did not run, for example because the run had no pull request title) or `off` (the mode is `off`). |
+| `Result` | `pass` (the check ran and found nothing), `fail` (a finding of the check blocks the merge), `warning` (the check found a problem that does not block the merge), `not-run` (the check is on but did not run, for example because the run had no pull request title, or the linked issue check could not read an issue) or `off` (the mode is `off`). |
 | `Reason` | One fixed sentence that says why, the same as the Why column of the table; for a check that is off, "The check is off in the policy, so it did not run." |
 
 `fail` and `warning` use the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), so the results cannot disagree with the gate. Later minor versions can add checks and values: read an `Id`, `Mode` or `Result` you do not know as unknown. A reader of version 1.8 or earlier finds no `PreMergeChecks` and treats it as absent.
@@ -203,7 +203,8 @@ Each entry of `Checks` has five properties. None of them holds the pull request 
   "Checks": [
     { "Id": "title", "Title": "PR title", "Mode": "error", "Result": "fail", "Reason": "The title is shorter than the policy minimum, so it blocks the merge." },
     { "Id": "description", "Title": "PR description", "Mode": "warning", "Result": "pass", "Reason": "The description meets the policy minimum length." },
-    { "Id": "linked-work-item", "Title": "Linked work item", "Mode": "off", "Result": "off", "Reason": "The check is off in the policy, so it did not run." }
+    { "Id": "linked-work-item", "Title": "Linked work item", "Mode": "off", "Result": "off", "Reason": "The check is off in the policy, so it did not run." },
+    { "Id": "linked-issue", "Title": "Linked issue state", "Mode": "warning", "Result": "not-run", "Reason": "The issue could not be read, so the check did not decide." }
   ]
 }
 ```

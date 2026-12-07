@@ -74,6 +74,10 @@ inputs:
     description: "Repository-relative path of the baseline decisions file that /eip dismiss and /eip accept write (docs/baseline-decisions.md). The file is read from the base commit of the pull request, never from the pull request, and written outside the checkout: a dismissal in force suppresses its finding, so it does not gate. With policy-source head the Review Host ignores it and adds an Info note. A missing or invalid file never fails the step. Empty reads no decisions."
     required: false
     default: .github/eip/baseline-decisions.json
+  issues-token:
+    description: "Optional token with Issues: read on other private repositories whose issues a pull request may close, for the prHygiene.linkedIssue rule. Without it the run's own token reads the issues of this repository and of public repositories; the caller's job needs the issues: read permission for that, and an issue in another private repository is listed under Analysis limits as no-access (the token may not read it) instead of being checked."
+    required: false
+    default: ""
 
 outputs:
   gate-passed:
@@ -313,6 +317,11 @@ runs:
         GITHUB_HEAD_REF: ${{ github.head_ref }}
         EIP_PR_TITLE: ${{ github.event.pull_request.title }}
         EIP_PR_BODY: ${{ github.event.pull_request.body }}
+        # prHygiene.linkedIssue: the run's own token reads the issues of this repository (the caller's job needs issues: read), and the optional
+        # issues-token input reads issues of other private repositories. The host removes both from its environment and uses them only as the
+        # Authorization header of the issues API; they are never logged or written to an artefact.
+        EIP_ISSUES_TOKEN: ${{ github.event.pull_request.number != null && github.token || '' }}
+        EIP_ISSUES_OTHER_TOKEN: ${{ github.event.pull_request.number != null && inputs.issues-token || '' }}
       run: |
         mkdir -p "${EIP_OUTPUT}"
         # truncate PR body to avoid env size limits (first 8K chars)

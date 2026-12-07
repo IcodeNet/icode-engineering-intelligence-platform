@@ -244,7 +244,7 @@
           "type": "boolean"
         },
         "blocksAtAnySeverity": {
-          "description": "True when the finding blocks a gating run whatever its severity: gate.failThreshold and the gate.newFindingsOnly exemption do not apply to it. Only a pull request rule (prHygiene.title, prHygiene.description or prHygiene.linkedWorkItem) in error mode sets it. It still does not block when the gate is advisory, when the finding is suppressed or when advisoryOnly is true. Present only when true (since 1.7).",
+          "description": "True when the finding blocks a gating run whatever its severity: gate.failThreshold and the gate.newFindingsOnly exemption do not apply to it. Only a pull request rule (prHygiene.title, prHygiene.description, prHygiene.linkedWorkItem or prHygiene.linkedIssue) in error mode sets it. It still does not block when the gate is advisory, when the finding is suppressed or when advisoryOnly is true. Present only when true (since 1.7).",
           "type": "boolean"
         },
         "decidedBy": {

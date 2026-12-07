@@ -264,10 +264,15 @@ public static class PolicyLoader
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
-            foreach (var rule in new[] { "title", "description", "linkedWorkItem" })
+            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue" })
             {
                 if (AsMap(prHygiene, rule) is { } ruleMap)
                     Check(ruleMap, $"prHygiene.{rule}.", "enabled", false);
+            }
+            if (AsMap(prHygiene, "linkedIssue") is { } linkedIssueMap)
+            {
+                Check(linkedIssueMap, "prHygiene.linkedIssue.", "allowClosedCompleted", false);
+                Check(linkedIssueMap, "prHygiene.linkedIssue.", "requireClosingReference", true);
             }
         }
 
@@ -1169,7 +1174,70 @@ public static class PolicyLoader
             };
         }
 
-        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, Warnings = warnings };
+        var linkedIssue = new PrLinkedIssueRule();
+        if (AsMap(section, "linkedIssue") is { } li && ReadHygieneMode(li, "prHygiene.linkedIssue", warnings) is (true, var linkedIssueMode))
+        {
+            linkedIssue = new PrLinkedIssueRule
+            {
+                Enabled = true,
+                Mode = linkedIssueMode,
+                AllowedRepositories = ReadAllowedRepositories(li, warnings),
+                RequiredLabel = ReadRequiredLabel(li, warnings),
+                AllowClosedCompleted = GetBool(li, "allowClosedCompleted", false),
+                RequireClosingReference = GetBool(li, "requireClosingReference", true),
+                Severity = ReadHygieneSeverity(li, "prHygiene.linkedIssue", warnings)
+            };
+        }
+
+        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Warnings = warnings };
+    }
+
+    // A repository name as GitHub writes it: <org>/<repo>, with letters, digits and hyphens in the organisation and also '.' and '_' in the repository.
+    private static readonly Regex RepositoryName = new(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>True when <paramref name="value"/> has the form <c>&lt;org&gt;/&lt;repo&gt;</c> that <c>prHygiene.linkedIssue.allowedRepositories</c> accepts.</summary>
+    internal static bool IsRepositoryName(string value)
+    {
+        try
+        {
+            return RepositoryName.IsMatch(value) && !value.EndsWith("/.", StringComparison.Ordinal) && !value.EndsWith("/..", StringComparison.Ordinal);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static IReadOnlyList<string> ReadAllowedRepositories(Dictionary<object, object> rule, List<string> warnings)
+    {
+        var result = new List<string>();
+        var raw = GetList(rule, "allowedRepositories") ?? new List<object>();
+        for (var i = 0; i < raw.Count; i++)
+        {
+            if (i >= PrHygieneLimits.MaxAllowedRepositories)
+            {
+                warnings.Add($"prHygiene.linkedIssue.allowedRepositories: more than {PrHygieneLimits.MaxAllowedRepositories} repositories; the entries from number {PrHygieneLimits.MaxAllowedRepositories + 1} onward are ignored");
+                break;
+            }
+            var value = raw[i]?.ToString()?.Trim() ?? "";
+            if (IsRepositoryName(value))
+                result.Add(value);
+            else
+                warnings.Add($"prHygiene.linkedIssue.allowedRepositories[{i}]: '{SanitiseForMessage(value)}' is not of the form <org>/<repo>; ignored");
+        }
+        return result;
+    }
+
+    /// <summary>The required label, or null for none: a missing key, an empty value, or YAML null (<c>null</c> or <c>~</c>). A label longer than <see cref="PrHygieneLimits.MaxRequiredLabelLength"/> characters is reported and ignored.</summary>
+    private static string? ReadRequiredLabel(Dictionary<object, object> rule, List<string> warnings)
+    {
+        var text = TextNormaliser.StripUnsafeCharacters(GetString(rule, "requiredLabel")).Trim();
+        if (text.Length == 0 || text == "~" || string.Equals(text, "null", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (text.Length <= PrHygieneLimits.MaxRequiredLabelLength)
+            return text;
+        warnings.Add($"prHygiene.linkedIssue.requiredLabel: longer than {PrHygieneLimits.MaxRequiredLabelLength} characters; ignored, so no label is checked");
+        return null;
     }
 
     /// <summary>A nested map of a section, whichever dictionary type the YAML reader produced; null when the key is absent or not a map.</summary>

@@ -18,6 +18,16 @@ public static class PrHygieneLimits
     public const int MaxRequiredLineLength = 200;
     /// <summary>Most entries read from <c>prHygiene.linkedWorkItem.patterns</c>. Later entries are ignored and reported.</summary>
     public const int MaxPatterns = 10;
+    /// <summary>Most entries read from <c>prHygiene.linkedIssue.allowedRepositories</c>. Later entries are ignored and reported.</summary>
+    public const int MaxAllowedRepositories = 20;
+    /// <summary>Longest accepted <c>prHygiene.linkedIssue.requiredLabel</c>, in characters.</summary>
+    public const int MaxRequiredLabelLength = 50;
+    /// <summary>Most closing references whose issue is read in one run (the first ones by their place in the title and description); the rest are listed under Analysis limits as <c>cap-reached</c>.</summary>
+    public const int MaxLinkedIssues = 5;
+    /// <summary>The time limit, in seconds, of all the issue reads of one run together; a read still running at the limit is cancelled and listed as <c>timeout</c>.</summary>
+    public const int LinkedIssueTimeLimitSeconds = 10;
+    /// <summary>The most bytes read from one answer of the issues API (2 MB); a longer answer is not read and is listed as <c>api-unavailable</c>.</summary>
+    public const int MaxIssueResponseBytes = 2 * 1024 * 1024;
 }
 
 /// <summary>
@@ -77,25 +87,54 @@ public sealed record PrLinkedWorkItemRule
     public Severity Severity { get; init; } = Severity.Minor;
 }
 
+/// <summary>
+/// The <c>prHygiene.linkedIssue</c> rule: each GitHub issue that the pull request closes (<c>Closes #123</c>) exists, is open (or closed as completed when allowed),
+/// is in this repository or an allowed one, and carries the required label. The host reads the issues; the rule judges what it read.
+/// </summary>
+public sealed record PrLinkedIssueRule
+{
+    /// <summary>True when the rule runs: <c>prHygiene.linkedIssue.mode</c> is <c>warning</c> or <c>error</c>, or, without <c>mode</c>, <c>prHygiene.linkedIssue.enabled</c> is true. Off by default.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>How the findings of the rule gate when it runs (<c>prHygiene.linkedIssue.mode</c>). <see cref="PrCheckMode.BySeverity"/> without <c>mode</c>.</summary>
+    public PrCheckMode Mode { get; init; } = PrCheckMode.BySeverity;
+    /// <summary><c>prHygiene.linkedIssue.allowedRepositories</c>: more repositories, as <c>&lt;org&gt;/&lt;repo&gt;</c>, whose issues count. This repository always counts.</summary>
+    public IReadOnlyList<string> AllowedRepositories { get; init; } = Array.Empty<string>();
+    /// <summary><c>prHygiene.linkedIssue.requiredLabel</c>: a label every linked issue must carry, matched without regard to case; null checks no label.</summary>
+    public string? RequiredLabel { get; init; }
+    /// <summary><c>prHygiene.linkedIssue.allowClosedCompleted</c>: true lets an issue closed as completed pass. Default false.</summary>
+    public bool AllowClosedCompleted { get; init; }
+    /// <summary><c>prHygiene.linkedIssue.requireClosingReference</c>: true makes a pull request that closes no issue a finding. Default true.</summary>
+    public bool RequireClosingReference { get; init; } = true;
+    /// <summary><c>prHygiene.linkedIssue.severity</c>. Minor by default.</summary>
+    public Severity Severity { get; init; } = Severity.Minor;
+
+    /// <summary>True when issues of <paramref name="repository"/> (<c>&lt;org&gt;/&lt;repo&gt;</c>) count: it is <paramref name="thisRepository"/> or in <see cref="AllowedRepositories"/>. Case is ignored.</summary>
+    public bool IsAllowedRepository(string repository, string? thisRepository) =>
+        string.Equals(repository, thisRepository, StringComparison.OrdinalIgnoreCase)
+        || AllowedRepositories.Any(r => string.Equals(r, repository, StringComparison.OrdinalIgnoreCase));
+}
+
 /// <summary>The <c>prHygiene</c> policy section: rules about the pull request itself. Every rule is off by default.</summary>
 public sealed record PrHygieneConfig
 {
     public PrTitleRule Title { get; init; } = new();
     public PrDescriptionRule Description { get; init; } = new();
     public PrLinkedWorkItemRule LinkedWorkItem { get; init; } = new();
+    public PrLinkedIssueRule LinkedIssue { get; init; } = new();
 
     /// <summary>Problems found while reading the section; each becomes an Info <c>EIP-Config</c> finding.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 
-    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item. Their findings block a gating run at any severity.</summary>
+    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item, linked issue. Their findings block a gating run at any severity.</summary>
     public IReadOnlyList<string> ErrorModeRuleKeys =>
         new (bool Error, string Key)[]
         {
             (Title.Enabled && Title.Mode == PrCheckMode.Error, "prHygiene.title"),
             (Description.Enabled && Description.Mode == PrCheckMode.Error, "prHygiene.description"),
-            (LinkedWorkItem.Enabled && LinkedWorkItem.Mode == PrCheckMode.Error, "prHygiene.linkedWorkItem")
+            (LinkedWorkItem.Enabled && LinkedWorkItem.Mode == PrCheckMode.Error, "prHygiene.linkedWorkItem"),
+            (LinkedIssue.Enabled && LinkedIssue.Mode == PrCheckMode.Error, "prHygiene.linkedIssue")
         }.Where(r => r.Error).Select(r => r.Key).ToArray();
 
     /// <summary>True when at least one rule is on.</summary>
-    public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled;
+    public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled || LinkedIssue.Enabled;
 }

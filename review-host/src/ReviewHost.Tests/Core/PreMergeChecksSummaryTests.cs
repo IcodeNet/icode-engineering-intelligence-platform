@@ -52,8 +52,8 @@ public class PreMergeChecksSummaryTests : IDisposable
     {
         var (_, _, summary) = Run("gate:\n  failThreshold: Minor\n", "feat: add the order export", "Adds the order export.");
         Assert.False(summary.CheckRunsEnabled);
-        Assert.Equal(new[] { "title", "description", "linked-work-item" }, summary.Checks.Select(c => c.Id).ToArray());
-        Assert.Equal(new[] { "PR title", "PR description", "Linked work item" }, summary.Checks.Select(c => c.Title).ToArray());
+        Assert.Equal(new[] { "title", "description", "linked-work-item", "linked-issue" }, summary.Checks.Select(c => c.Id).ToArray());
+        Assert.Equal(new[] { "PR title", "PR description", "Linked work item", "Linked issue state" }, summary.Checks.Select(c => c.Title).ToArray());
         Assert.All(summary.Checks, c =>
         {
             Assert.Equal("off", c.Mode);
@@ -66,8 +66,8 @@ public class PreMergeChecksSummaryTests : IDisposable
     public void EachMode_IsWrittenAsItsCode_AndTheLegacyEnabledKeyIsSeverity()
     {
         var (_, _, summary) = Run(Modes, "feat(orders): add the order export", "Adds the order export for the back office, #42.");
-        Assert.Equal(new[] { "error", "warning", "severity" }, summary.Checks.Select(c => c.Mode).ToArray());
-        Assert.All(summary.Checks, c => Assert.Equal("pass", c.Result));
+        Assert.Equal(new[] { "error", "warning", "severity", "off" }, summary.Checks.Select(c => c.Mode).ToArray());
+        Assert.All(summary.Checks.Where(c => c.Mode != "off"), c => Assert.Equal("pass", c.Result));
         Assert.Equal("off", Run("prHygiene:\n  title: { mode: off }\n", "feat: x", "y").Summary.Checks[0].Mode);
         Assert.Equal("off", Run("prHygiene:\n  title: { enabled: false }\n", "feat: x", "y").Summary.Checks[0].Mode);
     }
@@ -77,7 +77,7 @@ public class PreMergeChecksSummaryTests : IDisposable
     {
         // The title is too short (error mode: fail), the description is too short (warning mode: warning), no work item is referenced (severity mode, Minor at a Minor threshold: fail).
         var (_, _, summary) = Run(Modes, "fix: typo", "Short.");
-        Assert.Equal(new[] { "fail", "warning", "fail" }, summary.Checks.Select(c => c.Result).ToArray());
+        Assert.Equal(new[] { "fail", "warning", "fail", "off" }, summary.Checks.Select(c => c.Result).ToArray());
         Assert.Equal("The title is shorter than the policy minimum, so it blocks the merge.", summary.Checks[0].Reason);
         Assert.Equal("The description is shorter than the policy minimum, but it does not block the merge.", summary.Checks[1].Reason);
         Assert.Equal("No issue or work item is referenced, so it blocks the merge.", summary.Checks[2].Reason);
@@ -87,7 +87,7 @@ public class PreMergeChecksSummaryTests : IDisposable
     public void AnOnCheckThatDidNotRun_IsNotRun_AndAnOffCheckStaysOff()
     {
         var (_, _, noTitle) = Run("prHygiene:\n  title: { mode: error }\n", null, "Adds the order export.");
-        Assert.Equal(new[] { "not-run", "off", "off" }, noTitle.Checks.Select(c => c.Result).ToArray());
+        Assert.Equal(new[] { "not-run", "off", "off", "off" }, noTitle.Checks.Select(c => c.Result).ToArray());
         Assert.Equal("No pull request title was available, so the rule did not run.", noTitle.Checks[0].Reason);
 
         var (_, _, timedOut) = Run("prHygiene:\n  title: { mode: error }\n", "feat: add the order export", "x", status: "timeout");
@@ -196,5 +196,25 @@ public class PreMergeChecksSummaryTests : IDisposable
         Assert.False(PolicyLoader.LoadReportCheckRuns(path).Enabled);
         Assert.Equal("report.checkRuns.enabled: 'maybe' is not a boolean; using false", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
         Assert.Empty(ReviewHost.PolicyDiagnostics.StructureWarnings(Write("report:\n  checkRuns:\n    enabled: true\n")));
+    }
+
+    [Fact]
+    public void LinkedIssue_HasTheResultAndReasonOfItsRow()
+    {
+        var policy = Write("prHygiene:\n  linkedIssue: { mode: warning }\n");
+        var config = PolicyLoader.LoadPrHygiene(policy);
+        var unread = new LinkedIssueLookup
+        {
+            References = [new LinkedIssueCheck("#12", true, LinkedIssueStatus.NotChecked, ReasonCode: LinkedIssueReasons.ApiUnavailable)]
+        };
+        var findings = new PrHygieneSkill().Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, PrTitle = "feat: x", PrBody = "Closes #12", LinkedIssues = unread })
+            .Select(f => f with { SourcePlugin = PrHygieneSkill.PluginName }).ToList();
+        var entry = PreMergeChecksBuilder.BuildSummary(config, findings, "feat: x", "success", MinorGate, false, null, unread).Checks[3];
+        var row = PreMergeChecksBuilder.Build(config, findings, "feat: x", "success", MinorGate, null, unread)!.Checks.Single();
+        Assert.Equal("linked-issue", entry.Id);
+        Assert.Equal("warning", entry.Mode);
+        Assert.Equal("not-run", entry.Result);
+        Assert.Equal(row.Why, entry.Reason);
+        Assert.Equal(PreMergeChecksBuilder.LinkedIssueUndecidedWhy, entry.Reason);
     }
 }

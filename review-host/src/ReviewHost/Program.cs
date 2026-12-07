@@ -25,6 +25,10 @@ if (FixCommandLine.IsFixCommand(args))
 if (PolicyCommandLine.IsPolicyCommand(args))
     return PolicyCommands.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 
+// The tokens of the linked issue check (EIP_ISSUES_TOKEN and EIP_ISSUES_OTHER_TOKEN) are read and removed from the environment before anything else runs,
+// so no child process (git for the diff, az for the Azure DevOps credential) and no plugin inherits them.
+var issueTokens = GitHubIssueTokens.TakeFromEnvironment();
+
 var executionTimer = Stopwatch.StartNew();
 // The host's wall clock for the Cost block of run-summary.json: from here to the end of the artefact writing.
 var hostClock = Stopwatch.StartNew();
@@ -146,6 +150,20 @@ if (businessContext.Enabled && businessContext.FetchFullContext)
         Console.WriteLine($"Work item context skipped: {note}");
         configWarnings.Add(note);
     }
+}
+
+// prHygiene.linkedIssue: the host reads the issues the pull request closes before any check runs, so the GitHub token stays here and never reaches a plugin.
+// The tokens were taken from the environment at the start (issueTokens). Only counts are printed, never a token or issue text.
+var linkedIssueRule = PolicyLoader.LoadPrHygiene(effectivePolicyPath).LinkedIssue;
+var prHygienePluginOn = !(PolicyLoader.LoadPluginConfig(effectivePolicyPath).TryGetValue(ReviewHost.Skills.PrHygieneSkill.PluginName, out var prHygieneOn) && !prHygieneOn);
+if (linkedIssueRule.Enabled && prHygienePluginOn && !string.IsNullOrWhiteSpace(prTitle))
+{
+    using var issueProvider = new GitHubIssueProvider(apiBaseUrl: Environment.GetEnvironmentVariable("GITHUB_API_URL"));
+    var linkedIssues = LinkedIssueLookupRunner.RunAsync(linkedIssueRule, prTitle, prBody, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), issueProvider, issueTokens,
+        serverUrl: Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))
+        .GetAwaiter().GetResult();
+    context = context with { LinkedIssues = linkedIssues };
+    Console.WriteLine($"Linked issues: {linkedIssues.TotalReferences} closing reference(s), {linkedIssues.References.Count(r => r.Status == LinkedIssueStatus.Read)} read, {linkedIssues.References.Count(r => r.Status == LinkedIssueStatus.NotChecked) + linkedIssues.ReferencesBeyondCap} not checked.");
 }
 
 // Optional config warnings (no step failure; report still generated).
@@ -311,13 +329,13 @@ if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
 {
     metadata = metadata with
     {
-        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins)
+        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues)
     };
 }
 // PreMergeChecks of run-summary.json: every pre-merge check with its mode, result and reason, and report.checkRuns.enabled (default off), on every run
 // whatever report.preMergeChecks.enabled says. A follow-on workflow reads it to create one check run per check.
 var preMergeChecksSummary = ReviewHost.Skills.PreMergeChecksBuilder.BuildSummary(
-    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins);
+    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues);
 // report.mergeRisk.enabled (default on): one level from Minimal to Critical for the head commit, with its reasons, from the findings, the gate, the PR risk
 // tier and the pre-merge checks. Display and outputs only: it never changes a finding or the gate. AI findings never count. PR risk counts only when the
 // check is on and finished.

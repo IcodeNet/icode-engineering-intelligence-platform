@@ -159,12 +159,12 @@ This notice is a signal for reviewers, not a control. A pull request that rewrit
 
 The [merge risk](Policy-cookbook.md#merge-risk) is one level, from `Minimal` (nothing found) to `Critical` (do not merge), for one commit. The reusable workflow exposes it as the outputs `merge-risk` and `merge-risk-sha`. A job in your caller workflow, after the review job, can merge a pull request on its own when the level is `Minimal` or `Low` **for the commit that is still the head**. EIP does not merge anything itself; this recipe is a job you add.
 
-Add `labeled` to the `pull_request` types, so that adding the label starts a run:
+Add `labeled` to the `pull_request` types, so that adding the label starts a run, and `edited`, so that an edit of the title or description reviews the pull request again before it can merge:
 
 ```yaml
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled]
 
 jobs:
   # review: the existing job that calls eip-pr-review.yml
@@ -191,9 +191,11 @@ jobs:
 `docs/workflow-template.yml` carries the same job, commented out, for its job name `eip`.
 
 - **Only for the reviewed commit.** The REST merge endpoint (`PUT /repos/<org>/<repo>/pulls/<number>/merge`) takes `sha`: GitHub refuses the merge with HTTP 409 (conflict) when the head moved after the review, so the level always belongs to the commit that is merged.
-- **Only `Minimal` and `Low`.** A pull request at `Moderate` or above waits for a person.
-- **A person opts in.** The `eip-auto-merge` label, set by a person, opts one pull request in. Anyone with triage access or more can add a label, so **the label is a signal, not a control**.
+- **Only `Minimal` and `Low`.** A pull request at `Moderate` or above waits for a person. `Minimal` can also mean that PR risk was not measured (the PR risk check is off or did not finish); the line says so, but the job reads only the two outputs. Keep the PR risk check on, and required, if the job must not merge without it.
+- **A person opts in.** The `eip-auto-merge` label, set by a person, opts one pull request in. Anyone with triage access or more can add a label, so **the label is a signal, not a control**. The job reads the labels of the event that started it: removing the label while the review runs does not stop that run from merging. Reading the labels again with `gh api` just before the merge narrows that window but does not close it.
 - **The real protection is the required approvals** of the branch's ruleset or branch protection, which the merge endpoint still enforces. Required reviews and required checks are never bypassed.
+- **When an approval or a check is still missing.** GitHub refuses the merge, the job fails and the pull request stays open. No later approval or check starts the job again: a person removes and adds the `eip-auto-merge` label, or pushes a commit. A retry, or GitHub's own auto-merge, can replace this step if it keeps the `sha` guard.
+- **The base can move.** `sha` pins the head commit only; the review compared it with the base commit of its event. Turn on "Require branches to be up to date before merging" in the ruleset or branch protection, or use a merge queue, whose required check reviews the real merge candidate, so that a merge never uses a result for an older base.
 - **Protect `.github/workflows/**`.** The `if:` is not a security boundary for pull requests from branches of the same repository: on a `pull_request` run the caller workflow comes from the merge ref, so a pull request can edit the condition. Add a push ruleset that restricts changes to `.github/workflows/**`, and `CODEOWNERS` with required code owner review, as for the [caller workflow](Organisation-policy.md#protect-the-caller-workflow) (see [the caution above](#caution-a-pull-request-can-change-the-caller-workflow)).
 - **Never for forks.** The condition skips pull requests from forks, whose run token is read-only anyway.
 - **Merge queue.** A merge queue run has a level for the merge group head, but the job runs on `pull_request` events only.

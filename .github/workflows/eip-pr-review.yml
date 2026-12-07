@@ -205,6 +205,9 @@ on:
       azure-devops-pat:
         description: "Azure DevOps personal access token with Work Items: Read, for businessContext.fetchFullContext. Mapped to EIP_AZURE_DEVOPS_PAT for the Review Host step on pull request runs only (no other step and no merge queue run gets it). When absent, the host adds one Info EIP-Config note and loads no work-item context."
         required: false
+      issues-token:
+        description: "Token with Issues: read on other private repositories whose issues a pull request may close, for the prHygiene.linkedIssue rule (repositories listed in prHygiene.linkedIssue.allowedRepositories). Mapped to EIP_ISSUES_OTHER_TOKEN for the Review Host step on pull request runs only. When absent, issues of this repository and of public repositories are read with the run's own token, and an issue in another private repository is listed under Analysis limits as no-access (the token may not read it) instead of being checked."
+        required: false
       baseline-token:
         description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used by use-baseline and by the lookup of the last reviewed commit for the Since last review block of the comment. When absent, both use the run's own token, which has no Actions scope in this workflow, so they work only where artefacts are readable without one (a public repository). A failed lookup is a notice, or a reason line in the block, and the run continues."
         required: false
@@ -218,7 +221,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  issues: write          # Required for PR labels (issues API: get/update labels on PR)
+  issues: write          # Required for PR labels (issues API: get/update labels on PR); the linked issue check (prHygiene.linkedIssue) also reads issues with it
   security-events: write   # upload-sarif for Code Scanning
   # actions:read is not requested; GITHUB_TOKEN scopes are kept to the minimum, and a called workflow that
   # requests a scope its caller does not grant fails at startup, which would break existing callers.
@@ -923,6 +926,11 @@ jobs:
           ANTHROPIC_API_KEY: ${{ github.event.pull_request.number != null && secrets.anthropic-api-key || '' }}
           # The Azure DevOps token follows the same guard: it reaches the host on pull request runs only, never on a merge queue run.
           EIP_AZURE_DEVOPS_PAT: ${{ github.event.pull_request.number != null && secrets.azure-devops-pat || '' }}
+          # prHygiene.linkedIssue: the run's own token reads the issues of this repository (issues: write above includes issues: read); the optional
+          # issues-token secret reads issues of other private repositories. The host reads both, removes them from its environment and uses them only as
+          # the Authorization header of the issues API; they are never logged or written to an artefact. Pull request runs only.
+          EIP_ISSUES_TOKEN: ${{ github.event.pull_request.number != null && github.token || '' }}
+          EIP_ISSUES_OTHER_TOKEN: ${{ github.event.pull_request.number != null && secrets.issues-token || '' }}
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
         run: |
           mkdir -p "$EIP_OUTPUT"

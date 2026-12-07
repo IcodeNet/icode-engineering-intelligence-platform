@@ -19,7 +19,7 @@ public enum PreMergeCheckResult
 /// <summary>One row of the "Pre-merge checks" block: the check, its result and one short sentence that says why.</summary>
 public sealed record PreMergeCheck(string Name, PreMergeCheckResult Result, string Why);
 
-/// <summary>The rows of the "Pre-merge checks" block, one per enabled <c>prHygiene</c> rule, in the order title, description, linked work item.</summary>
+/// <summary>The rows of the "Pre-merge checks" block, one per enabled <c>prHygiene</c> rule, in the order title, description, linked work item, linked issue.</summary>
 public sealed record PreMergeCheckList(IReadOnlyList<PreMergeCheck> Checks);
 
 /// <summary>
@@ -34,6 +34,8 @@ public static class PreMergeCheckCodes
     public const string DescriptionId = "description";
     /// <summary>Check id of <c>prHygiene.linkedWorkItem</c>.</summary>
     public const string LinkedWorkItemId = "linked-work-item";
+    /// <summary>Check id of <c>prHygiene.linkedIssue</c>.</summary>
+    public const string LinkedIssueId = "linked-issue";
 
     /// <summary>Mode of a check that does not run: <c>mode: off</c>, or no <c>mode</c> and <c>enabled</c> not true.</summary>
     public const string ModeOff = "off";
@@ -81,7 +83,7 @@ public sealed record PreMergeCheckEntry(string Id, string Title, string Mode, st
 /// <summary>
 /// The <c>PreMergeChecks</c> object of <c>run-summary.json</c> (schema 1.9). <see cref="CheckRunsEnabled"/> is <c>report.checkRuns.enabled</c> of the effective
 /// policy, written out because the summary records only hashes of the policy. <see cref="Checks"/> lists every pre-merge check, off ones included, in the order
-/// title, description, linked work item. It is written whatever <c>report.preMergeChecks.enabled</c> says, because that key only controls the table in <c>report.md</c>.
+/// title, description, linked work item, linked issue. It is written whatever <c>report.preMergeChecks.enabled</c> says, because that key only controls the table in <c>report.md</c>.
 /// </summary>
 public sealed record PreMergeChecksSummary
 {

@@ -34,6 +34,11 @@ public sealed record ReviewContext
     /// <summary>Full work-item context when fetchFullContext enabled and Azure DevOps available (title, description, parent, related, comments).</summary>
     public LinkedWorkItemSummary? LinkedWorkItemSummary { get; init; }
     /// <summary>
+    /// The issues the pull request closes, as the host read them from the GitHub REST API for the <c>prHygiene.linkedIssue</c> rule; null when the host
+    /// did not look (the rule is off, or the run has no pull request title). Holds no token and no issue title or body.
+    /// </summary>
+    public LinkedIssueLookup? LinkedIssues { get; init; }
+    /// <summary>
     /// The changed files before <c>paths.exclude</c> removed any, or null when none was removed. Checks that must still see an excluded
     /// path (<c>SecretScan</c> and SARIF ingest) read <see cref="AllChangedFiles"/>.
     /// </summary>

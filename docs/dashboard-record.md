@@ -20,7 +20,7 @@ Every Review Host run writes `dashboard-record.json` next to `run-summary.json`.
 | `counts` | Total, active, suppressed and dismissed findings; `baselineProvided`, and `newFindings` and `existingFindings` as in `run-summary.json` `Baseline` (active findings, EIP-Config and AI findings not counted), both `null` when no baseline was given; active findings by severity, by plugin (`sourcePlugin`, `Host` for host and configuration findings) and by category |
 | `ai` | `enabled`, `status`, `provider`, `model`, `inputTokens`, `outputTokens`, `estimatedCost` and `currency` from the `Ai` audit |
 | `reviewEffort` | `score` and `minutes` of the review effort estimate, or `null` |
-| `mergeRisk` | `level` and `sha` of the [merge risk](wiki/Policy-cookbook.md#merge-risk) (`run-summary.json` `MergeRisk`, since 1.1): the level, `Critical`, `High`, `Moderate`, `Low` or `Minimal`, and the 40-character SHA of the commit it covers (`null` when the run had no valid head commit SHA). Its reasons stay in `run-summary.json`. `null` when `report.mergeRisk.enabled` is false. A reader of 1.0 finds no `mergeRisk` and treats it as absent |
+| `mergeRisk` | `level` and `sha` of the [merge risk](wiki/Policy-cookbook.md#merge-risk) (from `MergeRisk` of `run-summary.json`, which has it since schema 1.10; `mergeRisk` is in `dashboard-record.json` since schema 1.1): the level, `Critical`, `High`, `Moderate`, `Low` or `Minimal`, and the 40-character SHA of the commit it covers (`null` when the run had no valid head commit SHA). Its reasons stay in `run-summary.json`. `null` when `report.mergeRisk.enabled` is false. A reader of dashboard record 1.0 finds no `mergeRisk` and treats it as absent |
 | `details` | One entry per finding, or `null` (see below) |
 
 ## Details

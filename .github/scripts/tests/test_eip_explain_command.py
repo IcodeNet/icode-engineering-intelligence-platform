@@ -383,7 +383,7 @@ class RuleCoverageTests(unittest.TestCase):
 
     def test_suppress_rules_are_policy_rule_names(self):
         allowed = {"PrRisk", "SecretScan", "ArchitectureBoundary", "TestExpectation", "CrossRepo-BoundaryViolation",
-                   "WorkItemLinkage", "PrHygiene-Title", "PrHygiene-Description", "PrHygiene-WorkItem", "AI-General"}
+                   "WorkItemLinkage", "PrHygiene-Title", "PrHygiene-Description", "PrHygiene-WorkItem", "PrHygiene-LinkedIssue", "AI-General"}
         for key, entry in CATALOGUE["rules"].items():
             self.assertTrue(entry["suppress"] is None or entry["suppress"] in allowed, key)
             if key.startswith("PrRisk"):
