@@ -170,32 +170,48 @@ class PolicyError(Exception):
     pass
 
 
-def _budget(node, yaml):
-    """(nodes, depth) of a composed YAML node with its aliases expanded, as PolicyYamlBudget counts them: every map
-    entry, list item and scalar; refused past MAX_NODES nodes or MAX_DEPTH levels, or when an alias refers to its own
-    anchor."""
-    sizes, open_ = {}, set()
+def check_budget(text, yaml):
+    """Refuses a document over the Review Host's limits, counted exactly as PolicyYamlBudget counts them: every scalar
+    (map keys included), map and list is one node, an alias adds the nodes and height of its anchor again, and the
+    nesting may not go deeper than MAX_DEPTH. An alias inside its own anchor is refused."""
+    anchors, frames, total = {}, [], 0  # frames: [anchor, total before, child height]
 
-    def walk(n):
-        if id(n) in sizes:
-            return sizes[id(n)]
-        if id(n) in open_:
-            raise PolicyError("too-complex")
-        open_.add(id(n))
-        if isinstance(n, yaml.MappingNode):
-            parts = [walk(v) for _, v in n.value]
-            size = (len(n.value) + sum(p[0] for p in parts), 1 + max([p[1] for p in parts] or [0]))
-        elif isinstance(n, yaml.SequenceNode):
-            parts = [walk(v) for v in n.value]
-            size = (sum(p[0] for p in parts), 1 + max([p[1] for p in parts] or [0]))
-        else:
-            size = (1, 0)
-        open_.discard(id(n))
-        if size[0] > MAX_NODES or size[1] > MAX_DEPTH:
-            raise PolicyError("too-complex")
-        sizes[id(n)] = size
-        return size
-    return walk(node)
+    def bubble(height):
+        if frames and height > frames[-1][2]:
+            frames[-1][2] = height
+
+    def complete(anchor, nodes, height):
+        if anchor:
+            anchors[anchor] = (nodes, height)
+        bubble(height)
+
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.DocumentStartEvent):
+            anchors, frames, total = {}, [], 0
+        elif isinstance(event, yaml.ScalarEvent):
+            total += 1
+            if total > MAX_NODES or len(frames) + 1 > MAX_DEPTH:
+                raise PolicyError("too-complex")
+            complete(event.anchor, 1, 1)
+        elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+            total += 1
+            if total > MAX_NODES or len(frames) + 1 > MAX_DEPTH:
+                raise PolicyError("too-complex")
+            frames.append([event.anchor, total - 1, 0])
+        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+            if frames:
+                anchor, before, child = frames.pop()
+                complete(anchor, total - before, 1 + child)
+        elif isinstance(event, yaml.AliasEvent) and event.anchor:
+            shape = anchors.get(event.anchor)
+            if shape is None:
+                if any(f[0] == event.anchor for f in frames):
+                    raise PolicyError("too-complex")
+                shape = (1, 1)
+            total += shape[0]
+            if total > MAX_NODES or len(frames) + shape[1] > MAX_DEPTH:
+                raise PolicyError("too-complex")
+            bubble(shape[1])
 
 
 def load_yaml_map(text):
@@ -206,9 +222,7 @@ def load_yaml_map(text):
     except ImportError:
         raise PolicyError("no-yaml")
     try:
-        node = yaml.compose(text, Loader=yaml.SafeLoader)
-        if node is not None:
-            _budget(node, yaml)
+        check_budget(text, yaml)
         data = yaml.safe_load(text)
     except (yaml.YAMLError, RecursionError):
         raise PolicyError("not-yaml")
@@ -333,8 +347,12 @@ def unreadable_policy(path, inputs, reason):
             "advisoryOnlyInput": advisory_input(inputs.get("advisory-only")), "reason": reason}
 
 
+GH_NOT_FOUND = re.compile(r"gh: Not Found \(HTTP 404\)")  # the whole error text of `gh api` for a missing file
+
+
 def _not_found(error):
-    return "404" in str(error)
+    """True only when gh reported HTTP 404 Not Found and nothing else; a 404 inside another message is not it."""
+    return GH_NOT_FOUND.fullmatch(str(error)) is not None
 
 
 def read_base(gh, caller_sha, env):

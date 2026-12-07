@@ -107,6 +107,15 @@ class TemplateTests(unittest.TestCase):
         call = TEMPLATE["jobs"]["dashboard"]
         self.assertRegex(call["uses"], r"/\.github/workflows/eip-dashboard-issue\.yml@<sha>$")
         self.assertEqual(call["with"], {"eip-ref": "<sha>"})
+        self.assertNotIn("secrets", call)  # no secret is passed unless controls are turned on
+
+    def test_commented_secrets_block_passes_only_defined_secrets_when_uncommented(self):
+        text = (ROOT / "docs/dashboard-issue-template.yml").read_text(encoding="utf-8")
+        self.assertIn("# Uncomment the secrets block below together with controls: true.", text)
+        uncommented = re.sub(r"(?m)^(\s*)# ((?:controls|secrets|  [a-z-]+-key): )", r"\1\2", text)
+        uncommented = re.sub(r"(?m)^(\s*)# (secrets:)$", r"\1\2", uncommented)
+        call = yaml.safe_load(uncommented)["jobs"]["dashboard"]
+        self.assertIs(call["with"]["controls"], True)
         self.assertEqual(set(call["secrets"]), {"anthropic-api-key", "openai-api-key"})
         self.assertTrue(set(call["secrets"]) <= set(on(WORKFLOW)["workflow_call"]["secrets"]))
 

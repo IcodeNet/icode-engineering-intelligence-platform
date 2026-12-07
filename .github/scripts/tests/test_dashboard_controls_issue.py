@@ -94,13 +94,13 @@ class FakeGh:
     def get_json(self, path):
         self.calls.append(path)
         if any(key in path for key in self.fail):
-            raise rb.status.agg.AggregateError("HTTP 403" if self.forbidden else "HTTP 404")
+            raise rb.status.agg.AggregateError(self.forbidden or "gh: Not Found (HTTP 404)")
         if path == "repos/%s/branches/main" % REPO:
             return {"commit": {"sha": HEAD}}
         match = re.fullmatch(r"repos/([^/]+/[^/]+)/contents/(.+)\?ref=(.+)", path)
         text = self.files.get((match.group(1), match.group(2), match.group(3))) if match else None
         if text is None:
-            raise rb.status.agg.AggregateError("HTTP 404")
+            raise rb.status.agg.AggregateError("gh: Not Found (HTTP 404)")
         return encoded(text)
 
 
@@ -295,16 +295,37 @@ class PolicyTests(unittest.TestCase):
     def test_yaml_that_is_not_a_map_or_over_the_host_budget_is_refused(self):
         with self.assertRaises(rb.PolicyError):
             rb.load_yaml_map("- a\n- b\n")
-        laughs = "a: &a [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
-            "%s: &%s [*%s, *%s, *%s, *%s, *%s, *%s, *%s, *%s, *%s, *%s]\n" % ((chr(98 + i), chr(98 + i)) + (chr(97 + i),) * 10)
-            for i in range(5))  # 10 ** 6 nodes once the aliases are expanded
-        with self.assertRaises(rb.PolicyError):
-            rb.load_yaml_map(laughs)
-        with self.assertRaises(rb.PolicyError):
-            rb.load_yaml_map("a: " + "[" * (rb.MAX_DEPTH + 1) + "]" * (rb.MAX_DEPTH + 1) + "\n")
         with self.assertRaises(rb.PolicyError):
             rb.load_yaml_map("a: &x [*x]\n")  # an alias inside its own anchor
-        self.assertIn("a", rb.load_yaml_map("a: " + "[" * (rb.MAX_DEPTH - 2) + "]" * (rb.MAX_DEPTH - 2) + "\n"))
+
+    @staticmethod
+    def bomb(levels):
+        """`a: &a [[], ... ten]`, then `levels` maps of ten aliases each to the level before."""
+        text = "a: &a [" + ", ".join(["[]"] * 10) + "]\n"
+        for i in range(levels):
+            name, prev = chr(98 + i), chr(97 + i)
+            text += "%s: &%s [%s]\n" % (name, name, ", ".join(["*" + prev] * 10))
+        return text
+
+    def test_empty_list_alias_bomb_counts_as_the_review_host_counts(self):
+        # Five levels a to e. Nodes: the root map 1, each key 1, a = 11, b = 111, c = 1,111, d = 11,111, e = 111,111.
+        self.assertEqual(len(rb.load_yaml_map(self.bomb(3))), 4)  # a to d: 1 + 4 + 12,344 = 12,349 nodes, passes
+        with self.assertRaises(rb.PolicyError):
+            rb.load_yaml_map(self.bomb(4))  # a to e: over 50,000 nodes once expanded
+
+    def test_depth_counts_as_the_review_host_counts(self):
+        def nested(lists):
+            return "a: " + "[" * lists + "]" * lists + "\n"
+        self.assertIn("a", rb.load_yaml_map(nested(rb.MAX_DEPTH - 1)))  # the root map and 63 lists: 64 levels
+        with self.assertRaises(rb.PolicyError):
+            rb.load_yaml_map(nested(rb.MAX_DEPTH))
+
+    def test_scalars_keys_maps_and_lists_each_count_one_node(self):
+        # The root map 1 + per entry: the key 1 and the value 1 = 1 + 2n nodes.
+        entries = (rb.MAX_NODES - 1) // 2
+        self.assertEqual(len(rb.load_yaml_map("".join("k%d: 1\n" % i for i in range(entries)))), entries)
+        with self.assertRaises(rb.PolicyError):
+            rb.load_yaml_map("".join("k%d: 1\n" % i for i in range(entries + 1)))
         self.assertEqual(len(rb.load_yaml_map("a: &a [1, 2]\nb: [*a, *a]\n")["b"]), 2)
         with self.assertRaises(rb.PolicyError):
             rb.load_yaml_map("a: !!python/object:os.system x\n")
@@ -355,8 +376,16 @@ class CollectTests(unittest.TestCase):
         facts = rb.collect(FakeGh(files=files), ENV, None)
         self.assertTrue(facts["policy"]["readable"])
         self.assertEqual(facts["policy"]["ai"]["provider"], "anthropic")  # from the organisation layer
-        facts = rb.collect(FakeGh(fail=("/contents/.github/eip/",), forbidden=True), ENV, None)
+        facts = rb.collect(FakeGh(fail=("/contents/.github/eip/",), forbidden="gh: Forbidden (HTTP 403)"), ENV, None)
         self.assertFalse(facts["policy"]["readable"])  # a refusal other than not found is unreadable
+
+    def test_a_404_inside_another_error_is_not_not_found(self):
+        error = ("gh: Bad Gateway (HTTP 502) GET https://api.github.com/repos/acme-co/acme-orders-web/contents/"
+                 ".github/eip/policy.yml?ref=404")
+        facts = rb.collect(FakeGh(fail=("/contents/.github/eip/",), forbidden=error), ENV, None)
+        self.assertFalse(facts["policy"]["readable"])
+        self.assertFalse(rb._not_found(rb.status.agg.AggregateError("HTTP 404")))
+        self.assertTrue(rb._not_found(rb.status.agg.AggregateError("gh: Not Found (HTTP 404)")))
         facts = rb.collect(FakeGh(fail=("/branches/",)), ENV, None)
         self.assertEqual(facts["policy"]["reason"], "review-caller-unreadable")
         self.assertEqual([cid for cid, _ in ctl.controls(ctl.clean_facts(facts))], ["rerun-health"])
