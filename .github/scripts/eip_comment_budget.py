@@ -2,7 +2,8 @@
 """Keep the sticky EIP comment under the GitHub comment limit (65,536 characters) with a safety margin.
 
 The comment carries report.md, whose Findings list has no limit of its own. When a body is longer than the budget, the
-Findings list is cut first, at a whole entry, and one line says how many entries are left out and where they are (the list
+"Since last review" block (between its markers) is replaced with its one-line summary first, so the earlier run, whose
+artefact is untrusted, can never push a current finding out of the comment. Then the Findings list is cut, at a whole entry, and one line says how many entries are left out and where they are (the list
 includes suppressed and dismissed findings, which the `Findings (N)` summary does not count). When the
 body is still too long without any finding (a fallback for an unusual report), it is cut at the last line where no
 `<details>` block and no code fence is open, and a note says that the full report is in the artefact. A body within the
@@ -25,6 +26,10 @@ _FINDINGS_SUMMARY = re.compile(r"^<summary><strong>Findings \(\d+\)</strong></su
 _ENTRY_START = "- **"
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CUT_NOTE = "_The comment is cut here. The full report is in the `report.md` artefact of the run._"
+SINCE_START = "<!-- eip-since-last-review:start -->"
+SINCE_END = "<!-- eip-since-last-review:end -->"
+_SINCE_SUMMARY = re.compile(r"^<summary><strong>(Since last review \(commit (?:[0-9a-f]{7}|unknown) → (?:[0-9a-f]{7}|unknown)\): [0-9]+ new, [0-9]+ fixed, [0-9]+ still open)</strong></summary>$")
+SINCE_NOTE = "The details are left out to keep this comment under the GitHub size limit; they are in the `report.md` artefact of the run."
 
 
 def size(text):
@@ -131,8 +136,31 @@ def _cut_at_top_level(text, budget):
     return kept + "\n\n" + CUT_NOTE + "\n"
 
 
+def collapse_since_last_review(text):
+    """Text with the "Since last review" block replaced by its one-line summary, or text as it is.
+
+    The block is the lines between a whole-line start marker and the next whole-line end marker; the markers stay. Only a
+    block that holds the summary line the Review Host writes is replaced, so a one-line status is kept as it is.
+    """
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if _key(line) == SINCE_START), None)
+    if start is None:
+        return text
+    end = next((j for j in range(start + 1, len(lines)) if _key(lines[j]) == SINCE_END), None)
+    if end is None:
+        return text
+    summary = next((m.group(1) for line in lines[start + 1:end] for m in [_SINCE_SUMMARY.match(_key(line))] if m), None)
+    if summary is None:
+        return text
+    eol = "\r" if lines[start].endswith("\r") else ""
+    return "\n".join(lines[:start + 1] + [f"**{summary}.** {SINCE_NOTE}{eol}"] + lines[end:])
+
+
 def fit_comment(text, budget=COMMENT_BUDGET):
-    """The comment body within the budget: findings first, then a cut at a top-level line boundary."""
+    """The comment body within the budget: the "Since last review" block first, then findings, then a cut at a top-level line boundary."""
+    if size(text) <= budget:
+        return text
+    text = collapse_since_last_review(text)
     if size(text) <= budget:
         return text
     text, _dropped = trim_findings(text, budget)

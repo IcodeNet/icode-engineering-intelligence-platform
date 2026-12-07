@@ -375,6 +375,13 @@ public sealed record ReportReviewDetailsConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>report.sinceLastReview</c> key: whether <c>report.md</c>, and so the pull request comment, carries the "Since last review" block. On by default.</summary>
+public sealed record ReportSinceLastReviewConfig
+{
+    /// <summary><c>report.sinceLastReview.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>The <c>report.agentPrompt</c> key: whether <c>report.md</c>, and so the pull request comment, carries the collapsed "Prompt for AI agents" block. On by default.</summary>
 public sealed record ReportAgentPromptConfig
 {

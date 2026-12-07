@@ -255,6 +255,8 @@ public static class PolicyLoader
             Check(detailsMap, "report.reviewDetails.", "enabled", true);
         if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
             Check(promptMap, "report.agentPrompt.", "enabled", true);
+        if (GetSection(root, "report") is { } sinceReport && AsMap(sinceReport, "sinceLastReview") is { } sinceMap)
+            Check(sinceMap, "report.sinceLastReview.", "enabled", true);
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
@@ -1587,6 +1589,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "reviewDetails") is not { } details)
             return new ReportReviewDetailsConfig();
         return new ReportReviewDetailsConfig { Enabled = GetBool(details, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.sinceLastReview.enabled</c>: whether <c>report.md</c> carries the "Since last review" block. On when the file, section or key is missing;
+    /// off only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportSinceLastReviewConfig LoadReportSinceLastReview(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportSinceLastReviewConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "sinceLastReview") is not { } since)
+            return new ReportSinceLastReviewConfig();
+        return new ReportSinceLastReviewConfig { Enabled = GetBool(since, "enabled", true) };
     }
 
     /// <summary>

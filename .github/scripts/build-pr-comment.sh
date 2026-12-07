@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
-# severity, gate result, EIP version and short commit), run link, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
+# severity, gate result, EIP version and short commit), run link, the hidden marker of the last reviewed commit (from EIP_HEAD_SHA
+# and GITHUB_RUN_ID), the "Since last review" block that report.md carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
 # table that report.md carries between its markers, the collapsed risk rationale (a plain-English paragraph and the triggered
 # signals) and "What is EIP?", then the rest of report.md. A comment over the size budget has its Findings list cut (eip_comment_budget.py).
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
@@ -21,11 +22,16 @@ else
 fi
 [[ -f report.md ]] || exit 0
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# report_part <block|rest>: the walkthrough section of report.md (the lines between its start and end markers), or report.md
-# without it. Only a whole-line start marker followed by a whole-line end marker makes a section; otherwise block is empty
-# and rest is report.md as it is. A trailing carriage return is ignored when the markers are matched.
+# report_part <block|rest> [start end]: a section of report.md (the lines between its start and end markers; the walkthrough by
+# default), or the text on stdin without it (rest reads stdin when markers are given, so two sections can be taken out in turn).
+# Only a whole-line start marker followed by a whole-line end marker makes a section; otherwise block is empty and rest is the
+# text as it is. A trailing carriage return is ignored when the markers are matched.
+since_start='<!-- eip-since-last-review:start -->'
+since_end='<!-- eip-since-last-review:end -->'
 report_part() {
-  awk -v mode="$1" -v s='<!-- eip-walkthrough:start -->' -v e='<!-- eip-walkthrough:end -->' '
+  local source=report.md
+  [[ $# -gt 1 && "$1" == rest ]] && source=-
+  awk -v mode="$1" -v s="${2:-<!-- eip-walkthrough:start -->}" -v e="${3:-<!-- eip-walkthrough:end -->}" '
     { raw[NR] = $0; key = $0; sub(/\r$/, "", key); keys[NR] = key }
     END {
       a = 0; b = 0
@@ -39,7 +45,7 @@ report_part() {
         if (mode == "block" && inside && i != a && i != b) print raw[i]
         else if (mode == "rest" && !inside && !(a && i == b + 1 && keys[i] == "")) print raw[i]
       }
-    }' report.md
+    }' "${source}"
 }
 # Python helpers shared by the two summary steps below: a tolerant JSON reader and a one-line cut (md_escape, the escaping of
 # untrusted text, comes from eip_markdown.py beside this script, the twin of MarkdownText.Escape). Output errors are replaced, so a lone surrogate in an artefact cannot stop a step.
@@ -499,6 +505,20 @@ PY
     fi
     echo ""
   fi
+  # The hidden marker of the last reviewed commit: the head commit and run id of this run, from the trusted event, so the next run's
+  # lookup (fetch-previous-review.py) can try this run first. It is only a hint: anyone with write access can edit the comment, so
+  # the lookup checks the run it names through the Actions API like any other candidate.
+  if [[ "${EIP_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_RUN_ID:-}" =~ ^[0-9]{1,20}$ ]]; then
+    echo "<!-- eip-last-reviewed head=${EIP_HEAD_SHA} run=${GITHUB_RUN_ID} -->"
+    echo ""
+  fi
+  # The "Since last review" block (report.sinceLastReview.enabled), written by the Review Host into report.md between its markers,
+  # goes after the header and run link and before the findings table. The markers stay, so eip_comment_budget.py can replace the
+  # block with its one-line summary when the comment is over its size budget.
+  since_md="$(report_part block "${since_start}" "${since_end}")"
+  if [[ -n "${since_md//[[:space:]]/}" ]]; then
+    printf '%s\n%s\n%s\n\n' "${since_start}" "${since_md}" "${since_end}"
+  fi
   # Findings table (lines after the header line); empty when there is no active finding.
   summary_table="$(printf '%s\n' "$summary_md" | sed -n '2,$p')"
   if [[ -n "${summary_table//[[:space:]]/}" ]]; then
@@ -541,10 +561,14 @@ PY
   echo ""
   # A section that holds only white space is treated as absent here too, so report.md follows as it is.
   if [[ -n "${walkthrough_md//[[:space:]]/}" ]]; then
-    report_part rest
+    rest_md="$(report_part rest)"
   else
-    cat report.md
+    rest_md="$(cat report.md)"
   fi
+  if [[ -n "${since_md//[[:space:]]/}" ]]; then
+    rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${since_start}" "${since_end}")"
+  fi
+  printf '%s\n' "${rest_md}"
   echo ""
 } > pr-comment.md
 # A keyed comment carries no "EIP Review Report": EIP 1.7.0 and earlier take any bot comment with that text for their own
