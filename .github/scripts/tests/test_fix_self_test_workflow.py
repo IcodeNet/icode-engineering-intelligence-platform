@@ -1,0 +1,165 @@
+"""Structure test for eip-fix-self-test.yml, the live self-test of the AI fix command (step 3e of docs/design/ai-autofix.md).
+
+The self-test repeats the check, propose and reply jobs of eip-fix-command.yml, because that workflow runs only on an
+`issue_comment` event. These tests keep the copies honest: the same permissions, the same environment values for the
+script steps (apart from the listed differences), the AI key only in the Review Host step, a manual trigger only, the
+protected environment, pinned actions, and a cleanup job that always runs.
+"""
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+TEXT = (ROOT / ".github/workflows/eip-fix-self-test.yml").read_text()
+WORKFLOW = yaml.safe_load(TEXT)
+JOBS = WORKFLOW["jobs"]
+COMMAND = yaml.safe_load((ROOT / ".github/workflows/eip-fix-command.yml").read_text())["jobs"]
+REVIEW = yaml.safe_load((ROOT / ".github/workflows/eip-review.yml").read_text())
+ENVIRONMENT = "eip-fix-self-test"
+
+
+def on(doc):
+    return doc.get("on", doc.get(True))
+
+
+def step(jobs, job, name):
+    return next(s for s in jobs[job]["steps"] if s.get("name") == name)
+
+
+def all_steps():
+    return [(job, s) for job, spec in JOBS.items() for s in spec["steps"]]
+
+
+class FixSelfTestWorkflowTests(unittest.TestCase):
+    def test_manual_trigger_only(self):
+        self.assertEqual(list(on(WORKFLOW)), ["workflow_dispatch"])
+        self.assertEqual(list(on(WORKFLOW)["workflow_dispatch"]["inputs"]), ["eip-version"])
+
+    def test_default_version_is_the_release_that_eip_review_pins(self):
+        pinned = REVIEW["jobs"]["eip"]["with"]["eip-version"]
+        self.assertEqual(on(WORKFLOW)["workflow_dispatch"]["inputs"]["eip-version"]["default"], pinned)
+
+    def test_runs_only_on_the_default_branch_of_this_repository(self):
+        cond = JOBS["fixture"]["if"]
+        self.assertIn("github.repository == 'IcodeNet/icode-engineering-intelligence-platform'", cond)
+        self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", cond)
+        for job in ("check", "propose", "reply", "verify", "cleanup"):
+            needs = JOBS[job]["needs"]
+            self.assertIn("fixture", needs if isinstance(needs, list) else [needs], job)
+
+    def test_one_run_at_a_time_never_cancelled(self):
+        self.assertEqual(WORKFLOW["concurrency"], {"group": "eip-fix-self-test", "cancel-in-progress": False})
+
+    def test_permissions(self):
+        self.assertEqual(WORKFLOW["permissions"], {})
+        self.assertEqual(list(JOBS), ["fixture", "check", "propose", "reply", "verify", "cleanup"])
+        self.assertEqual(JOBS["fixture"]["permissions"], {"contents": "write", "actions": "read"})
+        for job in ("check", "propose", "reply"):
+            self.assertEqual(JOBS[job]["permissions"], COMMAND[job]["permissions"], job)
+        self.assertEqual(JOBS["verify"]["permissions"], {"actions": "read", "pull-requests": "read"})
+        self.assertEqual(JOBS["cleanup"]["permissions"], {"contents": "write", "pull-requests": "write"})
+
+    def test_protected_environment_holds_the_app_and_ai_secrets(self):
+        for job in ("fixture", "propose"):
+            self.assertEqual(JOBS[job]["environment"], ENVIRONMENT, job)
+        for job in ("check", "reply", "verify", "cleanup"):
+            self.assertNotIn("environment", JOBS[job], job)
+
+    def test_ai_key_only_in_the_review_host_step_without_a_github_token(self):
+        host = step(JOBS, "propose", "Propose fixes with the Review Host")
+        self.assertEqual(host["env"]["ANTHROPIC_API_KEY"], "${{ secrets.ANTHROPIC_API_KEY }}")
+        self.assertNotIn("GH_TOKEN", host["env"])
+        self.assertEqual(TEXT.count("secrets.ANTHROPIC_API_KEY"), 1)
+        for job, s in all_steps():
+            if s is not host:
+                self.assertNotIn("ANTHROPIC", repr(s), f"{job}: {s.get('name')}")
+
+    def test_app_secrets_only_in_the_fixture_job_and_its_token_only_opens_the_pull_request(self):
+        app_steps = [(job, s) for job, s in all_steps() if "FIX_SELF_TEST_APP" in repr(s)]
+        self.assertEqual([(job, s["name"]) for job, s in app_steps],
+                         [("fixture", "Check the self-test App secrets"), ("fixture", "Mint the self-test App token")])
+        mint = step(JOBS, "fixture", "Mint the self-test App token")
+        self.assertEqual(mint["with"]["permission-pull-requests"], "write")
+        self.assertEqual([k for k in mint["with"] if k.startswith("permission-")], ["permission-pull-requests"])
+        users = [(job, s["name"]) for job, s in all_steps() if "steps.app-token.outputs.token" in repr(s)]
+        self.assertEqual(users, [("fixture", "Open the fixture pull request")])
+
+    def test_script_steps_match_eip_fix_command(self):
+        # Each pair: the step here and the step of eip-fix-command.yml, with the values that differ on purpose.
+        pairs = [
+            ("check", "Check the command, the commenter and the findings", {
+                "EIP_PR_NUMBER": "${{ needs.fixture.outputs.pr }}", "EIP_COMMENT_BODY": "/eip fix",
+                "EIP_COMMENTER": "${{ github.triggering_actor }}", "EIP_COMMENTER_TYPE": "User",
+                "EIP_ARTIFACT_PREFIX": "eip-released", "EIP_REVIEW_WORKFLOW": ".github/workflows/eip-review.yml"}, set()),
+            ("propose", "Download and verify the prebuilt Review Host", {
+                "EIP_EXPECTED_COMMIT": "${{ needs.fixture.outputs.eip-ref }}", "GH_TOKEN": "${{ github.token }}"}, set()),
+            ("propose", "Fetch the findings and the base policy", {
+                "EIP_ARTIFACT_PREFIX": "eip-released", "EIP_POLICY_REPO_PATH": ".github/eip-self-test/fix-policy.yml"}, set()),
+            ("propose", "Propose fixes with the Review Host", {"ANTHROPIC_API_KEY": "${{ secrets.ANTHROPIC_API_KEY }}"},
+             {"EIP_ORG_POLICY_PATH", "EIP_ORG_POLICY_SOURCE", "AZURE_AI_ENDPOINT", "AZURE_AI_KEY", "AZURE_AI_DEPLOYMENT",
+              "OPENAI_API_KEY", "EIP_AI_API_KEY"}),
+            ("reply", "Post the suggestions and the reply", {"EIP_ARTIFACT_PREFIX": "eip-released"}, set()),
+        ]
+        for job, name, changed, dropped in pairs:
+            ours, theirs = step(JOBS, job, name), step(COMMAND, job, name)
+            self.assertEqual(ours["run"], theirs["run"], name)
+            expected = {k: v for k, v in theirs["env"].items() if k not in dropped}
+            expected.update(changed)
+            self.assertEqual(ours["env"], expected, name)
+            self.assertEqual(ours.get("if"), theirs.get("if"), name)
+            self.assertEqual(ours.get("id"), theirs.get("id"), name)
+
+    def test_job_conditions_match_eip_fix_command(self):
+        self.assertEqual(JOBS["propose"]["if"], COMMAND["propose"]["if"])
+        self.assertEqual(JOBS["reply"]["if"], COMMAND["reply"]["if"])
+        self.assertEqual(JOBS["propose"]["outputs"], COMMAND["propose"]["outputs"])
+        self.assertEqual(JOBS["check"]["outputs"], COMMAND["check"]["outputs"])
+
+    def test_fix_scripts_come_from_the_release_commit_and_the_harness_from_this_commit(self):
+        for job in ("check", "propose", "reply"):
+            checkout = JOBS[job]["steps"][0]
+            self.assertEqual(checkout["with"]["ref"], "${{ needs.fixture.outputs.eip-ref }}", job)
+            self.assertEqual(checkout["with"]["path"], ".eip-repo", job)
+        for job, s in all_steps():
+            run = s.get("run", "")
+            if "eip-fix-command.py" in run:
+                self.assertIn(".eip-repo/.github/scripts/eip-fix-command.py", run)
+            if "eip-fix-self-test.py" in run:
+                self.assertIn(".eip-harness/.github/scripts/eip-fix-self-test.py", run)
+
+    def test_outputs_stay_outside_the_checkouts(self):
+        host = step(JOBS, "propose", "Propose fixes with the Review Host")["env"]
+        for key in ("EIP_FIX_DIR", "EIP_FIX_OUTPUT", "EIP_HOST_BIN"):
+            self.assertTrue(host[key].startswith("${{ runner.temp }}/"), key)
+        for job, s in all_steps():
+            path = (s.get("with") or {}).get("path", "")
+            if "upload-artifact" in s.get("uses", ""):
+                self.assertTrue(path.startswith("${{ runner.temp }}/"), f"{job}: {s['name']}")
+
+    def test_every_checkout_drops_its_credentials_and_actions_are_pinned(self):
+        for job, s in all_steps():
+            uses = s.get("uses")
+            if not uses:
+                continue
+            self.assertRegex(uses, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$", f"{job}: {s['name']}")
+            if uses.startswith("actions/checkout@"):
+                self.assertFalse(s["with"]["persist-credentials"], f"{job}: {s['name']}")
+        self.assertEqual(len(re.findall(r"uses: \S+@[0-9a-f]{40} # v", TEXT)), sum(1 for _, s in all_steps() if s.get("uses")))
+
+    def test_inputs_reach_scripts_through_env_only(self):
+        for job, s in all_steps():
+            self.assertNotIn("${{", s.get("run", ""), f"{job}: {s['name']}")
+
+    def test_cleanup_always_runs_after_every_job(self):
+        self.assertEqual(JOBS["cleanup"]["if"], "${{ always() && needs.fixture.result != 'skipped' }}")
+        self.assertEqual(JOBS["cleanup"]["needs"], ["fixture", "check", "propose", "reply", "verify"])
+        self.assertIn("eip-fix-self-test.py cleanup", JOBS["cleanup"]["steps"][-1]["run"])
+
+    def test_verify_runs_whenever_a_fixture_exists(self):
+        self.assertEqual(JOBS["verify"]["if"], "${{ always() && needs.fixture.result == 'success' }}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,34 @@
+# Fixture policy of the live self-test of the AI fix command (.github/workflows/eip-fix-self-test.yml).
+# The self-test passes this path as the fix command's `policy-path`, so the fix run reads it from the default branch's head
+# commit, layered on EIP's base policy (the built-in secret patterns) of the release under test. EIP's own policy
+# (.github/eip/policy.yml) keeps the AI fix command off for real pull requests; this file turns it on for the self-test only.
+# The ai section replaces the whole ai section of the base policy, so it repeats the keys of .github/eip/policy.yml it keeps.
+schemaVersion: "1.0"
+
+ai:
+  enabled: true
+  provider: anthropic
+  # A small Claude model: the one model with a recorded live scorecard in docs/ai-evaluation.md.
+  model: claude-haiku-5-5
+  responseFormat: json-schema
+  timeoutSeconds: 60
+  maxTokens: 4096
+  promptVersion: v1
+  minConfidence: 0
+  # Governance: no other provider, model or host receives the code or the key.
+  allowedProviders: [anthropic]
+  allowedModels: [claude-haiku-5-5]
+  allowedHosts: [api.anthropic.com]
+  # Hard stop: no call is made when its estimate would take the run over 0.25 USD (the same planning rates as
+  # .github/eip/policy.yml, which overstate the cost).
+  maxCostPerRun: 0.25
+  costPerMillionInputTokens: 5.00
+  costPerMillionOutputTokens: 25.00
+  costCurrency: USD
+  costBudgetPerRun: 0.10
+  autofix:
+    enabled: true
+    # The fixture holds one fixable finding: one file and a few changed lines are enough.
+    maxFiles: 1
+    maxChangedLines: 10
+    lineWindow: 1

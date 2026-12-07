@@ -1,0 +1,397 @@
+# Live self-test of the AI fix command (`/eip fix`; step 3e of docs/design/ai-autofix.md), started by hand on the default branch.
+#
+# It runs the released fix path end to end on a throwaway pull request of this repository: the check, prepare, propose and reply
+# modes of eip-fix-command.py and the prebuilt Review Host (`ReviewHost --fix`) of the EIP release that the `eip-version` input
+# names, with the same environment values and permissions as the jobs of eip-fix-command.yml. It cannot call that workflow:
+# its check job runs only on an `issue_comment` event, a comment made with the workflow token starts no workflow, and a bot's
+# comment is refused. So each job below repeats one job of eip-fix-command.yml, and test_fix_self_test_workflow.py checks that
+# the script steps keep the same environment values.
+#
+#   fixture  opens the fixture pull request (branch eip-fix-self-test/fixture) with two synthetic files, each with a `var` line
+#            that the custom rule fix-self-test-var of .github/eip/policy.yml reports: greeting.js, which the AI may fix, and
+#            Jenkinsfile, a CI pipeline file that the fix command always refuses (`path-denied`). It waits for the EIP review
+#            (eip-review.yml) of the pull request to complete, because the fix command reads only that run's findings.
+#   check    as in eip-fix-command.yml, for the comment `/eip fix` by the person who started this run.
+#   propose  as in eip-fix-command.yml, with the fixture policy .github/eip-self-test/fix-policy.yml (AI fix command on, at most
+#            0.25 USD per run) and the Anthropic key only.
+#   reply    as in eip-fix-command.yml: posts the review of suggestions and the reply.
+#   verify   asserts that exactly one AI fix suggestion was posted, on greeting.js, and that Jenkinsfile was refused.
+#   cleanup  always runs: closes the fixture pull request and deletes its branch, even when an earlier job failed.
+#
+# Setup (docs/fix-command.md#live-self-test): an environment `eip-fix-self-test`, restricted to the default branch, with the
+# secrets FIX_SELF_TEST_APP_CLIENT_ID and FIX_SELF_TEST_APP_PRIVATE_KEY of a GitHub App installed on this repository with
+# Pull requests write. ANTHROPIC_API_KEY is read as an environment secret when the environment has one, otherwise as the
+# repository secret that eip-review.yml uses. Nothing is printed of either.
+name: EIP fix self-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      eip-version:
+        description: "Release tag of EIP whose /eip fix scripts and prebuilt Review Host are tested, for example v1.8.0. It must include eip-fix-command.yml (1.8.0 or later)."
+        required: true
+        default: v1.8.0
+        type: string
+
+permissions: {}
+
+# One self-test at a time: they share the fixture branch. A second run waits; none is cancelled once started.
+concurrency:
+  group: eip-fix-self-test
+  cancel-in-progress: false
+
+jobs:
+  fixture:
+    name: Open the fixture pull request and wait for its EIP review
+    if: ${{ github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: eip-fix-self-test
+    permissions:
+      contents: write   # create the fixture commit and branch (the pull request is opened with the App token)
+      actions: read     # find the completed EIP review run of the fixture commit
+    outputs:
+      eip-ref: ${{ steps.release.outputs.eip-ref }}
+      pr: ${{ steps.fixture.outputs.pr }}
+      head-sha: ${{ steps.fixture.outputs.head-sha }}
+    steps:
+      - name: Check the eip-version input
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error title=EIP fix self-test::eip-version must be a release tag such as v1.8.0"
+            exit 1
+          fi
+
+      # The release under test, by its tag; its commit (eip-ref) is passed to every later job, which checks out exactly that commit.
+      - name: Checkout the release under test
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: refs/tags/${{ inputs.eip-version }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Record the release commit
+        id: release
+        run: |
+          set -euo pipefail
+          sha="$(git -C .eip-repo rev-parse HEAD)"
+          [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=EIP fix self-test::the release tag did not resolve to a commit"; exit 1; }
+          echo "eip-ref=${sha}" >> "${GITHUB_OUTPUT}"
+
+      # The harness (eip-fix-self-test.py) comes from this run's commit on the default branch.
+      - name: Checkout the self-test harness
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: .eip-harness
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # The secrets exist only in the eip-fix-self-test environment. An environment that GitHub created on first use has none.
+      - name: Check the self-test App secrets
+        env:
+          APP_CLIENT_ID: ${{ secrets.FIX_SELF_TEST_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.FIX_SELF_TEST_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APP_CLIENT_ID}" || -z "${APP_PRIVATE_KEY}" ]]; then
+            echo "::error title=EIP fix self-test::the eip-fix-self-test environment has no FIX_SELF_TEST_APP_CLIENT_ID or FIX_SELF_TEST_APP_PRIVATE_KEY secret (docs/fix-command.md#live-self-test)"
+            exit 1
+          fi
+
+      # The token covers this repository only, with Pull requests write only, and is revoked when the job ends. GitHub starts
+      # workflows for a pull request that an App opens, but not for one opened with the workflow token.
+      - name: Mint the self-test App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.FIX_SELF_TEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FIX_SELF_TEST_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
+      - name: Open the fixture pull request
+        id: fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py fixture
+
+      - name: Wait for the EIP review of the fixture pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_HEAD_SHA: ${{ steps.fixture.outputs.head-sha }}
+          EIP_WAIT_MINUTES: "30"
+        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py wait
+
+  check:
+    name: EIP fix command check
+    needs: fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read          # list the runs of the pull request's head commit and download their findings artefact
+      contents: read         # compare the review workflow file on the head commit, the base and the default branch
+      pull-requests: read    # read the pull request and the replies already on it
+    outputs:
+      outcome: ${{ steps.check.outputs.outcome }}
+      code: ${{ steps.check.outputs.code }}
+      pr: ${{ steps.check.outputs.pr }}
+      login: ${{ steps.check.outputs.login }}
+      head-sha: ${{ steps.check.outputs.head-sha }}
+      policy-sha: ${{ steps.check.outputs.policy-sha }}
+      review-run-id: ${{ steps.check.outputs.review-run-id }}
+      findings-artifact-id: ${{ steps.check.outputs.findings-artifact-id }}
+      findings-sha256: ${{ steps.check.outputs.findings-sha256 }}
+      finding-ids: ${{ steps.check.outputs.finding-ids }}
+      skipped: ${{ steps.check.outputs.skipped }}
+      selection-key: ${{ steps.check.outputs.selection-key }}
+    steps:
+      - name: Checkout the EIP scripts of the release under test
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.fixture.outputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # The same values as the check step of eip-fix-command.yml, for the comment `/eip fix` (every eligible finding) by the
+      # person who started this run, whose write, maintain or admin permission the script checks.
+      - name: Check the command, the commenter and the findings
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.fixture.outputs.pr }}
+          EIP_COMMENT_BODY: /eip fix
+          EIP_COMMENTER: ${{ github.triggering_actor }}
+          EIP_COMMENTER_TYPE: User
+          EIP_ARTIFACT_PREFIX: eip-released
+          EIP_REVIEW_WORKFLOW: .github/workflows/eip-review.yml
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py check
+
+  propose:
+    name: EIP fix command propose
+    needs: [fixture, check]
+    if: ${{ needs.check.outputs.outcome == 'accepted' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The AI key: an environment secret of eip-fix-self-test when there is one, otherwise the repository secret.
+    environment: eip-fix-self-test
+    permissions:
+      contents: read         # check out the pull request's head as data and read the policy file at the default branch's head commit
+      actions: read          # download the review run's findings artefact by id, and list other runs' claim artefacts
+      pull-requests: read    # read the replies already on the pull request before any model call
+    outputs:
+      outcome: ${{ steps.propose.outputs.outcome || steps.prepare.outputs.outcome }}
+      code: ${{ steps.propose.outputs.code || steps.prepare.outputs.code }}
+      proposals-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      proposals-sha256: ${{ steps.propose.outputs.proposals-sha256 }}
+    steps:
+      - name: Checkout the EIP scripts of the release under test
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.fixture.outputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: |
+            .github/scripts
+            review-host/policy
+          persist-credentials: false
+
+      # Download, checksum and provenance checks live in fetch-review-host.sh; any failure stops the job.
+      - name: Download and verify the prebuilt Review Host
+        shell: bash
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_SIGNER_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_EXPECTED_COMMIT: ${{ needs.fixture.outputs.eip-ref }}
+          EIP_DEST_DIR: ${{ runner.temp }}/eip-host
+          GH_TOKEN: ${{ github.token }}
+          EIP_VERIFY_ATTESTATION: "true"
+          EIP_LOCAL_ASSET_DIR: ""
+        run: bash .eip-repo/.github/scripts/fetch-review-host.sh
+
+      - name: Fetch the findings and the base policy
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_SELECTION_KEY: ${{ needs.check.outputs.selection-key }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_POLICY_SHA: ${{ needs.check.outputs.policy-sha }}
+          EIP_ARTIFACT_PREFIX: eip-released
+          EIP_FINDINGS_ARTIFACT_ID: ${{ needs.check.outputs.findings-artifact-id }}
+          EIP_FINDINGS_SHA256: ${{ needs.check.outputs.findings-sha256 }}
+          EIP_REVIEW_RUN_ID: ${{ needs.check.outputs.review-run-id }}
+          EIP_POLICY_REPO_PATH: .github/eip-self-test/fix-policy.yml
+          EIP_RELEASE_BASE_POLICY: ${{ github.workspace }}/.eip-repo/review-host/policy/policy.yml
+          EIP_FIX_DIR: ${{ runner.temp }}/eip-fix
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py prepare
+
+      - name: Claim the head commit and finding set
+        if: ${{ steps.prepare.outputs.outcome == 'ready' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.prepare.outputs.claim-name }}
+          path: ${{ runner.temp }}/eip-fix/claim.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      # The pull request's head commit, read as data only. No credential is kept and nothing in it is run.
+      - name: Checkout the pull request head as data
+        if: ${{ steps.prepare.outputs.outcome == 'ready' }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.check.outputs.head-sha }}
+          path: head
+          persist-credentials: false
+
+      # The only step with the AI key. It holds no GitHub token.
+      - name: Propose fixes with the Review Host
+        id: propose
+        if: ${{ steps.prepare.outputs.outcome == 'ready' }}
+        shell: bash
+        env:
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_FINDING_IDS: ${{ needs.check.outputs.finding-ids }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_CHECKOUT: ${{ github.workspace }}/head
+          EIP_FIX_DIR: ${{ runner.temp }}/eip-fix
+          EIP_FIX_OUTPUT: ${{ runner.temp }}/eip-fix-out
+          EIP_HOST_BIN: ${{ runner.temp }}/eip-host/ReviewHost
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py propose
+
+      - name: Upload fix-proposals.json
+        id: upload
+        if: ${{ steps.propose.outputs.outcome == 'proposed' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-released-fix-proposals
+          path: ${{ runner.temp }}/eip-fix-out/fix-proposals.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload fix-summary.json
+        if: ${{ steps.propose.outputs.outcome == 'proposed' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eip-released-fix-summary
+          path: ${{ runner.temp }}/eip-fix-out/fix-summary.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  reply:
+    name: EIP fix command reply
+    needs: [fixture, check, propose]
+    if: ${{ always() && (needs.check.outputs.outcome == 'accepted' || needs.check.outputs.outcome == 'rejected') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read          # download fix-proposals.json and findings.json by artefact id
+      pull-requests: write   # post the review and the reply
+    steps:
+      - name: Checkout the EIP scripts of the release under test
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.fixture.outputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: |
+            .github/scripts
+            schemas
+          persist-credentials: false
+
+      - name: Post the suggestions and the reply
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_ARTIFACT_PREFIX: eip-released
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_CHECK_OUTCOME: ${{ needs.check.outputs.outcome }}
+          EIP_CODE: ${{ needs.check.outputs.code }}
+          EIP_SKIPPED: ${{ needs.check.outputs.skipped }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_REVIEW_RUN_ID: ${{ needs.check.outputs.review-run-id }}
+          EIP_FINDINGS_ARTIFACT_ID: ${{ needs.check.outputs.findings-artifact-id }}
+          EIP_FINDINGS_SHA256: ${{ needs.check.outputs.findings-sha256 }}
+          EIP_SELECTION_KEY: ${{ needs.check.outputs.selection-key }}
+          EIP_PROPOSE_RESULT: ${{ needs.propose.result }}
+          EIP_PROPOSE_OUTCOME: ${{ needs.propose.outputs.outcome }}
+          EIP_PROPOSE_CODE: ${{ needs.propose.outputs.code }}
+          EIP_PROPOSALS_ARTIFACT_ID: ${{ needs.propose.outputs.proposals-artifact-id }}
+          EIP_PROPOSALS_SHA256: ${{ needs.propose.outputs.proposals-sha256 }}
+        run: python3 -I .eip-repo/.github/scripts/eip-fix-command.py reply
+
+  verify:
+    name: Check one suggestion and the denied path
+    needs: [fixture, check, propose, reply]
+    if: ${{ always() && needs.fixture.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read          # download fix-proposals.json by artefact id
+      pull-requests: read    # read the review comments and the reply on the fixture pull request
+    steps:
+      - name: Checkout the self-test harness
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: .eip-harness
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Check the suggestion, the refusal and the reply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_ARTIFACT_PREFIX: eip-released
+          EIP_PR_NUMBER: ${{ needs.fixture.outputs.pr }}
+          EIP_HEAD_SHA: ${{ needs.fixture.outputs.head-sha }}
+          EIP_CHECK_OUTCOME: ${{ needs.check.outputs.outcome }}
+          EIP_CHECK_CODE: ${{ needs.check.outputs.code }}
+          EIP_PROPOSE_OUTCOME: ${{ needs.propose.outputs.outcome }}
+          EIP_PROPOSE_CODE: ${{ needs.propose.outputs.code }}
+          EIP_PROPOSALS_ARTIFACT_ID: ${{ needs.propose.outputs.proposals-artifact-id }}
+          EIP_PROPOSALS_SHA256: ${{ needs.propose.outputs.proposals-sha256 }}
+        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py verify
+
+  cleanup:
+    name: Close the fixture pull request and delete its branch
+    needs: [fixture, check, propose, reply, verify]
+    if: ${{ always() && needs.fixture.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write        # delete the fixture branch (only eip-fix-self-test/fixture)
+      pull-requests: write   # close the fixture pull request
+    steps:
+      - name: Checkout the self-test harness
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: .eip-harness
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Close the fixture pull request and delete its branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+        run: python3 -I .eip-harness/.github/scripts/eip-fix-self-test.py cleanup
