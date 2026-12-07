@@ -111,6 +111,19 @@ def issue_number(event):
     return number if isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= 10 ** 9 else None
 
 
+def raw_ticked(event):
+    """Whether a box went from unticked to ticked in the edit, read from the two bodies alone, without facts and without
+    the tamper check: True or False, or None when either body has no readable controls list. Used only to decide
+    whether to reply when the facts could not be read; it never starts anything."""
+    change = body_change(event)
+    if change is None:
+        return False
+    if ctl.parse_block(change[0])[0] is None or ctl.parse_block(change[1])[0] is None:
+        return None
+    old, new = ctl.ticks(change[0]), ctl.ticks(change[1])
+    return any(ticked and not old.get(cid, False) for cid, ticked in new.items())
+
+
 def check(event, permission_of):
     """(outcome, code): ignore an edit that is not EIP's to read, refuse a person without write or admin permission,
     and go on otherwise. permission_of(login) returns the `permission` of the collaborators endpoint, or None."""
@@ -225,8 +238,8 @@ def started_line(cid, outcome, detail, server, repo, workflow_path, branch, env=
         runs = runs_page(server, repo, workflow_path)
         return "EIP started %s on `%s`; the run appears on [the workflow's runs page](%s)." % (what, branch, runs)
     if detail == "network":
-        return "EIP could not start %s: it could not reach GitHub (a network error), so nothing started. %s" % (
-            what, see_run(env or {"EIP_REPO": repo}))
+        return ("For %s, EIP could not reach GitHub (a network error), so the run may not have started; check "
+                "[the workflow's runs page](%s)." % (what, runs_page(server, repo, workflow_path)))
     if detail in HTTP_WORDS:
         return "EIP could not start %s: GitHub answered with HTTP status %s, which means %s." % (
             what, detail, HTTP_WORDS[detail])
@@ -252,8 +265,13 @@ def act(gh, env, event, outcome, code, controls, setting):
             reply += "\n\n" + mismatch_help(env, paths["rerun-health"])
         return reply
     if outcome == "go":  # the check passed, but the facts or the ticks could not be read
-        return ("%s\n`%s` edited the controls. EIP could not read the current settings, so nothing started. %s Untick "
-                "the box, then tick it again to retry." % (REPLY_MARKER, login, see_run(env)))
+        raw = raw_ticked(event)
+        if raw is False:
+            return None  # the list was read and no box went from unticked to ticked, such as an untick: no reply
+        retry = ("Untick the box, then tick it again to retry." if raw
+                 else "If you ticked a box, untick it and tick it again to retry.")
+        return ("%s\n`%s` edited the controls. EIP could not read the current settings, so nothing started. %s %s"
+                % (REPLY_MARKER, login, see_run(env), retry))
     repo, server, branch = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
     lines = [REPLY_MARKER]
     for cid in controls:
@@ -338,6 +356,9 @@ def main(argv=None, env=None, gh=None):
     if number is None or not ctl.is_controls_issue(event.get("issue")):
         raise SystemExit("::error::the event is not an edit of the controls issue")
     reply = act(gh, env, event, outcome, code, controls, setting)
+    if reply is None:
+        print("no box was ticked; no reply")
+        return 0
     answer, _ = gh.request("POST", "/repos/%s/issues/%d/comments" % (env["EIP_REPO"], number), {"body": reply})
     if answer != 201:
         raise SystemExit("::error::replying on the controls issue answered %s" % answer)

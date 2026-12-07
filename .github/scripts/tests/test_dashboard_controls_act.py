@@ -185,14 +185,25 @@ class ReplyTests(unittest.TestCase):
                     raise act.urllib.error.URLError("no route")
                 return super().request(method, url, body)
         reply = act.act(Offline(), env, event(), "act", "", ["rerun-health"], "")
-        self.assertIn("it could not reach GitHub (a network error), so nothing started", reply)
+        self.assertIn("EIP could not reach GitHub (a network error), so the run may not have started; check "
+                      "[the workflow's runs page](https://github.com/%s/actions/workflows/eip-dashboard-issue.yml)."
+                      % REPO, reply)
         bad = act.act(FakeGitHub(dispatch=(500, None)), dict(ENV, RUN_ID="12; x"), event(), "act", "", ["rerun-health"], "")
         self.assertNotIn("12; x", bad)
 
-    def test_unreadable_facts_get_a_reply_and_start_nothing(self):
+    def test_unreadable_facts_get_a_reply_only_for_a_new_tick_and_start_nothing(self):
         gh = FakeGitHub()
         reply = act.act(gh, dict(ENV, RUN_ID="7"), event(), "go", "", [], "")
         self.assertIn("EIP could not read the current settings, so nothing started.", reply)
+        self.assertIn("Untick the box, then tick it again to retry.", reply)
+        self.assertEqual(gh.calls, [])
+        # an untick, or an edit that ticks nothing, gets no reply
+        self.assertIsNone(act.act(gh, ENV, event(before=tick(BODY, "rerun-health"), after=BODY), "go", "", [], ""))
+        self.assertIsNone(act.act(gh, ENV, event(before=BODY, after=BODY), "go", "", [], ""))
+        # a list that cannot be read: the reply cannot tell whether a box was ticked
+        broken = tick(BODY, "rerun-health").replace(ctl.BLOCK_END, "")
+        reply = act.act(gh, ENV, event(after=broken), "go", "", [], "")
+        self.assertIn("If you ticked a box, untick it and tick it again to retry.", reply)
         self.assertEqual(gh.calls, [])
         self.assertEqual(act.checked_values({"OUTCOME": "go"}), ("go", "", [], ""))
         with self.assertRaises(SystemExit):
@@ -254,6 +265,15 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(len(writes), 1)
         self.assertTrue(writes[0][1].endswith("/issues/7/comments"))
         self.assertIn("sender-not-allowed", writes[0][2]["body"])
+
+    def test_unreadable_facts_and_an_untick_write_nothing(self):
+        gh = FakeGitHub()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "event.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(event(before=tick(BODY, "rerun-health"), after=BODY), handle)
+            act.main(["act"], env=dict(ENV, GITHUB_EVENT_PATH=path, OUTCOME="go"), gh=gh)
+        self.assertEqual(gh.calls, [])
 
     def test_an_untick_writes_nothing(self):
         gh = FakeGitHub()
