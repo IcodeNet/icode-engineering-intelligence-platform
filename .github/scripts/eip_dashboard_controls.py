@@ -13,8 +13,8 @@
                    boxes the current facts render) and the one policy choice it may carry
   controls_key     the body with every tick cleared, so the rebuild edits the issue only when the controls change
 
-This module acts on nothing: it reads no API and opens no pull request. The act job and the rebuild job that use it are
-later parts of step 4. Every parser normalises CRLF to LF and splits on "\\n" only; str.splitlines is never used,
+This module acts on nothing: it reads no API and opens no pull request. The rebuild job (part 2,
+eip-dashboard-controls-issue.py) reads the facts and renders the issue with it; the act job is a later part of step 4. Every parser normalises CRLF to LF and splits on "\\n" only; str.splitlines is never used,
 because it also splits on \\r, \\x0b, \\x0c, \\x1c to \\x1e, \\x85, U+2028 and U+2029, so a forged control hidden behind one
 of them would pass in one parser and be read as a line by another. Choices come only from fixed lists and from the
 allow-lists of the default-branch policy, each value checked against a strict ASCII pattern; nothing typed in the issue

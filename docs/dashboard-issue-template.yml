@@ -21,3 +21,11 @@ jobs:
     uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.8.0
     with:
       eip-ref: <sha>
+      # Optional. Also keep the controls issue, a list of checkboxes beside the status issue (off by default; no
+      # workflow acts on a tick yet). See docs/dashboard-issue.md#controls-issue.
+      # controls: true
+    # Optional, read only with controls: true. Pass the same AI secrets as your review caller passes, so the controls
+    # issue can show whether each one is present. Only "set" or "not set" is read, never the value.
+    # secrets:
+    #   anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+    #   openai-api-key: ${{ secrets.OPENAI_API_KEY }}

@@ -1,4 +1,4 @@
-# EIP dashboard issue (steps 1 to 3 of docs/design/eip-dashboard-issue.md), as a reusable workflow.
+# EIP dashboard issue (steps 1 to 3, and part 2 of step 4, of docs/design/eip-dashboard-issue.md), as a reusable workflow.
 #
 # A caller needs one small file: docs/dashboard-issue-template.yml. It runs on a schedule and by hand
 # (workflow_dispatch). This workflow checks out EIP at eip-ref outside the caller's checkout, scores the caller
@@ -8,7 +8,14 @@
 # status issue up to date with .github/scripts/eip-dashboard-issue.py: found or created under the ownership rules,
 # reopened when closed, its label
 # added again when missing, edited only when its content changes, pinned when created or reopened (best effort).
-# It never closes an issue and the issue has no checkboxes.
+# It never closes an issue and the status issue has no checkboxes.
+#
+# With controls: true (off by default) the same job also keeps the optional controls issue up to date with
+# .github/scripts/eip-dashboard-controls-issue.py: a list of checkboxes rendered by eip_dashboard_controls.py from facts
+# read at the head commit of the default branch through the contents API (never from the checkout): the review caller
+# and its inputs, the effective policy, which AI secrets are present (true or false only, never a value) and the pinned
+# and latest EIP releases. It is owned under the same rules as the status issue and edited only when the body changes
+# in more than its ticks. No workflow acts on a tick yet (planned: eip-dashboard-controls.yml).
 #
 # Informational only: there is no pull_request trigger and the run never fails on a bad score. Only schedule and
 # workflow_dispatch runs write to the issue; a call from any other event builds the body in dry-run mode, writes it
@@ -19,7 +26,8 @@
 # scopes below cannot be made optional and the caller template grants all four:
 #   contents: read        checks out the repository and reads the workflow files on the default branch; the push
 #                         rulesets need no more (classic branch protection is not readable, so that check says unknown)
-#   issues: write         creates the label, creates, edits, reopens and pins the issue, comments on duplicates
+#   issues: write         creates the labels, creates, edits, reopens and pins the status issue, comments on duplicates,
+#                         and with controls: true creates, edits and reopens the controls issue
 #   actions: read         lists the review workflow's runs and downloads their dashboard-record artefacts, and lists
 #                         the baseline artefacts
 #   pull-requests: read   lists the open pull requests
@@ -62,15 +70,44 @@ on:
         required: false
         default: 30
         type: number
+      controls:
+        description: "If true, also keep the controls issue (title EIP dashboard controls, label eip-dashboard-controls) up to date: a list of checkboxes that will start existing workflows or open one-change policy pull requests, with the current policy settings in plain words. Off by default. No workflow acts on a tick yet."
+        required: false
+        default: false
+        type: boolean
       dry-run:
         description: "If true, build the body, write it to the job summary and upload it as the eip-dashboard-issue artefact, and write nothing to the repository. Every run whose event is not schedule or workflow_dispatch is a dry run whatever this input says."
         required: false
         default: false
         type: boolean
+    # Optional, read only with controls: true. Pass the same AI secrets as to the review caller. No script sees a value:
+    # each becomes "true" or "false", so the controls issue can show whether it is present.
+    secrets:
+      azure-ai-endpoint:
+        description: "The azure-ai-endpoint secret of the review caller; only whether it is set is read."
+        required: false
+      azure-ai-key:
+        description: "The azure-ai-key secret of the review caller; only whether it is set is read."
+        required: false
+      azure-ai-deployment:
+        description: "The azure-ai-deployment secret of the review caller; only whether it is set is read."
+        required: false
+      openai-api-key:
+        description: "The openai-api-key secret of the review caller; only whether it is set is read."
+        required: false
+      ai-api-key:
+        description: "The ai-api-key secret of the review caller; only whether it is set is read."
+        required: false
+      anthropic-api-key:
+        description: "The anthropic-api-key secret of the review caller; only whether it is set is read."
+        required: false
     outputs:
       issue-url:
         description: "URL of the status issue; empty in a dry run."
         value: ${{ jobs.dashboard.outputs.issue-url }}
+      controls-issue-url:
+        description: "URL of the controls issue; empty in a dry run or without controls: true."
+        value: ${{ jobs.dashboard.outputs.controls-issue-url }}
       dry-run:
         description: "true when the run wrote nothing to the repository."
         value: ${{ jobs.dashboard.outputs.dry-run }}
@@ -94,6 +131,7 @@ jobs:
     outputs:
       issue-url: ${{ steps.publish.outputs.issue-url }}
       dry-run: ${{ steps.publish.outputs.dry-run }}
+      controls-issue-url: ${{ steps.controls.outputs.controls-issue-url }}
     steps:
       # Every input reaches a script through env only.
       - name: Check inputs
@@ -185,6 +223,50 @@ jobs:
           out="${RUNNER_TEMP}/eip-dashboard-issue"
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" publish --body "${out}/body.md" --full "${out}/full.md"
 
+      # Step 4, part 2. The facts are read through the contents API at the head commit of the default branch, never
+      # from the checkout, and written outside it. Each AI secret reaches the script only as "true" or "false".
+      - name: Read the controls facts
+        if: ${{ inputs.controls }}
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+          STATUS_ISSUE_URL: ${{ steps.publish.outputs.issue-url }}
+          SECRET_PRESENT_AZURE_AI_ENDPOINT: ${{ secrets.azure-ai-endpoint && 'true' || 'false' }}
+          SECRET_PRESENT_AZURE_AI_KEY: ${{ secrets.azure-ai-key && 'true' || 'false' }}
+          SECRET_PRESENT_AZURE_AI_DEPLOYMENT: ${{ secrets.azure-ai-deployment && 'true' || 'false' }}
+          SECRET_PRESENT_OPENAI_API_KEY: ${{ secrets.openai-api-key && 'true' || 'false' }}
+          SECRET_PRESENT_AI_API_KEY: ${{ secrets.ai-api-key && 'true' || 'false' }}
+          SECRET_PRESENT_ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          out="${RUNNER_TEMP}/eip-dashboard-issue"
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" collect --records "${out}/records.json" \
+            --out "${out}/controls-facts.json"
+
+      - name: Find or create the controls issue, edit it when the controls change
+        id: controls
+        if: ${{ inputs.controls }}
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ steps.publish.outputs.dry-run }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/eip-dashboard-issue"
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" publish --facts "${out}/controls-facts.json" \
+            --body "${out}/controls.md"
+
       # The full text is always kept, so a section that the size budget moved out of the issue can still be read; the
       # records document (counts only) shows what the review sections were built from.
       - name: Upload the issue body and the full text
@@ -196,5 +278,7 @@ jobs:
             ${{ runner.temp }}/eip-dashboard-issue/body.md
             ${{ runner.temp }}/eip-dashboard-issue/full.md
             ${{ runner.temp }}/eip-dashboard-issue/records.json
+            ${{ runner.temp }}/eip-dashboard-issue/controls.md
+            ${{ runner.temp }}/eip-dashboard-issue/controls-facts.json
           if-no-files-found: error
           retention-days: 7
