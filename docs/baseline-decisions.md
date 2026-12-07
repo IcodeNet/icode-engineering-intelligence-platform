@@ -43,7 +43,7 @@ jobs:
   baseline-command:
     name: EIP baseline command
     if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip ') }}
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-baseline-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.8.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-baseline-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.9.0
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
       artifact-prefix: eip

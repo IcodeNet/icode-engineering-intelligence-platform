@@ -2,7 +2,7 @@ name: EIP Fix Command
 
 # Copy to .github/workflows/eip-fix-command.yml in your repository. Replace the placeholder commit SHA in uses: and
 # eip-ref with the full commit SHA of the EIP release tag in the comment and in eip-version (or of a later release tag,
-# with the comment and eip-version set to that tag). eip-fix-command.yml ships in EIP 1.8.0. See docs/fix-command.md.
+# with the comment and eip-version set to that tag). eip-fix-command.yml ships in EIP 1.8.0 and later. See docs/fix-command.md.
 on:
   issue_comment:
     types: [created]
@@ -24,10 +24,10 @@ jobs:
   fix-command:
     name: EIP fix command
     if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip fix') }}
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-fix-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.8.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-fix-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.9.0
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
-      eip-version: v1.8.0
+      eip-version: v1.9.0
       artifact-prefix: eip
       # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
       # pull_request run of this workflow on the pull request's head commit is read.

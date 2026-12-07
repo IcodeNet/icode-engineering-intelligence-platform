@@ -7,7 +7,7 @@ This page describes steps 1 to 3 of the [design note](design/eip-dashboard-issue
 ## Set up
 
 1. Copy [`docs/dashboard-issue-template.yml`](dashboard-issue-template.yml) into your repository as `.github/workflows/eip-dashboard-issue.yml`. It runs daily and by hand (`workflow_dispatch`), and grants exactly `contents: read`, `issues: write`, `actions: read` and `pull-requests: read`. If your review caller is not `.github/workflows/eip-review.yml`, or sets an `artifact-prefix` other than `eip`, pass `review-workflow` and `artifact-prefix` (see [Inputs](#inputs)).
-2. Pin the release: replace both `<sha>` with the full commit SHA of the release tag in the `uses:` comment, `v1.8.0`, the first release that contains `eip-dashboard-issue.yml` (or of a later release tag, with the comment set to that tag), as for the [repo health workflow](../reporting/repo-health/README.md#set-up-in-two-minutes).
+2. Pin the release: replace both `<sha>` with the full commit SHA of the release tag in the `uses:` comment, `v1.9.0` (or of a later release tag, with the comment set to that tag). `eip-dashboard-issue.yml` ships in 1.8.0; the [controls issue](#controls-issue) (`controls: true`) and the version currency and setup checks need 1.9.0 or later. Pin it as for the [repo health workflow](../reporting/repo-health/README.md#set-up-in-two-minutes).
 3. Commit and push to the default branch, then run it once: **Actions** tab → **EIP dashboard issue** → **Run workflow**.
 
 A caller copied before the review sections existed grants only `contents: read` and `issues: write`. Add `actions: read` and `pull-requests: read` to it when you move its pin: the workflow's job asks for all four, and GitHub fails a run at startup when a called job asks for more than its caller grants.
@@ -106,13 +106,13 @@ Every value in the issue is a whole number, a listed value or escaped text, and 
 The issue reads every workflow file in `.github/workflows/` on your default branch through the contents API (at most 50 files of up to 256 KiB each) and finds each line that calls a workflow of `eip-repository`, such as:
 
 ```yaml
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<sha> # v1.8.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-pr-review.yml@<sha> # v1.9.0
     with:
       eip-ref: <sha>
-      eip-version: v1.8.0
+      eip-version: v1.9.0
 ```
 
-`<sha>` is the full 40-character commit SHA (the id of a commit) of the release tag, and `# v1.8.0` is the version comment that names the release. The files are read line by line, not with a YAML parser: only a `uses:` line of this form counts, with the `eip-ref`, `eip-version`, `publish-baseline` and `use-baseline` lines that follow it in the same job (before the next `uses:` line and before a line indented less than `uses:`), and each value must match a strict pattern (a 40-character SHA, a version such as `v1.8.0`, `true` or `false`). Lines inside a block scalar, such as the script of `run: |`, are data and never count. A `uses:` line that names `eip-repository` but is not of this form, for example because it holds a non-ASCII character (even in the comment) or is written in YAML flow style, is counted, and the checks it could change show unknown instead of pass. A value set by an expression is not read. No other text from a file reaches the issue: file names, versions and SHAs are shown only in those checked forms.
+`<sha>` is the full 40-character commit SHA (the id of a commit) of the release tag, and `# v1.9.0` is the version comment that names the release. The files are read line by line, not with a YAML parser: only a `uses:` line of this form counts, with the `eip-ref`, `eip-version`, `publish-baseline` and `use-baseline` lines that follow it in the same job (before the next `uses:` line and before a line indented less than `uses:`), and each value must match a strict pattern (a 40-character SHA, a version such as `v1.8.0`, `true` or `false`). Lines inside a block scalar, such as the script of `run: |`, are data and never count. A `uses:` line that names `eip-repository` but is not of this form, for example because it holds a non-ASCII character (even in the comment) or is written in YAML flow style, is counted, and the checks it could change show unknown instead of pass. A value set by an expression is not read. No other text from a file reaches the issue: file names, versions and SHAs are shown only in those checked forms.
 
 The pinned release is the release whose tag points at the pinned commit, from every tag of `eip-repository` (the matching-refs endpoint, which lists them all; an annotated tag is resolved to its commit, for at most 50 such tags), so a comment that names another release never decides it. The latest release is the highest version among the 30 newest releases that are neither drafts nor prereleases (a version with a suffix such as `-rc.1` never counts). When your review workflow calls `eip-pr-review.yml` from more than one file, the oldest release counts. The section says how far behind it is:
 

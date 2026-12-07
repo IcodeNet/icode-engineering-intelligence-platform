@@ -580,7 +580,7 @@ File: src/orders/checkout.ts
 
 ## Since last review
 
-When a new commit is pushed to a pull request, `report.md`, and so the sticky comment, carries a collapsed "Since last review" block after the header and run link, before the findings table. It shows what changed since the last commit EIP reviewed on the same pull request: the commits and files since then, and the findings that are new, fixed or still open. It is for information only: the full review of the current head commit decides the merge check, and the block never changes a finding, its status or the gate, so it is on by default.
+When a new commit is pushed to a pull request, `report.md`, and so the sticky comment, carries a collapsed "Since last review" block after the header and run link, before the findings table. It shows what changed since the last commit EIP reviewed on the same pull request: the commits and files since then, and the findings that are new, fixed or still open. It is for information only: the full review of the current head commit decides the merge check, and the block never changes a finding, its status or the gate, so it is on by default. Only the reusable review workflow looks up the earlier run, so the composite action writes no block.
 
 ```yaml
 report:

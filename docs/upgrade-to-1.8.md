@@ -2,7 +2,7 @@
 
 1.8.0 adds the opt-in AI fix command (`/eip fix`), the opt-in EIP dashboard issue (one living status issue per repository), a runs view and an outcomes view in the dashboard aggregate, and three optional inputs of the review workflow that keep two EIP reviews of one pull request apart: `comment-key`, `sarif-category` and `risk-label`. The `findings.json` and `routing.json` schemas stay at 1.6, the `run-summary.json` schema stays at 1.8 and the `dashboard-record.json` schema stays at 1.0. No required input, permission or secret of the review workflow or the composite action changes, and every new input has a default that keeps the behaviour of 1.7.0. Most callers change only the pin. One change can fail a review that passes on 1.7.0: the row marked **Breaking** says who is affected and what to do. The fleet view of the dashboard aggregate lists file paths and rule ids, which the 1.7.0 page never shows, so the rows marked **Action required** include anyone who shares that page. This page lists what changes, who must act and how to switch each new part off.
 
-[Changelog](../CHANGELOG.md) | [Upgrade to 1.7](upgrade-to-1.7.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
+[Changelog](../CHANGELOG.md) | [Upgrade to 1.9](upgrade-to-1.9.md) | [Upgrade to 1.7](upgrade-to-1.7.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
 ## Who must act
 
