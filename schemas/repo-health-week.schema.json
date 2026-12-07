@@ -132,19 +132,19 @@
               "type": "integer"
             },
             "flakyOverPercent": {
-              "description": "flaky-runs applies over this share of finished runs that passed only after a failed first attempt (2).",
+              "description": "flaky-runs applies over this share of finished runs that passed only after a failed attempt (2) ...",
               "type": "integer"
             },
             "flakyMinimumRuns": {
-              "description": "... with at least this many finished runs (10).",
+              "description": "... with at least this many finished runs (10) ...",
               "type": "integer"
             },
-            "findingsNetAtLeast": {
-              "description": "findings-growing applies when new minus fixed EIP findings is at least this (3) ...",
+            "flakyAtLeast": {
+              "description": "... and at least this many flaky runs (2).",
               "type": "integer"
             },
-            "findingsNetSharePercent": {
-              "description": "... or at least this share, in per cent, of the findings already on the default branch (20).",
+            "newFindingsAtLeast": {
+              "description": "new-findings applies when the pull requests merged in the week brought at least this many new EIP findings (3).",
               "type": "integer"
             }
           }
@@ -206,7 +206,7 @@
                 ],
                 "properties": {
                   "rule": {
-                    "description": "Rule code: cycle-time-good, cycle-time-slow, nothing-merged, default-branch-failing, stuck, waiting-for-review, dependency-left-open, or (since 1.1) one of the quality rules ci-default-branch, ci-pull-requests, flaky-runs, reverted and findings-growing.",
+                    "description": "Rule code: cycle-time-good, cycle-time-slow, nothing-merged, default-branch-failing, stuck, waiting-for-review, dependency-left-open, or (since 1.1) one of the quality rules ci-default-branch, ci-pull-requests, flaky-runs, reverted and new-findings.",
                     "type": "string"
                   },
                   "points": {
@@ -214,7 +214,7 @@
                     "type": "integer"
                   },
                   "count": {
-                    "description": "How many items the rule counted: for ci-default-branch and ci-pull-requests the finished runs, for flaky-runs the flaky runs, for findings-growing the net growth (new minus fixed).",
+                    "description": "How many items the rule counted: for ci-default-branch and ci-pull-requests the finished runs, for flaky-runs the flaky runs, for new-findings the new EIP findings.",
                     "type": "integer"
                   },
                   "explanation": {
@@ -470,7 +470,7 @@
       }
     },
     "quality": {
-      "description": "Since 1.1. Quality and stability: CI pass rate, flaky runs, reverts, and EIP findings new versus fixed; null when the delivery data is missing. Its rules take points off Delivery health.",
+      "description": "Since 1.1. Quality and stability: CI pass rate, flaky runs, reverts, and new EIP findings; null when the delivery data is missing. Its rules take points off Delivery health.",
       "type": [
         "object",
         "null"
@@ -490,7 +490,7 @@
           "type": "boolean"
         },
         "ci": {
-          "description": "The CI pass rate: the share of finished runs (passed or failed; a run stopped and started again counts as passing; a run whose first attempt was not checked is left out) that passed on their first attempt, in per cent; null when the runs could not be read.",
+          "description": "The CI pass rate: the share of finished runs (passed or failed; a run stopped and started again counts as passing; a run whose earlier attempt was not checked is left out) that passed on their first attempt, in per cent; null when the runs could not be read.",
           "type": [
             "object",
             "null"
@@ -702,7 +702,7 @@
           }
         },
         "flaky": {
-          "description": "Runs that passed only after a failed first attempt on the same commit (attempt 1 read through the API): usually a flaky test, a time-out or a service that was down; null when the runs could not be read.",
+          "description": "Runs that passed only after a failed attempt on the same commit (the attempt just before the passing one is read through the API): usually a flaky test, a time-out or a service that was down; null when the runs could not be read.",
           "type": [
             "object",
             "null"
@@ -759,7 +759,7 @@
               "type": "integer"
             },
             "uncheckedCount": {
-              "description": "Runs this week that passed on a later attempt whose first attempt was not checked (at most 20 are); left out of the shares.",
+              "description": "Runs this week that passed on a later attempt whose earlier attempt was not checked (at most 20 are); left out of the shares.",
               "type": "integer"
             },
             "partial": {
@@ -791,14 +791,13 @@
           }
         },
         "findings": {
-          "description": "EIP findings new versus fixed, from the Baseline block of run-summary.json in the EIP review artefact of each merged pull request's last commit.",
+          "description": "New EIP findings, from Baseline.NewFindings of run-summary.json in the EIP review artefact of each merged pull request's last commit. Findings fixed are not reported: a pull request's review checks only the files it touched, so its Baseline.ResolvedCount also counts the baseline findings of every other file.",
           "type": "object",
           "additionalProperties": true,
           "required": [
             "available",
             "reason",
-            "new",
-            "fixed"
+            "new"
           ],
           "properties": {
             "available": {
@@ -823,10 +822,6 @@
               "$ref": "#/$defs/metric",
               "description": "New findings: active findings not in the default branch's baseline (Baseline.NewFindings), summed over the pull requests merged that week."
             },
-            "fixed": {
-              "$ref": "#/$defs/metric",
-              "description": "Findings fixed: baseline findings that the review no longer found (Baseline.ResolvedCount), summed the same way."
-            },
             "coverage": {
               "description": "This week's coverage.",
               "type": "object",
@@ -847,18 +842,17 @@
               }
             },
             "thisWeek": {
-              "description": "New and fixed findings per pull request merged this week, at most limits.listCap.",
+              "description": "New findings per pull request merged this week, at most limits.listCap.",
               "type": "array",
               "items": {
-                "description": "A pull request (see $defs.pullRequest) with its findings.",
+                "description": "A pull request (see $defs.pullRequest) with its new findings.",
                 "type": "object",
                 "additionalProperties": true,
                 "required": [
                   "number",
                   "title",
                   "url",
-                  "new",
-                  "fixed"
+                  "new"
                 ],
                 "properties": {
                   "number": {
@@ -876,20 +870,9 @@
                   "new": {
                     "description": "New findings.",
                     "type": "integer"
-                  },
-                  "fixed": {
-                    "description": "Findings fixed.",
-                    "type": "integer"
                   }
                 }
               }
-            },
-            "existing": {
-              "description": "The findings already on the default branch, from the newest review result read this week (Baseline.ExistingFindings); null when unknown.",
-              "type": [
-                "integer",
-                "null"
-              ]
             }
           }
         },

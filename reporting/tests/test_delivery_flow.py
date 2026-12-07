@@ -415,12 +415,11 @@ class ScoreAndHeadlineTests(unittest.TestCase):
         delivery = week()["scores"]["delivery"]
         self.assertEqual([(d["rule"], d["points"], d["count"]) for d in delivery["deductions"]],
                          [("default-branch-failing", 20, 1), ("stuck", 10, 2), ("dependency-left-open", 2, 1),
-                          ("flaky-runs", 5, 1), ("reverted", 5, 1)])
+                          ("reverted", 5, 1), ("new-findings", 5, 4)])
         self.assertEqual(delivery["deductions"][1]["explanation"],
                          "\u221210: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)")
-        self.assertEqual(delivery["deductions"][3]["explanation"],
-                         "\u22125: 1 of this week's finished runs (8.3%) passed only after a failed first attempt, over 2%")
-        self.assertEqual(delivery["deductions"][3]["percent"], 8.3)
+        self.assertEqual(delivery["deductions"][4]["explanation"],
+                         "\u22125: the pull requests merged this week brought 4 new EIP findings")
         self.assertNotIn("percent", delivery["deductions"][0])
         self.assertEqual((delivery["score"], delivery["light"]), (58, "amber"))
 
@@ -452,8 +451,9 @@ class ScoreAndHeadlineTests(unittest.TestCase):
         first, second, third = week()["headline"]
         self.assertTrue(first.startswith("Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days"))
         self.assertIn("(the 4-week average is 1, so this is up)", first)
-        self.assertTrue(first.endswith(" Quality and stability took 10 points off: 8.3% of runs passed only after a failed "
-                                       "first attempt and 1 revert merged."))
+        self.assertTrue(first.endswith(" publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP "
+                                       "findings."))
+        self.assertEqual(first.count(". "), 0, "the quality clause keeps the headline at three sentences")
         self.assertIn("which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes", first)
         self.assertTrue(second.startswith("Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45"))
         self.assertIn("the default branch main failing", second)

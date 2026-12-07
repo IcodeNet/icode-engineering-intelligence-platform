@@ -59,11 +59,12 @@ class CiPassRateTests(unittest.TestCase):
         # Default branch this week: 9001 and 8001 passed first time, 9004 was cancelled and restarted (counts as passing),
         # 9002 failed.
         self.assertEqual((ci["defaultBranch"]["thisWeek"], ci["defaultBranch"]["passedFirstTime"], ci["defaultBranch"]["runs"]), (75, 3, 4))
-        # Pull requests: the cancelled run 7300 and the fork runs 7051 and 7052 are left out; 7041 is flaky, 7146 failed.
-        self.assertEqual((ci["pullRequests"]["thisWeek"], ci["pullRequests"]["passedFirstTime"], ci["pullRequests"]["runs"]), (75, 6, 8))
+        # Pull requests: the cancelled run 7300 and the fork runs 7051 and 7052 are left out; 7041 is flaky, 7146 and 7241
+        # failed.
+        self.assertEqual((ci["pullRequests"]["thisWeek"], ci["pullRequests"]["passedFirstTime"], ci["pullRequests"]["runs"]), (67, 6, 9))
         self.assertEqual(ci["forkRunsLeftOut"], 2)
         self.assertEqual(ci["defaultBranch"]["averageWeeks"], 4)
-        self.assertEqual([r["url"].rsplit("/", 1)[1] for r in ci["failedThisWeek"]], ["9002", "7146"])
+        self.assertEqual([r["url"].rsplit("/", 1)[1] for r in ci["failedThisWeek"]], ["9002", "7146", "7241"])
         self.assertEqual(ci["failedThisWeek"][1]["pullRequest"], {"number": 46, "url": "https://github.com/acme-co/acme-orders-web/pull/46"})
 
     def test_cancelled_runs_other_events_and_runs_before_the_window_are_left_out(self):
@@ -91,17 +92,26 @@ class CiPassRateTests(unittest.TestCase):
         _, snap, _ = quality(api_with(**{RUNS: runs}))
         self.assertEqual(len(snap["quality"]["forkRuns"]), 3)
 
-    def test_a_merged_pull_request_missing_from_its_run_is_found_by_its_head_commit(self):
+    def test_a_merged_pull_request_missing_from_its_run_is_found_by_its_commits(self):
         _, snap, _ = quality()
-        run = next(r for r in snap["quality"]["runs"] if r["runId"] == 7140)
-        self.assertEqual(run["pullRequest"], 40)
-        self.assertNotIn("_sha", run)
+        # 7140 ran on #40's head commit; 7241 failed on an earlier commit of #41 that its timeline lists.
+        runs = {r["runId"]: r for r in snap["quality"]["runs"]}
+        self.assertEqual((runs[7140]["pullRequest"], runs[7241]["pullRequest"]), (40, 41))
+        text = json.dumps(snap)
+        for kept_out in ("_sha", "_commits", "41a141a1"):  # an earlier commit of #41 is never written
+            self.assertNotIn(kept_out, text)
         self.assertNotIn("4040404040", json.dumps(snap["quality"]["runs"]))
+        # A commit that several pull requests share names none of them.
+        api = api_with()
+        api[RUNS] = copy.deepcopy(API[RUNS])
+        api[RUNS]["workflow_runs"][-1]["head_sha"] = "a" * 40
+        runs = {r["runId"]: r for r in quality(api)[1]["quality"]["runs"]}
+        self.assertIsNone(runs[7241]["pullRequest"])
 
     def test_the_snapshot_keeps_no_login_branch_name_or_commit_message(self):
         _, snap, _ = quality()
         self.assertEqual(set(snap["quality"]["runs"][0]),
-                         {"runId", "workflow", "where", "conclusion", "attempt", "firstAttempt", "createdAt", "pullRequest"})
+                         {"runId", "workflow", "where", "conclusion", "attempt", "previousAttempt", "createdAt", "pullRequest"})
         text = json.dumps(snap["quality"])
         for words in ("dev-one", "Ping", "totals", "dependabot/", "address"):
             self.assertNotIn(words, text)
@@ -134,9 +144,9 @@ class CiPassRateTests(unittest.TestCase):
         runs["workflow_runs"] = extra + runs["workflow_runs"]
         doc, _, _ = quality(api_with(**{RUNS: runs}))
         prs = doc["quality"]["ci"]["pullRequests"]
-        self.assertEqual((prs["passedFirstTime"], prs["runs"]), (6, 12))  # 50%, under 60% with at least 10 runs
+        self.assertEqual((prs["passedFirstTime"], prs["runs"]), (6, 13))  # 46%, under 60% with at least 10 runs
         rules = {d["rule"]: d for d in doc["scores"]["delivery"]["deductions"]}
-        self.assertEqual((rules["ci-pull-requests"]["points"], rules["ci-pull-requests"]["percent"]), (5, 50))
+        self.assertEqual((rules["ci-pull-requests"]["points"], rules["ci-pull-requests"]["percent"]), (5, 46))
 
     def test_fewer_runs_than_the_minimum_take_no_points(self):
         branch = {"workflow_runs": [r for r in API[BRANCH_RUNS]["workflow_runs"] if r["id"] in (9002, 9001)]}
@@ -194,33 +204,45 @@ class CiPassRateTests(unittest.TestCase):
 
 
 class FlakyTests(unittest.TestCase):
-    def test_only_a_failed_first_attempt_makes_a_run_flaky(self):
+    def test_only_a_failed_earlier_attempt_makes_a_run_flaky(self):
         doc, _, gh = quality()
         flaky = doc["quality"]["flaky"]
         # 7041 (attempt 1 failed) is flaky; 9004 (attempt 1 cancelled) was restarted and takes no points.
-        self.assertEqual((flaky["thisWeekCount"], flaky["finishedThisWeek"], flaky["ratePercent"]["thisWeek"]), (1, 12, 8.3))
+        self.assertEqual((flaky["thisWeekCount"], flaky["finishedThisWeek"], flaky["ratePercent"]["thisWeek"]), (1, 13, 7.7))
         self.assertEqual([(r["url"].rsplit("/", 1)[1], r["attempt"]) for r in flaky["thisWeek"]], [("7041", 2)])
         self.assertEqual([r["url"].rsplit("/", 1)[1] for r in flaky["restartedThisWeek"]], ["9004"])
         self.assertEqual((flaky["restartedCount"], flaky["uncheckedCount"]), (1, 0))
         self.assertEqual(flaky["byWorkflow"], [{"workflow": "CI", "count": 1}])
-        for run_id in (7041, 9004, 7133):
-            self.assertIn("repos/{}/actions/runs/{}/attempts/1".format(REPO, run_id), gh.paths)
-        rules = {d["rule"]: d for d in doc["scores"]["delivery"]["deductions"]}
-        self.assertEqual((rules["flaky-runs"]["points"], rules["flaky-runs"]["percent"]), (5, 8.3))
+        # The attempt just before the passing one is read: attempt 2 for 7133, which passed on attempt 3 (cancelled,
+        # failed, passed), so it counts as flaky in its week.
+        for run_id, attempt in ((7041, 1), (9004, 1), (7133, 2)):
+            self.assertIn("repos/{}/actions/runs/{}/attempts/{}".format(REPO, run_id, attempt), gh.paths)
+        self.assertEqual(flaky["ratePercent"]["average"], 6.2)
+        # One flaky run is 7.7% of 13 runs, but a single flaky run takes no points.
+        self.assertNotIn("flaky-runs", [d["rule"] for d in doc["scores"]["delivery"]["deductions"]])
 
-    def test_a_passing_first_attempt_counts_as_passing_first_time(self):
+    def test_two_flaky_runs_over_two_per_cent_take_points(self):
+        runs = copy.deepcopy(API[RUNS])
+        runs["workflow_runs"].append(dict(runs["workflow_runs"][3], id=7042, run_attempt=2, created_at="2026-11-20T10:00:00Z"))
+        api = api_with(**{RUNS: runs, "repos/{}/actions/runs/7042/attempts/1".format(REPO): {"conclusion": "timed_out"}})
+        doc, _, _ = quality(api)
+        rules = {d["rule"]: d for d in doc["scores"]["delivery"]["deductions"]}
+        self.assertEqual((rules["flaky-runs"]["points"], rules["flaky-runs"]["count"], rules["flaky-runs"]["percent"]), (5, 2, 14.3))
+        self.assertIn("14.3% of CI runs passed only after a failed attempt", doc["headline"][0])
+
+    def test_a_passing_earlier_attempt_counts_as_passing_first_time(self):
         api = api_with(**{"repos/{}/actions/runs/7041/attempts/1".format(REPO): {"conclusion": "success"}})
         doc, _, _ = quality(api)
         self.assertEqual(doc["quality"]["flaky"]["thisWeekCount"], 0)
         self.assertEqual(doc["quality"]["ci"]["pullRequests"]["passedFirstTime"], 7)
         self.assertNotIn("flaky-runs", [d["rule"] for d in doc["scores"]["delivery"]["deductions"]])
 
-    def test_an_unchecked_first_attempt_is_left_out_of_the_shares(self):
+    def test_an_unchecked_earlier_attempt_is_left_out_of_the_shares(self):
         doc, snap, _ = quality(api_with(**{"repos/{}/actions/runs/7041/attempts/1".format(REPO): None}))
         self.assertIn("attempts-not-checked", snap["incomplete"])
         flaky = doc["quality"]["flaky"]
         self.assertEqual((flaky["uncheckedCount"], flaky["thisWeekCount"]), (1, 0))
-        self.assertEqual(doc["quality"]["ci"]["pullRequests"]["runs"], 7)
+        self.assertEqual(doc["quality"]["ci"]["pullRequests"]["runs"], 8)
         body, _ = base.report_module.flow_report(base.hygiene(), snap, flow.options_from())
         self.assertIn("1 run passed on a later attempt but was not checked", body)
 
@@ -229,7 +251,7 @@ class FlakyTests(unittest.TestCase):
         extra = [dict(runs["workflow_runs"][2], id=32000 + i, run_attempt=2) for i in range(25)]
         runs["workflow_runs"] = extra + runs["workflow_runs"]
         doc, snap, gh = quality(api_with(**{RUNS: runs}))
-        self.assertEqual(sum(1 for p in gh.paths if p.endswith("/attempts/1")), flow.MAX_ATTEMPT_CHECKS)
+        self.assertEqual(sum(1 for p in gh.paths if "/attempts/" in p), flow.MAX_ATTEMPT_CHECKS)
         self.assertIn("attempts-not-checked", snap["incomplete"])
 
     def test_the_rate_needs_more_than_two_per_cent(self):
@@ -237,7 +259,7 @@ class FlakyTests(unittest.TestCase):
         extra = [dict(runs["workflow_runs"][2], id=33000 + i, run_attempt=1) for i in range(40)]
         runs["workflow_runs"] = extra + runs["workflow_runs"]
         doc, _, _ = quality(api_with(**{RUNS: runs}))
-        self.assertEqual(doc["quality"]["flaky"]["ratePercent"]["thisWeek"], 1.9)  # 1 of 52
+        self.assertEqual(doc["quality"]["flaky"]["ratePercent"]["thisWeek"], 1.9)  # 1 of 53
         self.assertNotIn("flaky-runs", [d["rule"] for d in doc["scores"]["delivery"]["deductions"]])
 
 
@@ -258,18 +280,17 @@ class RevertTests(unittest.TestCase):
 
 
 class FindingsTests(unittest.TestCase):
-    def test_new_and_fixed_from_the_review_result_of_each_merged_pull_request(self):
+    def test_new_findings_from_the_review_result_of_each_merged_pull_request(self):
         doc, snap, gh = quality()
         findings = doc["quality"]["findings"]
         self.assertTrue(findings["available"])
-        self.assertEqual((findings["new"]["thisWeek"], findings["fixed"]["thisWeek"]), (4, 3))
-        # Week 2 (#34: 1 new, 1 fixed) and week 3 (#30: 2 new, 0 fixed); week 1 has only a fork's result, week 4 none.
+        self.assertEqual(findings["new"]["thisWeek"], 4)
+        # Week 2 (#34: 1 new) and week 3 (#30: 2 new); week 1 has only a fork's result, week 4 none.
         self.assertEqual((findings["new"]["average"], findings["new"]["averageWeeks"]), (1.5, 2))
         self.assertEqual(findings["coverage"], {"merged": 3, "withResults": 2, "noBaseline": 1})
-        self.assertEqual([(f["number"], f["new"], f["fixed"]) for f in findings["thisWeek"]], [(41, 4, 1), (40, 0, 2)])
-        # Net growth of 1 with 7 findings already on the default branch: under 3 and under 20%, so no points.
-        self.assertEqual(findings["existing"], 7)
-        self.assertNotIn("findings-growing", [d["rule"] for d in doc["scores"]["delivery"]["deductions"]])
+        self.assertEqual([(f["number"], f["new"]) for f in findings["thisWeek"]], [(41, 4), (40, 0)])
+        rules = {d["rule"]: d for d in doc["scores"]["delivery"]["deductions"]}
+        self.assertEqual((rules["new-findings"]["points"], rules["new-findings"]["count"]), (5, 4))
         self.assertEqual(doc["settings"]["reviewArtifact"], "eip-run-summary")
         self.assertEqual({r["number"]: r["status"] for r in snap["quality"]["reviewResults"]},
                          {41: "read", 40: "read", 38: "no-baseline", 35: "fork", 34: "read", 30: "read"})
@@ -288,12 +309,12 @@ class FindingsTests(unittest.TestCase):
         self.assertIn("no EIP review result was found", findings["reason"])
         self.assertIn("`eip-run-summary` artefact", findings["reason"])
         self.assertIsNone(findings["new"]["thisWeek"])
-        self.assertNotIn("findings-growing", [d["rule"] for d in doc["scores"]["delivery"]["deductions"]])
+        self.assertNotIn("new-findings", [d["rule"] for d in doc["scores"]["delivery"]["deductions"]])
         body, _ = base.report_module.flow_report(base.hygiene(), quality(api_with(**{ARTEFACTS: {"artifacts": []}}))[1], flow.options_from())
         self.assertIn("| New EIP findings | not available |", body)
         self.assertIn("**EIP findings:** not available: no EIP review result was found", body)
 
-    def test_results_without_a_baseline_cannot_tell_new_from_fixed(self):
+    def test_results_without_a_baseline_cannot_tell_new_from_old(self):
         api = api_with()
         for artefact_id in (6041, 6140, 6334, 6330):
             api[zip_path(artefact_id)] = api[zip_path(6238)]
@@ -302,21 +323,33 @@ class FindingsTests(unittest.TestCase):
         self.assertIn("none was compared with a baseline", findings["reason"])
         self.assertIn("`publish-baseline` and `use-baseline`", findings["reason"])
 
-    def test_findings_take_points_only_past_a_margin(self):
-        def with_results(new41, fixed41, existing):
+    def test_resolved_count_is_never_read_as_findings_fixed(self):
+        # #41's review reports ResolvedCount 40: baseline findings in files the pull request did not touch, which a
+        # pull request review cannot see. The report reads no "fixed" number at all.
+        self.assertEqual(API[zip_path(6041)]["__zip__"]["run-summary.json"]["Baseline"]["ResolvedCount"], 40)
+        doc, snap, _ = quality()
+        body, _ = base.report_module.flow_report(base.hygiene(), snap, flow.options_from())
+        for text in (json.dumps(snap["quality"]), json.dumps(doc["quality"]), json.dumps(doc["settings"])):
+            self.assertNotIn('"fixed"', text)
+            self.assertNotIn("esolved", text)
+        self.assertEqual(doc["quality"]["findings"]["new"]["thisWeek"], 4)
+        section = body.split("## Quality and stability")[1].split("## How the scores are worked out")[0]
+        self.assertNotIn("| EIP findings fixed |", section)
+        self.assertIn("Findings fixed are not shown: a pull request's review checks only the files it touched", section)
+
+    def test_new_findings_take_points_from_three(self):
+        def with_new(new41):
             api = api_with()
             api[zip_path(6041)] = {"__zip__": {"run-summary.json": {"SchemaVersion": "1.8", "Baseline": {
-                "Provided": True, "NewFindings": new41, "ResolvedCount": fixed41, "ExistingFindings": existing}}}}
+                "Provided": True, "NewFindings": new41, "ResolvedCount": 99}}}}
             return quality(api)[0]
-        # #40 adds 0 new and fixes 2, so the week's net growth is new41 - fixed41 - 2.
-        for new41, fixed41, existing, applies in ((6, 1, 100, True), (5, 1, 100, False), (5, 1, 10, True), (5, 1, 11, False)):
-            with self.subTest(new=new41, existing=existing):
-                doc = with_results(new41, fixed41, existing)
+        for new41, applies in ((2, False), (3, True)):
+            with self.subTest(new=new41):
+                doc = with_new(new41)
                 rules = {d["rule"]: d for d in doc["scores"]["delivery"]["deductions"]}
-                self.assertEqual("findings-growing" in rules, applies)
+                self.assertEqual("new-findings" in rules, applies)
                 if applies:
-                    self.assertEqual(rules["findings-growing"]["count"], new41 - fixed41 - 2)
-                    self.assertIn("more new EIP findings than fixed", doc["headline"][0])
+                    self.assertIn("3 new EIP findings", doc["headline"][0])
 
     def test_the_not_available_reason_follows_the_incomplete_codes(self):
         listing = copy.deepcopy(API[ARTEFACTS])
@@ -410,7 +443,7 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual(snap["apiCalls"], 15)
         self.assertEqual(sum(1 for p in gh.paths if p.endswith("/zip")), 5, "the calls for the review results are kept back")
         self.assertIn("budget", snap["incomplete"])
-        # 6 calls for the lists, 3 first attempts, 1 for the list of review results: none is left to read a result.
+        # 6 calls for the lists, 3 earlier attempts, 1 for the list of review results: none is left to read a result.
         doc, snap, gh = quality(budget=10)
         self.assertEqual(snap["apiCalls"], 10)
         self.assertIn("findings-budget", snap["incomplete"])
@@ -425,7 +458,7 @@ class RenderAndSchemaTests(unittest.TestCase):
         body, _ = base.report_module.flow_report(base.hygiene(), snapshot()[0], flow.options_from())
         section = body.split("## Quality and stability")[1].split("## How the scores are worked out")[0]
         self.assertIn("| CI passed first time: default branch | 75% (3 of 4 runs) | 88% | \u2193 down (worse) |", section)
-        self.assertIn("| Flaky runs (passed only after a failed first attempt) | 8.3% (1 of 12 runs) | 6.2% | \u2191 up (worse) |", section)
+        self.assertIn("| Flaky runs (passed only after a failed attempt) | 7.7% (1 of 13 runs) | 6.2% | \u2191 up (worse) |", section)
         self.assertIn("| Reverts merged | 1 | 0 a week | \u2191 up (worse) |", section)
         self.assertIn("| [open the run](https://github.com/acme-co/acme-orders-web/actions/runs/7041) | attempt 2 | pull request "
                       "[#41](https://github.com/acme-co/acme-orders-web/pull/41) |", section)
@@ -434,7 +467,7 @@ class RenderAndSchemaTests(unittest.TestCase):
         self.assertIn("(the `eip-run-summary` artefact, a file the review run saves)", section)
         self.assertIn("- [#38](https://github.com/acme-co/acme-orders-web/pull/38) 'Revert \"Cache product images\"'", section)
         self.assertIn("This section took 10 points off Delivery health", section)
-        self.assertIn("| [#41](https://github.com/acme-co/acme-orders-web/pull/41) \"Show order totals with tax\" | 4 | 1 |", section)
+        self.assertIn("| [#41](https://github.com/acme-co/acme-orders-web/pull/41) \"Show order totals with tax\" | 4 |", section)
 
     def test_workflow_names_are_redacted_and_escaped(self):
         runs = copy.deepcopy(API[RUNS])

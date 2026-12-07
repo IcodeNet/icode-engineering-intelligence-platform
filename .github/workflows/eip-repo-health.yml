@@ -73,7 +73,7 @@ on:
         default: false
         type: boolean
       review-artifact-prefix:
-        description: "The artifact-prefix of the EIP review workflow (1 to 80 letters, digits, '.', '_' or '-'). The report reads its <prefix>-run-summary artefacts of merged pull requests for the EIP findings new versus fixed. Default eip, the review workflow's default."
+        description: "The artifact-prefix of the EIP review workflow (1 to 80 letters, digits, '.', '_' or '-'). The report reads its <prefix>-run-summary artefacts of merged pull requests for the new EIP findings. Default eip, the review workflow's default."
         required: false
         default: eip
         type: string

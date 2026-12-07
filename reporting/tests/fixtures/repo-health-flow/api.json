@@ -11,7 +11,7 @@
      "ExistingFindings": 7,
      "NewFindings": 4,
      "Provided": true,
-     "ResolvedCount": 1,
+     "ResolvedCount": 40,
      "ResolvedFingerprints": []
     },
     "GatePassed": true,
@@ -239,11 +239,11 @@
   "run_attempt": 1,
   "status": "completed"
  },
- "repos/acme-co/acme-orders-web/actions/runs/7133/attempts/1": {
+ "repos/acme-co/acme-orders-web/actions/runs/7133/attempts/2": {
   "conclusion": "failure",
   "id": 7133,
   "name": "CI",
-  "run_attempt": 1,
+  "run_attempt": 2,
   "status": "completed"
  },
  "repos/acme-co/acme-orders-web/actions/runs/9004/attempts/1": {
@@ -844,6 +844,26 @@
     "run_attempt": 1,
     "status": "completed",
     "workflow_id": 1
+   },
+   {
+    "actor": {
+     "login": "dev-one"
+    },
+    "conclusion": "failure",
+    "created_at": "2026-11-19T10:00:00Z",
+    "display_title": "Ping @dev-one about the run",
+    "event": "pull_request",
+    "head_branch": "rounding",
+    "head_repository": {
+     "id": 4242
+    },
+    "head_sha": "41a141a141a141a141a141a141a141a141a141a1",
+    "id": 7241,
+    "name": "CI",
+    "pull_requests": [],
+    "run_attempt": 1,
+    "status": "completed",
+    "workflow_id": 1
    }
   ]
  },
@@ -1082,7 +1102,7 @@
     "date": "2026-11-19T09:00:00Z"
    },
    "event": "committed",
-   "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   "sha": "41a141a141a141a141a141a141a141a141a141a1"
   },
   {
    "author": {

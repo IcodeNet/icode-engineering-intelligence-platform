@@ -10,7 +10,7 @@ Two steps, so that the code that reads the GitHub API never holds a token that c
   analyse   (a library call from default_report.py, which needs no token) turns the snapshot into the week's numbers:
             the Delivery health score, cycle time split into stages and banded with Swarmia's bands, pull request size,
             the blockages, and quality and stability (CI pass rate, runs that passed only on a re-run, reverts and EIP
-            findings new versus fixed). It returns the week document (schema `eip-repo-health-week`, see
+            new EIP findings). It returns the week document (schema `eip-repo-health-week`, see
             docs/repo-health-week.md) and renders the Markdown sections of the report.
 
 Usage:
@@ -70,7 +70,7 @@ SWARMIA_URL = "https://www.swarmia.com/benchmarks"
 # repository has more in five weeks; the report then measures the shares on the newest runs read.
 MAX_RUN_PAGES = {"default-branch": 3, "pull-request": 10}
 MAX_ARTIFACT_PAGES = 3
-MAX_ATTEMPT_CHECKS = 20  # first attempts read per report, to tell a flaky run from one stopped and restarted
+MAX_ATTEMPT_CHECKS = 20  # earlier attempts read per report, to tell a flaky run from one stopped and restarted
 MAX_FINDINGS_DOWNLOADS = 30  # EIP review results read per report, this week's merges first
 ARCHIVE_CAP = 1024 * 1024  # bytes of one zipped review result
 SUMMARY_CAP = 5 * 1024 * 1024  # bytes of run-summary.json inside it
@@ -84,11 +84,11 @@ DEFAULT_BRANCH_UNDER = 85  # per cent of default branch runs passing first time
 DEFAULT_BRANCH_MIN_RUNS = 5
 PULL_REQUESTS_UNDER = 60  # per cent of pull request runs passing first time: failures there are partly expected
 PULL_REQUESTS_MIN_RUNS = 10
-FLAKY_OVER = 2  # per cent of finished runs that passed only after a failed first attempt
+FLAKY_OVER = 2  # per cent of finished runs that passed only after a failed attempt ...
+FLAKY_AT_LEAST = 2  # ... and at least this many such runs, so one flaky run in a small week takes no points
 FLAKY_MIN_RUNS = 10
-FINDINGS_NET_AT_LEAST = 3  # new minus fixed EIP findings in a week ...
-FINDINGS_NET_SHARE = 20  # ... or at least this share, in per cent, of the findings already on the default branch
-DORA_URL = "https://dora.dev/guides/dora-metrics-four-keys"
+NEW_FINDINGS_AT_LEAST = 3  # new EIP findings in the pull requests merged in a week
+DORA_URL = "https://dora.dev/guides/dora-metrics"
 GOOGLE_FLAKY_URL = "https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html"
 WHERE_WORDS = {"default-branch": "default branch", "pull-request": "pull request"}
 
@@ -124,28 +124,29 @@ RULES = {
     "ci-default-branch": (10, "Fewer than 85% of this week's finished runs on the default branch (at least 5) passed first time; "
                               "not applied when the rule for a failing default branch already took points"),
     "ci-pull-requests": (5, "Fewer than 60% of this week's finished pull request runs (at least 10) passed first time"),
-    "flaky-runs": (5, "More than 2% of this week's finished runs (at least 10) passed only after a failed first attempt"),
+    "flaky-runs": (5, "More than 2% of this week's finished runs (at least 10), and at least 2 runs, passed only after a "
+                      "failed attempt"),
     "reverted": (5, "Each pull request merged this week that reverts (undoes) an earlier change"),
-    "findings-growing": (5, "The pull requests merged this week added at least 3 more new EIP findings than they fixed, or more "
-                            "by at least 20% of the findings already on the default branch (only when EIP review results with "
-                            "a baseline were read)"),
+    "new-findings": (5, "The pull requests merged this week brought at least 3 new EIP findings (only when EIP review "
+                        "results with a baseline were read)"),
 }
 RULE_CAPS = {"stuck": 25, "waiting-for-review": 15, "dependency-left-open": 10, "reverted": 15}
-QUALITY_RULES = ("ci-default-branch", "ci-pull-requests", "flaky-runs", "reverted", "findings-growing")
+QUALITY_RULES = ("ci-default-branch", "ci-pull-requests", "flaky-runs", "reverted", "new-findings")
 QUALITY_LABELS = {"ci-default-branch": "Default branch runs passing first time (85%)",
-                  "ci-pull-requests": "Pull request runs passing first time (60%)", "flaky-runs": "Flaky runs (2%)",
-                  "reverted": "Reverts (5 points each)", "findings-growing": "EIP findings growing (3, or 20%)"}
+                  "ci-pull-requests": "Pull request runs passing first time (60%)", "flaky-runs": "Flaky runs (2%, and at least 2)",
+                  "reverted": "Reverts (5 points each)", "new-findings": "New EIP findings (3 a week)"}
 # Where each quality threshold comes from, for the issue and the README.
 QUALITY_SOURCES = {
-    "ci-default-branch": "EIP's own choice. It follows the idea of the change failure rate in the [DORA metrics]({}) "
+    "ci-default-branch": "EIP's own choice. It follows the idea of the change fail rate in the [DORA metrics]({}) "
                          "(DORA: DevOps Research and Assessment): the default branch is what ships, so its failures matter "
                          "most.".format(DORA_URL),
     "ci-pull-requests": "EIP's own choice, lower than for the default branch, because CI is meant to catch problems on pull "
                         "requests before they are merged.",
     "flaky-runs": "EIP's own choice, informed by [Google's report on flaky tests]({}), which found about 1.5% of its test "
-                  "runs flaky.".format(GOOGLE_FLAKY_URL),
+                  "runs flaky. Google's figure is per test; a workflow run contains many tests, so a workflow-level share is "
+                  "naturally higher.".format(GOOGLE_FLAKY_URL),
     "reverted": "EIP's own choice: each revert is a change that had to be undone.",
-    "findings-growing": "EIP's own choice: a margin, so a week with one or two extra findings takes no points.",
+    "new-findings": "EIP's own choice: a margin, so a week with one or two new findings takes no points.",
 }
 
 
@@ -171,12 +172,12 @@ def deduction_sentence(rule, count, points, stuck_days, percent=None):
         what = "{}% of this week's {} on pull requests passed first time, under {}%".format(
             percent, plural(count, "finished run"), PULL_REQUESTS_UNDER)
     elif rule == "flaky-runs":
-        what = "{} of this week's finished runs ({}%) passed only after a failed first attempt, over {}%".format(
+        what = "{} of this week's finished runs ({}%) passed only after a failed attempt, over {}%".format(
             count, percent, FLAKY_OVER)
     elif rule == "reverted":
         what = "{} merged this week".format(plural(count, "revert"))
-    elif rule == "findings-growing":
-        what = "the pull requests merged this week added {} more new EIP findings than they fixed".format(count)
+    elif rule == "new-findings":
+        what = "the pull requests merged this week brought {}".format(plural(count, "new EIP finding"))
     else:
         what = RULES[rule][1][0].lower() + RULES[rule][1][1:]
     if rule in RULE_CAPS:
@@ -419,11 +420,12 @@ def verdict_of(text, verdict):
 
 
 def timeline_events(api, repo, number, author, verdict):
-    """The events of one pull request that the measures need, oldest first. Returns (events, truncated).
+    """The events of one pull request that the measures need, oldest first. Returns (events, truncated, commit SHAs);
+    the SHAs only match workflow runs to the pull request and are never written to the snapshot.
 
     No comment text is kept: only the verdict that the first line carries (approve, changes or none). A comment
     without a verdict is left out."""
-    events, truncated = [], False
+    events, truncated, commits = [], False, set()
     for page in range(1, MAX_TIMELINE_PAGES + 1):
         data = api.get("repos/{}/issues/{}/timeline?per_page={}&page={}".format(repo, number, PAGE_SIZE, page))
         if not isinstance(data, list):
@@ -437,6 +439,8 @@ def timeline_events(api, repo, number, author, verdict):
             by_author = bool(author) and str(user.get("login") or "").lower() == author
             by_bot = str(user.get("type") or "").lower() == "bot"
             if kind == "committed":
+                if isinstance(entry.get("sha"), str) and SHA_PATTERN.match(entry["sha"]) and len(commits) < 300:
+                    commits.add(entry["sha"])
                 person = entry.get("author") if isinstance(entry.get("author"), dict) else {}
                 committer = entry.get("committer") if isinstance(entry.get("committer"), dict) else {}
                 at = parse_time(person.get("date")) or parse_time(committer.get("date"))
@@ -462,7 +466,7 @@ def timeline_events(api, repo, number, author, verdict):
         if page == MAX_TIMELINE_PAGES:
             truncated = True
     events.sort(key=lambda e: e["at"])
-    return events, truncated
+    return events, truncated, commits
 
 
 def newest_per_workflow(runs):
@@ -526,7 +530,7 @@ def run_item(run, branch, window_start, repo_id=None):
     number = next((whole(p.get("number"), 1) for p in pulls[:5] if isinstance(p, dict) and whole(p.get("number"), 1)), None)
     sha = run.get("head_sha") if isinstance(run.get("head_sha"), str) and SHA_PATTERN.match(run.get("head_sha")) else None
     return {"runId": run_id, "workflow": redact(clean_text(run.get("name"), 100)), "where": where, "conclusion": conclusion,
-            "attempt": whole(run.get("run_attempt"), 1, 1000) or 1, "firstAttempt": None, "createdAt": iso(created),
+            "attempt": whole(run.get("run_attempt"), 1, 1000) or 1, "previousAttempt": None, "createdAt": iso(created),
             "pullRequest": number, "_sha": sha}
 
 
@@ -566,11 +570,12 @@ def collect_runs(api, repo, branch, window_start, repo_id=None):
     return kept, forks, read_from
 
 
-def check_first_attempts(api, repo, runs, limit):
-    """For runs that passed on attempt 2 or later, newest first, read attempt 1 (one call each, at most `limit`) and keep
-    its conclusion in "firstAttempt": failure, timed_out or startup_failure means the run passed only after a failed
-    first attempt (a flaky run); cancelled means it was stopped and restarted; success means attempt 1 passed. A run
-    not checked keeps None. Returns how many candidates were left unchecked."""
+def check_previous_attempts(api, repo, runs, limit):
+    """For runs that passed on attempt 2 or later, newest first, read the attempt just before the passing one (one call
+    each, at most `limit`) and keep its conclusion in "previousAttempt": failure, timed_out or startup_failure means the
+    run passed only after a failed attempt (a flaky run); cancelled means it was stopped and started again; success means
+    the earlier attempt passed too. Only that one attempt is read, so a run that failed, was then cancelled and then
+    passed counts as stopped and started again. A run not checked keeps None. Returns how many were left unchecked."""
     candidates = sorted((r for r in runs if r["conclusion"] == PASSED and r["attempt"] > 1),
                         key=lambda r: (r["createdAt"], r["runId"]), reverse=True)
     unchecked = 0
@@ -579,12 +584,12 @@ def check_first_attempts(api, repo, runs, limit):
             unchecked += 1
             continue
         try:
-            data = api.get("repos/{}/actions/runs/{}/attempts/1".format(repo, run["runId"]))
+            data = api.get("repos/{}/actions/runs/{}/attempts/{}".format(repo, run["runId"], run["attempt"] - 1))
             conclusion = str(data.get("conclusion") or "") if isinstance(data, dict) else ""
-            run["firstAttempt"] = conclusion if re.fullmatch(r"[a-z_]{1,30}", conclusion) else None
+            run["previousAttempt"] = conclusion if re.fullmatch(r"[a-z_]{1,30}", conclusion) else None
         except FetchError:
             pass
-        if run["firstAttempt"] is None:
+        if run["previousAttempt"] is None:
             unchecked += 1
     return unchecked
 
@@ -646,8 +651,9 @@ def extract_member(archive, member, cap):
 
 
 def review_result(api, repo, artefact):
-    """New, fixed and existing EIP findings from one zipped run-summary.json: (status, new, fixed, existing). status is
-    read or no-baseline. Raises ValueError when the artefact cannot be read safely. Only three whole numbers are kept."""
+    """New EIP findings from one zipped run-summary.json: (status, new). status is read or no-baseline. Raises ValueError
+    when the artefact cannot be read safely. Only one whole number is kept. Baseline.ResolvedCount is not read: a pull
+    request's review covers only the files it touched, so that count also holds baseline findings in every other file."""
     if artefact["size"] > ARCHIVE_CAP:
         raise ValueError("too large")
     archive = api.get_bytes("repos/{}/actions/artifacts/{}/zip".format(repo, artefact["id"]))
@@ -662,11 +668,11 @@ def review_result(api, repo, artefact):
         raise ValueError("not run-summary version 1")
     baseline = summary.get("Baseline")
     if not isinstance(baseline, dict) or baseline.get("Provided") is not True:
-        return "no-baseline", None, None, None
-    new, fixed = whole(baseline.get("NewFindings"), 0, 10 ** 6), whole(baseline.get("ResolvedCount"), 0, 10 ** 6)
-    if new is None or fixed is None:
-        raise ValueError("no whole numbers")
-    return "read", new, fixed, whole(baseline.get("ExistingFindings"), 0, 10 ** 6)
+        return "no-baseline", None
+    new = whole(baseline.get("NewFindings"), 0, 10 ** 6)
+    if new is None:
+        raise ValueError("no whole number")
+    return "read", new
 
 
 def plan_review_results(pulls, artefacts, now):
@@ -694,7 +700,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
 
     `verdict` is the compiled verdict pattern (default: DEFAULT_VERDICT_PATTERN); only the verdict it finds in a
     comment is kept, never the comment's text. `review_prefix` is the artefact prefix of the EIP review workflow, whose
-    `<prefix>-run-summary` artefacts give the EIP findings new and fixed."""
+    `<prefix>-run-summary` artefacts give the new EIP findings."""
     log = log or (lambda message: print(message, file=sys.stderr))
     verdict = verdict or compile_verdict("")[0]
     window_start = now - WEEK * (AVERAGE_WEEKS + 1)
@@ -772,16 +778,10 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
         snapshot["quality"] = quality
         try:
             runs, forks, read_from = collect_runs(api, repo, branch, window_start, repo_id)
-            # A merged pull request is often missing from its runs' pull_requests; its head commit still names it.
-            by_sha = {p["headSha"]: p["number"] for p in pulls if p["headSha"]}
-            for run in runs:
-                if run["where"] == "pull-request" and run["pullRequest"] is None:
-                    run["pullRequest"] = by_sha.get(run["_sha"])
-                run.pop("_sha", None)
             quality["runs"], quality["forkRuns"], quality["runsReadFrom"] = runs, forks, read_from
             if any(read_from.values()):
                 incomplete.add("runs-list-truncated")
-            if check_first_attempts(api, repo, runs, MAX_ATTEMPT_CHECKS):
+            if check_previous_attempts(api, repo, runs, MAX_ATTEMPT_CHECKS):
                 incomplete.add("attempts-not-checked")
         except FetchError as error:
             incomplete.add("runs-list-unreadable")
@@ -793,7 +793,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 incomplete.add("findings-list-truncated")
             plan = plan_review_results(pulls, artefacts, now)
             quality["reviewResults"] = [{"number": pull["number"], "status": "fork" if artefact is None else "not-read",
-                                         "new": None, "fixed": None, "existing": None} for pull, artefact in plan]
+                                         "new": None} for pull, artefact in plan]
         except FetchError as error:
             incomplete.add("findings-list-unreadable")
             log("::warning title=EIP repo health::The EIP review results could not be listed ({}).".format(str(error)[:120]))
@@ -819,7 +819,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 single = api.get("repos/{}/pulls/{}".format(repo, pull["number"]))
                 if not isinstance(single, dict):
                     raise FetchError("the pull request is not an object")
-                events, truncated = timeline_events(api, repo, pull["number"], pull["_author"], verdict)
+                events, truncated, pull["_commits"] = timeline_events(api, repo, pull["number"], pull["_author"], verdict)
                 if truncated:
                     incomplete.add("timeline-truncated")
                 detail = {
@@ -853,8 +853,8 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
                 break
             downloads += 1
             try:
-                status, new, fixed, existing = review_result(api, repo, artefact)
-                results[pull["number"]].update(status=status, new=new, fixed=fixed, existing=existing)
+                status, new = review_result(api, repo, artefact)
+                results[pull["number"]].update(status=status, new=new)
                 failures = 0
             except (FetchError, ValueError) as error:
                 failures += 1
@@ -869,8 +869,20 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
             snapshot["pulls"] = []
     except FetchError as error:
         snapshot["error"] = clean_text(str(error), 200) or "the GitHub API could not be read"
+    # A merged pull request is often missing from its runs' pull_requests; its head commit, or a commit its timeline
+    # listed, still names it. The SHAs are dropped here, before the snapshot is written.
+    owners = {}
+    for pull in snapshot["pulls"]:
+        for sha in set(pull.get("_commits") or ()) | ({pull["headSha"]} if pull.get("headSha") else set()):
+            owners.setdefault(sha, set()).add(pull["number"])
+    by_sha = {sha: numbers.pop() for sha, numbers in owners.items() if len(numbers) == 1}  # a shared commit names no one
+    for run in (snapshot.get("quality") or {}).get("runs") or []:
+        if run["where"] == "pull-request" and run["pullRequest"] is None:
+            run["pullRequest"] = by_sha.get(run.get("_sha"))
+        run.pop("_sha", None)
     for pull in snapshot["pulls"]:
         pull.pop("_author", None)
+        pull.pop("_commits", None)
     snapshot["incomplete"] = sorted(incomplete)
     snapshot["apiCalls"] = api.calls
     return snapshot
@@ -1048,7 +1060,7 @@ def analyse(snapshot, hygiene, options, now=None):
                      "qualityRules": {"defaultBranchUnderPercent": DEFAULT_BRANCH_UNDER, "defaultBranchMinimumRuns": DEFAULT_BRANCH_MIN_RUNS,
                                       "pullRequestsUnderPercent": PULL_REQUESTS_UNDER, "pullRequestsMinimumRuns": PULL_REQUESTS_MIN_RUNS,
                                       "flakyOverPercent": FLAKY_OVER, "flakyMinimumRuns": FLAKY_MIN_RUNS,
-                                      "findingsNetAtLeast": FINDINGS_NET_AT_LEAST, "findingsNetSharePercent": FINDINGS_NET_SHARE},
+                                      "flakyAtLeast": FLAKY_AT_LEAST, "newFindingsAtLeast": NEW_FINDINGS_AT_LEAST},
                      "reviewArtifact": None},
         "scores": {"delivery": None, "hygiene": {"score": hygiene_score, "light": light(hygiene_score)}},
         "headline": [],
@@ -1248,7 +1260,7 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
         if index is None:
             continue
         where, passed = run["where"], run.get("conclusion") == PASSED
-        attempt, first = whole(run.get("attempt"), 1, 1000) or 1, run.get("firstAttempt")
+        attempt, first = whole(run.get("attempt"), 1, 1000) or 1, run.get("previousAttempt")
         item = {"workflow": clean_text(run.get("workflow"), 100) or "workflow",
                 "url": "{}/{}/actions/runs/{}".format(server, repo, run["runId"]), "where": where, "attempt": attempt,
                 "pullRequest": pull_link(run.get("pullRequest"))}
@@ -1256,7 +1268,7 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
             if first is None:  # not checked: left out of the shares
                 unchecked[index] += 1
                 continue
-            if first in FAILING:  # passed only after a failed first attempt: flaky
+            if first in FAILING:  # passed only after a failed attempt on the same commit: flaky
                 flaky[index] += 1
                 finished[where][index] += 1
                 if index == 0:
@@ -1319,29 +1331,26 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
     if "closed-list-truncated" in incomplete:
         reverts["count"].update(average=None, direction="none", better=None)
 
-    # EIP findings, new versus fixed, from the review results of merged pull requests.
+    # New EIP findings from the review results of merged pull requests. "Fixed" is not measured: a pull request's review
+    # covers only the files it touched, so its Baseline.ResolvedCount also holds the baseline findings of every other file.
     artifact = raw.get("reviewArtifact") if PREFIX_PATTERN.match(str(raw.get("reviewArtifact") or "")) else None
     results = raw.get("reviewResults") if isinstance(raw.get("reviewResults"), list) else None
     merged = {p["number"]: p for p in pulls if p.get("state") == "merged" and not p.get("dependency")}
     merged_week = {n: week_index(parse_time(p.get("mergedAt")), now) for n, p in merged.items()}
-    new_n, fixed_n, read_n, complete = [0] * weeks, [0] * weeks, [0] * weeks, [True] * weeks
-    existing_now, findings_list, status_count = None, [], {}
+    new_n, read_n, complete = [0] * weeks, [0] * weeks, [True] * weeks
+    findings_list, status_count = [], {}
     for result in results or []:
         if not isinstance(result, dict) or merged_week.get(result.get("number")) is None:
             continue
         index, status = merged_week[result["number"]], result.get("status")
         status_count[status] = status_count.get(status, 0) + 1
-        if status == "read" and whole(result.get("new")) is not None and whole(result.get("fixed")) is not None:
+        if status == "read" and whole(result.get("new")) is not None:
             new_n[index] += result["new"]
-            fixed_n[index] += result["fixed"]
             read_n[index] += 1
             if index == 0:
                 pull = merged[result["number"]]
-                if existing_now is None and whole(result.get("existing")) is not None:
-                    existing_now = result["existing"]  # results come newest merge first
                 findings_list.append({"number": pull["number"], "title": redact(pull.get("title")),
-                                      "url": "{}/{}/pull/{}".format(server, repo, pull["number"]),
-                                      "new": result["new"], "fixed": result["fixed"]})
+                                      "url": "{}/{}/pull/{}".format(server, repo, pull["number"]), "new": result["new"]})
         elif status in ("not-read", "unreadable"):
             complete[index] = False
     usable = [read_n[i] > 0 and complete[i] for i in range(weeks)]
@@ -1367,13 +1376,11 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
             reason = "the only EIP review results found come from runs on forks, which are not read"
         else:
             reason = ("EIP review results were found, but none was compared with a baseline (the findings already on the "
-                      "default branch), so new and fixed findings cannot be told apart; ask whoever set up the EIP review "
+                      "default branch), so new findings cannot be told from old ones; ask whoever set up the EIP review "
                       "to turn on `publish-baseline` and `use-baseline` (inputs of the review workflow)")
     findings = {
         "available": reason is None, "reason": reason, "artifact": artifact,
         "new": metric([new_n[i] if usable[i] else None for i in range(weeks)], False, 1),
-        "fixed": metric([fixed_n[i] if usable[i] else None for i in range(weeks)], True, 1),
-        "existing": existing_now,
         "coverage": {"merged": sum(1 for index in merged_week.values() if index == 0), "withResults": read_n[0],
                      "noBaseline": sum(1 for r in results or [] if isinstance(r, dict) and r.get("status") == "no-baseline"
                                        and merged_week.get(r.get("number")) == 0)},
@@ -1391,13 +1398,13 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
         if prs["runs"] >= PULL_REQUESTS_MIN_RUNS and prs["thisWeek"] < PULL_REQUESTS_UNDER:
             rules.append(("ci-pull-requests", prs["runs"], int(round(prs["thisWeek"]))))
         rate = flaky_doc["ratePercent"]["thisWeek"]
-        if flaky_doc["finishedThisWeek"] >= FLAKY_MIN_RUNS and rate is not None and rate > FLAKY_OVER:
+        if (flaky_doc["finishedThisWeek"] >= FLAKY_MIN_RUNS and flaky_doc["thisWeekCount"] >= FLAKY_AT_LEAST
+                and rate is not None and rate > FLAKY_OVER):
             rules.append(("flaky-runs", flaky_doc["thisWeekCount"], rate))
     if reverts["thisWeekCount"]:
         rules.append(("reverted", reverts["thisWeekCount"], None))
-    net = new_n[0] - fixed_n[0]
-    if usable[0] and net > 0 and (net >= FINDINGS_NET_AT_LEAST or (existing_now and 100.0 * net / existing_now >= FINDINGS_NET_SHARE)):
-        rules.append(("findings-growing", net, None))
+    if usable[0] and new_n[0] >= NEW_FINDINGS_AT_LEAST:
+        rules.append(("new-findings", new_n[0], None))
     return section, rules
 
 
@@ -1464,7 +1471,7 @@ class Words:
 
 
 def quality_clause(deductions):
-    """" Quality and stability took N points: ..." when the quality rules took points off, else ""."""
+    """"; quality and stability took N points off: ..." when the quality rules took points off, else ""."""
     parts, total = [], 0
     for d in deductions:
         if d["rule"] not in QUALITY_RULES:
@@ -1475,14 +1482,14 @@ def quality_clause(deductions):
         elif d["rule"] == "ci-pull-requests":
             parts.append("CI passed first time in {}% of pull request runs".format(d["percent"]))
         elif d["rule"] == "flaky-runs":
-            parts.append("{}% of runs passed only after a failed first attempt".format(d["percent"]))
+            parts.append("{}% of CI runs passed only after a failed attempt".format(d["percent"]))
         elif d["rule"] == "reverted":
             parts.append("{} merged".format(plural(d["count"], "revert")))
         else:
-            parts.append("{} more new EIP findings than fixed".format(d["count"]))
+            parts.append(plural(d["count"], "new EIP finding"))
     if not parts:
         return ""
-    return " Quality and stability took {} off: {}.".format(
+    return "; quality and stability took {} off: {}".format(
         plural(total, "point"), parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1])
 
 
@@ -1510,7 +1517,9 @@ def headline(doc, markdown, escape=None):
         else:
             first = "Delivery health is {}/100 ({}): no pull request was merged in the last 7 days{}.".format(
                 delivery["score"], delivery["light"], trend)
-        first += quality_clause(delivery.get("deductions") or [])
+        clause = quality_clause(delivery.get("deductions") or [])
+        if clause:  # one sentence still: the clause replaces the full stop
+            first = first[:-1] + clause + "."
     if blockages is None:
         second = "Blockages could not be checked, because the delivery data is missing."
     else:
@@ -1747,8 +1756,8 @@ def render_quality(doc, w, escape, docs_url):
     if q is None:
         return lines + ["Not available this week: {}.".format(doc["limits"]["reason"]), ""]
     lines += ["How often the automatic build and test runs (CI, continuous integration: GitHub Actions workflows) pass, how "
-              "often a change has to be undone, and whether the EIP (Engineering Intelligence Platform) code review finds "
-              "more new problems than are fixed. The 7 days and the 4-week average are the same as above.", "",
+              "often a change has to be undone, and how many new problems the EIP (Engineering Intelligence Platform) code "
+              "review finds in the changes merged. The 7 days and the 4-week average are the same as above.", "",
               "| Measure | This week | 4-week average | Direction | What it means |", "| --- | --- | --- | --- | --- |"]
     ci, flaky, reverts, findings = q["ci"], q["flaky"], q["reverts"], q["findings"]
     na = "not available"
@@ -1775,8 +1784,8 @@ def render_quality(doc, w, escape, docs_url):
         this = value_text(m["thisWeek"], "percent1")
         if m["thisWeek"] is not None:
             this += " ({} of {})".format(flaky["thisWeekCount"], plural(flaky["finishedThisWeek"], "run"))
-        lines.append("| Flaky runs (passed only after a failed first attempt) | {} | {} | {} | Share of the finished runs whose "
-                     "first attempt failed and a later attempt on the same commit passed. The code did not change, so the "
+        lines.append("| Flaky runs (passed only after a failed attempt) | {} | {} | {} | Share of the finished runs that "
+                     "failed and then passed when run again on the same commit. The code did not change, so the "
                      "failure came from something unreliable: a flaky test, a time-out or a service that was down. Lower is "
                      "better. |".format(this, average_text(m, "percent1"), arrow(m)))
     else:
@@ -1785,16 +1794,15 @@ def render_quality(doc, w, escape, docs_url):
     lines.append("| Reverts merged | {} | {} | {} | Pull requests whose title starts with \"Revert\" (GitHub's Revert button "
                  "names them so): a merged change that had to be undone. Dependency updates are left out. Lower is better. |".format(
                      value_text(m["thisWeek"], "count"), weekly(m), arrow(m)))
-    for key, name, meaning in (
-            ("new", "New EIP findings", "Problems that the EIP code review found in the pull requests merged this week and "
-             "that were not already on the default branch (its baseline: the findings recorded there). Lower is better."),
-            ("fixed", "EIP findings fixed", "Findings in the default branch's baseline that the EIP code review no longer "
-             "found in those pull requests. Higher is better.")):
-        m = findings[key]
-        if findings["available"]:
-            lines.append("| {} | {} | {} | {} | {} |".format(name, value_text(m["thisWeek"], "count"), weekly(m), arrow(m), meaning))
-        else:
-            lines.append("| {} | {} | | | {} |".format(name, na, meaning))
+    meaning = ("Problems that the EIP code review found in the pull requests merged this week and that were not already on "
+               "the default branch (its baseline: the findings recorded there). Lower is better. Findings fixed are not "
+               "shown: a pull request's review checks only the files it touched, so it cannot tell which baseline findings "
+               "it fixed.")
+    m = findings["new"]
+    if findings["available"]:
+        lines.append("| New EIP findings | {} | {} | {} | {} |".format(value_text(m["thisWeek"], "count"), weekly(m), arrow(m), meaning))
+    else:
+        lines.append("| New EIP findings | {} | | | {} |".format(na, meaning))
     lines.append("")
     notes = []
     if ci:
@@ -1814,7 +1822,7 @@ def render_quality(doc, w, escape, docs_url):
                 plural(flaky["restartedCount"], "run was", "runs were"), "it counts" if flaky["restartedCount"] == 1 else "they count",
                 "takes" if flaky["restartedCount"] == 1 else "take"))
         if flaky["uncheckedCount"]:
-            notes.append("{} passed on a later attempt but {} not checked (the report checks at most {} first attempts), so "
+            notes.append("{} passed on a later attempt but {} not checked (the report checks at most {} earlier attempts), so "
                          "{} left out of the shares.".format(plural(flaky["uncheckedCount"], "run"),
                                                              "was" if flaky["uncheckedCount"] == 1 else "were", MAX_ATTEMPT_CHECKS,
                                                              "it is" if flaky["uncheckedCount"] == 1 else "they are"))
@@ -1822,7 +1830,7 @@ def render_quality(doc, w, escape, docs_url):
         notes.append("**EIP findings:** not available: {}.".format(findings["reason"]))
     else:
         coverage = findings["coverage"]
-        notes.append("EIP findings come from the EIP review result (the `{}` artefact, a file the review run saves) of the last "
+        notes.append("New EIP findings come from the EIP review result (the `{}` artefact, a file the review run saves) of the last "
                      "commit of {} of the {} pull requests merged this week. A review result without a baseline cannot tell "
                      "new findings from old ones and is left out ({} this week).".format(
                          findings["artifact"], coverage["withResults"], coverage["merged"], coverage["noBaseline"]))
@@ -1863,9 +1871,9 @@ def render_quality(doc, w, escape, docs_url):
         lines += ["- {}".format(w.pull(r)) for r in reverts["thisWeek"]]
         lines += ["", "</details>", ""]
     if findings["thisWeek"]:
-        lines += ["<details><summary>EIP findings per pull request merged this week</summary>", "",
-                  "| Pull request | New findings | Findings fixed |", "| --- | --- | --- |"]
-        lines += ["| {} | {} | {} |".format(w.pull(f), f["new"], f["fixed"]) for f in findings["thisWeek"]]
+        lines += ["<details><summary>New EIP findings per pull request merged this week</summary>", "",
+                  "| Pull request | New findings |", "| --- | --- |"]
+        lines += ["| {} | {} |".format(w.pull(f), f["new"]) for f in findings["thisWeek"]]
         lines += ["", "</details>", ""]
     return lines
 

@@ -220,7 +220,7 @@
   },
   "generatedAt": "2026-11-23T06:17:00Z",
   "headline": [
-    "Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes. Quality and stability took 10 points off: 8.3% of runs passed only after a failed first attempt and 1 revert merged.",
+    "Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that Swarmia (an engineering-metrics company) publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP findings.",
     "Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, #45 \"Add @… to the alerts | ping <b>team</b>\", for 12.9 days: nobody has reviewed it yet), the default branch main failing and 1 dependency update left open.",
     "Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them."
   ],
@@ -277,7 +277,7 @@
         "runs": 4,
         "thisWeek": 75.0
       },
-      "failedCount": 2,
+      "failedCount": 3,
       "failedThisWeek": [
         {
           "attempt": 1,
@@ -295,6 +295,16 @@
           "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7146",
           "where": "pull-request",
           "workflow": "CI"
+        },
+        {
+          "attempt": 1,
+          "pullRequest": {
+            "number": 41,
+            "url": "https://github.com/acme-co/acme-orders-web/pull/41"
+          },
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7241",
+          "where": "pull-request",
+          "workflow": "CI"
         }
       ],
       "forkRunsLeftOut": 2,
@@ -302,11 +312,11 @@
       "pullRequests": {
         "average": 75.0,
         "averageWeeks": 4,
-        "better": null,
-        "direction": "steady",
+        "better": false,
+        "direction": "down",
         "passedFirstTime": 6,
-        "runs": 8,
-        "thisWeek": 75.0
+        "runs": 9,
+        "thisWeek": 67.0
       },
       "readFrom": {
         "defaultBranch": null,
@@ -321,14 +331,6 @@
         "noBaseline": 1,
         "withResults": 2
       },
-      "existing": 7,
-      "fixed": {
-        "average": 0.5,
-        "averageWeeks": 2,
-        "better": true,
-        "direction": "up",
-        "thisWeek": 3
-      },
       "new": {
         "average": 1.5,
         "averageWeeks": 2,
@@ -339,14 +341,12 @@
       "reason": null,
       "thisWeek": [
         {
-          "fixed": 1,
           "new": 4,
           "number": 41,
           "title": "Show order totals with tax",
           "url": "https://github.com/acme-co/acme-orders-web/pull/41"
         },
         {
-          "fixed": 2,
           "new": 0,
           "number": 40,
           "title": "Fix rounding in the basket",
@@ -361,14 +361,14 @@
           "workflow": "CI"
         }
       ],
-      "finishedThisWeek": 12,
+      "finishedThisWeek": 13,
       "partial": false,
       "ratePercent": {
         "average": 6.2,
         "averageWeeks": 4,
         "better": false,
         "direction": "up",
-        "thisWeek": 8.3
+        "thisWeek": 7.7
       },
       "restartedCount": 1,
       "restartedThisWeek": [
@@ -440,16 +440,15 @@
         },
         {
           "count": 1,
-          "explanation": "−5: 1 of this week's finished runs (8.3%) passed only after a failed first attempt, over 2%",
-          "percent": 8.3,
-          "points": 5,
-          "rule": "flaky-runs"
-        },
-        {
-          "count": 1,
           "explanation": "−5: 1 revert merged this week (5 points each, at most 15)",
           "points": 5,
           "rule": "reverted"
+        },
+        {
+          "count": 4,
+          "explanation": "−5: the pull requests merged this week brought 4 new EIP findings",
+          "points": 5,
+          "rule": "new-findings"
         }
       ],
       "light": "amber",
@@ -469,10 +468,10 @@
     "qualityRules": {
       "defaultBranchMinimumRuns": 5,
       "defaultBranchUnderPercent": 85,
-      "findingsNetAtLeast": 3,
-      "findingsNetSharePercent": 20,
+      "flakyAtLeast": 2,
       "flakyMinimumRuns": 10,
       "flakyOverPercent": 2,
+      "newFindingsAtLeast": 3,
       "pullRequestsMinimumRuns": 10,
       "pullRequestsUnderPercent": 60
     },
