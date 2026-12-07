@@ -99,12 +99,12 @@ public static class PolicySchema
             B("enabled"), B("workItemLinkCheckEnabled"), B("workItemRequireRef"), S("workItemBaseUrl"),
             B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
         Obj("prHygiene",
-            Obj("title", B("enabled"), I("minLength"), S("pattern"), S("severity")),
-            Obj("description", B("enabled"), I("minLength"), L("requiredLines"), S("severity")),
-            Obj("linkedWorkItem", B("enabled"), L("patterns"), S("severity"))),
+            Obj("title", S("mode"), B("enabled"), I("minLength"), S("pattern"), S("severity")),
+            Obj("description", S("mode"), B("enabled"), I("minLength"), L("requiredLines"), S("severity")),
+            Obj("linkedWorkItem", S("mode"), B("enabled"), L("patterns"), S("severity"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),
-        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("preMergeChecks", B("enabled")), Obj("reviewDetails", B("enabled")), Obj("agentPrompt", B("enabled")), Obj("sinceLastReview", B("enabled"))),
+        Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("preMergeChecks", B("enabled")), Obj("checkRuns", B("enabled")), Obj("reviewDetails", B("enabled")), Obj("agentPrompt", B("enabled")), Obj("sinceLastReview", B("enabled"))),
         Obj("dashboard", B("details")));
 
     /// <summary>

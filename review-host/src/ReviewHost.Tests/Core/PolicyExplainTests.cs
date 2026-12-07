@@ -165,6 +165,20 @@ public class PolicyExplainTests : IDisposable
     }
 
     [Fact]
+    public void ErrorModeRules_AreNamedInTheGate_OnlyWhenTheGateGates()
+    {
+        WriteRepo("gate:\n  failThreshold: Major\n  advisoryOnly: false\nprHygiene:\n  title: { mode: error }\n  description: { mode: warning }\n");
+        var (exit, output, _) = Explain(Env());
+        Assert.Equal(0, exit);
+        Assert.Contains("Pull request rules in error mode also fail the job at any severity, whatever failThreshold is: prHygiene.title\n", output);
+
+        WriteRepo("gate:\n  advisoryOnly: true\nprHygiene:\n  title: { mode: error }\n");
+        (exit, output, _) = Explain(Env());
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("Pull request rules in error mode", output);
+    }
+
+    [Fact]
     public void WithoutARepositoryPolicy_EveryKeyComesFromTheBase()
     {
         var (exit, output, _) = Explain(Env());

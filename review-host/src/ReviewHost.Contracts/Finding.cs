@@ -41,11 +41,17 @@ public sealed record Finding
     /// <summary>Plugin that produced this finding; used to exclude advisory-only findings from the gate.</summary>
     public string? SourcePlugin { get; init; }
 
-    /// <summary>True when the finding never affects the gate, whatever the policy says. Ingested scanner results use it for a source marked advisory. It is reported as <c>advisoryOnly</c> in findings.json.</summary>
+    /// <summary>True when the finding never affects the gate, whatever the policy says. Ingested scanner results use it for a source marked advisory, and the PrHygiene check for a rule in <c>warning</c> mode. It is reported as <c>advisoryOnly</c> in findings.json.</summary>
     public bool Advisory { get; init; }
 
     /// <summary>True when <c>gate.newFindingsOnly</c> never exempts the finding because it is in the baseline: it gates by its severity whatever its status. A gating ingest source uses it for its <c>ingest-incomplete</c> finding, so a scanner that stays broken keeps failing the gate.</summary>
     public bool AlwaysGates { get; init; }
+
+    /// <summary>True when the finding blocks a gating run at any severity: <c>gate.failThreshold</c> and the <c>gate.newFindingsOnly</c> exemption do not apply to it.
+    /// Only the PrHygiene check sets it, for a rule in <c>error</c> mode (<c>prHygiene.&lt;rule&gt;.mode: error</c>). An advisory gate, a suppression and
+    /// <see cref="Advisory"/> (or <c>plugins.PrHygiene.advisoryOnly</c>) still keep it from blocking; see <c>GateLogic.Blocks</c>. Written to findings.json as
+    /// <c>blocksAtAnySeverity</c> only when true (schema 1.7).</summary>
+    public bool BlocksAtAnySeverity { get; init; }
 
     /// <summary>True when the finding reports a secret or credential that a scanner found, other than the built-in <c>SecretScan</c> check. SARIF ingest sets it for a source marked <c>secrets: true</c>, for a known secret scanner and for a result whose SARIF rule is tagged <c>secret</c>. <c>SecretFindings.IsSecret</c> is the one test for a secret finding. It is written to findings.json as <c>secret</c> only when true (schema 1.6).</summary>
     public bool IsSecret { get; init; }

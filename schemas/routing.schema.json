@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/routing.schema.json",
   "title": "EIP routing.json",
-  "description": "routing.json: reviewers suggested from CODEOWNERS for the pull request. Written on every run; suggestedReviewers is empty when CODEOWNERS yields no match. It carries the same schemaVersion constant as findings.json. Schema version note: this schema describes routing.json at schema version 1.6. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.6",
+  "description": "routing.json: reviewers suggested from CODEOWNERS for the pull request. Written on every run; suggestedReviewers is empty when CODEOWNERS yields no match. It carries the same schemaVersion constant as findings.json. Schema version note: this schema describes routing.json at schema version 1.7. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.7",
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "description": "Schema version of this file, the same constant that findings.json carries. Currently \"1.6\". Match on the major part only.",
+      "description": "Schema version of this file, the same constant that findings.json carries. Currently \"1.7\". Match on the major part only.",
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$"
     },

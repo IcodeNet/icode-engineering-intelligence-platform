@@ -27,7 +27,8 @@ public static class RunSummaryWriter
         OrgPolicySummary? organisation = null,
         IReadOnlyList<AnalysisLimit>? limits = null,
         RunCost? cost = null,
-        ReviewEffort? reviewEffort = null)
+        ReviewEffort? reviewEffort = null,
+        PreMergeChecksSummary? preMergeChecks = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -75,7 +76,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.8",
+            SchemaVersion = "1.9",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -104,7 +105,8 @@ public static class RunSummaryWriter
             Limits = limits ?? [],
             // Without a measured cost (tests and callers outside the host) the plugin execution time stands in; it is not the host wall clock.
             Cost = cost ?? new RunCost { HostDurationMs = Math.Max(0, metadata?.ExecutionDurationMs ?? 0) },
-            ReviewEffort = reviewEffort
+            ReviewEffort = reviewEffort,
+            PreMergeChecks = preMergeChecks ?? new PreMergeChecksSummary()
         };
     }
 }
@@ -151,6 +153,8 @@ public sealed record RunSummary
     public RunCost? Cost { get; init; }
     /// <summary>The estimated review effort of the change (schema 1.7): a score from 1 to 5, the minutes a reviewer needs and the signals that raised the score. Null when <c>report.reviewEffort.enabled</c> is false or the run had no diff.</summary>
     public ReviewEffort? ReviewEffort { get; init; }
+    /// <summary>The pre-merge checks of the run (schema 1.9): whether <c>report.checkRuns.enabled</c> is on and each check's id, title, mode, result and reason. Always present.</summary>
+    public PreMergeChecksSummary? PreMergeChecks { get; init; }
 }
 
 /// <summary>

@@ -54,7 +54,7 @@ def reply_env(outputs):
     env = {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": outputs.get("pr", "7")}
     for key, name in (("fingerprint", "EIP_FINGERPRINT"), ("head-sha", "EIP_HEAD_SHA"), ("explain-key", "EIP_EXPLAIN_KEY"),
                       ("severity", "EIP_SEVERITY"), ("file", "EIP_FILE"), ("line", "EIP_LINE"), ("status", "EIP_STATUS"),
-                      ("suppressed", "EIP_SUPPRESSED"), ("advisory", "EIP_ADVISORY"), ("message", "EIP_MESSAGE")):
+                      ("suppressed", "EIP_SUPPRESSED"), ("advisory", "EIP_ADVISORY"), ("blocks-any-severity", "EIP_BLOCKS_ANY_SEVERITY"), ("message", "EIP_MESSAGE")):
         env[name] = outputs.get(key, "")
     return env
 
@@ -221,6 +221,19 @@ class RenderTests(unittest.TestCase):
                      "`rule: PrRisk`", f"`/eip dismiss {FP} <reason>`", f"commit `{HEAD}`", "no AI is involved"):
             self.assertIn(part, body)
         assert_inert(self, body)
+
+    def test_error_mode_finding_says_it_blocks_at_any_severity(self):
+        item = finding(Id="PrHygiene-TitleTooShort", Rule="PrHygiene-Title", severity="Info", File="", Line=None, blocksAtAnySeverity=True)
+        out = self.outputs(item)
+        self.assertEqual(out["blocks-any-severity"], "true")
+        body = cmd.run_explain(base.FakeGh(), reply_env(out))
+        self.assertIn(f"| Gate | blocks at any severity: a PR hygiene rule in `error` mode ([Modes]({cmd.MODES_DOC_URL})) |", body)
+        self.assertNotIn("at or above `gate.failThreshold`", body)
+        assert_inert(self, body)
+        # Suppressed or advisory wins, and a value that is not the boolean true counts as false.
+        self.assertIn("| Gate | suppressed: it does not gate |", cmd.run_explain(base.FakeGh(), reply_env(self.outputs(dict(item, IsSuppressed=True)))))
+        self.assertEqual(self.outputs(dict(item, blocksAtAnySeverity="true"))["blocks-any-severity"], "false")
+        self.assertEqual(self.outputs(finding())["blocks-any-severity"], "false")
 
     def test_hostile_evidence_is_inert(self):
         item = finding(Id="Rule`x`|<b>@team", Rule="<img src=x>", severity="Blocker\n| x |", File="src/<b>/@x.ts",

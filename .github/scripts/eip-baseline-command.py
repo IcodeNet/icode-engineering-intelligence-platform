@@ -112,6 +112,7 @@ DOC_BASE = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/
 DOC_URL = DOC_BASE + "docs/baseline-decisions.md"
 COMMANDS_DOC_URL = DOC_BASE + "docs/eip-commands.md"
 SUPPRESSIONS_DOC_URL = DOC_BASE + "docs/wiki/Policy-cookbook.md#suppressions-with-expiry"
+MODES_DOC_URL = DOC_BASE + "docs/wiki/Policy-cookbook.md#modes"
 CATALOGUE_PATH = Path(__file__).resolve().parent / "eip-rule-explanations.json"
 
 REJECTIONS = {
@@ -576,6 +577,7 @@ def explain_fields(finding, catalogue):
     status = _field(finding, "status", "Status")
     suppressed = _field(finding, "IsSuppressed", "isSuppressed")
     advisory = _field(finding, "advisoryOnly", "AdvisoryOnly")
+    blocks_any = _field(finding, "blocksAtAnySeverity", "BlocksAtAnySeverity")
     message = _field(finding, "Message", "message")
     return {
         "explain-key": explanation_key(finding, catalogue),
@@ -585,6 +587,8 @@ def explain_fields(finding, catalogue):
         "status": status if status in STATUSES else "",
         "suppressed": "true" if suppressed is True else "false",
         "advisory": {True: "true", False: "false"}.get(advisory, "") if isinstance(advisory, bool) else "",
+        # findings.json 1.7: present and true only for a finding of a PR hygiene rule in error mode.
+        "blocks-any-severity": "true" if blocks_any is True else "false",
         "message": sanitise_reason(message) if isinstance(message, str) else "",
     }
 
@@ -644,6 +648,8 @@ def render_explanation(values, catalogue):
         rows.append("| Gate | suppressed: it does not gate |")
     elif values.get("advisory") == "true":
         rows.append("| Gate | advisory only: it never gates |")
+    elif values.get("blocks-any-severity") == "true":
+        rows.append(f"| Gate | blocks at any severity: a PR hygiene rule in `error` mode ([Modes]({MODES_DOC_URL})) |")
     elif values.get("advisory") == "false":
         rows.append("| Gate | can gate, at or above `gate.failThreshold` |")
     message = sanitise_reason(values.get("message", ""))
@@ -684,6 +690,7 @@ def run_explain(gh, environ, catalogue=None):
         "line": environ.get("EIP_LINE", ""),
         "suppressed": environ.get("EIP_SUPPRESSED", ""),
         "advisory": environ.get("EIP_ADVISORY", ""),
+        "blocks-any-severity": environ.get("EIP_BLOCKS_ANY_SEVERITY", ""),
         "message": environ.get("EIP_MESSAGE", ""),
     }
     body = render_explanation(values, catalogue or load_catalogue())

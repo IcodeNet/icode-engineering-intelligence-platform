@@ -53,6 +53,8 @@ An example reply, for a synthetic finding on `acme-co/acme-orders-web`:
 
 The links in a real reply are full links to the pages of this repository; `…` shortens them here.
 
+The Gate row says how the finding counts towards the gate: `suppressed: it does not gate`, `advisory only: it never gates`, `can gate, at or above gate.failThreshold` (the lowest severity that fails the run), or, for a finding of a [PR hygiene rule in `error` mode](wiki/Policy-cookbook.md#modes) (`blocksAtAnySeverity: true` in `findings.json`), `blocks at any severity: a PR hygiene rule in error mode`.
+
 ### The rule catalogue
 
 The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to the script, so the reply comes from the EIP version that `eip-ref` pins. Each entry holds a title, what the rule checks, how to fix it, a docs path in this repository and the rule a policy suppression names.
