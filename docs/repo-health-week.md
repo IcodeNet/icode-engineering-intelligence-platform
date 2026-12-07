@@ -114,7 +114,9 @@ Since 1.5. A file check marked not applicable neither counts nor costs points in
 | `hygiene.private` | GitHub's `private` flag of the repository: `true`, `false`, or `null` when it could not be read (then every check applies under `default`) |
 | `hygiene.notApplicable` | Each check that was not applicable this week: `id`, `category`, `title` (the check's fixed title), `reason` (`private-repository` or `setting`, the input) and `explanation` (the reason in plain English, a fixed text). Empty when every check applies |
 
-`hygiene.checks` counts only the checks that apply. When no check applies, `hygiene.score` and `scores.hygiene.score` are `null`.
+`hygiene.checks` counts only the checks that apply, and `hygiene.skipped` the checks that could not run. When no check applies, `hygiene.score` and `scores.hygiene.score` are `null`.
+
+`history.hygieneDifferentSetupWeeks` counts the earlier weeks left out of the Repo hygiene average because they were scored with a different set of not applicable checks: a week document before 1.5 counts as none marked, and one whose list is malformed counts as different. `scores.hygiene.trend` uses only the weeks with the same set.
 
 ## History
 

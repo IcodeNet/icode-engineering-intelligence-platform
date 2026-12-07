@@ -133,11 +133,10 @@ class PublicAndPrivateTests(unittest.TestCase):
             path = pathlib.Path(tmp) / "snapshot.json"
             path.write_text(json.dumps(snap), encoding="utf-8")
             out = pathlib.Path(tmp) / "week.json"
-            result = run_cli("--flow-snapshot", str(path), "--week-json", str(out), "--details-dir", str(pathlib.Path(tmp) / "d"))
+            result = run_cli("--flow-snapshot", str(path), "--week-json", str(out))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("hygiene 75/100)", result.stdout.split("\n")[0])
             self.assertEqual(len(json.loads(out.read_text(encoding="utf-8"))["hygiene"]["notApplicable"]), 2)
-            self.assertFalse((pathlib.Path(tmp) / "d").exists(), "no detail file in flow mode")
             result = run_cli("--flow-snapshot", str(path), "--week-json", str(out), "--not-applicable", "none")
             self.assertIn("hygiene 69/100)", result.stdout.split("\n")[0])
             self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["settings"]["notApplicable"]["setting"], "none")
@@ -161,7 +160,8 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(doc["settings"]["notApplicable"]["checks"], ["security", "pinned"])
         self.assertEqual({n["reason"] for n in doc["hygiene"]["notApplicable"]}, {"setting"})
         section = report_module.hygiene_section(report, escape, "https://docs")
-        self.assertIn("lists the checks that do not apply here: `security`, `pinned`.", section)
+        self.assertIn("lists the checks that do not apply here: SECURITY.md present (`security`), Third-party actions pinned "
+                      "to full SHAs (`pinned`).", section)
         self.assertIn("| SECURITY.md present | not applicable | the workflow's `not-applicable` setting marks", section)
 
     def test_a_list_replaces_the_private_default(self):
@@ -181,9 +181,80 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(doc["hygiene"]["checks"], 0)
         self.assertEqual(len(doc["hygiene"]["notApplicable"]), 9)
         self.assertEqual(len(doc["headline"]), 3)
-        self.assertEqual(doc["headline"][2], "Repo hygiene is not scored this week: every file check is marked not applicable, "
-                                             "because the workflow's not-applicable setting says so.")
+        self.assertEqual(doc["headline"][2], "Repo hygiene is not scored this week: the team marked every file check not "
+                                             "applicable in the workflow's not-applicable setting.")
         self.assertIn("Repo hygiene: not scored, because no file check applies, 9 not applicable", text)
+
+
+class NoApplicableCheckTests(unittest.TestCase):
+    def test_skipped_and_not_applicable_checks_only_do_not_say_every_check_is_not_applicable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "acme-orders-web"
+            shutil.copytree(FIXTURE, repo)
+            shutil.rmtree(repo / ".github" / "workflows")  # the pinned actions check is then skipped
+            ids = tuple(i for i in report_module.NOT_APPLICABLE_IDS if i != "pinned")
+            report = report_module.build(repo, ids, False)
+        self.assertEqual(statuses(report)["pinned"], "skipped")
+        self.assertIsNone(report["score"])
+        doc = week(report)
+        self.assertEqual(doc["hygiene"]["skipped"], 1)
+        self.assertNotIn("every file check", doc["headline"][2])
+        self.assertTrue(doc["headline"][2].startswith("Repo hygiene is not scored this week: no file check applies; README, "))
+        self.assertEqual(len(doc["headline"]), 3)
+
+
+class TrendSetupTests(unittest.TestCase):
+    """Repo hygiene is compared only with earlier weeks scored over the same checks."""
+
+    def stored(self, version, marked):
+        doc = {"schemaVersion": version, "scores": {"hygiene": {"score": 69}}}
+        if marked is not None:
+            doc["hygiene"] = {"notApplicable": marked}
+        return flow.stored_values(doc)
+
+    def test_the_setup_of_a_stored_week(self):
+        self.assertEqual(self.stored("1.4", None)["hygieneSetup"], frozenset(), "before 1.5 no check could be marked")
+        self.assertEqual(self.stored("1.5", [])["hygieneSetup"], frozenset())
+        self.assertEqual(self.stored("1.5", [{"id": "license"}, {"id": "codeowners"}])["hygieneSetup"],
+                         frozenset({"license", "codeowners"}))
+        self.assertNotIn("hygieneSetup", self.stored("1.5", None))
+        self.assertNotIn("hygieneSetup", self.stored("1.5", [{"id": "<b>"}]))
+        self.assertNotIn("hygieneSetup", self.stored("1.6", "license"))
+
+    def fill(self, report, stored):
+        doc = week(report)
+        doc["history"] = {"available": True}
+        flow.fill_from_history(doc, stored)
+        return doc
+
+    def test_weeks_with_another_setup_are_left_out_of_the_hygiene_average(self):
+        old = self.stored("1.4", None)  # an earlier report, before 1.5: every check counted
+        same = self.stored("1.5", [{"id": "license"}, {"id": "codeowners"}])
+        unknown = self.stored("1.5", None)
+        stored = {1: dict(old, **{"scores.hygiene": 69}), 2: dict(same, **{"scores.hygiene": 80}),
+                  3: dict(unknown, **{"scores.hygiene": 10})}
+        doc = self.fill(report_module.build(FIXTURE, "default", True), stored)
+        trend = doc["scores"]["hygiene"]["trend"]
+        self.assertEqual((trend["average"], trend["averageWeeks"]), (80, 1))
+        self.assertEqual(doc["history"]["hygieneDifferentSetupWeeks"], 2)
+        public = self.fill(report_module.build(FIXTURE, "default", False), stored)
+        self.assertEqual((public["scores"]["hygiene"]["trend"]["average"], public["history"]["hygieneDifferentSetupWeeks"]), (69, 2))
+
+    def test_the_trend_note_says_how_many_weeks_were_left_out(self):
+        snap = tests.snapshot()[0]
+        report = report_module.build(FIXTURE, "default", True)
+        text, doc = report_module.flow_report(report, snap, flow.options_from(), history=tests.HISTORY)
+        # The fixture's earlier reports are before 1.5, so every check counted: none is compared with a private week.
+        self.assertEqual(doc["history"]["hygieneDifferentSetupWeeks"], 3)
+        self.assertIsNone(doc["scores"]["hygiene"]["trend"]["average"])
+        self.assertIn("The Repo hygiene average leaves out 3 earlier weeks scored with a different set of checks marked "
+                      "not applicable, so it compares like with like.", text)
+        self.assertEqual(len(doc["headline"]), 3)
+        public, public_doc = report_module.flow_report(report_module.build(FIXTURE, "default", False), snap, flow.options_from(),
+                                                       history=tests.HISTORY)
+        self.assertEqual(public_doc["history"]["hygieneDifferentSetupWeeks"], 0)
+        self.assertEqual(public_doc["scores"]["hygiene"]["trend"]["average"], 65)
+        self.assertNotIn("Repo hygiene average leaves out", public)
 
 
 class ScoreTests(unittest.TestCase):
@@ -235,16 +306,20 @@ class SectionAndHeadlineTests(unittest.TestCase):
         doc = week(report_module.build(FIXTURE, "default", True))
         self.assertEqual(len(doc["headline"]), 3)
         self.assertEqual(doc["headline"][2], "Repo hygiene is 75/100 (amber): 2 of 7 file checks fail, most in Documentation "
-                                             "(50/100); 2 more are not applicable, because the repository is private; the "
+                                             "(50/100); LICENSE and CODEOWNERS are not applicable, because the repository is private; the "
                                              "folded Repo hygiene section at the end lists them.")
         self.assertEqual(doc["headline"][2].count(". "), 0)
         passing = week(report_module.build(FIXTURE, ("license", "codeowners", "security", "pinned"), False))
-        self.assertEqual(passing["headline"][2], "Repo hygiene is 100/100 (green): all 5 file checks pass; 4 more are not "
-                                                 "applicable, because the workflow's not-applicable setting says so.")
+        self.assertEqual(passing["headline"][2], "Repo hygiene is 100/100 (green): all 5 file checks pass; LICENSE, CODEOWNERS, "
+                                                 "SECURITY.md and the pinned actions check are not applicable, because the team "
+                                                 "marked them not applicable in the workflow's not-applicable setting.")
         one = week(report_module.build(FIXTURE, ("license",), False))
-        self.assertIn("; 1 more is not applicable, because", one["headline"][2])
+        self.assertIn("; LICENSE is not applicable, because the team marked it not applicable", one["headline"][2])
         markdown = flow.headline(passing, markdown=True, escape=escape)[2]
-        self.assertIn("the workflow's `not-applicable` setting says so", markdown)
+        self.assertIn("in the workflow's `not-applicable` setting.", markdown)
+        for doc in (passing, one, week(report_module.build(FIXTURE, report_module.NOT_APPLICABLE_IDS, False))):
+            self.assertEqual(len(doc["headline"]), 3)
+            self.assertEqual(doc["headline"][2].count(". "), 0, "one sentence")
 
     def test_a_hostile_file_name_is_cut_and_escaped_in_the_folded_section(self):
         with tempfile.TemporaryDirectory() as tmp:

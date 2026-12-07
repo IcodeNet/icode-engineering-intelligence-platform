@@ -186,7 +186,7 @@ NOT_APPLICABLE_REASONS = {
 PRIVATE_WHY = {
     "license": "a licence tells people outside the team how they may reuse the code, and only people with access can see it",
     "codeowners": "a CODEOWNERS file names who must review each part of the code, which matters most when outsiders "
-                  "can propose changes",
+                  "can propose changes; in a private team it matters only if branch rules require a code owner's review",
 }
 
 
@@ -348,55 +348,73 @@ def hygiene_summary(report):
     if score is None:
         text = "Repo hygiene: not scored, because no file check applies"
     else:
-        light = "green" if score >= 80 else "amber" if score >= 50 else "red"
-        text = "Repo hygiene {}/100 ({}): {} of {} file checks fail".format(score, light, failing, len(applies))
+        text = "Repo hygiene {}/100 ({}): {} of {} file checks fail".format(score, score_light(score), failing, len(applies))
     if marked:
         text += ", {} not applicable".format(marked)
     return text + " (select to open each check)"
+
+
+def score_light(score):
+    return None if score is None else ("green" if score >= 80 else "amber" if score >= 50 else "red")
+
+
+def setting_line(report):
+    """One sentence on which checks apply: the setting, or the private flag under the default setting. Each check the
+    setting lists is named by its title and its id, both fixed text."""
+    titles = {c["id"]: c["title"] for cat in report["categories"] for c in cat["checks"]}
+    setting = report.get("notApplicableSetting", "default")
+    if setting == "list":
+        return "The workflow's `not-applicable` setting lists the checks that do not apply here: {}.".format(
+            ", ".join("{} (`{}`)".format(titles.get(cid, cid), cid) for cid in report.get("notApplicableChecks", [])))
+    if setting == "none":
+        return "The workflow's `not-applicable` setting is `none`, so every check applies."
+    private = report.get("private")
+    if private is True:
+        return "GitHub reports this repository as private, so LICENSE and CODEOWNERS are not applicable by EIP's default."
+    if private is False:
+        return "GitHub reports this repository as public, so every check applies."
+    return "Whether the repository is private could not be read this week, so every check applies."
+
+
+def detail_cell(check, escape):
+    """A check's detail for the table: the fixed reason of a not applicable check, or the detail cut to MAX_DETAIL
+    characters and escaped, because it can name files in the repository (untrusted text)."""
+    text = check["detail"]
+    if check["status"] != "not-applicable":
+        text = escape(text if len(text) <= MAX_DETAIL else text[:MAX_DETAIL - 1] + "\u2026")
+    return text.replace("|", "/")
+
+
+def category_tables(report, escape):
+    lines = []
+    for category in report["categories"]:
+        lines += [f"### {category['name']}: {score_text(category['score'])}", "",
+                  "| Check | Result | Detail |", "| --- | --- | --- |"]
+        lines += [f"| {c['title']} | {MARK[c['status']]} | {detail_cell(c, escape)} |" for c in category["checks"]]
+        lines.append("")
+    return lines
 
 
 def hygiene_section(report, escape, docs_url, marks=None):
     """The file checks behind Repo hygiene as a folded section at the end of the issue. Each check's detail can hold
     file names from the repository, so it is shortened and escaped; every other word is fixed text."""
     marks = marks or {}
-    score = report["score"]
-    light = None if score is None else ("green" if score >= 80 else "amber" if score >= 50 else "red")
+    light = score_light(report["score"])
     lines = ["## Repo hygiene", "", "<details><summary>{}{}</summary>".format(
         (marks[light] + " ") if light in marks else "", hygiene_summary(report)), "",
         "Whether the repository has its basic files and safe settings. Every check runs on the checked-out files only, "
         "with no AI. CI stands for continuous integration: the automatic build and test runs, here the workflows in "
         "`.github/workflows`. A full SHA is the 40-character commit id that fixes the exact code a third-party action runs. "
-        "TODO and FIXME are notes left in the code to mark unfinished work.", ""]
-    private = report.get("private")
-    setting = report.get("notApplicableSetting", "default")
-    if setting == "list":
-        lines.append("The workflow's `not-applicable` setting lists the checks that do not apply here: {}.".format(
-            ", ".join("`{}`".format(cid) for cid in report.get("notApplicableChecks", []))))
-    elif setting == "none":
-        lines.append("The workflow's `not-applicable` setting is `none`, so every check applies.")
-    elif private is True:
-        lines.append("GitHub reports this repository as private, so LICENSE and CODEOWNERS are not applicable by EIP's default.")
-    elif private is False:
-        lines.append("GitHub reports this repository as public, so every check applies.")
-    else:
-        lines.append("Whether the repository is private could not be read this week, so every check applies.")
-    lines += ["A check marked not applicable neither counts nor costs points. To change which checks apply, set the "
-              "workflow's `not-applicable` input; see [not applicable checks]({}#not-applicable-checks).".format(docs_url), "",
-              "| Category | Score |", "| --- | --- |"]
+        "TODO and FIXME are notes left in the code to mark unfinished work.", "",
+        setting_line(report),
+        "A check marked not applicable neither counts nor costs points. To change which checks apply, set the "
+        "workflow's `not-applicable` input; see [not applicable checks]({}#not-applicable-checks).".format(docs_url), "",
+        "| Category | Score |", "| --- | --- |"]
     lines += [f"| {c['name']} | {score_text(c['score'])} |" for c in report["categories"]]
     lines += ["", "Repo hygiene is the mean of these category scores, {}. A category score is the share of its checks "
               "that pass, counting only the checks that apply; a category where no check applies has no score and is "
-              "left out of the mean.".format(score_text(score)), ""]
-    for category in report["categories"]:
-        lines += [f"### {category['name']}: {score_text(category['score'])}", "",
-                  "| Check | Result | Detail |", "| --- | --- | --- |"]
-        for c in category["checks"]:
-            text = c["detail"]
-            if c["status"] != "not-applicable":  # the detail can name files in the repository: untrusted text
-                text = text if len(text) <= MAX_DETAIL else text[:MAX_DETAIL - 1] + "\u2026"
-                text = escape(text)
-            lines.append(f"| {c['title']} | {MARK[c['status']]} | {text.replace('|', '/')} |")
-        lines.append("")
+              "left out of the mean.".format(score_text(report["score"])), ""]
+    lines += category_tables(report, escape)
     lines += ["</details>", ""]
     return "\n".join(lines)
 
@@ -431,6 +449,8 @@ def main(argv):
     parser.add_argument("--history", help="with --flow-snapshot: the earlier report issues that delivery_flow.py history saved")
     parser.add_argument("--issue-label", default="repo-health", help="the label the earlier report issues carry (default repo-health)")
     args = parser.parse_args(argv[1:])
+    if args.details_dir and args.flow_snapshot is not None:
+        parser.error("--details-dir is not used with --flow-snapshot: the file checks are in the folded Repo hygiene section")
     try:
         root = pathlib.Path(args.repo).resolve()
         if args.flow_snapshot is not None and args.format == "markdown":

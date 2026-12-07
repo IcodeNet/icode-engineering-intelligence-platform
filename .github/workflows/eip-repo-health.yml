@@ -309,7 +309,6 @@ jobs:
           extra=()
           [[ "${EXCLUDE_AUTHOR_REVIEWS}" == "true" ]] && extra+=(--exclude-author-reviews)
           python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" \
-            --details-dir "${REPO_HEALTH_DETAILS_DIR}" \
             --flow-snapshot "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json" \
             --week-json "${RUNNER_TEMP}/eip-repo-health/repo-health-week.json" \
             --history "${RUNNER_TEMP}/eip-repo-health-history/issues.json" --issue-label "${ISSUE_LABEL}" \

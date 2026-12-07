@@ -346,6 +346,7 @@
   "history": {
     "apiCalls": 1,
     "available": true,
+    "hygieneDifferentSetupWeeks": 0,
     "label": "repo-health",
     "listed": 11,
     "reason": null,
@@ -424,6 +425,7 @@
     "notApplicable": [],
     "private": false,
     "score": 69,
+    "skipped": 0,
     "weakest": {
       "id": "documentation",
       "name": "Documentation",

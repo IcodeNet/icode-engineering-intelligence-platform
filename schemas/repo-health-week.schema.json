@@ -1901,6 +1901,10 @@
           "description": "File checks that failed.",
           "type": "integer"
         },
+        "skipped": {
+          "description": "Since 1.5. File checks that could not run (skipped), for example the pinned actions check when there are no workflows.",
+          "type": "integer"
+        },
         "categories": {
           "description": "Category scores.",
           "type": "array",
@@ -2100,6 +2104,10 @@
             "integer",
             "null"
           ]
+        },
+        "hygieneDifferentSetupWeeks": {
+          "description": "Since 1.5. The earlier weeks whose Repo hygiene score is left out of its 4-week average, because they were scored with a different set of checks marked not applicable (a document before 1.5 counts as none marked; a malformed list counts as different).",
+          "type": "integer"
         }
       }
     },
@@ -2125,7 +2133,7 @@
           ]
         },
         "listCap": {
-          "description": "The most entries kept in each list of pull requests and failing workflows: 20, or fewer (10, 5, 3 or 0) when long titles would take the issue body over its size budget.",
+          "description": "The most entries kept in each list of pull requests and failing workflows: 20, or fewer (10, 5, 3, 2, 1 or 0) when long titles would take the issue body over its size budget.",
           "type": "integer"
         },
         "apiCalls": {

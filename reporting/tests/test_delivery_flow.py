@@ -566,7 +566,7 @@ class RenderTests(unittest.TestCase):
             week_file = pathlib.Path(tmp) / "out" / "week.json"
             details = pathlib.Path(tmp) / "details"
             result = subprocess.run([sys.executable, "-I", str(REPO_HEALTH / "default_report.py"), "--repo", str(HYGIENE_FIXTURE),
-                                     "--details-dir", str(details), "--flow-snapshot", str(snap), "--week-json", str(week_file),
+                                     "--flow-snapshot", str(snap), "--week-json", str(week_file),
                                      "--stuck-after-days", "7", "--exclude-author-reviews"],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -574,8 +574,15 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(written, flow.read_hidden_block(result.stdout))
             self.assertEqual(written["settings"]["stuckAfterDays"], 7)
             self.assertIs(written["settings"]["excludeAuthorReviews"], True)
-            # The file checks sit in the folded Repo hygiene section of the body, so no detail comment is posted.
-            self.assertEqual(list(details.glob("*.md")), [])
+            # The file checks sit in the folded Repo hygiene section of the body, so no detail comment is posted, and
+            # --details-dir is refused together with --flow-snapshot.
+            self.assertFalse(details.exists())
+            refused = subprocess.run([sys.executable, "-I", str(REPO_HEALTH / "default_report.py"), "--repo", str(HYGIENE_FIXTURE),
+                                      "--details-dir", str(details), "--flow-snapshot", str(snap)],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(refused.returncode, 2)
+            self.assertEqual(refused.stdout, "")
+            self.assertFalse(details.exists())
             self.assertIn("<details><summary>", result.stdout.split("## Repo hygiene")[1])
 
     def test_a_missing_snapshot_file_still_exits_zero(self):

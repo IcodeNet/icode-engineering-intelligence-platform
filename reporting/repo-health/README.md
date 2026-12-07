@@ -85,7 +85,7 @@ The [recommended actions](#recommended-actions) come right after the headline, a
 3. **Quality and stability.** The share of CI runs that passed first time, on the default branch and on pull requests; flaky runs (passed only after a failed attempt); reverts merged; new EIP findings; and EIP findings fixed on the default branch, each with its 4-week average and direction, folded lists that link each run and pull request, and the points the section took off Delivery health. See [Quality and stability](#quality-and-stability).
 4. **Repeated issues and hotspots.** Information only; see [Repeated issues and hotspots](#repeated-issues-and-hotspots).
 5. **How the scores are worked out.** This week's deductions in words, and the fixed rules in a folded table.
-6. **Repo hygiene.** Folded, so it takes one line until it is opened: that line gives the Repo hygiene score, its traffic light, how many file checks fail and how many are not applicable. Opened, it shows the category scores and every file check with its result and detail.
+6. **Repo hygiene.** Folded, so it takes one line until it is opened: that line gives the Repo hygiene score, its traffic light, how many file checks fail and how many are not applicable. Opened, it shows the category scores and every file check with its result and detail. A detail can name files in the repository, so it is cut to 200 characters and escaped (shown as plain text, so it cannot add links or formatting).
 7. A hidden block with [the week's numbers](#the-weeks-numbers-json). GitHub does not show it.
 
 The file checks are not posted as comments. For the same repository if it were private, the folded section reads as below when opened; closed, only its summary line shows: "🟡 Repo hygiene 75/100 (amber): 2 of 7 file checks fail, 2 not applicable". LICENSE and CODEOWNERS are not applicable there, so Documentation scores 1 of its 2 remaining checks, 50/100, and Repo hygiene is (50 + 50 + 100 + 100) / 4 = 75/100.
@@ -115,7 +115,7 @@ Repo hygiene is the mean of these category scores, 75/100. A category score is t
 | --- | --- | --- |
 | README present | pass | found |
 | LICENSE present | not applicable | the repository is private, so by EIP's default this file is not needed: a licence tells people outside the team how they may reuse the code, and only people with access can see it |
-| CODEOWNERS present | not applicable | the repository is private, so by EIP's default this file is not needed: a CODEOWNERS file names who must review each part of the code, which matters most when outsiders can propose changes |
+| CODEOWNERS present | not applicable | the repository is private, so by EIP's default this file is not needed: a CODEOWNERS file names who must review each part of the code, which matters most when outsiders can propose changes; in a private team it matters only if branch rules require a code owner's review |
 | SECURITY.md present | FAIL | none of: SECURITY.md, .github/SECURITY.md |
 
 ### CI: 50/100
@@ -227,6 +227,10 @@ For example, a private repository that also has no need for a SECURITY.md:
       eip-ref: <sha>
       not-applicable: license,codeowners,security
 ```
+
+The third headline sentence names the checks that are not applicable and why, for example "LICENSE and CODEOWNERS are not applicable, because the repository is private".
+
+**The first run in a private repository.** With the default, a private repository's Repo hygiene score rises from its first run when LICENSE or CODEOWNERS is missing. Set `not-applicable: none` to keep scoring every check. The 4-week average of Repo hygiene leaves out earlier weeks scored with a different set of not applicable checks (a report from before this setting existed counts as none marked), so the direction compares like with like; the note under the score table says how many weeks it left out.
 
 The week's numbers record the setting (`settings.notApplicable`), the private flag (`hygiene.private`) and each check that was not applicable with its reason (`hygiene.notApplicable`); see [The repo health week document](../../docs/repo-health-week.md).
 
