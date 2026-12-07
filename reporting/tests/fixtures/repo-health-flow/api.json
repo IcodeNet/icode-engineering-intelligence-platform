@@ -2070,12 +2070,12 @@
    "baseline.json": {
     "branch": "main",
     "fingerprints": [
-     "v2-aaaaaaaaaaaaaaaa",
-     "v2-bbbbbbbbbbbbbbbb",
-     "v2-cccccccccccccccc",
-     "v2-dddddddddddddddd",
-     "v2-eeeeeeeeeeeeeeee",
-     "v2-ffffffffffffffff"
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "cccccccccccccccccccccccccccccccc",
+     "dddddddddddddddddddddddddddddddd",
+     "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "ffffffffffffffffffffffffffffffff"
     ],
     "kind": "eip-baseline",
     "repository": "acme-co/acme-orders-web",
@@ -2089,11 +2089,11 @@
    "baseline.json": {
     "branch": "main",
     "fingerprints": [
-     "v2-cccccccccccccccc",
-     "v2-dddddddddddddddd",
-     "v2-eeeeeeeeeeeeeeee",
-     "v2-ffffffffffffffff",
-     "v2-gggggggggggggggg"
+     "cccccccccccccccccccccccccccccccc",
+     "dddddddddddddddddddddddddddddddd",
+     "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "ffffffffffffffffffffffffffffffff",
+     "11111111111111111111111111111111"
     ],
     "kind": "eip-baseline",
     "repository": "acme-co/acme-orders-web",

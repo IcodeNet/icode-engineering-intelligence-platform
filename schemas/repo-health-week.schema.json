@@ -939,7 +939,7 @@
           }
         },
         "findingsFixed": {
-          "description": "Since 1.3. EIP findings fixed on the whole default branch this week: the fingerprints (codes that identify one finding each) in the default branch's own baseline, the <prefix>-baseline artefact that the EIP review saves on each push to the default branch, from before the week started that are gone from the newest one. Information only: it takes no points. A finding also leaves the baseline when its file is deleted, it is suppressed, its rule is turned off or an EIP upgrade changes its fingerprint.",
+          "description": "Since 1.3. EIP findings fixed on the whole default branch this week: the fingerprints (codes that identify one finding each) in the default branch's own baseline, the <prefix>-baseline artefact that the EIP review saves on each push to the default branch, from before the week started that are gone from the newest one. Information only: it takes no points. A fingerprint is made from the finding's rule, file and message, so a finding also leaves the baseline when its file is deleted, it is suppressed, its rule is turned off or an EIP upgrade changes its fingerprint, and it counts once as fixed and once as added when its file is renamed or moved or its message changes.",
           "type": [
             "object",
             "null"

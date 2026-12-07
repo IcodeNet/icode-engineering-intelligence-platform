@@ -453,7 +453,7 @@ class ScoreAndHeadlineTests(unittest.TestCase):
     def test_three_headline_sentences(self):
         first, second, third = week()["headline"]
         self.assertTrue(first.startswith("Delivery health is 58/100 (amber): 3 pull requests merged in the last 7 days"))
-        self.assertIn("(the 4-week average is 1, so this is up)", first)
+        self.assertIn("(the 4-week average is 1 a week, so this is up)", first)
         self.assertTrue(first.endswith(" publishes; quality and stability took 10 points off: 1 revert merged and 4 new EIP "
                                        "findings."))
         self.assertEqual(first.count(". "), 0, "the quality clause keeps the headline at three sentences")

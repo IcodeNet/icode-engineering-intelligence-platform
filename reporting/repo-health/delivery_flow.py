@@ -108,13 +108,13 @@ HISTORY_VALUES = (
     ("repeated.rework.ratePercent", ("repeated", "rework", "ratePercent", "thisWeek"), 100, ("repeated", "rework", "partial")),
 )
 HISTORY_SKIPS = {
-    "not-an-issue": "a pull request or a malformed entry, not an issue",
+    "not-an-issue": "not an issue (a pull request or a malformed entry)",
     "not-the-workflow": "not opened by `github-actions[bot]`, the account the workflow opens its issues as",
     "no-label": "without the report's label",
     "no-block": "without exactly one readable block of weekly numbers",
     "schema-version": "not weekly numbers of version 1 (the `eip-repo-health-week` schema)",
     "other-repository": "weekly numbers of another repository",
-    "time-mismatch": "weekly numbers not dated within the day before the issue was opened",
+    "time-mismatch": "weekly numbers not dated from a day before to 10 minutes after the issue was opened",
     "same-week": "an earlier report of this same week",
     "outside-the-weeks": "not 1 to 4 weeks old (give or take 36 hours)",
     "duplicate": "a second report for a week that already has one closer to a whole number of weeks old",
@@ -124,8 +124,8 @@ HISTORY_SKIPS = {
 # are those of .github/scripts/fetch-baseline.sh, which reads the same artefact for pull request reviews.
 BASELINE_ARCHIVE_CAP = 10 * 1024 * 1024  # bytes of the zipped artefact
 BASELINE_CAP = 5 * 1024 * 1024  # bytes of baseline.json inside it
-MAX_FINGERPRINTS = 200000
-MAX_FINGERPRINT = 200  # characters of one fingerprint
+MAX_FINGERPRINTS = 200000  # EIP's own cap, far above any real baseline, so a hostile archive cannot fill the memory
+FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{32}$")  # a v2 fingerprint: 32 lowercase hex characters (FingerprintHelper.cs)
 BASELINE_EVENTS = {"push", "workflow_dispatch", "schedule"}
 BASELINE_CALLS = 5  # one list page, two run records, two downloads
 DEFAULT_REVIEW_PREFIX = "eip"
@@ -789,7 +789,7 @@ def read_baseline(api, repo, artefact, branch):
     """The set of fingerprints in one zipped baseline.json of the default branch. Raises ValueError when the artefact
     cannot be read safely: the same zip checks as the review results (exactly one member, baseline.json, not a link,
     within its size cap), then kind eip-baseline, schema version 1, the repository and branch it names (when it names
-    them) and a list of short text fingerprints. Only the fingerprints are held, and only in memory: the snapshot keeps
+    them) and a list of v2 fingerprints (32 lowercase hex characters each). Only the fingerprints are held, and only in memory: the snapshot keeps
     their counts."""
     if artefact["size"] > BASELINE_ARCHIVE_CAP:
         raise ValueError("too large")
@@ -809,7 +809,7 @@ def read_baseline(api, repo, artefact, branch):
         raise ValueError("another repository or branch")
     prints = data.get("fingerprints")
     if (not isinstance(prints, list) or len(prints) > MAX_FINGERPRINTS
-            or not all(isinstance(f, str) and 0 < len(f) <= MAX_FINGERPRINT for f in prints)):
+            or not all(isinstance(f, str) and FINGERPRINT_PATTERN.match(f) for f in prints)):
         raise ValueError("no list of fingerprints")
     return set(prints)
 
@@ -860,7 +860,11 @@ def baseline_change(api, repo, name, branch, repo_id, now):
         return out
     workflows = set()
     for artefact in {start["id"]: start, end["id"]: end}.values():
-        run = api.get("repos/{}/actions/runs/{}".format(repo, artefact["runId"]))
+        try:
+            run = api.get("repos/{}/actions/runs/{}".format(repo, artefact["runId"]))
+        except FetchError:
+            out["status"] = "run-unreadable"
+            return out
         head = run.get("head_repository") if isinstance(run, dict) and isinstance(run.get("head_repository"), dict) else {}
         if (not isinstance(run, dict) or run.get("event") not in BASELINE_EVENTS or run.get("head_branch") != branch
                 or whole(head.get("id"), 1, 10 ** 15) != repo_id or whole(run.get("workflow_id"), 1, 10 ** 15) is None):
@@ -873,7 +877,7 @@ def baseline_change(api, repo, name, branch, repo_id, now):
     try:
         before = read_baseline(api, repo, start, branch)
         after = before if end["id"] == start["id"] else read_baseline(api, repo, end, branch)
-    except ValueError:
+    except (ValueError, FetchError):
         out["status"] = "unreadable"
         return out
     out.update(status="read", fixed=len(before - after), added=len(after - before),
@@ -1734,9 +1738,16 @@ BASELINE_REASONS = {
                   "this repository, so it is not read"),
     "different-workflows": ("the `{artifact}` artefacts of the start and the end of the week come from different workflow "
                             "files, so they may not have used the same settings and are not compared"),
-    "unreadable": ("a `{artifact}` artefact could not be read safely (too large, not a zip with exactly one baseline.json, "
-                   "not an EIP baseline of version 1, or for another repository or branch)"),
+    "run-unreadable": ("the run that saved a `{artifact}` artefact could not be read, so it cannot be checked that the "
+                       "artefact came from the default branch"),
+    "unreadable": ("a `{artifact}` artefact could not be downloaded or read safely (too large, not a zip with exactly one baseline.json, "
+                   "not an EIP baseline of version 1, for another repository or branch, or with a fingerprint that is not 32 hexadecimal characters)"),
 }
+
+
+CAVEAT = ("A fingerprint is made from the finding's rule, its file and its message, so a finding also leaves the baseline "
+          "when its file is deleted, it is suppressed, its rule is turned off or an EIP upgrade changes its fingerprint, "
+          "and it counts once as fixed and once as added when its file is renamed or moved or its message changes")
 
 
 def findings_fixed(raw, server, repo, weeks):
@@ -2068,7 +2079,7 @@ def headline(doc, markdown, escape=None):
         count = int(merged["thisWeek"] or 0)
         trend = ""
         if merged["average"] is not None:
-            trend = " (the 4-week average is {}, so this is {})".format(
+            trend = " (the 4-week average is {} a week, so this is {})".format(
                 value_text(merged["average"], "count"), {"up": "up", "down": "down", "steady": "about the same", "none": "not comparable"}[merged["direction"]])
         if count:
             cycle = flow["cycleTimeHours"]["total"]["thisWeek"]
@@ -2127,7 +2138,7 @@ def headline(doc, markdown, escape=None):
 
 def score_trend(score):
     """The traffic light, and how the score compares with its 4-week average when earlier weekly reports were found,
-    for example "amber, down from a 4-week average of 80"."""
+    for example "amber, down from its 4-week average of 80"."""
     name = light(score.get("score"))
     trend = score.get("trend") or {}
     if trend.get("average") is None or score.get("score") is None:
@@ -2135,7 +2146,7 @@ def score_trend(score):
     average = value_text(trend["average"], "count")
     if trend["direction"] == "steady":
         return "{}, about the same as its 4-week average of {}".format(name, average)
-    return "{}, {} from a 4-week average of {}".format(name, trend["direction"], average)
+    return "{}, {} from its 4-week average of {}".format(name, trend["direction"], average)
 
 
 def light_text(score):
@@ -2339,7 +2350,7 @@ def score_average(m):
     if m["average"] is None:
         return "no earlier weekly report"
     text = "{}/100".format(value_text(m["average"], "count"))
-    return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 weeks found)".format(text, m["averageWeeks"])
+    return text if m["averageWeeks"] == AVERAGE_WEEKS else "{} ({} of 4 earlier weekly reports found)".format(text, m["averageWeeks"])
 
 
 def render_history(doc, w, escape, docs_url):
@@ -2353,10 +2364,12 @@ def render_history(doc, w, escape, docs_url):
     if not h.get("available"):
         return [about + " Not available this week: {}.".format(escape(h.get("reason") or "the earlier weekly reports were not read")), ""]
     found = []
+    missing = ("no report in the newest {} issues with the label".format(HISTORY_PAGE) if h["listed"] >= HISTORY_PAGE
+               else "no report found")
     for week in h["weeks"]:
         ago = "1 week ago" if week["weeksAgo"] == 1 else "{} weeks ago".format(week["weeksAgo"])
         found.append("{}: {}".format(ago, w.link("#{}".format(week["issue"]["number"]), week["issue"]["url"])
-                                     if week["found"] else "no report found"))
+                                     if week["found"] else missing))
     text = about + " Earlier weeks: " + "; ".join(found) + "."
     if h["skipped"]:
         text += " Of the {} listed, {} not used: {}.".format(
@@ -2419,12 +2432,15 @@ def render_quality(doc, w, escape, docs_url):
         lines.append("| New EIP findings | {} | | | {} |".format(na, meaning))
     fixed = q.get("findingsFixed") or {}
     meaning = ("Findings that were in the default branch's baseline at the start of the week and are gone from it at the end. "
-               "The baseline lists every finding of a whole-repository EIP review, by fingerprint (a code that identifies "
-               "one finding). Higher is better.")
+               "The baseline lists every finding of a whole-repository EIP review, by fingerprint (a code made from the "
+               "finding's rule, file and message). Moving or renaming a file, or a change to a finding's message, counts "
+               "that finding once as fixed and once as added. Higher is better.")
     m = fixed.get("fixed")
     if fixed.get("available"):
+        building = m["average"] is None  # earlier weeks come only from the stored weekly reports
         lines.append("| EIP findings fixed on the default branch | {} | {} | {} | {} |".format(
-            value_text(m["thisWeek"], "count"), weekly(m), arrow(m), meaning))
+            value_text(m["thisWeek"], "count"), "builds up from the weekly reports" if building else weekly(m),
+            "none yet" if building else arrow(m), meaning))
     else:
         lines.append("| EIP findings fixed on the default branch | {} | | | {} |".format(na, meaning))
     lines.append("")
@@ -2469,13 +2485,11 @@ def render_quality(doc, w, escape, docs_url):
         else:
             notes.append("**EIP findings fixed** compare the default branch's baseline (the `{}` artefact, which the EIP review "
                          "saves on each push to the default branch) from before the week started, {} UTC ({}, {}), with the "
-                         "newest, {} UTC ({}, {}): {} gone and {} added. A finding also leaves the baseline when its file is "
-                         "deleted, it is suppressed, its rule is turned off, or an EIP upgrade changes its fingerprint; "
-                         "information only, it takes no points.".format(
+                         "newest, {} UTC ({}, {}): {} gone and {} added. {}. Information only: it takes no points.".format(
                              fixed["artifact"], start["at"].replace("T", " ")[:16], w.link("its run", start["run"]["url"]),
                              plural(start["count"], "finding"), end["at"].replace("T", " ")[:16],
                              w.link("its run", end["run"]["url"]), plural(end["count"], "finding"), fixed["fixed"]["thisWeek"],
-                             fixed["added"]))
+                             fixed["added"], CAVEAT))
     else:
         notes.append("**EIP findings fixed on the default branch:** not available: {}. A pull request's own review cannot "
                      "count them: it checks only the files it touched.".format(fixed.get("reason") or "not collected"))

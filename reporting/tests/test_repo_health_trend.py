@@ -87,9 +87,10 @@ class StoredWeeksTests(unittest.TestCase):
         body, doc = render(history=HISTORY)
         head = body.split("## Delivery flow")[0]
         self.assertEqual(len(doc["headline"]), 3)
-        self.assertTrue(doc["headline"][0].startswith("Delivery health is 58/100 (amber, down from a 4-week average of 73): "))
+        self.assertTrue(doc["headline"][0].startswith("Delivery health is 58/100 (amber, down from its 4-week average of 73): "))
+        self.assertIn("(the 4-week average is 1 a week, so this is up)", doc["headline"][0])
         self.assertTrue(doc["headline"][2].startswith("Repo hygiene is 69/100 (amber, about the same as its 4-week average of 65): "))
-        self.assertIn("| Delivery health | \U0001F7E1 58/100 (amber) | 73/100 (3 of 4 weeks found) | ↓ down (worse) |", head)
+        self.assertIn("| Delivery health | \U0001F7E1 58/100 (amber) | 73/100 (3 of 4 earlier weekly reports found) | ↓ down (worse) |", head)
         self.assertIn("3 weeks ago: no report found", head)
         self.assertIn("1 week ago: [#70](https://github.com/acme-co/acme-orders-web/issues/70)", head)
         self.assertIn("1 not opened by `github-actions[bot]`", head)
@@ -101,6 +102,13 @@ class StoredWeeksTests(unittest.TestCase):
             self.assertNotIn(text, visible)
             self.assertNotIn(text, json.dumps(doc))
         self.assertNotIn("forged", json.dumps(doc), "issue links are built from the number, never taken from html_url")
+
+    def test_a_full_page_says_the_missing_week_is_not_in_the_newest_issues(self):
+        page = [issue(70)] + [dict(issue(62), number=200 + i) for i in range(29)]  # 29 bot issues without the label
+        body, doc = render(history=page)
+        self.assertEqual(doc["history"]["listed"], 30)
+        self.assertIn("2 weeks ago: no report in the newest 30 issues with the label", body)
+        self.assertIn("3 weeks ago: no report found", render(history=HISTORY)[0])
 
     def test_a_forged_report_never_moves_a_number(self):
         forged = [issue(69)]
@@ -310,7 +318,7 @@ class FindingsFixedTests(unittest.TestCase):
         raw = snap["quality"]["baseline"]
         self.assertEqual((raw["status"], raw["fixed"], raw["added"]), ("read", 2, 1))
         self.assertEqual((raw["start"]["artifactId"], raw["end"]["artifactId"]), (6540, 6550))
-        self.assertNotIn("v2-", json.dumps(snap), "only counts are kept, never the fingerprints")
+        self.assertNotIn("a" * 32, json.dumps(snap), "only counts are kept, never the fingerprints")
         for refused in (6560, 6555, 6530, 6520):  # a pull request branch, a fork's main, older, expired
             self.assertNotIn(zip_path(refused), gh.paths)
         self.assertIn(run_path(9540), gh.paths)
@@ -355,6 +363,19 @@ class FindingsFixedTests(unittest.TestCase):
         status, fixed, _ = self.baseline(**{run_path(9540): dict(API[run_path(9540)], workflow_id=8)})
         self.assertEqual(status, "different-workflows")
 
+    def test_a_run_or_download_that_fails_is_reported_and_never_stops_the_report(self):
+        for path, status in ((run_path(9540), "run-unreadable"), (run_path(9550), "run-unreadable"), (zip_path(6550), "unreadable")):
+            with self.subTest(path=path):
+                api = copy.deepcopy(API)
+                del api[path]
+                snap = snapshot(gh=FakeGh(api))[0]
+                self.assertIsNone(snap["error"])
+                self.assertEqual(snap["quality"]["baseline"]["status"], status)
+                self.assertEqual(snap["pulls"], snapshot()[0]["pulls"], "the pull request detail is still read")
+                fixed = week(snap)["quality"]["findingsFixed"]
+                self.assertFalse(fixed["available"])
+        self.assertIn("could not be read, so it cannot be checked", flow.BASELINE_REASONS["run-unreadable"])
+
     def test_unsafe_archives_are_refused(self):
         good = API[zip_path(6550)]["__zip__"]["baseline.json"]
         cases = {
@@ -365,7 +386,9 @@ class FindingsFixedTests(unittest.TestCase):
             "version 2": {"__zip__": {"baseline.json": dict(good, schemaVersion="2.0")}},
             "another repository": {"__zip__": {"baseline.json": dict(good, repository="acme-co/other")}},
             "another branch": {"__zip__": {"baseline.json": dict(good, branch="develop")}},
-            "a long fingerprint": {"__zip__": {"baseline.json": dict(good, fingerprints=["x" * 201])}},
+            "a long fingerprint": {"__zip__": {"baseline.json": dict(good, fingerprints=["a" * 33])}},
+            "not a v2 fingerprint": {"__zip__": {"baseline.json": dict(good, fingerprints=["v2-" + "a" * 29])}},
+            "upper case": {"__zip__": {"baseline.json": dict(good, fingerprints=["A" * 32])}},
             "a number as fingerprint": {"__zip__": {"baseline.json": dict(good, fingerprints=[7])}},
             "NaN": {"__zip__": {"baseline.json": json.dumps(good).replace('"kind"', '"x": NaN, "kind"')}},
         }
