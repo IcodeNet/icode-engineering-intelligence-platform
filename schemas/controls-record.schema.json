@@ -31,23 +31,22 @@
       "pattern": "^1\\.[0-9]+$"
     },
     "control": {
-      "description": "The setting box that was ticked, without its target: ai-enabled (AI review), gate-advisory (EIP check advisory), gate-new-findings-only (gate only on new findings) or dashboard-details (finding details in the dashboard record).",
+      "description": "The setting box that was ticked, without its target: ai-enabled (AI review on or off), gate-advisory (EIP check advisory), gate-new-findings-only (gate only on new findings), dashboard-details (finding details in the dashboard record), ai-provider (the AI provider), ai-model (the AI model) or ai-max-cost (the hard cost stop per run).",
       "type": "string",
-      "pattern": "^(ai-enabled|gate-advisory|gate-new-findings-only|dashboard-details)$"
+      "pattern": "^(ai-enabled|gate-advisory|gate-new-findings-only|dashboard-details|ai-provider|ai-model|ai-max-cost)$"
     },
     "target": {
-      "description": "The choice of the box: on writes true and off writes false.",
+      "description": "The choice of the box, as the box shows it: on or off for the on and off boxes (on writes true, off writes false), a provider name in lower case, an exact model name from ai.allowedModels, or a cost preset (0.10, 0.25, 0.50 or 1.00, provisional amounts per run in the policy's cost currency).",
       "type": "string",
-      "pattern": "^(on|off)$"
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._:/]|-(?!-)){0,63}$"
     },
     "setting": {
       "description": "The policy key the pull request sets, for example ai.enabled.",
       "type": "string",
-      "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details)$"
+      "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details|ai\\.provider|ai\\.model|ai\\.maxCostPerRun)$"
     },
     "value": {
-      "description": "The value the pull request writes to the key.",
-      "type": "boolean"
+      "description": "The value the pull request writes to the key: true or false (a boolean) for the on and off boxes, the provider or model name (a string) for ai.provider and ai.model, and the amount (a number) for ai.maxCostPerRun."
     },
     "policyFile": {
       "description": "Repository-relative path of the policy file the pull request changes, for example .github/eip/policy.yml.",

@@ -22,7 +22,7 @@ FACTS = {
     "policy": {"readable": True, "path": ".github/eip/policy.yml", "source": "base", "advisoryOnlyInput": True,
                "locked": [],
                "ai": {"enabled": True, "provider": "anthropic", "model": "acme-model-small",
-                      "allowedProviders": ["anthropic", "openai"], "allowedModels": ["acme-model-small", "acme-model-large",
+                      "allowedProviders": ["anthropic"], "allowedModels": ["acme-model-small", "acme-model-large",
                                                                                      "acme-*"],
                       "maxCostPerRun": 0.25, "costBudgetPerRun": 0.10, "ratesSet": True, "costCurrency": "USD"},
                "gate": {"advisoryOnly": True, "newFindingsOnly": False},
@@ -65,8 +65,7 @@ def tick(body, cid):
 class ControlListTests(unittest.TestCase):
     def test_full_list_in_fixed_order(self):
         self.assertEqual(ids(facts()), [
-            "rerun-health", "refresh-baseline", "upgrade", "ai-enabled=off", "ai-provider=openai",
-            "ai-model=acme-model-large", "ai-max-cost=0.10", "ai-max-cost=0.50", "ai-max-cost=1.00",
+            "rerun-health", "refresh-baseline", "upgrade", "ai-enabled=off", "ai-model=acme-model-large", "ai-max-cost=0.10", "ai-max-cost=0.50", "ai-max-cost=1.00",
             "gate-advisory=off", "gate-new-findings-only=on", "dashboard-details=off"])
 
     def test_every_id_is_on_the_fixed_list(self):
@@ -86,7 +85,7 @@ class ControlListTests(unittest.TestCase):
         self.assertNotIn("upgrade", ids(facts(actions__appToken="true")))  # only the boolean true counts
 
     def test_patterns_and_unlisted_providers_are_not_offered(self):
-        clean = facts(policy__ai__allowedProviders=["anthropic", "acme-llm", "ollama"],
+        clean = facts(policy__ai__allowedProviders=["anthropic", "acme-llm", "ollama"], policy__ai__model=MISSING,
                       policy__ai__allowedModels=["*", "gpt-4o*", "acme-model-small", "bad name", "x--y", "a" * 65])
         offered = ids(clean)
         self.assertIn("ai-provider=ollama", offered)
@@ -190,12 +189,41 @@ class ControlListTests(unittest.TestCase):
     def test_names_compare_in_any_letter_case(self):
         clean = facts(policy__ai__allowedModels=["ACME-Model-Small", "acme-model-small", "Acme-Model-Large",
                                                  "acme-model-large"],
-                      policy__ai__allowedProviders=["Anthropic", "OpenAI", "openai"], policy__ai__provider="ANTHROPIC")
+                      policy__ai__allowedProviders=["Anthropic"], policy__ai__provider="ANTHROPIC")
         self.assertEqual(clean["policy"]["ai"]["allowedModels"], ["ACME-Model-Small", "Acme-Model-Large"])
-        self.assertEqual(clean["policy"]["ai"]["allowedProviders"], ["anthropic", "openai"])
-        offered = ids(clean)
-        self.assertEqual([c for c in offered if c.startswith("ai-model=")], ["ai-model=Acme-Model-Large"])
-        self.assertEqual([c for c in offered if c.startswith("ai-provider=")], ["ai-provider=openai"])
+        self.assertEqual([c for c in ids(clean) if c.startswith("ai-model=")], ["ai-model=Acme-Model-Large"])
+        providers = facts(policy__ai__allowedProviders=["Anthropic", "OpenAI", "openai"], policy__ai__provider="ANTHROPIC",
+                          policy__ai__model=MISSING)
+        self.assertEqual(providers["policy"]["ai"]["allowedProviders"], ["anthropic", "openai"])
+        self.assertEqual([c for c in ids(providers) if c.startswith("ai-provider=")], ["ai-provider=openai"])
+
+    def test_provider_and_model_are_offered_only_when_the_pair_can_be_checked(self):
+        # a named model: EIP cannot tell whether it works with another provider, so no provider box
+        both = facts(policy__ai__allowedProviders=["anthropic", "openai"])
+        self.assertFalse([c for c in ids(both) if c.startswith(("ai-provider=", "ai-model="))])
+        body = ctl.render_body(both)
+        self.assertIn("No provider is offered: the policy names an AI model (`ai.model`)", body)
+        self.assertIn("(provider-model-unchecked)", body)
+        self.assertIn("No model is offered: models are offered only when the policy sets the provider", body)
+        # no model named: the provider boxes are offered, but an endpoint for the current provider stops them
+        free = facts(policy__ai__allowedProviders=["anthropic", "openai"], policy__ai__model=MISSING)
+        self.assertIn("ai-provider=openai", ids(free))
+        endpoint = facts(policy__ai__allowedProviders=["anthropic", "openai"], policy__ai__model=MISSING,
+                         policy__ai__baseUrlSet=True)
+        self.assertNotIn("ai-provider=openai", ids(endpoint))
+        self.assertIn("(provider-endpoint-unchecked)", ctl.render_body(endpoint))
+        # one allowed provider that is the current one: models are offered
+        self.assertIn("ai-model=acme-model-large", ids(facts()))
+        self.assertNotIn("ai-model=acme-model-large", ids(facts(policy__ai__provider=MISSING)))
+        self.assertNotIn("ai-model=acme-model-large", ids(facts(policy__ai__allowedProviders=MISSING)))
+        # Azure OpenAI with the deployment secret: the secret decides the model, so a model box would change nothing
+        azure = facts(policy__ai__provider="azure-openai", policy__ai__allowedProviders=["azure-openai"],
+                      policy__deploymentSecret=True)
+        self.assertNotIn("ai-model=acme-model-large", ids(azure))
+        self.assertIn("(model-deployment-secret)", ctl.render_body(azure))
+        self.assertIn("ai-model=acme-model-large", ids(facts(policy__ai__provider="azure-openai",
+                                                            policy__ai__allowedProviders=["azure-openai"])))
+        self.assertIs(facts(policy__deploymentSecret="yes")["policy"]["deploymentSecret"], False)
 
     def test_gating_box_names_the_threshold_and_the_input(self):
         text = dict(ctl.controls(facts()))["gate-advisory=off"]
@@ -232,15 +260,12 @@ class BodyTests(unittest.TestCase):
         body = ctl.render_body(facts(actions__acting=True))
         self.assertNotIn("No workflow acts", body)
         self.assertIn("Tick a box to start one action; EIP replies on this issue with a link to what it started.", body)
-        # the on and off setting boxes act; the provider, model and cost boxes do not yet, and the issue says so
-        self.assertIn("The boxes that change the AI provider, the AI model or the hard cost stop do not act yet", body)
+        # every setting box acts, so the issue warns about none of them
+        self.assertIn("eip-control:ai-model=acme-model-large", body)
+        self.assertIn("eip-control:ai-max-cost=0.50", body)
+        self.assertNotIn("act yet", body)
         self.assertIn("EIP never merges or approves it.", body)
-        quiet = ctl.render_body(facts(actions__acting=True, policy__source="head"))
-        self.assertNotIn("do not act yet", quiet)  # no setting box is offered, so there is nothing to warn about
-        on_off = ctl.render_body(facts(actions__acting=True, policy__ai__allowedProviders=MISSING,
-                                       policy__ai__allowedModels=MISSING, policy__ai__ratesSet=False))
-        self.assertIn("eip-control:ai-enabled=off", on_off)
-        self.assertNotIn("do not act yet", on_off)  # only the on and off setting boxes are offered, and they act
+        self.assertEqual(set(ctl.ACTING_SETTINGS), set(ctl.CONFIG_KEYS))
         self.assertIs(facts(actions__acting="yes")["actions"]["acting"], False)
 
     def test_secrets_present_or_missing_only(self):

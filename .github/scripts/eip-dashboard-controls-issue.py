@@ -330,6 +330,7 @@ def ai_facts(ai):
         value = ai.get(name)
         return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
     out["ratesSet"] = rate("costPerMillionInputTokens") and rate("costPerMillionOutputTokens")
+    out["baseUrlSet"] = isinstance(ai.get("baseUrl"), str) and bool(ai["baseUrl"].strip())  # only whether, never the URL
     return out
 
 
@@ -430,8 +431,7 @@ CONTROLS_WORKFLOW_FILE = "eip-dashboard-controls.yml"  # the act workflow (step 
 def acting(records):
     """True when a workflow file on the default branch calls the act workflow, eip-dashboard-controls.yml, of EIP: the
     version currency data of the same run lists every caller of an EIP workflow, so the act workflow needs no input of
-    its own here. The boxes that start a workflow and the four on and off setting boxes act; the provider, model and
-    hard cost stop boxes are planned."""
+    its own here. Every box acts: the boxes that start a workflow and every setting box."""
     setup = setup_checks.clean_setup((records or {}).get("setup"))
     return bool(setup) and any(c["workflow"] == CONTROLS_WORKFLOW_FILE for c in setup["callers"])
 
@@ -480,6 +480,8 @@ def collect(gh, env, records, with_layers=False):
     facts["actions"]["reviewDispatch"] = caller["dispatch"]
     facts["actions"]["publishBaseline"] = setup_checks._flag(inputs.get("publish-baseline")) is True
     facts["policy"] = read_policy(gh, repo, head, inputs, env, caller.get("sha"), with_layers)
+    # whether the azure-ai-deployment secret is mapped, which decides the Azure OpenAI deployment ahead of ai.model
+    facts["policy"]["deploymentSecret"] = "azure-ai-deployment" in caller["secrets"]
     facts["secrets"] = secret_facts(caller, env)
     return facts
 

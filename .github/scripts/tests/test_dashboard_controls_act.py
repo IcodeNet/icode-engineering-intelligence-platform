@@ -161,7 +161,10 @@ class ReplyTests(unittest.TestCase):
         self.assertIn("**Turn AI review on** (the box `ai-enabled=on`). EIP did nothing for this box: EIP could not "
                       "read the current settings of the default branch (facts-unreadable).", reply)
         reply = act.act(FakeGitHub(), ENV, event(), "act", "", [], "ai-provider=openai")
-        self.assertIn("`ai-provider=openai` (it would change `ai.provider` in the policy file) does not act yet", reply)
+        self.assertIn("**Use the AI provider `openai`** (the box `ai-provider=openai`). EIP did nothing for this box: "
+                      "EIP could not read the current settings of the default branch (facts-unreadable).", reply)
+        reply = act.act(FakeGitHub(), ENV, event(), "act", "", [], "ai-max-cost=0.30")
+        self.assertIn("does not carry a value of the fixed form EIP writes", reply)
         refused = act.act(FakeGitHub(dispatch=(422, None)), ENV, event(), "act", "", ["rerun-health"], "")
         self.assertIn("does not list `workflow_dispatch`, or its `workflow_dispatch` has a required input", refused)
 
