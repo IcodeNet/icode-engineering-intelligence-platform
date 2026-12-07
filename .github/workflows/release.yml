@@ -107,7 +107,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      # The tag names the version (v1.9.0 builds 1.8.0) and the tag commit is the build metadata, so
+      # The tag names the version (v1.9.0 builds 1.9.0) and the tag commit is the build metadata, so
       # `ReviewHost --version`, SARIF tool.driver.version and the run stamp carry the release version.
       - name: Publish self-contained single-file Review Host, package and checksum
         shell: bash
