@@ -1,7 +1,8 @@
 """Guard tests for .github/workflows/eip-review.yml, the review of this repository with its newest EIP release.
 
 The `uses:` pin is a full commit SHA with a `# v<x.y.z>` comment that names a release of CHANGELOG.md, eip-ref is the same
-SHA and eip-version the same tag; the caller keeps the shape of docs/workflow-template.yml; and the self-test reviews use a
+SHA and eip-version the same tag; the caller keeps the shape of docs/workflow-template.yml and passes only the Anthropic key
+secret, and the policy keeps AI review to Anthropic under a cost cap; and the self-test reviews use a
 comment key, so the released review (default marker) and the self-test keep a sticky comment each. When the release tag is in
 the local clone, the SHA must be its commit.
 """
@@ -84,7 +85,10 @@ class CallerShapeTests(unittest.TestCase):
         # The template's draft rule, plus a skip for Dependabot, whose read-only token makes the pinned release's comment step fail.
         template_if = self.template["jobs"]["eip"]["if"].strip()[3:-2].strip()
         self.assertEqual(self.job["if"], "${{ " + template_if + " && github.actor != 'dependabot[bot]' }}")
-        self.assertNotIn("secrets", self.job)
+
+    def test_passes_only_the_anthropic_key_secret(self):
+        # The one secret of the advisory AI review; `secrets: inherit` would hand every repository secret to the release.
+        self.assertEqual(self.job.get("secrets"), {"anthropic-api-key": "${{ secrets.ANTHROPIC_API_KEY }}"})
 
     def test_advisory_with_the_base_policy_of_this_repository(self):
         inputs = self.job["with"]
@@ -93,8 +97,23 @@ class CallerShapeTests(unittest.TestCase):
         self.assertEqual(inputs["policy-path"], self.template["jobs"]["eip"]["with"]["policy-path"])
         self.assertTrue((ROOT / inputs["policy-path"]).is_file())
         policy = yaml.safe_load((ROOT / inputs["policy-path"]).read_text(encoding="utf-8"))
-        self.assertIs(policy["ai"]["enabled"], False)
         self.assertIs(policy["gate"]["advisoryOnly"], True)
+
+    def test_ai_review_is_anthropic_only_with_a_cost_cap(self):
+        policy = yaml.safe_load((ROOT / self.job["with"]["policy-path"]).read_text(encoding="utf-8"))
+        ai = policy["ai"]
+        if ai.get("enabled") is False:
+            self.skipTest("AI review is off in the policy")
+        self.assertEqual(ai["provider"], "anthropic")
+        self.assertEqual(ai["allowedProviders"], ["anthropic"])
+        self.assertEqual(ai["allowedModels"], [ai["model"]])
+        self.assertEqual(ai["allowedHosts"], ["api.anthropic.com"])
+        self.assertEqual(ai.get("costCurrency", "USD"), "USD")
+        self.assertLessEqual(ai["maxCostPerRun"], 0.25)
+        # The cap needs both rates; without them no call is made (cost-rates-missing).
+        self.assertGreater(ai["costPerMillionInputTokens"], 0)
+        self.assertGreater(ai["costPerMillionOutputTokens"], 0)
+        self.assertIs(ai.get("autofix", {}).get("enabled", False), False)
 
     def test_its_own_artefacts_and_the_default_comment_marker(self):
         inputs = self.job["with"]
