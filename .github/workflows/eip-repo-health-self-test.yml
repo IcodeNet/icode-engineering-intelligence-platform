@@ -74,7 +74,7 @@ jobs:
           [[ -z "${ISSUE_URL}" ]] || { echo "::error::a dry run opened an issue: ${ISSUE_URL}"; exit 1; }
           count="$(find "${dir}/details" -maxdepth 1 -name '0*.md' | wc -l)"
           [[ "${count}" -eq 4 ]] || { echo "::error::expected 4 detail files, found ${count}"; exit 1; }
-          for heading in "## Headline" "## Delivery flow" "## Blockages" "## Quality and stability" "## How the scores are worked out" "## Repo hygiene"; do
+          for heading in "## Headline" "## Recommended actions" "## Delivery flow" "## Blockages" "## Quality and stability" "## How the scores are worked out" "## Repo hygiene"; do
             grep -Fxq -- "${heading}" "${report}" || { echo "::error::the report has no '${heading}' section"; exit 1; }
           done
           echo "ok: ${first} with ${count} detail files"

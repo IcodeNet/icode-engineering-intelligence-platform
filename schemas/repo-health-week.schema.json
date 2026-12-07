@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/repo-health-week.schema.json",
   "title": "EIP repo-health-week.json",
-  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.3' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.3. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.3",
+  "description": "repo-health-week.json: the numbers of one weekly repo health report, for dashboards. The weekly workflow uploads it as the repo-health-week artefact and writes the same document into the issue as a hidden block that starts with the line '<!-- eip-repo-health-week 1.4' (the JSON is the next line, then '-->'). Numbers are for the team: no login of any person is written. Times are UTC in ISO 8601. A property that does not apply is null. Schema version note: this schema describes repo-health-week.json at schema version 1.4. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/repo-health-week.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.4",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -197,6 +197,33 @@
               }
             }
           }
+        },
+        "actionRules": {
+          "description": "Since 1.4. The recommended action rules (reporting/repo-health/README.md, 'Recommended actions'). The order and the thresholds are EIP's own choice.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "maxShown": {
+              "description": "The most actions shown a week (3).",
+              "type": "integer"
+            },
+            "order": {
+              "description": "Every action code in priority order; the first has priority 1, the highest.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(fix-default-branch|decide-stuck-pull-requests|review-waiting-pull-requests|fix-recurring-failure|fix-flaky-runs|reduce-ci-failures|learn-from-reverts|handle-new-findings|shorten-cycle-time|close-dependency-updates|check-delivery-drop)$"
+              }
+            },
+            "deliveryDropPoints": {
+              "description": "check-delivery-drop triggers when Delivery health is at least this many points below its 4-week average (15) ...",
+              "type": "integer"
+            },
+            "deliveryDropMinimumWeeks": {
+              "description": "... read from at least this many earlier weekly reports (2).",
+              "type": "integer"
+            }
+          }
         }
       }
     },
@@ -313,6 +340,174 @@
       "items": {
         "type": "string",
         "description": "One sentence."
+      }
+    },
+    "actions": {
+      "description": "Since 1.4. At most 3 recommended actions, highest priority first, from fixed rules over this week's numbers (no AI). Empty when no rule triggered, or when the delivery data is missing (limits.available false). An action appears only when this week's numbers trigger it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "code",
+          "priority",
+          "do",
+          "why",
+          "trigger",
+          "links",
+          "linksNotShown",
+          "weeksRunning",
+          "earlierIssues"
+        ],
+        "properties": {
+          "code": {
+            "description": "The stable code of the rule that triggered the action (see settings.actionRules.order and reporting/repo-health/README.md).",
+            "type": "string",
+            "pattern": "^(fix-default-branch|decide-stuck-pull-requests|review-waiting-pull-requests|fix-recurring-failure|fix-flaky-runs|reduce-ci-failures|learn-from-reverts|handle-new-findings|shorten-cycle-time|close-dependency-updates|check-delivery-drop)$"
+          },
+          "priority": {
+            "description": "The rule's place in EIP's own priority order, 1 the highest.",
+            "type": "integer"
+          },
+          "do": {
+            "description": "What to do, in one plain sentence. It can hold a workflow or branch name: untrusted text to escape before showing it as HTML or Markdown.",
+            "type": "string"
+          },
+          "why": {
+            "description": "Why, naming the number that triggered the action, in plain text. It can hold a workflow or branch name: untrusted text to escape. Pull requests are named by number only, never by title.",
+            "type": "string"
+          },
+          "trigger": {
+            "description": "The number that triggered the action and the rule's threshold.",
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "value",
+              "threshold",
+              "unit"
+            ],
+            "properties": {
+              "value": {
+                "description": "This week's value that met the threshold; null only for shorten-cycle-time when the median in working hours is not known.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "threshold": {
+                "description": "The rule's threshold: the action triggers at this value or more (for fix-flaky-runs: over it; for reduce-ci-failures: under it).",
+                "type": "number"
+              },
+              "unit": {
+                "description": "What the value counts, in words: workflows, pull requests, failed runs, percent, reverts, findings, working hours (Monday to Friday, UTC), dependency updates or points.",
+                "type": "string"
+              }
+            }
+          },
+          "links": {
+            "description": "At most 5 links to the pull requests, runs, earlier report or page behind the action.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "kind",
+                "number",
+                "url",
+                "workflow",
+                "where",
+                "pullRequest",
+                "title"
+              ],
+              "properties": {
+                "kind": {
+                  "description": "pull-request, run (a workflow run), issue (an earlier weekly report) or doc (a page that explains the step, such as EIP's baseline decisions or Swarmia's cycle time benchmarks).",
+                  "type": "string",
+                  "pattern": "^(pull-request|run|issue|doc)$"
+                },
+                "number": {
+                  "description": "The pull request or issue number; null for a run or a doc.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "description": "Built from the server, the repository and a number (the pull request, issue or run id), never taken from the API's text; for a doc, a fixed link of EIP's own.",
+                  "type": "string",
+                  "pattern": "^https://"
+                },
+                "workflow": {
+                  "description": "For a run: the workflow name, untrusted text to escape before showing it; otherwise null.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "where": {
+                  "description": "For a run: default-branch or pull-request; otherwise null.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "pullRequest": {
+                  "description": "For a run on a pull request: its number when known; otherwise null.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "description": "For a doc: what the page explains, in plain words; otherwise null.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "linksNotShown": {
+            "description": "How many more pull requests or runs are behind the number than the links show; the issue says \"and N more under <section>\".",
+            "type": "integer"
+          },
+          "weeksRunning": {
+            "description": "1, or how many weeks running the action has been recommended: this week plus each earlier week in a row, back from 1 week ago, whose stored report (history) showed the same code. At most 5.",
+            "type": "integer"
+          },
+          "earlierIssues": {
+            "description": "The earlier weekly reports that recommended it too, newest first (weeksRunning minus 1 of them).",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "number",
+                "url"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer",
+                  "description": "The issue number."
+                },
+                "url": {
+                  "type": "string",
+                  "description": "Built from the server, the repository and the number.",
+                  "pattern": "^https://"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "actionsNotShown": {
+      "description": "Since 1.4. The codes of the rules that also triggered this week but are not shown, because only 3 are, in priority order.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(fix-default-branch|decide-stuck-pull-requests|review-waiting-pull-requests|fix-recurring-failure|fix-flaky-runs|reduce-ci-failures|learn-from-reverts|handle-new-findings|shorten-cycle-time|close-dependency-updates|check-delivery-drop)$"
       }
     },
     "flow": {
@@ -1845,7 +2040,7 @@
           ]
         },
         "listCap": {
-          "description": "The most entries kept in each list of pull requests and failing workflows: 20, or fewer (10, 5 or 0) when long titles would take the issue body over its size budget.",
+          "description": "The most entries kept in each list of pull requests and failing workflows: 20, or fewer (10, 5, 3 or 0) when long titles would take the issue body over its size budget.",
           "type": "integer"
         },
         "apiCalls": {

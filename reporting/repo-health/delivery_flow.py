@@ -41,7 +41,7 @@ import urllib.parse
 import zipfile
 
 SCHEMA = "eip-repo-health-week"
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 SNAPSHOT_SCHEMA = "eip-repo-health-snapshot"
 SNAPSHOT_VERSION = 2  # the fields added since (files, authorKey, fork) are optional to the reader
 
@@ -356,10 +356,11 @@ def whole(value, low=0, high=10 ** 9):
 
 
 def clean_text(value, limit):
-    """One line of text: control characters become spaces, at most `limit` characters."""
+    """One line of text: control characters become spaces, and the other characters that break or reorder a line (NEL,
+    the line and paragraph separators and the bidi controls, UNSAFE_IN_PATH) become "?"; at most `limit` characters."""
     if not isinstance(value, str):
         return ""
-    return CONTROL.sub(" ", value).strip()[:limit]
+    return UNSAFE_IN_PATH.sub("?", CONTROL.sub(" ", value)).strip()[:limit]
 
 
 def first_line(body):
@@ -1003,7 +1004,7 @@ def collect(repo, now, gh=run_gh, budget=DEFAULT_API_BUDGET, server="https://git
             if not isinstance(runs, list):
                 raise FetchError("the run list has no workflow_runs")
             snapshot["defaultBranchRuns"] = [
-                {"workflow": r["name"], "runId": r["id"], "status": r["status"], "conclusion": r["conclusion"],
+                {"workflow": redact(r["name"]), "runId": r["id"], "status": r["status"], "conclusion": r["conclusion"],
                  "url": "{}/{}/actions/runs/{}".format(server, repo, r["id"])}
                 for r in sorted(newest_per_workflow(
                     # Completed runs inside the five-week window only: a workflow that has not run for longer (deleted,
@@ -1370,9 +1371,14 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
                      "repeatedRules": {"recurringFailuresAtLeast": RECURRING_AT_LEAST, "recurringFailuresPlaces": RECURRING_PLACES,
                                        "reworkWindowDays": REWORK_DAYS, "hotspotMinimumPullRequests": HOTSPOT_AT_LEAST,
                                        "knowledgeOwnerSharePercent": OWNER_SHARE, "knowledgeMinimumHotspots": KNOWLEDGE_MIN_HOTSPOTS,
-                                       "choreAtLeast": CHORE_AT_LEAST, "sharedFiles": list(SHARED_FILES)}},
+                                       "choreAtLeast": CHORE_AT_LEAST, "sharedFiles": list(SHARED_FILES)},
+                     "actionRules": {"maxShown": MAX_ACTIONS, "order": [code for code, _, _, _ in ACTION_RULES],
+                                     "deliveryDropPoints": DELIVERY_FALL_POINTS,
+                                     "deliveryDropMinimumWeeks": DELIVERY_FALL_MIN_WEEKS}},
         "scores": {"delivery": None, "hygiene": {"score": hygiene_score, "light": light(hygiene_score)}},
         "headline": [],
+        "actions": [],
+        "actionsNotShown": [],
         "flow": None,
         "blockages": None,
         "quality": None,
@@ -1455,6 +1461,7 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
         "sizeLines": metric(medians["lines"], False, 0),
         "smallSharePercent": metric(small, True, 0),
         "detailCoverage": {"merged": merged_n[0], "withDetail": detailed[0]},
+        "_medianWorkingHours": medians["working"][0],
         "mergedThisWeek": [
             {"number": p["number"], "title": redact(p.get("title")), "url": pull_url(p["number"]),
              "cycleHours": rounded(s["total"]), "band": band(s["total"], s["working"]),
@@ -1488,17 +1495,18 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
     runs = snapshot.get("defaultBranchRuns")
     if isinstance(runs, list):
         completed = [r for r in runs if isinstance(r, dict) and r.get("status") == "completed"]
-        failing = [{"workflow": clean_text(r.get("workflow"), 100), "url": run_url(r["runId"])}
+        failing = [{"workflow": redact(clean_text(r.get("workflow"), 100)), "url": run_url(r["runId"])}
                    for r in completed if r.get("conclusion") in FAILING and whole(r.get("runId"), 1, 10 ** 15)]
         state = "failing" if failing else ("passing" if completed else "unknown")
     else:
         failing, state = [], "unknown"
     blockages = {
-        "defaultBranch": {"name": snapshot.get("defaultBranch"), "state": state, "failing": failing[:MAX_LISTED]},
+        "defaultBranch": {"name": clean_text(snapshot.get("defaultBranch"), 255) or None, "state": state, "failing": failing[:MAX_LISTED]},
         "stuck": stuck[:MAX_LISTED], "stuckCount": len(stuck),
         "waitingForReview": sorted(waiting, key=lambda w: -w["waitingHours"])[:MAX_LISTED], "waitingCount": len(waiting),
         "waitingLongCount": sum(1 for w in waiting if w["longWait"] and not w["external"] and w["number"] not in {s["number"] for s in stuck}),
         "dependencyLeftOpen": deps_open[:MAX_LISTED], "dependencyLeftOpenCount": len(deps_open),
+        "_stuckNumbers": [s["number"] for s in stuck],
     }
     doc["blockages"] = blockages
     quality, quality_rules = analyse_quality(snapshot, pulls, now, doc["limits"]["incomplete"], server, repo,
@@ -1544,6 +1552,7 @@ def analyse(snapshot, hygiene, options, now=None, history=None):
     score = max(0, 100 - sum(d["points"] for d in deductions))
     doc["scores"]["delivery"] = {"score": score, "light": light(score), "deductions": deductions}
     fill_from_history(doc, stored)
+    doc["actions"], doc["actionsNotShown"] = analyse_actions(doc, stored)
     doc["headline"] = headline(doc, markdown=False)
     return strip_private(doc)
 
@@ -1575,7 +1584,7 @@ def analyse_quality(snapshot, pulls, now, incomplete, server, repo, branch_faili
             continue
         where, passed = run["where"], run.get("conclusion") == PASSED
         attempt, first = whole(run.get("attempt"), 1, 1000) or 1, run.get("previousAttempt")
-        item = {"workflow": clean_text(run.get("workflow"), 100) or "workflow",
+        item = {"workflow": redact(clean_text(run.get("workflow"), 100)) or "workflow",
                 "url": "{}/{}/actions/runs/{}".format(server, repo, run["runId"]), "where": where, "attempt": attempt,
                 "pullRequest": pull_link(run.get("pullRequest"))}
         if passed and attempt > 1:
@@ -1818,7 +1827,7 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
             index = week_index(parse_time(run.get("createdAt")), now)
             if index is None:
                 continue
-            failures[index].setdefault(clean_text(run.get("workflow"), 100) or "workflow", []).append(run)
+            failures[index].setdefault(redact(clean_text(run.get("workflow"), 100)) or "workflow", []).append(run)
 
         def place(run):
             if run["where"] == "default-branch":
@@ -1974,6 +1983,364 @@ def analyse_repeated(snapshot, pulls, now, incomplete, server, repo):
 
     return {"available": True, "scored": False, "pointsOff": 0, "recurringFailures": recurring, "rework": rework,
             "hotspots": hotspots, "knowledge": knowledge, "chores": chores, "security": security}
+
+
+# ------------------------------------------------------------------------------------------------- recommended actions
+
+MAX_ACTIONS = 3  # actions shown a week, highest priority first
+MAX_ACTION_LINKS = 5  # links per action to pull requests, runs or an earlier report
+DELIVERY_FALL_POINTS = 15  # EIP's own choice: Delivery health this many points or more below its 4-week average ...
+DELIVERY_FALL_MIN_WEEKS = 2  # ... read from at least this many earlier weekly reports
+DECISIONS_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/docs/baseline-decisions.md"
+STUCK_SETTING = "`stuck-after-days` (the workflow setting, 5 days by default)"
+# The cycle time stages, and one concrete step for each when it is the slowest.
+STAGE_WORDS = {"coding": "coding (first commit to opening the pull request)",
+               "pickup": "waiting for a first review (opening to the first review)",
+               "review": "review (first review to approval)",
+               "merge": "merge (approval to merge)"}
+STAGE_STEPS = {
+    "coding": "Split the work into smaller pull requests, so each one is opened sooner after its first commit.",
+    "pickup": "Agree a review turnaround, for example within one working day, or a reviewer rota, so pull requests do not "
+              "wait for a first review.",
+    "review": "Keep pull requests small and settle open questions before review, to reduce the rounds of review.",
+    "merge": "Merge each pull request as soon as it is approved, or turn on auto-merge (GitHub then merges it once its "
+             "checks pass).",
+}
+# The recommended action rules, in EIP's own priority order (the position is the priority, 1 the highest): (code, short
+# title, when it triggers, what it recommends). Fixed and documented in reporting/repo-health/README.md ("Recommended
+# actions"); the codes are stable and written in the week document.
+ACTION_RULES = (
+    ("fix-default-branch", "Fix the failing default branch",
+     "The newest completed run of at least one workflow on a push to the default branch failed",
+     "Get the default branch passing again before merging more changes; a workflow that also fails again and again "
+     "is named here, not in an action of its own"),
+    ("decide-stuck-pull-requests", "Decide on stuck pull requests",
+     "At least 1 pull request from the team, not a draft, is open longer than " + STUCK_SETTING,
+     "Review, merge or close each of them"),
+    ("review-waiting-pull-requests", "Review waiting pull requests",
+     "At least 1 other pull request from the team has waited more than 24 hours for a review, not already counted as stuck",
+     "Give each a first review or a re-review"),
+    ("fix-recurring-failure", "Fix a workflow that fails again and again",
+     "A workflow other than those failing on the default branch had 3 or more failures this week in at least 2 places "
+     "(different pull requests or the default branch)",
+     "Find and fix the cause rather than running it again"),
+    ("fix-flaky-runs", "Fix flaky runs",
+     "The flaky runs rule took points off: more than 2% of this week's finished runs (at least 10), and at least 2 runs, "
+     "passed only after a failed attempt",
+     "Find the unreliable test or step and fix it"),
+    ("reduce-ci-failures", "Reduce failed CI runs",
+     "A pass rate rule took points off: under 85% of default branch runs or under 60% of pull request runs passed first "
+     "time (both are named when both took points)",
+     "Look through the failed runs for their most common cause and fix it"),
+    ("learn-from-reverts", "Learn from reverted changes",
+     "At least 1 pull request that reverts (undoes) an earlier change was merged this week",
+     "Find what let each reverted change through and add the test or check that would have caught it"),
+    ("handle-new-findings", "Handle new EIP findings",
+     "The pull requests merged this week brought at least 3 new EIP findings",
+     "Fix them, or record each one the team keeps with the `/eip accept` or `/eip dismiss` comment of the opt-in "
+     "[baseline decisions](../../docs/baseline-decisions.md) workflow"),
+    ("shorten-cycle-time", "Shorten the slowest stage",
+     "The median cycle time is 5 working days (120 working hours) or more, the 'needs attention' band",
+     "One concrete step for the slowest stage: coding, split the work into smaller pull requests; waiting for a first "
+     "review, agree a review turnaround or a reviewer rota; review, keep pull requests small and reduce review rounds; "
+     "merge, merge as soon as approved or turn on auto-merge"),
+    ("close-dependency-updates", "Merge or close old dependency updates",
+     "At least 1 dependency update is open longer than " + STUCK_SETTING,
+     "Merge or close each of them"),
+    ("check-delivery-drop", "Find what lowered Delivery health",
+     "Delivery health is 15 points or more below its 4-week average, read from at least 2 earlier weekly reports",
+     "Compare this week's deductions with the latest earlier report"),
+)
+ACTION_PRIORITY = {code: index + 1 for index, (code, _, _, _) in enumerate(ACTION_RULES)}
+# The section of the issue that lists everything behind an action, for "and N more in ...".
+ACTION_SECTION = {"fix-default-branch": "Blockages", "decide-stuck-pull-requests": "Blockages",
+                  "review-waiting-pull-requests": "Blockages", "fix-recurring-failure": "Repeated issues and hotspots",
+                  "fix-flaky-runs": "Quality and stability", "reduce-ci-failures": "Quality and stability",
+                  "learn-from-reverts": "Quality and stability", "handle-new-findings": "Quality and stability",
+                  "shorten-cycle-time": "Delivery flow", "close-dependency-updates": "Blockages",
+                  "check-delivery-drop": "the earlier reports"}
+ACTION_ORDER_REASON = (
+    "The order is EIP's own choice: first what blocks everyone (a failing default branch, which every new change is built "
+    "on), then work waiting on people (stuck pull requests, then reviews), then unreliable builds (a workflow failing again "
+    "and again, flaky runs, a low pass rate), then changes that had to be undone or add risk (reverts, new EIP findings), "
+    "then speed (cycle time), then housekeeping (dependency updates), and last the overall drop in Delivery health, which "
+    "the actions above usually explain.")
+
+
+def ordinal(number):
+    return "{}{}".format(number, {1: "st", 2: "nd", 3: "rd"}.get(number if number < 20 else number % 10, "th"))
+
+
+def link_of(kind, url, number=None, workflow=None, where=None, pull=None, title=None):
+    """One link of an action. Every URL is built from the server, the repository and a number, or is one of EIP's own
+    documentation links; a workflow name is untrusted text; `title` is set only for a documentation link."""
+    return {"kind": kind, "number": number, "url": url, "workflow": workflow, "where": where, "pullRequest": pull,
+            "title": title}
+
+
+def run_link(run, workflow=None):
+    pull = run.get("pullRequest") or {}
+    return link_of("run", run["url"], workflow=workflow if workflow is not None else run.get("workflow"),
+                   where=run.get("where"), pull=pull.get("number"))
+
+
+def pull_link(item):
+    """A pull request by number and URL only, never by title, which can name a person."""
+    return link_of("pull-request", item["url"], number=item["number"])
+
+
+def places_text(item):
+    places = []
+    if item["pullRequests"]:
+        places.append(plural(item["pullRequests"], "pull request"))
+    if item["unidentifiedRuns"]:
+        places.append("runs whose pull request is not known")
+    if item["defaultBranch"]:
+        places.append("the default branch")
+    return places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1]
+
+
+def analyse_actions(doc, stored):
+    """At most MAX_ACTIONS recommended actions from fixed rules (ACTION_RULES) over this week's numbers: the deductions,
+    the blockages, the repeated issues and the trend of Delivery health. Each action has its stable code, its priority,
+    one plain sentence of what to do, why (the number that triggered it, and whether the data was only partly read),
+    the trigger value and threshold, links, how many more items are behind it, and how many weeks running it was
+    recommended (from the action codes stored in the earlier weekly reports). An action is recommended only when this
+    week's numbers trigger it, so a problem that is gone is not repeated. Returns (actions shown, codes not shown)."""
+    if not doc["limits"]["available"]:
+        return [], []
+    delivery = doc["scores"]["delivery"]
+    taken = {d["rule"]: d for d in delivery["deductions"]}
+    b, q, r, f = doc["blockages"], doc["quality"], doc["repeated"], doc["flow"]
+    incomplete = set(doc["limits"]["incomplete"])
+    days = plural(doc["settings"]["stuckAfterDays"], "day")
+    branch = "the default branch " + b["defaultBranch"]["name"] if b["defaultBranch"]["name"] else "the default branch"
+    open_partial = "At least " if "open-list-truncated" in incomplete else ""  # it starts the sentence
+    found = []
+
+    def add(code, do, why, value, threshold, unit, links, total=None):
+        total = len(links) if total is None else max(total, len(links))
+        found.append({"code": code, "priority": ACTION_PRIORITY[code], "do": do, "why": why,
+                      "trigger": {"value": value, "threshold": threshold, "unit": unit},
+                      "links": links[:MAX_ACTION_LINKS], "linksNotShown": max(0, total - min(len(links), MAX_ACTION_LINKS)),
+                      "weeksRunning": 1, "earlierIssues": []})
+
+    recurring = (r or {}).get("recurringFailures") or {}
+    repeating = sorted(recurring.get("thisWeek") or [], key=lambda item: -item["failures"]) if recurring.get("available") else []
+    at_least = "at least " if recurring.get("partial") or "runs-list-truncated" in incomplete else ""
+    rule_words = ("a workflow counts as failing again and again at {} or more failures in at least {} places (different "
+                  "pull requests or the default branch), EIP's own choice").format(RECURRING_AT_LEAST, RECURRING_PLACES)
+    if "default-branch-failing" in taken:
+        failing = b["defaultBranch"]["failing"]
+        names = {item["workflow"] for item in failing}
+        also = [item for item in repeating if item["workflow"] in names]
+        repeating = [item for item in repeating if item["workflow"] not in names]
+        why = ("The newest completed run of {} on a push to {} failed, which took {} points off Delivery health; every new "
+               "change is built on this branch").format(
+            plural(len(failing), "workflow") if failing else "at least one workflow", branch, taken["default-branch-failing"]["points"])
+        for item in also:
+            why += ("; the workflow \"{}\" has also failed {}{} times this week, on {}, so it fails again and again "
+                    "(3 or more failures in at least 2 places, EIP's own choice)").format(
+                item["workflow"], at_least, item["failures"], places_text(item))
+        links = [run_link(dict(item, where="default-branch")) for item in failing]
+        for item in also:
+            links += [run_link(run, item["workflow"]) for run in item["runs"] if run["url"] not in {l["url"] for l in links}]
+        add("fix-default-branch", "Get {} passing again before merging more changes.".format(branch),
+            why + ".", len(failing) or 1, 1, "workflows", links)
+    if "stuck" in taken:
+        team = [s for s in b["stuck"] if not s["draft"] and not s["external"]]
+        count = taken["stuck"]["count"]
+        why = "{}{} from the team, not drafts, {} been open longer than {}".format(
+            open_partial, plural(count, "pull request"), "has" if count == 1 else "have", days)
+        if team:
+            why += "; the oldest, #{}, for {} days, and {}".format(team[0]["number"], team[0]["openDays"], REASONS[team[0]["reason"]])
+        add("decide-stuck-pull-requests",
+            "Review, merge or close each pull request from the team that has been open longer than {}.".format(days),
+            why + ".", count, 1, "pull requests", [pull_link(s) for s in team], count)
+    if "waiting-for-review" in taken:
+        stuck_numbers = set(b.get("_stuckNumbers") or [s["number"] for s in b["stuck"]])
+        waits = [x for x in b["waitingForReview"] if x["longWait"] and not x["external"] and x["number"] not in stuck_numbers]
+        count = taken["waiting-for-review"]["count"]
+        why = "{}{} from the team {} waited more than 24 hours for a review, not already counted as stuck".format(
+            open_partial, plural(count, "pull request"), "has" if count == 1 else "have")
+        if waits:
+            why += "; the longest has waited {}".format(duration(waits[0]["waitingHours"]))
+        add("review-waiting-pull-requests",
+            "Give a first review or a re-review to each pull request that has waited more than a day.", why + ".",
+            count, 1, "pull requests", [pull_link(x) for x in waits], count)
+    if repeating:
+        top = repeating[0]
+        others = len(repeating) - 1
+        why = "The workflow \"{}\" failed {}{} times this week, on {}; {}".format(
+            top["workflow"], at_least, top["failures"], places_text(top), rule_words)
+        if others:
+            why += "; {} more {} again and again".format(plural(others, "workflow"), "fails" if others == 1 else "fail")
+        add("fix-recurring-failure",
+            "Find out why the workflow \"{}\" keeps failing and fix the cause, rather than running it again.".format(top["workflow"]),
+            why + ".", top["failures"], RECURRING_AT_LEAST, "failed runs", [run_link(run, top["workflow"]) for run in top["runs"]],
+            top["failures"])
+    if "flaky-runs" in taken:
+        d = taken["flaky-runs"]
+        flaky = q["flaky"] or {}
+        why = ("{} of this week's finished runs ({}%) failed and then passed when run again on the same commit, over EIP's "
+               "limit of {}%; a flaky run hides real failures and costs time").format(d["count"], d["percent"], FLAKY_OVER)
+        if flaky.get("partial"):
+            why += " (measured on the runs read: the list of runs stopped at its page limit)"
+        add("fix-flaky-runs", "Find the unreliable test or step in the runs that passed only when run again, and fix it.",
+            why + ".", d["percent"], FLAKY_OVER, "percent", [run_link(run) for run in flaky.get("thisWeek", [])],
+            flaky.get("thisWeekCount"))
+    rates = [taken[rule] for rule in ("ci-default-branch", "ci-pull-requests") if rule in taken]
+    if rates:
+        ci = q["ci"] or {}
+        parts, links, total = [], [], 0
+        for rate in rates:
+            default = rate["rule"] == "ci-default-branch"
+            parts.append("{}% of this week's {} on {} passed first time, under EIP's limit of {}%".format(
+                rate["percent"], plural(rate["count"], "finished run"), "the default branch" if default else "pull requests",
+                DEFAULT_BRANCH_UNDER if default else PULL_REQUESTS_UNDER))
+            where = "default-branch" if default else "pull-request"
+            runs = [run_link(run) for run in ci.get("failedThisWeek", []) if run.get("where") == where]
+            total += len(runs)
+            links += runs[:MAX_ACTION_LINKS - len(links)]
+        why = "Only " + " and ".join(parts)
+        if ci.get("partial"):
+            why += " (measured on the runs read: the list of runs stopped at its page limit)"
+        first = rates[0]
+        add("reduce-ci-failures", "Look through this week's failed CI runs for their most common cause and fix it.",
+            why + ".", first["percent"], DEFAULT_BRANCH_UNDER if first["rule"] == "ci-default-branch" else PULL_REQUESTS_UNDER,
+            "percent", links, total)
+    if "reverted" in taken:
+        count = taken["reverted"]["count"]
+        add("learn-from-reverts",
+            "For each reverted change, find what let it through and add the test or check that would have caught it.",
+            "{} merged this week; each undoes an earlier change that had to come out again.".format(
+                plural(count, "revert was", "reverts were")),
+            count, 1, "reverts", [pull_link(item) for item in q["reverts"]["thisWeek"]], count)
+    if "new-findings" in taken:
+        count = taken["new-findings"]["count"]
+        findings = q["findings"]
+        coverage = findings.get("coverage") or {}
+        why = ("The pull requests merged this week brought {} (problems the EIP review found that were not already on the "
+               "default branch), at or over EIP's limit of {} a week").format(plural(count, "new EIP finding"), NEW_FINDINGS_AT_LEAST)
+        if coverage.get("withResults") is not None and coverage.get("merged") and coverage["withResults"] < coverage["merged"]:
+            why += " (from {} of {} merged pull requests read)".format(coverage["withResults"], coverage["merged"])
+        with_new = [item for item in findings["thisWeek"] if item.get("new")]
+        add("handle-new-findings",
+            "Fix the new EIP findings in this week's merged pull requests, or record each one the team keeps by commenting "
+            "\"/eip accept <finding id>\" (the finding is valid) or \"/eip dismiss <finding id> <reason>\" (a false positive "
+            "or an accepted risk) on its pull request, which opens a pull request to the baseline decisions file.",
+            why + ".", count, NEW_FINDINGS_AT_LEAST, "findings",
+            [link_of("doc", DECISIONS_URL, title="how to accept or dismiss a finding (baseline decisions)")]
+            + [pull_link(item) for item in with_new], len(with_new) + 1)
+    if "cycle-time-slow" in taken:
+        c = f["cycleTimeHours"]
+        working = f.get("_medianWorkingHours")
+        stages = [(c[key]["thisWeek"], key) for key in STAGE_WORDS if c[key]["thisWeek"] is not None]
+        slow = [pull_link(item) for item in f["mergedThisWeek"] if item["band"] == "needs-attention"]
+        why = ("The median cycle time from first commit to merge was {} ({} working hours, Monday to Friday in UTC), at or over "
+               "the 120 working hours (5 working days) of the 'needs attention' band that Swarmia, an engineering-metrics "
+               "company, publishes").format(duration(c["total"]["thisWeek"]), "{:g}".format(rounded(working)) if working is not None else "not known")
+        coverage = f["detailCoverage"]
+        if coverage["withDetail"] < coverage["merged"]:
+            why += " (from {} of {} merged pull requests read)".format(coverage["withDetail"], coverage["merged"])
+        if stages:
+            longest, key = max(stages)
+            do = STAGE_STEPS[key]
+            why += "; its slowest stage was {}, a median of {}".format(STAGE_WORDS[key], duration(longest))
+        else:
+            do = "Find which stage of the cycle time takes longest and shorten it."
+        add("shorten-cycle-time", do, why + ".", rounded(working) if working is not None else None, GOOD_WORKING_HOURS,
+            "working hours", [link_of("doc", SWARMIA_URL, title="Swarmia's cycle time benchmarks")] + slow,
+            1 + f["bandCounts"].get("needs-attention", 0))
+    if "dependency-left-open" in taken:
+        count = taken["dependency-left-open"]["count"]
+        add("close-dependency-updates", "Merge or close each dependency update open longer than {}.".format(days),
+            "{}{} (automated version bumps, for example from Dependabot or Renovate) {} been open longer than {}, which took "
+            "{} points off Delivery health.".format(open_partial, plural(count, "dependency update"), "has" if count == 1 else "have",
+                                                     days, taken["dependency-left-open"]["points"]),
+            count, 1, "dependency updates", [pull_link(item) for item in b["dependencyLeftOpen"]], count)
+    trend = delivery.get("trend") or {}
+    if (delivery.get("score") is not None and trend.get("average") is not None
+            and trend["averageWeeks"] >= DELIVERY_FALL_MIN_WEEKS and trend["average"] - delivery["score"] >= DELIVERY_FALL_POINTS):
+        drop = int(round(trend["average"] - delivery["score"]))
+        newest = next((week["issue"] for week in (doc.get("history") or {}).get("weeks", []) if week["found"]), None)
+        add("check-delivery-drop",
+            "Compare this week's deductions under \"How the scores are worked out\" with those in the latest earlier report "
+            "to find what changed.",
+            "Delivery health is {}/100, {} below its 4-week average of {} (from {} earlier weekly reports); a drop of {} or "
+            "more is EIP's own threshold.".format(delivery["score"], plural(drop, "point"), value_text(trend["average"], "count"),
+                                                  trend["averageWeeks"], DELIVERY_FALL_POINTS),
+            drop, DELIVERY_FALL_POINTS, "points", [link_of("issue", newest["url"], number=newest["number"])] if newest else [])
+    found.sort(key=lambda action: action["priority"])
+    shown = found[:MAX_ACTIONS]
+    for action in shown:
+        for weeks_ago in range(1, AVERAGE_WEEKS + 1):
+            if action["code"] not in stored.get(weeks_ago, {}).get("actions", ()):
+                break
+            action["weeksRunning"] += 1
+            week = (doc.get("history") or {}).get("weeks", [])[weeks_ago - 1]
+            action["earlierIssues"].append(dict(week["issue"]))
+    return shown, [action["code"] for action in found[MAX_ACTIONS:]]
+
+
+def render_actions(doc, escape, docs_url):
+    """The Markdown of the recommended actions, right after the headline and the score table."""
+    w = Words(True, escape)
+    rules_link = "[the action rules]({}#recommended-actions)".format(docs_url)
+    lines = ["## Recommended actions", ""]
+    if not doc["limits"]["available"]:
+        return lines + ["Not worked out this week, because the delivery data is missing: {}. The actions come only from this "
+                        "week's numbers.".format(escape(doc["limits"]["reason"] or "no delivery data")), ""]
+    actions = doc.get("actions") or []
+    if not actions:
+        return lines + ["No action stands out this week: none of {} was triggered by this week's numbers.".format(rules_link), ""]
+    lines += ["At most {}, from fixed rules over this week's numbers (no AI), highest priority first. Each names the number "
+              "that triggered it.".format(MAX_ACTIONS), ""]
+    titles = {code: title for code, title, _, _ in ACTION_RULES}
+    branch = (doc.get("blockages") or {}).get("defaultBranch", {}).get("name")
+
+    def sentence(text):
+        """Escaped text, with the default branch's name in a code span."""
+        out = escape(text)
+        if branch:
+            out = out.replace("default branch " + escape(branch), "default branch " + w.code(branch))
+        return out
+    for index, action in enumerate(actions, 1):
+        links = []
+        for link in action["links"]:
+            if link["kind"] == "run":
+                where = ("the default branch" if link["where"] == "default-branch" else
+                         "pull request #{}".format(link["pullRequest"]) if link["pullRequest"] else "a pull request")
+                links.append("[{} run on {}]({})".format(escape(link["workflow"] or "workflow"), where, link["url"]))
+            elif link["kind"] == "issue":
+                links.append("[earlier report #{}]({})".format(link["number"], link["url"]))
+            elif link["kind"] == "doc":
+                links.append("[{}]({})".format(link["title"], link["url"]))
+            else:
+                links.append("[#{}]({})".format(link["number"], link["url"]))
+        if action.get("linksNotShown"):
+            links.append("and {} more under {}".format(action["linksNotShown"], ACTION_SECTION[action["code"]]))
+        why = action["why"][:1].lower() + action["why"][1:] if not action["why"].startswith("Delivery health") else action["why"]
+        text = "{}. **{}** Why: {}".format(index, sentence(action["do"]), sentence(why))
+        if links:
+            text += " See: {}.".format(", ".join(links))
+        text += " Priority {} of {} in EIP's own order; rule: {} (`{}`).".format(
+            action["priority"], len(ACTION_RULES), titles[action["code"]], action["code"])
+        if action["weeksRunning"] > 1:
+            text += " Recommended for the {} week running: the {} {} recommended it too.".format(
+                ordinal(action["weeksRunning"]), "report" if len(action["earlierIssues"]) == 1 else "reports",
+                ", ".join("[#{}]({})".format(i["number"], i["url"]) for i in action["earlierIssues"]))
+        lines.append(text)
+    lines.append("")
+    hidden = doc.get("actionsNotShown") or []
+    if hidden:
+        lines += ["{} also triggered and {} not shown, to keep the list to {}: {}.".format(
+            plural(len(hidden), "more rule"), "is" if len(hidden) == 1 else "are", MAX_ACTIONS,
+            "; ".join("{} (`{}`)".format(titles[code], code) for code in hidden)), ""]
+    lines += [ACTION_ORDER_REASON + " An action is shown only when this week's numbers trigger it, so a problem that is gone "
+              "is not repeated; one that persists says for how many weeks running it was recommended, from the earlier weekly "
+              "reports. Actions name no person: pull requests are linked by number only. See {} for every rule.".format(rules_link), ""]
+    return lines
 
 
 def cap_lists(doc, cap):
@@ -2211,6 +2578,7 @@ def render_sections(doc, escape, docs_url):
                  light_text(doc["hygiene"]["score"]), score_average(trends["hygiene"]), arrow(trends["hygiene"])),
              "", "Traffic lights: green is 80 or more, amber 50 to 79, red under 50.", ""]
     lines += render_history(doc, w, escape, docs_url)
+    lines += render_actions(doc, escape, docs_url)
     flow, blockages = doc.get("flow"), doc.get("blockages")
     window = doc["window"]
     lines += ["## Delivery flow", ""]
@@ -2782,6 +3150,12 @@ def stored_values(doc):
         if (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= high and math.isfinite(value)
                 and (partial is None or dig(doc, partial) is False)):
             values[key] = value
+    # The codes of the actions the week recommended (since 1.4), for "the Nth week running": known codes only, and only
+    # as many entries as a report shows.
+    actions = doc.get("actions") if isinstance(doc.get("actions"), list) else []
+    codes = {a.get("code") for a in actions[:MAX_ACTIONS] if isinstance(a, dict) and a.get("code") in ACTION_PRIORITY}
+    if codes:
+        values["actions"] = frozenset(codes)
     return values
 
 

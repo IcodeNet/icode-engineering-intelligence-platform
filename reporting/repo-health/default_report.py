@@ -242,7 +242,7 @@ def flow_report(report, snapshot, options, docs_url=DOCS_URL, history=None):
     week = flow.analyse(snapshot, report, options, history=history)
     # The issue body must stay under the 60,000-byte budget of publish-repo-health.sh: long, heavily escaped titles
     # shorten the pull request lists (in the issue and the JSON alike) until it fits.
-    for cap in (flow.MAX_LISTED, 10, 5, 0):
+    for cap in (flow.MAX_LISTED, 10, 5, 3, 0):
         flow.cap_lists(week, cap)
         body = _flow_body(report, week, flow, escape, docs_url)
         if len(body.encode("utf-8")) <= flow.BODY_BUDGET:

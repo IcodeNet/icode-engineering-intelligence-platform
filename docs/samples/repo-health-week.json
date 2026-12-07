@@ -1,4 +1,113 @@
 {
+  "actions": [
+    {
+      "code": "fix-default-branch",
+      "do": "Get the default branch main passing again before merging more changes.",
+      "earlierIssues": [],
+      "links": [
+        {
+          "kind": "run",
+          "number": null,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/9002",
+          "where": "default-branch",
+          "workflow": "CI"
+        },
+        {
+          "kind": "run",
+          "number": null,
+          "pullRequest": 46,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7146",
+          "where": "pull-request",
+          "workflow": "CI"
+        },
+        {
+          "kind": "run",
+          "number": null,
+          "pullRequest": 41,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/actions/runs/7241",
+          "where": "pull-request",
+          "workflow": "CI"
+        }
+      ],
+      "linksNotShown": 0,
+      "priority": 1,
+      "trigger": {
+        "threshold": 1,
+        "unit": "workflows",
+        "value": 1
+      },
+      "weeksRunning": 1,
+      "why": "The newest completed run of 1 workflow on a push to the default branch main failed, which took 20 points off Delivery health; every new change is built on this branch; the workflow \"CI\" has also failed 3 times this week, on 2 pull requests and the default branch, so it fails again and again (3 or more failures in at least 2 places, EIP's own choice)."
+    },
+    {
+      "code": "decide-stuck-pull-requests",
+      "do": "Review, merge or close each pull request from the team that has been open longer than 5 days.",
+      "earlierIssues": [],
+      "links": [
+        {
+          "kind": "pull-request",
+          "number": 45,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/pull/45",
+          "where": null,
+          "workflow": null
+        },
+        {
+          "kind": "pull-request",
+          "number": 49,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/pull/49",
+          "where": null,
+          "workflow": null
+        }
+      ],
+      "linksNotShown": 0,
+      "priority": 2,
+      "trigger": {
+        "threshold": 1,
+        "unit": "pull requests",
+        "value": 2
+      },
+      "weeksRunning": 1,
+      "why": "2 pull requests from the team, not drafts, have been open longer than 5 days; the oldest, #45, for 12.9 days, and nobody has reviewed it yet."
+    },
+    {
+      "code": "learn-from-reverts",
+      "do": "For each reverted change, find what let it through and add the test or check that would have caught it.",
+      "earlierIssues": [],
+      "links": [
+        {
+          "kind": "pull-request",
+          "number": 38,
+          "pullRequest": null,
+          "title": null,
+          "url": "https://github.com/acme-co/acme-orders-web/pull/38",
+          "where": null,
+          "workflow": null
+        }
+      ],
+      "linksNotShown": 0,
+      "priority": 7,
+      "trigger": {
+        "threshold": 1,
+        "unit": "reverts",
+        "value": 1
+      },
+      "weeksRunning": 1,
+      "why": "1 revert was merged this week; each undoes an earlier change that had to come out again."
+    }
+  ],
+  "actionsNotShown": [
+    "handle-new-findings",
+    "close-dependency-updates",
+    "check-delivery-drop"
+  ],
   "blockages": {
     "defaultBranch": {
       "failing": [
@@ -699,7 +808,7 @@
   },
   "repository": "acme-co/acme-orders-web",
   "schema": "eip-repo-health-week",
-  "schemaVersion": "1.3",
+  "schemaVersion": "1.4",
   "scores": {
     "delivery": {
       "deductions": [
@@ -759,6 +868,24 @@
     }
   },
   "settings": {
+    "actionRules": {
+      "deliveryDropMinimumWeeks": 2,
+      "deliveryDropPoints": 15,
+      "maxShown": 3,
+      "order": [
+        "fix-default-branch",
+        "decide-stuck-pull-requests",
+        "review-waiting-pull-requests",
+        "fix-recurring-failure",
+        "fix-flaky-runs",
+        "reduce-ci-failures",
+        "learn-from-reverts",
+        "handle-new-findings",
+        "shorten-cycle-time",
+        "close-dependency-updates",
+        "check-delivery-drop"
+      ]
+    },
     "cycleBands": {
       "goodUnderWorkingHours": 120,
       "greatUnderHours": 24
