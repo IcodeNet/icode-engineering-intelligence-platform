@@ -32,7 +32,26 @@ class WorkflowTests(unittest.TestCase):
     def test_least_privilege_per_job(self):
         self.assertEqual(WORKFLOW["permissions"], {})
         self.assertEqual(JOBS["check"]["permissions"], {"contents": "read"})
-        self.assertEqual(JOBS["act"]["permissions"], {"issues": "write", "actions": "write"})
+        self.assertEqual(JOBS["act"]["permissions"], {"issues": "write", "actions": "write", "contents": "write",
+                                                      "pull-requests": "write"})
+
+    def test_act_job_reads_the_facts_again_for_a_setting_only(self):
+        steps = {s.get("name"): s for s in JOBS["act"]["steps"]}
+        again = steps["Read the controls facts again for a setting box"]
+        self.assertIn("needs.check.outputs.setting != ''", again["if"])
+        self.assertTrue(again["continue-on-error"])  # without facts the act step refuses the setting box in words
+        self.assertIn('--out "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"', again["run"])
+        act_step = steps["Start the workflows, open the policy pull request and reply"]
+        self.assertIn('act \\\n  --facts "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"',
+                      act_step["run"])
+        names = list(steps)
+        self.assertLess(names.index("Read the controls facts again for a setting box"),
+                        names.index("Start the workflows, open the policy pull request and reply"))
+
+    def test_never_merges_or_approves(self):
+        for text in (TEXT, TEMPLATE_TEXT):
+            for word in ("gh pr merge", "auto-merge", "--approve", "enablePullRequestAutoMerge"):
+                self.assertNotIn(word, text)
 
     def test_no_concurrency_group_anywhere(self):
         self.assertNotIn("concurrency", WORKFLOW)
@@ -81,7 +100,8 @@ class WorkflowTests(unittest.TestCase):
 class TemplateTests(unittest.TestCase):
     def test_issues_edited_with_exact_scopes(self):
         self.assertEqual(on(TEMPLATE), {"issues": {"types": ["edited"]}})
-        self.assertEqual(TEMPLATE["permissions"], {"contents": "read", "issues": "write", "actions": "write"})
+        self.assertEqual(TEMPLATE["permissions"], {"contents": "write", "issues": "write", "actions": "write",
+                                                   "pull-requests": "write"})
         call = TEMPLATE["jobs"]["controls"]
         self.assertRegex(call["uses"], r"/\.github/workflows/eip-dashboard-controls\.yml@<sha>$")
         self.assertEqual(call["with"], {"eip-ref": "<sha>"})

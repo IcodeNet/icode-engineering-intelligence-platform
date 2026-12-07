@@ -2,11 +2,15 @@
 #
 # A caller needs one small file: docs/dashboard-controls-template.yml, on `issues: edited`. When a person ticks a box in
 # the controls issue (kept by eip-dashboard-issue.yml with controls: true), this workflow starts the matching existing
-# workflow and replies on the issue with a link to the run. Two boxes act:
+# workflow, or opens a one-change policy pull request, and replies on the issue with a link to it. These boxes act:
 #   rerun-health      Rebuild the dashboard now: starts the dashboard issue caller (dashboard-workflow) by hand
 #   refresh-baseline  Refresh the baseline: starts the review caller (review-workflow) by hand on the default branch, whose
 #                     publish-baseline job runs on that workflow_dispatch event and publishes a new baseline
-# A setting box (a one-change policy pull request) does not act yet: ticking one gets a reply and changes nothing.
+#   ai-enabled, gate-advisory, gate-new-findings-only, dashboard-details (each =on or =off)
+#                     opens one pull request on eip-controls/<control>-<target>-<yyyy-mm-dd> that sets that one value in
+#                     the repository's policy file and adds one record file, .github/eip/controls/<control>-<target>-<run
+#                     id>.json; a person reviews and merges it, and EIP never merges or approves it
+# The provider, model and hard cost stop boxes do not act yet: ticking one gets a reply and changes nothing.
 #
 # Trust boundary (docs/dashboard-controls.md):
 #   - only an edit whose event carries changes.body (never a title-only edit) of the controls issue (opened by
@@ -18,6 +22,11 @@
 #   - nothing from the issue is run or passed on as a value: only control ids of the fixed list leave the check job, and
 #     the act job checks them again; every value reaches a script through env only;
 #   - the workflow never edits the issue body (no tick is reset); it only comments;
+#   - a setting box is checked again in the act job against facts read there (the policy file is readable,
+#     policy-source is base, the key is not locked, the box is still offered); the branch name, the file content and the
+#     pull request text are built from checked values only; an open pull request or an existing branch of the same box is
+#     linked instead of opening another; a policy file that cannot be edited one line at a time is refused, never
+#     rewritten whole;
 #   - a refusal, a failed start and a failure to read the facts each get a reply in plain words;
 #   - there is no concurrency group: GitHub keeps one pending run per group and cancels an older pending one, and a tick
 #     exists only in the change of its own edited event, so a cancelled run would lose it silently.
@@ -28,6 +37,8 @@
 #   contents: read   check job: reads the review caller, the policy files and the default branch through the contents API
 #   issues: write    act job: replies on the controls issue
 #   actions: write   act job: starts the dashboard issue caller and the review caller by hand, and lists their waiting runs
+#   contents: write  act job: creates the branch and the commit of a setting box (the check job keeps contents: read)
+#   pull-requests: write  act job: lists open pull requests and opens the one-change policy pull request
 name: EIP Dashboard Controls (Reusable)
 
 on:
@@ -158,6 +169,8 @@ jobs:
     permissions:
       issues: write
       actions: write
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout EIP
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -175,8 +188,32 @@ jobs:
           rm -rf "${EIP_DIR}"
           mv .eip-dashboard-controls "${EIP_DIR}"
 
-      # Starts the workflow of each newly ticked box and replies on the issue; never edits the issue body.
-      - name: Start the workflows and reply
+      # A setting box is checked again against the default branch as it is now, at act time. The step never fails the
+      # job: without its facts the act step refuses the setting box in plain words.
+      - name: Read the controls facts again for a setting box
+        if: ${{ needs.check.outputs.outcome == 'act' && needs.check.outputs.setting != '' }}
+        continue-on-error: true
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_REF: ${{ inputs.eip-ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/eip-dashboard-controls"
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" collect \
+            --out "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"
+
+      # Starts the workflow of each newly ticked box, opens the pull request of a setting box and replies on the issue;
+      # never edits the issue body, never merges and never approves.
+      - name: Start the workflows, open the policy pull request and reply
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
           EIP_REPO: ${{ github.repository }}
@@ -194,4 +231,5 @@ jobs:
           SETTING: ${{ needs.check.outputs.setting }}
         run: |
           set -euo pipefail
-          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" act
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" act \
+            --facts "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"

@@ -334,9 +334,11 @@ def ai_facts(ai):
 
 
 def policy_facts(effective, locked, path, inputs):
+    """The policy part of the facts. orgPolicy says whether an organisation policy is in use, so the layers merge key by
+    key; the act workflow reads it to decide whether a setting box may add a missing section to the policy file."""
     facts = {"readable": True, "path": path, "source": policy_source(inputs.get("policy-source")),
              "advisoryOnlyInput": advisory_input(inputs.get("advisory-only")), "locked": locked,
-             "ai": ai_facts(effective.get("ai"))}
+             "orgPolicy": bool(inputs.get("org-policy-repo")), "ai": ai_facts(effective.get("ai"))}
     for section in ("gate", "dashboard"):
         if section in effective:
             facts[section] = effective[section]

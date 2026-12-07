@@ -14,14 +14,31 @@ docs/design/eip-dashboard-issue.md).
          EIP release; the list is the same, because the `upgrade` box needs the App token (appToken), which no part
          before part 4 sets. Part 4 must pass the release data when it sets appToken, or every list with `upgrade`
          would be refused as not matching.
-  act    starts the workflow of each newly ticked box that starts a workflow, and replies on the issue in plain words,
-         with a link to the run it started; on a refusal it replies why and does nothing else
+  act    starts the workflow of each newly ticked box that starts a workflow, opens the one-change policy pull request
+         of a newly ticked setting box that acts (see below), and replies on the issue in plain words, with a link to
+         the run or the pull request; on a refusal it replies why and does nothing else
 
-Only two boxes act here: `rerun-health` (Rebuild the dashboard now) starts the dashboard issue caller, and
+Two boxes start a workflow: `rerun-health` (Rebuild the dashboard now) starts the dashboard issue caller, and
 `refresh-baseline` (Refresh the baseline) starts the review caller on the default branch, whose `publish-baseline` job
-runs on a `workflow_dispatch` event on the default branch. A setting box (a one-change policy pull request) is part 4:
-ticking one gets a reply that it does not act yet. This script never edits the issue body, so no tick is reset: it only
-adds comments. Nothing from the issue is run or passed on as a value; only control ids of the fixed list leave a step.
+runs on a `workflow_dispatch` event on the default branch.
+
+Four setting boxes act (step 4, part 4): AI review on or off (`ai-enabled`), advisory or gating (`gate-advisory`), gate
+on new findings only (`gate-new-findings-only`) and finding details in the dashboard record (`dashboard-details`). A tick
+opens one pull request on the branch `eip-controls/<control>-<target>-<yyyy-mm-dd>` (for example
+`eip-controls/ai-enabled-on-2026-01-31`) into the default branch, with one commit that sets that one value in the
+repository's policy file (eip_dashboard_policy_edit.py edits only that line, or refuses) and adds one new record file,
+`.github/eip/controls/<control>-<target>-<run id>.json`. Before it writes, it checks the setting again against facts that
+`eip-dashboard-controls-issue.py collect` reads in the act job itself: the policy file is readable, pull requests are
+reviewed under the base branch's policy (`policy-source: base`), the key is not locked by the organisation policy, and
+the box is still offered. Replay: while a pull request of the same control and target is open, or once a branch of the
+same name exists, it links that pull request or branch instead of opening another; when the branch is created by another
+run first, GitHub refuses the second branch and the reply links the first. It never merges, approves or enables
+auto-merge, and a secret is never set from the issue. The provider, model and hard cost stop boxes do not act yet: a tick
+gets a reply that says so.
+
+This script never edits the issue body, so no tick is reset: it only adds comments. Nothing from the issue is run or
+passed on as a value; only control ids of the fixed list leave a step, and the branch name, the file content and every
+text of the pull request are built from those ids and from checked values only.
 
 Every value comes from the environment:
   EIP_REPO             <owner>/<repo> the issue lives in
@@ -31,13 +48,15 @@ Every value comes from the environment:
   REVIEW_WORKFLOW      path of the review caller (default .github/workflows/eip-review.yml)
   OUTCOME, CODE, CONTROLS, SETTING   for act: the outputs of check and ticks, each checked again against a fixed form;
                        OUTCOME go means the check passed but reading the facts or the ticks failed
-  RUN_ID               id of this run, for links to its log (digits only)
+  RUN_ID               id of this run, for links to its log and the name of the record file (digits only)
   EIP_REPOSITORY, EIP_REF   the EIP checkout, for links to EIP's docs in a reply
   GITHUB_EVENT_PATH, GITHUB_TOKEN, GITHUB_API_URL, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
 
 Lines are split on "\\n" only after CRLF becomes LF; str.splitlines is never used.
 """
 import argparse
+import base64
+import datetime
 import importlib.util
 import json
 import os
@@ -59,6 +78,8 @@ def _load(name, file_name):
 
 ctl = _load("eip_dashboard_controls", "eip_dashboard_controls.py")
 status = _load("eip_dashboard_issue", "eip-dashboard-issue.py")
+editor = _load("eip_dashboard_policy_edit", "eip_dashboard_policy_edit.py")
+facts_reader = _load("eip_dashboard_controls_issue", "eip-dashboard-controls-issue.py")
 
 ACTING = ("rerun-health", "refresh-baseline")  # the boxes this part acts on; `upgrade` is part 4
 DEFAULT_DASHBOARD_WORKFLOW = ".github/workflows/eip-dashboard-issue.yml"
@@ -250,12 +271,313 @@ def started_line(cid, outcome, detail, server, repo, workflow_path, branch, env=
 def setting_line(setting):
     key = ctl.CONFIG_KEYS[setting.split("=")[0]]
     return ("The setting box `%s` (it would change `%s` in the policy file) does not act yet, so EIP did nothing for "
-            "it. Setting boxes will open a one-change pull request in a later release; until then, change the policy "
-            "file by pull request." % (setting, key))
+            "it. The boxes that change the AI provider, the AI model or the hard cost stop will open a one-change pull "
+            "request in a later release; until then, change the policy file by pull request." % (setting, key))
 
 
-def act(gh, env, event, outcome, code, controls, setting):
-    """The reply for one edit, after starting the workflow of each newly ticked box that starts a workflow."""
+# ---------------------------------------------------------------- a setting box: the one-change policy pull request
+
+BRANCH_PREFIX = "eip-controls/"
+RECORD_DIR = ".github/eip/controls"
+PR_MARKER = "<!-- eip-dashboard-controls-pr v1 -->"
+RECORD_SCHEMA = "eip-controls-record"
+# The short title of each setting box that acts, by its target: the words a person reads in the reply and the pull
+# request title.
+SETTING_TITLES = {
+    "ai-enabled": {"on": "Turn AI review on", "off": "Turn AI review off"},
+    "gate-advisory": {"on": "Make the EIP check advisory", "off": "Make the EIP check gating"},
+    "gate-new-findings-only": {"on": "Gate only on new findings", "off": "Gate on every active finding"},
+    "dashboard-details": {"on": "Put finding details in the dashboard record",
+                          "off": "Leave finding details out of the dashboard record"}}
+# What each setting means, for the table of the pull request body.
+SETTING_MEANING = {
+    "ai-enabled": "AI review: advisory findings from an AI model, which never block a merge",
+    "gate-advisory": "EIP check advisory: findings are reported but never block a merge",
+    "gate-new-findings-only": "gate only on findings that are new against the baseline of the default branch",
+    "dashboard-details": "finding details (rule, file and line) in the dashboard record of each review"}
+# Why a setting box was refused at act time, in plain words; the reply keeps the code in brackets.
+SETTING_REFUSALS = {
+    "facts-unreadable": "EIP could not read the current settings of the default branch",
+    "policy-unreadable": "the policy file on the default branch could not be read",
+    "policy-source-not-base": "pull requests are not reviewed under the default branch's policy "
+                              "(`policy-source: base`), so a change would review itself",
+    "setting-locked": "the organisation policy locks this setting, so the repository policy cannot change it",
+    "setting-not-offered": "the box is no longer offered by the current settings (for example the setting already "
+                           "has that value)",
+    "policy-file-missing": "the repository has no policy file at that path; add one by pull request first",
+    "policy-file-unreadable": "the policy file could not be read through the GitHub API",
+    "sender-unknown": "the person who ticked could not be read from the event",
+    "run-unknown": "the id of this run could not be read, so no record file can be named",
+    "branch-exists": "a branch for this tick was created by another run first",
+}
+
+
+def _today(now=None):
+    return (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%d")
+
+
+def branch_name(setting, day):
+    control, target = setting.split("=")
+    return "%s%s-%s-%s" % (BRANCH_PREFIX, control, target, day)
+
+
+def _branch_prefix(setting):
+    control, target = setting.split("=")
+    return "%s%s-%s-" % (BRANCH_PREFIX, control, target)
+
+
+def offered_check(setting, facts):
+    """None when the setting box is still offered by facts read in the act job; otherwise a code of SETTING_REFUSALS.
+    The order says the most useful reason: unreadable, policy source, lock, then anything else."""
+    if not isinstance(facts, dict):
+        return "facts-unreadable"
+    clean = ctl.clean_facts(facts)
+    policy = clean["policy"]
+    if not policy["readable"] or policy["path"] is None:
+        return "policy-unreadable"
+    if policy["source"] != "base":
+        return "policy-source-not-base"
+    if ctl._is_locked(ctl.CONFIG_KEYS[setting.split("=")[0]], policy["locked"]):
+        return "setting-locked"
+    if setting not in [cid for cid, _ in ctl.config_controls(clean)] or not SHA.fullmatch(str(facts.get("head") or "")):
+        return "setting-not-offered"
+    return None
+
+
+def _current_words(setting, facts):
+    """The current effective value of the setting in plain words, with "(the default)" when no policy layer sets it."""
+    clean = ctl.clean_facts(facts)
+    section, key, _ = editor.change(setting)
+    value = clean["policy"][section][key]
+    words = "unknown" if value is None else ("on" if value else "off")
+    path = "%s.%s" % (section, key)
+    return words + (" (the default)" if path in clean["policy"]["defaults"] else "")
+
+
+def existing_pull(gh, repo, setting):
+    """The open pull request of the same control and target that the github-actions app opened from this repository,
+    as a dict, or None."""
+    prefix = _branch_prefix(setting)
+    for pull in gh.pages("/repos/%s/pulls?state=open" % repo):
+        head = pull.get("head") or {}
+        if (str(head.get("ref") or "").startswith(prefix) and (head.get("repo") or {}).get("full_name") == repo
+                and (pull.get("user") or {}).get("login") == status.BOT_LOGIN):
+            return pull
+    return None
+
+
+def branch_exists(gh, repo, branch):
+    code, _ = gh.request("GET", "/repos/%s/git/ref/heads/%s" % (repo, urllib.parse.quote(branch, safe="/")))
+    return code == 200
+
+
+def _pull_of_branch(gh, repo, branch):
+    """A pull request of any state from the branch, as a dict, or None."""
+    owner = repo.split("/")[0]
+    code, data = gh.request("GET", "/repos/%s/pulls?state=all&head=%s" % (
+        repo, urllib.parse.quote("%s:%s" % (owner, branch), safe="")))
+    return data[0] if code == 200 and isinstance(data, list) and data and isinstance(data[0], dict) else None
+
+
+def read_policy_file(gh, repo, path, head):
+    """(text, None) or (None, refusal code)."""
+    code, data = gh.request("GET", "/repos/%s/contents/%s?ref=%s" % (repo, urllib.parse.quote(path, safe="/"), head))
+    if code == 404:
+        return None, "policy-file-missing"
+    if code != 200 or not isinstance(data, dict) or data.get("type") != "file" or data.get("encoding") != "base64" \
+            or not isinstance(data.get("content"), str):
+        return None, "policy-file-unreadable"
+    try:
+        raw = base64.b64decode(data["content"])
+        if len(raw) > editor.MAX_BYTES:
+            return None, "policy-file-unreadable"
+        return raw.decode("utf-8"), None
+    except (ValueError, UnicodeDecodeError):
+        return None, "policy-file-unreadable"
+
+
+def record(setting, facts, login, issue, run_id, day, path):
+    """The record file of one tick: who ticked which box, when, and the run that opened the pull request. Every value is
+    of a checked form."""
+    control, target = setting.split("=")
+    section, key, value = editor.change(setting)
+    doc = {"schema": RECORD_SCHEMA, "schemaVersion": "1.0", "control": control, "target": target,
+           "setting": "%s.%s" % (section, key), "value": value, "policyFile": path, "tickedBy": login,
+           "issue": issue, "run": int(run_id), "baseCommit": facts["head"], "date": day}
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
+def pull_title(setting):
+    control, target = setting.split("=")
+    section, key, value = editor.change(setting)
+    words = SETTING_TITLES[control][target]
+    return "EIP controls: %s (%s.%s: %s)" % (words[0].lower() + words[1:], section, key,
+                                             "true" if value else "false")
+
+
+def pull_body(env, setting, facts, login, issue, path, record_path, branch):
+    control, target = setting.split("=")
+    section, key, value = editor.change(setting)
+    server, repo = env.get("SERVER_URL") or "https://github.com", env["EIP_REPO"]
+    issue_link = "%s/%s/issues/%d" % (server, repo, issue)
+    run = this_run(env)
+    lines = [
+        PR_MARKER,
+        "`%s` ticked **%s** (the box `%s`) in the [EIP dashboard controls issue](%s). EIP (Engineering Intelligence "
+        "Platform, the code review and governance checks of this repository) opened this pull request to make that one "
+        "change to the EIP policy file, the file of settings that EIP reads for each review." % (
+            login, SETTING_TITLES[control][target], setting, issue_link),
+        "",
+        "| File | Setting | Now | After merge |",
+        "|------|---------|-----|-------------|",
+        "| `%s` | `%s.%s` (%s) | %s | %s (`%s`) |" % (path, section, key, SETTING_MEANING[control],
+                                                    _current_words(setting, facts), "on" if value else "off",
+                                                    "true" if value else "false"),
+        "",
+        "Only that line of the policy file changes; its comments and the order of its keys stay as they are. The pull "
+        "request also adds `%s`, a record of the tick (who ticked which box, the day, the issue and the run that opened "
+        "this pull request). Nothing reads the record; it keeps the history of changes made from the controls issue." %
+        record_path,
+    ]
+    if control == "gate-advisory" and not value and ctl.clean_facts(facts)["policy"]["advisoryOnlyInput"]:
+        lines += ["", "Note: the review caller workflow sets the `advisory-only` input (true unless it is set to "
+                      "false), which keeps every review advisory whatever the policy says. The check blocks merges only "
+                      "once that input is also false."]
+    lines += [
+        "",
+        "**What happens next**",
+        "",
+        "- Nothing changes until a person reviews and merges this pull request. Pull requests are reviewed under the "
+        "default branch's policy (`policy-source: base`), so the new value applies to reviews after the merge.",
+        "- EIP never merges or approves this pull request, and never turns on auto-merge.",
+        "- Checks do not start by themselves: a pull request opened with a workflow's own token (`GITHUB_TOKEN`) "
+        "starts no workflows. To run them, close and reopen this pull request, or push a commit to its branch.",
+        "- If the repository requires a review from a code owner (a person or team named for these files in "
+        "`CODEOWNERS`) for the policy file, this pull request waits for one.",
+        "- To decline the change, close this pull request and delete its branch `%s`. While the branch exists, ticking "
+        "the same box links this pull request instead of opening another." % branch,
+        "",
+        "See [how setting boxes work](%s)." % eip_doc(env, "docs/dashboard-controls.md#setting-boxes")
+        + (" Opened by [this run](%s) of the controls workflow." % run if run else ""),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _refused(setting, code, words=None):
+    """"EIP did nothing" with the reason in plain words, and the reason code in brackets when there is one."""
+    reason = words or SETTING_REFUSALS[code]
+    return "EIP did nothing for this box: %s%s." % (reason, " (%s)" % code if code else "")
+
+
+def _commit(gh, repo, head, files, message):
+    """The id of a new commit on head that writes files ({path: text}), or None. Nothing points at it yet."""
+    code, data = gh.request("GET", "/repos/%s/git/commits/%s" % (repo, head))
+    tree = (data or {}).get("tree", {}).get("sha") if code == 200 and isinstance(data, dict) else None
+    if not isinstance(tree, str) or not SHA.fullmatch(tree):
+        return None
+    entries = []
+    for path, text in files.items():
+        code, blob = gh.request("POST", "/repos/%s/git/blobs" % repo, {
+            "content": base64.b64encode(text.encode("utf-8")).decode("ascii"), "encoding": "base64"})
+        if code != 201 or not isinstance(blob, dict) or not SHA.fullmatch(str(blob.get("sha") or "")):
+            return None
+        entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+    code, new_tree = gh.request("POST", "/repos/%s/git/trees" % repo, {"base_tree": tree, "tree": entries})
+    if code != 201 or not isinstance(new_tree, dict) or not SHA.fullmatch(str(new_tree.get("sha") or "")):
+        return None
+    code, commit = gh.request("POST", "/repos/%s/git/commits" % repo,
+                              {"message": message, "tree": new_tree["sha"], "parents": [head]})
+    if code != 201 or not isinstance(commit, dict) or not SHA.fullmatch(str(commit.get("sha") or "")):
+        return None
+    return commit["sha"]
+
+
+def _pull_link(pull):
+    url, number = pull.get("html_url"), pull.get("number")
+    if isinstance(url, str) and url.startswith("https://") and isinstance(number, int) and not isinstance(number, bool):
+        return "[pull request #%d](%s)" % (number, url)
+    return "a pull request"
+
+
+def open_policy_pull(gh, env, event, setting, facts, day):
+    """The reply line for a ticked setting box that acts: the pull request it opened or linked, or why it did nothing."""
+    control, target = setting.split("=")
+    title = SETTING_TITLES[control][target]
+    login = sender_login(event)
+    head = "`%s` ticked **%s** (the box `%s`)." % (login or "someone", title, setting)
+    code = offered_check(setting, facts)
+    if code:
+        return "%s %s" % (head, _refused(setting, code))
+    if login is None:
+        return "%s %s" % (head, _refused(setting, "sender-unknown"))
+    run_id = env.get("RUN_ID", "")
+    if not RUN_ID.fullmatch(run_id):
+        return "%s %s" % (head, _refused(setting, "run-unknown"))
+    repo, server, base = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
+    branch = branch_name(setting, day)
+    branch_link = "[`%s`](%s/%s/tree/%s)" % (branch, server, repo, branch)
+    try:
+        pull = existing_pull(gh, repo, setting)
+    except RuntimeError:
+        return "%s %s %s" % (head, _refused(setting, "", "EIP could not list the open pull requests"), see_run(env))
+    if pull:
+        return ("%s A pull request for this box is already open, so EIP opened no other: see %s. It takes effect once a "
+                "person reviews and merges it." % (head, _pull_link(pull)))
+    if branch_exists(gh, repo, branch):
+        earlier = _pull_of_branch(gh, repo, branch)
+        where = (" Its pull request is %s." % _pull_link(earlier)) if earlier else ""
+        return ("%s This tick was already handled today: the branch %s exists, so EIP opened no other pull request.%s "
+                "To tick it again today, delete that branch first." % (head, branch_link, where))
+    policy_path = ctl.clean_facts(facts)["policy"]["path"]
+    text, code = read_policy_file(gh, repo, policy_path, facts["head"])
+    if code:
+        return "%s %s" % (head, _refused(setting, code))
+    section, key, value = editor.change(setting)
+    try:
+        edited = editor.set_value(text, section, key, value, (facts.get("policy") or {}).get("orgPolicy") is True,
+                                  facts_reader.load_yaml_map)
+    except editor.EditRefused as error:
+        return ("%s %s Change `%s.%s` in `%s` by hand in a pull request instead." % (
+            head, _refused(setting, error.code, "EIP could not change `%s` safely: %s" % (
+                policy_path, editor.refusal_words(error.code))), section, key, policy_path))
+    record_path = "%s/%s-%s-%s.json" % (RECORD_DIR, control, target, run_id)
+    issue = issue_number(event)
+    files = {policy_path: edited, record_path: record(setting, facts, login, issue, run_id, day, policy_path)}
+    message = "%s\n\nSet %s.%s to %s in %s, ticked by %s in the EIP dashboard controls issue.\n" % (
+        pull_title(setting), section, key, "true" if value else "false", policy_path, login)
+    commit = _commit(gh, repo, facts["head"], files, message)
+    if commit is None:
+        return "%s %s %s" % (head, _refused(setting, "", "EIP could not write the commit"), see_run(env))
+    code, _ = gh.request("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/heads/" + branch, "sha": commit})
+    if code == 422:  # the branch exists: another run handled the same tick first
+        earlier = _pull_of_branch(gh, repo, branch)
+        where = (" See %s." % _pull_link(earlier)) if earlier else " See the branch %s." % branch_link
+        return "%s %s%s" % (head, _refused(setting, "branch-exists"), where)
+    if code != 201:
+        return "%s %s %s" % (head, _refused(setting, "", "EIP could not create the branch `%s` (GitHub answered "
+                                                         "with HTTP status %s)" % (branch, code)), see_run(env))
+    code, pull = gh.request("POST", "/repos/%s/pulls" % repo, {
+        "title": pull_title(setting), "head": branch, "base": base,
+        "body": pull_body(env, setting, facts, login, issue, policy_path, record_path, branch)})
+    if code != 201 or not isinstance(pull, dict):
+        gh.request("DELETE", "/repos/%s/git/refs/heads/%s" % (repo, urllib.parse.quote(branch, safe="/")))
+        if code == 403:
+            why = ("GitHub refused to open the pull request (HTTP status 403): the repository or organisation setting "
+                   "\"Allow GitHub Actions to create and approve pull requests\" is off, or the controls caller does not "
+                   "grant `pull-requests: write`. EIP removed the branch it had created")
+        else:
+            why = "EIP could not open the pull request (GitHub answered with HTTP status %s) and removed its branch" % code
+        return "%s %s %s" % (head, _refused(setting, "", why), see_run(env))
+    return ("%s EIP opened %s, titled \"%s\", on the branch %s. It changes only `%s.%s` in `%s` (to `%s`) and adds a "
+            "record of this tick. The setting takes effect once a person reviews and merges it; EIP never merges or "
+            "approves it. Its checks start once a person closes and reopens it." % (
+                head, _pull_link(pull), pull_title(setting), branch_link, section, key, policy_path,
+                "true" if value else "false"))
+
+
+def act(gh, env, event, outcome, code, controls, setting, facts=None, day=None):
+    """The reply for one edit, after starting the workflow of each newly ticked box that starts a workflow and opening
+    the pull request of a newly ticked setting box that acts. facts are the controls facts read in the act job."""
     login = sender_login(event) or "someone"
     paths = {"rerun-health": env.get("DASHBOARD_WORKFLOW") or DEFAULT_DASHBOARD_WORKFLOW,
              "refresh-baseline": env.get("REVIEW_WORKFLOW") or status.DEFAULT_REVIEW_WORKFLOW}
@@ -278,7 +600,9 @@ def act(gh, env, event, outcome, code, controls, setting):
         result, detail = start(gh, repo, server, paths[cid], branch)
         lines.append("`%s` ticked **%s** (the box `%s`). %s" % (
             login, ctl.ACTION_TITLES[cid], cid, started_line(cid, result, detail, server, repo, paths[cid], branch, env)))
-    if setting:
+    if setting and editor.change(setting):
+        lines.append(open_policy_pull(gh, env, event, setting, facts, day or _today()))
+    elif setting:
         lines.append("`%s` ticked a setting. %s" % (login, setting_line(setting)))
     lines.append("EIP never edits the controls list, so your tick stays until the next rebuild redraws the list.")
     return REPLY_MARKER + "\n" + "\n\n".join(lines[1:])
@@ -324,7 +648,9 @@ def main(argv=None, env=None, gh=None):
     sub.add_parser("check")
     t = sub.add_parser("ticks")
     t.add_argument("--facts", required=True, help="the facts that eip-dashboard-controls-issue.py collect wrote")
-    sub.add_parser("act")
+    a = sub.add_parser("act")
+    a.add_argument("--facts", help="the facts that eip-dashboard-controls-issue.py collect wrote in the act job; read "
+                                   "only for a setting box, which is refused when the file is missing")
     args = parser.parse_args(argv)
     if not status.REPO_PATTERN.match(env.get("EIP_REPO", "")):
         raise SystemExit("::error::EIP_REPO must look like owner/name")
@@ -355,7 +681,14 @@ def main(argv=None, env=None, gh=None):
     number = issue_number(event)
     if number is None or not ctl.is_controls_issue(event.get("issue")):
         raise SystemExit("::error::the event is not an edit of the controls issue")
-    reply = act(gh, env, event, outcome, code, controls, setting)
+    facts = None
+    if setting and args.facts:
+        try:
+            with open(args.facts, encoding="utf-8") as handle:
+                facts = json.load(handle)
+        except (OSError, ValueError):
+            facts = None
+    reply = act(gh, env, event, outcome, code, controls, setting, facts)
     if reply is None:
         print("no box was ticked; no reply")
         return 0

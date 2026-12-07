@@ -157,7 +157,11 @@ class ReplyTests(unittest.TestCase):
     def test_failed_start_and_setting_are_explained(self):
         reply = act.act(FakeGitHub(dispatch=(403, None)), ENV, event(), "act", "", ["refresh-baseline"], "ai-enabled=on")
         self.assertIn("HTTP status 403, which means the run's token may not start workflows", reply)
-        self.assertIn("`ai-enabled=on` (it would change `ai.enabled` in the policy file) does not act yet", reply)
+        # an acting setting box without facts read in the act job is refused; a provider box does not act yet
+        self.assertIn("**Turn AI review on** (the box `ai-enabled=on`). EIP did nothing for this box: EIP could not "
+                      "read the current settings of the default branch (facts-unreadable).", reply)
+        reply = act.act(FakeGitHub(), ENV, event(), "act", "", [], "ai-provider=openai")
+        self.assertIn("`ai-provider=openai` (it would change `ai.provider` in the policy file) does not act yet", reply)
         refused = act.act(FakeGitHub(dispatch=(422, None)), ENV, event(), "act", "", ["rerun-health"], "")
         self.assertIn("does not list `workflow_dispatch`, or its `workflow_dispatch` has a required input", refused)
 

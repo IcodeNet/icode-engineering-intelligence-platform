@@ -9,11 +9,13 @@ on:
     types: [edited]
 
 # The most the called workflow's jobs may use. Its check job narrows this to contents: read; only its act job gets
-# issues: write and actions: write.
+# the write scopes. GitHub checks every job against this grant when the run starts, so a grant without
+# contents: write and pull-requests: write fails every run of a release whose act job asks for them.
 permissions:
-  contents: read  # read the review caller and the policy files on the default branch
-  issues: write   # reply on the controls issue
-  actions: write  # start the dashboard issue workflow and the review workflow by hand
+  contents: write       # read the review caller and the policy files; push the branch of a setting box's pull request
+  issues: write         # reply on the controls issue
+  actions: write        # start the dashboard issue workflow and the review workflow by hand
+  pull-requests: write  # open the one-change policy pull request of a setting box (a person merges it)
 
 # No concurrency group: a tick exists only in its own edit event, and GitHub cancels an older pending run of a group.
 
