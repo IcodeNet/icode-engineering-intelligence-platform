@@ -157,6 +157,29 @@ class LinkRewritingEdges(unittest.TestCase):
         text = "1. Run it:\n\n    ```bash\n    [f](FAQ.md)\n    ```"
         self.assertEqual(self.rewrite(text), "1. Run it:\n\n    ```bash\n    [f](FAQ)\n    ```")
 
+    def test_a_fence_indented_four_spaces_in_a_nested_list_item_is_a_known_limit(self):
+        for indent in ("    ", "      "):
+            text = f"- item\n  - nested\n\n{indent}```\n{indent}[f](FAQ.md)\n{indent}```"
+            self.assertEqual(self.rewrite(text), text.replace("FAQ.md", "FAQ"), repr(indent))
+
+    def test_a_fence_indented_four_spaces_outside_a_list_is_an_indented_code_block_and_kept(self):
+        text = "Run it:\n\n    ```bash\n    [f](FAQ.md)\n    ```\n\n[g](FAQ.md)"
+        self.assertEqual(self.rewrite(text), "Run it:\n\n    ```bash\n    [f](FAQ.md)\n    ```\n\n[g](FAQ)")
+
+    def test_a_fence_indented_as_far_as_a_top_level_item_text_is_code(self):
+        for text in ("- item\n\n  ```bash\n  [f](FAQ.md)\n  ```", "1. item\n\n   ```\n   [f](FAQ.md)\n   ```"):
+            self.assertEqual(self.rewrite(text), text)
+
+    def test_inline_code_across_a_line_break_is_a_known_limit_and_its_link_is_rewritten(self):
+        self.assertEqual(self.rewrite("Use `code that\n[f](FAQ.md) ends` here"), "Use `code that\n[f](FAQ) ends` here")
+
+    def test_an_escaped_backtick_is_a_known_limit_and_starts_inline_code(self):
+        # The escaped backtick pairs with the next backtick on the line, so the real link between them is kept as written.
+        text = "An escaped \\` backtick, then [f](FAQ.md) and `x`"
+        self.assertEqual(self.rewrite(text), text)
+        # With no later backtick on the line nothing pairs with it, so the link is rewritten.
+        self.assertEqual(self.rewrite("An escaped \\` backtick, then [f](FAQ.md)"), "An escaped \\` backtick, then [f](FAQ)")
+
     def test_a_reference_style_image_is_a_known_limit_and_gets_a_blob_link(self):
         self.assertEqual(self.rewrite("![flow][f]\n\n[f]: ../images/flow.png"),
                          f"![flow][f]\n\n[f]: {BASE}/blob/master/docs/images/flow.png")
