@@ -1,6 +1,6 @@
 # Incremental review (design note)
 
-> **Status: plan. Not implemented.** Nothing on this page exists in EIP. No workflow input, script, policy key, comment block or artefact field named here is built, and the policy validator reports the keys below as unknown. The page describes how the capability would fit the existing architecture, so that the maintainer can decide on it before any code is written.
+> **Status: step 1 built, the rest is a plan.** The "Since last review" comment block, the `report.sinceLastReview.enabled` key and the lookup step `fetch-previous-review.py` exist; see [Since last review](../wiki/Policy-cookbook.md#since-last-review) for how they work. The `SinceLastReview` records of `run-summary.json` and `dashboard-record.json`, the AI delta mode (`ai.incremental.enabled`, which the policy validator reports as an unknown key) and its evaluation are plans, described below in the conditional; nothing of them is built.
 
 When a new commit is pushed to a pull request, the sticky comment would show, next to the full review, what changed since the last commit EIP reviewed: the commits and files since then, the findings that are new, fixed or still open since that review and, optionally, an AI review of the delta alone. The full review of the current head would stay the source of truth for the gate, and the "since last review" view would be display only.
 
@@ -129,13 +129,15 @@ The `Ai` audit would gain `Mode` (`full` or `incremental`) and `DeltaBaseSha`. `
 
 ## Steps
 
-1. **Comment block from artefacts.** A `fetch-previous-review.sh` beside `fetch-baseline.sh`, reusing the run-matching and blob checks of the `/eip` commands, would download the earlier `<artifact-prefix>-findings` and `<artifact-prefix>-run-summary` outside the checkout; the host would read them from `EIP_PREVIOUS_REVIEW_DIR`, write the block into `report.md` and fill the records; the comment step would add the marker and apply the budget order above. Tests would cover each compare status, each refusal and a forged artefact.
+1. **Comment block from artefacts (built).** `.github/scripts/fetch-previous-review.py` reuses the run matching (`is_review_run`) and the blob checks of the `/eip` commands, finds the earlier run (the comment marker first, then the run search) and downloads only its `<artifact-prefix>-findings` artefact outside the checkout, because `findings.json` carries the head commit, the repository and the effective-policy SHA-256 that the checks need; it writes one result file that the Review Host reads from `EIP_PREVIOUS_REVIEW_PATH`. The host writes the block into `report.md`, the comment step adds the marker, and `eip_comment_budget.py` applies the budget order above. The tests cover each compare status, each refusal and forged artefacts. The `SinceLastReview` records (see [Records](#records)) are a planned follow-up.
 2. **AI delta mode.** `ai.incremental.enabled`, the delta prompt, the trust condition, the fallback rules and the `Ai` audit fields.
 3. **Evaluation.** Pairs of synthetic commits in `eval/ai`, scored for recall and cost in delta mode against a full review of the same head ([AI evaluation](../ai-evaluation.md)), before any change to the default.
 
-## Open questions
+## Decisions
 
-| Question | Recommended default |
+The maintainer accepted the recommended defaults below, and step 1 implements them.
+
+| Question | Accepted default |
 |----------|---------------------|
 | Which source is primary, the marker or the run search? | The Actions API always decides; the marker only names the first candidate |
 | Should the block itself require the caller workflow blob to match the default branch, as delta mode does? | No; a mismatch would add a warning line, because the block cannot hide a current finding |
