@@ -27,7 +27,9 @@ public static class ArtifactWriter
         CallViewDiagram? callView = null,
         RelatedPullRequestList? relatedPullRequests = null,
         ReviewDetails? reviewDetails = null,
-        AgentPromptOptions? agentPrompt = null)
+        AgentPromptOptions? agentPrompt = null,
+        SinceLastReview? sinceLastReview = null,
+        string? runUrlPrefix = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -40,7 +42,7 @@ public static class ArtifactWriter
         var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix);
         SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -144,7 +146,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt, SinceLastReview? sinceLastReview, string? runUrlPrefix)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -169,6 +171,9 @@ public static class ArtifactWriter
         if (metadata?.PullRequestNumber != null)
             lines.Add($"**PR:** #{metadata.PullRequestNumber}");
         lines.Add("");
+
+        // What changed since the last reviewed commit (report.sinceLastReview.enabled), between markers so that the comment can show it after the header and run link.
+        SinceLastReviewMarkdown.AppendSection(lines, sinceLastReview, runUrlPrefix);
 
         // The enabled prHygiene rules as a table (report.preMergeChecks.enabled), right after the header. Display-only: the rule findings decide the gate.
         PreMergeChecksMarkdown.AppendSection(lines, metadata?.PreMergeChecks);
