@@ -48,7 +48,7 @@ MAX_PAGES = 10
 PUBLISHING_EVENTS = ("schedule", "workflow_dispatch")
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 BRANCH_PATTERN = r"[^\x00-\x20~^:?*\[\\`]{1,255}"
-RESULT_WORDS = {"pass": "pass", "fail": "**fail**", "skipped": "skipped"}
+RESULT_WORDS = {"pass": "pass", "fail": "**fail**", "skipped": "skipped", "not-applicable": "not applicable"}
 
 
 def _load_markdown():
@@ -220,20 +220,45 @@ def section_needs_you(build_line):
     return ["## Needs you now", "", "No checks yet; they arrive in later steps.", "", build_line, ""]
 
 
+NOT_APPLICABLE_WHY = {
+    "private-repository": "the repository is private (GitHub's private flag), and by default these files are not needed there",
+    "setting": "the workflow's `not-applicable` input lists them",
+}
+
+
+def not_applicable_lines(report, eip_docs):
+    """One line per reason naming the checks that are not applicable (title and check id), with a link to the rules.
+    Only fixed reason codes are read; every title is escaped."""
+    groups = {}
+    for item in report.get("notApplicable") or []:
+        if isinstance(item, dict) and item.get("reason") in NOT_APPLICABLE_WHY:
+            groups.setdefault(item["reason"], []).append("%s (`%s`)" % (_cell(item.get("title", "")),
+                                                                         re.sub(r"[^a-z-]", "", str(item.get("id", "")))))
+    lines = []
+    for reason in NOT_APPLICABLE_WHY:
+        if reason in groups:
+            lines += ["Not applicable, so left out of the scores, because %s: %s ([not applicable checks](%s#not-applicable-checks))."
+                      % (NOT_APPLICABLE_WHY[reason], ", ".join(groups[reason]), eip_docs), ""]
+    return lines
+
+
 def section_repo_health(report, eip_docs, checks_line=None):
     categories = report.get("categories") or []
     headline = ", ".join("%s %s" % (_cell(c.get("name", "")), score_text(c.get("score"))) for c in categories)
     out = ["<details>", "<summary><b>Repo health: %s</b> (%s)</summary>" % (score_text(report.get("score")), headline), "",
            "The repo health score runs from 0 to 100. Each category score is the share of its checks that pass (a skipped "
-           "check does not count), and the overall score is the average of the category scores. The checks read only the "
-           "repository's files at the commit this run checked out; [what each check looks for](%s)." % eip_docs, "",
+           "or not applicable check does not count), and the overall score is the average of the category scores that "
+           "have a check to count. The checks read only the repository's files at the commit this run checked out; "
+           "[what each check looks for](%s). The weekly repo health report scores Repo hygiene with the same checks and "
+           "the same rules." % eip_docs, "",
            "| Category | Score | Checks passed |", "| --- | --- | --- |"]
     for c in categories:
         checks = c.get("checks") or []
         passed = sum(1 for k in checks if k.get("status") == "pass")
-        scored = sum(1 for k in checks if k.get("status") != "skipped")
+        scored = sum(1 for k in checks if k.get("status") not in ("skipped", "not-applicable"))
         out.append("| %s | %s | %d of %d |" % (_cell(c.get("name", "")), score_text(c.get("score")), passed, scored))
     out.append("")
+    out += not_applicable_lines(report, eip_docs)
     if checks_line is not None:
         out += [checks_line, ""]
     else:

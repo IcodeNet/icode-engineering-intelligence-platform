@@ -198,6 +198,8 @@ Not every file check fits every repository. A check marked **not applicable** is
 
 In a public repository, or when the flag could not be read, every check applies.
 
+The [EIP dashboard issue](../../docs/dashboard-issue.md) scores the same checks with the same rules: it reads the same private flag and takes the same `not-applicable` input.
+
 **To change it**, set the workflow's `not-applicable` input to one of:
 
 | Value | Meaning |

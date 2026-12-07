@@ -2,6 +2,7 @@
 """Default repo health report generator (Python 3 standard library only).
 
 Usage: default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json] [--not-applicable SETTING]
+                         [--private true|false|unknown]
                          [--flow-snapshot FILE [--week-json FILE] [--history FILE] [--issue-label LABEL] [--stuck-after-days N]
                           [--exclude-author-reviews] [--docs-url URL]]
 
@@ -19,7 +20,9 @@ available. Without `--flow-snapshot` the report holds the file checks only.
 
 A check can be marked "not applicable": it then neither counts nor costs points. `--not-applicable` takes `default`
 (LICENSE and CODEOWNERS are not applicable when the snapshot says the repository is private), `none` (every check
-applies) or a comma-separated list of check ids from NOT_APPLICABLE_IDS; any other value is refused.
+applies) or a comma-separated list of check ids from NOT_APPLICABLE_IDS; any other value is refused. Without
+`--flow-snapshot`, `--private` gives the repository's private flag (`true`, `false`, or `unknown`, the default, which
+marks nothing by default); with it, the flag comes from the snapshot and `--private` is refused.
 
 The script exits 0 whatever the repository holds (a report never blocks a pull request), refuses invalid arguments
 with exit code 2, and makes no network calls.
@@ -430,6 +433,14 @@ def not_applicable_arg(value):
         raise argparse.ArgumentTypeError(str(err))
 
 
+def private_arg(value):
+    """The --private value: True, False or None (unknown). An empty value counts as unknown."""
+    words = {"true": True, "false": False, "unknown": None, "": None}
+    if value not in words:
+        raise argparse.ArgumentTypeError("use true, false or unknown")
+    return words[value]
+
+
 def snapshot_private(snapshot, flow):
     """The repository's private flag from a delivery flow snapshot, or None when it is not there or not a boolean."""
     if isinstance(snapshot, dict) and snapshot.get("schema") == flow.SNAPSHOT_SCHEMA and isinstance(snapshot.get("private"), bool):
@@ -444,6 +455,8 @@ def main(argv):
     parser.add_argument("--format", choices=["markdown", "json"], default="markdown")
     parser.add_argument("--not-applicable", type=not_applicable_arg, default="default",
                         help="default, none, or check ids separated by commas from: " + ", ".join(NOT_APPLICABLE_IDS))
+    parser.add_argument("--private", type=private_arg, default=None, metavar="true|false|unknown",
+                        help="the repository's private flag, without --flow-snapshot (default: unknown)")
     parser.add_argument("--flow-snapshot", help="delivery flow snapshot from delivery_flow.py collect (adds delivery flow)")
     parser.add_argument("--week-json", help="with --flow-snapshot: write the week's numbers (eip-repo-health-week) here")
     parser.add_argument("--stuck-after-days", type=int, default=5, help="an open pull request older than this is stuck (1 to 90)")
@@ -455,6 +468,8 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     if args.details_dir and args.flow_snapshot is not None:
         parser.error("--details-dir is not used with --flow-snapshot: the file checks are in the folded Repo hygiene section")
+    if args.private is not None and args.flow_snapshot is not None:
+        parser.error("--private is not used with --flow-snapshot: the private flag comes from the snapshot")
     try:
         root = pathlib.Path(args.repo).resolve()
         if args.flow_snapshot is not None and args.format == "markdown":
@@ -469,7 +484,7 @@ def main(argv):
                 out.write_text(json.dumps(week, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             sys.stdout.write(body)
             return 0
-        report = build(root, args.not_applicable)
+        report = build(root, args.not_applicable, args.private)
         if args.details_dir:
             write_details(report, pathlib.Path(args.details_dir))
         if args.format == "json":

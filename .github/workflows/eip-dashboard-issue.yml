@@ -2,7 +2,8 @@
 #
 # A caller needs one small file: docs/dashboard-issue-template.yml. It runs on a schedule and by hand
 # (workflow_dispatch). This workflow checks out EIP at eip-ref outside the caller's checkout, scores the caller
-# repository with EIP's default_report.py, reads the dashboard records of the review caller's runs in a lookback window
+# repository with EIP's default_report.py (with the not applicable rules of eip-repo-health.yml: the private flag from the
+# event payload and the not-applicable input), reads the dashboard records of the review caller's runs in a lookback window
 # (validated and bound to their runs as the dashboard aggregate does), the open pull requests, the EIP version that the
 # caller workflows on the default branch pin against the latest EIP release, and the setup checks, and keeps ONE living
 # status issue up to date with .github/scripts/eip-dashboard-issue.py: found or created under the ownership rules,
@@ -72,6 +73,11 @@ on:
         required: false
         default: 30
         type: number
+      not-applicable:
+        description: "Which file checks are not applicable, so they neither count nor cost points in the repo health score; the same setting, rules and fixed list as the not-applicable input of eip-repo-health.yml. default (or empty): LICENSE and CODEOWNERS when the repository is private (GitHub's private flag), none otherwise. none: every check applies. Or check ids separated by commas, only from this fixed list: readme, license, codeowners, security, workflows, pinned, tests, large-files, todos (for example license,codeowners). Any other value stops the run. See reporting/repo-health/README.md, 'Not applicable checks'."
+        required: false
+        default: default
+        type: string
       controls:
         description: "If true, also keep the controls issue (title EIP dashboard controls, label eip-dashboard-controls) up to date: a list of checkboxes that will start existing workflows or open one-change policy pull requests, with the current policy settings in plain words. Off by default. A tick acts only once a workflow calls eip-dashboard-controls.yml (docs/dashboard-controls.md)."
         required: false
@@ -140,8 +146,25 @@ jobs:
         env:
           EIP_REF: ${{ inputs.eip-ref }}
           EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          NOT_APPLICABLE: ${{ inputs.not-applicable }}
         run: |
           set -euo pipefail
+          # not-applicable: default, none, or check ids from the fixed list below (the same list as NOT_APPLICABLE_IDS in
+          # default_report.py). The value is never printed, so no free text reaches the log or the report.
+          allowed="readme license codeowners security workflows pinned tests large-files todos"
+          na="${NOT_APPLICABLE// /}"
+          if [[ -n "${na}" && "${na}" != "default" && "${na}" != "none" ]]; then
+            if [[ ! "${na}" =~ ^[a-z-]+(,[a-z-]+)*$ ]]; then
+              echo "::error::not-applicable must be default, none or check ids separated by commas, from: ${allowed}"; exit 1
+            fi
+            seen=" "
+            IFS=',' read -r -a ids <<< "${na}"
+            for id in "${ids[@]}"; do
+              [[ " ${allowed} " == *" ${id} "* ]] || { echo "::error::not-applicable lists a check id that is not allowed; use only: ${allowed}"; exit 1; }
+              [[ "${seen}" != *" ${id} "* ]] || { echo "::error::not-applicable lists a check id twice"; exit 1; }
+              seen+="${id} "
+            done
+          fi
           [[ -n "${EIP_REF}" ]] || { echo "::error title=eip-ref is empty::set eip-ref to the full commit SHA of an EIP release"; exit 1; }
           if [[ ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::warning title=eip-ref is not a commit SHA::pin eip-ref (and the uses: line) to the full commit SHA of an EIP release, so the code that runs cannot change under you"
@@ -203,10 +226,23 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           EIP_REPOSITORY: ${{ inputs.eip-repository }}
           EIP_REF: ${{ inputs.eip-ref }}
+          NOT_APPLICABLE: ${{ inputs.not-applicable }}
+          # GitHub's private flag of the repository, from the event payload that already gives DEFAULT_BRANCH: true or
+          # false, or empty when the payload lacks it. No API call and no extra permission.
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/eip-dashboard-issue"
-          python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" --format json > "${out}/repo-health.json"
+          private="${REPO_PRIVATE:-unknown}"
+          if [[ "${private}" != "true" && "${private}" != "false" && "${private}" != "unknown" ]]; then
+            echo "::error::the event payload's repository.private is not true or false"; exit 1
+          fi
+          if [[ "${private}" == "unknown" ]]; then
+            echo "::warning title=Private flag not read::the event payload has no repository.private, so LICENSE and CODEOWNERS count in the repo health score whatever the repository's visibility; set not-applicable to choose the checks yourself"
+          fi
+          # default_report.py checks not-applicable again with parse_not_applicable and stops with exit code 2 on a bad value.
+          python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" --format json \
+            --private "${private}" --not-applicable "${NOT_APPLICABLE}" > "${out}/repo-health.json"
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-issue.py" build --report "${out}/repo-health.json" \
             --records "${out}/records.json" --body "${out}/body.md" --full "${out}/full.md"
 
