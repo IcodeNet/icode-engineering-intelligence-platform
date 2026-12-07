@@ -34,6 +34,7 @@ Defaults that matter when you write a section:
 | `report` | `walkthrough.enabled` | On: `report.md` and the comment carry the [walkthrough](#walkthrough) table |
 | `report` | `relatedPullRequests.enabled` | On: `report.md` and the comment list [related pull requests](#related-pull-requests) |
 | `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
+| `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`; see [pre-merge checks](#pre-merge-checks) |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
@@ -1017,6 +1018,14 @@ report:
 - **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the table on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the table stays on.
+- **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
+- **One check run per check.** `report.checkRuns.enabled: true` (default `false`) asks for one GitHub check run per pre-merge check, so a ruleset could require a single check. The Review Host only records the value as `PreMergeChecks.CheckRunsEnabled`; it creates no check run, and the workflow that would create them is a plan ([One GitHub check run per pre-merge check](../design/pre-merge-checks-wave-1.md#8-one-github-check-run-per-pre-merge-check)). A value that is not a boolean is an Info `EIP-Config` finding and the key stays off.
+
+```yaml
+report:
+  checkRuns:
+    enabled: true   # default false; recorded in run-summary.json
+```
 
 ## AI reviewer notes per path
 

@@ -25,6 +25,8 @@ public static class PreMergeChecksBuilder
     /// <summary>The "Why" of the linked issue row when no finding was raised but at least one linked issue could not be read.</summary>
     public const string LinkedIssueUndecidedWhy = "The issue could not be read, so the check did not decide.";
 
+    private const string WorkItemPassWhy = "The title or description references an issue or work item.";
+
     /// <summary>
     /// The rows, or null when no <c>prHygiene</c> rule is on. <paramref name="findings"/> are every finding of the run, suppressed ones included.
     /// <paramref name="prTitle"/> only tells whether the run had pull request text; it is never shown. <paramref name="pluginStatus"/> is the PrHygiene plugin
@@ -50,22 +52,73 @@ public static class PreMergeChecksBuilder
         if (config.Description.Enabled)
             checks.Add(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description), notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedWorkItem.Enabled)
-            checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, "The title or description references an issue or work item.", notRun, findings, gate, advisoryOnlyPluginNames));
+            checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, WorkItemPassWhy, notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedIssue.Enabled)
-        {
-            var row = Check(LinkedIssueStateCheck, PrHygieneSkill.LinkedIssueRule, LinkedIssuePassWhy(linkedIssues), notRun, findings, gate, advisoryOnlyPluginNames);
-            // No finding, but an issue was not read (or the host read none): the check did not decide, so the row must not say pass.
-            if (row.Result == PreMergeCheckResult.Pass && (linkedIssues == null || linkedIssues.AnyUndecided))
-                row = new PreMergeCheck(LinkedIssueStateCheck, PreMergeCheckResult.NotRun, LinkedIssueUndecidedWhy);
-            checks.Add(row);
-        }
+            checks.Add(LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues));
         return new PreMergeCheckList(checks);
+    }
+
+    /// <summary>
+    /// The row of the linked issue check. With no finding, a linked issue that was not read (or no lookup by the host at all) makes the row
+    /// <see cref="PreMergeCheckResult.NotRun"/> with <see cref="LinkedIssueUndecidedWhy"/>: the check did not decide, so the row must not say pass.
+    /// </summary>
+    private static PreMergeCheck LinkedIssueRow(string? notRun, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisory, LinkedIssueLookup? linkedIssues)
+    {
+        var row = Check(LinkedIssueStateCheck, PrHygieneSkill.LinkedIssueRule, LinkedIssuePassWhy(linkedIssues), notRun, findings, gate, advisory);
+        if (row.Result == PreMergeCheckResult.Pass && (linkedIssues == null || linkedIssues.AnyUndecided))
+            return new PreMergeCheck(LinkedIssueStateCheck, PreMergeCheckResult.NotRun, LinkedIssueUndecidedWhy);
+        return row;
     }
 
     private static string LinkedIssuePassWhy(LinkedIssueLookup? lookup) =>
         lookup is { TotalReferences: 0 }
             ? "The pull request closes no issue, and the policy does not require a closing reference."
             : "Every linked issue was read and meets the policy.";
+
+    /// <summary>
+    /// The <c>PreMergeChecks</c> object of <c>run-summary.json</c>: every pre-merge check, off ones included, in the order title, description, linked work item,
+    /// linked issue, with the same result and reason as the row of the "Pre-merge checks" block, and <paramref name="checkRunsEnabled"/> (<c>report.checkRuns.enabled</c>).
+    /// It does not depend on <c>report.preMergeChecks.enabled</c>. The arguments are those of <see cref="Build"/>.
+    /// </summary>
+    public static PreMergeChecksSummary BuildSummary(
+        PrHygieneConfig config,
+        IReadOnlyList<Finding> findings,
+        string? prTitle,
+        string? pluginStatus,
+        GateConfig gate,
+        bool checkRunsEnabled,
+        IReadOnlySet<string>? advisoryOnlyPluginNames = null,
+        LinkedIssueLookup? linkedIssues = null)
+    {
+        var notRun = NotRunReason(prTitle, pluginStatus);
+        PreMergeCheckEntry Entry(string id, string title, bool enabled, PrCheckMode mode, string rule, string passWhy)
+        {
+            if (!enabled)
+                return new PreMergeCheckEntry(id, title, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
+            var row = Check(title, rule, passWhy, notRun, findings, gate, advisoryOnlyPluginNames);
+            return new PreMergeCheckEntry(id, title, PreMergeCheckCodes.Mode(mode), PreMergeCheckCodes.Result(row.Result), row.Why);
+        }
+
+        PreMergeCheckEntry LinkedIssueEntry()
+        {
+            if (!config.LinkedIssue.Enabled)
+                return new PreMergeCheckEntry(PreMergeCheckCodes.LinkedIssueId, LinkedIssueStateCheck, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
+            var row = LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues);
+            return new PreMergeCheckEntry(PreMergeCheckCodes.LinkedIssueId, LinkedIssueStateCheck, PreMergeCheckCodes.Mode(config.LinkedIssue.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
+        }
+
+        return new PreMergeChecksSummary
+        {
+            CheckRunsEnabled = checkRunsEnabled,
+            Checks =
+            [
+                Entry(PreMergeCheckCodes.TitleId, TitleCheck, config.Title.Enabled, config.Title.Mode, PrHygieneSkill.TitleRule, TitlePassWhy(config.Title)),
+                Entry(PreMergeCheckCodes.DescriptionId, DescriptionCheck, config.Description.Enabled, config.Description.Mode, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description)),
+                Entry(PreMergeCheckCodes.LinkedWorkItemId, WorkItemCheck, config.LinkedWorkItem.Enabled, config.LinkedWorkItem.Mode, PrHygieneSkill.WorkItemRule, WorkItemPassWhy),
+                LinkedIssueEntry(),
+            ]
+        };
+    }
 
     /// <summary>Why every rule did not run, or null when the rules ran.</summary>
     internal static string? NotRunReason(string? prTitle, string? pluginStatus)

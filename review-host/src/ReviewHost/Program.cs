@@ -317,22 +317,21 @@ metadata = metadata with
 // optional routing.json from CODEOWNERS + changed files
 var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChangedFiles);
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
+var prHygieneConfig = PolicyLoader.LoadPrHygiene(effectivePolicyPath);
+var prHygieneStatus = pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status;
 // report.preMergeChecks.enabled (default on): one row per enabled prHygiene rule near the top of report.md, from the findings, the PrHygiene plugin outcome
 // and the gate. Display-only; the pull request title and description are never shown in it.
 if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
 {
     metadata = metadata with
     {
-        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(
-            PolicyLoader.LoadPrHygiene(effectivePolicyPath),
-            findings,
-            prTitle,
-            pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status,
-            gate,
-            advisoryOnlyPlugins,
-            context.LinkedIssues)
+        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues)
     };
 }
+// PreMergeChecks of run-summary.json: every pre-merge check with its mode, result and reason, and report.checkRuns.enabled (default off), on every run
+// whatever report.preMergeChecks.enabled says. A follow-on workflow reads it to create one check run per check.
+var preMergeChecksSummary = ReviewHost.Skills.PreMergeChecksBuilder.BuildSummary(
+    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues);
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)
@@ -454,7 +453,7 @@ var runCost = RunCostBuilder.Build(
 var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
     : null;
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary);
 RunSummaryWriter.Write(outputDir, runSummary);
 // dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
 // adds one entry per finding. GITHUB_BASE_REF, GITHUB_RUN_ATTEMPT and GITHUB_EVENT_NAME are set by the runner on every step.
