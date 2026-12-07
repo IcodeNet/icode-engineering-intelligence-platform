@@ -83,6 +83,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("default_report.py", runs)
         self.assertIn('eip-dashboard-issue.py" collect --out', runs)
         self.assertIn('--records "${out}/records.json"', runs)
+        # the base and organisation policy layers are for the controls act job only: these facts are uploaded
+        self.assertNotIn("--with-layers", TEXT)
         names = [s["name"] for s in JOB["steps"]]
         self.assertLess(names.index("Read the review records"), names.index("Build the issue body"))
         collect = next(s for s in JOB["steps"] if s.get("name") == "Read the review records")
