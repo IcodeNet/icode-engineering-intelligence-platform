@@ -151,9 +151,11 @@ jobs:
 | `artifact-prefix` | `eip` | The `artifact-prefix` of the review workflow; the report reads `<prefix>-run-summary` and `<prefix>-findings` |
 | `eip-ref` | empty | Tag or commit SHA that the report scripts are taken from; use the same value as in `uses:` |
 
+`eip-trend-report.yml` takes one optional secret, `eip-repo-token`: a token that can read the EIP repository, needed only when EIP is private or in another organisation that the run's own token cannot read. It has one output, `runs-analysed`, the number of review runs in the report.
+
 The report workflow writes the Markdown report to the job summary and uploads the `<prefix>-trend-report` artefact with `trend-report.md`, `trend-report.html`, `trend-report.json` and `outcomes.json` for 30 days. Download it and open the HTML file in a browser.
 
-`eip-trend-issue.yml` takes `artifact-prefix` (default `eip`, the same value as for the report). It edits the open issue titled `EIP trend report` that the `github-actions` app created and that carries the label `eip-trend-report`, or creates it when none is open, so the repository holds one current report. An issue with the same title from another author is never edited. The workflow creates the label when it is missing and carries on if that fails. A concurrency group stops two runs from creating two issues. The issue body is the file `trend-report.md` from the artefact and nothing else, and that file holds only escaped values.
+`eip-trend-issue.yml` takes `artifact-prefix` (default `eip`, the same value as for the report). It edits the open issue titled `EIP trend report` that the `github-actions` app created and that carries the label `eip-trend-report`, or creates it when none is open, so the repository holds one current report. An issue with the same title from another author is never edited. The workflow creates the label when it is missing and carries on if that fails. A concurrency group stops two runs from creating two issues. The issue body is the file `trend-report.md` from the artefact and nothing else, and that file holds only escaped values. The workflow has one output, `issue-number`, the number of the issue it created or edited.
 
 ### Permissions
 

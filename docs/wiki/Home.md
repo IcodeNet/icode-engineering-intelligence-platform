@@ -4,7 +4,7 @@ The iCode Engineering Intelligence Platform (EIP) reviews every pull request wit
 
 - It runs in your GitHub Actions, on your runners, with a policy file in your repository.
 - Deterministic rules decide the gate. AI findings never gate a merge.
-- Each run leaves `findings.json`, `report.md`, `results.sarif`, `routing.json` and `run-summary.json`.
+- Each run leaves `findings.json`, `report.md`, `results.sarif`, `routing.json`, `run-summary.json` and `dashboard-record.json`.
 - Adoption is staged: observe first, enforce when the signal is trusted.
 
 Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](../../README.md).
@@ -29,8 +29,11 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 | [Policy cookbook](Policy-cookbook.md) | Copy working policy sections |
 | [Secret scan](Secret-scan.md) | Read the built-in secret patterns, their ids and severities, the limits of a regex scan and the recommended dedicated scanner through `ingest` |
 | [Ingest scanner results](Ingest-scanner-results.md) | Read SARIF from the dependency, licence, infrastructure and secret scanners you already run, under one policy and gate |
-| [Artefact schemas](../artefact-schemas.md) | Validate `findings.json`, `run-summary.json`, `routing.json` and `baseline.json` against published JSON Schemas, and read the versioning rules |
+| [Artefact schemas](../artefact-schemas.md) | Validate `findings.json`, `run-summary.json`, `routing.json`, `baseline.json`, `dashboard-record.json` and the weekly `repo-health-week.json` against published JSON Schemas, and read the versioning rules |
 | [Schema versioning](../schema-versioning.md) | Read the version of every artefact, the additive-only rule for minor versions, when a major version happens, the previous-major promise of EIP's readers and how to check a version |
+| [Weekly repo health report](../../reporting/repo-health/README.md) | Open a GitHub issue each week with delivery health, blockages, quality and stability, at most three recommended actions and the file checks, from the GitHub REST API with no AI |
+| [EIP dashboard issue](../dashboard-issue.md) | Keep one living status issue per repository with the repo health score, the EIP review results, the EIP version you run and the setup checks |
+| [AI fix command](../fix-command.md) | Let a maintainer comment `/eip fix` to get AI-proposed fixes for rule-based findings as suggestions on the pull request (opt-in, advisory) |
 | [Trend report](Trend-report.md) | Report gate pass rate, rules, files, risk tiers and AI status across runs, as an issue or an HTML dashboard |
 | [Delivery metrics](Delivery-metrics.md) | Report pull request lead time, time to first review, size, merge rate, gate pass rate and findings per pull request, with the DORA keys it covers |
 | [Fork pull requests](Fork-pull-requests.md) | Post the sticky comment for pull requests from forks with a second workflow, and read the trust boundary |

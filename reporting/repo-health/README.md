@@ -8,7 +8,7 @@ To keep one living issue that is edited in place instead of a new issue each wee
 
 ## Set up in two minutes
 
-The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality and stability sections and the two scores need 1.9.0 or later, whose workflow asks for the four permissions below.
+The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality and stability sections and the two scores need 1.9.0 or later, whose workflow asks for the four permissions below. The [weekly trends](#weekly-trends), the [recommended actions](#recommended-actions), [repeated issues and hotspots](#repeated-issues-and-hotspots), the folded Repo hygiene section and the `not-applicable` input need the first release after 1.9.0; until it is out they are listed under Unreleased in the [changelog](../../CHANGELOG.md). With 1.9.0, leave `not-applicable` out: GitHub refuses a call that passes an input the called workflow does not have.
 
 1. Copy [`docs/repo-health-template.yml`](../../docs/repo-health-template.yml) into your repository as `.github/workflows/repo-health.yml`:
 
@@ -477,12 +477,13 @@ Set `details-dir` when the command always writes to a fixed folder; `REPO_HEALTH
 
 To run the built-in generator locally:
 
-    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json] [--not-applicable SETTING]
+    python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json] [--not-applicable SETTING] \
+      [--private true|false|unknown]
 
-It uses the Python 3 standard library only, makes no network calls, and exits 0 whatever the repository holds; an invalid argument, such as a `--not-applicable` value that is not on the list, is refused with exit code 2. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
+`--private` is GitHub's private flag of the repository, which decides the default not applicable checks; without it the flag is unknown and every check counts unless `--not-applicable` lists it. With `--flow-snapshot` the flag comes from the snapshot instead, and `--private` is refused. It uses the Python 3 standard library only, makes no network calls, and exits 0 whatever the repository holds; an invalid argument, such as a `--not-applicable` value that is not on the list, is refused with exit code 2. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
 
     python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json [--review-verdict-pattern REGEX] \
-      [--review-artifact-prefix PREFIX]
+      [--review-artifact-prefix PREFIX] [--api-budget N]
     python3 delivery_flow.py history --repository <org>/<repo> [--label repo-health] --out /tmp/history.json
     python3 default_report.py --repo PATH --flow-snapshot /tmp/snapshot.json --week-json /tmp/repo-health-week.json \
       [--history /tmp/history.json] [--issue-label repo-health] [--stuck-after-days N] [--exclude-author-reviews] \
