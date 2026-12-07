@@ -319,7 +319,7 @@ Rotate the token regularly and keep its scope to the one repository.
 | `anthropic-api-key` | API key for `ai.provider: anthropic`, mapped to `ANTHROPIC_API_KEY` | No |
 | `azure-devops-pat` | Azure DevOps personal access token with **Work Items: Read**, for `businessContext.fetchFullContext`, mapped to `EIP_AZURE_DEVOPS_PAT` | No |
 | `azure-storage-connection-string` | Azure Blob Storage for finding persistence | No |
-| `baseline-token` | Read access to Actions artefacts, for `use-baseline` only (section 10) | No |
+| `baseline-token` | Read access to Actions artefacts, for `use-baseline` (section 10) and for the [Since last review](wiki/Policy-cookbook.md#since-last-review) block in a private repository | No |
 | `org-policy-token` | Contents read access to `org-policy-repo`, for a private organisation policy repository only (section 12) | No |
 
 Pass these under `secrets:` in the caller workflow. Persistence also needs `persistence.enabled: true` in the policy; without it the connection string is ignored. See [azure-ai-setup.md](azure-ai-setup.md).

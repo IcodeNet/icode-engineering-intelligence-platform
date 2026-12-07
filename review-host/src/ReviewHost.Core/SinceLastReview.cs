@@ -247,7 +247,7 @@ public static class SinceLastReviewBuilder
         var stillOpen = active.Values.Where(f => earlier.ContainsKey(f.FingerprintV2!)).Select(Current);
         var fixedRows = earlier.Values.Where(p => !active.ContainsKey(p.Fingerprint)).Select(p =>
         {
-            var state = !suppressed.TryGetValue(p.Fingerprint, out var now) ? "not reported"
+            var state = !suppressed.TryGetValue(p.Fingerprint, out var now) ? "fixed or no longer detected"
                 : now.SuppressionSource == BaselineDecisions.SuppressionSource ? "dismissed" : "suppressed";
             return new SinceLastReviewRow(p.Severity, p.Rule, Clean(p.File), p.Fingerprint, state);
         });
@@ -398,14 +398,14 @@ public static class SinceLastReviewMarkdown
         var run = block.PreviousRunId is { } id
             ? (runUrlPrefix != null ? $"run [`{id.ToString(CultureInfo.InvariantCulture)}`]({runUrlPrefix}{id.ToString(CultureInfo.InvariantCulture)})" : $"run `{id.ToString(CultureInfo.InvariantCulture)}`")
             : "an earlier run";
-        lines.Add($"EIP last reviewed this pull request at commit {Code(Short(block.PreviousHeadSha))} ({run}); this run reviews commit {Code(Short(block.HeadSha))}. "
+        lines.Add($"EIP last reviewed this pull request at commit {CommitRef(block.PreviousHeadSha, runUrlPrefix)} ({run}); this run reviews commit {CommitRef(block.HeadSha, runUrlPrefix)}. "
             + $"Findings are matched by their {FingerprintNote}. This block is for information only: the full review below decides the merge check. "
             + "AI findings and EIP configuration notes (`EIP-Config`) are left out, because the wording of an AI finding, and so its id, changes between runs.");
         lines.Add("");
 
         var notes = new List<string>();
         if (block.Status == "no-new-commits")
-            notes.Add("No new commits since the last review (for example a re-run, or a change of the base branch). Findings are still compared, because a change of policy or base can change them.");
+            notes.Add("No new commits since the last review (an earlier run reviewed the same commit, for example before a change of the base branch). Findings are still compared, because a change of policy or base can change them.");
         if (block.WorkflowMismatch)
             notes.Add("The workflow file that runs EIP was not the same on the earlier run's commits as on the default branch, so the earlier results may not come from the trusted workflow.");
         if (block.TrustedPathsChanged)
@@ -430,7 +430,7 @@ public static class SinceLastReviewMarkdown
         lines.Add("");
 
         Heading(lines, "Commits since", block.CommitsTotal);
-        var shownCommits = block.Commits.Take(maxCommits).Select(c => $"- {Code(c.Sha[..7])} {Span(c.Subject, SubjectMax)}").ToList();
+        var shownCommits = block.Commits.Take(maxCommits).Select(c => $"- {CommitRef(c.Sha, runUrlPrefix)} {Span(c.Subject, SubjectMax)}").ToList();
         AppendList(lines, shownCommits, block.CommitsTotal, "No new commit.");
 
         Heading(lines, "Files changed since", block.Files.Count);
@@ -494,6 +494,20 @@ public static class SinceLastReviewMarkdown
     private static string Short(string? sha) => sha != null && PreviousReviewFile.Commit.IsMatch(sha) ? sha[..7] : "unknown";
 
     private static string Code(string text) => $"`{text}`";
+
+    /// <summary>
+    /// A short commit id in a code span, linked to its commit page when the run's URL prefix (<c>https://host/org/repo/actions/runs/</c>) is known. Only a
+    /// 40-character lower-case hexadecimal id is linked; anything else is <c>unknown</c>.
+    /// </summary>
+    private static string CommitRef(string? sha, string? runUrlPrefix)
+    {
+        if (sha == null || !PreviousReviewFile.Commit.IsMatch(sha))
+            return Code("unknown");
+        const string runs = "actions/runs/";
+        return runUrlPrefix != null && runUrlPrefix.EndsWith("/" + runs, StringComparison.Ordinal)
+            ? $"[{Code(sha[..7])}]({runUrlPrefix[..^runs.Length]}commit/{sha})"
+            : Code(sha[..7]);
+    }
 
     private static string Span(string? text, int max) => text is { Length: > 0 } ? WalkthroughMarkdown.PathSpan(text, max, escapePipe: false) : "(no subject)";
 }

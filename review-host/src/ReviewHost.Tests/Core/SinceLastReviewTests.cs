@@ -85,7 +85,7 @@ public class SinceLastReviewTests : IDisposable
             "<details>",
             "<summary><strong>Since last review (commit aaaaaaa → ccccccc): 1 new, 1 fixed, 1 still open</strong></summary>",
             "",
-            "EIP last reviewed this pull request at commit `aaaaaaa` (run [`4242`](https://github.com/acme-co/acme-orders-web/actions/runs/4242)); this run reviews commit `ccccccc`. "
+            "EIP last reviewed this pull request at commit [`aaaaaaa`](https://github.com/acme-co/acme-orders-web/commit/" + PreviousHead + ") (run [`4242`](https://github.com/acme-co/acme-orders-web/actions/runs/4242)); this run reviews commit [`ccccccc`](https://github.com/acme-co/acme-orders-web/commit/" + Head + "). "
                 + "Findings are matched by their finding id: the version 2 fingerprint, which stays the same when lines move. This block is for information only: the full review below decides the merge check. "
                 + "AI findings and EIP configuration notes (`EIP-Config`) are left out, because the wording of an AI finding, and so its id, changes between runs.",
             "",
@@ -93,7 +93,7 @@ public class SinceLastReviewTests : IDisposable
             "",
             "**Commits since (1)**",
             "",
-            "- `bbbbbbb` `Fix the price rounding`",
+            "- [`bbbbbbb`](https://github.com/acme-co/acme-orders-web/commit/" + CommitSha + ") `Fix the price rounding`",
             "",
             "**Files changed since (1)**",
             "",
@@ -139,7 +139,7 @@ public class SinceLastReviewTests : IDisposable
         var block = SinceLastReviewBuilder.Build(previous, current, [], Head, null);
         Assert.Empty(block.New);
         Assert.Empty(block.StillOpen);
-        Assert.Equal(new[] { "dismissed", "not reported", "not reported" }, block.Fixed.Select(r => r.InThisRun));
+        Assert.Equal(new[] { "dismissed", "fixed or no longer detected", "fixed or no longer detected" }, block.Fixed.Select(r => r.InThisRun));
         Assert.Equal("compared", block.Status);
     }
 
@@ -231,12 +231,21 @@ public class SinceLastReviewTests : IDisposable
         Assert.DoesNotContain("\u0007", text, StringComparison.Ordinal);
         Assert.Single(lines, l => l == SinceLastReviewMarkdown.EndMarker);
         Assert.Single(lines, l => l == "</details>");
-        var commitLine = Assert.Single(lines, l => l.StartsWith("- `bbbbbbb` ", StringComparison.Ordinal));
-        Assert.Matches("^- `bbbbbbb` `[^`]+`$", commitLine);
-        Assert.True(commitLine.Length < 7 + 13 + SinceLastReviewMarkdown.SubjectMax);
+        var commitLine = Assert.Single(lines, l => l.StartsWith("- [`bbbbbbb`](", StringComparison.Ordinal));
+        Assert.Matches("^- \\[`bbbbbbb`\\]\\(https://github\\.com/acme-co/acme-orders-web/commit/b{40}\\) `[^`]+`$", commitLine);
+        Assert.True(commitLine.Length <= 120 + SinceLastReviewMarkdown.SubjectMax, commitLine);
         var fixedRow = Assert.Single(lines, l => l.Contains(Fp2, StringComparison.Ordinal));
         Assert.Contains("a\\|b.ts", fixedRow, StringComparison.Ordinal);
         Assert.Equal(6, fixedRow.Count(c => c == '|') - 1);
+    }
+
+    [Fact]
+    public void CommitIds_AreNotLinked_WithoutARunUrl()
+    {
+        var lines = new List<string>();
+        SinceLastReviewMarkdown.AppendSection(lines, SinceLastReviewBuilder.Build(Golden(), GoldenCurrent(), [], Head, null), null);
+        Assert.Contains("- `bbbbbbb` `Fix the price rounding`", lines);
+        Assert.DoesNotContain(lines, l => l.Contains("/commit/", StringComparison.Ordinal));
     }
 
     [Fact]

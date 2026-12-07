@@ -200,7 +200,7 @@ on:
         description: "Azure DevOps personal access token with Work Items: Read, for businessContext.fetchFullContext. Mapped to EIP_AZURE_DEVOPS_PAT for the Review Host step on pull request runs only (no other step and no merge queue run gets it). When absent, the host adds one Info EIP-Config note and loads no work-item context."
         required: false
       baseline-token:
-        description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used only by use-baseline. When absent, use-baseline uses the run's own token, which has no Actions scope in this workflow, so it works only where artefacts are readable without one (a public repository). A failed lookup is a notice and the run continues without a baseline."
+        description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used by use-baseline and by the lookup of the last reviewed commit for the Since last review block of the comment. When absent, both use the run's own token, which has no Actions scope in this workflow, so they work only where artefacts are readable without one (a public repository). A failed lookup is a notice, or a reason line in the block, and the run continues."
         required: false
       org-policy-token:
         description: "Token with read access to org-policy-repo (contents: read). Needed only when that repository is private. When absent, the checkout uses the run's own token, which reads public repositories and this repository."
@@ -716,6 +716,44 @@ jobs:
         run: bash "${EIP_SCRIPT}"
         continue-on-error: true
 
+      # The "Since last review" block of the comment (report.sinceLastReview.enabled; docs/wiki/Policy-cookbook.md#since-last-review).
+      # fetch-previous-review.py runs from the EIP checkout, not from the pull request. It finds the last reviewed commit of this pull
+      # request through the Actions API (the hidden marker of the sticky comment only names the first candidate) and writes its result
+      # outside the checkout for the Review Host. The earlier artefact is untrusted data and never reaches the gate. A fork pull request
+      # gets a one-line note without any API call, and a merge queue run skips the step, so it has no block. Any failure is a reason
+      # line in the block, never a failed job. It reads runs and artefacts with the baseline-token secret when set, as use-baseline does.
+      - name: Look up the last reviewed commit
+        id: previousreview
+        if: ${{ inputs.eip-ref != '' && github.event.pull_request.number != null }}
+        timeout-minutes: 3
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.baseline-token || github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          EIP_EVENT_NAME: ${{ github.event_name }}
+          EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          EIP_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EIP_HEAD_REPO_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          EIP_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EIP_WORKFLOW_REF: ${{ github.workflow_ref }}
+          EIP_ARTEFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          EIP_POLICY_PATH: ${{ inputs.policy-path }}
+          EIP_COMMENT_KEY: ${{ inputs.comment-key }}
+          EIP_OUT: ${{ runner.temp }}/eip-previous-review/previous-review.json
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/fetch-previous-review.py
+        run: |
+          if [[ ! -f "${EIP_SCRIPT}" ]]; then
+            echo "EIP since last review: this eip-ref has no fetch-previous-review.py; no block is built"
+            exit 0
+          fi
+          # The path goes to the Review Host even when the script wrote no file (a wiring fault), so the block says the lookup gave no result.
+          python3 -I "${EIP_SCRIPT}" || echo "::warning title=EIP since last review::the lookup of the last reviewed commit failed; the block says so"
+          echo "path=${EIP_OUT}" >> "${GITHUB_OUTPUT}"
+
       # The baseline decisions file (decisions-path) is read like a base policy: as data from the base commit (git cat-file blob),
       # written to runner.temp outside the checkout, never from the pull request. resolve-decisions.sh runs from the EIP checkout;
       # an eip-ref that predates it reads no decisions. A missing or unusable file is a log line or a notice, never a failure.
@@ -854,6 +892,8 @@ jobs:
           EIP_BASELINE_PATH: ${{ steps.baseline.outputs.path }}
           # Empty unless the base commit holds the decisions file; the copy is outside the checkout (see Resolve baseline decisions).
           EIP_DECISIONS_PATH: ${{ steps.decisions.outputs.path }}
+          # Set on pull request runs whose EIP checkout has the lookup script; the file is outside the checkout (missing: the block says no lookup result).
+          EIP_PREVIOUS_REVIEW_PATH: ${{ steps.previousreview.outputs.path }}
           # Empty unless ingest-artifacts is set; the directory is outside the checkout.
           EIP_INGEST_DIR: ${{ steps.ingest.outputs.dir }}
           # Empty unless org-policy-repo is set; the file is a copy outside the checkout, and the source names repository, commit and path.
@@ -1081,6 +1121,8 @@ jobs:
           EIP_COMMENT_KEY: ${{ inputs.comment-key }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          # The head commit of the run, for the hidden marker of the last reviewed commit (a merge queue run posts no comment).
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: bash .eip-repo/.github/scripts/build-pr-comment.sh
 
       # Apply EIP risk label so it appears in PR list (not only in comment)
