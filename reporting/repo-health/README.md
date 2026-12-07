@@ -1,6 +1,8 @@
 # Weekly repo health report
 
-Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, scores the repository, opens a GitHub issue with the scores and posts one comment per category with the detailed findings. It closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
+Part of the EIP Reporting module. Each week a reusable workflow, `eip-repo-health.yml`, opens a GitHub issue that answers the questions a product manager or CTO asks first: how fast work is delivered, what is stuck and why, and whether the repository has its basic files and safe settings. The issue opens with three plain sentences and two scores, **Delivery health** and **Repo hygiene**, each with a traffic light, then shows the delivery flow and the blockages, with every pull request and workflow run linked. One comment per category lists the file checks behind Repo hygiene. The week's numbers are also written as machine-readable JSON ([the week's numbers](#the-weeks-numbers-json)). The workflow closes last week's report issue with a link to the new one, so report issues do not pile up. It is informational only and never blocks a pull request.
+
+Everything comes from the GitHub REST API and the checked-out files: there is no AI call and no cost. Numbers are for the team only: the report collects no login and no comment text (only the verdict a comment's first line carries, see [Review rule](#review-rule)), and every `@mention` in a pull request title is shown as `@…`. Pull request titles and workflow names are otherwise shown as written, so they can still name a person.
 
 To keep one living issue that is edited in place instead of a new issue each week, see [EIP dashboard issue](../../docs/dashboard-issue.md).
 
@@ -19,8 +21,10 @@ The reusable workflow ships in EIP 1.7.0; pin that release or a later one.
      workflow_dispatch:
 
    permissions:
-     contents: read # check out the repository
-     issues: write  # create the label, open the issue, close last week's issue
+     contents: read      # check out the repository
+     pull-requests: read # read pull requests for the delivery flow and blockages
+     actions: read       # read workflow runs: is the default branch failing
+     issues: write       # create the label, open the issue, close last week's issue
 
    jobs:
      repo-health:
@@ -37,28 +41,38 @@ The reusable workflow ships in EIP 1.7.0; pin that release or a later one.
 3. Commit and push to the default branch.
 4. Run it once: **Actions** tab → **Repo health report** → **Run workflow**. There is no need to wait for Monday.
 
-That is all. The workflow creates the `repo-health` label when the repository does not have it, and runs EIP's own dependency-free generator, `default_report.py`, against your checkout, so nothing else is copied into your repository.
+That is all. The workflow creates the `repo-health` label when the repository does not have it, reads the pull requests and workflow runs through the REST API, and runs EIP's own dependency-free generator, `default_report.py`, against your checkout, so nothing else is copied into your repository.
+
+The caller grants four permissions. `pull-requests: read` and `actions: read` let the delivery flow job read pull requests and workflow runs; a caller that grants only `contents: read` and `issues: write` fails at startup, because GitHub checks every job of a called workflow against the caller's grant when the run starts.
 
 Two settings must allow it: GitHub Issues must be turned on, and the Actions policy of the repository (**Settings → Actions → General**) and of its organisation must allow reusable workflows from `IcodeNet/icode-engineering-intelligence-platform`, for example with "Allow all actions and reusable workflows" or by adding `IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@*` to the allowed list.
 
 ## What the issue looks like
 
-The issue title is the report's first line, and the body is the score table. For the invented repository `acme-orders-web` (the synthetic sample in [`sample-report.json`](sample-report.json)), the issue is titled **Repo health: acme-orders-web (69/100)** and its body reads:
+For the invented repository `acme-orders-web` (the synthetic fixtures under `reporting/tests/fixtures/`), the issue is titled **Repo health: acme-orders-web (delivery 68/100, hygiene 69/100)** and opens like this:
 
 ```markdown
-Overall score: 69/100
+## Headline
 
-| Category | Score |
-| --- | --- |
-| Documentation | 25/100 |
-| CI | 50/100 |
-| Testing | 100/100 |
-| Hygiene | 100/100 |
+Delivery health is 68/100 (amber): 3 pull requests merged in the last 7 days (the 4-week average is 1, so this is up), and the median cycle time from first commit to merge was 5.5 hours, which is 'great' in the cycle time bands that [Swarmia](https://www.swarmia.com/benchmarks) (an engineering-metrics company) publishes. Blocked: 4 pull requests open longer than 5 days (the oldest that is not a draft, [#45](https://github.com/acme-co/acme-orders-web/pull/45) "Add ⁠&#64;… to the alerts \| ping &lt;b&gt;team&lt;/b&gt;", for 12.9 days: nobody has reviewed it yet), the default branch `main` failing and 1 dependency update left open. Repo hygiene is 69/100 (amber): 4 of 9 file checks fail, most in Documentation (25/100); the detail comments below list them.
 
-Each category has a detail comment below. Checks are deterministic and run on the checked-out files only.
+| Score | This week | What it measures |
+| --- | --- | --- |
+| Delivery health | 🟡 68/100 (amber) | How smoothly work moves from first commit to merge, and how much is stuck. It starts at 100 and loses points by the fixed rules under "How the scores are worked out" below. |
+| Repo hygiene | 🟡 69/100 (amber) | Whether the repository has its basic files and safe settings: the share of file checks that pass, averaged over the four categories in the detail comments below. |
+
+Traffic lights: green is 80 or more, amber 50 to 79, red under 50. A 4-week average and direction for the two scores are planned: they need the numbers of earlier weeks to be stored.
 ```
 
-Then one comment per category lists its checks, for example:
+The body then has these sections, in this order:
+
+1. **Delivery flow.** For the 7 days before the run: pull requests merged, dependency updates merged, cycle time and its four stages (each in the [bands that Swarmia publishes](#cycle-time-and-its-stages)), pull requests merged without any review, and pull request size. Every row shows this week, the 4-week average (the mean of the four 7-day periods before), the direction with an arrow and whether that is better or worse, and what the number means in plain English. A folded list links each pull request merged this week with its cycle time, band, size and whether it was reviewed.
+2. **Blockages.** Whether the default branch is failing, with a link to each failing workflow run; pull requests open longer than `stuck-after-days`, each with [why it is stuck](#why-a-pull-request-is-stuck); pull requests waiting for a first review or a re-review, with how long; and dependency updates left open.
+3. **How the scores are worked out.** This week's deductions in words, and the fixed rules in a folded table.
+4. **Repo hygiene.** The category scores of the file checks.
+5. A hidden block with [the week's numbers](#the-weeks-numbers-json). GitHub does not show it.
+
+Then one comment per category lists its file checks, for example:
 
 ```markdown
 ## CI: 50/100
@@ -69,16 +83,96 @@ Then one comment per category lists its checks, for example:
 | Third-party actions pinned to full SHAs | FAIL | unpinned: ci.yml:8 actions/setup-python@v5 |
 ```
 
-Each category score is the percentage of its checks that pass. The overall score is the mean of the category scores. A check marked `skipped` is left out of the score.
+When the delivery data cannot be read (the API refused the token, for example), the issue keeps the same layout, the title says `delivery n/a`, and the delivery sections say why.
+
+## How the scores are worked out
+
+Both scores run from 0 to 100. The traffic light is green at 80 or more, amber from 50 to 79 and red under 50. A 4-week average and direction for the two scores are planned; they need the numbers of earlier weeks to be stored.
+
+**Delivery health** starts at 100 and loses points by these fixed rules. It is never below 0.
+
+| Rule | Points off |
+|------|------------|
+| The median cycle time is in the "good" band (under 5 working days), not "great" (under 24 hours) | 15 |
+| The median cycle time is 5 working days or more, the "needs attention" band | 30 |
+| No pull request was merged this week although some are open and ready for review (not drafts, not dependency updates, not from outside the team) | 20 |
+| The newest completed run of at least one workflow on a push to the default branch, within the last five weeks, failed | 20 |
+| Each pull request open longer than `stuck-after-days` (5 days by default); drafts and pull requests from outside the team are not counted | 5 each, at most 25 |
+| Each other pull request waiting more than 24 hours for a review | 5 each, at most 15 |
+| Each dependency update open longer than `stuck-after-days` (5 days by default) | 2 each, at most 10 |
+
+The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)".
+
+A pull request **from outside the team** comes from a fork, by someone who is not an owner, member or collaborator of the repository. It is listed under Blockages, marked as such, but takes no points.
+
+**Repo hygiene** is the mean of the category scores of the file checks below. Each category score is the percentage of its checks that pass, and a check marked `skipped` is left out.
 
 | Category | Checks |
 |----------|--------|
 | Documentation | README, LICENSE, CODEOWNERS and SECURITY.md are present. |
-| CI | Workflows exist in `.github/workflows`, and every third-party action is pinned to a full commit SHA (skipped when there are no workflows). |
+| CI (continuous integration: the automatic build and test runs) | Workflows exist in `.github/workflows`, and every third-party action is pinned to a full commit SHA (skipped when there are no workflows). |
 | Testing | A test folder (`test`, `tests`, `__tests__`, `spec`) or test-named files exist. |
 | Hygiene | No file is larger than 1 MB, and the repository holds at most 10 `TODO` or `FIXME` markers. |
 
 `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `bin` and `obj` are not scanned.
+
+## Cycle time and its stages
+
+Cycle time runs from the first commit of a pull request (or from its opening, when the first commit is later or unknown) to its merge. It is split into four stages:
+
+| Stage | From | To |
+|-------|------|----|
+| Coding | First commit | Opening the pull request, or leaving draft when it was opened as a draft |
+| Waiting for a first review | Opening, or leaving draft | The first review |
+| Review | The first review | The first approval, or the last review when nobody approved |
+| Merge | The approval (or last review) | The merge; for a pull request that nobody reviewed, from the opening |
+
+Each row shows the median: half of the pull requests took less. Each stage is its own median, so the stages do not add up to the total. The bands are published by [Swarmia](https://www.swarmia.com/benchmarks), an engineering-metrics company: **great** is under 24 hours, **good** is under 5 working days (120 working hours, that is 5 working days × 24 hours, counted Monday to Friday in UTC), anything longer **needs attention**. Size is lines added plus lines removed; a pull request under 400 lines is small, a common guideline because reviews of larger changes catch fewer problems.
+
+Dependency updates are pull requests opened by Dependabot or Renovate, labelled `dependencies`, or on a `dependabot/` or `renovate/` branch of the repository itself (a fork's branch name does not count, because anyone can choose it). They are counted on their own rows and left out of the times, the sizes and the stuck list.
+
+## Review rule
+
+Review timing counts two kinds of review, because in repositories where agents do the work, reviewer agents often comment instead of submitting a GitHub review:
+
+- a **formal GitHub approval or request for changes**, from anyone;
+- a **formal comment review** by someone other than the pull request's author and not a bot, or one whose first line carries a verdict;
+- a **pull request comment whose first line carries a verdict**.
+
+The built-in pattern finds a verdict when the first line starts with `READY`, `APPROVED`, `LGTM`, `CHANGES NEEDED`, `CHANGES REQUESTED`, `REQUEST CHANGES`, `NOT READY` or `BLOCKED`, in any letter case, optionally after Markdown such as `**`, `#` or `>` and the word `Verdict:` (also in bold, `**Verdict:**`), and the verdict is a whole word followed by the end of the line, by `.`, `:`, `!`, `,` or `;`, by a space and `(`, or by a dash with a space after it. `READY`, `APPROVED` and `LGTM` count as an approval; the others as a request for changes. So `READY`, `**CHANGES NEEDED**`, `NOT READY: tests fail`, `CHANGES NEEDED (3 findings)`, `READY (see notes)` and `**Verdict:** READY` count, and "Ready for review", "Approved by product", "Blocked by #12", "Approved-ish" and "Thanks, I am READY to merge" do not.
+
+**From the author's own account and from bots.** A verdict comment counts whoever wrote it, the pull request author's own account and bots included, because reviewer agents often post from the account that opened the pull request or from a bot account. A formal comment review without a verdict counts only when someone else wrote it and it is not a bot, so an author's notes to self or a bot's automatic summary are not a review. A formal approval or request for changes always counts (GitHub does not let authors approve their own pull requests). Set `exclude-author-reviews: true` to leave out everything from the author's account.
+
+Only the first non-empty line is read, and lines are split at line feeds only. The text itself is never kept: the step that reads the API keeps only the verdict it finds. To use your own verdict words, set `review-verdict-pattern` to a regular expression (Python syntax, letter case ignored) with a group named `verdict`, for example `^Review result: (?P<verdict>approved|rework)`. A pattern that does not compile or has no `verdict` group is ignored with a warning, and the built-in pattern applies. Keep the pattern simple: a slow pattern, for example one with nested repetition, can hold the job until it times out.
+
+## Why a pull request is stuck
+
+Each open pull request gets the first reason that applies:
+
+| Reason code | What the issue says |
+|-------------|---------------------|
+| `draft` | It is still a draft, so nobody has been asked to review it. |
+| `conflicts` | It has merge conflicts with the branch it targets. |
+| `ci-failing` | Its checks (the automatic build and test runs) are failing: the newest run of a workflow on its head commit failed. |
+| `changes-requested` | A reviewer asked for changes and no new commit has arrived since. |
+| `awaiting-re-review` | New commits arrived after a review asked for changes; it waits for the reviewer again. |
+| `awaiting-first-review` | Nobody has reviewed it yet. |
+| `approved-not-merged` | It is approved but not merged. |
+| `reviewed-no-verdict` | It was reviewed without a clear verdict (no approval and no request for changes). |
+| `not-checked` | Not checked: the report's budget of API calls ran out before this pull request. |
+
+A pull request is marked as **from outside the team** when it comes from a fork and GitHub reports its author as neither an owner, a member nor a collaborator. GitHub reports a member whose organisation membership is private as a contributor, so such a member working from a fork can show as outside the team; making the membership public, or working on a branch of the repository, avoids this.
+
+`awaiting-first-review` and `awaiting-re-review` also put the pull request on the "Waiting for review" list, with the time since the wait began.
+
+## The week's numbers (JSON)
+
+Each run writes the week's numbers as one JSON document with a stable, versioned schema, `eip-repo-health-week` version 1.0, for dashboards such as an organisation-wide status page:
+
+- as the `repo-health-week` artefact of the run (`repo-health-week.json`), kept for the repository's artefact retention period;
+- as a hidden block at the end of the issue body: a line `<!-- eip-repo-health-week 1.0`, the JSON on the next line, then `-->`.
+
+The fields are described in [The repo health week document](../../docs/repo-health-week.md) and in [`schemas/repo-health-week.schema.json`](../../schemas/repo-health-week.schema.json); [`docs/samples/repo-health-week.json`](../../docs/samples/repo-health-week.json) is a synthetic sample.
 
 ## Inputs
 
@@ -92,17 +186,21 @@ Every input except `eip-ref` is optional.
 | `close-previous` | `true` | After the new issue is open, close the open issues with `issue-label` that the github-actions app opened, each with a comment that links the new issue. Issues opened by people are never closed. |
 | `report-command` | empty | Advanced: your own generator (see below). Empty runs the built-in `default_report.py`. |
 | `details-dir` | empty | Only with `report-command`: the folder, relative to the repository root, that your command writes its detail files to. Every `*.md` file in it is posted, including files the repository already holds there, and no folder on the path may be a symbolic link. Empty uses a fresh folder outside the checkout, which the built-in generator always uses. |
-| `dry-run` | `false` | Build the report and write it to the job summary, and upload it as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
+| `stuck-after-days` | `5` | An open pull request older than this many days is listed as stuck, and so is a dependency update. A whole number from 1 to 90. |
+| `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). A slow pattern can hold the job until it times out. |
+| `exclude-author-reviews` | `false` | Leave out reviews and verdict comments from the pull request author's own account. |
+| `dry-run` | `false` | Build the report and write it to the job summary, and upload it with the week's numbers as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
 
 The workflow has two outputs: `title` (the issue title) and `issue-url` (empty in a dry run).
 
 ## How it works
 
 1. **Trigger.** Your caller runs on its schedule or by hand. Issues are opened only by scheduled or manual runs (`schedule` and `workflow_dispatch` events). A call from any other event, such as `pull_request`, `merge_group`, `workflow_run` or `push`, always runs as a dry run, so it never opens issues from a pull request. The reusable workflow has no `pull_request` trigger of its own.
-2. **Permissions.** The job requests `contents: read` and `issues: write`, nothing else, so it cannot touch pull requests or code.
-3. **Set-up.** It checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs.
-4. **Generate.** It runs `default_report.py` (or your `report-command`) and saves the report outside the checkout.
-5. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order, then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text.
+2. **Read the delivery data (job `flow`).** With `contents: read`, `pull-requests: read` and `actions: read` only, it checks out EIP at `eip-ref` (not your repository) and runs `delivery_flow.py collect`, which reads through `gh api` (REST only): the repository's default branch, the pull requests closed in the last five weeks and the open ones (100 per page, at most 10 and 3 pages), the newest completed push run of each workflow on the default branch within the last five weeks, and, newest merges first and then open pull requests, each pull request's size and timeline (commits, reviews, comments and leaving draft) and the runs on an open pull request's head commit. It makes at most 300 calls, well under GitHub's limit of 1,000 an hour for a workflow token; when the budget runs out, the rest are counted without their stages, and the issue says so. It keeps no login and no comment text (only verdicts), and passes a snapshot file to the next job as a one-day artefact, with its artefact id, size and SHA-256 as job outputs. It never fails the run.
+3. **Check the hand-over.** The `health` job downloads the snapshot by that artefact id, not by name, and passes it on only when its size (at most 20 MiB) and SHA-256 match the `flow` job's outputs. Anything else counts as "delivery data not available".
+4. **Set-up (job `health`).** With `contents: read` and `issues: write` only, it checks out EIP at `eip-ref` and moves it to the runner's temporary folder, then checks out your repository with `persist-credentials: false`. Your repository's files cannot change the EIP code that runs. This job makes no API call before it publishes.
+5. **Generate.** It runs `default_report.py` with the snapshot (or your `report-command`) and writes the report and the week's numbers outside the checkout.
+6. **Publish.** It creates the label if needed, opens an issue with line 1 (without `# `) as the title and the report as the body, posts each `*.md` detail file as a comment in file-name order, then closes last week's issue. The title and the file contents are passed to `gh` as data, never as shell text. It uploads the week's numbers as the `repo-health-week` artefact.
 
 The report itself always succeeds: a low score never fails the run.
 
@@ -112,6 +210,8 @@ Set `report-command` to a shell command that runs from the root of your checkout
 
 - prints the report as Markdown to standard output, with the title on line 1 in the form `# Title`;
 - writes one Markdown file per category into the folder named by the `REPO_HEALTH_DETAILS_DIR` environment variable, named `01-xxx.md`, `02-xxx.md` and so on (the numbers set the comment order).
+
+`REPO_HEALTH_FLOW_SNAPSHOT` names the delivery flow snapshot file, which may be missing. With your own generator, no `repo-health-week` artefact is uploaded.
 
 `GH_TOKEN` is set for the command, so it can read last week's issue to build a trend. That token has `issues: write`, and the command can also change the EIP checkout in the runner's temporary folder that later steps run from. Running it is your choice: give it only code from your own default branch that you trust. Install any tools it needs inside the command, for example:
 
@@ -128,11 +228,15 @@ To run the built-in generator locally:
 
     python3 default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
 
-It uses the Python 3 standard library only, makes no network calls, and always exits 0. `--format json` prints the same report as structured data.
+It uses the Python 3 standard library only, makes no network calls, and always exits 0. Without a snapshot it prints the file checks only; `--format json` prints them as structured data. For the full report, collect a snapshot first (it needs `gh`, signed in with read access to the repository):
+
+    python3 delivery_flow.py collect --repository <org>/<repo> --out /tmp/snapshot.json [--review-verdict-pattern REGEX]
+    python3 default_report.py --repo PATH --flow-snapshot /tmp/snapshot.json --week-json /tmp/repo-health-week.json \
+      [--stuck-after-days N] [--exclude-author-reviews]
 
 ### Sample output
 
-`sample-report.json` is a **synthetic sample**. It is the JSON output of `default_report.py` run against the invented fixture `reporting/tests/fixtures/acme-orders-web/`, and it does not describe a real repository. A test fails if the file differs from what the generator produces. To refresh it:
+`sample-report.json` is a **synthetic sample** of the file checks. It is the JSON output of `default_report.py` run against the invented fixture `reporting/tests/fixtures/acme-orders-web/`, and it does not describe a real repository. A test fails if the file differs from what the generator produces. To refresh it:
 
     python3 default_report.py --repo ../tests/fixtures/acme-orders-web --format json > sample-report.json
 
@@ -152,6 +256,7 @@ The templates and `render.py` keep working for repositories that already use the
 
 - `.github/scripts/tests/test_repo_health_workflow.py` checks the reusable workflow's trigger, inputs, permissions, pinned actions, checkouts without credentials, that no `run:` script holds a `${{ }}` expression, the label creation and close-previous order, the dry run, and that the caller template is valid YAML that calls the workflow.
 - `.github/scripts/tests/test-publish-repo-health.sh` runs the publish script with a stubbed `gh`: the title, label creation only when missing, comment order, closing last week's issues, the dry run and shell syntax in the title.
-- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line and detail files.
+- `.github/workflows/eip-repo-health-self-test.yml` calls the reusable workflow from the same pull request in dry-run mode against EIP itself and asserts the report's title line, its sections and detail files, and that the `repo-health-week` artefact parses, read the delivery data and equals the hidden block.
+- `reporting/tests/test_delivery_flow.py` checks the collector and the analysis against the recorded REST replies in `reporting/tests/fixtures/repo-health-flow/api.json`: the window, pagination and its cap, the API budget (also before the lists are complete), failures, no login or comment text kept, forks, old default branch runs, the stages (draft time included) and the bands, the review rule (whole-word verdicts, formal comment reviews by the author or a bot, line splitting, custom and invalid patterns, author exclusion), each stuck reason, the score rules and caps, the headline, escaping and @mention redaction of titles, links rebuilt from the number, the hidden block, the snapshot check (size, SHA-256, links), the JSON Schema and the sample.
 - `reporting/tests/test_default_report.py` checks the generator against the fixture, its edge cases, the rendered `--default` workflow and that `sample-report.json` matches the generator output; `reporting/tests/test_repo_health_docs.py` keeps this page's template block and sample in step with the files.
 - `reporting/tests/test_render.py` checks `render.py`.

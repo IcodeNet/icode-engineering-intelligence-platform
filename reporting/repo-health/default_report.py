@@ -2,11 +2,19 @@
 """Default repo health report generator (Python 3 standard library only).
 
 Usage: default_report.py [--repo PATH] [--details-dir DIR] [--format markdown|json]
+                         [--flow-snapshot FILE [--week-json FILE] [--stuck-after-days N]
+                          [--exclude-author-reviews] [--docs-url URL]]
 
 Inspects the checked-out repository with simple, deterministic, language-agnostic checks and
 prints the report to standard output. Line 1 of the Markdown report is the issue title
 (`# Title`). With `--details-dir`, one Markdown file per category is written as `01-xxx.md`,
 `02-xxx.md` and so on, which the weekly workflow posts as issue comments.
+
+With `--flow-snapshot` (the file that `delivery_flow.py collect` writes), the Markdown report opens with a
+three-sentence headline and two scores, Delivery health and Repo hygiene, then the delivery flow and blockages
+sections, and ends with the week's numbers as a hidden JSON block; `--week-json` also writes those numbers to a file.
+The file checks below make up the Repo hygiene score. A missing or unreadable snapshot gives the same layout with
+the delivery parts marked as not available. Without `--flow-snapshot` the report holds the file checks only.
 
 The script always exits 0 (a report never blocks a pull request) and makes no network calls.
 """
@@ -15,6 +23,9 @@ import json
 import pathlib
 import re
 import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+DOCS_URL = "https://github.com/IcodeNet/icode-engineering-intelligence-platform/blob/master/reporting/repo-health/README.md"
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "bin", "obj"}
 LARGE_FILE_BYTES = 1024 * 1024
@@ -215,17 +226,67 @@ def write_details(report, folder):
         (folder / f"{number:02d}-{category['id']}.md").write_text(detail(category), encoding="utf-8")
 
 
+def _load(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def flow_report(report, snapshot, options, docs_url=DOCS_URL):
+    """The Markdown report with headline, two scores, delivery flow and blockages, and the week document."""
+    flow = _load("delivery_flow", HERE / "delivery_flow.py")
+    escape = _load("eip_markdown", HERE.parents[1] / ".github" / "scripts" / "eip_markdown.py").md_escape
+    week = flow.analyse(snapshot, report, options)
+    # The issue body must stay under the 60,000-byte budget of publish-repo-health.sh: long, heavily escaped titles
+    # shorten the pull request lists (in the issue and the JSON alike) until it fits.
+    for cap in (flow.MAX_LISTED, 10, 5, 0):
+        flow.cap_lists(week, cap)
+        body = _flow_body(report, week, flow, escape, docs_url)
+        if len(body.encode("utf-8")) <= flow.BODY_BUDGET:
+            break
+    return body, week
+
+
+def _flow_body(report, week, flow, escape, docs_url):
+    delivery = week["scores"]["delivery"]["score"]
+    title = "Repo health: {} (delivery {}, hygiene {})".format(
+        report["repository"], "n/a" if delivery is None else f"{delivery}/100", score_text(report["score"]))
+    hygiene = ["## Repo hygiene", "", f"Repo hygiene score: {score_text(report['score'])}", "",
+               "| Category | Score |", "| --- | --- |"]
+    hygiene += [f"| {c['name']} | {score_text(c['score'])} |" for c in report["categories"]]
+    hygiene += ["", "Each category has a detail comment below. Checks are deterministic and run on the checked-out files only. "
+                "CI stands for continuous integration: the automatic build and test runs, here the workflows in "
+                "`.github/workflows`.", ""]
+    return "\n".join([f"# {title}", "", flow.render_sections(week, escape, docs_url), "\n".join(hygiene), flow.hidden_block(week)])
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Default repo health report generator")
     parser.add_argument("--repo", default=".", help="repository root (default: current folder)")
     parser.add_argument("--details-dir", help="write one Markdown file per category here")
     parser.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    parser.add_argument("--flow-snapshot", help="delivery flow snapshot from delivery_flow.py collect (adds delivery flow)")
+    parser.add_argument("--week-json", help="with --flow-snapshot: write the week's numbers (eip-repo-health-week) here")
+    parser.add_argument("--stuck-after-days", type=int, default=5, help="an open pull request older than this is stuck (1 to 90)")
+    parser.add_argument("--exclude-author-reviews", action="store_true", help="ignore reviews and verdicts by the author")
+    parser.add_argument("--docs-url", default=DOCS_URL, help="the page the report links to for its rules")
     args = parser.parse_args(argv[1:])
     try:
         report = build(pathlib.Path(args.repo).resolve())
         if args.details_dir:
             write_details(report, pathlib.Path(args.details_dir))
-        if args.format == "json":
+        if args.flow_snapshot is not None and args.format == "markdown":
+            flow = _load("delivery_flow", HERE / "delivery_flow.py")
+            options = flow.options_from(args.stuck_after_days, "", args.exclude_author_reviews)
+            body, week = flow_report(report, flow.load_snapshot(args.flow_snapshot), options, args.docs_url)
+            if args.week_json:
+                out = pathlib.Path(args.week_json)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(json.dumps(week, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            sys.stdout.write(body)
+        elif args.format == "json":
             sys.stdout.write(json.dumps(report, indent=2) + "\n")
         else:
             sys.stdout.write(markdown(report))

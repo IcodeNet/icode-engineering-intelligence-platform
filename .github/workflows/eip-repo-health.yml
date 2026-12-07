@@ -1,18 +1,26 @@
 # Weekly repo health report (Reporting module), as a reusable workflow.
 #
 # A caller needs one small file: docs/repo-health-template.yml. It runs the caller on a schedule and by hand
-# (workflow_dispatch), and this workflow checks out the caller repository, builds the report with EIP's
-# dependency-free default_report.py (or the caller's own report-command), opens an issue with the report as
-# its body, posts one comment per category detail file and closes last week's report issue.
+# (workflow_dispatch). Two jobs:
+#   flow     reads pull requests and the default branch's workflow runs through the GitHub REST API with read-only
+#            scopes (delivery_flow.py collect) and hands a snapshot file to the next job as an artefact. It never
+#            fails the run: a failure is written into the snapshot and the report says the delivery data is missing.
+#   health   checks out the caller repository, builds the report with EIP's dependency-free default_report.py
+#            (headline, Delivery health and Repo hygiene scores, delivery flow, blockages and the file checks), or
+#            the caller's own report-command, opens an issue with the report as its body, posts one comment per
+#            category detail file, closes last week's report issue and uploads the week's numbers as the
+#            repo-health-week artefact (schema eip-repo-health-week, docs/repo-health-week.md).
 #
 # Informational only: there is no pull_request trigger and the report never fails on a bad score. Issues are
 # opened only by scheduled or manual runs (schedule, workflow_dispatch); a call from any other event
 # (pull_request, merge_group, workflow_run, push, ...) builds the report in dry-run mode, so it never opens
 # issues from a pull request and never blocks one.
 #
-# The calling workflow grants these permissions:
-#   contents: read   checks out the repository
-#   issues: write    creates the label, opens the issue, posts the comments, closes last week's issue
+# The calling workflow grants these permissions; each job takes only the ones it needs:
+#   contents: read        checks out the repository and EIP (both jobs)
+#   pull-requests: read   lists pull requests, their sizes and timelines (flow job only)
+#   actions: read         lists the workflow runs of the default branch and of open pull requests (flow job only)
+#   issues: write         creates the label, opens the issue, posts the comments, closes last week's issue (health job only)
 name: EIP Repo Health (Reusable)
 
 on:
@@ -47,6 +55,21 @@ on:
         required: false
         default: true
         type: boolean
+      stuck-after-days:
+        description: "An open pull request older than this many days is listed as stuck, and so is a dependency update (1 to 90)."
+        required: false
+        default: 5
+        type: number
+      review-verdict-pattern:
+        description: "Advanced. A regular expression (Python syntax, case ignored) with a group named 'verdict': a pull request comment whose first line matches it counts as a review. Keep it simple: a slow pattern (one with nested repetition, for example) can hold the job until it times out. A verdict of ready, approved or lgtm counts as an approval, any other as a request for changes. Empty (default) uses the built-in pattern, which matches a first line that starts with READY, APPROVED, LGTM, CHANGES NEEDED, CHANGES REQUESTED, REQUEST CHANGES, NOT READY or BLOCKED."
+        required: false
+        default: ""
+        type: string
+      exclude-author-reviews:
+        description: "If true, reviews and verdict comments written from the pull request author's own account do not count. Default false, because reviewer agents often post from the same account that opened the pull request."
+        required: false
+        default: false
+        type: boolean
       dry-run:
         description: "If true, build the report and write it to the job summary, and upload it as the repo-health-report artefact, instead of opening an issue. No label, issue or comment is written. Every run whose event is not schedule or workflow_dispatch is a dry run whatever this input says."
         required: false
@@ -63,7 +86,68 @@ on:
 permissions: {}
 
 jobs:
+  flow:
+    name: Read delivery flow (REST API, read only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    # The report job downloads the snapshot by this artefact id and checks its size and SHA-256 before it reads it.
+    outputs:
+      snapshot-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      snapshot-sha256: ${{ steps.collect.outputs.sha256 }}
+      snapshot-size: ${{ steps.collect.outputs.size }}
+    steps:
+      - name: Checkout EIP
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ inputs.eip-repository }}
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo-health
+          persist-credentials: false
+
+      - name: Move EIP outside the workspace
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+        run: |
+          set -euo pipefail
+          rm -rf "${EIP_DIR}"
+          mv .eip-repo-health "${EIP_DIR}"
+
+      # Always exits 0: a failed call is written into the snapshot, and the report says the delivery data is missing.
+      - name: Collect the delivery flow snapshot
+        id: collect
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPO: ${{ github.repository }}
+          REVIEW_VERDICT_PATTERN: ${{ inputs.review-verdict-pattern }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          out="${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
+          python3 -I "${EIP_DIR}/reporting/repo-health/delivery_flow.py" collect --repository "${EIP_REPO}" \
+            --review-verdict-pattern "${REVIEW_VERDICT_PATTERN}" --out "${out}"
+          echo "sha256=$(sha256sum "${out}" | cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
+          echo "size=$(stat -c %s "${out}")" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload the snapshot for the report job
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: repo-health-flow-snapshot
+          path: ${{ runner.temp }}/eip-repo-health-flow/snapshot.json
+          if-no-files-found: warn
+          retention-days: 1
+
   health:
+    needs: flow
+    # The report is built even when the flow job failed; it then marks the delivery parts as not available.
+    if: ${{ !cancelled() }}
     name: Repo health report
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -86,8 +170,12 @@ jobs:
           ISSUE_LABEL: ${{ inputs.issue-label }}
           DETAILS_DIR: ${{ inputs.details-dir }}
           REPORT_COMMAND: ${{ inputs.report-command }}
+          STUCK_AFTER_DAYS: ${{ inputs.stuck-after-days }}
         run: |
           set -euo pipefail
+          if [[ ! "${STUCK_AFTER_DAYS}" =~ ^[0-9]{1,2}$ ]] || (( 10#${STUCK_AFTER_DAYS} < 1 || 10#${STUCK_AFTER_DAYS} > 90 )); then
+            echo "::error::stuck-after-days must be a whole number from 1 to 90"; exit 1
+          fi
           [[ -n "${EIP_REF}" ]] || { echo "::error title=eip-ref is empty::set eip-ref to the full commit SHA of an EIP release"; exit 1; }
           if [[ ! "${EIP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::warning title=eip-ref is not a commit SHA::pin eip-ref (and the uses: line) to the full commit SHA of an EIP release, so the code that runs cannot change under you"
@@ -135,14 +223,44 @@ jobs:
         with:
           persist-credentials: false # nothing here pushes
 
+      # By artefact id, not by name: only the artefact that the flow job of this run uploaded is read.
+      - name: Download the delivery flow snapshot
+        if: ${{ needs.flow.outputs.snapshot-artifact-id != '' }}
+        continue-on-error: true # a missing snapshot gives a report with the delivery parts marked as not available
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.flow.outputs.snapshot-artifact-id }}
+          path: ${{ runner.temp }}/eip-repo-health-flow-download
+
+      # A size or SHA-256 that differs from what the flow job wrote means "delivery data not available".
+      - name: Check the snapshot's size and SHA-256
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          SNAPSHOT_SHA256: ${{ needs.flow.outputs.snapshot-sha256 }}
+          SNAPSHOT_SIZE: ${{ needs.flow.outputs.snapshot-size }}
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/reporting/repo-health/delivery_flow.py" verify \
+            --download "${RUNNER_TEMP}/eip-repo-health-flow-download" --sha256 "${SNAPSHOT_SHA256}" --size "${SNAPSHOT_SIZE}" \
+            --out "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"
+
       - name: Generate report (built-in generator)
         if: ${{ inputs.report-command == '' }}
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
+          STUCK_AFTER_DAYS: ${{ inputs.stuck-after-days }}
+          EXCLUDE_AUTHOR_REVIEWS: ${{ inputs.exclude-author-reviews }}
+          DOCS_URL: ${{ github.server_url }}/${{ inputs.eip-repository }}/blob/${{ inputs.eip-ref }}/reporting/repo-health/README.md
         run: |
           set -euo pipefail
+          extra=()
+          [[ "${EXCLUDE_AUTHOR_REVIEWS}" == "true" ]] && extra+=(--exclude-author-reviews)
           python3 -I "${EIP_DIR}/reporting/repo-health/default_report.py" --repo "${GITHUB_WORKSPACE}" \
-            --details-dir "${REPO_HEALTH_DETAILS_DIR}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
+            --details-dir "${REPO_HEALTH_DETAILS_DIR}" \
+            --flow-snapshot "${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json" \
+            --week-json "${RUNNER_TEMP}/eip-repo-health/repo-health-week.json" \
+            --stuck-after-days "${STUCK_AFTER_DAYS}" \
+            --docs-url "${DOCS_URL}" "${extra[@]+"${extra[@]}"}" > "${RUNNER_TEMP}/eip-repo-health/report.md"
 
       # The caller supplies this command in its own workflow file. It runs with the run's token and can change
       # the EIP checkout in runner.temp: trusting it is the caller's choice. Only scheduled and manual runs publish.
@@ -151,6 +269,7 @@ jobs:
         env:
           REPORT_COMMAND: ${{ inputs.report-command }}
           GH_TOKEN: ${{ github.token }}
+          REPO_HEALTH_FLOW_SNAPSHOT: ${{ runner.temp }}/eip-repo-health-flow/snapshot.json
         run: |
           set -euo pipefail
           mkdir -p "${REPO_HEALTH_DETAILS_DIR}"
@@ -171,6 +290,15 @@ jobs:
           REPORT_FILE="${RUNNER_TEMP}/eip-repo-health/report.md" DETAILS_DIR="${REPO_HEALTH_DETAILS_DIR}" \
             DETAILS_ROOT="${REPO_HEALTH_DETAILS_ROOT}" bash "${EIP_DIR}/.github/scripts/publish-repo-health.sh"
 
+      # The week's numbers for dashboards, kept for the repository's artefact retention period (90 days by default).
+      - name: Upload the week's numbers
+        if: ${{ inputs.report-command == '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: repo-health-week
+          path: ${{ runner.temp }}/eip-repo-health/repo-health-week.json
+          if-no-files-found: warn
+
       - name: Upload the report (dry run)
         if: ${{ steps.publish.outputs.dry-run == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -178,6 +306,7 @@ jobs:
           name: repo-health-report
           path: |
             ${{ runner.temp }}/eip-repo-health/report.md
+            ${{ runner.temp }}/eip-repo-health/repo-health-week.json
             ${{ env.REPO_HEALTH_DETAILS_DIR }}/*.md
           if-no-files-found: error
           retention-days: 1

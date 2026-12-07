@@ -18,6 +18,8 @@ TEXT = PATH.read_text()
 WORKFLOW = yaml.safe_load(TEXT)
 JOB = WORKFLOW["jobs"]["health"]
 STEPS = JOB["steps"]
+FLOW = WORKFLOW["jobs"]["flow"]
+FLOW_STEPS = FLOW["steps"]
 TEMPLATE_PATH = ROOT / "docs/repo-health-template.yml"
 TEMPLATE_TEXT = TEMPLATE_PATH.read_text()
 TEMPLATE = yaml.safe_load(TEMPLATE_TEXT)
@@ -65,15 +67,18 @@ def uses_lines(text):
 class TriggerAndInputTests(unittest.TestCase):
     def test_trigger_is_workflow_call_only(self):
         self.assertEqual(list(on(WORKFLOW)), ["workflow_call"])
-        self.assertNotIn("if", JOB)  # nothing in the job depends on a pull request
+        self.assertNotIn("if", FLOW)  # nothing in the jobs depends on a pull request
+        self.assertEqual(JOB["if"], "${{ !cancelled() }}")  # the report is built even when the flow job failed
+        self.assertEqual(JOB["needs"], "flow")
 
     def test_inputs_and_defaults(self):
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]
         self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "issue-label", "report-command", "details-dir",
-                                        "close-previous", "dry-run"])
+                                        "close-previous", "stuck-after-days", "review-verdict-pattern", "exclude-author-reviews", "dry-run"])
         self.assertTrue(inputs["eip-ref"]["required"])
         for name, default in (("eip-repository", "IcodeNet/icode-engineering-intelligence-platform"), ("issue-label", "repo-health"),
-                              ("report-command", ""), ("details-dir", ""), ("close-previous", True), ("dry-run", False)):
+                              ("report-command", ""), ("details-dir", ""), ("close-previous", True), ("dry-run", False),
+                              ("stuck-after-days", 5), ("review-verdict-pattern", ""), ("exclude-author-reviews", False)):
             self.assertFalse(inputs[name]["required"], name)
             self.assertEqual(inputs[name]["default"], default, name)
         self.assertEqual(inputs["close-previous"]["type"], "boolean")
@@ -84,11 +89,48 @@ class TriggerAndInputTests(unittest.TestCase):
 
 
 class PermissionAndCheckoutTests(unittest.TestCase):
-    def test_workflow_grants_nothing_and_the_job_two_scopes(self):
+    def test_workflow_grants_nothing_and_each_job_only_its_scopes(self):
         self.assertEqual(WORKFLOW["permissions"], {})
         self.assertEqual(JOB["permissions"], {"contents": "read", "issues": "write"})
+        # The job that calls the API reads only; the job that can write issues makes no API call before publishing.
+        self.assertEqual(FLOW["permissions"], {"contents": "read", "pull-requests": "read", "actions": "read"})
 
-    def test_every_action_is_pinned_with_a_version_comment(self):
+    def test_the_flow_job_hands_a_snapshot_over_and_never_holds_issue_write(self):
+        collect = next(s for s in FLOW_STEPS if s.get("name") == "Collect the delivery flow snapshot")
+        self.assertEqual(collect["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(collect["env"]["REVIEW_VERDICT_PATTERN"], "${{ inputs.review-verdict-pattern }}")
+        self.assertIn('--review-verdict-pattern "${REVIEW_VERDICT_PATTERN}"', collect["run"])
+        self.assertIn('echo "sha256=$(sha256sum', collect["run"])
+        self.assertEqual(FLOW["outputs"], {"snapshot-artifact-id": "${{ steps.upload.outputs.artifact-id }}",
+                                           "snapshot-sha256": "${{ steps.collect.outputs.sha256 }}",
+                                           "snapshot-size": "${{ steps.collect.outputs.size }}"})
+        self.assertIn('delivery_flow.py" collect --repository "${EIP_REPO}"', collect["run"])
+        self.assertIn('out="${RUNNER_TEMP}/eip-repo-health-flow/snapshot.json"', collect["run"])
+        self.assertIn("eip_gh_host_setup", collect["run"])
+        upload = next(s for s in FLOW_STEPS if s.get("name") == "Upload the snapshot for the report job")
+        self.assertEqual(upload["with"]["name"], "repo-health-flow-snapshot")
+        self.assertFalse(any(str(s.get("uses", "")).startswith("actions/checkout@") and "path" not in s.get("with", {}) for s in FLOW_STEPS),
+                         "the flow job does not check out the caller repository")
+        download = step("Download the delivery flow snapshot")
+        self.assertIs(download["continue-on-error"], True)
+        self.assertNotIn("name", download["with"], "the snapshot is bound by artefact id, not by name")
+        self.assertEqual(download["with"]["artifact-ids"], "${{ needs.flow.outputs.snapshot-artifact-id }}")
+        check = step("Check the snapshot's size and SHA-256")
+        self.assertEqual(check["env"]["SNAPSHOT_SHA256"], "${{ needs.flow.outputs.snapshot-sha256 }}")
+        self.assertIn("delivery_flow.py\" verify", check["run"])
+        names = [s.get("name") for s in STEPS]
+        self.assertLess(names.index("Check the snapshot's size and SHA-256"), names.index("Generate report (built-in generator)"))
+
+    def test_the_generator_gets_the_snapshot_settings_and_writes_the_week_json(self):
+        generate = step("Generate report (built-in generator)")
+        for flag in ("--flow-snapshot", "--week-json", "--stuck-after-days", "--docs-url"):
+            self.assertIn(flag, generate["run"])
+        self.assertNotIn("REVIEW_VERDICT_PATTERN", generate["env"], "the pattern is applied when the data is read")
+        upload = step("Upload the week's numbers")
+        self.assertEqual(upload["with"]["name"], "repo-health-week")
+        self.assertNotIn("retention-days", upload["with"])
+
+    def test_every_action_is_pinned_with_a_version_comment(self):  # both jobs
         lines = uses_lines(TEXT)
         self.assertTrue(lines)
         for line in lines:
@@ -97,8 +139,8 @@ class PermissionAndCheckoutTests(unittest.TestCase):
             self.assertRegex(line, r"#\s*v\d+\.\d+\.\d+$", line)
 
     def test_checkouts_keep_no_credential(self):
-        checkouts = [s for s in STEPS if str(s.get("uses", "")).startswith("actions/checkout@")]
-        self.assertEqual(len(checkouts), 2)
+        checkouts = [s for s in STEPS + FLOW_STEPS if str(s.get("uses", "")).startswith("actions/checkout@")]
+        self.assertEqual(len(checkouts), 3)
         for s in checkouts:
             self.assertIs(s["with"]["persist-credentials"], False)
 
@@ -115,9 +157,103 @@ class PermissionAndCheckoutTests(unittest.TestCase):
         self.assertIn('bash "${EIP_DIR}/.github/scripts/publish-repo-health.sh"', step("Open issue, post detail comments, close last week's issue")["run"])
 
 
+class GenerateStepTests(unittest.TestCase):
+    def generate(self, exclude="false", snapshot=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = os.path.join(tmp, "temp")
+            os.makedirs(os.path.join(temp, "eip-repo-health"))
+            os.makedirs(os.path.join(temp, "eip-repo-health-flow"))
+            if snapshot:
+                Path(temp, "eip-repo-health-flow", "snapshot.json").write_text('{"schema": "eip-repo-health-snapshot", "version": 2, '
+                                                                              '"error": "HTTP 403", "pulls": []}')
+            values = {"runner.temp": temp, "inputs.stuck-after-days": "7",
+                      "inputs.exclude-author-reviews": exclude, "github.server_url": "https://github.com",
+                      "inputs.eip-repository": "acme-co/eip-mirror", "inputs.eip-ref": "0" * 40}
+            extra = {"EIP_DIR": str(ROOT), "REPO_HEALTH_DETAILS_DIR": os.path.join(temp, "eip-repo-health", "details")}
+            os.makedirs(os.path.join(tmp, "ws"))
+            Path(tmp, "ws", "README.md").write_text("# acme\n")
+            code, output, _, _ = run_step("Generate report (built-in generator)", values, extra, tmp)
+            report = Path(temp, "eip-repo-health", "report.md").read_text()
+            week = Path(temp, "eip-repo-health", "repo-health-week.json")
+            return code, output, report, week.read_text() if week.exists() else ""
+
+    def test_the_built_in_generator_writes_the_report_and_the_week_json(self):
+        for exclude in ("false", "true"):
+            code, output, report, week = self.generate(exclude)
+            self.assertEqual(code, 0, output)
+            self.assertRegex(report.split("\n")[0], r"^# Repo health: ws \(delivery n/a, hygiene \d+/100\)$")
+            self.assertIn("the GitHub API could not be read: HTTP 403", report)
+            self.assertIn('"stuckAfterDays": 7', week)
+            self.assertIn('"excludeAuthorReviews": {}'.format(exclude), week)
+            self.assertIn("/reporting/repo-health/README.md#how-the-scores-are-worked-out", report)  # --docs-url
+
+    def test_a_missing_snapshot_still_builds_the_report(self):
+        code, output, report, week = self.generate(snapshot=False)
+        self.assertEqual(code, 0, output)
+        self.assertIn("the delivery data was not collected", report)
+
+
+class CollectStepTests(unittest.TestCase):
+    def test_the_collect_step_writes_the_snapshot_and_its_checksum_and_size(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.makedirs(bin_dir)
+            Path(bin_dir, "gh").write_text("#!/usr/bin/env bash\necho 'HTTP 403: Resource not accessible' >&2\nexit 1\n")
+            os.chmod(os.path.join(bin_dir, "gh"), 0o755)
+            values = {"runner.temp": os.path.join(tmp, "temp"), "github.token": "dummy", "github.repository": "acme-co/acme-orders-web",
+                      "inputs.review-verdict-pattern": ""}
+            flow_steps = {s["name"]: s for s in FLOW_STEPS}
+            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "EIP_DIR": str(ROOT)}
+            global STEPS
+            saved, STEPS = STEPS, FLOW_STEPS
+            try:
+                code, output, _, outputs = run_step("Collect the delivery flow snapshot", values, env, tmp)
+            finally:
+                STEPS = saved
+            self.assertEqual(code, 0, output)
+            data = Path(tmp, "temp", "eip-repo-health-flow", "snapshot.json").read_bytes()
+            self.assertIn(b"HTTP 403", data)
+            self.assertIn("sha256=" + hashlib.sha256(data).hexdigest(), outputs)
+            self.assertIn("size={}".format(len(data)), outputs)
+            self.assertIn("Collect the delivery flow snapshot", flow_steps)
+
+
+class VerifyStepTests(unittest.TestCase):
+    def verify(self, layout, sha=None, size=None, content=b'{"schema": "eip-repo-health-snapshot", "version": 2, "pulls": []}\n'):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = os.path.join(tmp, "temp")
+            folder = os.path.join(temp, "eip-repo-health-flow-download", *([layout] if layout else []))
+            os.makedirs(folder)
+            if layout is not None:
+                Path(folder, "snapshot.json").write_bytes(content)
+            values = {"runner.temp": temp,
+                      "needs.flow.outputs.snapshot-sha256": hashlib.sha256(content).hexdigest() if sha is None else sha,
+                      "needs.flow.outputs.snapshot-size": str(len(content)) if size is None else size}
+            code, output, _, _ = run_step("Check the snapshot's size and SHA-256", values, {"EIP_DIR": str(ROOT)}, tmp)
+            out = Path(temp, "eip-repo-health-flow", "snapshot.json").read_bytes()
+            return code, output, out
+
+    def test_a_matching_snapshot_is_passed_on_in_either_folder_layout(self):
+        for layout in ("", "repo-health-flow-snapshot"):
+            code, output, out = self.verify(layout)
+            self.assertEqual(code, 0, output)
+            self.assertIn(b'"pulls": []', out)
+            self.assertNotIn(b"error", out)
+
+    def test_a_wrong_checksum_size_or_missing_file_means_no_delivery_data(self):
+        for kwargs in ({"sha": "0" * 64}, {"size": "1"}, {"sha": ""}, {"layout": None}):
+            layout = kwargs.pop("layout", "")
+            code, output, out = self.verify(layout, **kwargs)
+            self.assertEqual(code, 0, output)
+            self.assertIn(b"delivery data not available", out, kwargs)
+            self.assertIn("::warning", output)
+
+
 class InjectionTests(unittest.TestCase):
     def test_no_expression_in_any_run_script(self):
-        for s in STEPS:
+        for s in STEPS + FLOW_STEPS:
             if "run" in s:
                 self.assertNotIn("${{", s["run"], s.get("name"))
 
@@ -213,7 +349,7 @@ class PublishTests(unittest.TestCase):
 class CheckInputsTests(unittest.TestCase):
     def check(self, **inputs):
         values = {"inputs.eip-ref": "0" * 40, "inputs.eip-repository": "acme-co/eip-mirror", "inputs.issue-label": "repo-health",
-                  "inputs.details-dir": "", "inputs.report-command": ""}
+                  "inputs.details-dir": "", "inputs.report-command": "", "inputs.stuck-after-days": "5"}
         values.update({f"inputs.{k.replace('_', '-')}": v for k, v in inputs.items()})
         with tempfile.TemporaryDirectory() as tmp:
             code, output, env, _ = run_step("Check inputs", values, tmp=tmp)
@@ -237,6 +373,12 @@ class CheckInputsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("::warning", output)
 
+    def test_stuck_after_days_is_a_whole_number_from_1_to_90(self):
+        for days in ("1", "5", "90", "07"):
+            self.assertEqual(self.check(stuck_after_days=days)[0], 0, days)
+        for days in ("0", "91", "", "-1", "2.5", "5; rm -rf /", "100"):
+            self.assertNotEqual(self.check(stuck_after_days=days)[0], 0, days)
+
     def test_details_dir_needs_report_command_and_a_safe_relative_path(self):
         self.assertNotEqual(self.check(details_dir="health-details")[0], 0)
         code, output, env = self.check(details_dir="out/health-details", report_command="make report")
@@ -259,8 +401,8 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual((dom, month), ("*", "*"))
         self.assertRegex(dow, r"^[0-6]$")
 
-    def test_template_grants_exactly_what_the_job_requests(self):
-        self.assertEqual(TEMPLATE["permissions"], JOB["permissions"])
+    def test_template_grants_exactly_what_the_jobs_request(self):
+        self.assertEqual(TEMPLATE["permissions"], {**FLOW["permissions"], **JOB["permissions"]})
 
     def test_template_calls_the_workflow_pinned_with_eip_ref(self):
         job = TEMPLATE["jobs"]["repo-health"]
@@ -282,18 +424,24 @@ class SelfTestTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job["if"])
         self.assertIn("dependabot[bot]", job["if"])
 
-    def test_self_test_grants_what_the_called_job_requests(self):
-        self.assertEqual(SELF_TEST["permissions"], JOB["permissions"])
+    def test_self_test_grants_what_the_called_jobs_request(self):
+        self.assertEqual(SELF_TEST["permissions"], {**FLOW["permissions"], **JOB["permissions"]})
 
     def test_self_test_watches_the_workflow_script_and_generator(self):
         paths = on(SELF_TEST)["pull_request"]["paths"]
         for path in (".github/workflows/eip-repo-health.yml", ".github/scripts/publish-repo-health.sh", "reporting/repo-health/**"):
             self.assertIn(path, paths)
 
-    def test_assert_job_checks_the_title_line(self):
-        run = SELF_TEST["jobs"]["assert"]["steps"][-1]["run"]
-        self.assertIn("# Repo health: ", run)
-        self.assertNotIn("${{", run)
+    def test_assert_job_checks_the_title_line_and_the_week_numbers(self):
+        steps = SELF_TEST["jobs"]["assert"]["steps"]
+        title = next(s for s in steps if s.get("name") == "Check the report file, its title line and the detail files")["run"]
+        self.assertIn("# Repo health: ", title)
+        self.assertIn("delivery [0-9]+/100, hygiene [0-9]+/100", title)
+        week = steps[-1]["run"]
+        self.assertIn("eip-repo-health-week", week)
+        self.assertIn('week["limits"]["available"] is True', week)
+        for s in steps:
+            self.assertNotIn("${{", s.get("run", ""))
 
 
 if __name__ == "__main__":
