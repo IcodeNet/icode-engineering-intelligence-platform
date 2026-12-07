@@ -92,6 +92,15 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("example.invalid", text, "links are built from the server and number, not taken from the API")
         self.assertEqual(by_number(snap["pulls"])[41]["url"], "https://github.com/acme-co/acme-orders-web/pull/41")
 
+    def test_the_snapshot_holds_no_raw_mention(self):
+        snap, _ = snapshot()
+        self.assertNotIn("@acme-ops", json.dumps(snap))
+        self.assertEqual(by_number(snap["pulls"])[45]["title"], "Add @\u2026 to the alerts | ping <b>team</b>")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "snapshot.json"
+            out.write_text(json.dumps(snap), encoding="utf-8")
+            self.assertNotIn(b"acme-ops", out.read_bytes())
+
     def test_dependency_updates_are_marked_by_bot_or_branch(self):
         pulls = by_number(snapshot()[0]["pulls"])
         self.assertTrue(pulls[39]["dependency"])
@@ -249,11 +258,13 @@ class ReviewRuleTests(unittest.TestCase):
     def test_a_verdict_must_be_a_whole_token_at_the_start(self):
         counted = {"READY": "approve", "**CHANGES NEEDED**": "changes", "## Verdict: READY": "approve", "NOT READY: tests fail": "changes",
                    "> lgtm": "approve", "Approved.": "approve", "READY - looks good": "approve", "ready!": "approve",
-                   "Blocked: waiting on the API": "changes", "CHANGES REQUESTED \u2014 see below": "changes", "`READY`": "approve"}
+                   "Blocked: waiting on the API": "changes", "CHANGES REQUESTED \u2014 see below": "changes", "`READY`": "approve",
+                   "CHANGES NEEDED (3 findings)": "changes", "READY (see notes)": "approve", "**Verdict:** READY": "approve",
+                   "_Verdict_: NOT READY": "changes", "Verdict: **APPROVED** (two nits)": "approve"}
         for body, verdict in counted.items():
             self.assertEqual(self.said(body), verdict, body)
         for body in ("Ready for review", "Approved by product, pending design", "Blocked by #12", "Approved-ish, one nit",
-                     "Thanks! I am READY to merge", "READYING the release", "lgtm2", ""):
+                     "Thanks! I am READY to merge", "READYING the release", "lgtm2", "Ready(ish)?", "**Verdict:** ready for review", ""):
             self.assertIsNone(self.said(body), body)
 
     def test_first_line_splits_on_line_feed_only(self):
@@ -383,7 +394,8 @@ class ScoreAndHeadlineTests(unittest.TestCase):
         delivery = week()["scores"]["delivery"]
         self.assertEqual([(d["rule"], d["points"], d["count"]) for d in delivery["deductions"]],
                          [("default-branch-failing", 20, 1), ("stuck", 10, 2), ("dependency-left-open", 2, 1)])
-        self.assertEqual(delivery["deductions"][1]["explanation"], "\u221210: 2 pull requests open longer than 5 days (5 points each, at most 25)")
+        self.assertEqual(delivery["deductions"][1]["explanation"],
+                         "\u221210: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)")
         self.assertEqual((delivery["score"], delivery["light"]), (68, "amber"))
 
     def test_caps_and_floor(self):

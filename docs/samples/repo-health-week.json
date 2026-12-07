@@ -279,7 +279,7 @@
         },
         {
           "count": 2,
-          "explanation": "\u221210: 2 pull requests open longer than 5 days (5 points each, at most 25)",
+          "explanation": "\u221210: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)",
           "points": 10,
           "rule": "stuck"
         },
@@ -307,7 +307,7 @@
     "reviewWaitHours": 24,
     "smallPullRequestUnderLines": 400,
     "stuckAfterDays": 5,
-    "verdictPattern": "^[\\s>#*_`]*(?:verdict\\s*[:\\-]\\s*)?[*_`]*(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)[*_`]*(?=\\s*$|\\s*[.:!,;]|\\s*[-\\u2013\\u2014]\\s)"
+    "verdictPattern": "^[\\s>#*_`]*(?:verdict[*_`]*\\s*[:\\-]\\s*[*_`]*\\s*)?[*_`]*(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)[*_`]*(?=\\s*$|\\s*[.:!,;]|\\s*[-\\u2013\\u2014]\\s|\\s+\\()"
   },
   "window": {
     "averageWeeks": 4,

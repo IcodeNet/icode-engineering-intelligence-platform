@@ -61,11 +61,11 @@ SWARMIA_URL = "https://www.swarmia.com/benchmarks"
 
 # A comment counts as a review when its first non-empty line matches this pattern (case is ignored). Group "verdict"
 # holds the verdict word; a verdict in APPROVING counts as an approval, any other verdict as a request for changes.
-# The verdict must be a whole word followed by the end of the line, by ".", ":", "!", "," or ";", or by a dash with a
-# space after it, so "Ready for review", "Approved by product", "Blocked by #12" and "Approved-ish" do not count.
-DEFAULT_VERDICT_PATTERN = (r"^[\s>#*_`]*(?:verdict\s*[:\-]\s*)?[*_`]*"
+# The verdict must be a whole word followed by the end of the line, by ".", ":", "!", "," or ";", by a space and "(", or by a dash
+# with a space after it, so "Ready for review", "Approved by product", "Blocked by #12" and "Approved-ish" do not count.
+DEFAULT_VERDICT_PATTERN = (r"^[\s>#*_`]*(?:verdict[*_`]*\s*[:\-]\s*[*_`]*\s*)?[*_`]*"
                            r"(?P<verdict>not ready|changes needed|changes requested|request changes|blocked|ready|approved|lgtm)"
-                           r"[*_`]*(?=\s*$|\s*[.:!,;]|\s*[-\u2013\u2014]\s)")
+                           r"[*_`]*(?=\s*$|\s*[.:!,;]|\s*[-\u2013\u2014]\s|\s+\()")
 APPROVING = {"ready", "approved", "lgtm"}
 
 GREAT_HOURS = 24
@@ -101,9 +101,10 @@ def deduction_sentence(rule, count, points, stuck_days):
     """One short sentence per deduction, for example "-10: 2 pull requests open longer than 5 days (5 points each, at most 25)"."""
     days = plural(stuck_days, "day")
     if rule == "stuck":
-        what = "{} open longer than {}".format(plural(count, "pull request"), days)
+        what = "{} from the team, not drafts, open longer than {}".format(plural(count, "pull request"), days)
     elif rule == "waiting-for-review":
-        what = "{} more waiting over 24 hours for a review".format(plural(count, "pull request"))
+        what = "{} from the team waiting over 24 hours for a review and not already counted as stuck".format(
+            plural(count, "pull request"))
     elif rule == "dependency-left-open":
         what = "{} open longer than {}".format(plural(count, "dependency update"), days)
     else:
@@ -316,7 +317,7 @@ def list_item(item, server, repo, window_start, now):
     user = item.get("user") if isinstance(item.get("user"), dict) else {}
     return {
         "number": number,
-        "title": clean_text(item.get("title"), MAX_TITLE),
+        "title": redact(clean_text(item.get("title"), MAX_TITLE)),
         "url": "{}/{}/pull/{}".format(server, repo, number),
         "state": state,
         "draft": item.get("draft") is True,

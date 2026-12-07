@@ -101,7 +101,7 @@ Both scores run from 0 to 100. The traffic light is green at 80 or more, amber f
 | Each other pull request waiting more than 24 hours for a review | 5 each, at most 15 |
 | Each dependency update open longer than `stuck-after-days` (5 days by default) | 2 each, at most 10 |
 
-The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests open longer than 5 days (5 points each, at most 25)".
+The issue lists each deduction of the week in one short sentence, for example "−10: 2 pull requests from the team, not drafts, open longer than 5 days (5 points each, at most 25)".
 
 A pull request **from outside the team** comes from a fork, by someone who is not an owner, member or collaborator of the repository. It is listed under Blockages, marked as such, but takes no points.
 
@@ -139,7 +139,7 @@ Review timing counts two kinds of review, because in repositories where agents d
 - a **formal comment review** by someone other than the pull request's author and not a bot, or one whose first line carries a verdict;
 - a **pull request comment whose first line carries a verdict**.
 
-The built-in pattern finds a verdict when the first line starts with `READY`, `APPROVED`, `LGTM`, `CHANGES NEEDED`, `CHANGES REQUESTED`, `REQUEST CHANGES`, `NOT READY` or `BLOCKED`, in any letter case, optionally after Markdown such as `**`, `#` or `>` and the word `Verdict:`, and the verdict is a whole word followed by the end of the line, by `.`, `:`, `!`, `,` or `;`, or by a dash with a space after it. `READY`, `APPROVED` and `LGTM` count as an approval; the others as a request for changes. So `READY`, `**CHANGES NEEDED**` and `NOT READY: tests fail` count, and "Ready for review", "Approved by product", "Blocked by #12", "Approved-ish" and "Thanks, I am READY to merge" do not.
+The built-in pattern finds a verdict when the first line starts with `READY`, `APPROVED`, `LGTM`, `CHANGES NEEDED`, `CHANGES REQUESTED`, `REQUEST CHANGES`, `NOT READY` or `BLOCKED`, in any letter case, optionally after Markdown such as `**`, `#` or `>` and the word `Verdict:` (also in bold, `**Verdict:**`), and the verdict is a whole word followed by the end of the line, by `.`, `:`, `!`, `,` or `;`, by a space and `(`, or by a dash with a space after it. `READY`, `APPROVED` and `LGTM` count as an approval; the others as a request for changes. So `READY`, `**CHANGES NEEDED**`, `NOT READY: tests fail`, `CHANGES NEEDED (3 findings)`, `READY (see notes)` and `**Verdict:** READY` count, and "Ready for review", "Approved by product", "Blocked by #12", "Approved-ish" and "Thanks, I am READY to merge" do not.
 
 **From the author's own account and from bots.** A verdict comment counts whoever wrote it, the pull request author's own account and bots included, because reviewer agents often post from the account that opened the pull request or from a bot account. A formal comment review without a verdict counts only when someone else wrote it and it is not a bot, so an author's notes to self or a bot's automatic summary are not a review. A formal approval or request for changes always counts (GitHub does not let authors approve their own pull requests). Set `exclude-author-reviews: true` to leave out everything from the author's account.
 
@@ -160,6 +160,8 @@ Each open pull request gets the first reason that applies:
 | `approved-not-merged` | It is approved but not merged. |
 | `reviewed-no-verdict` | It was reviewed without a clear verdict (no approval and no request for changes). |
 | `not-checked` | Not checked: the report's budget of API calls ran out before this pull request. |
+
+A pull request is marked as **from outside the team** when it comes from a fork and GitHub reports its author as neither an owner, a member nor a collaborator. GitHub reports a member whose organisation membership is private as a contributor, so such a member working from a fork can show as outside the team; making the membership public, or working on a branch of the repository, avoids this.
 
 `awaiting-first-review` and `awaiting-re-review` also put the pull request on the "Waiting for review" list, with the time since the wait began.
 
