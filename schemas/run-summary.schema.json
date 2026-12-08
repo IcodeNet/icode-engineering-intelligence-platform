@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.11. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.11",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.12. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.12",
   "type": "object",
   "properties": {
     "SchemaVersion": {
@@ -906,7 +906,7 @@
           "type": "boolean"
         },
         "Checks": {
-          "description": "One entry per pre-merge check that EIP knows, off ones included, in the order title, description, linked-work-item, linked-issue. Later minor versions can add checks; read an Id you do not know as unknown.",
+          "description": "One entry per pre-merge check that EIP knows, off ones included, in the order title, description, linked-work-item, linked-issue, scope (scope since 1.12). Later minor versions can add checks; read an Id you do not know as unknown.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/preMergeCheck"
@@ -924,12 +924,12 @@
       "type": "object",
       "properties": {
         "Id": {
-          "description": "The check id, the short fixed name of the check: title (the policy rule prHygiene.title), description (prHygiene.description), linked-work-item (prHygiene.linkedWorkItem) or linked-issue (prHygiene.linkedIssue). Lower-case letters, digits and hyphens.",
+          "description": "The check id, the short fixed name of the check: title (the policy rule prHygiene.title), description (prHygiene.description), linked-work-item (prHygiene.linkedWorkItem), linked-issue (prHygiene.linkedIssue) or scope (prHygiene.scope, since 1.12). Lower-case letters, digits and hyphens.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },
         "Title": {
-          "description": "The name of the check in the Pre-merge checks table of report.md: PR title, PR description, Linked work item or Linked issue state.",
+          "description": "The name of the check in the Pre-merge checks table of report.md: PR title, PR description, Linked work item, Linked issue state or Changes in scope.",
           "type": "string"
         },
         "Mode": {

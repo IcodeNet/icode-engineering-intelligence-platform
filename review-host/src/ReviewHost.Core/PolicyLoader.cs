@@ -267,7 +267,7 @@ public static class PolicyLoader
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
-            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue" })
+            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue", "scope" })
             {
                 if (AsMap(prHygiene, rule) is { } ruleMap)
                     Check(ruleMap, $"prHygiene.{rule}.", "enabled", false);
@@ -277,6 +277,8 @@ public static class PolicyLoader
                 Check(linkedIssueMap, "prHygiene.linkedIssue.", "allowClosedCompleted", false);
                 Check(linkedIssueMap, "prHygiene.linkedIssue.", "requireClosingReference", true);
             }
+            if (AsMap(prHygiene, "scope") is { } scopeMap)
+                Check(scopeMap, "prHygiene.scope.", "requireDeclared", false);
         }
 
         if (GetSection(root, "plugins") is { } plugins)
@@ -1193,7 +1195,79 @@ public static class PolicyLoader
             };
         }
 
-        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Warnings = warnings };
+        var scope = new PrScopeRule();
+        if (AsMap(section, "scope") is { } sc && ReadHygieneMode(sc, "prHygiene.scope", warnings) is (true, var scopeMode))
+            scope = ReadScopeRule(sc, scopeMode, warnings);
+
+        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Scope = scope, Warnings = warnings };
+    }
+
+    /// <summary>
+    /// Reads the keys of <c>prHygiene.scope</c> after its mode: <c>heading</c> (1 to 80 characters, one line), <c>sources</c> (<c>description</c> and
+    /// <c>linkedIssue</c>), <c>alwaysInScope</c> (path globs; the built-in list when the key is absent, none for an empty list), <c>requireDeclared</c>,
+    /// <c>maxFiles</c> (1 to 100) and <c>severity</c>. A value that cannot be used is a note and the default is used, or the entry is skipped; the rule still runs.
+    /// </summary>
+    private static PrScopeRule ReadScopeRule(Dictionary<object, object> map, PrCheckMode mode, List<string> warnings)
+    {
+        var heading = PrHygieneLimits.DefaultScopeHeading;
+        if (map.ContainsKey("heading"))
+        {
+            var text = TextNormaliser.StripUnsafeCharacters(GetString(map, "heading")).Trim();
+            if (text.Length > 0 && text.Length <= PrHygieneLimits.MaxScopeHeadingLength)
+                heading = text;
+            else
+                warnings.Add($"prHygiene.scope.heading: not a heading of 1 to {PrHygieneLimits.MaxScopeHeadingLength} characters; using '{PrHygieneLimits.DefaultScopeHeading}'");
+        }
+
+        bool useDescription = true, useLinkedIssue = true;
+        if (map.ContainsKey("sources"))
+        {
+            bool description = false, linkedIssue = false;
+            foreach (var item in GetList(map, "sources") ?? new List<object>())
+            {
+                var name = TextNormaliser.StripUnsafeCharacters(item?.ToString()).Trim();
+                if (string.Equals(name, "description", StringComparison.OrdinalIgnoreCase))
+                    description = true;
+                else if (string.Equals(name, "linkedIssue", StringComparison.OrdinalIgnoreCase))
+                    linkedIssue = true;
+                else
+                    warnings.Add($"prHygiene.scope.sources: '{SanitiseForMessage(name)}' is not description or linkedIssue; ignored");
+            }
+            if (description || linkedIssue)
+                (useDescription, useLinkedIssue) = (description, linkedIssue);
+            else
+                warnings.Add("prHygiene.scope.sources: no usable source; using description and linkedIssue");
+        }
+
+        var alwaysInScope = PrHygieneLimits.DefaultAlwaysInScope;
+        if (map.ContainsKey("alwaysInScope"))
+        {
+            var raw = (GetList(map, "alwaysInScope") ?? new List<object>()).Select(v => TextNormaliser.StripUnsafeCharacters(v?.ToString()));
+            alwaysInScope = PathExclusion.CleanGlobs(raw, "prHygiene.scope.alwaysInScope", warnings);
+        }
+
+        var maxFiles = PrHygieneLimits.DefaultScopeMaxFiles;
+        if (map.TryGetValue("maxFiles", out var maxFilesValue) && maxFilesValue != null)
+        {
+            var parsed = GetInt(map, "maxFiles");
+            if (parsed is >= 1 and <= PrHygieneLimits.MaxScopeMaxFiles)
+                maxFiles = parsed.Value;
+            else
+                warnings.Add($"prHygiene.scope.maxFiles: '{SanitiseForMessage(maxFilesValue.ToString())}' is not a whole number from 1 to {PrHygieneLimits.MaxScopeMaxFiles}; using {PrHygieneLimits.DefaultScopeMaxFiles}");
+        }
+
+        return new PrScopeRule
+        {
+            Enabled = true,
+            Mode = mode,
+            Heading = heading,
+            UseDescription = useDescription,
+            UseLinkedIssue = useLinkedIssue,
+            AlwaysInScope = alwaysInScope,
+            RequireDeclared = GetBool(map, "requireDeclared", false),
+            MaxFiles = maxFiles,
+            Severity = ReadHygieneSeverity(map, "prHygiene.scope", warnings)
+        };
     }
 
     // A repository name as GitHub writes it: <org>/<repo>, with letters, digits and hyphens in the organisation and also '.' and '_' in the repository.

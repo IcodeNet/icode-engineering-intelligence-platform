@@ -185,6 +185,7 @@ public static class MergeRiskBuilder
             PreMergeCheckCodes.DescriptionId => PrHygieneSkill.DescriptionRule,
             PreMergeCheckCodes.LinkedWorkItemId => PrHygieneSkill.WorkItemRule,
             PreMergeCheckCodes.LinkedIssueId => PrHygieneSkill.LinkedIssueRule,
+            PreMergeCheckCodes.ScopeId => PrHygieneSkill.ScopeRule,
             _ => null,
         };
         return rule == null || findings.Any(f => !f.IsSuppressed && f.Rule == rule && (f.SourcePlugin == null || f.SourcePlugin == PrHygieneSkill.PluginName));

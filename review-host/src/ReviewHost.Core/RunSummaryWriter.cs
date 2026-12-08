@@ -78,7 +78,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.11",
+            SchemaVersion = "1.12",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,

@@ -39,10 +39,17 @@ public sealed record ReviewContext
     /// <summary>Full work-item context when fetchFullContext enabled and Azure DevOps available (title, description, parent, related, comments).</summary>
     public LinkedWorkItemSummary? LinkedWorkItemSummary { get; init; }
     /// <summary>
-    /// The issues the pull request closes, as the host read them from the GitHub REST API for the <c>prHygiene.linkedIssue</c> rule; null when the host
-    /// did not look (the rule is off, or the run has no pull request title). Holds no token and no issue title or body.
+    /// The issues the pull request closes, as the host read them from the GitHub REST API for the <c>prHygiene.linkedIssue</c> rule and the issue source of
+    /// <c>prHygiene.scope</c>; null when the host did not look (neither is on, or the run has no pull request title). Holds no token and no issue title or body;
+    /// of the body only the text under its "Affected areas" heading.
     /// </summary>
     public LinkedIssueLookup? LinkedIssues { get; init; }
+    /// <summary>
+    /// Every path the pull request changes, as git reports it, before the file filter (binary, oversized and deleted files stay) and before <c>paths.exclude</c>:
+    /// a renamed file by its new path, a deleted file by its old one. Null when the host did not list them (a run without base and head commits); the
+    /// <c>prHygiene.scope</c> check then reads <see cref="ChangedFiles"/>.
+    /// </summary>
+    public IReadOnlyList<string>? PullRequestPaths { get; init; }
     /// <summary>
     /// The changed files before <c>paths.exclude</c> removed any, or null when none was removed. Checks that must still see an excluded
     /// path (<c>SecretScan</c> and SARIF ingest) read <see cref="AllChangedFiles"/>.

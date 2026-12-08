@@ -18,14 +18,15 @@ public enum LinkedIssueStatus
 }
 
 /// <summary>
-/// The facts of one issue that the check needs. Only these are kept: the title and the body of the issue are never read into memory,
-/// and nothing here is written to a finding message.
+/// The facts of one issue that the checks need. Only these are kept: the title of the issue is never read, and of the body only the text under its
+/// "Affected areas" heading is kept (<paramref name="AffectedAreas"/>). Nothing here is written to a finding message.
 /// </summary>
 /// <param name="IsOpen">True when GitHub's <c>state</c> is <c>open</c> (an issue closed and opened again included).</param>
 /// <param name="StateReason">GitHub's <c>state_reason</c> as it came: <c>completed</c>, <c>not_planned</c>, <c>duplicate</c>, <c>reopened</c>, or null (an issue closed before GitHub recorded reasons).</param>
 /// <param name="IsPullRequest">True when the number is a pull request (the answer has a <c>pull_request</c> field); GitHub numbers issues and pull requests in one sequence.</param>
 /// <param name="Labels">The label names of the issue, used only to look for <c>prHygiene.linkedIssue.requiredLabel</c>.</param>
-public sealed record LinkedIssueFacts(bool IsOpen, string? StateReason, bool IsPullRequest, IReadOnlyList<string> Labels);
+/// <param name="AffectedAreas">The text under the <c>### Affected areas</c> heading of the issue body (the field that the issue forms of the <c>templates</c> policy section add), cut to 2,000 characters; null when the body has no such heading. Read only by the <c>prHygiene.scope</c> check, which takes the area names from it.</param>
+public sealed record LinkedIssueFacts(bool IsOpen, string? StateReason, bool IsPullRequest, IReadOnlyList<string> Labels, string? AffectedAreas = null);
 
 /// <summary>One closing reference and what the host learned about it.</summary>
 /// <param name="Reference">The reference as messages show it: <c>#123</c> for this repository, <c>&lt;org&gt;/&lt;repo&gt;#123</c> for another one. Only letters, digits, <c>.</c>, <c>_</c>, <c>-</c>, <c>/</c> and <c>#</c>.</param>

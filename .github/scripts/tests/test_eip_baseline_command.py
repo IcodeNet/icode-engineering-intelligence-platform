@@ -562,6 +562,84 @@ class NotDismissableTests(unittest.TestCase):
         self.assertIn("policy suppression", body)
 
 
+class OutOfScopeRefusalTests(unittest.TestCase):
+    """`/eip dismiss` refuses PrHygiene-OutOfScope, however the id is spelled and whether it is named by id or by fingerprint."""
+
+    ID_SPELLINGS = (
+        "PrHygiene-OutOfScope", "prhygiene-outofscope", "PRHYGIENE-OUTOFSCOPE", "PrHygiene_OutOfScope", "PrHygiene.OutOfScope",
+        "PrHygieneOutOfScope", "Pr-Hygiene-Out-Of-Scope", "PrHygiene\u200b-OutOfScope", "Pr\u00adHygiene-OutOfScope",
+        "\ufeffPrHygiene-OutOfScope", "PrHygiene\u2060-Out\u200dOfScope", "PrHygiene\u202e-OutOfScope",
+        "\uff30\uff52\uff28ygiene-OutOfScope", "PrHygiene-Scope", "prhygiene-scope",
+    )
+
+    def refused(self, body):
+        gh = check_gh(artefact=findings_zip([{"Rule": "PrHygiene-Scope", "Id": "PrHygiene-OutOfScope", "File": "src/a.ts", "severity": "Minor", "fingerprintV2": FP}]))
+        out = run_check(gh, check_env(body))
+        self.assertEqual(gh.writes(), [])
+        return out
+
+    def test_the_exact_id_is_refused_with_a_fixed_code(self):
+        out = self.refused("/eip dismiss PrHygiene-OutOfScope Synthetic fixture")
+        self.assertEqual((out["outcome"], out["code"], out["fingerprint"]), ("rejected", "out-of-scope", ""))
+
+    def test_case_punctuation_and_invisible_character_variants_are_refused(self):
+        for spelling in self.ID_SPELLINGS:
+            with self.subTest(spelling):
+                out = self.refused(f"/eip dismiss {spelling} Synthetic fixture")
+                self.assertEqual((out["outcome"], out.get("code")), ("rejected", "out-of-scope"))
+
+    def test_white_space_variants_are_refused(self):
+        for body in (
+            "/eip  dismiss  PrHygiene-OutOfScope  reason", "/eip\tdismiss\tPrHygiene-OutOfScope\treason",
+            "  /eip dismiss PrHygiene-OutOfScope reason \n", "/eip dismiss PrHygiene-OutOfScope",
+        ):
+            with self.subTest(body):
+                self.assertEqual(self.refused(body)["code"], "out-of-scope")
+
+    def test_the_refusal_comes_before_the_reason_check_and_needs_write_permission(self):
+        self.assertEqual(self.refused("/eip dismiss PrHygiene-OutOfScope")["code"], "out-of-scope")
+        gh = check_gh(permission={"permission": "read"})
+        self.assertEqual(run_check(gh, check_env("/eip dismiss PrHygiene-OutOfScope reason"))["outcome"], "ignored")
+
+    def test_a_finding_with_the_id_or_rule_is_refused_by_fingerprint(self):
+        for name, finding in {
+            "id": {"Id": "PrHygiene-OutOfScope", "Rule": "Other", "File": "src/a.ts", "severity": "Minor"},
+            "id spelled differently": {"id": "prhygiene\u200b-OUTOFSCOPE", "File": "src/a.ts", "severity": "Minor"},
+            "rule": {"Rule": "PrHygiene-Scope", "File": "src/a.ts", "severity": "Minor"},
+        }.items():
+            with self.subTest(name):
+                gh = check_gh(artefact=findings_zip([{**finding, "fingerprintV2": FP}]))
+                out = run_check(gh, check_env(f"/eip dismiss {FP} Synthetic fixture"))
+                self.assertEqual((out["outcome"], out["code"]), ("rejected", "out-of-scope"))
+                self.assertEqual(gh.writes(), [])
+
+    def test_accept_and_other_findings_are_not_affected(self):
+        scope = findings_zip([{"Rule": "PrHygiene-Scope", "Id": "PrHygiene-OutOfScope", "File": "src/a.ts", "severity": "Minor", "fingerprintV2": FP}])
+        self.assertEqual(run_check(check_gh(artefact=scope), check_env(f"/eip accept {FP}"))["outcome"], "accepted")
+        other = findings_zip([{"Rule": "PrHygiene-Title", "Id": "PrHygiene-TitleTooShort", "File": "src/a.ts", "severity": "Minor", "fingerprintV2": FP}])
+        self.assertEqual(run_check(check_gh(artefact=other), check_env(f"/eip dismiss {FP} Synthetic fixture"))["outcome"], "accepted")
+
+    def test_other_non_fingerprint_ids_are_not_commands(self):
+        for body in ("/eip dismiss PrHygiene-Title reason", "/eip dismiss PrHygiene-OutOfScopeX reason", "/eip accept PrHygiene-OutOfScope",
+                     "/eip explain PrHygiene-OutOfScope", "/eip dismiss PrHygiene-OutOfScope reason\nsecond line"):
+            with self.subTest(body):
+                self.assertIsNone(cmd.parse_command(body))
+
+    def test_id_key_folds_every_spelling_and_nothing_else(self):
+        self.assertEqual({cmd.id_key(s) for s in self.ID_SPELLINGS[:-2]}, {"prhygieneoutofscope"})
+        self.assertEqual(cmd.id_key(None), "")
+        self.assertFalse(cmd.is_out_of_scope_id("PrHygiene-Title"))
+        self.assertFalse(cmd.is_out_of_scope_id(""))
+
+    def test_the_reply_names_the_alternatives_and_has_no_fingerprint(self):
+        gh = FakeGh()
+        with redirect_stdout(io.StringIO()):
+            body = cmd.run_reply(gh, {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": "7", "EIP_CODE": "out-of-scope", "EIP_FINGERPRINT": "", "EIP_VERB": "dismiss"})
+        self.assertIn("cannot be dismissed", body)
+        self.assertIn("policy suppression", body)
+        self.assertNotIn("on finding", body)
+
+
 class ApplyDecisionTests(unittest.TestCase):
     ENTRY = {"fingerprint": FP, "decision": "dismissed", "reason": "Synthetic fixture", "rule": "SecretScan",
              "decidedBy": "dev-user", "sourcePullRequest": 7, "sourceHeadSha": HEAD, "recordedAt": "2030-01-02T03:04:05Z"}

@@ -279,6 +279,8 @@ public class BaselineDecisionsTests : IDisposable
     {
         "secret" => Finding(sourcePlugin: GateLogic.SecretScanPluginName) with { Rule = "SecretScan", File = "cfg/settings.py", Severity = Severity.Major },
         "blocker" => Finding() with { Severity = Severity.Blocker },
+        // An out-of-scope finding names a file and is Minor, so only its id and rule keep a dismissal from applying.
+        "out-of-scope" => Finding(sourcePlugin: "PrHygiene") with { Id = "PrHygiene-OutOfScope", Rule = "PrHygiene-Scope", Severity = Severity.Major, File = "src/billing/invoice.ts", Category = "Governance" },
         _ => Finding(sourcePlugin: "TestExpectation") with { Rule = "TestExpectation", File = "", Line = null },
     };
 
@@ -286,16 +288,55 @@ public class BaselineDecisionsTests : IDisposable
     [InlineData("secret")]
     [InlineData("blocker")]
     [InlineData("pull-request-level")]
-    public void ADismissal_NeverAppliesToASecretABlockerOrAPullRequestLevelFinding_AndIsCountedForANote(string kind)
+    [InlineData("out-of-scope")]
+    public void ADismissal_NeverAppliesToASecretABlockerAPullRequestLevelOrAnOutOfScopeFinding_AndIsCountedForANote(string kind)
     {
         var applied = BaselineDecisions.Apply([NeverDismissedFinding(kind)], Load(WriteFile(Entry())).Dismissals, out var refused);
 
         Assert.False(applied[0].IsSuppressed, kind);
         Assert.Null(applied[0].DecidedBy);
         Assert.Equal(1, refused);
-        Assert.Equal("Baseline decisions: 1 dismissal matches a secret, Blocker or pull-request-level finding and is not applied; use a policy suppression",
+        Assert.Equal("Baseline decisions: 1 dismissal matches a secret, Blocker, pull-request-level or out-of-scope finding and is not applied; use a policy suppression",
             BaselineDecisions.RefusedNote(refused));
         Assert.False(GateLogic.Passes(applied, MajorGate));
+    }
+
+    [Theory]
+    [InlineData("PrHygiene-OutOfScope", true)]
+    [InlineData("prhygiene-outofscope", true)]
+    [InlineData("PRHYGIENE-OUTOFSCOPE", true)]
+    [InlineData("  PrHygiene-OutOfScope\t", true)]
+    [InlineData("PrHygiene-Out\u200bOfScope", true)]
+    [InlineData("PrHygiene\u00ad-OutOfScope", true)]
+    [InlineData("\ufeffPrHygiene-OutOfScope", true)]
+    [InlineData("PrHygiene_Out_Of_Scope", true)]
+    [InlineData("pr hygiene . out of scope", true)]
+    [InlineData("\uff30\uff52Hygiene-OutOfScope", true)]
+    [InlineData("PrHygiene-Scope", true)]
+    [InlineData("PrHygiene-ScopeUnknownArea", false)]
+    [InlineData("PrHygiene-Title", false)]
+    [InlineData("", false)]
+    public void TheOutOfScopeId_IsRecognisedWhateverTheLetterCaseWhiteSpaceInvisibleCharactersOrSeparators(string id, bool expected)
+    {
+        Assert.Equal(expected, PrHygieneScopeIds.IsOutOfScope(id, null));
+        Assert.Equal(expected, PrHygieneScopeIds.IsOutOfScope(null, id));
+        var finding = Finding(sourcePlugin: "PrHygiene") with { Id = id, Rule = "Other-Rule", Severity = Severity.Major, File = "src/billing/invoice.ts" };
+        Assert.Equal(expected, BaselineDecisions.IsNeverDismissed(finding));
+    }
+
+    [Fact]
+    public void ADismissalOfAnOutOfScopeFinding_InTheFile_IsIgnored_ButADismissalOfAnotherFindingStillApplies()
+    {
+        var outOfScope = NeverDismissedFinding("out-of-scope") with { FingerprintV2 = Fp };
+        var other = Finding(OtherFp);
+
+        var applied = BaselineDecisions.Apply([outOfScope, other], Load(WriteFile(Entry(), Entry(OtherFp))).Dismissals, out var refused);
+
+        Assert.False(applied[0].IsSuppressed);
+        Assert.Null(applied[0].DecidedBy);
+        Assert.True(applied[1].IsSuppressed);
+        Assert.Equal(1, refused);
+        Assert.False(GateLogic.Passes([applied[0]], MajorGate));
     }
 
     [Fact]
@@ -312,7 +353,7 @@ public class BaselineDecisionsTests : IDisposable
 
         Assert.False(GateLogic.Passes(applied, gate));
         Assert.Equal(1, refused);
-        Assert.Equal("Baseline decisions: 2 dismissals match a secret, Blocker or pull-request-level finding and are not applied; use a policy suppression",
+        Assert.Equal("Baseline decisions: 2 dismissals match a secret, Blocker, pull-request-level or out-of-scope finding and are not applied; use a policy suppression",
             BaselineDecisions.RefusedNote(2));
         Assert.Null(BaselineDecisions.RefusedNote(0));
     }

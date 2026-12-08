@@ -43,7 +43,7 @@ public sealed record BaselineDecisionsResult
 /// is refused, and under a policy that the pull request controls (<c>EIP_POLICY_SOURCE</c> <c>head</c> or <c>head-fallback</c>) the file is not read.
 /// Each entry is validated against <c>schemas/baseline-decisions.schema.json</c> on its own: an invalid entry is skipped and counted in one Info note,
 /// and an invalid top level leaves every finding as it is with one Info note. The file never fails the run. Accepted entries have no effect, and a
-/// dismissal never applies to a secret, a Blocker or a pull-request-level finding (<see cref="IsNeverDismissed"/>).
+/// dismissal never applies to a secret, a Blocker, a pull-request-level finding or an out-of-scope finding (<see cref="IsNeverDismissed"/>).
 /// </para>
 /// </summary>
 public static class BaselineDecisions
@@ -171,8 +171,9 @@ public static class BaselineDecisions
     /// suppression; AI findings, <c>EIP-Config</c> findings and findings marked <see cref="Finding.AlwaysGates"/> are never dismissed.
     /// <para>
     /// A dismissal never applies to a secret finding (<see cref="SecretFindings.IsSecret"/>: <see cref="GateLogic.SecretScanPluginName"/> or an ingested secret-scanner result), a <see cref="Severity.Blocker"/> finding or a finding with
-    /// no <see cref="Finding.File"/> (a pull-request-level finding). The v2 fingerprint has no line and no content, so a dismissal of one secret would
-    /// cover a different secret of the same pattern in the same file, and a pull-request-level fingerprint is the same on every pull request.
+    /// no <see cref="Finding.File"/> (a pull-request-level finding), or an out-of-scope finding (<see cref="PrHygieneScopeIds.OutOfScopeId"/>). The v2 fingerprint has
+    /// no line and no content, so a dismissal of one secret would cover a different secret of the same pattern in the same file, a pull-request-level
+    /// fingerprint is the same on every pull request, and the fingerprint of an out-of-scope finding is the same for that file on every pull request.
     /// <paramref name="refused"/> counts the dismissals that matched such a finding; <see cref="RefusedNote"/> words the note for them.
     /// </para>
     /// </summary>
@@ -202,16 +203,20 @@ public static class BaselineDecisions
         return result;
     }
 
-    /// <summary>True for a finding that no recorded dismissal applies to: a secret, a Blocker or a finding with no file.</summary>
+    /// <summary>
+    /// True for a finding that no recorded dismissal applies to: a secret, a Blocker, a finding with no file, or an out-of-scope finding
+    /// (<see cref="PrHygieneScopeIds.OutOfScopeId"/>), whose dismissal would cover the rule in that file for every later pull request.
+    /// </summary>
     public static bool IsNeverDismissed(Finding f) =>
         SecretFindings.IsSecret(f)
-        || f.Severity == Severity.Blocker || string.IsNullOrWhiteSpace(f.File);
+        || f.Severity == Severity.Blocker || string.IsNullOrWhiteSpace(f.File)
+        || PrHygieneScopeIds.IsOutOfScope(f.Id, f.Rule);
 
     /// <summary>The Info note for <paramref name="refused"/> dismissals that match a finding no dismissal applies to, or null when there are none.</summary>
     public static string? RefusedNote(int refused) => refused <= 0
         ? null
         : Prefix + (refused == 1 ? "1 dismissal matches" : $"{refused} dismissals match")
-          + " a secret, Blocker or pull-request-level finding and " + (refused == 1 ? "is" : "are") + " not applied; use a policy suppression";
+          + " a secret, Blocker, pull-request-level or out-of-scope finding and " + (refused == 1 ? "is" : "are") + " not applied; use a policy suppression";
 
     private static BaselineDecisionsResult NotRead(string why) => new() { Notes = [Prefix + why] };
 

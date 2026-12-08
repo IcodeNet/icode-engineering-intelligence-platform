@@ -88,7 +88,7 @@ public interface IGitHubIssueReader
 /// Reads issues through <c>GET /repos/&lt;org&gt;/&lt;repo&gt;/issues/&lt;number&gt;</c> of the GitHub REST API at the run's API base URL (<c>GITHUB_API_URL</c>,
 /// default <c>https://api.github.com</c>, so GitHub Enterprise Server works too). Only an absolute <c>https</c> base URL is used: with any other value the provider
 /// sends nothing and every read answers <see cref="GitHubIssueAnswerKind.Unavailable"/>, so the token never travels unencrypted. No other endpoint is called. Redirects are not followed, an answer is read up to
-/// <see cref="PrHygieneLimits.MaxIssueResponseBytes"/> bytes, and only the state, the close reason, the labels and the <c>pull_request</c> field are kept.
+/// <see cref="PrHygieneLimits.MaxIssueResponseBytes"/> bytes, and only the state, the close reason, the labels, the <c>pull_request</c> field and the text under the issue body's "Affected areas" heading are kept.
 /// The token goes only into the <c>Authorization</c> header of the request; no message of this class holds it.
 /// </summary>
 public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
@@ -219,7 +219,8 @@ public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
 
     /// <summary>
     /// The facts of an issue from the JSON of the issues API, or null when the body is not an issue object with <c>state</c> <c>open</c> or <c>closed</c>.
-    /// <c>state_reason</c> is kept as it came, null included; the title and the body are not read.
+    /// <c>state_reason</c> is kept as it came, null included; the title is not read, and of the body only the text under its <c>### Affected areas</c> heading is kept
+    /// (<see cref="ScopeAreaNames.ExtractIssueSection"/>).
     /// </summary>
     internal static LinkedIssueFacts? ParseIssue(byte[] body)
     {
@@ -231,7 +232,8 @@ public sealed class GitHubIssueProvider : IGitHubIssueReader, IDisposable
                 return null;
             var stateReason = root.TryGetProperty("state_reason", out var reasonEl) && reasonEl.ValueKind == JsonValueKind.String ? reasonEl.GetString() : null;
             var isPullRequest = root.TryGetProperty("pull_request", out var prEl) && prEl.ValueKind == JsonValueKind.Object;
-            return new LinkedIssueFacts(isOpen, stateReason, isPullRequest, ReadLabels(root));
+            var issueText = root.TryGetProperty("body", out var bodyEl) && bodyEl.ValueKind == JsonValueKind.String ? bodyEl.GetString() : null;
+            return new LinkedIssueFacts(isOpen, stateReason, isPullRequest, ReadLabels(root), ScopeAreaNames.ExtractIssueSection(issueText));
         }
         catch (JsonException)
         {

@@ -5,7 +5,7 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.11 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.12 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
@@ -183,19 +183,19 @@ A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as abse
 | Property | Meaning |
 |----------|---------|
 | `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself. |
-| `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, `linked-issue`, including the checks that are off. |
+| `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, `linked-issue`, `scope` (since 1.12), including the checks that are off. |
 
 Each entry of `Checks` has five properties. None of them holds the pull request title, the description or a finding message.
 
 | Property | Meaning |
 |----------|---------|
-| `Id` | The check id, the short fixed name of the check: `title` (the policy rule `prHygiene.title`), `description` (`prHygiene.description`), `linked-work-item` (`prHygiene.linkedWorkItem`) or `linked-issue` (`prHygiene.linkedIssue`, [Linked issue state](wiki/Policy-cookbook.md#linked-issue-state)). Lower-case letters, digits and hyphens. |
-| `Title` | The name of the check in the table: `PR title`, `PR description`, `Linked work item` or `Linked issue state`. |
+| `Id` | The check id, the short fixed name of the check: `title` (the policy rule `prHygiene.title`), `description` (`prHygiene.description`), `linked-work-item` (`prHygiene.linkedWorkItem`), `linked-issue` (`prHygiene.linkedIssue`, [Linked issue state](wiki/Policy-cookbook.md#linked-issue-state)) or `scope` (`prHygiene.scope`, [Changes in scope](wiki/Policy-cookbook.md#changes-in-scope); since 1.12). Lower-case letters, digits and hyphens. |
+| `Title` | The name of the check in the table: `PR title`, `PR description`, `Linked work item`, `Linked issue state` or `Changes in scope`. |
 | `Mode` | How the check treats its findings ([Modes](wiki/Policy-cookbook.md#modes)): `off` (the check does not run), `warning` (its findings never block a merge), `error` (its findings block a gating run at any severity) or `severity` (the check is on through `enabled: true` without `mode`, so a finding blocks only at or above `gate.failThreshold`). |
-| `Result` | `pass` (the check ran and found nothing), `fail` (a finding of the check blocks the merge), `warning` (the check found a problem that does not block the merge), `not-run` (the check is on but did not run, for example because the run had no pull request title, or the linked issue check could not read an issue) or `off` (the mode is `off`). |
+| `Result` | `pass` (the check ran and found nothing), `fail` (a finding of the check blocks the merge), `warning` (the check found a problem that does not block the merge), `not-run` (the check is on but did not run, for example because the run had no pull request title, the linked issue check could not read an issue, or the scope check has no areas or no declared scope to judge) or `off` (the mode is `off`). |
 | `Reason` | One fixed sentence that says why, the same as the Why column of the table; for a check that is off, "The check is off in the policy, so it did not run." |
 
-`fail` and `warning` use the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), so the results cannot disagree with the gate. Later minor versions can add checks and values: read an `Id`, `Mode` or `Result` you do not know as unknown. A reader of version 1.8 or earlier finds no `PreMergeChecks` and treats it as absent.
+`fail` and `warning` use the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), so the results cannot disagree with the gate. Later minor versions can add checks and values: read an `Id`, `Mode` or `Result` you do not know as unknown. A reader of version 1.8 or earlier finds no `PreMergeChecks` and treats it as absent; a reader of version 1.11 or earlier finds four checks, with no `scope` entry.
 
 ```json
 "PreMergeChecks": {
@@ -204,7 +204,8 @@ Each entry of `Checks` has five properties. None of them holds the pull request 
     { "Id": "title", "Title": "PR title", "Mode": "error", "Result": "fail", "Reason": "The title is shorter than the policy minimum, so it blocks the merge." },
     { "Id": "description", "Title": "PR description", "Mode": "warning", "Result": "pass", "Reason": "The description meets the policy minimum length." },
     { "Id": "linked-work-item", "Title": "Linked work item", "Mode": "off", "Result": "off", "Reason": "The check is off in the policy, so it did not run." },
-    { "Id": "linked-issue", "Title": "Linked issue state", "Mode": "warning", "Result": "not-run", "Reason": "The issue could not be read, so the check did not decide." }
+    { "Id": "linked-issue", "Title": "Linked issue state", "Mode": "warning", "Result": "not-run", "Reason": "The issue could not be read, so the check did not decide." },
+    { "Id": "scope", "Title": "Changes in scope", "Mode": "off", "Result": "off", "Reason": "The check is off in the policy, so it did not run." }
   ]
 }
 ```

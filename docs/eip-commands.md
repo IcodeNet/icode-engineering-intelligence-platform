@@ -10,7 +10,18 @@ EIP reads three commands from pull request comments. All three go through one op
 
 A fourth command, `/eip fix [<finding-id> ...]`, asks an AI model to propose fixes that EIP posts as suggestions in one review. It runs through its own opt-in workflow, `.github/workflows/eip-fix-command.yml`, so that the three commands above never need AI secrets, and it stays off until the policy sets `ai.autofix.enabled: true`; see [AI fix command](fix-command.md).
 
-The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line. A dismissal covers the finding's rule and normalised message in its file, not one line; see [What one dismissal covers](baseline-decisions.md#what-one-dismissal-covers).
+The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line. One more form is read, only to be refused: `/eip dismiss <id> <reason>` where the id is the name of the out-of-scope finding (`PrHygiene-OutOfScope`) instead of a fingerprint; see [Findings that cannot be dismissed](#findings-that-cannot-be-dismissed). A dismissal covers the finding's rule and normalised message in its file, not one line; see [What one dismissal covers](baseline-decisions.md#what-one-dismissal-covers).
+
+## Findings that cannot be dismissed
+
+`/eip dismiss` refuses a secret finding, a Blocker, a pull-request-level finding (one with no file) and an out-of-scope finding (`PrHygiene-OutOfScope`, from the [changes in scope check](wiki/Policy-cookbook.md#changes-in-scope)), and replies with the reason and a link to [Baseline decisions](baseline-decisions.md). The reply to an out-of-scope finding says: add the file's area to the pull request's Scope section, move the change to another pull request, or use a policy suppression with an expiry.
+
+The refusal holds for every way of naming the finding:
+
+- **By fingerprint.** `/eip dismiss <fingerprint> <reason>` is refused when the finding with that fingerprint has the id `PrHygiene-OutOfScope` or the rule `PrHygiene-Scope`.
+- **By id.** `/eip dismiss PrHygiene-OutOfScope <reason>` is refused too. The id is compared after the letter case, spaces, punctuation and invisible characters (zero-width and bidirectional characters, soft hyphens, the byte order mark) are removed and full-width letters are folded to plain ones, so `prhygiene-outofscope`, `PrHygiene_OutOfScope`, `PrHygiene-OutOfScope` with a zero-width space inside, and the rule name `PrHygiene-Scope` all get the same reply. Spaces or tabs between the parts of the command do not matter. The refusal needs the same write permission as a dismissal, and comes before the check for a reason, so a command without a reason gets the same reply.
+
+`/eip accept` and `/eip explain` are not affected.
 
 ## Explain a finding
 
