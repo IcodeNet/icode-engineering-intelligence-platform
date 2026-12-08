@@ -212,45 +212,56 @@ public static class TemplatesPolicyLoader
                 warnings.Add($"templates.areas: more than {TemplatesLimits.MaxAreas} areas; the areas after the first {TemplatesLimits.MaxAreas} are ignored");
                 break;
             }
-            var name = rawName.Trim();
-            var loc = $"templates.areas.{PolicyLoader.SanitiseForMessage(name)}";
-            if (name.Length == 0 || name.Length > TemplatesLimits.MaxAreaNameLength || !IsAreaName(name))
-            {
-                warnings.Add($"{loc}: an area name has 1 to {TemplatesLimits.MaxAreaNameLength} letters, digits and hyphens; the area is ignored");
-                continue;
-            }
-            if (string.Equals(name, "none", StringComparison.OrdinalIgnoreCase))
-            {
-                // GitHub refuses an issue form whose dropdown offers the option "None", because it uses that word for "no choice".
-                warnings.Add($"{loc}: 'none' cannot be an area name, because GitHub issue forms keep the word for \"no choice\"; the area is ignored");
-                continue;
-            }
-            if (!names.Add(name))
-            {
-                warnings.Add($"{loc}: the same name as an earlier area, in another letter case; the area is ignored");
-                continue;
-            }
-            if (AsList(value) is not { } items)
-                continue; // the validator reports a value that is not a list
-            var globs = items.Select(item => CleanLine(Text(item))).Where(glob => glob.Length > 0).ToList();
-            if (globs.Count == 0)
-            {
-                warnings.Add($"{loc}: no path globs; the area is ignored");
-                continue;
-            }
-            if (globs.Count > TemplatesLimits.MaxGlobsPerArea)
-            {
-                warnings.Add($"{loc}: more than {TemplatesLimits.MaxGlobsPerArea} globs; the area is ignored");
-                continue;
-            }
-            if (globs.Any(glob => glob.Length > CustomRuleLimits.MaxGlobLength))
-            {
-                warnings.Add($"{loc}: a glob is longer than {CustomRuleLimits.MaxGlobLength} characters; the area is ignored");
-                continue;
-            }
-            result.Add(new TemplateArea(name, globs));
+            if (ReadArea(rawName.Trim(), value, names, warnings) is { } area)
+                result.Add(area);
         }
         return result;
+    }
+
+    /// <summary>One area, or null (with a note) when its name or globs cannot be used. <paramref name="names"/> holds the names already taken.</summary>
+    private static TemplateArea? ReadArea(string name, object? value, HashSet<string> names, List<string> warnings)
+    {
+        var loc = $"templates.areas.{PolicyLoader.SanitiseForMessage(name)}";
+        if (AreaNameProblem(name) is { } nameProblem)
+        {
+            warnings.Add($"{loc}: {nameProblem}; the area is ignored");
+            return null;
+        }
+        if (!names.Add(name))
+        {
+            warnings.Add($"{loc}: the same name as an earlier area, in another letter case; the area is ignored");
+            return null;
+        }
+        if (AsList(value) is not { } items)
+            return null; // the validator reports a value that is not a list
+        var globs = items.Select(item => CleanLine(Text(item))).Where(glob => glob.Length > 0).ToList();
+        if (GlobsProblem(globs) is { } globsProblem)
+        {
+            warnings.Add($"{loc}: {globsProblem}; the area is ignored");
+            return null;
+        }
+        return new TemplateArea(name, globs);
+    }
+
+    private static string? AreaNameProblem(string name)
+    {
+        if (name.Length == 0 || name.Length > TemplatesLimits.MaxAreaNameLength || !IsAreaName(name))
+            return $"an area name has 1 to {TemplatesLimits.MaxAreaNameLength} letters, digits and hyphens";
+        // GitHub refuses an issue form whose drop-down list offers the option "None", because it uses that word for "no choice".
+        if (string.Equals(name, "none", StringComparison.OrdinalIgnoreCase))
+            return "'none' cannot be an area name, because GitHub issue forms keep the word for \"no choice\"";
+        return null;
+    }
+
+    private static string? GlobsProblem(IReadOnlyList<string> globs)
+    {
+        if (globs.Count == 0)
+            return "no path globs";
+        if (globs.Count > TemplatesLimits.MaxGlobsPerArea)
+            return $"more than {TemplatesLimits.MaxGlobsPerArea} globs";
+        if (globs.Any(glob => glob.Length > CustomRuleLimits.MaxGlobLength))
+            return $"a glob is longer than {CustomRuleLimits.MaxGlobLength} characters";
+        return null;
     }
 
     private static bool IsAreaName(string name)
@@ -307,20 +318,8 @@ public static class TemplatePaths
         cleaned = "";
         if (string.IsNullOrEmpty(raw) || raw.Trim().Length == 0)
             return "it is empty";
-        if (raw.Trim() != raw)
-            return "it starts or ends with white space";
-        if (raw.Length > TemplatesLimits.MaxPathLength)
-            return $"it is longer than {TemplatesLimits.MaxPathLength} characters";
-        if (raw.Any(c => TextNormaliser.IsUnsafeForMessage(c)))
-            return "it holds a control or invisible character";
-        if (raw.StartsWith('-'))
-            return "it starts with '-', so git could read it as an option";
-        if (raw.Contains("..", StringComparison.Ordinal))
-            return "it contains '..', which could lead outside the repository";
-        if (raw.StartsWith('/') || raw.StartsWith('~') || (raw.Length >= 2 && raw[1] == ':' && char.IsAsciiLetter(raw[0])))
-            return "it is absolute; write it relative to the repository root";
-        if (raw.Contains('\\'))
-            return "it holds a backslash; write it with '/'";
+        if ((TextProblem(raw) ?? EscapeProblem(raw)) is { } problem)
+            return problem;
         var path = raw;
         while (path.StartsWith("./", StringComparison.Ordinal))
             path = path[2..];
@@ -329,4 +328,33 @@ public static class TemplatePaths
         cleaned = path;
         return null;
     }
+
+    /// <summary>White space at either end, length, and control or invisible characters.</summary>
+    private static string? TextProblem(string raw)
+    {
+        if (raw.Trim() != raw)
+            return "it starts or ends with white space";
+        if (raw.Length > TemplatesLimits.MaxPathLength)
+            return $"it is longer than {TemplatesLimits.MaxPathLength} characters";
+        if (raw.Any(TextNormaliser.IsUnsafeForMessage))
+            return "it holds a control or invisible character";
+        return null;
+    }
+
+    /// <summary>The ways a path could be read as an option or lead outside the repository.</summary>
+    private static string? EscapeProblem(string raw)
+    {
+        if (raw.StartsWith('-'))
+            return "it starts with '-', so git could read it as an option";
+        if (raw.Contains("..", StringComparison.Ordinal))
+            return "it contains '..', which could lead outside the repository";
+        if (IsAbsolute(raw))
+            return "it is absolute; write it relative to the repository root";
+        if (raw.Contains('\\'))
+            return "it holds a backslash; write it with '/'";
+        return null;
+    }
+
+    private static bool IsAbsolute(string raw) =>
+        raw.StartsWith('/') || raw.StartsWith('~') || (raw.Length >= 2 && raw[1] == ':' && char.IsAsciiLetter(raw[0]));
 }
