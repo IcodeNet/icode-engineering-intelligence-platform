@@ -551,6 +551,162 @@
         }
       },
       "additionalProperties": false
+    },
+    "templates": {
+      "description": "The pull request template and the issue forms that EIP writes into the repository, and the areas of the code. EIP writes the files only through a pull request that a person merges: run ReviewHost --render-templates <dir> to write them. Layered like every other section: the EIP base policy, then the organisation policy, then the repository policy, merged key by key, with keys the organisation locks (locked:) left at the organisation's value. A value that cannot be used is reported as an EIP-Config note (Info, never blocks a merge).",
+      "type": "object",
+      "properties": {
+        "pullRequest": {
+          "description": "The pull request template.",
+          "type": "object",
+          "properties": {
+            "source": {
+              "description": "Where the template is defined. policy (default): EIP writes the file from these keys. repo-file: the repository's own file at path is the definition; EIP never writes it and reads it at the base commit of each pull request (git show), so a pull request is judged by the template it started from. Every level-2 heading (## ...) of that file is a required section unless the next line is <!-- eip: optional -->. An organisation can stop repositories choosing repo-file with locked: [templates.pullRequest.source].",
+              "type": "string",
+              "enum": [
+                "policy",
+                "repo-file"
+              ]
+            },
+            "path": {
+              "description": "Where the template lives, relative to the repository root. Default .github/pull_request_template.md. GitHub also reads a template from the repository root and from docs/; EIP uses only this path. A path that starts with -, contains .. or is absolute is refused with an EIP-Config note, and the template is then neither written nor read.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "not": {
+                "anyOf": [
+                  {
+                    "pattern": "^-"
+                  },
+                  {
+                    "pattern": "\\.\\."
+                  },
+                  {
+                    "pattern": "^[/~\\\\]"
+                  },
+                  {
+                    "pattern": "^[A-Za-z]:"
+                  }
+                ]
+              }
+            },
+            "sections": {
+              "description": "The sections of the template, in order. At most 20. Default: Summary, Scope and Testing (required) and Checklist (optional). Ignored when source is repo-file.",
+              "type": "array",
+              "items": {
+                "description": "One section: a level-2 heading and what goes under it.",
+                "type": "object",
+                "properties": {
+                  "heading": {
+                    "description": "The heading text, without ##. At most 80 characters; no two sections share a heading.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "required": {
+                    "description": "True (default) when a pull request description must fill the section in. An optional section is written with <!-- eip: optional --> under its heading.",
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "hint": {
+                    "description": "Guidance written as an HTML comment under the heading, so it never counts as text of the description. At most 300 characters, one line, without <!-- or -->.",
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "placeholder": {
+                    "description": "Example text written under the heading. A section left with only this text counts as not filled in. At most 300 characters, one line.",
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "checkboxes": {
+                    "description": "Checkbox lines written unticked under the heading (- [ ] text). At most 20 of 200 characters.",
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "issueForms": {
+          "description": "The issue forms: YAML files that GitHub shows as a web form when someone opens an issue (bug, feature and chore). Each carries an Affected areas field built from areas.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Write the issue forms. Default false.",
+              "type": [
+                "boolean",
+                "integer",
+                "string"
+              ]
+            },
+            "directory": {
+              "description": "Where the forms are written, relative to the repository root. Default .github/ISSUE_TEMPLATE, where GitHub reads them. Refused like path.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "not": {
+                "anyOf": [
+                  {
+                    "pattern": "^-"
+                  },
+                  {
+                    "pattern": "\\.\\."
+                  },
+                  {
+                    "pattern": "^[/~\\\\]"
+                  },
+                  {
+                    "pattern": "^[A-Za-z]:"
+                  }
+                ]
+              }
+            },
+            "forms": {
+              "description": "Which built-in forms to write. Default all three. EIP writes only these names and never deletes other files.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "bug",
+                  "feature",
+                  "chore"
+                ]
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "areas": {
+          "description": "Area name to path globs, for example web: ['src/web/**']. The names become the options of the Affected areas field of the issue forms (a drop-down list where more than one can be picked; a text box when no area is defined). The globs use the syntax of customRules include: ** matches any number of folders, * and ? stay inside one folder. At most 50 areas of 20 globs each; a name has 1 to 40 letters, digits and hyphens, and cannot be none, which GitHub keeps for \"no choice\". Maps merge key by key across the layers, so a repository can add an area to the organisation's list.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9-]{1,40}$"
+          },
+          "maxProperties": 50,
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

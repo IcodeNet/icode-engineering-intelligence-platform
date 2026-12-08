@@ -12,7 +12,10 @@ public enum PolicyCommandKind
     Init,
 
     /// <summary><c>--explain-policy</c>: print the effective policy and where each key came from.</summary>
-    Explain
+    Explain,
+
+    /// <summary><c>--render-templates &lt;dir&gt;</c>: write the pull request template and the issue forms of the effective policy into a directory.</summary>
+    RenderTemplates
 }
 
 /// <summary>The parsed arguments of a policy command. <see cref="Error"/> is set when the arguments are not valid; the other values are then not meaningful.</summary>
@@ -33,10 +36,13 @@ public sealed record PolicyCommandArguments
     /// <summary><c>--force</c> of <c>--init-policy</c>: overwrite an existing file.</summary>
     public bool Force { get; init; }
 
-    /// <summary><c>--policy</c> of <c>--explain-policy</c>; null reads <c>EIP_POLICY_PATH</c>, else <see cref="PolicyStarter.DefaultOutput"/>.</summary>
+    /// <summary>The directory of <c>--render-templates</c>.</summary>
+    public string? TemplatesDirectory { get; init; }
+
+    /// <summary><c>--policy</c> of <c>--explain-policy</c> and <c>--render-templates</c>; null reads <c>EIP_POLICY_PATH</c>, else <see cref="PolicyStarter.DefaultOutput"/>.</summary>
     public string? PolicyPath { get; init; }
 
-    /// <summary><c>--org-policy</c> of <c>--explain-policy</c>; null reads <c>EIP_ORG_POLICY_PATH</c>.</summary>
+    /// <summary><c>--org-policy</c> of <c>--explain-policy</c> and <c>--render-templates</c>; null reads <c>EIP_ORG_POLICY_PATH</c>.</summary>
     public string? OrgPolicyPath { get; init; }
 
     /// <summary>Why the arguments are not valid, or null.</summary>
@@ -44,8 +50,8 @@ public sealed record PolicyCommandArguments
 }
 
 /// <summary>
-/// Parses the arguments of <c>ReviewHost --init-policy</c> and <c>ReviewHost --explain-policy</c>. A review run takes no arguments, so the arguments are a policy command
-/// only when one of the two command flags is present. An option is written <c>--name value</c> or <c>--name=value</c>.
+/// Parses the arguments of <c>ReviewHost --init-policy</c>, <c>ReviewHost --explain-policy</c> and <c>ReviewHost --render-templates</c>. A review run takes no arguments,
+/// so the arguments are a policy command only when one of the three command flags is present. An option is written <c>--name value</c> or <c>--name=value</c>.
 /// </summary>
 public static class PolicyCommandLine
 {
@@ -54,6 +60,7 @@ public static class PolicyCommandLine
 Usage:
   ReviewHost --init-policy [--profile advisory|enforce] [--stack <name>[,<name>...]] [--output <path>] [--force]
   ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
+  ReviewHost --render-templates <dir> [--policy <path>] [--org-policy <path>]
 
 --init-policy     writes a commented starter policy (default profile advisory, default output .github/eip/policy.yml).
                   The output must be a file inside the current directory. An existing file is kept unless --force is given.
@@ -61,13 +68,18 @@ Usage:
                   separate the names with commas for a repository with several stacks.
 --explain-policy  prints the effective policy, the layer that set each key (base, org, repo or default), the locked keys,
                   the configuration notes and the AI review settings. It makes no network call and prints no secret.
+--render-templates writes the pull request template and the issue forms that the templates section of the effective policy
+                  describes into <dir>, at their paths in the repository (default .github/pull_request_template.md and
+                  .github/ISSUE_TEMPLATE/bug.yml, feature.yml and chore.yml). The same policy always gives the same files.
+                  It makes no network call. With templates.pullRequest.source: repo-file the pull request template is the
+                  repository's own file and is not written.
 
 Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refused policy layer, a locked key set under lockViolation: block); 2 invalid arguments.
 """;
 
-    /// <summary>True when <paramref name="args"/> holds <c>--init-policy</c> or <c>--explain-policy</c>.</summary>
+    /// <summary>True when <paramref name="args"/> holds <c>--init-policy</c>, <c>--explain-policy</c> or <c>--render-templates</c> (also written <c>--render-templates=&lt;dir&gt;</c>).</summary>
     public static bool IsPolicyCommand(IReadOnlyList<string> args) =>
-        args.Any(arg => arg == "--init-policy" || arg == "--explain-policy");
+        args.Any(arg => arg == "--init-policy" || arg == "--explain-policy" || arg == "--render-templates" || arg.StartsWith("--render-templates=", StringComparison.Ordinal));
 
     /// <summary>Parses <paramref name="args"/>. Without a command flag the result is <see cref="PolicyCommandKind.None"/> and the other arguments are not looked at.</summary>
     public static PolicyCommandArguments Parse(IReadOnlyList<string> args)
@@ -77,7 +89,7 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
 
         var kind = PolicyCommandKind.None;
         var profile = PolicyProfile.Advisory;
-        string? output = null, policy = null, orgPolicy = null;
+        string? output = null, policy = null, orgPolicy = null, templatesDirectory = null;
         var force = false;
         var stackNames = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -102,13 +114,28 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
                     if (inlineValue != null)
                         return Invalid($"{arg} takes no value");
                     if (kind != PolicyCommandKind.None)
-                        return Invalid("--init-policy and --explain-policy cannot be combined");
+                        return Invalid(CombinedError);
                     kind = arg == "--init-policy" ? PolicyCommandKind.Init : PolicyCommandKind.Explain;
                     break;
                 case "--force":
                     if (inlineValue != null)
                         return Invalid("--force takes no value");
                     force = true;
+                    break;
+                case "--render-templates":
+                    if (kind != PolicyCommandKind.None)
+                        return Invalid(CombinedError);
+                    var directory = inlineValue;
+                    if (directory == null)
+                    {
+                        if (i + 1 >= args.Count || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                            return Invalid("--render-templates needs a directory");
+                        directory = args[++i];
+                    }
+                    if (string.IsNullOrWhiteSpace(directory))
+                        return Invalid("--render-templates needs a directory");
+                    kind = PolicyCommandKind.RenderTemplates;
+                    templatesDirectory = directory;
                     break;
                 case "--profile" or "--output" or "--policy" or "--org-policy" or "--stack":
                     var value = inlineValue;
@@ -151,8 +178,8 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
         }
 
         if (kind == PolicyCommandKind.Init && (policy != null || orgPolicy != null))
-            return Invalid("--policy and --org-policy belong to --explain-policy");
-        if (kind == PolicyCommandKind.Explain && (output != null || force || seen.Contains("--profile") || seen.Contains("--stack")))
+            return Invalid("--policy and --org-policy belong to --explain-policy and --render-templates");
+        if (kind is PolicyCommandKind.Explain or PolicyCommandKind.RenderTemplates && (output != null || force || seen.Contains("--profile") || seen.Contains("--stack")))
             return Invalid("--profile, --stack, --output and --force belong to --init-policy");
 
         var stacks = TestExpectationStacks.Resolve(stackNames, out var unknownStacks);
@@ -161,8 +188,10 @@ Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refuse
         if (seen.Contains("--stack") && stacks.Count == 0)
             return Invalid($"--stack needs at least one of {TestExpectationStacks.NameList}");
 
-        return new PolicyCommandArguments { Kind = kind, Profile = profile, Output = output, Stacks = stacks.Select(stack => stack.Name).ToList(), Force = force, PolicyPath = policy, OrgPolicyPath = orgPolicy };
+        return new PolicyCommandArguments { Kind = kind, Profile = profile, Output = output, Stacks = stacks.Select(stack => stack.Name).ToList(), Force = force, PolicyPath = policy, OrgPolicyPath = orgPolicy, TemplatesDirectory = templatesDirectory };
     }
+
+    private const string CombinedError = "--init-policy, --explain-policy and --render-templates cannot be combined";
 
     private static PolicyCommandArguments Invalid(string error) => new() { Kind = PolicyCommandKind.None, Error = error };
 

@@ -124,6 +124,13 @@ testExpectation:
 
 The finding is `Minor`, so it is advisory under the default policy and the enforce profile and gates a merge only when `gate.failThreshold` is `Minor` or lower and `advisoryOnly` is `false`. The regexes of each stack are in the [Policy cookbook](wiki/Policy-cookbook.md#stacks).
 
+To give the repository a pull request template and issue forms (bug, feature and chore) that match the policy, describe them in the [`templates`](wiki/Policy-cookbook.md#templates) section and write the files; EIP never pushes them itself, so add them to a pull request:
+
+```bash
+ReviewHost --render-templates /tmp/eip-templates   # .github/pull_request_template.md, and the issue forms when templates.issueForms.enabled is true
+cp -R /tmp/eip-templates/.github .
+```
+
 A repository without the policy file on its base branch is normal for this first pull request: an advisory run reads the policy from the pull request and logs a notice. Once the pull request merges, the base branch holds the policy and later runs read it from there ([Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay)).
 
 ## 4. Open a pull request (one minute)

@@ -103,6 +103,34 @@ prHygiene:
 
 A repository can still set the rule's other keys, such as `prHygiene.title.minLength`, unless those are locked too. A repository that sets a locked `mode` commits a violation ([What a violation causes](#what-a-violation-causes)). A lock on a rule's `enabled`, such as `prHygiene.title.enabled`, also locks its `mode`: `mode` wins over `enabled`, so otherwise a repository could switch the rule with `mode`. A repository `mode` under such a lock is ignored and listed as a violation of `prHygiene.title.mode`.
 
+### Templates and locks
+
+The [`templates`](Policy-cookbook.md#templates) section describes the pull request template, the three issue forms (bug, feature and chore) and the areas of the code. An organisation sets them once for every repository, and `ReviewHost --render-templates <dir>` writes the files from the effective policy, so a person can merge them through a pull request. Each repository can override them in two ways:
+
+- **Through its policy.** The repository sets keys of `templates`, merged key by key over the organisation and base layers. `templates.areas` is a map, so a repository can add an area or change one area's globs; `templates.pullRequest.sections` is a list, so the repository's list replaces the organisation's.
+- **With its own file.** `templates.pullRequest.source: repo-file` makes the repository's file at `templates.pullRequest.path` the definition. EIP never writes that file and reads it at the base commit of each pull request (`git show "$EIP_BASE_SHA:<path>"`), so a pull request cannot change the template it is judged by.
+
+Lock the keys a repository must not change:
+
+```yaml
+locked:
+  - templates.pullRequest.source     # every repository uses the organisation's template; repo-file is not allowed
+  - templates.pullRequest.sections   # the sections cannot be changed
+  - templates.areas.api              # one area keeps the organisation's globs; others can still be added
+templates:
+  pullRequest:
+    source: policy
+    sections:
+      - { heading: Summary, required: true, hint: "What does the change do, and why?" }
+      - { heading: Testing, required: true, placeholder: Describe how you tested the change. }
+  issueForms: { enabled: true }
+  areas:
+    web: ['src/web/**']
+    api: ['src/api/**']
+```
+
+A repository that sets a locked key, for example `source: repo-file` under the first lock, commits a violation ([What a violation causes](#what-a-violation-causes)); the organisation value applies. Lock `templates` to fix the whole section.
+
 ### Lock presets
 
 `lockPresets: [security]` locks the keys through which a repository policy can switch off or weaken the checks the organisation relies on:

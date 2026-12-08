@@ -1,6 +1,6 @@
 namespace ReviewHost;
 
-/// <summary>Runs <c>ReviewHost --init-policy</c> and <c>ReviewHost --explain-policy</c>. Neither makes a network call or reads a credential value.</summary>
+/// <summary>Runs <c>ReviewHost --init-policy</c>, <c>ReviewHost --explain-policy</c> and <c>ReviewHost --render-templates</c>. None makes a network call or reads a credential value.</summary>
 public static class PolicyCommands
 {
     /// <summary>The command did what was asked.</summary>
@@ -40,6 +40,8 @@ public static class PolicyCommands
                 return ExitOk;
             case PolicyCommandKind.Explain:
                 return PolicyExplainer.Run(parsed, output, error, currentDirectory, getVariable);
+            case PolicyCommandKind.RenderTemplates:
+                return TemplateRenderCommand.Run(parsed, output, error, currentDirectory, getVariable);
             default:
                 error.WriteLine("ReviewHost: no policy command given");
                 error.WriteLine(PolicyCommandLine.Usage);

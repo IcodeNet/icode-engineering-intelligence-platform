@@ -21,7 +21,7 @@ if (args.Length == 1 && (args[0] == "--version" || args[0] == "-v"))
 if (FixCommandLine.IsFixCommand(args))
     return FixCommand.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 
-// `--init-policy` writes a starter policy and `--explain-policy` prints the effective policy; both exit before a review run starts and make no network call.
+// `--init-policy` writes a starter policy, `--explain-policy` prints the effective policy and `--render-templates` writes the PR template and issue forms; all exit before a review run starts and make no network call.
 if (PolicyCommandLine.IsPolicyCommand(args))
     return PolicyCommands.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 
@@ -168,6 +168,16 @@ if (linkedIssueRule.Enabled && prHygienePluginOn && !string.IsNullOrWhiteSpace(p
 
 // Optional config warnings (no step failure; report still generated).
 configWarnings.AddRange(PolicyDiagnostics.FeatureWarnings(effectivePolicyPath));
+
+// templates.pullRequest.source: repo-file makes the repository's own PR template the definition. It is read at the base commit with git show, never from the
+// pull request, so a pull request is judged by the template it started from. A missing or oversized file is a note; nothing else in this run reads the template yet.
+var templatesConfig = PolicyLoader.LoadTemplates(effectivePolicyPath);
+if (templatesConfig.PullRequest.Source == TemplateSource.RepoFile && !string.IsNullOrWhiteSpace(baseSha))
+{
+    var effectiveTemplate = EffectiveTemplate.Resolve(templatesConfig, new GitBaseCommitReader(repoRoot, baseSha));
+    if (TemplateNotes.ForRepoFile(effectiveTemplate) is { } templateNote)
+        configWarnings.Add(templateNote);
+}
 
 // V1 plugins. filter by policy plugins.enabled (missing = enabled). AICodeReviewPlugin replaces ReasoningStub.
 var prRiskPlugin = new ReviewHost.Plugins.PrRiskPlugin();

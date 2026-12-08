@@ -262,6 +262,9 @@ public static class PolicyLoader
         if (GetSection(root, "report") is { } sinceReport && AsMap(sinceReport, "sinceLastReview") is { } sinceMap)
             Check(sinceMap, "report.sinceLastReview.", "enabled", true);
 
+        if (GetSection(root, "templates") is { } templatesSection && AsMap(templatesSection, "issueForms") is { } issueFormsMap)
+            Check(issueFormsMap, "templates.issueForms.", "enabled", false);
+
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
             foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue" })
@@ -1338,6 +1341,9 @@ public static class PolicyLoader
             return null;
         }
     }
+
+    /// <summary>Reads the <c>templates</c> section: the pull request template, the issue forms and the areas (see <see cref="TemplatesPolicyLoader"/>).</summary>
+    public static TemplatesConfig LoadTemplates(string policyPath) => TemplatesPolicyLoader.Load(policyPath);
 
     /// <summary>Load incident feedback configuration.</summary>
     public static IncidentFeedbackConfig LoadIncidentFeedback(string policyPath)

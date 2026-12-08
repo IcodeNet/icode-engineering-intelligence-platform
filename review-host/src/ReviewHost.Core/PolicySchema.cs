@@ -15,6 +15,8 @@ public enum PolicyKind
     StringList,
     /// <summary>A map of free-form names to scalars.</summary>
     StringMap,
+    /// <summary>A map of free-form names to lists of scalars, such as <c>templates.areas</c> (area name to path globs).</summary>
+    ListMap,
     /// <summary>A map with the fixed keys in <see cref="PolicyNode.Children"/>.</summary>
     Object,
     /// <summary>A list of maps, each with the keys in <see cref="PolicyNode.Children"/>.</summary>
@@ -106,7 +108,11 @@ public static class PolicySchema
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),
         Obj("report", Obj("annotations", S("minSeverity")), Obj("sequenceDiagram", B("enabled")), Obj("reviewEffort", B("enabled")), Obj("walkthrough", B("enabled")), Obj("relatedPullRequests", B("enabled")), Obj("preMergeChecks", B("enabled")), Obj("checkRuns", B("enabled")), Obj("mergeRisk", B("enabled")), Obj("reviewDetails", B("enabled")), Obj("agentPrompt", B("enabled")), Obj("sinceLastReview", B("enabled"))),
-        Obj("dashboard", B("details")));
+        Obj("dashboard", B("details")),
+        Obj("templates",
+            Obj("pullRequest", S("source"), S("path"), Items("sections", S("heading"), B("required"), S("hint"), S("placeholder"), L("checkboxes"))),
+            Obj("issueForms", B("enabled"), S("directory"), L("forms")),
+            new PolicyNode("areas", PolicyKind.ListMap)));
 
     /// <summary>
     /// Keys that no check reads. The validator reports each with <c>has no effect</c> instead of <c>unknown key</c>,

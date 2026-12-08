@@ -1,0 +1,30 @@
+# Written by EIP from the templates policy section. Change the policy, not this file.
+name: "Feature request"
+description: "A new capability or a change to an existing one."
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "The problem"
+      description: "What is hard or impossible today, and for whom."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "The proposed change"
+      description: "What should change, and how you will know it works."
+    validations:
+      required: true
+  - type: dropdown
+    id: affected-areas
+    attributes:
+      label: "Affected areas"
+      description: "The parts of the code this issue touches, from the list of areas in the EIP policy. Pick one or more."
+      multiple: true
+      options:
+        - "web"
+        - "api"
+        - "docs"
+    validations:
+      required: true

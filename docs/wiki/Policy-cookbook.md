@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report` and `dashboard`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -41,6 +41,7 @@ Defaults that matter when you write a section:
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
 | `dashboard` | `details` | On: `dashboard-record.json` lists every finding; see [Dashboard record](../dashboard-record.md) |
 | `businessContext` | `workItemRequireRef`, `fetchFullContext` | Off (both are opt-in) |
+| `templates` | `issueForms.enabled` | Off: `ReviewHost --render-templates` writes only the pull request template; see [Templates](#templates) |
 | `prHygiene` | `title.enabled`, `description.enabled`, `linkedWorkItem.enabled` | Off: each rule is [opt-in](#pr-hygiene) |
 | `gate` | `advisoryOnly` | `true` (advisory) |
 | `gate` | `newFindingsOnly` | `false` |
@@ -1063,6 +1064,70 @@ report:
   mergeRisk:
     enabled: false   # default true
 ```
+
+## Templates
+
+The `templates` section describes the pull request template and three issue forms that EIP can write into a repository, and names the areas of the code. An issue form is a YAML file that GitHub shows as a web form when someone opens an issue. EIP never pushes these files to the default branch: they reach a repository only through a pull request that a person merges.
+
+- **Write the files.** `ReviewHost --render-templates <dir>` writes them into `<dir>` at their paths in the repository: `.github/pull_request_template.md` and, with `issueForms.enabled: true`, `.github/ISSUE_TEMPLATE/bug.yml`, `feature.yml` and `chore.yml`. It reads the policy layers the way a review run does (see [review-host/README.md](../../review-host/README.md#write-the-pr-template-and-issue-forms)), makes no network call, and the same policy always gives the same bytes. Copy the files into a branch and open a pull request.
+- **Each file says where it comes from.** The first line is a comment: "Written by EIP from the templates policy section. Change the policy, not this file."
+- **A repository can override the templates** through its own policy (any key of `templates`, unless the organisation [locks it](Organisation-policy.md#templates-and-locks)), or with `source: repo-file`, which makes the repository's own file the definition (below).
+
+```yaml
+templates:
+  pullRequest:
+    source: policy                       # policy (default) or repo-file
+    path: .github/pull_request_template.md
+    sections:
+      - heading: Summary
+        required: true
+        hint: What does the change do, and why?        # written as an HTML comment, so it never counts as text
+      - heading: Testing
+        required: true
+        placeholder: Describe how you tested the change. # written as text under the heading
+      - heading: Checklist
+        required: false
+        checkboxes:
+          - No secrets or personal data in the diff
+  issueForms:
+    enabled: true                        # default false
+    directory: .github/ISSUE_TEMPLATE
+    forms: [bug, feature, chore]         # leave one out to not write it
+  areas:                                 # area name: the path globs of its files
+    web: ['src/web/**']
+    api: ['src/api/**']
+    docs: ['docs/**']
+```
+
+| Key | Meaning | Limits and default |
+|-----|---------|--------------------|
+| `pullRequest.source` | `policy`: EIP writes the template from these keys. `repo-file`: the repository's own file at `path` is the definition, and EIP never writes it | Default `policy` |
+| `pullRequest.path` | Where the template lives, relative to the repository root. GitHub also reads a template from the repository root and from `docs/`; EIP uses only this path | Default `.github/pull_request_template.md`; at most 200 characters |
+| `pullRequest.sections` | The sections, in order. Each has a `heading` (written as `## <heading>`), `required` (default `true`), an optional `hint`, an optional `placeholder` and optional `checkboxes` | At most 20 sections; a heading at most 80 characters and used once; a hint or placeholder at most 300 characters on one line; at most 20 checkboxes of 200 characters. Default: Summary, Scope and Testing (required) and Checklist (optional) |
+| `issueForms.enabled` | Write the issue forms | Default `false` |
+| `issueForms.directory` | Where the forms go | Default `.github/ISSUE_TEMPLATE`, where GitHub reads them |
+| `issueForms.forms` | Which built-in forms | Any of `bug`, `feature`, `chore`; default all three |
+| `areas` | Area name to path globs, with the glob syntax of [custom rules](#custom-rules): `**` matches any number of folders, `*` and `?` stay inside one folder | At most 50 areas of 20 globs each; a name has 1 to 40 letters, digits and hyphens, and cannot be `none`, which GitHub keeps for "no choice" |
+
+**The pull request template.** For each section the file has its heading, then the hint as an HTML comment (`<!-- ... -->`, which GitHub hides and EIP never counts as text), the placeholder as plain text, and the checkboxes unticked (`- [ ] ...`). An optional section has the line `<!-- eip: optional -->` under its heading.
+
+**The issue forms.** Each form has its own text boxes, all required, and an **Affected areas** field built from `areas`: a drop-down list where more than one name can be picked, or a text box when no area is defined. GitHub writes a submitted form into the issue body with each field under a `### <label>` heading, so the areas can be read later from the `### Affected areas` section.
+
+| Form | File | Fields |
+|------|------|--------|
+| Bug report | `bug.yml` | What happened; What you expected; Steps to reproduce; Affected areas |
+| Feature request | `feature.yml` | The problem; The proposed change; Affected areas |
+| Chore | `chore.yml` | What needs doing and why; Affected areas |
+
+EIP writes only these three names and never deletes another file in the directory.
+
+**The repository's own file (`source: repo-file`).** EIP does not write the template. It reads the file at the base commit of each pull request, the commit of the target branch that the pull request is compared with, by running `git show "$EIP_BASE_SHA:<path>"` in the checkout, never the copy the pull request changes. So a pull request is judged by the template it started from. Every level-2 heading (`## ...`) outside a code block is a required section, unless the first line under it is `<!-- eip: optional -->`; text under a heading that is not an HTML comment is its placeholder. `sections` is ignored. When the base commit has no file at `path`, or the file is larger than 512 KB, the run adds an Info `EIP-Config` note. The reusable workflow already fetches the base commit; a caller of the composite action needs it in the checkout ([Cross-repo consumption](../cross-repo-consumption.md#the-base-commit-in-the-checkout)).
+
+**Paths that are refused.** `path` and `directory` come from the policy, and the policy can come from a pull request, so before EIP writes a file or runs `git show`, a path is refused with an Info `EIP-Config` note when it starts with `-` (git could read it as an option), contains `..` (it could lead outside the repository), is absolute (`/...`, `~/...` or a drive letter), or holds a backslash. A refused `path` means the template is neither written nor read; a refused `directory` means no form is written.
+
+Every other value that cannot be used (an unknown `source`, a repeated heading, an area name that is not allowed) is also an Info `EIP-Config` note, which never blocks a merge, and the value is left out or its default applies.
+
+**Layers.** Without an organisation policy, a `templates` section in your file replaces the whole base section, like every section. With an organisation policy the layers merge key by key: `areas` is a map, so a repository can add an area to the organisation's list or change the globs of one area; `sections` is a list, so the higher layer replaces it whole. See [Templates and locks](Organisation-policy.md#templates-and-locks).
 
 ## AI reviewer notes per path
 

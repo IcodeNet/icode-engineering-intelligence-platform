@@ -1,6 +1,6 @@
 # Pre-merge checks, wave 1 (design note)
 
-> **Status: plan, partly built.** These parts are built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)); `PreMergeChecks` in `run-summary.json` with `CheckRunsEnabled` and the check list, and the key `report.checkRuns.enabled` that it records ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)); item 1, the linked issue state check, its provider and the `issues-token` secret and input ([Linked issue state](../wiki/Policy-cookbook.md#linked-issue-state)); and item 5, the [merge risk line](#5-merge-risk-line), `report.mergeRisk.enabled`, the outputs `merge-risk` and `merge-risk-sha`, and `MergeRisk` in the records ([Merge risk](../wiki/Policy-cookbook.md#merge-risk)). The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
+> **Status: plan, partly built.** These parts are built: `mode` (`off`, `warning`, `error`) for the three existing rules, `blocksAtAnySeverity` and its gate rule ([Modes](../wiki/Policy-cookbook.md#modes)); `PreMergeChecks` in `run-summary.json` with `CheckRunsEnabled` and the check list, and the key `report.checkRuns.enabled` that it records ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)); item 1, the linked issue state check, its provider and the `issues-token` secret and input ([Linked issue state](../wiki/Policy-cookbook.md#linked-issue-state)); item 5, the [merge risk line](#5-merge-risk-line), `report.mergeRisk.enabled`, the outputs `merge-risk` and `merge-risk-sha`, and `MergeRisk` in the records ([Merge risk](../wiki/Policy-cookbook.md#merge-risk)); and from item 3, the `templates` policy section with its layering and locks, the base-commit read of a repository's own template (`source: repo-file`) and `ReviewHost --render-templates` ([Templates](../wiki/Policy-cookbook.md#templates)); the drift check, `onboard.sh --templates-from` and the `templates-sync` box of item 3 are not built yet. The rest of the page is not built. The page describes eight additions to the [PR hygiene](../wiki/Policy-cookbook.md#pr-hygiene) rules and the [Pre-merge checks](../wiki/Policy-cookbook.md#pre-merge-checks) table, so that the maintainer can decide on each one before its code is written. Every other key below is a proposal: the policy validator reports each one as an unknown key until its step is built.
 
 Wave 1 is the first group of these additions, agreed as one set. Its eight items are:
 
@@ -299,12 +299,14 @@ Each form is a GitHub issue form (a YAML file that GitHub shows as a web form). 
   id: affected-areas
   attributes:
     label: Affected areas
-    description: The parts of the code this issue touches. The EIP scope check compares them with the files a pull request changes.
+    description: The parts of the code this issue touches, from the list of areas in the EIP policy. Pick one or more.
     multiple: true
     options: [web, api, docs]      # rendered from templates.areas
   validations:
     required: true
 ```
+
+When `templates.areas` defines no area, the field is a required text box (`type: textarea`) with the same label, because GitHub refuses a drop-down list without options. An area cannot be called `none`: GitHub keeps that word for "no choice" in a drop-down list.
 
 - **bug:** what happened, what was expected, steps to reproduce, affected areas.
 - **feature:** the problem, the proposed change, affected areas.
