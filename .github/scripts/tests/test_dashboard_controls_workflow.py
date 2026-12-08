@@ -23,8 +23,10 @@ class WorkflowTests(unittest.TestCase):
     def test_called_only_with_documented_inputs(self):
         self.assertEqual(list(on(WORKFLOW)), ["workflow_call"])
         inputs = on(WORKFLOW)["workflow_call"]["inputs"]
-        self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "review-workflow", "dashboard-workflow"])
+        self.assertEqual(list(inputs), ["eip-ref", "eip-repository", "review-workflow", "dashboard-workflow", "eip-version"])
         self.assertTrue(inputs["eip-ref"]["required"])
+        self.assertFalse(inputs["eip-version"]["required"])  # optional: without it the templates box is not offered
+        self.assertEqual(inputs["eip-version"]["default"], "")
         self.assertEqual(inputs["review-workflow"]["default"], ".github/workflows/eip-review.yml")
         self.assertEqual(inputs["dashboard-workflow"]["default"], ".github/workflows/eip-dashboard-issue.yml")
         self.assertNotIn("secrets", on(WORKFLOW)["workflow_call"])
@@ -35,10 +37,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(JOBS["act"]["permissions"], {"issues": "write", "actions": "write", "contents": "write",
                                                       "pull-requests": "write"})
 
-    def test_act_job_reads_the_facts_again_for_a_setting_only(self):
+    def test_act_job_reads_the_facts_again_for_a_setting_or_the_templates_box(self):
         steps = {s.get("name"): s for s in JOBS["act"]["steps"]}
-        again = steps["Read the controls facts again for a setting box"]
+        again = steps["Read the controls facts again"]
         self.assertIn("needs.check.outputs.setting != ''", again["if"])
+        self.assertIn("steps.want.outputs.templates == 'true'", again["if"])
+        self.assertEqual(again["env"]["EIP_CONTROLS_VERSION"], "${{ inputs.eip-version }}")
         self.assertTrue(again["continue-on-error"])  # without facts the act step refuses the setting box in words
         self.assertIn('--out "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"', again["run"])
         self.assertIn("collect --with-layers", again["run"])  # the base and organisation layers, never uploaded
@@ -49,8 +53,46 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('act \\\n  --facts "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"',
                       act_step["run"])
         names = list(steps)
-        self.assertLess(names.index("Read the controls facts again for a setting box"),
+        self.assertLess(names.index("Read the controls facts again"),
                         names.index("Start the workflows, open the policy pull request and reply"))
+
+    def test_the_templates_box_fetches_only_the_pinned_release_with_the_existing_checks(self):
+        steps = {s.get("name"): s for s in JOBS["act"]["steps"]}
+        names = list(steps)
+        order = ["Find out whether the templates box was ticked", "Check eip-ref matches eip-version",
+                 "Download and verify the prebuilt Review Host", "Prepare the policy files for the Review Host",
+                 "Render the PR template and issue forms", "Start the workflows, open the policy pull request and reply"]
+        self.assertEqual([n for n in names if n in order], order)
+        want = steps[order[0]]
+        self.assertIn('" ${CONTROLS} " == *" templates-sync "*', want["run"])
+        tag, fetch = steps[order[1]], steps[order[2]]
+        for step in (tag, fetch):
+            self.assertIn("steps.want.outputs.templates == 'true'", step["if"])
+            self.assertTrue(step["continue-on-error"])  # a failure is refused in words by the act step
+        self.assertEqual(tag["env"]["EIP_VERSION"], "${{ inputs.eip-version }}")
+        self.assertIn("refs/tags/${EIP_VERSION}", tag["run"])
+        self.assertIn("steps.tagcheck.outcome == 'success'", fetch["if"])  # never fetched for an unchecked tag
+        self.assertIn("fetch-review-host.sh", fetch["run"])
+        self.assertEqual(fetch["env"]["EIP_VERSION"], "${{ inputs.eip-version }}")
+        self.assertEqual(fetch["env"]["EIP_VERIFY_ATTESTATION"], "true")  # checksum and attestation checks stay on
+        self.assertEqual(fetch["env"]["EIP_SIGNER_REPOSITORY"], "IcodeNet/icode-engineering-intelligence-platform")  # never the caller
+        self.assertEqual(fetch["env"]["EIP_EXPECTED_COMMIT"], "${{ steps.tagcheck.outputs.tag-sha }}")
+        self.assertEqual(fetch["env"]["EIP_LOCAL_ASSET_DIR"], "")
+        render = steps[order[4]]
+        self.assertIn("env -i", render["run"])  # the Review Host runs with an empty environment: no token reaches it
+        self.assertIn("--render-templates", render["run"])
+        self.assertNotIn("TOKEN", "".join(render["env"]) + render["run"])
+        self.assertIn("EIP_POLICY_SOURCE=base", render["run"])
+        act_env = steps[order[5]]["env"]
+        self.assertEqual(act_env["HOST_OUTCOME"], "${{ steps.fetchhost.outcome }}")
+        self.assertEqual(act_env["TAG_OUTCOME"], "${{ steps.tagcheck.outcome }}")
+        self.assertEqual(act_env["EIP_VERSION"], "${{ inputs.eip-version }}")
+
+    def test_no_workflows_permission_and_nothing_written_under_workflows(self):
+        self.assertNotIn("workflows:", TEXT.split("name: EIP Dashboard Controls", 1)[1])
+        for job in JOBS.values():
+            self.assertNotIn("workflows", job["permissions"])
+        self.assertNotIn("workflows", TEMPLATE["permissions"])
 
     def test_never_merges_or_approves(self):
         for text in (TEXT, TEMPLATE_TEXT):

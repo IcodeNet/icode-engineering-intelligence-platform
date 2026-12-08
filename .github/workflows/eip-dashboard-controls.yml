@@ -6,12 +6,21 @@
 #   rerun-health      Rebuild the dashboard now: starts the dashboard issue caller (dashboard-workflow) by hand
 #   refresh-baseline  Refresh the baseline: starts the review caller (review-workflow) by hand on the default branch, whose
 #                     publish-baseline job runs on that workflow_dispatch event and publishes a new baseline
+#   templates-sync   Write the PR template and issue forms: opens one pull request on eip-controls/templates-sync-<yyyy-mm-dd>
+#                     that adds or updates the pull request template and the issue forms the policy's templates section
+#                     describes, plus one record file, .github/eip/controls/templates-sync-<run id>.json. It is offered only
+#                     when the caller passes eip-version (a release tag) and the files drift from the policy. The files
+#                     are rendered by the prebuilt Review Host of that release, fetched with the checksum and build
+#                     provenance checks of fetch-review-host.sh; a person reviews and merges the pull request
 #   ai-enabled, gate-advisory, gate-new-findings-only, dashboard-details (each =on or =off), ai-provider=<provider>,
 #   ai-model=<exact name from ai.allowedModels> and ai-max-cost=<provisional preset, per run in ai.costCurrency>
 #                     opens one pull request on eip-controls/<control>-<target>-<yyyy-mm-dd> (the day in UTC) that
 #                     sets that one value in the repository's policy file and adds one record file,
 #                     .github/eip/controls/<control>-<target>-<run id>.json; a person reviews and merges it, and EIP
 #                     never merges or approves it
+# The templates-sync box writes only the allowed template paths (never a file under .github/workflows), never touches the
+# default branch, and refuses in plain words (reason code templates-repo-file) when the repository's own file
+# (templates.pullRequest.source: repo-file) is the only drift. The workflows permission is not needed and not asked for.
 # A provider or model change that EIP cannot check (a named model or an endpoint for the current provider, more than one
 # allowed provider, or the Azure OpenAI deployment secret) is never offered, and is refused in plain words at act time.
 #
@@ -40,7 +49,8 @@
 #   contents: read   check job: reads the review caller, the policy files and the default branch through the contents API
 #   issues: write    act job: replies on the controls issue
 #   actions: write   act job: starts the dashboard issue caller and the review caller by hand, and lists their waiting runs
-#   contents: write  act job: creates the branch and the commit of a setting box (the check job keeps contents: read)
+#   contents: write  act job: creates the branch and the commit of a setting box or of the templates box (the check job
+#                    keeps contents: read)
 #   pull-requests: write  act job: lists open pull requests and opens the one-change policy pull request
 name: EIP Dashboard Controls (Reusable)
 
@@ -65,6 +75,11 @@ on:
         description: "Path of the caller's dashboard issue workflow. The Rebuild the dashboard now box starts it by hand on the default branch."
         required: false
         default: .github/workflows/eip-dashboard-issue.yml
+        type: string
+      eip-version:
+        description: "Optional. Release tag of the EIP release whose prebuilt Review Host writes the PR template and issue forms, for example v1.9.0 (the commit of eip-ref must be this tag's commit). Without it the Write the PR template and issue forms box is not offered. Its checksum and build provenance are verified before it runs."
+        required: false
+        default: ""
         type: string
 
 permissions: {}
@@ -138,6 +153,7 @@ jobs:
           REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
           EIP_REPOSITORY: ${{ inputs.eip-repository }}
           EIP_REF: ${{ inputs.eip-ref }}
+          EIP_CONTROLS_VERSION: ${{ inputs.eip-version }}
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
@@ -191,10 +207,22 @@ jobs:
           rm -rf "${EIP_DIR}"
           mv .eip-dashboard-controls "${EIP_DIR}"
 
-      # A setting box is checked again against the default branch as it is now, at act time. The step never fails the
-      # job: without its facts the act step refuses the setting box in plain words.
-      - name: Read the controls facts again for a setting box
-        if: ${{ needs.check.outputs.outcome == 'act' && needs.check.outputs.setting != '' }}
+      # Decides in the shell, from checked env values only, whether the templates box was ticked.
+      - name: Find out whether the templates box was ticked
+        id: want
+        env:
+          OUTCOME: ${{ needs.check.outputs.outcome }}
+          CONTROLS: ${{ needs.check.outputs.controls }}
+        run: |
+          set -euo pipefail
+          wanted=false
+          if [[ "${OUTCOME}" == "act" && " ${CONTROLS} " == *" templates-sync "* ]]; then wanted=true; fi
+          echo "templates=${wanted}" >> "${GITHUB_OUTPUT}"
+
+      # A setting box and the templates box are checked again against the default branch as it is now, at act time. The
+      # step never fails the job: without its facts the act step refuses the box in plain words.
+      - name: Read the controls facts again
+        if: ${{ (needs.check.outputs.outcome == 'act' && needs.check.outputs.setting != '') || steps.want.outputs.templates == 'true' }}
         continue-on-error: true
         env:
           EIP_DIR: ${{ runner.temp }}/eip-repo
@@ -205,6 +233,7 @@ jobs:
           REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
           EIP_REPOSITORY: ${{ inputs.eip-repository }}
           EIP_REF: ${{ inputs.eip-ref }}
+          EIP_CONTROLS_VERSION: ${{ inputs.eip-version }}
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/eip-dashboard-controls"
@@ -213,6 +242,101 @@ jobs:
           eip_gh_host_setup
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-issue.py" collect --with-layers \
             --out "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"
+
+      # The templates box only. The scripts (eip-ref) must be the commit of the release tag (eip-version), the same check as
+      # eip-fix-command.yml. A failure is not fatal: the act step then refuses the box in plain words.
+      - name: Check eip-ref matches eip-version
+        id: tagcheck
+        if: ${{ steps.want.outputs.templates == 'true' }}
+        continue-on-error: true
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO_TOKEN: ${{ github.token }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${EIP_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::eip-version must look like v1.2.3"
+            exit 1
+          fi
+          cd "${EIP_DIR}"
+          auth="$(printf 'x-access-token:%s' "${EIP_REPO_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${EIP_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            git fetch --no-tags --depth 1 origin "refs/tags/${EIP_VERSION}:refs/tags/${EIP_VERSION}"
+          tag_sha="$(git rev-parse "refs/tags/${EIP_VERSION}^{commit}")"
+          if [[ "${tag_sha}" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::eip-ref is not the commit of ${EIP_VERSION} (${tag_sha}); set eip-ref to that commit"
+            exit 1
+          fi
+          echo "tag-sha=${tag_sha}" >> "${GITHUB_OUTPUT}"
+
+      # Download, checksum and provenance checks live in fetch-review-host.sh. The signer is always the upstream repository: a
+      # repository does not vouch for its own releases. A failure is not fatal: the act step refuses the box in plain words.
+      - name: Download and verify the prebuilt Review Host
+        id: fetchhost
+        if: ${{ steps.want.outputs.templates == 'true' && steps.tagcheck.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          EIP_VERSION: ${{ inputs.eip-version }}
+          EIP_REPOSITORY: ${{ inputs.eip-repository }}
+          EIP_SIGNER_REPOSITORY: IcodeNet/icode-engineering-intelligence-platform
+          EIP_EXPECTED_COMMIT: ${{ steps.tagcheck.outputs.tag-sha }}
+          EIP_DEST_DIR: ${{ runner.temp }}/eip-host
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+          EIP_VERIFY_ATTESTATION: "true"
+          EIP_LOCAL_ASSET_DIR: ""
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "${EIP_DIR}/.github/scripts/eip-gh-host.sh"
+          eip_gh_host_setup
+          bash "${EIP_DIR}/.github/scripts/fetch-review-host.sh"
+
+      # Writes the policy files the Review Host reads (from the contents API and the facts, never from a checkout of the
+      # caller) into a folder under the runner's temporary folder.
+      - name: Prepare the policy files for the Review Host
+        id: prepare
+        if: ${{ steps.want.outputs.templates == 'true' && steps.fetchhost.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          EIP_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EIP_VERSION: ${{ inputs.eip-version }}
+          TEMPLATES_DIR: ${{ runner.temp }}/eip-templates
+        run: |
+          set -euo pipefail
+          python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" templates-prepare \
+            --facts "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"
+
+      # The Review Host renders the files from the policy into <folder>/out with an empty environment (env -i: no token). Its
+      # exit code is read by the act step, which checks every file again before one is written.
+      - name: Render the PR template and issue forms
+        id: render
+        if: ${{ steps.want.outputs.templates == 'true' && steps.prepare.outputs.prepared == 'true' }}
+        continue-on-error: true
+        env:
+          EIP_DIR: ${{ runner.temp }}/eip-repo
+          HOST_DIR: ${{ runner.temp }}/eip-host
+          TEMPLATES_DIR: ${{ runner.temp }}/eip-templates
+          ORG_POLICY: ${{ steps.prepare.outputs.org-policy }}
+        run: |
+          set -uo pipefail
+          code=0
+          env -i PATH="/usr/bin:/bin" HOME="${TEMPLATES_DIR}/home" TMPDIR="${TEMPLATES_DIR}/home" \
+            DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+            GITHUB_WORKSPACE="${TEMPLATES_DIR}/workspace" \
+            EIP_POLICY_PATH="${TEMPLATES_DIR}/workspace/policy.yml" \
+            EIP_POLICY_SOURCE=base \
+            EIP_BASE_POLICY_PATH="${EIP_DIR}/review-host/policy/policy.yml" \
+            EIP_ORG_POLICY_PATH="${ORG_POLICY}" \
+            EIP_ADVISORY_ONLY=false \
+            "${HOST_DIR}/ReviewHost" --render-templates "${TEMPLATES_DIR}/out" || code=$?
+          echo "${code}" > "${TEMPLATES_DIR}/render-exit.txt"
 
       # Starts the workflow of each newly ticked box, opens the pull request of a setting box and replies on the issue;
       # never edits the issue body, never merges and never approves.
@@ -232,6 +356,10 @@ jobs:
           CODE: ${{ needs.check.outputs.code }}
           CONTROLS: ${{ needs.check.outputs.controls }}
           SETTING: ${{ needs.check.outputs.setting }}
+          EIP_VERSION: ${{ inputs.eip-version }}
+          TEMPLATES_DIR: ${{ runner.temp }}/eip-templates
+          HOST_OUTCOME: ${{ steps.fetchhost.outcome }}
+          TAG_OUTCOME: ${{ steps.tagcheck.outcome }}
         run: |
           set -euo pipefail
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" act \

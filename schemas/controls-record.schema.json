@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/controls-record.schema.json",
   "title": "EIP controls record",
-  "description": "The record file of one tick on a setting box of the EIP dashboard controls issue: .github/eip/controls/<control>-<target>-<run id>.json, added by the act job of eip-dashboard-controls.yml in the same commit as the one-change policy pull request. Nothing reads it; it keeps the history of changes made from the controls issue. It holds the login of the person who ticked, which stays in the repository's history once merged, as decidedBy does in the baseline decisions file. Schema version note: this schema describes the record at schema version 1.0. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-controls.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.0",
+  "description": "The record file of one tick on a box of the EIP dashboard controls issue that opens a pull request: .github/eip/controls/<control>-<target>-<run id>.json for a setting box, .github/eip/controls/templates-sync-<run id>.json for the box that writes the PR template and issue forms, added by the act job of eip-dashboard-controls.yml in the same commit as the pull request. Nothing reads it; it keeps the history of changes made from the controls issue. It holds the login of the person who ticked, which stays in the repository's history once merged, as decidedBy does in the baseline decisions file. Schema version note: this schema describes the record at schema version 1.1 (1.1 adds the control templates-sync and the property files). A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-controls.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.1",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -26,27 +26,27 @@
       "const": "eip-controls-record"
     },
     "schemaVersion": {
-      "description": "Schema version of this record. Currently \"1.0\". Match on the major part only.",
+      "description": "Schema version of this record. Currently \"1.1\". Match on the major part only.",
       "type": "string",
       "pattern": "^1\\.[0-9]+$"
     },
     "control": {
-      "description": "The setting box that was ticked, without its target: ai-enabled (AI review on or off), gate-advisory (EIP check advisory), gate-new-findings-only (gate only on new findings), dashboard-details (finding details in the dashboard record), ai-provider (the AI provider), ai-model (the AI model) or ai-max-cost (the hard cost stop per run).",
+      "description": "The setting box that was ticked, without its target: ai-enabled (AI review on or off), gate-advisory (EIP check advisory), gate-new-findings-only (gate only on new findings), dashboard-details (finding details in the dashboard record), ai-provider (the AI provider), ai-model (the AI model) or ai-max-cost (the hard cost stop per run), or, since 1.1, templates-sync (Write the PR template and issue forms: a pull request that writes the files of the templates policy section).",
       "type": "string",
-      "pattern": "^(ai-enabled|gate-advisory|gate-new-findings-only|dashboard-details|ai-provider|ai-model|ai-max-cost)$"
+      "pattern": "^(ai-enabled|gate-advisory|gate-new-findings-only|dashboard-details|ai-provider|ai-model|ai-max-cost|templates-sync)$"
     },
     "target": {
-      "description": "The choice of the box, as the box shows it: on or off for the on and off boxes (on writes true, off writes false), a provider name in lower case, an exact model name from ai.allowedModels, or a cost preset (0.10, 0.25, 0.50 or 1.00, provisional amounts per run in the policy's cost currency).",
+      "description": "The choice of the box, as the box shows it: on or off for the on and off boxes (on writes true, off writes false), a provider name in lower case, an exact model name from ai.allowedModels, or a cost preset (0.10, 0.25, 0.50 or 1.00, provisional amounts per run in the policy's cost currency). For templates-sync, which has no choice, the fixed word templates.",
       "type": "string",
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._:/]|-(?!-)){0,63}$"
     },
     "setting": {
-      "description": "The policy key the pull request sets, for example ai.enabled.",
+      "description": "The policy key the pull request sets, for example ai.enabled; for templates-sync, the policy section templates, which the files are rendered from.",
       "type": "string",
-      "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details|ai\\.provider|ai\\.model|ai\\.maxCostPerRun)$"
+      "pattern": "^(ai\\.enabled|gate\\.advisoryOnly|gate\\.newFindingsOnly|dashboard\\.details|ai\\.provider|ai\\.model|ai\\.maxCostPerRun|templates)$"
     },
     "value": {
-      "description": "The value the pull request writes to the key: a boolean for ai.enabled, gate.advisoryOnly, gate.newFindingsOnly and dashboard.details, a string (the provider or the exact model name) for ai.provider and ai.model, and a number (the amount per run in the policy's cost currency) for ai.maxCostPerRun. The allOf rules below tie the type to setting.",
+      "description": "The value the pull request writes to the key: a boolean for ai.enabled, gate.advisoryOnly, gate.newFindingsOnly and dashboard.details, a string (the provider or the exact model name) for ai.provider and ai.model, and a number (the amount per run in the policy's cost currency) for ai.maxCostPerRun. The allOf rules below tie the type to setting. For templates-sync (setting templates), a number: how many files the pull request writes.",
       "type": [
         "boolean",
         "string",
@@ -54,9 +54,17 @@
       ]
     },
     "policyFile": {
-      "description": "Repository-relative path of the policy file the pull request changes, for example .github/eip/policy.yml.",
+      "description": "Repository-relative path of the policy file the pull request changes, for example .github/eip/policy.yml; for templates-sync, the policy file the files were rendered from (it is not changed).",
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.ya?ml$"
+    },
+    "files": {
+      "description": "Since 1.1, only for templates-sync: the repository-relative paths of the files the pull request writes, each one of the pull request template places (.github/pull_request_template.md, docs/pull_request_template.md, pull_request_template.md) or .github/ISSUE_TEMPLATE/bug.yml, feature.yml or chore.yml. Never a path under .github/workflows. At least one and at most four, each once.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(\\.github/pull_request_template\\.md|docs/pull_request_template\\.md|pull_request_template\\.md|\\.github/ISSUE_TEMPLATE/(bug|feature|chore)\\.yml)$"
+      }
     },
     "tickedBy": {
       "description": "GitHub login of the person who ticked the box (a person with write or admin access, never a bot or an app).",
@@ -141,6 +149,39 @@
         "properties": {
           "value": {
             "description": "The type of value for these keys.",
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "setting"
+        ],
+        "properties": {
+          "setting": {
+            "description": "The policy section that the files of the templates-sync box are rendered from.",
+            "pattern": "^templates$"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "files",
+          "control"
+        ],
+        "properties": {
+          "control": {
+            "description": "Only the templates-sync box writes files.",
+            "const": "templates-sync"
+          },
+          "target": {
+            "description": "The fixed word.",
+            "const": "templates"
+          },
+          "value": {
+            "description": "The type of value for this setting: the number of files written.",
             "type": "number"
           }
         }
