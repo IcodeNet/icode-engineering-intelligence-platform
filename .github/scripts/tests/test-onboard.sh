@@ -76,7 +76,11 @@ case "${args}" in
     # STUB_ON_BRANCH=<repository>:<path> says that file is already on the onboarding branch
     [[ " ${STUB_ON_BRANCH:-} " == *" ${name}:${path} "* ]] && exit 0
     # STUB_SWAP_DIR=<folder> makes the check of a template swap that folder's file for a symbolic link, as an attacker could between check and read
-    if [[ -n "${STUB_SWAP_DIR:-}" && -f "${STUB_SWAP_DIR}/${path}" ]]; then rm -f "${STUB_SWAP_DIR}/${path}"; ln -s /etc/passwd "${STUB_SWAP_DIR}/${path}"; fi
+    # (with STUB_SWAP_KIND=fifo, for a named pipe that no program writes to, whose open would wait for ever)
+    if [[ -n "${STUB_SWAP_DIR:-}" && -f "${STUB_SWAP_DIR}/${path}" ]]; then
+      rm -f "${STUB_SWAP_DIR}/${path}"
+      if [[ "${STUB_SWAP_KIND:-}" == fifo ]]; then mkfifo "${STUB_SWAP_DIR}/${path}"; else ln -s /etc/passwd "${STUB_SWAP_DIR}/${path}"; fi
+    fi
     [[ "${name}" == "resume" && "${args}" == *"eip-review.yml"* ]] && exit 0
     notfound ;;
   *"/pulls?state=open&head=acme-co:eip/onboard --jq length")
@@ -326,7 +330,12 @@ if ! grep -qF "no templates were added" "${root}/out.log"; then pass "without --
 # a template that is a symbolic link by the time it is read is not sent (the check at the start passed)
 rm -rf "${STUB_FILES}" "${root}/t/swap"; cp -R "${valid}" "${root}/t/swap"
 STUB_SWAP_DIR="${root}/t/swap" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/swap"
-if [[ ${rc} -eq 1 ]] && grep -qF "is no longer a regular file" "${root}/out.log" && ! grep -rqF "root:" "${STUB_FILES}" 2>/dev/null && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template swapped for a symbolic link after the check is not sent"; else fail "a template swapped for a symbolic link after the check is not sent"; cat "${root}/out.log"; fi
+if [[ ${rc} -eq 1 ]] && grep -qF "was not sent: it is a symbolic link now" "${root}/out.log" && ! grep -rqF "root:" "${STUB_FILES}" 2>/dev/null && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template swapped for a symbolic link after the check is not sent"; else fail "a template swapped for a symbolic link after the check is not sent"; cat "${root}/out.log"; fi
+# a template swapped for a named pipe after the check does not stop the run: the open gives up after a time limit and nothing is sent
+rm -rf "${STUB_FILES}" "${root}/t/swap"; cp -R "${valid}" "${root}/t/swap"
+started=${SECONDS}
+STUB_SWAP_DIR="${root}/t/swap" STUB_SWAP_KIND=fifo run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/swap"
+if [[ ${rc} -eq 1 ]] && (( SECONDS - started < 30 )) && grep -qF "was not sent: it did not open within" "${root}/out.log" && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template swapped for a named pipe after the check is not sent and does not hang"; else fail "a template swapped for a named pipe after the check is not sent and does not hang"; cat "${root}/out.log"; fi
 
 # an error other than 404 on a template check fails that repository and writes no template
 for code in 403 500; do

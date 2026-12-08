@@ -250,16 +250,44 @@ POLICY
 
 b64() { base64 | tr -d '\n'; }
 
-# Prints the base64 of a template file, reading the file once through a file descriptor (a number the system gives an open file) so
-# that nothing can be swapped between the check and the read. It opens the file, checks through that descriptor that it is a regular
-# file, checks that the path is not a symbolic link and still names the file that was opened, then reads from the descriptor only.
-# Bash on Linux and on macOS both give /dev/fd/9 for descriptor 9. Prints nothing and returns 1 when a check fails.
-read_template_b64() { # read_template_b64 <path>
+# Writes the base64 of a template file to <out file>, reading the file once through a file descriptor (a number the system gives an
+# open file) so that nothing can be swapped between the check and the read. It opens the file, checks through that descriptor that it
+# is a regular file, checks that the path is not a symbolic link and still names the file that was opened, then reads from the
+# descriptor only. Bash on Linux and on macOS both give /dev/fd/9 for descriptor 9.
+# Opening a named pipe (a FIFO, a file that passes data from one program to another) waits until another program writes to it, so a
+# pipe swapped in after the first check would stop the run. The open therefore runs in the background and is stopped after
+# open_wait_seconds. When the file is not sent, it prints the reason (one line) and returns 1.
+open_wait_seconds=2
+read_template_b64() { # read_template_b64 <path> <out file>
+  local path="$1" out="$2" err pid rc=0 waited=0
+  [[ -L "${path}" ]] && { echo "it is a symbolic link now"; return 1; }
+  [[ -e "${path}" ]] || { echo "it is gone"; return 1; }
+  err="$(mktemp)"
   (
-    exec 9<"$1" || exit 1
-    [[ -f /dev/fd/9 && ! -L "$1" && "$1" -ef /dev/fd/9 ]] || exit 1
-    b64 <&9
-  ) 2>/dev/null
+    exec 9<"${path}" || exit 2
+    [[ -f /dev/fd/9 ]] || exit 3
+    [[ ! -L "${path}" && "${path}" -ef /dev/fd/9 ]] || exit 4
+    b64 <&9 >"${out}" || exit 5
+  ) 2>"${err}" &
+  pid=$!
+  while kill -0 "${pid}" 2>/dev/null; do
+    if (( waited >= open_wait_seconds * 10 )); then
+      kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null || true; rm -f -- "${err}"
+      echo "it did not open within ${open_wait_seconds} seconds, so it is not a regular file now (a named pipe waits for a writer)"
+      return 1
+    fi
+    sleep 0.1; waited=$(( waited + 1 ))
+  done
+  wait "${pid}" || rc=$?
+  case "${rc}" in
+    0) if [[ -s "${out}" ]]; then rc=0; else rc=1; echo "it is empty"; fi ;;
+    2) echo "it could not be opened: $(sed -n '$s/.*: //p' "${err}")" ;;
+    3) echo "it is not a regular file now (a folder, a named pipe or a device)" ;;
+    4) echo "it is a symbolic link now, or its path names another file than the one opened" ;;
+    *) echo "it could not be read" ;;
+  esac
+  rm -f -- "${err}"
+  (( rc == 0 ))
 }
 
 # Runs gh, or prints the call in a dry run. Reads are never made in a dry run, so the checks they would make are printed as plans.
@@ -371,10 +399,14 @@ onboard() {
     if [[ "${tpath_state[${tpath}]}" == write ]]; then
       # The file is opened once and read through that open descriptor, after a check through the same descriptor, so a symbolic link
       # swapped in since the first check, or between a check and the read, is never sent.
-      if ! tcontent="$(read_template_b64 "${templates_dir}/${tpath}")" || [[ -z "${tcontent}" ]]; then
-        echo "  failed: ${tpath} in the templates folder is no longer a regular file (it is a symbolic link now, or it is gone, or it is empty), so it was not sent"
+      local treason tout
+      tout="$(mktemp)"
+      if ! treason="$(read_template_b64 "${templates_dir}/${tpath}" "${tout}")"; then
+        rm -f -- "${tout}"
+        echo "  failed: ${tpath} in the templates folder was not sent: ${treason}"
         return 1
       fi
+      tcontent="$(<"${tout}")"; rm -f -- "${tout}"
       "${gh_bin}" api -X PUT "repos/${repo}/contents/${tpath}" -f "branch=${branch}" -f "message=Add ${tpath} for EIP" -f "content=${tcontent}" --silent \
         || { echo "  failed: cannot write ${tpath}"; return 1; }
       echo "  ${tpath}: written"
