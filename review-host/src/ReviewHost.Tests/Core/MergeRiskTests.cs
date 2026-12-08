@@ -418,7 +418,7 @@ public class MergeRiskTests : IDisposable
         var record = DashboardRecordWriter.Build(summary, [], advisory: false, includeDetails: false);
         Assert.Equal("Low", record.MergeRisk!.Level);
         Assert.Equal(Head, record.MergeRisk.Sha);
-        Assert.Equal("1.1", DashboardRecordWriter.SchemaVersion);
+        Assert.Equal("1.2", DashboardRecordWriter.SchemaVersion);
 
         var off = RunSummaryWriter.Build([], null, gatePassed: true);
         Assert.Null(off.MergeRisk);
