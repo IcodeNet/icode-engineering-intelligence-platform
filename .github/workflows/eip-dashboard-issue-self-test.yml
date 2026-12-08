@@ -77,6 +77,7 @@ jobs:
           grep -Eq '^Review data: ' "${body}" || { echo "::error::no review data line"; exit 1; }
           grep -Eq '^<summary><b>EIP version: ' "${body}" || { echo "::error::no EIP version section"; exit 1; }
           grep -Eq '^<summary><b>Setup checks: ' "${body}" || { echo "::error::no setup checks section"; exit 1; }
+          grep -Fq 'PR template and issue forms match the policy' "${body}" || { echo "::error::no PR template and issue forms setup check"; exit 1; }
           if grep -Eq '^\s*([-*+]|[0-9]+[.)])\s+\[[ xX]\]' "${body}"; then echo "::error::the body has a checkbox"; exit 1; fi
           [[ "$(wc -c < "${body}")" -le 60000 ]] || { echo "::error::the body is over 60000 bytes"; exit 1; }
           controls="${RUNNER_TEMP}/dashboard/controls.md"

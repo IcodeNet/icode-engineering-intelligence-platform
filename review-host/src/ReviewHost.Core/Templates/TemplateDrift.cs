@@ -145,7 +145,7 @@ public static class TemplateDrift
                     "Undo the change to this file and change the templates section of the EIP policy instead; ReviewHost --render-templates writes the file again from the policy."));
             if (defaultBranchRun && file.Status == TemplateDriftStatus.Missing)
                 findings.Add(Make(MissingId, file.Path, MissingMessage(file.Path),
-                    "Run ReviewHost --render-templates <dir>, copy the file into a branch and open a pull request; a person merges it."));
+                    "Tick \"Write the PR template and issue forms\" in the EIP controls issue, which opens a pull request that a person merges; without the controls issue, run ReviewHost --render-templates <dir> and add the file through a pull request."));
         }
         return findings;
     }
@@ -157,7 +157,7 @@ public static class TemplateDrift
 
     /// <summary>The message of <c>Templates-Missing</c>.</summary>
     public static string MissingMessage(string path) =>
-        $"The file {path}, which the templates policy section manages, is missing. Write it with ReviewHost --render-templates and add it through a pull request.";
+        $"The file {path}, which the templates policy section manages, is missing. Tick \"Write the PR template and issue forms\" in the controls issue to add it.";
 
     /// <summary>
     /// Records one <c>base-unavailable</c> Analysis limits entry when the base commit could not be read for any managed file, with the number of files not checked.

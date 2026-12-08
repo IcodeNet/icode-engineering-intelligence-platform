@@ -304,7 +304,7 @@ def build_body(report, env, budget=MAX_BYTES, records=None):
         items = needs_you(records, all_records, chosen, kind, run_link, pull_link,
                           eip_base + "/docs/dashboard-issue.md#how-the-issue-reads-review-records")
         setup = setup_checks.clean_setup(records.get("setup"))
-        links = setup_checks.Links(server, env.get("EIP_REPOSITORY", ""), env.get("EIP_REF", ""))
+        links = setup_checks.Links(server, env.get("EIP_REPOSITORY", ""), env.get("EIP_REF", ""), repo)
         if setup is not None:
             items += setup_checks.needs_you_items(setup, days, links)
         head = [MARKER, "", "## Needs you now", ""] + (["- " + i for i in items] or ["Nothing needs you now."]) + [
@@ -452,7 +452,8 @@ def project(record, source):
                    "estimatedCost": cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
                    "currency": ai.get("currency") if isinstance(ai.get("currency"), str) and CURRENCY.fullmatch(ai["currency"]) else None},
             "reviewEffort": None if not isinstance(effort, dict) else
-            {"score": _whole(effort.get("score"), 1, 5), "minutes": _whole(effort.get("minutes"), 0, 240)}}
+            {"score": _whole(effort.get("score"), 1, 5), "minutes": _whole(effort.get("minutes"), 0, 240)},
+            "templates": setup_checks.templates_state(record) if isinstance(record.get("templates"), dict) else None}
 
 
 def _is_review_run(run, repo, workflow, sha):
@@ -569,6 +570,11 @@ def collect(gh, repo, workflow, prefix, days, schema, now=None, branch=None, eip
         doc["pullRequestsError"] = agg.clean(str(error))[:200]
     if branch and eip_repository:
         doc["setup"] = setup_checks.read_setup(gh, repo, branch, eip_repository, prefix, days, now)
+        # The newest record of the source set (merge queue runs, else pull request runs) says whether the template files
+        # match the policy; a run of the default branch writes no record, so this is the newest review of a proposed or
+        # queued commit.
+        _, (chosen, _kind) = review_data(doc)
+        doc["setup"]["templates"] = (chosen[-1].get("templates") if chosen else None) or {"state": "none", "files": []}
     return doc
 
 

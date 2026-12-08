@@ -12,7 +12,7 @@ Every versioned EIP artefact states a schema version `<major>.<minor>`, and the 
 | `baseline.json` | `1.0` | Review Host (`BaselineStore.SchemaVersion`) | lower camel case |
 | `dashboard-record.json` | `1.2` | Review Host (`DashboardRecordWriter.SchemaVersion`) | lower camel case |
 | `baseline-decisions.json` | `1.1` | Baseline command workflow (`SCHEMA_VERSION` in `.github/scripts/eip-baseline-command.py`); read by the Review Host (`BaselineDecisions`) | lower camel case |
-| `controls-record.json` | `1.0` | Dashboard controls workflow (`RECORD_SCHEMA_VERSION` in `.github/scripts/eip-dashboard-controls-act.py`) | lower camel case |
+| `controls-record.json` | `1.1` | Dashboard controls workflow (`RECORD_SCHEMA_VERSION` in `.github/scripts/eip-dashboard-controls-act.py`) | lower camel case |
 | `outcomes.json` | `1.0` | Reporting module (`reporting/trend/outcomes.py`) | lower camel case |
 | `trend-report.json` | `1.2` | Reporting module (`reporting/trend/aggregate.py`) | lower camel case |
 | `delivery.json` | `1.0` | Reporting module (`reporting/trend/delivery.py`) | lower camel case |

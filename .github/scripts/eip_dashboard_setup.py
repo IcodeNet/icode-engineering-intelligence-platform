@@ -36,6 +36,13 @@ SCOPES = ("actions", "attestations", "checks", "contents", "deployments", "discu
 LEVELS = {"none": 0, "read": 1, "write": 2}
 TEMPLATE_PERMISSIONS = {"contents": "read", "pull-requests": "write", "issues": "write", "security-events": "write"}
 REVIEW_WORKFLOW_FILE = "eip-pr-review.yml"
+CONTROLS_WORKFLOW_FILE = "eip-dashboard-controls.yml"
+TAG = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-[0-9A-Za-z.]{1,40})?", re.ASCII)
+TEMPLATE_STATES = ("in-sync", "drifted", "missing", "unknown", "not-used", "none")
+TEMPLATE_STATUSES = ("InSync", "Drifted", "Missing", "Unknown")
+TEMPLATE_PATH = re.compile(r"(\.github/pull_request_template\.md|docs/pull_request_template\.md|pull_request_template\.md"
+                           r"|\.github/ISSUE_TEMPLATE/(bug|feature|chore)\.yml)", re.ASCII | re.IGNORECASE)
+TEMPLATE_REASONS = ("base-unavailable", "too-large", "no-required-section")
 PROTECTING_PATHS = (".github/workflows/**", ".github/workflows/*", ".github/**", "**", "**/*")
 MAX_FILES = 50
 MAX_FILE_BYTES = 256 * 1024
@@ -467,6 +474,42 @@ def _caller_ok(c):
             and _pin_ok(c) and _inputs_ok(c) and _permissions_ok(c.get("permissions")))
 
 
+def clean_templates(value):
+    """What the newest trusted review record says about the template files: a state (in-sync, drifted, missing, unknown,
+    not-used, or none when no record has a result) and at most 6 files, each of a fixed form."""
+    value = value if isinstance(value, dict) else {}
+    files = []
+    for entry in value.get("files") if isinstance(value.get("files"), list) else []:
+        entry = entry if isinstance(entry, dict) else {}
+        path = entry.get("path") if isinstance(entry.get("path"), str) and TEMPLATE_PATH.fullmatch(entry["path"]) else None
+        if path and len(files) < 6 and path not in [f["path"] for f in files]:
+            files.append({"path": path, "source": "repo-file" if entry.get("source") == "repo-file" else "policy",
+                          "status": entry.get("status") if entry.get("status") in TEMPLATE_STATUSES else "Unknown",
+                          "reason": entry.get("reason") if entry.get("reason") in TEMPLATE_REASONS else None})
+    return {"state": value.get("state") if value.get("state") in TEMPLATE_STATES else "none", "files": files}
+
+
+def controls_version(setup):
+    """The release tag that the controls caller passes as `eip-version`, or None when no caller of the controls workflow
+    passes one in the tag form (an expression is not read). Without it the controls box that writes the template files is
+    not offered."""
+    for caller in (setup or {}).get("callers") or []:
+        if caller["workflow"] == CONTROLS_WORKFLOW_FILE and isinstance(caller.get("eipVersion"), str) \
+                and TAG.fullmatch(caller["eipVersion"]):
+            return caller["eipVersion"]
+    return None
+
+
+def templates_state(record):
+    """The template state of one projected review record (see eip-dashboard-issue.py project), or the none state."""
+    templates = (record or {}).get("templates")
+    if not isinstance(templates, dict):
+        return {"state": "none", "files": []}
+    status = {"InSync": "in-sync", "Drifted": "drifted", "Missing": "missing", "Unknown": "unknown",
+              "NotUsed": "not-used"}.get(templates.get("status"), "none")
+    return clean_templates({"state": status, "files": templates.get("files")})
+
+
 def clean_setup(value):
     """The setup part with values of a fixed form only, or None when it is missing or not an object."""
     if not isinstance(value, dict):
@@ -492,7 +535,8 @@ def clean_setup(value):
     def count(name):
         v = value.get(name)
         return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10 ** 6 else 0
-    return {"callers": [c for c in (value.get("callers") or [])[:MAX_FILES * 10] if _caller_ok(c)]
+    return {"templates": clean_templates(value.get("templates")),
+            "callers": [c for c in (value.get("callers") or [])[:MAX_FILES * 10] if _caller_ok(c)]
             if isinstance(value.get("callers"), list) else [],
             "workflowsError": "listing-failed" if value.get("workflowsError") else None,
             "filesRead": count("filesRead"), "filesUnreadable": count("filesUnreadable"),
@@ -699,9 +743,61 @@ def _check_workflow_protection(setup, days):
     return "unknown", ["the push rulesets could not be read"]
 
 
+TEMPLATE_REASON_WORDS = {
+    "base-unavailable": "the base commit was not in the review's checkout, so the file could not be read",
+    "too-large": "the file is over 512 KB",
+    "no-required-section": "the repository's own template has no required section"}
+BOX = 'Write the PR template and issue forms'
+
+
+def _template_fix(setup, policy_files, own_files):
+    """What to do about differing template files, in plain words; the box is named only when it is offered."""
+    parts = []
+    if policy_files:
+        if controls_version(setup):
+            parts.append('tick "%s" in the EIP dashboard controls issue to open a pull request that writes %s' % (
+                BOX, "it" if len(policy_files) == 1 else "them"))
+        else:
+            parts.append('add `eip-version: <the release tag of your EIP pin>` to the controls caller to get the box "%s", '
+                         "or run `ReviewHost --render-templates` and open a pull request by hand" % BOX)
+    if own_files:
+        parts.append("EIP never writes the repository's own pull request template (`templates.pullRequest.source: "
+                     "repo-file`; the box refuses it with the reason code `templates-repo-file`), so add or fix that "
+                     "file by pull request")
+    return "; ".join(parts)
+
+
+def _check_templates(setup, days):
+    templates = setup["templates"]
+    state, files = templates["state"], templates["files"]
+    if state == "in-sync":
+        return "pass", ["the pull request template and the issue forms match the `templates` policy section, as the newest "
+                        "review record says"]
+    if state in ("drifted", "missing"):
+        policy_files = [f for f in files if f["source"] == "policy" and f["status"] in ("Drifted", "Missing")]
+        own_files = [f for f in files if f["source"] == "repo-file" and f["status"] in ("Drifted", "Missing")]
+        words = ["`%s` %s" % (f["path"], "is missing" if f["status"] == "Missing" else "differs from the policy")
+                 for f in policy_files]
+        words += ["the repository's own template `%s` %s" % (f["path"], "is missing" if f["status"] == "Missing"
+                                                              else "has no required section or is too large")
+                  for f in own_files]
+        head = "the files that the `templates` policy section manages differ from it" + (
+            ": " + ", ".join(words) if words else "")
+        return "fail", [head, _template_fix(setup, policy_files, own_files) or
+                        "change the `templates` policy section or the files so that they agree"]
+    if state == "unknown":
+        reasons = sorted({TEMPLATE_REASON_WORDS[f["reason"]] for f in files if f["reason"]})
+        return "unknown", ["the newest review could not compare the files with the policy" + (
+            " (%s)" % "; ".join(reasons) if reasons else "")]
+    if state == "not-used":
+        return "not-used", ["the policy has no `templates` section, so no files are compared"]
+    return "unknown", ["no review record that was read carries a template result, for example because no review ran or the "
+                       "reviews run an EIP release that does not report it"]
+
+
 CHECKS = (("pins", _check_pins), ("same-release", _check_same_release),
           ("review-permissions", _check_review_permissions), ("baseline", _check_baseline),
-          ("workflow-protection", _check_workflow_protection))
+          ("workflow-protection", _check_workflow_protection), ("templates", _check_templates))
 
 
 AFFECTED_BY_UNPARSED = ("pins", "same-release", "review-permissions", "baseline")
@@ -732,7 +828,8 @@ CHECK_TITLES = {
     "same-release": "Every EIP workflow call pins the same release",
     "review-permissions": "The review caller grants the template's permissions",
     "baseline": "A baseline is published",
-    "workflow-protection": "Workflow files are protected by a push ruleset"}
+    "workflow-protection": "Workflow files are protected by a push ruleset",
+    "templates": "PR template and issue forms match the policy"}
 STATUS_WORDS = {"pass": "pass", "fail": "**fail**", "unknown": "unknown (could not be checked)", "not-used": "not used"}
 REASON_WORDS = {
     "releases-unreadable": "the EIP releases could not be read (for example from a private mirror)",
@@ -743,8 +840,11 @@ REASON_WORDS = {
 
 
 class Links:
-    def __init__(self, server, eip_repository, eip_ref):
+    def __init__(self, server, eip_repository, eip_ref, repository=None):
         self.base = "%s/%s" % (server, eip_repository)
+        # The controls issue is found by its label, so the link works before the issue exists or is renumbered.
+        self.controls_issue = ("%s/%s/issues?q=is%%3Aissue+is%%3Aopen+label%%3Aeip-dashboard-controls" % (server, repository)
+                               if repository else None)
         self.docs = "%s/blob/%s/docs/dashboard-issue.md" % (self.base, eip_ref)
 
     def release(self, version):
@@ -783,7 +883,12 @@ def needs_you_items(setup, days, links):
     if cur["state"] == "minor" or (cur["state"] == "patch" and cur["security"]):
         items.append(currency_line(cur, links))
     for check in checks(setup, days):
-        if check["status"] == "fail":
+        if check["status"] == "fail" and check["id"] == "templates":
+            items.append("Setup check failed: %s. %s; %s. [What this check means](%s#setup-checks)%s" % (
+                CHECK_TITLES[check["id"]], check["details"][0][0].upper() + check["details"][0][1:], check["details"][1],
+                links.docs, " Open the [controls issue](%s)." % links.controls_issue if links.controls_issue
+                and controls_version(setup) else ""))
+        elif check["status"] == "fail":
             items.append("Setup check failed: %s. %s. [What this check means](%s#setup-checks)" % (
                 CHECK_TITLES[check["id"]], check["details"][0][0].upper() + check["details"][0][1:], links.docs))
     return items

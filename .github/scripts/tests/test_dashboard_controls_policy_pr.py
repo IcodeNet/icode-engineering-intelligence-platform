@@ -348,7 +348,7 @@ class PolicyPullTests(unittest.TestCase):
         self.assertEqual(changed, [("  enabled: false", "  enabled: true")])
         record = json.loads(files[".github/eip/controls/ai-enabled-on-5150.json"])
         validate_record(self, record)
-        self.assertEqual(record, {"schema": "eip-controls-record", "schemaVersion": "1.0", "control": "ai-enabled",
+        self.assertEqual(record, {"schema": "eip-controls-record", "schemaVersion": "1.1", "control": "ai-enabled",
                                   "target": "on", "setting": "ai.enabled", "value": True,
                                   "policyFile": ".github/eip/policy.yml", "tickedBy": "acme-dev", "issue": 7,
                                   "run": 5150, "baseCommit": HEAD, "date": DAY})

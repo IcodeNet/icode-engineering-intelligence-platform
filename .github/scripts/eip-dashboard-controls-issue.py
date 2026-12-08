@@ -465,6 +465,16 @@ def status_issue(url):
     return int(match.group(1)) if match else None
 
 
+def templates_facts(records, env):
+    """The `templates` facts: the release tag the controls caller passes as `eip-version` and what the newest review record
+    says about the template files. The controls workflow knows its own input (EIP_CONTROLS_VERSION) and reads no review
+    record; the dashboard rebuild reads the tag from the controls caller's file and the state from the newest record."""
+    setup = setup_checks.clean_setup((records or {}).get("setup"))
+    version = env.get("EIP_CONTROLS_VERSION") or (setup_checks.controls_version(setup) if setup else None)
+    state = setup["templates"] if setup else {"state": "none", "files": []}
+    return {"version": version, "state": state["state"], "files": state["files"]}
+
+
 def collect(gh, env, records, with_layers=False):
     """The facts document. Nothing here fails the run: what cannot be read is unknown, and unknown offers no box.
     with_layers adds the EIP base and organisation policy layers, for the act job only (see _layers)."""
@@ -476,7 +486,8 @@ def collect(gh, env, records, with_layers=False):
              "eipDocs": {"repository": eip_repository, "ref": env.get("EIP_REF")},
              "actions": {"acting": acting(records), "reviewDispatch": False, "publishBaseline": False, "appToken": False,
                          "latestRelease": latest, "pinnedRelease": pinned},
-             "policy": unreadable_policy(None, {}, "no-review-caller"), "secrets": [], "head": None}
+             "policy": unreadable_policy(None, {}, "no-review-caller"), "secrets": [], "head": None,
+             "templates": templates_facts(records, env)}
     try:
         data = gh.get_json("repos/%s/branches/%s" % (repo, urllib.parse.quote(branch, safe="")))
         head = data["commit"]["sha"]
@@ -582,7 +593,8 @@ def main(argv=None, env=None, gh=None):
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("collect")
     c.add_argument("--records", help="the records document that collect of eip-dashboard-issue.py wrote; the act "
-                                     "workflow passes none, because the boxes it checks do not depend on it")
+                                     "workflow passes none: the one box that depends on it, the templates box, is "
+                                     "checked there against the files themselves")
     c.add_argument("--out", required=True)
     c.add_argument("--with-layers", action="store_true",
                    help="also write the EIP base and organisation policy layers, for the act job's check of a setting "

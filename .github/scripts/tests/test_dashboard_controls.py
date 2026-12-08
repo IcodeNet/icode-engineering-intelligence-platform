@@ -335,6 +335,86 @@ class BodyTests(unittest.TestCase):
         self.assertLess(len(ctl.render_body(clean).encode("utf-8")), ctl.MAX_BYTES)
 
 
+PR_TEMPLATE = ".github/pull_request_template.md"
+
+
+def templates(state, version="v1.9.0", *files):
+    return {"version": version, "state": state, "files": [
+        {"path": path, "source": source, "status": status, "reason": None} for path, source, status in files]}
+
+
+class TemplatesBoxTests(unittest.TestCase):
+    """The box "Write the PR template and issue forms" (templates-sync): offered only on drift and only with eip-version."""
+
+    def test_offered_on_drift_and_missing_only(self):
+        for state in ("drifted", "missing"):
+            clean = facts(templates=templates(state, "v1.9.0", (PR_TEMPLATE, "policy", "Drifted")))
+            self.assertIn("templates-sync", ids(clean), state)
+        for state in ("in-sync", "unknown", "not-used", "none"):
+            self.assertNotIn("templates-sync", ids(facts(templates=templates(state))), state)
+
+    def test_not_offered_without_eip_version(self):
+        for version in (None, "1.9.0", "v1.9", "${{ inputs.v }}", "v1.9.0; rm"):
+            clean = facts(templates=templates("drifted", version))
+            self.assertNotIn("templates-sync", ids(clean), version)
+        self.assertNotIn("templates-sync", ids(facts()))  # no templates facts at all
+
+    def test_the_box_sits_after_the_baseline_box_and_has_the_plain_title(self):
+        clean = facts(templates=templates("missing"))
+        order = ids(clean)
+        self.assertEqual(order.index("templates-sync"), order.index("refresh-baseline") + 1)
+        text = dict(ctl.controls(clean))["templates-sync"]
+        self.assertTrue(text.startswith("Write the PR template and issue forms: "))
+        self.assertIn("never written", text)
+        self.assertEqual(ctl.ACTION_TITLES["templates-sync"], "Write the PR template and issue forms")
+
+    def test_the_settings_say_why_it_is_not_offered(self):
+        self.assertIn("because the controls caller does not pass the `eip-version` input",
+                      ctl.render_body(facts(templates=templates("drifted", None))))
+        self.assertIn("at least one file differs", ctl.render_body(facts(templates=templates("drifted"))))
+        self.assertIn("is offered.", ctl.render_body(facts(templates=templates("drifted"))))
+
+    def test_tamper_check_accepts_the_list_with_the_box_when_the_caller_passes_eip_version(self):
+        # the rebuild saw drift and drew the box; the controls workflow reads no record and sees "none"
+        drawn = ctl.render_body(facts(templates=templates("drifted")))
+        workflow_facts = facts(templates=templates("none"))
+        self.assertIsNone(ctl.tamper_check(drawn, tick(drawn, "templates-sync"), workflow_facts))
+        workflows, setting, code = ctl.newly_ticked(drawn, tick(drawn, "templates-sync"), workflow_facts)
+        self.assertEqual((workflows, setting, code), (["templates-sync"], None, None))
+        # and the list without it, drawn when the files agree
+        quiet = ctl.render_body(facts(templates=templates("in-sync")))
+        self.assertIsNone(ctl.tamper_check(quiet, quiet, workflow_facts))
+
+    def test_tamper_check_refuses_a_forged_box_without_eip_version(self):
+        drawn = ctl.render_body(facts(templates=templates("drifted")))
+        no_version = facts(templates=templates("none", None))
+        self.assertEqual(ctl.tamper_check(drawn, tick(drawn, "templates-sync"), no_version), "block-mismatch-before")
+        quiet = ctl.render_body(no_version)
+        forged = quiet.replace(ctl.BLOCK_END, ctl.control_line("templates-sync", ctl.TEMPLATES_TEXT, True) + "\n" + ctl.BLOCK_END)
+        self.assertEqual(ctl.tamper_check(quiet, forged, no_version), "block-mismatch-after")
+
+    def test_tamper_check_refuses_the_box_with_other_text_or_place(self):
+        drawn = ctl.render_body(facts(templates=templates("drifted")))
+        workflow_facts = facts(templates=templates("none"))
+        relabelled = drawn.replace("Write the PR template and issue forms: opens", "Write every file: opens")
+        self.assertEqual(ctl.tamper_check(drawn, tick(relabelled, "templates-sync"), workflow_facts), "block-mismatch-after")
+        self.assertEqual(ctl.tamper_check(drawn, drawn.replace(ctl.BLOCK_END, ctl.control_line("templates-sync", ctl.TEMPLATES_TEXT)
+                                                              + "\n" + ctl.BLOCK_END), workflow_facts), "block-mismatch-after")
+
+    def test_a_box_that_is_not_in_the_list_does_not_count_as_ticked(self):
+        quiet = ctl.render_body(facts(templates=templates("none", None)))
+        self.assertEqual(ctl.newly_ticked(quiet, quiet, facts(templates=templates("none", None))), ([], None, None))
+
+    def test_facts_keep_values_of_a_fixed_form_only(self):
+        clean = ctl.clean_templates({"version": "v1.9.0", "state": "drifted", "files": [
+            {"path": "../etc/passwd"}, {"path": PR_TEMPLATE, "source": "x", "status": "bad", "reason": "a b"}] + [
+            {"path": ".github/ISSUE_TEMPLATE/bug.yml"}] * 3})
+        self.assertEqual(clean, {"version": "v1.9.0", "state": "drifted", "files": [
+            {"path": PR_TEMPLATE, "source": "policy", "status": "Unknown", "reason": None},
+            {"path": ".github/ISSUE_TEMPLATE/bug.yml", "source": "policy", "status": "Unknown", "reason": None}]})
+        self.assertEqual(ctl.clean_templates("x"), {"version": None, "state": "none", "files": []})
+
+
 class TamperTests(unittest.TestCase):
     def setUp(self):
         self.facts = facts()
