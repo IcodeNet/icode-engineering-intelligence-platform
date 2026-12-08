@@ -1102,10 +1102,10 @@ templates:
 | Key | Meaning | Limits and default |
 |-----|---------|--------------------|
 | `pullRequest.source` | `policy`: EIP writes the template from these keys. `repo-file`: the repository's own file at `path` is the definition, and EIP never writes it | Default `policy` |
-| `pullRequest.path` | Where the template lives, relative to the repository root. Only the three places where GitHub reads a single pull request template are accepted: `.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md` in the root (letter case ignored) | Default `.github/pull_request_template.md`; see [Paths that are refused](#paths-that-are-refused) |
+| `pullRequest.path` | Where the template lives, relative to the repository root. Only the three places where GitHub reads a single pull request template are accepted: `.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md` in the root. Letter case is ignored, and EIP always uses the spelling of this list, so `.GITHUB/PULL_REQUEST_TEMPLATE.md` becomes `.github/pull_request_template.md` | Default `.github/pull_request_template.md`; see [Paths that are refused](#paths-that-are-refused) |
 | `pullRequest.sections` | The sections, in order. Each has a `heading` (written as `## <heading>`), `required` (default `true`), an optional `hint`, an optional `placeholder` and optional `checkboxes` | At most 20 sections; a heading at most 80 characters and used once; a hint or placeholder at most 300 characters on one line; at most 20 checkboxes of 200 characters. Default: Summary, Scope and Testing (required) and Checklist (optional) |
 | `issueForms.enabled` | Write the issue forms | Default `false` |
-| `issueForms.directory` | Where the forms go | Only `.github/ISSUE_TEMPLATE`, the folder where GitHub reads issue forms (letter case ignored); it is the default |
+| `issueForms.directory` | Where the forms go | Only `.github/ISSUE_TEMPLATE`, the folder where GitHub reads issue forms (letter case ignored, and EIP always writes this spelling); it is the default |
 | `issueForms.forms` | Which built-in forms | Any of `bug`, `feature`, `chore`; default all three |
 | `areas` | Area name to path globs, with the glob syntax of [custom rules](#custom-rules): `**` matches any number of folders, `*` and `?` stay inside one folder | At most 50 areas of 20 globs each; a name has 1 to 40 letters, digits and hyphens and starts with a letter or digit. `none` is not allowed, as a precaution: GitHub writes "None" into the issue body for a field nobody answered, so an area called none could not be told apart from no answer |
 
@@ -1127,7 +1127,8 @@ EIP writes only these three names and never deletes another file in the director
 
 `path` and `directory` come from the policy, and the policy can come from a pull request, so before EIP writes a file or runs `git show`, it checks them. A path is refused, with an Info `EIP-Config` note, when it:
 
-- is not one of the places GitHub reads the file: for `path`, `.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md`; for `directory`, `.github/ISSUE_TEMPLATE` (letter case ignored in both);
+- is not one of the places GitHub reads the file: for `path`, `.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md`; for `directory`, `.github/ISSUE_TEMPLATE` (letter case ignored in both; EIP then uses the spelling shown here);
+- holds a character outside ASCII (plain English letters, digits and punctuation) in `path` or `directory`, such as the long s (`ſ`), which could pass for a letter of one of those places;
 - has a `.git` segment (git's own data) or is under `.github/workflows/` (the workflows GitHub Actions runs), letter case ignored;
 - starts with `-`, so git could read it as an option;
 - contains `..`, which could lead outside the repository;
@@ -1141,7 +1142,7 @@ A refused `path` means the template is neither written nor read; a refused `dire
 
 ### Text that could change the template's structure
 
-A heading, hint, placeholder or checkbox that holds `<!--` or `-->` (the marks that open and close an HTML comment, which could hide the rest of the template) is left out with a note, and so is a placeholder that starts with `#` (a heading), a code fence (```` ``` ```` or `~~~`) or a checkbox (`- [ ]`). A section whose heading is left out is left out whole.
+A heading, hint, placeholder or checkbox that holds `<!--` or `-->` (the marks that open and close an HTML comment, which could hide the rest of the template) is left out with a note, and so is a placeholder that starts with `#` (a heading), a code fence (```` ``` ```` or `~~~`), `<` (which opens an HTML block such as `<pre>` or `<script>`) or a checkbox, with a bullet (`- [ ]`) or a number (`1. [ ]`). A section whose heading is left out is left out whole.
 
 Every other value that cannot be used (an unknown `source`, a repeated heading, an area name that is not allowed) is also an Info `EIP-Config` note, which never blocks a merge, and the value is left out or its default applies.
 

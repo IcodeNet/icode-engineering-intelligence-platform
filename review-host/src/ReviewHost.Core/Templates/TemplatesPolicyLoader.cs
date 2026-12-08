@@ -178,7 +178,7 @@ public static class TemplatesPolicyLoader
         }
         if (key == "placeholder" && StartsABlock(text))
         {
-            warnings.Add($"{loc}.placeholder: starts with '#', a code fence (``` or ~~~) or a checkbox ('- [ ]'), so it would change the template's structure instead of being example text; ignored");
+            warnings.Add($"{loc}.placeholder: starts with '#', a code fence (``` or ~~~), '<' (an HTML block such as <pre>) or a checkbox ('- [ ]' or '1. [ ]'), so it would change the template's structure instead of being example text; ignored");
             return null;
         }
         return text;
@@ -296,16 +296,30 @@ public static class TemplatesPolicyLoader
         text.Contains("<!--", StringComparison.Ordinal) || text.Contains("-->", StringComparison.Ordinal);
 
     /// <summary>
-    /// True when a placeholder starts a Markdown block that would change the template's structure: a heading (<c>#</c>), a code fence (<c>```</c> or <c>~~~</c>)
-    /// or a checkbox (<c>- [ ]</c>, also with <c>*</c> or <c>+</c>, ticked or not).
+    /// True when a placeholder starts a Markdown block that would change the template's structure: a heading (<c>#</c>), a code fence (<c>```</c> or <c>~~~</c>),
+    /// an HTML block (<c>&lt;</c>, for example <c>&lt;pre&gt;</c> or <c>&lt;script&gt;</c>), or a checkbox: a bullet one (<c>- [ ]</c>, also with <c>*</c> or
+    /// <c>+</c>) or a numbered one (<c>1. [ ]</c> or <c>1) [ ]</c>), ticked or not.
     /// </summary>
-    private static bool StartsABlock(string text) =>
+    internal static bool StartsABlock(string text) =>
         text.StartsWith('#')
+        || text.StartsWith('<')
         || text.StartsWith("```", StringComparison.Ordinal)
         || text.StartsWith("~~~", StringComparison.Ordinal)
-        || CheckboxStart.IsMatch(text);
+        || IsMatch(CheckboxStart, text);
 
-    private static readonly Regex CheckboxStart = new(@"^[-*+]\s*\[[ xX]?\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex CheckboxStart = new(@"^([-*+]|[0-9]{1,9}[.)])\s*\[[ xX]?\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static bool IsMatch(Regex regex, string text)
+    {
+        try
+        {
+            return regex.IsMatch(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true; // refuse what could not be checked
+        }
+    }
 
     /// <summary>One line of text: unsafe characters removed, line breaks folded to spaces, trimmed.</summary>
     private static string CleanLine(string? value) => TextNormaliser.StripUnsafeCharacters(value).Trim();
@@ -368,27 +382,56 @@ public static class TemplatePaths
         return null;
     }
 
-    /// <summary><see cref="Check"/>, and the path must be one of <see cref="PullRequestLocations"/>.</summary>
+    /// <summary>
+    /// <see cref="Check"/>, and the path must be one of <see cref="PullRequestLocations"/>, letter case ignored. The path must be ASCII, so a lookalike letter
+    /// such as the long s (U+017F, which upper-cases to S) cannot match. <paramref name="cleaned"/> is the entry of <see cref="PullRequestLocations"/> in its own
+    /// spelling, for example <c>.github/pull_request_template.md</c> for <c>.GITHUB/PULL_REQUEST_TEMPLATE.md</c>, so EIP always writes and reads that spelling.
+    /// </summary>
     public static string? CheckPullRequestPath(string? raw, out string cleaned)
     {
         if (Check(raw, out cleaned) is { } problem)
             return problem;
-        if (IsPullRequestLocation(cleaned))
+        if (NonAsciiProblem(cleaned) is { } nonAscii)
+        {
+            cleaned = "";
+            return nonAscii;
+        }
+        if (PullRequestLocations.FirstOrDefault(location => string.Equals(location, cleaned, StringComparison.OrdinalIgnoreCase)) is { } canonical)
+        {
+            cleaned = canonical;
             return null;
+        }
         cleaned = "";
         return "GitHub reads a pull request template only at .github/pull_request_template.md, docs/pull_request_template.md or pull_request_template.md in the repository root";
     }
 
-    /// <summary><see cref="Check"/>, and the folder must be <see cref="IssueFormsLocation"/>.</summary>
+    /// <summary>
+    /// <see cref="Check"/>, and the folder must be <see cref="IssueFormsLocation"/>, letter case ignored and ASCII only. <paramref name="cleaned"/> is
+    /// <see cref="IssueFormsLocation"/> in its own spelling, <c>.github/ISSUE_TEMPLATE</c>.
+    /// </summary>
     public static string? CheckIssueFormsDirectory(string? raw, out string cleaned)
     {
         if (Check(raw, out cleaned) is { } problem)
             return problem;
+        if (NonAsciiProblem(cleaned) is { } nonAscii)
+        {
+            cleaned = "";
+            return nonAscii;
+        }
         if (string.Equals(cleaned, IssueFormsLocation, StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = IssueFormsLocation;
             return null;
+        }
         cleaned = "";
         return "GitHub reads issue forms only from .github/ISSUE_TEMPLATE";
     }
+
+    /// <summary>The reason a path with a character outside ASCII is refused, or null when every character is ASCII.</summary>
+    private static string? NonAsciiProblem(string path) =>
+        path.All(char.IsAscii)
+            ? null
+            : "it holds a character outside ASCII (plain English letters, digits and punctuation), such as the long s (ſ), which could pass for a letter of GitHub's path";
 
     /// <summary>True when <paramref name="path"/> is one of <see cref="PullRequestLocations"/>, letter case ignored.</summary>
     public static bool IsPullRequestLocation(string path) => PullRequestLocations.Contains(path, StringComparer.OrdinalIgnoreCase);
