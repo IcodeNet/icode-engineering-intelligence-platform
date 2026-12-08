@@ -396,7 +396,8 @@ public static class TemplatePaths
             cleaned = "";
             return nonAscii;
         }
-        if (PullRequestLocations.FirstOrDefault(location => string.Equals(location, cleaned, StringComparison.OrdinalIgnoreCase)) is { } canonical)
+        var path = cleaned;
+        if (PullRequestLocations.FirstOrDefault(location => string.Equals(location, path, StringComparison.OrdinalIgnoreCase)) is { } canonical)
         {
             cleaned = canonical;
             return null;
