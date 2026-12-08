@@ -24,10 +24,10 @@ jobs:
   fix-command:
     name: EIP fix command
     if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip fix') }}
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-fix-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.9.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-fix-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.10.0
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
-      eip-version: v1.9.0
+      eip-version: v1.10.0
       artifact-prefix: eip
       # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only the findings artefact of a completed
       # pull_request run of this workflow on the pull request's head commit is read.

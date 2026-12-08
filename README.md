@@ -175,7 +175,7 @@ See [docs/integrations.md](docs/integrations.md).
 
 The [Reporting module](reporting/README.md) holds scheduled reports that run in a target repository and never block a PR:
 
-* **Weekly repo health report** ([reporting/repo-health](reporting/repo-health/README.md)): a reusable workflow, `eip-repo-health.yml`, called from a short caller file ([docs/repo-health-template.yml](docs/repo-health-template.yml)), that opens a GitHub issue each week with a three-sentence headline, two scores (Delivery health and Repo hygiene) each with its 4-week average and direction, at most three recommended actions, then the delivery flow, the blockages, quality and stability (CI pass rate, flaky runs, reverts, new EIP findings), repeated issues and hotspots, the file checks in a folded section at the end (with LICENSE and CODEOWNERS not applicable in a private repository by default), and the week's numbers as JSON, and closes last week's. The 4-week averages and directions, the recommended actions, repeated issues and hotspots, the folded file checks and the not applicable checks need the first release after 1.9.0; until it is out they are listed under Unreleased in the [changelog](CHANGELOG.md).
+* **Weekly repo health report** ([reporting/repo-health](reporting/repo-health/README.md)): a reusable workflow, `eip-repo-health.yml`, called from a short caller file ([docs/repo-health-template.yml](docs/repo-health-template.yml)), that opens a GitHub issue each week with a three-sentence headline, two scores (Delivery health and Repo hygiene) each with its 4-week average and direction, at most three recommended actions, then the delivery flow, the blockages, quality and stability (CI pass rate, flaky runs, reverts, new EIP findings), repeated issues and hotspots, the file checks in a folded section at the end (with LICENSE and CODEOWNERS not applicable in a private repository by default), and the week's numbers as JSON, and closes last week's. The 4-week averages and directions, the recommended actions, repeated issues and hotspots, the folded file checks and the not applicable checks need 1.10.0 or later.
 * **Daily delivery digest** ([reporting/daily-delivery-digest](reporting/daily-delivery-digest/README.md)): PRs merged in the last 24 hours, enriched with Azure DevOps work items and AI summaries for product managers, posted as a Teams Adaptive Card through Power Automate.
 * **Playbook** ([reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md](reporting/WORKFLOWS_POWER_AUTOMATE_TEAMS_PLAYBOOK.md)): how to wire GitHub Actions to Power Automate and Teams.
 
@@ -243,9 +243,9 @@ Branch protection should require this workflow to pass.
 A team that prefers a step to a reusable workflow can use the composite action at the repository root. It runs the verified prebuilt Review Host of a release inside the team's own job and exposes the gate result and artefact paths as outputs; the caller posts the comment and uploads SARIF.
 
 ```yaml
-      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.9.0
+      - uses: IcodeNet/icode-engineering-intelligence-platform@<tag-commit-sha>  # v1.10.0
         with:
-          eip-version: v1.9.0
+          eip-version: v1.10.0
 ```
 
 See [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md#13-use-as-a-step) for the inputs, outputs, permissions and a complete caller example.
@@ -267,6 +267,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 - [docs/roadmap.md](docs/roadmap.md): roadmap phases and candidate capabilities
 - [docs/verification-status.md](docs/verification-status.md): how each capability is verified today, and which paths have no live run
 - [CHANGELOG.md](CHANGELOG.md): what each release adds, changes, secures and fixes
+- [docs/upgrade-to-1.10.md](docs/upgrade-to-1.10.md): what changes for an adopter in release 1.10 (the review result always comes from the Review Host; Actions Runner 2.327.1 or later on self-hosted runners; the merge risk line in the comment; the opt-in pre-merge checks, override, templates, recheck and check runs)
 - [docs/upgrade-to-1.9.md](docs/upgrade-to-1.9.md): what changes for an adopter in release 1.9 (the redesigned repo health report and its four caller permissions, the opt-in dashboard controls issue and controls workflow, version currency and setup checks of the dashboard issue, the "Since last review" block), who must act, and how to pin it
 - [docs/upgrade-to-1.8.md](docs/upgrade-to-1.8.md): what changes for an adopter in release 1.8 (the opt-in AI fix command and EIP dashboard issue, the runs and outcomes views of the dashboard aggregate, the `comment-key`, `sarif-category` and `risk-label` inputs), who must act, and how to pin it
 - [docs/upgrade-to-1.7.md](docs/upgrade-to-1.7.md): what changes for an adopter in release 1.7 (the dashboard record, dashboard aggregate and fleet view, the reusable repo health workflow, the `review-workflow` input of the `/eip` commands), who must act, and how to pin it

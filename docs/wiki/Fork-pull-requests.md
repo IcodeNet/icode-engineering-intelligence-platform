@@ -52,7 +52,7 @@ concurrency:
 jobs:
   publish:
     name: EIP publish fork comment
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-publish-fork-comment.yml@0123456789abcdef0123456789abcdef01234567 # v1.9.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-publish-fork-comment.yml@0123456789abcdef0123456789abcdef01234567 # v1.10.0
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
       artifact-prefix: eip

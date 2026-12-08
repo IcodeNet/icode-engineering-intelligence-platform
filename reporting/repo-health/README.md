@@ -8,7 +8,7 @@ To keep one living issue that is edited in place instead of a new issue each wee
 
 ## Set up in two minutes
 
-The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality and stability sections and the two scores need 1.9.0 or later, whose workflow asks for the four permissions below. The [weekly trends](#weekly-trends), the [recommended actions](#recommended-actions), [repeated issues and hotspots](#repeated-issues-and-hotspots), the folded Repo hygiene section and the `not-applicable` input need the first release after 1.9.0; until it is out they are listed under Unreleased in the [changelog](../../CHANGELOG.md). With 1.9.0, leave `not-applicable` out: GitHub refuses a call that passes an input the called workflow does not have.
+The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality and stability sections and the two scores need 1.9.0 or later, whose workflow asks for the four permissions below. The [weekly trends](#weekly-trends), the [recommended actions](#recommended-actions), [repeated issues and hotspots](#repeated-issues-and-hotspots), the folded Repo hygiene section and the `not-applicable` input need 1.10.0 or later. With 1.9.0, leave `not-applicable` out: GitHub refuses a call that passes an input the called workflow does not have.
 
 1. Copy [`docs/repo-health-template.yml`](../../docs/repo-health-template.yml) into your repository as `.github/workflows/repo-health.yml`:
 
@@ -24,18 +24,18 @@ The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality 
      contents: read      # check out the repository
      pull-requests: read # read pull requests for the delivery flow and blockages
      actions: read       # read workflow runs and EIP review results: CI pass rate, flaky runs, findings
-     issues: write       # create the label, open this week's issue, close last week's (the first release after 1.9.0 also reads earlier reports for the trends)
+     issues: write       # create the label, open this week's issue, close last week's (1.10.0 and later also read earlier reports for the trends)
 
    jobs:
      repo-health:
-       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.9.0
+       uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.10.0
        with:
          eip-ref: <sha>
    ```
 
-2. Pin the release. Open the [Releases page](https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases), take the tag of the latest release (for example `v1.9.0`), and get its commit SHA:
+2. Pin the release. Open the [Releases page](https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases), take the tag of the latest release (for example `v1.10.0`), and get its commit SHA:
 
-       gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.9.0 --jq .object.sha
+       gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.10.0 --jq .object.sha
 
    EIP release tags point straight at their commit, so this prints the 40-character commit SHA. Put that SHA in place of both `<sha>` (after `@` on the `uses:` line and in `eip-ref`), and, when you pin a later release than the one in the comment, put its tag in the comment. Both `<sha>` values must be the same.
 3. Commit and push to the default branch.
@@ -437,7 +437,7 @@ Every input except `eip-ref` is optional.
 | `stuck-after-days` | `5` | An open pull request older than this many days is listed as stuck, and so is a dependency update. A whole number from 1 to 90. |
 | `review-verdict-pattern` | empty | Advanced: a regular expression with a group named `verdict` that makes a pull request comment count as a review. Empty uses the built-in pattern; see [Review rule](#review-rule). A slow pattern can hold the job until it times out. |
 | `exclude-author-reviews` | `false` | Leave out reviews and verdict comments from the pull request author's own account. |
-| `not-applicable` | `default` | Which file checks are [not applicable](#not-applicable-checks), so they neither count nor cost points in Repo hygiene: `default` (LICENSE and CODEOWNERS in a private repository), `none`, or check ids from the fixed list, separated by commas, for example `license,codeowners`. Any other value stops the report job. Used by the built-in generator only. Needs the first release after 1.9.0; with 1.9.0, leave it out, because GitHub refuses a call that passes an input the called workflow does not have. |
+| `not-applicable` | `default` | Which file checks are [not applicable](#not-applicable-checks), so they neither count nor cost points in Repo hygiene: `default` (LICENSE and CODEOWNERS in a private repository), `none`, or check ids from the fixed list, separated by commas, for example `license,codeowners`. Any other value stops the report job. Used by the built-in generator only. Needs 1.10.0 or later; with 1.9.0, leave it out, because GitHub refuses a call that passes an input the called workflow does not have. |
 | `review-artifact-prefix` | `eip` | The `artifact-prefix` of your EIP review workflow. The report reads the `<prefix>-run-summary` artefacts for the new EIP findings and the `<prefix>-baseline` artefacts for the findings fixed on the default branch; see [Quality and stability](#quality-and-stability). 1 to 80 letters, digits, `.`, `_` or `-`. |
 | `dry-run` | `false` | Build the report and write it to the job summary, and upload it with the week's numbers as the `repo-health-report` artefact, instead of opening an issue. Runs whose event is not `schedule` or `workflow_dispatch` are always dry runs. |
 
@@ -489,7 +489,7 @@ To run the built-in generator locally:
       [--history /tmp/history.json] [--issue-label repo-health] [--stuck-after-days N] [--exclude-author-reviews] \
       [--not-applicable SETTING]
 
-`--api-budget N` is the most GitHub REST API calls that `collect` makes in one run. The default is 400 (300 in 1.9.0; 400 needs the first release after 1.9.0). A value under 10 is raised to 10 and a value over 900 is lowered to 900; both limits are set in [`delivery_flow.py`](delivery_flow.py). When the budget runs out, the report says which numbers are incomplete (see the codes that end in `budget` under [Incomplete codes](../../docs/repo-health-week.md#incomplete-codes)).
+`--api-budget N` is the most GitHub REST API calls that `collect` makes in one run. The default is 400 (300 in 1.9.0; 400 from 1.10.0). A value under 10 is raised to 10 and a value over 900 is lowered to 900; both limits are set in [`delivery_flow.py`](delivery_flow.py). When the budget runs out, the report says which numbers are incomplete (see the codes that end in `budget` under [Incomplete codes](../../docs/repo-health-week.md#incomplete-codes)).
 
 ### Sample output
 

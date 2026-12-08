@@ -2,9 +2,11 @@
 
 All notable changes to the iCode Engineering Intelligence Platform (EIP) are listed here, newest version first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versions follow [semantic versioning](https://semver.org/spec/v2.0.0.html), except that a minor release can include breaking changes, which its upgrade page lists.
 
-Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.9](docs/upgrade-to-1.9.md) (and [Upgrade to 1.8](docs/upgrade-to-1.8.md), [Upgrade to 1.7](docs/upgrade-to-1.7.md), [Upgrade to 1.6](docs/upgrade-to-1.6.md), [Upgrade to 1.5](docs/upgrade-to-1.5.md), [Upgrade to 1.4](docs/upgrade-to-1.4.md), [Upgrade to 1.3](docs/upgrade-to-1.3.md) and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the releases before it).
+Each release is published at <https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases>. For what an adopter must or may change, read [Upgrade to 1.10](docs/upgrade-to-1.10.md) (and [Upgrade to 1.9](docs/upgrade-to-1.9.md), [Upgrade to 1.8](docs/upgrade-to-1.8.md), [Upgrade to 1.7](docs/upgrade-to-1.7.md), [Upgrade to 1.6](docs/upgrade-to-1.6.md), [Upgrade to 1.5](docs/upgrade-to-1.5.md), [Upgrade to 1.4](docs/upgrade-to-1.4.md), [Upgrade to 1.3](docs/upgrade-to-1.3.md) and [Upgrade to 1.2](docs/upgrade-to-1.2.md) for the releases before it).
 
 ## [Unreleased]
+
+## [1.10.0]
 
 ### Added
 

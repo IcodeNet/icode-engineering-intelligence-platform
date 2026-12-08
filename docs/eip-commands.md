@@ -114,16 +114,16 @@ A **fork** is a copy of the repository owned by someone else; a pull request fro
 
 The command is off until a repository adds its own caller workflow. It is a separate workflow from the one that answers `/eip dismiss`, `/eip accept` and `/eip explain` so that adding it never changes what the existing callers need.
 
-1. Copy the template below to `.github/workflows/eip-recheck-command.yml` in the repository, replace the placeholder commit SHA in `uses:` and `eip-ref` with the full commit SHA of an EIP release tag, and put the tag in the comment. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml. The file is also in the repository as [recheck-command-template.yml](recheck-command-template.yml).
+1. Copy the template below to `.github/workflows/eip-recheck-command.yml` in the repository, replace the placeholder commit SHA in `uses:` and `eip-ref` with the full commit SHA of an EIP release tag, and put the tag in the comment. Needs 1.10.0 or later: 1.9.0 has no eip-recheck-command.yml. The file is also in the repository as [recheck-command-template.yml](recheck-command-template.yml).
 2. Keep `review-workflow` at the path of the caller workflow that runs the EIP review in this repository (`.github/workflows/eip-review.yml` in [the workflow template](workflow-template.yml)). Only a run of that workflow is ever started again.
-3. Use the reusable review workflow, `eip-pr-review.yml`, in that caller, at a release that includes the rerun step. Needs the first release after 1.9.0 (or any release after it): 1.9.0 does not have the rerun step. The [composite action](cross-repo-consumption.md#13-use-as-a-step) keeps the title and description of the first run when it is run again, so a recheck there reviews the same text again; push a commit, or use the reusable workflow, to see an edit.
+3. Use the reusable review workflow, `eip-pr-review.yml`, in that caller, at a release that includes the rerun step. Needs 1.10.0 or later: 1.9.0 does not have the rerun step. The [composite action](cross-repo-consumption.md#13-use-as-a-step) keeps the title and description of the first run when it is run again, so a recheck there reviews the same text again; push a commit, or use the reusable workflow, to see an edit.
 4. Nothing else is needed: no secret, no setting, no policy key. The permissions the template grants are explained below.
 
 ```yaml
 name: EIP Recheck Command
 
 # Copy to .github/workflows/eip-recheck-command.yml in your repository. Replace the placeholder commit SHA in uses: and eip-ref
-# with the full commit SHA of an EIP release tag, and put the tag in the comment. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml.
+# with the full commit SHA of an EIP release tag, and put the tag in the comment. Needs 1.10.0 or later: 1.9.0 has no eip-recheck-command.yml.
 # See docs/eip-commands.md. This caller is separate from the baseline command caller: it is the only place that grants actions: write.
 on:
   issue_comment:
@@ -143,8 +143,8 @@ jobs:
   recheck-command:
     name: EIP recheck command
     if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip recheck') }}
-    # The v1.9.0 in the comment below is the placeholder pin. Use a release that ships this workflow: needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml.
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-recheck-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.9.0
+    # The v1.10.0 in the comment below names the release of the placeholder pin. Use 1.10.0 or later: 1.9.0 has no eip-recheck-command.yml.
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-recheck-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.10.0
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
       # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only a run of this workflow on the pull
