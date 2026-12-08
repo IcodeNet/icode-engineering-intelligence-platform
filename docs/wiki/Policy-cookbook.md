@@ -1104,6 +1104,26 @@ The rule behind all three is `PrHygiene-Scope`. The area names in a message come
 - **Gate.** The findings follow the rule's [mode](#modes) and `severity`: in `warning` mode they never block, and in `error` mode they block at any severity.
 - **What it does not catch.** The check trusts the names that the author declares: a pull request can name every area. It makes the declaration visible and checkable by a reviewer, but it does not judge whether the change is good. A file in a declared area can still be unrelated to the pull request.
 
+### Try a rule before you commit it
+
+`ReviewHost --dry-run-pr-hygiene <rule.yml> --title-file <file> --body-file <file>` tries the `prHygiene` rules of a policy file on a title and description that you saved in two text files, so that you can test a rule before you commit it. It prints the same "Pre-merge checks" table as a review run and the findings behind it, and it changes nothing: it makes no network call, runs no git command, reads no token and writes no file, and the rule file is left as it is.
+
+```bash
+printf '%s\n' 'Update export' > title.txt            # the pull request title, one line
+printf '%s\n' 'Tidies it.' > body.txt                # the pull request description
+ReviewHost --dry-run-pr-hygiene .github/eip/policy.yml --title-file title.txt --body-file body.txt
+```
+
+- **The rule file** is a YAML file with a `prHygiene` section, for example your policy file or a small file that holds only the rule you are writing. A rule counts when its `mode` is `warning` or `error`, or, without `mode`, its `enabled` is `true`. The command reads that one file: the EIP base policy and the organisation policy are not merged in, so a rule that an organisation policy locks is tried as the file writes it. If the file has no `templates` section, the template check has no template to judge by and says so, as a run does.
+- **Same checks as a run.** The title, description (length, required lines and, with a `templates` section in the file, the template sections), linked work item and the declared-area part of the scope check run through the same code as a review run. The description is cut to its first 8,192 characters and invisible characters are removed, as in a run, so the findings are the ones a run reports for the same text.
+- **Fail and warning.** The table is the table of a gating run: the file's `gate` section is read (`failThreshold`, `newFindingsOnly`) and `gate.advisoryOnly` is treated as `false`, so you see what the rule does once a repository gates on it. A repository whose gate stays advisory never blocks a merge.
+- **Not run.** A dry run has no network and no git, so these parts are listed as `not run` with the reason, and never guessed:
+  - **Linked issue state:** reading an issue needs the GitHub API. The row says `not run` when the text closes an issue. A text that closes no issue is decided offline (`PrHygiene-LinkedIssueMissing`).
+  - **Changes in scope:** the list of changed files comes from git, so files are not compared with the declared areas. Names that the policy does not know, and a missing scope when `requireDeclared` is true, are reported. When the description declares no area and the text closes an issue, the areas may be in that issue, so the "declares no scope" finding is not raised.
+  - **The repository's own pull request template** (`templates.pullRequest.source: repo-file`): that file is read at the base commit with git. A template written in the `templates` section of the file (`source: policy`) is used.
+- **Exit codes.** 0: the dry run worked and no check fails. 1: refused, for a file that is missing, larger than 256 KB, a symbolic link (a shortcut to another file, which the command does not follow) or not a regular file, a title file that is empty or holds more than one line, a rule file that is not YAML or turns no rule on. 2: invalid arguments, with the usage text. 3: the dry run worked and at least one check fails, which means a review run that gates would block the merge. The numbers are also listed in the [policy commands table](../../review-host/README.md#policy-commands).
+- **No comment form.** A comment such as `/eip dry-run` is not available: it would run a rule written by any commenter inside a workflow that has write permissions.
+
 ### Pre-merge checks
 
 When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`, `Changes in scope`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
