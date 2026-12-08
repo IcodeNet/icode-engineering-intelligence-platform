@@ -337,7 +337,7 @@ public sealed class PrHygieneSkill : IReviewSkill
         }
 
         var text = FoldWhiteSpace(string.Join(" ", kept));
-        if (text.Length == 0)
+        if (text.Length == 0 || !HasLetterOrDigit(text))
             return SectionState.Empty;
 
         var example = section.Placeholder == null ? "" : FoldWhiteSpace(TextNormaliser.StripHtmlComments(section.Placeholder));
@@ -409,6 +409,42 @@ public sealed class PrHygieneSkill : IReviewSkill
         if (closing.Length < text.Length && (closing.Length == 0 || closing.EndsWith(' ') || closing.EndsWith('\t')))
             text = closing.Trim();
         return (level, text);
+    }
+
+    /// <summary>
+    /// True when <paramref name="text"/> holds at least one letter or digit outside HTML tags (<c>&lt;p&gt;</c>, <c>&lt;br&gt;</c>) and character references
+    /// (<c>&amp;nbsp;</c>, <c>&amp;#160;</c>). A section that holds only tags, references or punctuation (such as <c>-</c> or <c>.</c>) shows as blank or says
+    /// nothing, so it counts as empty. A scan, not a regular expression, so its time is linear in the length of the text.
+    /// </summary>
+    internal static bool HasLetterOrDigit(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '<')
+            {
+                var close = text.IndexOf('>', i + 1);
+                if (close > i && close - i <= 200 && (i + 1 < text.Length && (char.IsLetter(text[i + 1]) || text[i + 1] == '/' || text[i + 1] == '!')))
+                {
+                    i = close;
+                    continue;
+                }
+            }
+            else if (c == '&')
+            {
+                var end = i + 1;
+                while (end < text.Length && end - i <= 12 && (char.IsLetterOrDigit(text[end]) || text[end] == '#'))
+                    end++;
+                if (end < text.Length && text[end] == ';' && end > i + 1)
+                {
+                    i = end;
+                    continue;
+                }
+            }
+            if (char.IsLetterOrDigit(c))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Removes invisible characters, folds every run of white space to one space and trims the ends. Case is left as it is; compare with <see cref="StringComparison.OrdinalIgnoreCase"/>.</summary>

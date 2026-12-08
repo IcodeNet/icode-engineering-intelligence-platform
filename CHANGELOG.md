@@ -52,6 +52,8 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Changed
 
+- **Blank-looking template sections count as empty.** The template-aware description check (`prHygiene.description.template`) now treats a required section as empty when it has no letter or digit outside HTML tags (`<p></p>`, `<br>`), character references (`&nbsp;`) and punctuation, because such a section shows as blank or says nothing. It reports `PrHygiene-DescriptionSectionEmpty` for it. The check is off unless `template.enabled` is true.
+
 - **The description checks ignore invisible characters.** Every `prHygiene.description` check now reads the description with invisible characters removed (characters that take up no space on the page, such as the zero-width space, and control characters other than tab and line breaks). This applies even when `template.enabled` is false: invisible characters no longer count towards `minLength` or hide a line that `requiredLines` asks for, so a description padded with them can now be too short.
 
 - **`Templates-Missing` message and explanation.** The message of the Info finding `Templates-Missing` tells the reader to tick "Write the PR template and issue forms" in the controls issue, and `/eip explain` for `Templates` and `Templates-Missing` names the box. The Review Host's message text changes with the release; the finding id, rule and severity stay.

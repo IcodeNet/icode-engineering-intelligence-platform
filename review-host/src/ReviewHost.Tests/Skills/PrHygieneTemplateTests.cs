@@ -296,6 +296,37 @@ public class PrHygieneTemplateTests : IDisposable
         Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(fromFile));
     }
 
+    // --- Text with no letter or digit ---
+
+    [Theory]
+    [InlineData("<p></p>")]
+    [InlineData("<br>")]
+    [InlineData("<br/> <br />")]
+    [InlineData("&nbsp;")]
+    [InlineData("&#160; &nbsp;")]
+    [InlineData("-")]
+    [InlineData(". . .")]
+    [InlineData("<p>&nbsp;</p> --")]
+    public void TagsReferencesOrPunctuationOnly_DoNotFillInASection(string blank)
+    {
+        var body = Filled.Replace("Ran the export against the sample orders and compared the totals.", blank);
+        var (fromPolicy, fromFile) = RunBoth(body);
+
+        Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(fromPolicy));
+        Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(fromFile));
+    }
+
+    [Theory]
+    [InlineData("<p>Ran it.</p>")]
+    [InlineData("Ran it & checked it")]
+    [InlineData("a < b and c > d: 1 < 2")]
+    [InlineData("1")]
+    [InlineData("[the run](https://example.com/run/1)")]
+    public void AnyLetterOrDigit_OutsideTagsAndReferences_FillsInASection(string text)
+    {
+        Assert.True(PrHygieneSkill.HasLetterOrDigit(text));
+    }
+
     [Fact]
     public void AnExtraPlaceholder_WithAnInvisibleCharacter_IsStillAPlaceholder()
     {
