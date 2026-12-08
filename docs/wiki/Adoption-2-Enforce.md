@@ -128,6 +128,32 @@ A repository with existing findings can gate on the findings a pull request adds
 2. In branch protection or a ruleset, require the status check from the EIP job. GitHub lists it after the first run, as the caller job followed by the called job `EIP deterministic review`.
 3. Keep the required Code Scanning results optional until SARIF uploads work in your repository (see [Troubleshooting](Troubleshooting.md#sarif-upload-is-skipped-or-fails)).
 
+## Require a single pre-merge check
+
+The EIP check is one pass or fail for the whole review. A **check run** is one entry in the list of checks of a pull request, with its own name, result and summary. With the opt-in workflow `eip-check-runs.yml`, each [pre-merge check](Policy-cookbook.md#pre-merge-checks) gets its own check run, so a ruleset can require only the ones you choose, for example the title check and not the scope check. A **required check** is a check that the ruleset says must be green before the merge button works.
+
+1. Set `report.checkRuns.enabled: true` in the policy, and add the job `pre-merge-check-runs` from [the caller template](../workflow-template.yml) to your review caller workflow. It needs `checks: write` and `contents: read` on that job. Both steps are needed; with only one, nothing is made ([the details](../cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml)).
+2. Open a pull request so the workflow runs once. GitHub lists the check runs after the first run.
+3. In the ruleset, require the check run you want, for example **EIP pre-merge: PR title**. The name is fixed, so it is the same in every repository.
+
+How a result counts for a required check:
+
+| The check run says | A required check |
+|--------------------|------------------|
+| `success` (pass) | passes |
+| `neutral` (warning, or pass (overridden)) | passes |
+| `skipped` (the check is off, or the merge queue run, where the pull request text checks never run) | passes, so a check you turned off never waits for ever |
+| `failure` (fail, **not run** on a pull request, or an **unknown result**) | blocks the merge |
+| `failure` named **EIP pre-merge** (the review produced no usable run summary) | blocks the merge, and every per-check check run of the commit is set to `failure` too |
+
+- **Require a per-check name, never `EIP pre-merge`.** **EIP pre-merge** is made only when a run could not decide, so requiring it waits for ever on every healthy pull request. The per-check names are the ones to require. A required check that was never made (the review job did not run, or the token cannot write check runs) also blocks the merge. Keep `review-wrote-record` in the caller job as the template has it: it stops a rerun from reusing the run summary of an earlier attempt.
+- **A check that did not run fails.** For example the linked issue check says `not run` when GitHub could not be read. A required check must not pass when it could not run, so the check run fails. Edit the pull request or comment `/eip recheck` when the cause is gone. On a merge queue run the same entry is `skipped`.
+- **An unknown result fails.** A review and this workflow with different `eip-ref` values can disagree about what a result means. The summary says to use the same `eip-ref` for both.
+- **An earlier pass does not stay.** The title, the description and the linked issue can change without a new commit. If a later run on the commit cannot decide, for example the review was cancelled, the per-check check runs that an earlier run made are set to `failure`.
+- **Fork and Dependabot pull requests.** A fork's token is read-only, so no check run is made for it. Dependabot's token is read-only too, so the job ends with a warning and no check run. A required **EIP pre-merge: ...** check would wait for ever on both. Do not require a per-check check run in a repository that takes pull requests from forks or from Dependabot; keep requiring the EIP check ([Fork pull requests](Fork-pull-requests.md#per-check-check-runs)).
+- **Protect the caller workflow.** A pull request that can change `.github/workflows/` can change the job that makes the check runs, as it can the EIP check. See [the caution below](#caution-a-pull-request-can-change-the-caller-workflow).
+- **Not verified live yet.** The workflow has not been run on a real pull request with the switch on ([Verification status](../verification-status.md)). Try it in a sandbox repository before you require a per-check check run.
+
 ## When a pull request is blocked
 
 1. Open the sticky comment. Each finding names the file, the line and a suggestion.

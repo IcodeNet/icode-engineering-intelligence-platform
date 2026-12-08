@@ -128,3 +128,25 @@ jobs:
   #         fi
   #         # sha= is the guard: GitHub refuses the merge (HTTP 409, conflict) when the head is no longer the reviewed commit.
   #         gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash
+
+  # Optional. One GitHub check run per pre-merge check (a check run is one entry in the checks list of a pull request), for example
+  # "EIP pre-merge: PR title", so that a ruleset can require a single check (docs/wiki/Adoption-2-Enforce.md, "Require a single
+  # pre-merge check"). It needs both this job and `report.checkRuns.enabled: true` in the policy; without the policy key the job
+  # makes nothing. The job has `checks: write`, which no other EIP job has. It reads only run-summary.json of the job above, never
+  # runs pull request code, and skips pull requests from forks, whose token is read-only (Dependabot's is too, so it makes no check run there either). Keep `artifact-prefix` the same as above.
+  # Require a per-check name such as "EIP pre-merge: PR title" in a ruleset, never "EIP pre-merge": that one is made only when a run
+  # could not decide. A required check that was never made blocks the merge, so do not require one in a repository that takes fork pull requests.
+  # pre-merge-check-runs:
+  #   needs: eip
+  #   # Also when the review was cancelled: it left no run summary, so this job sets the earlier results of the commit to failure.
+  #   # That costs one short job on every superseded push, which only marks the old commit "EIP pre-merge" failed.
+  #   if: ${{ always() && needs.eip.result != 'skipped' }}
+  #   permissions:
+  #     checks: write      # create the check runs
+  #     contents: read     # check out the EIP script
+  #   uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-check-runs.yml@EIP_REF # replace EIP_REF twice with the pin of the review job above
+  #   with:
+  #     eip-ref: EIP_REF
+  #     artifact-prefix: eip
+  #     # Empty when this attempt's review wrote no run summary (cancelled, failed early), so an earlier attempt's summary is never used.
+  #     review-wrote-record: ${{ needs.eip.outputs.gate-passed != '' && 'true' || 'false' }}

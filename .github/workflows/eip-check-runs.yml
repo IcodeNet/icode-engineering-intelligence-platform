@@ -1,0 +1,92 @@
+name: EIP Check Runs (Reusable)
+
+# Opt-in. Publishes one GitHub check run per pre-merge check (for example "EIP pre-merge: PR title"), so that a ruleset can require
+# a single check. A check run is one entry in the checks list of a pull request, with its own name, result and summary.
+# It is a separate workflow from eip-pr-review.yml on purpose: it needs `checks: write`, and GitHub checks every job of a called
+# workflow against the caller's permissions when the run starts, so adding that scope to the review workflow would fail every
+# existing caller of it. Only a repository that adds the caller job in docs/workflow-template.yml gets check runs, and only when
+# the policy also sets `report.checkRuns.enabled: true` (docs/wiki/Adoption-2-Enforce.md, "Require a single pre-merge check").
+# Trust boundary:
+#   - nothing of the pull request is checked out, built or run; the only checkout is the EIP script at the pinned eip-ref;
+#   - the review job of the same workflow run uploads run-summary.json; this job reads that one file from it, and the script treats
+#     it as untrusted data: size cap, JSON parse, validation of the PreMergeChecks shape, never executed;
+#   - the commit that the check runs are posted on is the head commit that GitHub puts in the event (the pull request head, or the
+#     merge group head), never a value from the artefact;
+#   - the names of the check runs are fixed strings chosen by the script from the check id; the one sentence of the record that is
+#     shown is folded to one line, cut and escaped;
+#   - a pull request from a fork has a read-only token, so the job does not run for it: the review's own check still gates;
+#   - only this job has `checks: write`, with `contents: read` for the script checkout; no other scope and no secret except the
+#     optional token to read a private EIP repository. Downloading an artefact of the current run needs no scope.
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP repo ref that supplies the script. Pin the full commit SHA of a release tag, the same value as the eip-ref of the review workflow."
+        required: true
+        type: string
+      artifact-prefix:
+        description: "The artifact-prefix of the review job of the same run (default eip). The record is read from <artifact-prefix>-run-summary."
+        required: false
+        default: eip
+        type: string
+      review-wrote-record:
+        description: "Whether the review job of this attempt wrote a run summary: true or false. Wire it as docs/workflow-template.yml shows (gate-passed of the review job is not empty). A rerun is a new attempt of the same run, and the artefact download can return the run summary of an earlier attempt; with false, no downloaded run summary is used and every check run of the commit is set to failure. Leave it empty only if you cannot wire it."
+        required: false
+        default: ""
+        type: string
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read.
+        required: false
+
+permissions: {}
+
+jobs:
+  check-runs:
+    name: EIP pre-merge check runs
+    # A pull request of this repository, or a merge queue run. A fork pull request has a read-only token and is skipped.
+    if: >-
+      ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: write     # create or update the check runs; no other job and no other scope has this
+      contents: read    # check out the EIP script
+
+    steps:
+      # The EIP repository at a pinned ref, only for the script. This is not the pull request: nothing of it is checked out.
+      - name: Checkout the EIP script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      # Only an artefact of the current run (no token input). A missing artefact does not fail the step: the script then makes the
+      # one check run "EIP pre-merge" with the conclusion failure.
+      - name: Download the run summary of the review job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact-prefix }}-run-summary
+          path: ${{ runner.temp }}/eip-check-runs
+        continue-on-error: true
+
+      - name: Publish the check runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_EVENT_NAME: ${{ github.event_name }}
+          EIP_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          EIP_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EIP_MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          EIP_RUN_ID: ${{ github.run_id }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_SUMMARY_DIR: ${{ runner.temp }}/eip-check-runs
+          EIP_REVIEW_WROTE_RECORD: ${{ inputs.review-wrote-record }}
+        run: python3 -I .eip-repo/.github/scripts/eip-check-runs.py

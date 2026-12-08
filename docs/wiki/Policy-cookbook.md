@@ -34,7 +34,7 @@ Defaults that matter when you write a section:
 | `report` | `walkthrough.enabled` | On: `report.md` and the comment carry the [walkthrough](#walkthrough) table |
 | `report` | `relatedPullRequests.enabled` | On: `report.md` and the comment list [related pull requests](#related-pull-requests) |
 | `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
-| `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`; see [pre-merge checks](#pre-merge-checks) |
+| `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`, and the opt-in `eip-check-runs.yml` makes no check run; see [pre-merge checks](#pre-merge-checks) |
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
@@ -1147,12 +1147,12 @@ report:
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the table on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the table stays on.
 - **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`, `scope`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
-- **One check run per check.** `report.checkRuns.enabled: true` (default `false`) asks for one GitHub check run per pre-merge check, so a ruleset could require a single check. The Review Host only records the value as `PreMergeChecks.CheckRunsEnabled`; it creates no check run, and the workflow that would create them is a plan ([One GitHub check run per pre-merge check](../design/pre-merge-checks-wave-1.md#8-one-github-check-run-per-pre-merge-check)). A value that is not a boolean is an Info `EIP-Config` finding and the key stays off.
+- **One check run per check.** `report.checkRuns.enabled: true` (default `false`) asks for one GitHub check run per pre-merge check, so a ruleset could require a single check. The Review Host only records the value as `PreMergeChecks.CheckRunsEnabled`; it creates no check run. The opt-in workflow `eip-check-runs.yml` creates them, from that record, when the caller also has its job with `checks: write` ([One check run per pre-merge check](../cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml), [Require a single pre-merge check](Adoption-2-Enforce.md#require-a-single-pre-merge-check)). With the switch on and no caller job, nothing is made; with the job and the switch off, the job makes nothing. A value that is not a boolean is an Info `EIP-Config` finding and the key stays off.
 
 ```yaml
 report:
   checkRuns:
-    enabled: true   # default false; recorded in run-summary.json
+    enabled: true   # default false; recorded in run-summary.json, and read by eip-check-runs.yml
 ```
 
 ### Override a check for one pull request

@@ -183,7 +183,7 @@ A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as abse
 
 | Property | Meaning |
 |----------|---------|
-| `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself. |
+| `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself; the opt-in workflow [`eip-check-runs.yml`](cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml) reads this object and makes them. |
 | `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, `linked-issue`, `scope` (since 1.12), including the checks that are off. |
 
 Each entry of `Checks` has five properties. None of them holds the pull request title, the description or a finding message.

@@ -9,6 +9,7 @@ on:
     branches: [master]
     paths:
       - .github/workflows/eip-pr-review.yml
+      - .github/workflows/eip-check-runs.yml
       - .github/workflows/eip-self-test.yml
       - action.yml
       - .github/scripts/**
@@ -99,6 +100,22 @@ jobs:
       comment-key: self-test
       sarif-category: eip-self-test
       risk-label: false
+
+  # The opt-in check runs workflow, called after the first review. The fixture policy leaves report.checkRuns off (the policy is read from
+  # the base commit), so this run downloads the run summary, validates it and makes no check run: it checks the wiring and the
+  # permissions of the job. Making check runs live is listed in docs/verification-status.md.
+  check-runs:
+    name: Reusable check runs (self-test)
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    needs: review
+    permissions:
+      checks: write
+      contents: read
+    uses: ./.github/workflows/eip-check-runs.yml
+    with:
+      eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      artifact-prefix: eip-self-test
+      review-wrote-record: ${{ needs.review.outputs.gate-passed != '' && 'true' || 'false' }}
 
   # The same workflow with a one-commit checkout: the review needs only the base and head commits, which the
   # workflow fetches one commit deep. It runs after the first review so that the two runs do not race to update
