@@ -137,10 +137,15 @@ public static class TemplateDrift
     public static IReadOnlyList<Finding> Findings(TemplatesDriftSummary summary, IReadOnlyCollection<string> changedFiles, bool pullRequestRun, bool defaultBranchRun)
     {
         var findings = new List<Finding>();
-        var changed = new HashSet<string>(changedFiles, StringComparer.Ordinal);
+        // Letter case is ignored: GitHub reads a pull request template whatever its case, so a pull request that adds or edits
+        // .github/PULL_REQUEST_TEMPLATE.md next to the file EIP writes at .github/pull_request_template.md changes the template too.
+        var changed = new HashSet<string>(changedFiles, StringComparer.OrdinalIgnoreCase);
         foreach (var file in summary.Files.Where(f => f.Source == PolicySource))
         {
-            if (pullRequestRun && changed.Contains(file.Path))
+            // A file that is already Missing or Drifted at the base is being added or repaired, most often by the pull request
+            // that the templates-sync box or ReviewHost --render-templates produced, so that pull request gets no finding.
+            if (pullRequestRun && changed.Contains(file.Path)
+                && file.Status != TemplateDriftStatus.Missing && file.Status != TemplateDriftStatus.Drifted)
                 findings.Add(Make(DriftId, file.Path, DriftMessage(file.Kind),
                     "Undo the change to this file and change the templates section of the EIP policy instead; ReviewHost --render-templates writes the file again from the policy."));
             if (defaultBranchRun && file.Status == TemplateDriftStatus.Missing)
