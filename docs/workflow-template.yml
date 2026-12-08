@@ -128,3 +128,19 @@ jobs:
   #         fi
   #         # sha= is the guard: GitHub refuses the merge (HTTP 409, conflict) when the head is no longer the reviewed commit.
   #         gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" -f sha="${SHA}" -f merge_method=squash
+
+  # Optional. One GitHub check run per pre-merge check (a check run is one entry in the checks list of a pull request), for example
+  # "EIP pre-merge: PR title", so that a ruleset can require a single check (docs/wiki/Adoption-2-Enforce.md, "Require a single
+  # pre-merge check"). It needs both this job and `report.checkRuns.enabled: true` in the policy; without the policy key the job
+  # makes nothing. The job has `checks: write`, which no other EIP job has. It reads only run-summary.json of the job above, never
+  # runs pull request code, and skips pull requests from forks, whose token is read-only. Keep `artifact-prefix` the same as above.
+  # pre-merge-check-runs:
+  #   needs: eip
+  #   if: ${{ always() && needs.eip.result != 'cancelled' && needs.eip.result != 'skipped' }}
+  #   permissions:
+  #     checks: write      # create the check runs
+  #     contents: read     # check out the EIP script
+  #   uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-check-runs.yml@EIP_REF # replace EIP_REF twice with the pin of the review job above
+  #   with:
+  #     eip-ref: EIP_REF
+  #     artifact-prefix: eip

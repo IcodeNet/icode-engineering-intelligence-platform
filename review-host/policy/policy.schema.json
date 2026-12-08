@@ -519,7 +519,7 @@
           "additionalProperties": false
         },
         "checkRuns": {
-          "description": "The switch for one GitHub check run per pre-merge check. The Review Host writes its value to run-summary.json as PreMergeChecks.CheckRunsEnabled and creates no check run itself. It never adds a finding or affects the gate.",
+          "description": "The switch for one GitHub check run per pre-merge check. The Review Host writes its value to run-summary.json as PreMergeChecks.CheckRunsEnabled and creates no check run itself: the opt-in workflow eip-check-runs.yml reads the value and creates them. It never adds a finding or affects the gate.",
           "type": "object",
           "properties": {
             "enabled": {

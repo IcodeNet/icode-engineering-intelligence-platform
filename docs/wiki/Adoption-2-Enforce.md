@@ -128,6 +128,27 @@ A repository with existing findings can gate on the findings a pull request adds
 2. In branch protection or a ruleset, require the status check from the EIP job. GitHub lists it after the first run, as the caller job followed by the called job `EIP deterministic review`.
 3. Keep the required Code Scanning results optional until SARIF uploads work in your repository (see [Troubleshooting](Troubleshooting.md#sarif-upload-is-skipped-or-fails)).
 
+## Require a single pre-merge check
+
+The EIP check is one pass or fail for the whole review. A **check run** is one entry in the list of checks of a pull request, with its own name, result and summary. With the opt-in workflow `eip-check-runs.yml`, each [pre-merge check](Policy-cookbook.md#pre-merge-checks) gets its own check run, so a ruleset can require only the ones you choose, for example the title check and not the scope check. A **required check** is a check that the ruleset says must be green before the merge button works.
+
+1. Set `report.checkRuns.enabled: true` in the policy, and add the job `pre-merge-check-runs` from [the caller template](../workflow-template.yml) to your review caller workflow. It needs `checks: write` and `contents: read` on that job. Both steps are needed; with only one, nothing is made ([the details](../cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml)).
+2. Open a pull request so the workflow runs once. GitHub lists the check runs after the first run.
+3. In the ruleset, require the check run you want, for example **EIP pre-merge: PR title**. The name is fixed, so it is the same in every repository.
+
+How a result counts for a required check:
+
+| The check run says | A required check |
+|--------------------|------------------|
+| `success` (pass) | passes |
+| `neutral` (warning, or pass (overridden)) | passes |
+| `skipped` (not run, or the check is off) | passes, so a check you turned off never waits for ever |
+| `failure` (fail, or **EIP pre-merge** when the review produced no usable summary) | blocks the merge |
+
+- **A check that is `not run` passes.** For example the linked issue check says `not run` when GitHub could not be read. If that must block, keep the EIP check as the required one, or set the check to `mode: error` so that it fails when it finds a problem.
+- **Fork pull requests.** A fork's token is read-only, so no check run is made for it, and a required **EIP pre-merge: ...** check would wait for ever. Do not require a per-check check run in a repository that takes pull requests from forks; keep requiring the EIP check ([Fork pull requests](Fork-pull-requests.md#per-check-check-runs)).
+- **Protect the caller workflow.** A pull request that can change `.github/workflows/` can change the job that makes the check runs, as it can the EIP check. See [the caution above](#caution-a-pull-request-can-change-the-caller-workflow).
+
 ## When a pull request is blocked
 
 1. Open the sticky comment. Each finding names the file, the line and a suggestion.

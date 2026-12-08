@@ -238,6 +238,44 @@ A rerun of a review run (the opt-in [`/eip recheck`](eip-commands.md#run-the-rev
 - **The composite action** does not have the step, so a rerun of a job that uses it reviews the title and description of the first attempt.
 - **The caller of `/eip recheck`** is a separate workflow, [recheck-command-template.yml](recheck-command-template.yml), because it needs `actions: write`; the review workflow's own permissions are unchanged.
 
+### One check run per pre-merge check (`eip-check-runs.yml`)
+
+A **check run** is one entry in the list of checks of a pull request, with its own name, result and summary. EIP normally shows one: **EIP deterministic review**. The opt-in workflow `eip-check-runs.yml` adds one more per [pre-merge check](wiki/Policy-cookbook.md#pre-merge-checks), named **EIP pre-merge: PR title**, **EIP pre-merge: PR description**, **EIP pre-merge: Linked work item**, **EIP pre-merge: Linked issue state** and **EIP pre-merge: Changes in scope**, so that a ruleset can require just one of them ([Require a single pre-merge check](wiki/Adoption-2-Enforce.md#require-a-single-pre-merge-check)).
+
+It is on only when you do **both** of these. Without both, nothing changes: no check run is made and no caller needs a new permission.
+
+1. Add the job `pre-merge-check-runs` of [workflow-template.yml](workflow-template.yml) to the caller workflow, after the review job.
+2. Set `report.checkRuns.enabled: true` in the policy ([Policy cookbook](wiki/Policy-cookbook.md#pre-merge-checks)). The policy is read from the base commit by default, so a pull request cannot switch it.
+
+| Input or secret | Default | Effect |
+|-----------------|---------|--------|
+| `eip-ref` | none (required) | EIP ref that supplies the script; use the pin of the review workflow |
+| `artifact-prefix` | `eip` | The `artifact-prefix` of the review job: the record is read from `<prefix>-run-summary` |
+| `eip-repo-token` (secret) | none | Read access to a private EIP repository, as for the review workflow |
+
+- **Why a separate workflow.** It needs `checks: write`. GitHub checks every job of a called workflow against the caller's permissions when the run starts, so a job with that scope inside `eip-pr-review.yml`, even one that is skipped, would fail every existing caller that does not grant it. The caller job grants `checks: write` and `contents: read` (to check out the script) and nothing else; no other EIP workflow has `checks: write`.
+- **What it reads.** Only `run-summary.json` of the review job of the same run, from the artefact `<prefix>-run-summary` (downloading an artefact of the current run needs no permission). The script reads exactly that one file, at most 256 KB, as data: it parses it as JSON, checks the shape of `PreMergeChecks` (and `Overrides`), and never runs, checks out or builds anything from the pull request. A folder that holds anything else, a symbolic link, a file that is too large, or a record that is not major version 1 from 1.9 on or has the wrong shape, gives the one check run below.
+- **Which commit.** The check runs are posted on the head commit that GitHub puts in the event: the pull request head, or the merge group head in a merge queue run. A commit named in the record is never used.
+- **Names and text.** The names are fixed strings chosen by the script from the check id. The only sentence of the record that is shown is the reason (the Why column of the table); it is folded to one line, cut to 500 characters, and its HTML, Markdown, mentions and links are neutralised. GitHub accepts at most 65,535 characters in the text of a check run; the summary is always far below it.
+- **Results.** The check run reflects the record exactly:
+
+| Result in the record | Check run result | What a required check does |
+|----------------------|------------------|----------------------------|
+| `pass` | `success`, "pass" | passes |
+| `pass` with an applied [override](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request) | `neutral`, "pass (overridden)" | passes; the title says a person decided |
+| `fail` | `failure`, "fail" | blocks the merge |
+| `warning` | `neutral`, "warning" | passes |
+| `not-run` or `off` | `skipped` | passes, so a check that is off never waits for ever |
+| a result this version does not know | `neutral`, "unknown result" | passes |
+| no usable record | one check run, **EIP pre-merge**, `failure` | blocks the merge, so a missing record never passes by mistake |
+
+  A record that lists an id this version does not know gets no check run for that id.
+- **Rerun.** A rerun of the review run updates the check runs it made before (found by their name, a fixed `external_id` and the `github-actions` app) instead of adding new ones. A check run of another app with the same name is never touched.
+- **Fork pull requests and Dependabot.** Their token is read-only, so the job does not run for a fork, and a refusal with HTTP 403 from GitHub ends the run with a notice. The review's own check still gates ([Fork pull requests](wiki/Fork-pull-requests.md#per-check-check-runs)).
+- **Merge queue.** On a `merge_group` run the pull request text checks do not run, so their entries are `not-run` and each check run is `skipped`, which a required check counts as passing, so the queue is not held up. The pull request run has already decided.
+- **A pull request can change the caller workflow.** The caller file of a `pull_request` run is the pull request's own copy, so a pull request that can edit `.github/workflows/` can make a check run say anything, as it can for the EIP check itself. Protect `.github/workflows/` and `.github/eip/` as [Adoption 2](wiki/Adoption-2-Enforce.md#caution-a-pull-request-can-change-the-caller-workflow) says.
+- **Coverage.** Covered by structure tests of the workflow and script tests with a stand-in for the GitHub API; the self-test calls the workflow with the switch off. Making check runs on a real pull request is listed in [Verification status](verification-status.md).
+
 ## 4) How the reusable workflow stays safe across repositories
 
 - It checks out the PR merge ref (`refs/pull/<n>/merge`) in the caller's context.

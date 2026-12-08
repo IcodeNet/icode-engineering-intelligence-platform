@@ -19,6 +19,16 @@ The [linked issue state](Policy-cookbook.md#linked-issue-state) check (`prHygien
 
 The [one-pull-request override](Policy-cookbook.md#override-a-check-for-one-pull-request) (`prHygiene.overrides`, `/eip override`) never applies to a fork pull request. The run reads the comments with the read-only token, but it refuses every override of a pull request whose head branch is in another repository, with the code `fork`, so a check that blocks a fork pull request keeps blocking until the contributor fixes it or a maintainer deals with it in the repository itself. This is on purpose: the code of a fork pull request is not code that the repository's people wrote, so no comment may lower the bar for it.
 
+## Per-check check runs
+
+The opt-in workflow `eip-check-runs.yml` makes one check run per [pre-merge check](Policy-cookbook.md#pre-merge-checks) ([the details](../cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml)). Making a check run needs `checks: write`, which a fork pull request's read-only token does not have, and EIP does not use `pull_request_target` to get it. So for a fork pull request:
+
+- the job does not run, and no check run is made;
+- the review's own check, **EIP deterministic review**, still runs and still gates;
+- a ruleset that requires a per-check check run such as **EIP pre-merge: PR title** would wait for ever on a fork pull request. In a repository that takes fork pull requests, require the EIP check and do not require a per-check one.
+
+A `workflow_run` workflow, like the fork comment publisher, could make them for forks, but it runs after the review ends and would have to trust files that the fork's own run uploaded, so it is not built. It stays a later option.
+
 ## Caller template
 
 Add this file next to your review workflow, for example `.github/workflows/eip-fork-comment.yml`. Pin the full commit SHA of an EIP release tag, with the version in a comment, for both `uses:` and `eip-ref`, and use the same `artifact-prefix` as the review workflow. When the review workflow sets `comment-key`, set the same `comment-key` here, so the fork comment carries the review's marker. The script checks that `eip-ref` is a 40-character SHA or a release tag that starts with `v` and a digit. The checkout has already fetched the ref by then, so this is a consistency check on a trusted caller input, not a guard.
