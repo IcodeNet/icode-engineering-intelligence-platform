@@ -20,6 +20,7 @@ fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
 #   acme-co/done     both files on the default branch
 #   acme-co/open     no files, an open onboarding pull request
 #   acme-co/resume   the branch exists and already holds the workflow file
+#   STUB_MAIN_ERROR  <repository>:<path>:<code>, a probe of that path on the default branch fails with that HTTP error (403 or 500)
 #   STUB_HAS_MAIN    space-separated <repository>:<path> entries that exist on the default branch (for example fresh:docs/pull_request_template.md)
 # and for the EIP repository (IcodeNet/...):
 #   releases/latest  STUB_LATEST (default v1.2.0); STUB_API_FAIL=1 makes every EIP lookup fail with HTTP 500
@@ -62,8 +63,10 @@ case "${args}" in
   "api repos/acme-co/"*" --jq .default_branch") echo main ;;
   *"/git/ref/heads/main --jq .object.sha") echo 0123456789abcdef0123456789abcdef01234567 ;;
   *"/contents/"*"?ref=main --silent")
-    [[ "${name}" == "done" ]] && exit 0
     path="$(sed -E 's|.*/contents/([^?]+)\?ref=.*|\1|' <<<"${args}")"
+    # STUB_MAIN_ERROR=<repository>:<path>:<code> answers a check on the default branch with that HTTP error (403 or 500)
+    if [[ -n "${STUB_MAIN_ERROR:-}" && "${STUB_MAIN_ERROR%:*}" == "${name}:${path}" ]]; then echo "gh: error (HTTP ${STUB_MAIN_ERROR##*:})" >&2; exit 1; fi
+    [[ "${name}" == "done" ]] && exit 0
     [[ " ${STUB_HAS_MAIN:-} " == *" ${name}:${path} "* ]] && exit 0
     notfound ;;
   *"/contents/"*"?ref=eip/onboard --silent")
@@ -329,6 +332,12 @@ if [[ ${rc} -eq 1 ]] && grep -qF "is no longer a regular file" "${root}/out.log"
 for code in 403 500; do
   rm -rf "${STUB_FILES}"; STUB_BRANCH_ERROR="fresh:.github/pull_request_template.md:${code}" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
   if [[ ${rc} -eq 1 ]] && grep -qF "HTTP ${code}" "${root}/out.log" && [[ ! -e "${STUB_FILES}/fresh/.github/pull_request_template.md" ]] && ! grep -qF -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" && ! grep -qF "contents/.github/ISSUE_TEMPLATE" <(grep -F -- '-X PUT' "${STUB_LOG}"); then pass "HTTP ${code} on a template check fails the repository and writes no template"; else fail "HTTP ${code} on a template check fails the repository and writes no template"; cat "${root}/out.log"; fi
+done
+
+# an error other than 404 on the default-branch probe of a template fails that repository and writes nothing
+for code in 403 500; do
+  rm -rf "${STUB_FILES}"; STUB_MAIN_ERROR="fresh:.github/pull_request_template.md:${code}" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+  if [[ ${rc} -eq 1 ]] && grep -qF "HTTP ${code}" "${root}/out.log" && [[ ! -e "${STUB_FILES}" ]] && ! grep -qF -- '-X' "${STUB_LOG}"; then pass "HTTP ${code} on the default-branch template probe fails the repository and writes nothing"; else fail "HTTP ${code} on the default-branch template probe fails the repository and writes nothing"; cat "${root}/out.log" "${STUB_LOG}"; fi
 done
 
 # a template already on the onboarding branch is reported and listed in the pull request body
