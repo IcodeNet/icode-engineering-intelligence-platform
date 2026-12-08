@@ -31,7 +31,7 @@ It runs through the opt-in reusable workflow `.github/workflows/eip-fix-command.
 | Input | Default | Meaning |
 |-------|---------|---------|
 | `eip-ref` | (required) | Full commit SHA of the EIP release tag that `eip-version` names. The job refuses any other commit |
-| `eip-version` | (required) | Release tag, for example `v1.9.0`, whose prebuilt Review Host proposes the fixes |
+| `eip-version` | (required) | Release tag, for example `v1.10.0`, whose prebuilt Review Host proposes the fixes |
 | `artifact-prefix` | `eip` | The review workflow's `artifact-prefix`; findings come from `<prefix>-findings`, and the run uploads `<prefix>-fix-proposals` and `<prefix>-fix-summary` |
 | `review-workflow` | `.github/workflows/eip-review.yml` | Path of the caller workflow that runs the EIP review; only its runs count |
 | `policy-path` | `.github/eip/policy.yml` | The repository policy file, read from the default branch's head commit only |

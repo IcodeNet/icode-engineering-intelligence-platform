@@ -20,7 +20,7 @@ jobs:
   aggregate:
     permissions:
       contents: write   # commit the dataset to this repository
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-aggregate.yml@EIP_REF  # v1.9.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-aggregate.yml@EIP_REF  # v1.10.0
     with:
       repositories: |
         acme-co/acme-orders-web

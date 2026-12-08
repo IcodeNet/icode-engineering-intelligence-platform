@@ -179,7 +179,7 @@ The EIP repository is private, or in an organisation that the run's token cannot
 
 [`/eip recheck`](../eip-commands.md#run-the-review-again-with-eip-recheck) is an opt-in command: it needs the caller workflow from [recheck-command-template.yml](../recheck-command-template.yml) in the repository. EIP replies on the pull request with the reason when it does not start the review. Nothing at all happens in these cases:
 
-- The repository has no `eip-recheck-command.yml` caller, or its `uses:` and `eip-ref` pin a release older than the one that ships the workflow. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml. Open the Actions tab: a comment that the caller accepts starts a run named "EIP recheck command".
+- The repository has no `eip-recheck-command.yml` caller, or its `uses:` and `eip-ref` pin a release older than the one that ships the workflow. Needs 1.10.0 or later: 1.9.0 has no eip-recheck-command.yml. Open the Actions tab: a comment that the caller accepts starts a run named "EIP recheck command".
 - The commenter has read or triage permission on the repository, or is a bot. Only write, maintain and admin count.
 - The comment is not `/eip recheck` alone on one line (for example, it has a second line). Text after the command on the same line gets a reply that says the command takes none.
 - The caller grants less than `actions: write` and `pull-requests: write`. GitHub does not start a called workflow whose jobs ask for more than its caller grants, so the run fails at start-up with no reply; fix the caller's `permissions:`.

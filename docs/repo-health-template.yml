@@ -4,8 +4,8 @@
 # In a private repository, LICENSE and CODEOWNERS are "not applicable" by default: they are listed but neither count nor
 # cost points in the Repo hygiene score. To choose yourself, add under `with:` `not-applicable: none` (every file check
 # counts) or check ids from the fixed list, for example `not-applicable: license,codeowners,security`; see "Not applicable
-# checks" in reporting/repo-health/README.md. The not-applicable input needs the first EIP release after 1.9.0 (listed
-# under Unreleased in CHANGELOG.md until then); with v1.9.0 every check counts, and the run fails if you add the input.
+# checks" in reporting/repo-health/README.md. The not-applicable input needs EIP 1.10.0 or
+# later; with v1.9.0 every check counts, and the run fails if you add the input.
 # See reporting/repo-health/README.md.
 name: Repo health report
 
@@ -18,10 +18,10 @@ permissions:
   contents: read      # check out the repository
   pull-requests: read # read pull requests for the delivery flow and blockages
   actions: read       # read workflow runs and EIP review results: CI pass rate, flaky runs, findings
-  issues: write       # create the label, open this week's issue, close last week's (the first release after 1.9.0 also reads earlier reports for the trends)
+  issues: write       # create the label, open this week's issue, close last week's (1.10.0 and later also read earlier reports for the trends)
 
 jobs:
   repo-health:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.9.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-repo-health.yml@<sha> # v1.10.0
     with:
       eip-ref: <sha>

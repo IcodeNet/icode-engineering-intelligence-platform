@@ -2,7 +2,7 @@
 
 1.9.0 redesigns the weekly repo health report (delivery flow, blockages, quality and stability, and two scores), adds version currency and setup checks to the EIP dashboard issue, adds the opt-in dashboard controls issue with its controls workflow, which starts workflows and opens one-change policy pull requests from ticked boxes, and adds a "Since last review" block to the sticky comment. The `findings.json` and `routing.json` schemas stay at 1.6, the `run-summary.json` schema stays at 1.8, the `dashboard-record.json` schema stays at 1.0 and `trend-report.json` stays at 1.2. No required input, permission or secret of the review workflow or the composite action changes. One change fails a run that passes on 1.8.0: the row marked **Breaking** says who is affected and what to do. This page lists what changes, who must act and how to switch each new part off.
 
-[Changelog](../CHANGELOG.md) | [Upgrade to 1.8](upgrade-to-1.8.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
+[Changelog](../CHANGELOG.md) | [Upgrade to 1.10](upgrade-to-1.10.md) | [Upgrade to 1.8](upgrade-to-1.8.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
 ## Who must act
 
