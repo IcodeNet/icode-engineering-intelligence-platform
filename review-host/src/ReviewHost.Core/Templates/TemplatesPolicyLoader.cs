@@ -178,7 +178,8 @@ public static class TemplatesPolicyLoader
         }
         if (key == "placeholder" && StartsABlock(text))
         {
-            warnings.Add($"{loc}.placeholder: starts with '#', a code fence (``` or ~~~), '<' (an HTML block such as <pre>) or a checkbox ('- [ ]' or '1. [ ]'), so it would change the template's structure instead of being example text; ignored");
+            var advice = text.StartsWith('<') ? "; to keep it, write it without the leading '<', for example 'Describe the change'" : "";
+            warnings.Add($"{loc}.placeholder: starts with '#', a code fence (``` or ~~~), '<' (an HTML block such as <pre>) or a checkbox ('- [ ]' or '1. [ ]'), so it would change the template's structure instead of being example text; ignored{advice}");
             return null;
         }
         return text;

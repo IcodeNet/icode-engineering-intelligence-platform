@@ -67,6 +67,13 @@ case "${args}" in
     [[ " ${STUB_HAS_MAIN:-} " == *" ${name}:${path} "* ]] && exit 0
     notfound ;;
   *"/contents/"*"?ref=eip/onboard --silent")
+    path="$(sed -E 's|.*/contents/([^?]+)\?ref=.*|\1|' <<<"${args}")"
+    # STUB_BRANCH_ERROR=<repository>:<path>:<code> answers a check on the onboarding branch with that HTTP error (403 or 500)
+    if [[ -n "${STUB_BRANCH_ERROR:-}" && "${STUB_BRANCH_ERROR%:*}" == "${name}:${path}" ]]; then echo "gh: error (HTTP ${STUB_BRANCH_ERROR##*:})" >&2; exit 1; fi
+    # STUB_ON_BRANCH=<repository>:<path> says that file is already on the onboarding branch
+    [[ " ${STUB_ON_BRANCH:-} " == *" ${name}:${path} "* ]] && exit 0
+    # STUB_SWAP_DIR=<folder> makes the check of a template swap that folder's file for a symbolic link, as an attacker could between check and read
+    if [[ -n "${STUB_SWAP_DIR:-}" && -f "${STUB_SWAP_DIR}/${path}" ]]; then rm -f "${STUB_SWAP_DIR}/${path}"; ln -s /etc/passwd "${STUB_SWAP_DIR}/${path}"; fi
     [[ "${name}" == "resume" && "${args}" == *"eip-review.yml"* ]] && exit 0
     notfound ;;
   *"/pulls?state=open&head=acme-co:eip/onboard --jq length")
@@ -273,7 +280,7 @@ rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-ref "${sha40}"
 n="$(find "${STUB_FILES}" -type f | wc -l)"
 if [[ ${rc} -eq 0 && "${n}" -eq 2 ]] && ! grep -q 'Templates from' "${root}/out.log"; then pass "without --templates-from only two files are added"; else fail "without --templates-from only two files are added"; cat "${root}/out.log"; fi
 if ! grep -q 'ReviewHost --render-templates' <(grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}"); then pass "without --templates-from the pull request body does not mention templates"; else fail "without --templates-from the pull request body does not mention templates"; fi
-bash "${script}" --help | grep -qF -- '--templates-from <dir>' && pass "the usage text names --templates-from" || fail "the usage text names --templates-from"
+help_text="$(bash "${script}" --help)"; grep -qF -- '--templates-from <dir>' <<<"${help_text}" && pass "the usage text names --templates-from" || fail "the usage text names --templates-from"
 
 # a valid directory: the template and the three forms are added, byte for byte, next to the two files
 rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
@@ -307,6 +314,36 @@ if [[ ${rc} -eq 0 && "$(find "${STUB_FILES}" -type f | wc -l)" -eq 2 ]] && grep 
 # a repository that is already onboarded is skipped, templates and all
 rm -rf "${STUB_FILES}"; run --repos "${root}/repos.txt" --eip-ref "${sha40}" --templates-from "${valid}"
 if grep -qF "skipped: both files are already on main" "${root}/out.log" && ! grep -qE '\-X (POST|PUT) repos/acme-co/done/' "${STUB_LOG}"; then pass "an onboarded repository is still skipped with --templates-from"; else fail "an onboarded repository is still skipped with --templates-from"; cat "${root}/out.log"; fi
+
+# the onboarded repository's output says plainly that no templates were added, and where to go
+if grep -qF "no templates were added" "${root}/out.log" && grep -qF "templates-sync box on the EIP dashboard issue" "${root}/out.log" && grep -qF "ReviewHost --render-templates" "${root}/out.log"; then pass "an onboarded repository says no templates were added and names the route"; else fail "an onboarded repository says no templates were added and names the route"; cat "${root}/out.log"; fi
+run --repos "${root}/repos.txt" --eip-ref "${sha40}"
+if ! grep -qF "no templates were added" "${root}/out.log"; then pass "without --templates-from the onboarded message does not mention templates"; else fail "without --templates-from the onboarded message does not mention templates"; fi
+
+# a template that is a symbolic link by the time it is read is not sent (the check at the start passed)
+rm -rf "${STUB_FILES}" "${root}/t/swap"; cp -R "${valid}" "${root}/t/swap"
+STUB_SWAP_DIR="${root}/t/swap" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/swap"
+if [[ ${rc} -eq 1 ]] && grep -qF "is no longer a regular file" "${root}/out.log" && ! grep -rqF "root:" "${STUB_FILES}" 2>/dev/null && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template swapped for a symbolic link after the check is not sent"; else fail "a template swapped for a symbolic link after the check is not sent"; cat "${root}/out.log"; fi
+
+# an error other than 404 on a template check fails that repository and writes no template
+for code in 403 500; do
+  rm -rf "${STUB_FILES}"; STUB_BRANCH_ERROR="fresh:.github/pull_request_template.md:${code}" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+  if [[ ${rc} -eq 1 ]] && grep -qF "HTTP ${code}" "${root}/out.log" && [[ ! -e "${STUB_FILES}/fresh/.github/pull_request_template.md" ]] && ! grep -qF -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" && ! grep -qF "contents/.github/ISSUE_TEMPLATE" <(grep -F -- '-X PUT' "${STUB_LOG}"); then pass "HTTP ${code} on a template check fails the repository and writes no template"; else fail "HTTP ${code} on a template check fails the repository and writes no template"; cat "${root}/out.log"; fi
+done
+
+# a template already on the onboarding branch is reported and listed in the pull request body
+rm -rf "${STUB_FILES}"; STUB_ON_BRANCH="fresh:.github/ISSUE_TEMPLATE/bug.yml" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+if [[ ${rc} -eq 0 ]] && grep -qF ".github/ISSUE_TEMPLATE/bug.yml: already on eip/onboard" "${root}/out.log" && grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" | grep -qF ".github/ISSUE_TEMPLATE/bug.yml" && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template already on the branch is reported and listed in the pull request body"; else fail "a template already on the branch is reported and listed in the pull request body"; cat "${root}/out.log"; fi
+
+# --templates-from as the last argument, with no value, is refused with exit status 2
+run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from
+if [[ ${rc} -eq 2 ]] && grep -qF "needs a directory" "${root}/out.log" && [[ ! -s "${STUB_LOG}" ]]; then pass "--templates-from with no value is refused with exit status 2"; else fail "--templates-from with no value is refused with exit status 2"; cat "${root}/out.log"; fi
+
+# the usage text explains the technical terms and the exit status
+usage_text="$(bash "${script}" --help)"
+for phrase in "the folder where Git keeps its data" "GitHub Actions workflow files" "plain English letters, digits and punctuation" "exits with status 2, the script's code for a mistake in the options" "a safety net"; do
+  grep -qF "${phrase}" <<<"${usage_text}" && pass "the usage text says: ${phrase}" || fail "the usage text says: ${phrase}"
+done
 
 # refusals: before any call, exit 2, nothing written, the file named in the message
 refused_dir() { # refused_dir <label> <expected message> <directory>

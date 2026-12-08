@@ -32,10 +32,14 @@
 # --templates-from: the directory may hold only these files, at exactly these paths: one pull request template (.github/pull_request_template.md,
 # docs/pull_request_template.md or pull_request_template.md) and the issue forms .github/ISSUE_TEMPLATE/bug.yml, feature.yml and chore.yml.
 # Anything else is refused before any repository is touched, and nothing is written: another file or folder, a symbolic link, a path with
-# `..`, a `.git` part or a `.github/workflows` part, a name with a character other than ASCII letters, digits, `.`, `_`, `-` and `/`, two
-# pull request templates, and a directory that is missing or holds no template file. A file the repository already has on its default branch is
-# not overwritten: the script skips it and says so, so the repository's own file wins (for the pull request template, any of its three places
-# counts). A repository that is already onboarded is skipped as before, and its templates are not added. Without the option, only two files.
+# `..` (a safety net: a folder listing never contains `..`, so this cannot normally happen), a `.git` part (the folder where Git keeps its data),
+# a `.github/workflows` part (GitHub Actions workflow files), a name with a character other than ASCII letters, digits, `.`, `_`, `-` and `/`
+# (ASCII is plain English letters, digits and punctuation), two pull request templates, and a directory that is missing or holds no
+# template file. A refusal exits with status 2, the script's code for a mistake in the options. A file the repository already has on its
+# default branch is not overwritten: the script skips it and says so, so the repository's own file wins (for the pull request template, any of
+# its three places counts). A repository that is already onboarded is skipped as before, and no templates are added to it: the script says so
+# plainly. For such a repository, use the templates-sync box on the EIP dashboard issue when it ships, or run `ReviewHost --render-templates`
+# and open a pull request by hand. Without the option, only two files.
 # A private organisation policy repository needs the org-policy-token secret added to each workflow by hand.
 # Authentication is whatever `gh` uses (GH_TOKEN or `gh auth login`); the token needs contents and pull requests write access.
 # The environment variable GH names the gh executable (default gh); the tests set it to a stub.
@@ -64,7 +68,7 @@ while (( $# > 0 )); do
     --org-policy-path) org_path="${2:-}"; shift 2 ;;
     --policy-file) policy_file="${2:-}"; shift 2 ;;
     --branch) branch="${2:-}"; shift 2 ;;
-    --templates-from) templates_from="${2:-}"; templates_given=1; shift 2 ;;
+    --templates-from) (( $# >= 2 )) || die "--templates-from needs a directory"; templates_from="$2"; templates_given=1; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option '$1' (see --help)" ;;
@@ -112,6 +116,7 @@ check_templates_dir() {
     else
       IFS=/ read -ra segments <<<"${rel}"
       for seg in "${segments[@]}"; do
+        # Safety net only: `find` never lists a name that is '..', so this cannot normally happen. It stays in case that ever changes.
         [[ "${seg}" != ".." ]] || reason="its path has '..', which leads out of the directory"
       done
       if [[ -z "${reason}" ]]; then
@@ -292,6 +297,9 @@ onboard() {
   case "${rc}" in 0) existing_policy=1 ;; 1) ;; *) return 1 ;; esac
   if (( existing_wf && existing_policy )); then
     echo "  skipped: both files are already on ${default_branch}"
+    if (( templates_given )); then
+      echo "  no templates were added: a repository that is already onboarded is skipped. To add templates to it, use the templates-sync box on the EIP dashboard issue when it is available, or run 'ReviewHost --render-templates' and open a pull request by hand."
+    fi
     return 0
   fi
 
@@ -300,6 +308,26 @@ onboard() {
     echo "  skipped: an onboarding pull request from ${branch} is open"
     return 0
   fi
+
+  # Plan the template files before anything is written (reads only).
+  local -A tpath_state=() tpath_found=()
+  local -a templates_written=() candidates
+  local ptpath candidate trc
+  for ptpath in ${template_files[@]+"${template_files[@]}"}; do
+    candidates=("${ptpath}")
+    if in_list "${ptpath}" "${allowed_pr_templates[@]}"; then candidates=("${allowed_pr_templates[@]}"); fi
+    tpath_state[${ptpath}]=write
+    for candidate in "${candidates[@]}"; do
+      rc=0
+      exists "${candidate}" "${default_branch}" || rc=$?
+      case "${rc}" in 0) tpath_state[${ptpath}]=skip; tpath_found[${ptpath}]="${candidate}"; break ;; 1) ;; *) return 1 ;; esac
+    done
+    if [[ "${tpath_state[${ptpath}]}" == write ]]; then
+      trc=0
+      exists "${ptpath}" "${branch}" || trc=$?
+      case "${trc}" in 0) tpath_state[${ptpath}]=onbranch ;; 1) ;; *) return 1 ;; esac
+    fi
+  done
 
   local out
   if out="$("${gh_bin}" api -X POST "repos/${repo}/git/refs" -f "ref=refs/heads/${branch}" -f "sha=${base_sha}" 2>&1)"; then
@@ -325,29 +353,24 @@ onboard() {
   put_file "${policy_path}" "$(render_policy)" "${existing_policy}" || return 1
 
   # Template files: a file the repository already has on its default branch is never overwritten; its own file wins.
-  local tpath candidate template_found trc templates_written=()
-  local -a candidates
+  # tpath_state[i] is skip, onbranch or write. All the checks run before the first write, so an error other than 404 (403, 500) writes nothing.
+  local tpath
   for tpath in ${template_files[@]+"${template_files[@]}"}; do
-    candidates=("${tpath}")
-    if in_list "${tpath}" "${allowed_pr_templates[@]}"; then candidates=("${allowed_pr_templates[@]}"); fi
-    template_found=""
-    for candidate in "${candidates[@]}"; do
-      rc=0
-      exists "${candidate}" "${default_branch}" || rc=$?
-      case "${rc}" in 0) template_found="${candidate}"; break ;; 1) ;; *) return 1 ;; esac
-    done
-    if [[ -n "${template_found}" ]]; then
-      echo "  ${tpath}: skipped, the repository already has ${template_found} on ${default_branch}, and the repository's own file is kept"
-      continue
+    if [[ "${tpath_state[${tpath}]}" == write ]]; then
+      # Check again just before the read: the file was checked at the start, and a symbolic link swapped in since then must not be sent.
+      if [[ -L "${templates_dir}/${tpath}" || ! -f "${templates_dir}/${tpath}" ]]; then
+        echo "  failed: ${tpath} in the templates folder is no longer a regular file (it is a symbolic link now, or it is gone), so it was not sent"
+        return 1
+      fi
+      "${gh_bin}" api -X PUT "repos/${repo}/contents/${tpath}" -f "branch=${branch}" -f "message=Add ${tpath} for EIP" -f "content=$(b64 < "${templates_dir}/${tpath}")" --silent \
+        || { echo "  failed: cannot write ${tpath}"; return 1; }
+      echo "  ${tpath}: written"
+      templates_written+=("${tpath}")
+    elif [[ "${tpath_state[${tpath}]}" == onbranch ]]; then
+      echo "  ${tpath}: already on ${branch}"; templates_written+=("${tpath}")
+    else
+      echo "  ${tpath}: skipped, the repository already has ${tpath_found[${tpath}]} on ${default_branch}, and the repository's own file is kept"
     fi
-    trc=0
-    exists "${tpath}" "${branch}" || trc=$?
-    if (( trc == 0 )); then echo "  ${tpath}: already on ${branch}"; templates_written+=("${tpath}"); continue; fi
-    if (( trc == 2 )); then return 1; fi
-    "${gh_bin}" api -X PUT "repos/${repo}/contents/${tpath}" -f "branch=${branch}" -f "message=Add ${tpath} for EIP" -f "content=$(b64 < "${templates_dir}/${tpath}")" --silent \
-      || { echo "  failed: cannot write ${tpath}"; return 1; }
-    echo "  ${tpath}: written"
-    templates_written+=("${tpath}")
   done
 
   local body url
