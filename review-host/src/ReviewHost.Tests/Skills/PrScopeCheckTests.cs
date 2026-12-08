@@ -297,7 +297,7 @@ public class PrScopeCheckTests : IDisposable
     public void AFileOfAnAreaThatIsNotDeclared_IsOutOfScope_AndTheMessageNamesTheDeclaredAreasOfThePolicy()
     {
         var (findings, _) = Run(Warning + Areas, "## Scope\nweb\n", ["src/web/orders.ts", "src/api/export.ts", "src/billing/invoice.ts"]);
-        var finding = Assert.Single(findings.Where(f => f.Id == "PrHygiene-OutOfScope" && f.File == "src/api/export.ts"));
+        var finding = Assert.Single(findings, f => f.Id == "PrHygiene-OutOfScope" && f.File == "src/api/export.ts");
         Assert.Equal("PrHygiene-Scope", finding.Rule);
         Assert.Equal("Governance", finding.Category);
         Assert.Equal("This file is outside the declared scope (web). Add its area to the Scope section, or move the change to another pull request.", finding.Message);
@@ -369,11 +369,11 @@ public class PrScopeCheckTests : IDisposable
     public void ANameThatIsNotAnAreaOfThePolicy_IsReportedAndNeverMatchedLoosely()
     {
         var (findings, _) = Run(Warning + Areas, "## Scope\nweb\npayments\n", ["src/web/orders.ts", "src/payments/charge.ts"]);
-        var unknown = Assert.Single(findings.Where(f => f.Id == "PrHygiene-ScopeUnknownArea"));
+        var unknown = Assert.Single(findings, f => f.Id == "PrHygiene-ScopeUnknownArea");
         Assert.Equal("PrHygiene-Scope", unknown.Rule);
         Assert.Equal("", unknown.File);
         Assert.Equal("The pull request's scope names 'payments', which is not an area of the policy (templates.areas).", unknown.Message);
-        Assert.Equal("src/payments/charge.ts", Assert.Single(findings.Where(f => f.Id == "PrHygiene-OutOfScope")).File);
+        Assert.Equal("src/payments/charge.ts", Assert.Single(findings, f => f.Id == "PrHygiene-OutOfScope").File);
     }
 
     [Fact]
