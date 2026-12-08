@@ -146,6 +146,8 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertNotIn("GITHUB_OUTPUT", script.split('"""', 2)[2])
 
     def test_the_host_step_reads_the_files_into_its_own_variables(self):
+        self.assertEqual(self.HOST["env"]["EIP_RUN_ATTEMPT"], "${{ github.run_attempt }}")
+        self.assertIn('"${EIP_RUN_ATTEMPT}" -gt 1', self.HOST["run"])
         self.assertEqual(self.HOST["env"]["EIP_PR_TEXT_DIR"], "${{ runner.temp }}/eip-pr-text")
         self.assertEqual(self.HOST["env"]["EIP_PR_TITLE"], "${{ github.event.pull_request.title }}")
         run = self.HOST["run"]
@@ -155,7 +157,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_the_host_step_run_script_uses_the_files_when_present_and_the_event_otherwise(self):
         with tempfile.TemporaryDirectory() as tmp:
-            script = ('if [[ -f "${EIP_PR_TEXT_DIR}/title.txt" && -f "${EIP_PR_TEXT_DIR}/body.txt" ]]; then\n'
+            script = ('if [[ "${EIP_RUN_ATTEMPT}" -gt 1 && -f "${EIP_PR_TEXT_DIR}/title.txt" && -f "${EIP_PR_TEXT_DIR}/body.txt" ]]; then\n'
                       '  EIP_PR_TITLE="$(<"${EIP_PR_TEXT_DIR}/title.txt")"\n  EIP_PR_BODY="$(<"${EIP_PR_TEXT_DIR}/body.txt")"\n'
                       '  export EIP_PR_TITLE EIP_PR_BODY\nfi\nprintf "%s|%s" "$EIP_PR_TITLE" "$EIP_PR_BODY"\n')
             for files, expected in ((False, "event title|event body"), (True, '$(id) `x`|line1\nEOF')):
@@ -163,7 +165,7 @@ class WorkflowWiringTests(unittest.TestCase):
                     (Path(tmp) / "title.txt").write_text("$(id) `x`")
                     (Path(tmp) / "body.txt").write_text("line1\nEOF\n")
                 done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True,
-                                      env={"PATH": "/usr/bin:/bin", "EIP_PR_TEXT_DIR": tmp, "EIP_PR_TITLE": "event title", "EIP_PR_BODY": "event body"})
+                                      env={"PATH": "/usr/bin:/bin", "EIP_PR_TEXT_DIR": tmp, "EIP_PR_TITLE": "event title", "EIP_PR_BODY": "event body", "EIP_RUN_ATTEMPT": "2"})
                 self.assertEqual(done.stdout, expected)
 
 

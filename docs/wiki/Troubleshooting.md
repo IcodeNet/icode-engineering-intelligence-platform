@@ -178,9 +178,11 @@ The EIP repository is private, or in an organisation that the run's token cannot
 
 [`/eip recheck`](../eip-commands.md#run-the-review-again-with-eip-recheck) is an opt-in command: it needs the caller workflow from [recheck-command-template.yml](../recheck-command-template.yml) in the repository. EIP replies on the pull request with the reason when it does not start the review. Nothing at all happens in these cases:
 
-- The repository has no `eip-recheck-command.yml` caller, or its `uses:` and `eip-ref` pin a release older than the one that ships the workflow. Open the Actions tab: a comment that the caller accepts starts a run named "EIP recheck command".
+- The repository has no `eip-recheck-command.yml` caller, or its `uses:` and `eip-ref` pin a release older than the one that ships the workflow. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml. Open the Actions tab: a comment that the caller accepts starts a run named "EIP recheck command".
 - The commenter has read or triage permission on the repository, or is a bot. Only write, maintain and admin count.
-- The comment is not exactly `/eip recheck` alone on one line.
+- The comment is not `/eip recheck` alone on one line (for example, it has a second line). Text after the command on the same line gets a reply that says the command takes none.
+- The caller grants less than `actions: write` and `pull-requests: write`. GitHub does not start a called workflow whose jobs ask for more than its caller grants, so the run fails at start-up with no reply; fix the caller's `permissions:`.
+- Two or more commands arrive while one waits for the same pull request: the waiting command is replaced by the newer one and gets no reply, which is the intended one-at-a-time rule.
 
 | Reply says | Cause | What to do |
 |------------|-------|------------|
@@ -188,7 +190,7 @@ The EIP repository is private, or in an organisation that the run's token cannot
 | The review is still running | The newest run for the head commit has not finished; EIP never starts a run that is in progress | Comment again when it has finished |
 | The run is more than 30 days old | GitHub does not run a workflow run again after 30 days | Push a commit |
 | The pull request comes from a fork | Rechecks are not started for forks | Push a commit to the fork's branch, or ask a maintainer to choose "Re-run all jobs" on the review run |
-| GitHub refused to start the review again | The rerun request failed. Check that the caller grants `actions: write` and `pull-requests: write` (a called workflow that asks for more than its caller grants does not start) | Fix the caller's permissions, or choose "Re-run all jobs" in the Actions tab |
+| GitHub refused to start the review again | The rerun request failed: the run already has 50 reruns (GitHub's cap), it just started another attempt, or it is older than 30 days | Push a commit, or choose "Re-run all jobs" in the Actions tab |
 
 The review took a rerun but the report still shows the old description: the review workflow reads the current title and description from the second attempt on, only in the reusable workflow `eip-pr-review.yml` with `eip-ref` set. The composite action does not, and an `eip-ref` older than the release that ships the step warns "This eip-ref has no eip-current-pr-text.py" in the run's log.
 

@@ -65,8 +65,8 @@ REJECTIONS = {
                 "workflow run that old again. Push a commit to start a new review"),
     "changed": ("the pull request or its review runs changed while the command was being checked, so EIP did not start anything. "
                 "Comment `/eip recheck` again"),
-    "rerun-failed": ("GitHub refused to start the review again (for example because the run is older than 30 days, or the run "
-                     "has just started another attempt). Push a commit, or choose \"Re-run all jobs\" on the review run in the Actions tab"),
+    "rerun-failed": ("GitHub refused to start the review again (for example because the run is older than 30 days, it already "
+                     "has 50 reruns, which is GitHub's cap, or it has just started another attempt). Push a commit, or choose \"Re-run all jobs\" on the review run in the Actions tab"),
 }
 
 
@@ -258,6 +258,11 @@ def run_check(gh, environ, now=None):
     return {"outcome": "accepted", **base, "head-sha": head_sha, "run-id": run["id"]}
 
 
+def one_line(text, limit=300):
+    """`text` on one line and cut to `limit` characters, so an API error cannot start another workflow command."""
+    return re.sub(r"[\r\n]+", " ", str(text))[:limit]
+
+
 def short_sha(sha):
     return sha[:12]
 
@@ -265,7 +270,7 @@ def short_sha(sha):
 def render_started(values):
     run_url = f"{values['server_url']}/{values['repo']}/actions/runs/{values['run_id']}"
     return (f"EIP is running the review again for commit `{short_sha(values['head_sha'])}`, as `{values['login']}` asked. "
-            "The review reads the pull request's current title and description, so an edit made since the last review counts. "
+            "When the review uses the reusable workflow `eip-pr-review.yml`, it reads the pull request's current title and description, so an edit made since the last review counts. "
             "The report and this pull request's EIP comment update when the run finishes: "
             f"[the review run]({run_url}). {REPLY_FOOTER}")
 
@@ -293,7 +298,7 @@ def run_rerun(gh, environ, now=None):
     try:
         gh.api(f"repos/{repo}/actions/runs/{run['id']}/rerun", method="POST")
     except RuntimeError as err:
-        print(f"::error title=EIP recheck command::{str(err)[:300]}")
+        print(f"::error title=EIP recheck command::{one_line(err)}")
         raise Rejected("rerun-failed")
     body = render_started(values)
     gh.api(f"repos/{repo}/issues/{pr}/comments", method="POST", payload={"body": body})
@@ -342,7 +347,7 @@ def main(argv=None, environ=None, gh=None):
         print(f"::error title=EIP recheck command::{err}")
         return 1
     except RuntimeError as err:
-        print(f"::error title=EIP recheck command::{str(err)[:300]}")
+        print(f"::error title=EIP recheck command::{one_line(err)}")
         return 1
 
 

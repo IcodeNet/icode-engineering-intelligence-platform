@@ -72,7 +72,7 @@ def run(environ, fetch=fetch_pull_request):
     try:
         pull = fetch(f"repos/{repo}/pulls/{pr}")
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as err:
-        print(f"::warning title=EIP rerun::The current title and description could not be read ({str(err)[:200]}); "
+        print(f"::warning title=EIP rerun::The current title and description could not be read ({re.sub(r'[\r\n]+', ' ', str(err))[:200]}); "
               "this run reviews the title and description of the original event.")
         return "unreadable"
     head = pull.get("head") if isinstance(pull, dict) and isinstance(pull.get("head"), dict) else {}

@@ -233,6 +233,7 @@ class RerunTests(unittest.TestCase):
         self.assertIn("`" + HEAD[:12] + "`", reply)
         self.assertIn(f"https://github.com/{REPO}/actions/runs/5", reply)
         self.assertIn("current title and description", reply)
+        self.assertIn("50 reruns", cmd.REJECTIONS["rerun-failed"])
         self.assertIn("`dev-user`", reply)
         self.assertNotIn("@", reply)
 
@@ -308,6 +309,20 @@ class RerunTests(unittest.TestCase):
     def test_an_enterprise_server_address_is_used_in_the_link(self):
         reply = do_rerun(make_gh(), rerun_env(EIP_SERVER_URL="https://ghe.acme-co.example"))
         self.assertIn(f"https://ghe.acme-co.example/{REPO}/actions/runs/5", reply)
+
+
+class LogTests(unittest.TestCase):
+    def test_api_errors_are_one_line_in_workflow_commands(self):
+        gh = make_gh(rerun=RuntimeError("bad\n::error::injected\r\nmore"))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            with self.assertRaises(cmd.Rejected):
+                cmd.run_rerun(gh, rerun_env(), NOW)
+        for line in buf.getvalue().splitlines():
+            self.assertFalse(line.startswith("::error::injected"), line)
+
+    def test_success_reply_is_conditional_on_the_reusable_workflow(self):
+        self.assertIn("When the review uses the reusable workflow", cmd.render_started({"server_url": "https://github.com", "repo": REPO, "run_id": "5", "head_sha": HEAD, "login": "dev-user"}))
 
 
 class ReplyTests(unittest.TestCase):

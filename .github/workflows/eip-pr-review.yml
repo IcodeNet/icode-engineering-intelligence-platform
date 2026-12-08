@@ -941,6 +941,7 @@ jobs:
           EIP_PR_BODY: ${{ github.event.pull_request.body }}
           # The files of the step above (only present on a rerun); the run script reads them over EIP_PR_TITLE and EIP_PR_BODY.
           EIP_PR_TEXT_DIR: ${{ runner.temp }}/eip-pr-text
+          EIP_RUN_ATTEMPT: ${{ github.run_attempt }}
           # AI provider keys reach the host on pull request runs only. A merge queue run gets none, so the AI plugin skips with its
           # key-not-set note: AI never gates, and queued code (including code from fork pull requests) is not sent to a provider.
           AZURE_AI_ENDPOINT: ${{ github.event.pull_request.number != null && secrets.azure-ai-endpoint || '' }}
@@ -967,7 +968,7 @@ jobs:
           [[ -n "${ANTHROPIC_API_KEY:-}" ]] && ai_keys+="anthropic,"
           echo "ai-keys=${ai_keys%,}" >> "${GITHUB_OUTPUT}"
           # On a rerun the current title and description were written to files; read them into this process's variables only.
-          if [[ -f "${EIP_PR_TEXT_DIR}/title.txt" && -f "${EIP_PR_TEXT_DIR}/body.txt" ]]; then
+          if [[ "${EIP_RUN_ATTEMPT}" -gt 1 && -f "${EIP_PR_TEXT_DIR}/title.txt" && -f "${EIP_PR_TEXT_DIR}/body.txt" ]]; then
             EIP_PR_TITLE="$(<"${EIP_PR_TEXT_DIR}/title.txt")"
             EIP_PR_BODY="$(<"${EIP_PR_TEXT_DIR}/body.txt")"
             export EIP_PR_TITLE EIP_PR_BODY
