@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Fixed
+
+- **`onboard.sh --templates-from` never hangs on a swapped file, and says why a file was not sent.** A template that became a named pipe (a file that passes data from one program to another) after the folder was checked made the script wait for ever when it opened the file; the open now gives up after 5 seconds. When a template is not sent, the message now gives the reason (a symbolic link now, gone, empty, not a regular file, or the error of the open, such as permission denied) instead of one general line. See [Add the pull request template and issue forms](docs/wiki/Organisation-policy.md#add-the-pull-request-template-and-issue-forms).
+
 ## [1.10.0]
 
 ### Added
