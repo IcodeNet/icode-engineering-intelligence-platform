@@ -880,6 +880,29 @@ jobs:
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-org-policy.sh
         run: bash "${EIP_SCRIPT}" finish
 
+      # On a rerun (attempt 2 or later, for example after /eip recheck) the pull request event still holds the title and description of the
+      # first attempt. This step reads the current ones into two files outside the checkout; the Review Host step reads the files into its own
+      # variables. The text is untrusted, so it never reaches a command line, GITHUB_ENV or GITHUB_OUTPUT. A failure keeps the event's text.
+      - name: Read the current title and description on a rerun
+        if: ${{ inputs.eip-ref != '' && github.event.pull_request.number != null && github.run_attempt > 1 }}
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          EIP_RUN_ATTEMPT: ${{ github.run_attempt }}
+          EIP_OUT_DIR: ${{ runner.temp }}/eip-pr-text
+          EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/eip-current-pr-text.py
+        run: |
+          if [[ ! -f "${EIP_SCRIPT}" ]]; then
+            echo "::warning title=EIP rerun::This eip-ref has no eip-current-pr-text.py; the rerun reviews the title and description of the original event."
+            exit 0
+          fi
+          python3 -I "${EIP_SCRIPT}"
+
       - name: Run Review Host
         id: runhost
         if: ${{ inputs.eip-ref != '' }}
@@ -916,6 +939,9 @@ jobs:
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           EIP_PR_TITLE: ${{ github.event.pull_request.title }}
           EIP_PR_BODY: ${{ github.event.pull_request.body }}
+          # The files of the step above (only present on a rerun); the run script reads them over EIP_PR_TITLE and EIP_PR_BODY.
+          EIP_PR_TEXT_DIR: ${{ runner.temp }}/eip-pr-text
+          EIP_RUN_ATTEMPT: ${{ github.run_attempt }}
           # AI provider keys reach the host on pull request runs only. A merge queue run gets none, so the AI plugin skips with its
           # key-not-set note: AI never gates, and queued code (including code from fork pull requests) is not sent to a provider.
           AZURE_AI_ENDPOINT: ${{ github.event.pull_request.number != null && secrets.azure-ai-endpoint || '' }}
@@ -941,6 +967,12 @@ jobs:
           [[ -n "${EIP_AI_API_KEY:-}" ]] && ai_keys+="openai-compatible,"
           [[ -n "${ANTHROPIC_API_KEY:-}" ]] && ai_keys+="anthropic,"
           echo "ai-keys=${ai_keys%,}" >> "${GITHUB_OUTPUT}"
+          # On a rerun the current title and description were written to files; read them into this process's variables only.
+          if [[ "${EIP_RUN_ATTEMPT}" -gt 1 && -f "${EIP_PR_TEXT_DIR}/title.txt" && -f "${EIP_PR_TEXT_DIR}/body.txt" ]]; then
+            EIP_PR_TITLE="$(<"${EIP_PR_TEXT_DIR}/title.txt")"
+            EIP_PR_BODY="$(<"${EIP_PR_TEXT_DIR}/body.txt")"
+            export EIP_PR_TITLE EIP_PR_BODY
+          fi
           # truncate PR body to avoid env size limits (first 8K chars)
           if [[ -n "${EIP_PR_BODY:-}" && ${#EIP_PR_BODY} -gt 8192 ]]; then
             export EIP_PR_BODY="${EIP_PR_BODY:0:8192}"

@@ -51,7 +51,8 @@ patterns, then compared with what the Markdown pages state:
       in docs/baseline-command-template.yml, in the caller example of
       docs/baseline-decisions.md, in docs/dashboard-issue-template.yml, in
       docs/dashboard-controls-template.yml,
-      docs/fix-command-template.yml and in the fork comment caller of
+      docs/fix-command-template.yml, docs/recheck-command-template.yml, the
+      copy of it in docs/eip-commands.md and in the fork comment caller of
       docs/wiki/Fork-pull-requests.md, and the `eip-version:` value of
       docs/fix-command-template.yml, against the latest versioned heading of CHANGELOG.md (`## [X.Y.Z]`), the
       release being prepared or the latest release.
@@ -118,6 +119,8 @@ DASHBOARD_CONTROLS_TEMPLATE = "docs/dashboard-controls-template.yml"
 BASELINE_COMMAND_TEMPLATE = "docs/baseline-command-template.yml"
 BASELINE_DECISIONS_DOC = "docs/baseline-decisions.md"
 FIX_COMMAND_TEMPLATE = "docs/fix-command-template.yml"
+RECHECK_COMMAND_TEMPLATE = "docs/recheck-command-template.yml"
+EIP_COMMANDS_DOC = "docs/eip-commands.md"
 FORK_COMMENT_DOC = "docs/wiki/Fork-pull-requests.md"
 CHANGELOG = "CHANGELOG.md"
 # Caller templates whose `uses:` line pins the latest release: (file, called workflow).
@@ -130,6 +133,8 @@ TEMPLATE_PINS = (
     (DASHBOARD_ISSUE_TEMPLATE, "eip-dashboard-issue.yml"),
     (DASHBOARD_CONTROLS_TEMPLATE, "eip-dashboard-controls.yml"),
     (FIX_COMMAND_TEMPLATE, "eip-fix-command.yml"),
+    (RECHECK_COMMAND_TEMPLATE, "eip-recheck-command.yml"),
+    (EIP_COMMANDS_DOC, "eip-recheck-command.yml"),
     (FORK_COMMENT_DOC, "eip-publish-fork-comment.yml"),
 )
 # Caller templates whose `eip-version:` input names the latest release.

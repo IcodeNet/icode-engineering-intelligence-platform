@@ -1,0 +1,155 @@
+name: EIP Recheck Command (Reusable)
+
+# Runs the EIP review of a pull request again when a person comments `/eip recheck` (docs/eip-commands.md). The command asks
+# GitHub to run the newest review run of the pull request's current head commit again ("Re-run all jobs"), so an edited description
+# or linked issue is reviewed without a new commit; the review workflow reads the current title and description on a rerun.
+# It is a separate workflow from eip-baseline-command.yml on purpose: starting a rerun needs `actions: write`, and GitHub checks
+# every job of a called workflow against the caller's permissions, so adding that scope to the baseline command workflow would
+# fail every existing caller of it. Only a repository that adds the caller in docs/recheck-command-template.yml gets this command.
+# Trust boundary:
+#   - `issue_comment` runs in the base repository with its token, so nothing of the pull request is checked out or run; the only
+#     checkout is the EIP scripts at the pinned eip-ref;
+#   - only a comment on a pull request, from a user (not a bot) whose REST collaborators permission is write, maintain or admin,
+#     is acted on; the comment must be `/eip recheck` alone, and no part of the comment reaches a command line or the API;
+#   - the run to start again is never named by the comment: the script lists the runs of the pull request's current head commit
+#     and takes the newest run of the caller's review workflow (review-workflow, by exact path) that GitHub says belongs to this
+#     pull request, from a branch of this repository, and the `rerun` job reads the pull request and that run again before it
+#     starts anything, so a changed head commit or a newer run stops it;
+#   - a fork pull request is refused with a reply; a run that is still in progress is not started again;
+#   - only the `rerun` job has `actions: write`; the job that reads has read permissions only, and the reply job has
+#     `pull-requests: write` only. The workflow has no secret except the optional token to read a private EIP repository.
+
+on:
+  workflow_call:
+    inputs:
+      eip-ref:
+        description: "EIP repo ref that supplies the script. Pin the full commit SHA of a release tag, the same value as the eip-ref of the review workflow."
+        required: true
+        type: string
+      review-workflow:
+        description: "Path of the caller workflow that runs the EIP review on pull requests (default .github/workflows/eip-review.yml, the name in docs/workflow-template.yml). Only a run of this workflow on the pull request's current head commit is started again."
+        required: false
+        default: .github/workflows/eip-review.yml
+        type: string
+    secrets:
+      eip-repo-token:
+        description: Token with read access to the EIP repo. Needed only when EIP is private or in another organisation that the caller's token cannot read.
+        required: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: EIP recheck command check
+    if: >-
+      ${{ github.event_name == 'issue_comment'
+      && github.event.action == 'created'
+      && github.event.issue.pull_request
+      && github.event.comment.user.type == 'User'
+      && !endsWith(github.event.comment.user.login, '[bot]')
+      && startsWith(github.event.comment.body, '/eip recheck') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read          # list the runs of the pull request's head commit
+      pull-requests: read    # read the pull request's state, head commit and head repository
+    outputs:
+      outcome: ${{ steps.check.outputs.outcome }}
+      code: ${{ steps.check.outputs.code }}
+      pr: ${{ steps.check.outputs.pr }}
+      login: ${{ steps.check.outputs.login }}
+      head-sha: ${{ steps.check.outputs.head-sha }}
+      run-id: ${{ steps.check.outputs.run-id }}
+
+    steps:
+      # The EIP repository at a pinned ref, only for the script. This is not the pull request: nothing of it is checked out.
+      - name: Checkout the EIP script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Check the command, the commenter and the run
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ github.event.issue.number }}
+          EIP_COMMENT_BODY: ${{ github.event.comment.body }}
+          EIP_COMMENTER: ${{ github.event.comment.user.login }}
+          EIP_COMMENTER_TYPE: ${{ github.event.comment.user.type }}
+          EIP_REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+        run: python3 -I .eip-repo/.github/scripts/eip-recheck-command.py check
+
+  rerun:
+    name: EIP recheck command rerun
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'accepted' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One recheck per pull request at a time. A command that arrives while another waits replaces the waiting one, so a burst of
+    # comments starts one rerun; a command that arrives after the rerun started finds the run in progress and gets a reply.
+    concurrency:
+      group: eip-recheck-${{ github.repository }}-${{ needs.check.outputs.pr }}
+      cancel-in-progress: false
+    permissions:
+      actions: write         # start the review run again (POST .../actions/runs/<id>/rerun); no other job has this scope
+      pull-requests: write   # read the pull request again and reply on it
+
+    steps:
+      - name: Checkout the EIP script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Run the review again and reply
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_SERVER_URL: ${{ github.server_url }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+          EIP_RUN_ID: ${{ needs.check.outputs.run-id }}
+          EIP_REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+        run: python3 -I .eip-repo/.github/scripts/eip-recheck-command.py rerun
+
+  reply-rejected:
+    name: EIP recheck command reply
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'rejected' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write   # reply on the pull request
+
+    steps:
+      - name: Checkout the EIP script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Reply that the command was not accepted
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_CODE: ${{ needs.check.outputs.code }}
+        run: python3 -I .eip-repo/.github/scripts/eip-recheck-command.py reply

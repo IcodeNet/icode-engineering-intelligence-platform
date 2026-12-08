@@ -10,6 +10,8 @@ EIP reads three commands from pull request comments. All three go through one op
 
 A fourth command, `/eip fix [<finding-id> ...]`, asks an AI model to propose fixes that EIP posts as suggestions in one review. It runs through its own opt-in workflow, `.github/workflows/eip-fix-command.yml`, so that the three commands above never need AI secrets, and it stays off until the policy sets `ai.autofix.enabled: true`; see [AI fix command](fix-command.md).
 
+A fifth command, `/eip recheck`, runs the review again for the pull request's current head commit, so an edited description or linked issue is reviewed without a new commit. It also runs through its own opt-in workflow, `.github/workflows/eip-recheck-command.yml`, because starting a run again needs the `actions: write` permission, which none of the other command workflows have; see [Run the review again with `/eip recheck`](#run-the-review-again-with-eip-recheck).
+
 The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line. One more form is read, only to be refused: `/eip dismiss <id> <reason>` where the id is the name of the out-of-scope finding (`PrHygiene-OutOfScope`) instead of a fingerprint; see [Findings that cannot be dismissed](#findings-that-cannot-be-dismissed). A dismissal covers the finding's rule and normalised message in its file, not one line; see [What one dismissal covers](baseline-decisions.md#what-one-dismissal-covers).
 
 ## Findings that cannot be dismissed
@@ -96,6 +98,109 @@ The curated texts live in `.github/scripts/eip-rule-explanations.json`, next to 
 - **Pinned actions.** Every action is pinned to a full commit SHA.
 - **One reply per comment.** The caller's concurrency group is keyed on the comment id, and each accepted command gets exactly one reply. The reusable workflow sets no concurrency group of its own, so no pending reply is cancelled: one reply per comment.
 
+## Run the review again with `/eip recheck`
+
+```text
+/eip recheck
+```
+
+A **fork** is a copy of the repository owned by someone else; a pull request from one is a fork pull request. An **attempt** is one go at a workflow run: the first run is attempt 1 and each rerun is the next attempt, with the same run id.
+
+`/eip recheck` asks GitHub to run the EIP review of the pull request's **current head commit** again (the same as choosing "Re-run all jobs" on the review run in the Actions tab). A person who edits the pull request description or a linked issue does not need to push a commit. The reusable review workflow reads the pull request's current title and description on a rerun, so the edit counts; the report and the pull request's EIP comment update when the run finishes. EIP replies once on the pull request, either that the review is running again (with a link to the run) or why it was not started.
+
+### Turn it on
+
+The command is off until a repository adds its own caller workflow. It is a separate workflow from the one that answers `/eip dismiss`, `/eip accept` and `/eip explain` so that adding it never changes what the existing callers need.
+
+1. Copy the template below to `.github/workflows/eip-recheck-command.yml` in the repository, replace the placeholder commit SHA in `uses:` and `eip-ref` with the full commit SHA of an EIP release tag, and put the tag in the comment. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml. The file is also in the repository as [recheck-command-template.yml](recheck-command-template.yml).
+2. Keep `review-workflow` at the path of the caller workflow that runs the EIP review in this repository (`.github/workflows/eip-review.yml` in [the workflow template](workflow-template.yml)). Only a run of that workflow is ever started again.
+3. Use the reusable review workflow, `eip-pr-review.yml`, in that caller, at a release that includes the rerun step. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no the rerun step. The [composite action](cross-repo-consumption.md#13-use-as-a-step) keeps the title and description of the first run when it is run again, so a recheck there reviews the same text again; push a commit, or use the reusable workflow, to see an edit.
+4. Nothing else is needed: no secret, no setting, no policy key. The permissions the template grants are explained below.
+
+```yaml
+name: EIP Recheck Command
+
+# Copy to .github/workflows/eip-recheck-command.yml in your repository. Replace the placeholder commit SHA in uses: and eip-ref
+# with the full commit SHA of an EIP release tag, and put the tag in the comment. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml.
+# See docs/eip-commands.md. This caller is separate from the baseline command caller: it is the only place that grants actions: write.
+on:
+  issue_comment:
+    types: [created]
+
+# The most the called workflow's jobs may use. Its reading job narrows this to actions: read and pull-requests: read, its reply job
+# to pull-requests: write, and only the job that starts the rerun gets actions: write. No job gets any contents scope.
+permissions:
+  actions: write
+  pull-requests: write
+
+# One group per comment, so two comments do not cancel each other; the called workflow adds one group per pull request.
+concurrency:
+  group: eip-recheck-command-caller-${{ github.event.comment.id }}
+
+jobs:
+  recheck-command:
+    name: EIP recheck command
+    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip recheck') }}
+    # The v1.9.0 in the comment below is the placeholder pin. Use a release that ships this workflow: needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml.
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-recheck-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.9.0
+    with:
+      eip-ref: 0123456789abcdef0123456789abcdef01234567
+      # The caller workflow that runs the EIP review (docs/workflow-template.yml). Only a run of this workflow on the pull
+      # request's current head commit is started again.
+      review-workflow: .github/workflows/eip-review.yml
+    # Only when EIP is private or in another organisation that this repository's token cannot read:
+    # secrets:
+    #   eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
+```
+
+### Who and when
+
+- **Who.** A person whose `permission` on the repository, read from the REST collaborators permission endpoint, is `write`, `maintain` (reported as `write`) or `admin`. A commenter with less, and a bot or app, gets no reply.
+- **The comment.** `/eip recheck` alone on one line. Text after it gets a reply that says the command takes none.
+- **The pull request.** It must be open and come from a branch of this repository. A fork pull request is refused with a reply: the fork controls the files of its own runs and they run with a read-only token. Push a new commit to the fork's branch, or ask a maintainer to choose "Re-run all jobs" on the review run in the Actions tab.
+- **Which run.** The newest run of the `review-workflow` file for this pull request's current head commit. It must be a `pull_request` run that GitHub lists for this pull request, with a branch of this repository as its head, as for the other commands. The comment never names a run, a workflow or a commit.
+- **A run in progress is not started again.** The reply says so; comment again when the run has finished.
+- **Limits on reruns.** GitHub does not run a workflow run again after 30 days, and allows at most 50 reruns of one run (its cap on attempts). The reply then says to push a commit.
+- **One at a time.** The called workflow takes one concurrency group per pull request (a rule that lets one job of the group run at a time), so a burst of comments starts one rerun: a command that waits is replaced by a newer one and gets no reply, and a command that arrives after the rerun started finds the run in progress.
+
+### Permissions
+
+| Job | Permissions | Why |
+|-----|-------------|-----|
+| Top level of the called workflow | none | Every job asks for what it needs |
+| `check` (reads) | `actions: read`, `pull-requests: read` | List the runs of the head commit and read the pull request |
+| `rerun` (starts the run again) | `actions: write`, `pull-requests: write` | `actions: write` lets the job ask GitHub to run a workflow run again, the only thing EIP uses it for; `pull-requests: write` posts the reply |
+| `reply-rejected` | `pull-requests: write` | Posts the reply when the command is refused |
+
+The caller template grants the most of these (`actions: write` and `pull-requests: write`) and no contents scope, because GitHub fails a called workflow whose jobs ask for more than its caller grants. `actions: write` is the sensitive scope here: the token that has it can also cancel runs and delete artefacts. The workflow limits what it does with it as follows.
+
+- **No pull request code runs.** Nothing of the pull request is checked out; the only checkout is the EIP scripts at the pinned `eip-ref`.
+- **Nothing from the comment reaches a command line or the API.** The comment is matched against `/eip recheck` and its text is not used; every other value comes from the event or the REST API, reaches the script through `env:` only, and is checked against a strict pattern again in the `rerun` job.
+- **The run is chosen twice, by the API.** The `check` job lists the runs of the head commit and picks the newest review run. The `rerun` job reads the pull request and the list again and starts the run only if the head commit and the run are the same; a new push or a newer run stops it with a reply.
+- **Only the run's own rerun endpoint is called**, `POST /repos/<repo>/actions/runs/<run id>/rerun`, with a run id from that list.
+- **Pinned actions.** Every action is pinned to a full commit SHA.
+
+### Replies
+
+| Reply says | What happened | What to do |
+|------------|---------------|------------|
+| The review is running again | EIP asked GitHub to run the review again for the commit it names | Wait for the run; the EIP comment updates when it ends |
+| `/eip recheck` takes no text after it | The comment had more than the command | Comment `/eip recheck` alone |
+| The pull request is not open | It is closed or merged | Reopen it, or nothing to do |
+| The pull request comes from a fork | Rechecks are not started for a fork | Push a commit to the fork's branch, or a maintainer chooses "Re-run all jobs" in the Actions tab |
+| No run of the EIP review workflow exists for the current head commit | The review has not started, or its caller does not run for this pull request, or `review-workflow` names another file | Wait, push a commit, or set `review-workflow` to the right path |
+| The review is still running | The newest run is not finished | Comment again when it has finished |
+| The run is more than 30 days old | GitHub does not run it again | Push a commit |
+| The pull request or its review runs changed | A push or a newer run arrived while the command was checked | Comment `/eip recheck` again |
+| GitHub refused to start the review again | The rerun request failed, for example the run just started another attempt, or the run already has 50 reruns (GitHub's cap) | Push a commit, or choose "Re-run all jobs" in the Actions tab |
+
+Each reply also links back to this section. The [troubleshooting page](wiki/Troubleshooting.md#eip-recheck-does-not-run-the-review-again) lists the same cases with their causes.
+
+### Related ways to run the review again
+
+- An edit of the title or description starts a new run when the caller lists `edited` in its `pull_request` types ([workflow template](workflow-template.yml)); `/eip recheck` is for a caller that does not, and for a change in a linked issue, which starts no run.
+- "Re-run all jobs" on the review run in the Actions tab does the same as the command, for a person who has the permission to use it.
+
 ## Verification
 
-`test_eip_explain_command.py` covers the parser, the read permission gate, the lookup, fork refusal, the reduction of a finding to safe values, the reply template with hostile evidence, the rejected replies and rule coverage. `test_baseline_command_workflow.py` covers the explain job's permissions and inputs. The command has not run live yet; see [Verification status](verification-status.md).
+`test_eip_explain_command.py` covers the parser, the read permission gate, the lookup, fork refusal, the reduction of a finding to safe values, the reply template with hostile evidence, the rejected replies and rule coverage. `test_baseline_command_workflow.py` covers the explain job's permissions and inputs. `test_eip_recheck_command.py` covers the recheck command (a refused commenter, a fork, the wrong commit, no run, a run in progress, a run older than 30 days, success and the second read before the rerun), `test_recheck_command_workflow.py` the workflow's permissions and the caller template (which must equal the one on this page), and `test_eip_current_pr_text.py` the rerun step of the review workflow. The command has not run live yet; see [Verification status](verification-status.md).

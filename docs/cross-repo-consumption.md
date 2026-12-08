@@ -230,6 +230,14 @@ jobs:
 
 ---
 
+### Run the review again (`/eip recheck`)
+
+A rerun of a review run (the opt-in [`/eip recheck`](eip-commands.md#run-the-review-again-with-eip-recheck) command, or "Re-run all jobs" in the Actions tab) starts again from the pull request event of the first attempt, whose title and description are the old ones. The reusable workflow has a step, "Read the current title and description on a rerun", that runs from the second attempt on, for pull request runs with `eip-ref` set: it reads `GET /repos/<org>/<repo>/pulls/<n>` with the run's own token and writes the title (cut to 1,024 characters; GitHub allows 256, so the cut never changes a real title and only bounds a bad answer) and the first 8,192 characters of the description (the same cut the Review Host step applies to the event's description, to keep the environment variable small) to two files under `runner.temp`, outside the checkout. The Review Host step reads the files into its own `EIP_PR_TITLE` and `EIP_PR_BODY` variables. The text is untrusted, so it never reaches a command line, `$GITHUB_ENV` or `$GITHUB_OUTPUT`. If the pull request cannot be read, or its head commit is no longer the commit of the run, the run keeps the text of the original event and says so in an annotation.
+
+- **Permissions.** None added: the step needs `pull-requests: read`, which the workflow's `pull-requests: write` includes.
+- **The composite action** does not have the step, so a rerun of a job that uses it reviews the title and description of the first attempt.
+- **The caller of `/eip recheck`** is a separate workflow, [recheck-command-template.yml](recheck-command-template.yml), because it needs `actions: write`; the review workflow's own permissions are unchanged.
+
 ## 4) How the reusable workflow stays safe across repositories
 
 - It checks out the PR merge ref (`refs/pull/<n>/merge`) in the caller's context.

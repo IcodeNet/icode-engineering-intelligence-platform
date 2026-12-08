@@ -174,6 +174,26 @@ The EIP repository is private, or in an organisation that the run's token cannot
 - HTTP 404 `DeploymentNotFound` (`http-404`): set the `azure-ai-deployment` secret or `ai.deployment` to your deployment name.
 - A configuration warning `Persistence enabled in policy but AZURE_STORAGE_CONNECTION_STRING not set`: pass `azure-storage-connection-string`. The upload needs both `persistence.enabled: true` and the connection string; with persistence off the host logs that the connection string is ignored.
 
+## `/eip recheck` does not run the review again
+
+[`/eip recheck`](../eip-commands.md#run-the-review-again-with-eip-recheck) is an opt-in command: it needs the caller workflow from [recheck-command-template.yml](../recheck-command-template.yml) in the repository. EIP replies on the pull request with the reason when it does not start the review. Nothing at all happens in these cases:
+
+- The repository has no `eip-recheck-command.yml` caller, or its `uses:` and `eip-ref` pin a release older than the one that ships the workflow. Needs the first release after 1.9.0 (or any release after it): 1.9.0 has no eip-recheck-command.yml. Open the Actions tab: a comment that the caller accepts starts a run named "EIP recheck command".
+- The commenter has read or triage permission on the repository, or is a bot. Only write, maintain and admin count.
+- The comment is not `/eip recheck` alone on one line (for example, it has a second line). Text after the command on the same line gets a reply that says the command takes none.
+- The caller grants less than `actions: write` and `pull-requests: write`. GitHub does not start a called workflow whose jobs ask for more than its caller grants, so the run fails at start-up with no reply; fix the caller's `permissions:`.
+- Two or more commands arrive while one waits for the same pull request: the waiting command is replaced by the newer one and gets no reply, which is the intended one-at-a-time rule.
+
+| Reply says | Cause | What to do |
+|------------|-------|------------|
+| No run of the EIP review workflow exists for the current head commit | The review has not started, its caller workflow does not run for this pull request, or the caller's `review-workflow` input names another file than the one that runs the review | Wait for the review, push a commit, or set `review-workflow` to the path of the review caller |
+| The review is still running | The newest run for the head commit has not finished; EIP never starts a run that is in progress | Comment again when it has finished |
+| The run is more than 30 days old | GitHub does not run a workflow run again after 30 days | Push a commit |
+| The pull request comes from a fork | Rechecks are not started for forks | Push a commit to the fork's branch, or ask a maintainer to choose "Re-run all jobs" on the review run |
+| GitHub refused to start the review again | The rerun request failed: the run already has 50 reruns (GitHub's cap), it just started another attempt, or it is older than 30 days | Push a commit, or choose "Re-run all jobs" in the Actions tab |
+
+The review took a rerun but the report still shows the old description: the review workflow reads the current title and description from the second attempt on, only in the reusable workflow `eip-pr-review.yml` with `eip-ref` set. The composite action does not, and an `eip-ref` older than the release that ships the step warns "This eip-ref has no eip-current-pr-text.py" in the run's log.
+
 ## Why does the linked issue check say not run?
 
 The `Linked issue state` row of the Pre-merge checks table shows `not run` with "The issue could not be read, so the check did not decide." when the [linked issue state](Policy-cookbook.md#linked-issue-state) check (`prHygiene.linkedIssue`) raised no finding but could not read at least one issue that the pull request closes. Analysis limits names each such issue with a reason code, for example `linked-issue: #123 not checked (api-unavailable)`. None of these is a finding, so none fails a merge.
