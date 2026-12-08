@@ -810,8 +810,8 @@ TEMPLATES_REFUSALS = {
                                 "a target path was refused); its message is in the run's log, and nothing was written",
     "templates-render-unsafe": "the rendered folder holds something other than the pull request template and the three issue "
                                "forms at their exact paths, or a file that is not plain text (no NUL character, the zero byte that "
-                               "marks a binary file) or is over 64 KB, or there is no rendered folder, so nothing was "
-                               "written",
+                               "marks a binary file) or is over 64 KB, or the rendered folder is missing or empty, so "
+                               "nothing was written",
     "templates-repo-file": "the only file that differs is the repository's own pull request template, because "
                            "`templates.pullRequest.source` is `repo-file`: the repository's file is the definition, so EIP "
                            "never writes it; add or fix that file by a pull request of your own",

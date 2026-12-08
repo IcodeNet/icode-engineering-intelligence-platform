@@ -112,7 +112,7 @@ The [`templates` policy section](wiki/Policy-cookbook.md#template-drift) says wh
 - `templates-version-mismatch`: `eip-ref` is not the commit of the release tag in `eip-version`.
 - `templates-host-unavailable`: the Review Host of that release could not be downloaded, or its checksum or build proof did not verify.
 - `templates-render-refused`: the Review Host refused to render the files from the policy.
-- `templates-render-unsafe`: the rendered folder holds something other than the allowed files.
+- `templates-render-unsafe`: the rendered folder holds something other than the allowed files, or is missing or empty.
 - `templates-path-not-file`: a path that EIP would write holds a folder, a link or a submodule, which EIP never replaces.
 - `templates-repo-unreadable`: a file could not be read from the default branch to compare it.
 - The codes of the [setting boxes](#setting-boxes) that apply as well: `facts-unreadable`, `policy-unreadable`, `policy-layers-unreadable`, `policy-file-unreadable`, `sender-unknown` and `run-unknown`.
