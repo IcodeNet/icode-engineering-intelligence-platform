@@ -109,6 +109,10 @@ public class LinkedIssueProviderTests
     [InlineData("Fixes https://evil.example/acme-co/acme-billing/issues/7")]
     [InlineData("Fixes https://github.com.evil.example/acme-co/acme-billing/issues/7")]
     [InlineData("Fixes https://token@github.com/acme-co/acme-billing/issues/7")]
+    // A host with a look-alike letter is not read: the Turkish dotless i (U+0131) in place of i.
+    [InlineData("Fixes https://g\u0131thub.com/acme-co/acme-billing/issues/7")]
+    // A trailing dot names the same host in DNS, but the text is not the server's host, so it is not read.
+    [InlineData("Fixes https://github.com./acme-co/acme-billing/issues/7")]
     public void Parser_HostileReferences_AreNotReferences(string text)
     {
         Assert.Empty(LinkedIssueReferenceParser.Parse(text, Repo));
@@ -123,6 +127,20 @@ public class LinkedIssueProviderTests
     {
         var reference = Assert.Single(LinkedIssueReferenceParser.Parse(text, Repo));
         Assert.Equal("acme-co/acme-billing", reference.Repository);
+        Assert.Equal(7, reference.Number);
+    }
+
+    [Theory]
+    // The Kelvin sign (U+212A) in place of the k of the server's host: some case-folding rules map it to k, but it is not ASCII, so it is not read.
+    [InlineData("Fixes https://ghe.\u212Ait.example/acme-co/acme-billing/issues/7")]
+    // A host with an underscore, or an IPv6 address in square brackets, is not read.
+    [InlineData("Fixes https://ghe_kit.example/acme-co/acme-billing/issues/7")]
+    [InlineData("Fixes https://[::1]/acme-co/acme-billing/issues/7")]
+    public void Parser_OnAServerWithAK_ReadsOnlyItsAsciiHost(string text)
+    {
+        const string server = "https://ghe.kit.example";
+        Assert.Empty(LinkedIssueReferenceParser.Parse(text, Repo, server));
+        var reference = Assert.Single(LinkedIssueReferenceParser.Parse("Fixes https://GHE.KIT.example/acme-co/acme-billing/issues/7", Repo, server));
         Assert.Equal(7, reference.Number);
     }
 

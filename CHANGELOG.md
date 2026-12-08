@@ -9,6 +9,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 ### Fixed
 
 - **`onboard.sh --templates-from` never hangs on a swapped file, and says why a file was not sent.** A template that became a named pipe (a file that passes data from one program to another) after the folder was checked made the script wait for ever when it opened the file; the open now gives up after 5 seconds. When a template is not sent, the message now gives the reason (a symbolic link now, gone, empty, not a regular file, or the error of the open, such as permission denied) instead of one general line. See [Add the pull request template and issue forms](docs/wiki/Organisation-policy.md#add-the-pull-request-template-and-issue-forms).
+- **Linked issue URLs: plain host names only.** The linked issue state check reads an issue URL only when its host is written in ASCII (plain English letters, digits, dots, colons and hyphens), so no case-folding rule can make a look-alike letter, such as the Turkish dotless `ı` in `gıthub.com` or the Kelvin sign `K` that some rules fold to `k`, compare equal to the run's GitHub server. A host with an underscore or an IPv6 address in square brackets is not read. Issues are always read from the run's `GITHUB_API_URL` (the address of the GitHub API, which GitHub sets for every run), never from a host named in the description. See [Linked issue state](docs/wiki/Policy-cookbook.md#linked-issue-state).
 
 ## [1.10.0]
 
