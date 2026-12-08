@@ -1077,7 +1077,7 @@
       ],
       "properties": {
         "Status": {
-          "description": "The overall result: NotUsed when the policy has no templates section or manages no file; otherwise Unknown when any file is Unknown, else Missing when any file is Missing, else Drifted when any file is Drifted, else InSync. InSync (every managed file matches the policy), Drifted (a managed file differs from what the policy renders, or the repository's own template has no required section), Missing (a managed file is not at the base commit), Unknown (a managed file could not be read, so the run cannot say; see the file's Reason).",
+          "description": "The overall result: NotUsed when the policy has no templates section or manages no file; otherwise Unknown when any file is Unknown, else Missing when any file is Missing, else Drifted when any file is Drifted, else InSync. InSync (every managed file matches the policy), Drifted (a managed file differs from what the policy renders, or the repository's own template has no required section), Missing (a managed file is not at the base commit), Unknown (a managed file could not be read, so the run cannot say; see the file's Reason). The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(InSync|Drifted|Missing|NotUsed|Unknown)$"
         },
@@ -1104,22 +1104,22 @@
           "type": "string"
         },
         "Kind": {
-          "description": "pull-request-template (the pull request template) or issue-form (one GitHub issue form).",
+          "description": "pull-request-template (the pull request template) or issue-form (one GitHub issue form). The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(pull-request-template|issue-form)$"
         },
         "Source": {
-          "description": "policy when EIP writes the file from the templates policy section (compared with its rendering after line endings are made the same and trailing white space is removed), or repo-file when the repository's own file is the definition (templates.pullRequest.source: repo-file; it only has to exist and have at least one required section).",
+          "description": "policy when EIP writes the file from the templates policy section (compared with its rendering after line endings are made the same and trailing white space is removed), or repo-file when the repository's own file is the definition (templates.pullRequest.source: repo-file; it only has to exist and have at least one required section). The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(policy|repo-file)$"
         },
         "Status": {
-          "description": "InSync (every managed file matches the policy), Drifted (a managed file differs from what the policy renders, or the repository's own template has no required section), Missing (a managed file is not at the base commit), Unknown (a managed file could not be read, so the run cannot say; see the file's Reason).",
+          "description": "InSync (every managed file matches the policy), Drifted (a managed file differs from what the policy renders, or the repository's own template has no required section), Missing (a managed file is not at the base commit), Unknown (a managed file could not be read, so the run cannot say; see the file's Reason). The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(InSync|Drifted|Missing|Unknown)$"
         },
         "Reason": {
-          "description": "Why the file has its status, when the status alone does not say: base-unavailable (the base commit is not in the checkout, so the file was not read; the run also adds an Analysis limits entry), too-large (the file is larger than 512 KB, so it was not read) or no-required-section (the repository's own template has no required section). null otherwise.",
+          "description": "Why the file has its status, when the status alone does not say: base-unavailable (the base commit is not in the checkout, so the file was not read; the run also adds an Analysis limits entry), too-large (the file is larger than 512 KB, so it was not read) or no-required-section (the repository's own template has no required section). null otherwise. The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": [
             "string",
             "null"
