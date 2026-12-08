@@ -110,17 +110,32 @@ public sealed class PrHygieneSkill : IReviewSkill
     public const string DescriptionTemplateLimitArea = "PrHygiene.DescriptionTemplate";
 
     private readonly Func<ReviewContext, IBaseCommitReader?> _readerFactory;
+    private readonly bool _templateResolved;
+    private readonly EffectivePullRequestTemplate? _resolvedTemplate;
 
     /// <summary>A skill that reads the repository's own pull request template at the base commit (<see cref="ReviewContext.BaseSha"/>) with git.</summary>
-    public PrHygieneSkill() : this(null)
+    public PrHygieneSkill() : this(null, false, null)
     {
     }
 
     /// <summary>A skill whose base commit reader comes from <paramref name="readerFactory"/> (tests); null reads the checkout with git.</summary>
-    internal PrHygieneSkill(Func<ReviewContext, IBaseCommitReader?>? readerFactory)
+    internal PrHygieneSkill(Func<ReviewContext, IBaseCommitReader?>? readerFactory) : this(readerFactory, false, null)
+    {
+    }
+
+    private PrHygieneSkill(Func<ReviewContext, IBaseCommitReader?>? readerFactory, bool templateResolved, EffectivePullRequestTemplate? resolvedTemplate)
     {
         _readerFactory = readerFactory ?? (context => new GitBaseCommitReader(context.RepoRoot, context.BaseSha));
+        _templateResolved = templateResolved;
+        _resolvedTemplate = resolvedTemplate;
     }
+
+    /// <summary>
+    /// A skill that judges the description by <paramref name="template"/>, the effective pull request template that the host worked out once for the run
+    /// (null when the policy has no <c>templates</c> section), so the check and the Pre-merge checks row read the same template and the base commit is read
+    /// once. The skill reads no file itself.
+    /// </summary>
+    public static PrHygieneSkill WithResolvedTemplate(EffectivePullRequestTemplate? template) => new(null, true, template);
 
     public bool IsApplicable(ReviewContext context) =>
         !string.IsNullOrEmpty(context.PolicyPath) && !string.IsNullOrWhiteSpace(context.PrTitle);
@@ -228,7 +243,7 @@ public sealed class PrHygieneSkill : IReviewSkill
     {
         if (!rule.Enabled || !rule.Template.Enabled)
             return Array.Empty<TemplateSection>();
-        var template = ResolveDescriptionTemplate(rule, context.PolicyPath, _readerFactory(context));
+        var template = _templateResolved ? _resolvedTemplate : ResolveDescriptionTemplate(rule, context.PolicyPath, _readerFactory(context));
         if (template == null)
         {
             warnings.Add("prHygiene.description.template.enabled is true, but the policy has no templates section, so there is no pull request template to judge the description by");

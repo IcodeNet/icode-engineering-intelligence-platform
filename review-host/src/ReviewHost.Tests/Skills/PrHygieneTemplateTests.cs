@@ -652,6 +652,33 @@ public class PrHygieneTemplateTests : IDisposable
     }
 
     [Fact]
+    public void ASkillGivenTheRunsTemplate_JudgesByItAndReadsNoFile()
+    {
+        // The host works the template out once and hands it to the skill, so the skill and the Pre-merge checks row agree. The checkout here has no git
+        // repository and no base commit: a skill that read the file itself would record the base-unavailable limit and judge no section.
+        var policy = PolicyRepoFile();
+        var template = PrHygieneSkill.ResolveDescriptionTemplate(PolicyLoader.LoadPrHygiene(policy).Description, policy, TemplateAtBase());
+        var body = Lines("## Summary", "Adds the order export.", "", "## Testing", "", "## Checks", "- [x] No secrets or personal data in the diff");
+        var context = new ReviewContext { RepoRoot = _root, BaseSha = "0123456789abcdef0123456789abcdef01234567", PolicyPath = policy, PrTitle = "feat: add the order export", PrBody = body };
+
+        var findings = PrHygieneSkill.WithResolvedTemplate(template).Evaluate(context);
+
+        Assert.Equal(Ids(Run(policy, body, TemplateAtBase())), Ids(findings));
+        Assert.Contains(PrHygieneSkill.DescriptionSectionEmptyId, Ids(findings));
+        Assert.DoesNotContain(context.Limits.Snapshot(), entry => entry.Area == PrHygieneSkill.DescriptionTemplateLimitArea);
+    }
+
+    [Fact]
+    public void ASkillGivenNoTemplate_SaysThePolicyHasNone()
+    {
+        // The host passes null when the policy has no templates section; the skill gives the same configuration note as when it looks for itself.
+        var policy = Policy(RuleOn);
+        var findings = PrHygieneSkill.WithResolvedTemplate(null).Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, PrTitle = "feat: add the order export", PrBody = "Adds the order export." });
+
+        Assert.Equal(Run(policy, "Adds the order export.").Select(f => f.Id + "|" + f.Message), findings.Select(f => f.Id + "|" + f.Message));
+    }
+
+    [Fact]
     public void TheRow_NamesNoSectionsWhenTheTemplateHasNoRequiredSection()
     {
         // The host passes descriptionTemplateChecked only when the template has a required section.
