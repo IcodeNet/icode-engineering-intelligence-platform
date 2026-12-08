@@ -1,11 +1,16 @@
 """Draws docs/images/eip-tower.svg: EIP as a futuristic building.
 
-The brain at the top is EIP. Each floor holds rooms for the work it serves
+Usage: python3 make_tower.py <ai-head.webp>
+The head at the top is EIP: iCode's AI head artwork, ai-head-640.webp from icode-web public/images/hero/, embedded in the
+file (an SVG shown through <img> cannot load other files). Without the argument the script draws its own head in profile,
+the earlier artwork. Each floor holds rooms for the work it serves
 (checks, gates, repositories, reports). Animated signals travel from EIP
 down to every room and back. Colours are the icode-design-tokens dark theme.
 """
 import math
+import base64
 import random
+import sys
 
 # icode-design-tokens, dark theme
 BG = "#0f172a"
@@ -241,7 +246,8 @@ def signals(rooms, brain_y):
 add(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
     f'role="img" aria-labelledby="t d">')
 add('<title id="t">EIP: the iCode Engineering Intelligence Platform</title>')
-add('<desc id="d">A futuristic tower on a background of neurons. The brain at the top is EIP. '
+add('<desc id="d">A futuristic tower on a background of neurons. '
+    + ("iCode's AI head at the top, a face of light and circuitry, is EIP. " if len(sys.argv) > 1 else 'The brain at the top is EIP. ') +
     'Floors below hold rooms for checks, gates, repositories and reports. Signals travel from EIP '
     'down the central shaft into each room and come back with results.</desc>')
 add('<defs>')
@@ -263,5 +269,17 @@ rooms = floors()
 signals(rooms, FLOOR_TOP - 60)
 add('</svg>')
 
-open("eip-tower.svg", "w").write("\n".join(out))
+svg = "\n".join(out)
+if len(sys.argv) > 1:
+    # Replace the drawn head with the AI head artwork: a radial mask fades its edges, and the screen blend lets its dark
+    # parts take the tower's blue.
+    a = svg.index('<g transform="translate(310.2 -34.6) scale(0.92)">')
+    b = svg.rindex('</g>', a, svg.index('<path d="M 370.0 330 L 830.0 330')) + 4
+    img = base64.b64encode(open(sys.argv[1], 'rb').read()).decode()
+    svg = svg[:a] + ('<defs><radialGradient id="aiheadfade" cx="50%" cy="45%" r="55%"><stop offset="0.62" stop-color="#fff"/>'
+                     '<stop offset="1" stop-color="#000"/></radialGradient><mask id="aiheadmask">'
+                     '<rect x="420" y="-40" width="360" height="450" fill="url(#aiheadfade)"/></mask></defs>'
+                     f'<image href="data:image/webp;base64,{img}" x="420" y="-40" width="360" height="450" '
+                     'preserveAspectRatio="xMidYMid slice" mask="url(#aiheadmask)" style="mix-blend-mode:screen"/>') + svg[b:]
+open("eip-tower.svg", "w").write(svg)
 print("rooms", len(rooms), "bottom", bottom)

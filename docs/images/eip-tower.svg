@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1180" width="1200" height="1180" role="img" aria-labelledby="t d">
 <title id="t">EIP: the iCode Engineering Intelligence Platform</title>
-<desc id="d">A futuristic tower on a background of neurons. The brain at the top is EIP. Floors below hold rooms for checks, gates, repositories and reports. Signals travel from EIP down the central shaft into each room and come back with results.</desc>
+<desc id="d">A futuristic tower on a background of neurons. iCode's AI head at the top, a face of light and circuitry, is EIP. Floors below hold rooms for checks, gates, repositories and reports. Signals travel from EIP down the central shaft into each room and come back with results.</desc>
 <defs>
 <radialGradient id="sky" cx="30%" cy="18%" r="85%"><stop offset="0" stop-color="#1e3a8a"/><stop offset="0.6" stop-color="#0f172a"/></radialGradient>
 <radialGradient id="halo"><stop offset="0" stop-color="#fdba74" stop-opacity="0.35"/><stop offset="1" stop-color="#fdba74" stop-opacity="0"/></radialGradient>
