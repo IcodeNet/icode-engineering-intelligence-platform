@@ -52,6 +52,8 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Changed
 
+- **`Templates-Drift` is quieter and harder to miss.** It now matches the changed file in any letter case (a pull request that adds `.github/PULL_REQUEST_TEMPLATE.md` beside the file EIP writes changes the template too), and it is no longer added when the file is already `Missing` or `Drifted` at the base, so the pull request that adds or repairs the files (from the templates-sync box, for example) gets no finding.
+
 - **The description checks ignore invisible characters.** Every `prHygiene.description` check now reads the description with invisible characters removed (characters that take up no space on the page, such as the zero-width space, and control characters other than tab and line breaks). This applies even when `template.enabled` is false: invisible characters no longer count towards `minLength` or hide a line that `requiredLines` asks for, so a description padded with them can now be too short.
 
 - **`Templates-Missing` message and explanation.** The message of the Info finding `Templates-Missing` tells the reader to tick "Write the PR template and issue forms" in the controls issue, and `/eip explain` for `Templates` and `Templates-Missing` names the box. The Review Host's message text changes with the release; the finding id, rule and severity stay.
