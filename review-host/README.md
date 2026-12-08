@@ -42,24 +42,38 @@ Set `EIP_POLICY_PATH` to override the policy path in any environment.
 
 ### Policy commands
 
-Three commands read the policy, or write a file from it, and exit before any review run. They make no network call and read no credential.
+Four commands read the policy, or write a file from it, or try a rule, and exit before any review run. They make no network call and read no credential.
 
 ```bash
 ReviewHost --init-policy [--profile advisory|enforce] [--stack <name>[,<name>...]] [--output <path>] [--force]
 ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
 ReviewHost --render-templates <dir> [--policy <path>] [--org-policy <path>]
+ReviewHost --dry-run-pr-hygiene <rule.yml> --title-file <file> --body-file <file>
 ```
 
 - `--init-policy` writes a commented starter policy: profile `advisory` (the default: `gate.advisoryOnly: true`, AI review off) or `enforce` (`failThreshold: Major`, `advisoryOnly: false`, `inlineSuppressions.enabled: false`, AI review off). The default output is `.github/eip/policy.yml`. The output must be a file inside the current directory: a path with `..` segments, an absolute path elsewhere, a directory, a symbolic link and a path under a symbolic link are refused. An existing file is kept unless `--force` is given. The file starts with the `yaml-language-server` modeline and the starter loads with no validator note.
 - `--explain-policy` prints the effective policy with the layer that set each key (`base`, `org` or `repo`), the locks of the organisation policy, the keys that no layer sets, the notes that a run reports as `EIP-Config` findings and the AI provider and governance settings. It composes the layers with the same code as a run (`PolicyComposer`) and reads the same settings: `GITHUB_WORKSPACE`, `EIP_POLICY_PATH` (default `.github/eip/policy.yml`), `EIP_BASE_POLICY_PATH`, `EIP_ORG_POLICY_PATH`, `EIP_ORG_POLICY_SOURCE`, `EIP_POLICY_SOURCE`, `EIP_POLICY_OVERLAY` and `EIP_ADVISORY_ONLY`; `--policy` and `--org-policy` take precedence over the first and the third, relative to the current directory. An organisation policy file must lie outside the checkout, as in a run. A value that looks like a credential, or sits under a key named like one, prints as `***`; an endpoint prints as scheme, host and port.
 
 - `--render-templates <dir>` writes the pull request template and the issue forms that the [`templates`](../docs/wiki/Policy-cookbook.md#templates) section of the effective policy describes; see [Write the PR template and issue forms](#write-the-pr-template-and-issue-forms).
+- `--dry-run-pr-hygiene <rule.yml>` tries the `prHygiene` rules of a policy file on a title and a description saved in two text files (`--title-file`, `--body-file`) and prints the "Pre-merge checks" table and the findings, so a rule can be tested before it is committed; see [Try a rule before you commit it](#try-a-rule-before-you-commit-it).
 
 | Exit code | Meaning |
 |-----------|---------|
 | 0 | `--init-policy` wrote the file; `--explain-policy` read the policy without a refusal; `--render-templates` wrote its files (or had none to write) |
 | 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, a locked key set under `lockViolation: block` in a gating run (`--explain-policy`), or a target of `--render-templates` that is not a place GitHub reads, or has a symbolic link, a file or a folder in the way, or a file that could not be written |
 | 2 | Invalid arguments; the usage text is printed |
+| 3 | `--dry-run-pr-hygiene` only: the dry run worked and at least one check fails, which means a review run that gates would block the merge |
+
+#### Try a rule before you commit it
+
+`ReviewHost --dry-run-pr-hygiene <rule.yml> --title-file <file> --body-file <file>` runs the PR hygiene checks of the `prHygiene` section of `<rule.yml>` on a pull request title and description that you saved in two text files. It uses the code of a review run (`PrHygieneSkill` and the table builder), so for the checks it can run the findings are those of a run for the same text. It reads the rule file alone: the EIP base and organisation layers are not merged in. It makes no network call, runs no git command, reads no setting from the environment, and writes only to the terminal.
+
+- **Input files.** Each of the three files must exist, be a regular file and not be a symbolic link (a shortcut to another file), and be at most 256 KB (`MaxTextFileBytes`; the most the command reads). The title file holds one line. The description is cut to its first 8,192 characters, the cut that the review workflow makes, and invisible characters are removed as in a run.
+- **Fail and warning** follow the `gate` section of the file (`failThreshold`, `newFindingsOnly`), with `advisoryOnly` treated as `false`, so the table shows what a gating run decides.
+- **Not run, with the reason:** the linked issue state (reading an issue needs the GitHub API), the comparison of changed files with the declared scope (the file list comes from git), the areas that only a linked issue declares (the GitHub API), and the sections of the repository's own pull request template, `templates.pullRequest.source: repo-file` (read at the base commit with git). They print under "Not run in a dry run" and are never guessed.
+- **Exit codes** are in the table above: 3 means at least one check fails; 1 also covers an input file that is missing, too large, a symbolic link or not a regular file, a title file that is empty or has several lines, and a rule file that is not YAML or turns no rule on.
+
+There is no comment form such as `/eip dry-run`: a comment would run a rule written by any commenter inside a workflow with write permissions. See [Try a rule before you commit it](../docs/wiki/Policy-cookbook.md#try-a-rule-before-you-commit-it) for an example.
 
 #### Write the PR template and issue forms
 

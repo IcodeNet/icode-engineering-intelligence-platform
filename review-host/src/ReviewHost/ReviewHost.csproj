@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ReviewHost.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\ReviewHost.Core\ReviewHost.Core.csproj" />
     <ProjectReference Include="..\ReviewHost.Plugins\ReviewHost.Plugins.csproj" />
     <ProjectReference Include="..\ReviewHost.Plugins.AI\ReviewHost.Plugins.AI.csproj" />

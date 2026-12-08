@@ -962,7 +962,7 @@ jobs:
           EIP_ISSUES_OTHER_TOKEN: ${{ github.event.pull_request.number != null && secrets.issues-token || '' }}
           # prHygiene.overrides: the run's own token reads the pull request's comments and reviews and the permission of a commenter (issues: write and pull-requests: write
           # above include read), and the optional org-read-token secret reads team membership. The host reads both, removes them from its environment and uses them only as
-          # the Authorization header of GET requests. Both reach the host on pull request and merge queue runs only (a merge queue run is not a fork context, and the override of a pull request in the queue is read from its comments).
+          # the Authorization header of GET requests. Both reach the host on pull request and merge queue runs only (a merge queue run still holds the code of a queued fork pull request; what protects it is that the host runs from the pinned EIP ref, both variables are removed from its environment before any check runs, and every override of a fork pull request is refused. The override of a pull request in the queue is read from its comments).
           EIP_OVERRIDE_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.token || '' }}
           EIP_ORG_READ_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && secrets.org-read-token || '' }}
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}

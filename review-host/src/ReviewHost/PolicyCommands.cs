@@ -1,6 +1,6 @@
 namespace ReviewHost;
 
-/// <summary>Runs <c>ReviewHost --init-policy</c>, <c>ReviewHost --explain-policy</c> and <c>ReviewHost --render-templates</c>. None makes a network call or reads a credential value.</summary>
+/// <summary>Runs <c>ReviewHost --init-policy</c>, <c>ReviewHost --explain-policy</c>, <c>ReviewHost --render-templates</c> and <c>ReviewHost --dry-run-pr-hygiene</c>. None makes a network call or reads a credential value.</summary>
 public static class PolicyCommands
 {
     /// <summary>The command did what was asked.</summary>
@@ -11,6 +11,9 @@ public static class PolicyCommands
 
     /// <summary>The arguments are not valid.</summary>
     public const int ExitUsage = 2;
+
+    /// <summary><c>--dry-run-pr-hygiene</c> only: the dry run worked and at least one check fails, so a review run that gates would block the merge.</summary>
+    public const int ExitWouldBlock = 3;
 
     /// <summary>
     /// Runs the command that <paramref name="args"/> names. <paramref name="currentDirectory"/> is the working directory and <paramref name="getVariable"/> reads the
@@ -42,6 +45,8 @@ public static class PolicyCommands
                 return PolicyExplainer.Run(parsed, output, error, currentDirectory, getVariable);
             case PolicyCommandKind.RenderTemplates:
                 return TemplateRenderCommand.Run(parsed, output, error, currentDirectory, getVariable);
+            case PolicyCommandKind.DryRunPrHygiene:
+                return PrHygieneDryRunCommand.Run(parsed, output, error, currentDirectory);
             default:
                 error.WriteLine("ReviewHost: no policy command given");
                 error.WriteLine(PolicyCommandLine.Usage);

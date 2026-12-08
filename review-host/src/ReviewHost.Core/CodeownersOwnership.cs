@@ -164,23 +164,24 @@ public static class CodeownersOwnership
         }
 
         var lastSegment = segments[^1];
-        var wildcardEnd = lastSegment.Contains('*') || lastSegment.Contains('?');
         if (lastSegment == "**")
         {
             // `dir/**` is everything below dir: the slash after dir is already written, and `.*` follows it.
-            sb.Append('$');
+            sb.Append(@"\z");
         }
         else if (directoryOnly)
         {
-            sb.Append("/.*$");
+            sb.Append(@"/.*\z");
         }
-        else if (wildcardEnd)
+        else if (lastSegment == "*")
         {
-            sb.Append('$');
+            // GitHub: `docs/*` is the files directly in docs, not the folders below it.
+            sb.Append(@"\z");
         }
         else
         {
-            sb.Append("(?:/.*)?$");
+            // A name, or a name with a wildcard such as `gen*`, also matches a folder of that name and everything in it, as in gitignore.
+            sb.Append(@"(?:/.*)?\z");
         }
 
         try

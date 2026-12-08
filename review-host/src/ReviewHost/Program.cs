@@ -21,7 +21,8 @@ if (args.Length == 1 && (args[0] == "--version" || args[0] == "-v"))
 if (FixCommandLine.IsFixCommand(args))
     return FixCommand.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 
-// `--init-policy` writes a starter policy, `--explain-policy` prints the effective policy and `--render-templates` writes the PR template and issue forms; all exit before a review run starts and make no network call.
+// `--init-policy` writes a starter policy, `--explain-policy` prints the effective policy, `--render-templates` writes the PR template and issue forms and
+// `--dry-run-pr-hygiene` tries the prHygiene rules of a file on a saved title and description; all exit before a review run starts and make no network call.
 if (PolicyCommandLine.IsPolicyCommand(args))
     return PolicyCommands.Run(args, Console.Out, Console.Error, Directory.GetCurrentDirectory(), Environment.GetEnvironmentVariable);
 

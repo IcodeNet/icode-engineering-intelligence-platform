@@ -74,6 +74,24 @@ public class CodeownersOwnershipTests
     }
 
     [Fact]
+    public void AWildcardNameAlsoMatchesAFolderOfThatNameAndItsContents_ButABareStarDoesNot()
+    {
+        Assert.Equal("x", Owners("/src/gen* @x\n", "src/generated/a.cs"));
+        Assert.Equal("x", Owners("/src/gen* @x\n", "src/gen.cs"));
+        Assert.Equal("", Owners("/src/gen* @x\n", "src/other/a.cs"));
+        Assert.Equal("x", Owners("docs/* @x\n", "docs/a.md"));
+        Assert.Equal("", Owners("docs/* @x\n", "docs/sub/a.md"));
+        Assert.Equal("x", Owners("* @x\n", "any/depth/a.md"));
+    }
+
+    [Fact]
+    public void ThePathMustEndWhereThePatternEnds_EvenWithATrailingNewlineInThePath()
+    {
+        Assert.Equal("", Owners("/docs @x\n", "docs\n"));
+        Assert.Equal("", Owners("*.cs @x\n", "a.cs\n"));
+    }
+
+    [Fact]
     public void MatchingIsCaseSensitive()
     {
         Assert.Equal("", Owners("/Docs/ @o\n", "docs/a.md"));
