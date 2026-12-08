@@ -68,7 +68,7 @@ public static class ScopeAreaNames
 
     /// <summary>
     /// The area names written in <paramref name="lines"/>: each line is split at commas, a list bullet (<c>-</c>, <c>*</c> or <c>+</c>) at the start of a line and
-    /// a pair of backticks around a name are removed, a Markdown heading line is skipped, white space inside a name is folded to one space, and the empty-field text is skipped. Names are kept in
+    /// a pair of backticks around a name are removed, a Markdown heading line and a code block (its fence lines and the lines inside) are skipped, white space inside a name is folded to one space, and the empty-field text is skipped. Names are kept in
     /// the order written, without repeats (case ignored), at most <see cref="PrHygieneLimits.MaxDeclaredNames"/>; <paramref name="truncated"/> is true when more were written.
     /// </summary>
     public static IReadOnlyList<string> Parse(IEnumerable<string> lines, out bool truncated)
@@ -76,9 +76,17 @@ public static class ScopeAreaNames
         truncated = false;
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var inFence = false;
         foreach (var rawLine in lines)
         {
             var line = TextNormaliser.StripInvisibleCharacters(rawLine).Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal))
+            {
+                inFence = !inFence;
+                continue; // a code fence line is never an area name, and neither is the text inside the fence
+            }
+            if (inFence)
+                continue;
             if (HeadingLevel(line, out _) > 0)
                 continue; // a heading inside the section (such as "### Notes") is not an area name
             if (line.Length > 1 && (line[0] is '-' or '*' or '+') && char.IsWhiteSpace(line[1]))

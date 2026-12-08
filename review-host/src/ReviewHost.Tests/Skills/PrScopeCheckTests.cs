@@ -412,6 +412,28 @@ public class PrScopeCheckTests : IDisposable
         Assert.Empty(Run(Warning + Areas, "## Scope\nweb\n", ["src/billing/invoice.ts"], title: null).Findings);
     }
 
+    [Fact]
+    public void AMarkerInTheChangedFile_DoesNotSilenceAScopeFinding()
+    {
+        var (findings, _) = Run(Warning + Areas, "## Scope\nweb\npayments\n", ["src/web/orders.ts", "src/billing/invoice.ts"]);
+        Assert.Equal(new[] { "PrHygiene-OutOfScope", "PrHygiene-ScopeUnknownArea" }, Ids(findings).OrderBy(i => i, StringComparer.Ordinal).ToArray());
+        Assert.All(findings, f => Assert.True(f.NoInlineSuppression));
+
+        var root = Path.Combine(Path.GetTempPath(), $"eip-scope-root-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "src", "billing"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "src", "billing", "invoice.ts"),
+                "// eip-ignore-file: PrHygiene-Scope, PrHygiene-OutOfScope\n// eip-ignore: PrHygiene-Scope\nconst a = 1;\n");
+            var result = SuppressionEngine.Apply(findings, root, ["src/billing/invoice.ts"], [], allowInline: true);
+            Assert.All(result, f => Assert.False(f.IsSuppressed));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     // --- Caps ---
 
     [Fact]
@@ -518,6 +540,17 @@ public class PrScopeCheckTests : IDisposable
     {
         var declaration = Declare(Warning + Areas, "## S​cope\nw⁠e‮b\n");
         Assert.Equal(new[] { "web" }, declaration.KnownAreas.Select(a => a.Name).ToArray());
+        Assert.Empty(declaration.UnknownNames);
+    }
+
+    [Theory]
+    [InlineData("## Scope\n```\nweb\n```\napi\n", "api")]
+    [InlineData("## Scope\nweb\n```text\nnot-an-area\n```\n", "web")]
+    [InlineData("## Scope\nweb\n~~~\nnot-an-area\n~~~\n", "web")]
+    public void ACodeBlockInTheScopeSection_AddsNoName(string body, string expectedKnown)
+    {
+        var declaration = Declare(Warning + Areas, body);
+        Assert.Equal(new[] { expectedKnown }, declaration.KnownAreas.Select(a => a.Name).ToArray());
         Assert.Empty(declaration.UnknownNames);
     }
 

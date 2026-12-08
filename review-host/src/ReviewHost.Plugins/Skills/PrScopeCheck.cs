@@ -133,9 +133,9 @@ public static class PrScopeCheck
         if (declaration.State == PrScopeState.NoneDeclared)
         {
             if (rule.RequireDeclared)
-                findings.Add(PrHygieneSkill.Make(PrHygieneSkill.ScopeMissingId, PrHygieneSkill.ScopeRule, rule.Severity, rule.Mode,
+                findings.Add(NoInline(PrHygieneSkill.Make(PrHygieneSkill.ScopeMissingId, PrHygieneSkill.ScopeRule, rule.Severity, rule.Mode,
                     $"The pull request declares no scope. List the affected areas under '{heading}'.",
-                    $"Add a '## {heading}' section to the description and list the areas the change touches, one per line."));
+                    $"Add a '## {heading}' section to the description and list the areas the change touches, one per line.")));
             return findings;
         }
 
@@ -144,8 +144,8 @@ public static class PrScopeCheck
             var message = IsPlainName(name)
                 ? $"The pull request's scope names '{name}', which is not an area of the policy (templates.areas)."
                 : "The pull request's scope names an entry that is not a plain area name (letters, digits and hyphens), so it is not an area of the policy (templates.areas).";
-            findings.Add(PrHygieneSkill.Make(PrHygieneSkill.ScopeUnknownAreaId, PrHygieneSkill.ScopeRule, rule.Severity, rule.Mode, message,
-                "Use an area name from templates.areas in the EIP policy, or add the area to the policy."));
+            findings.Add(NoInline(PrHygieneSkill.Make(PrHygieneSkill.ScopeUnknownAreaId, PrHygieneSkill.ScopeRule, rule.Severity, rule.Mode, message,
+                "Use an area name from templates.areas in the EIP policy, or add the area to the policy.")));
         }
         if (declaration.UnknownNames.Count > PrHygieneLimits.MaxUnknownAreaFindings)
             limits.Record(PrHygieneSkill.ScopeLimitArea, AnalysisLimitKinds.Cap,
@@ -159,6 +159,10 @@ public static class PrScopeCheck
         findings.AddRange(OutOfScopeFindings(rule, declaration, heading, paths, excludeGlobs, limits));
         return findings;
     }
+
+    // A marker in a changed file (eip-ignore or eip-ignore-file) is written by the pull request's author, and once merged it would silence the check for that file in
+    // every later pull request, so no scope finding honours one. Only a policy suppression, which is read from the base commit, applies.
+    private static Finding NoInline(Finding finding) => finding with { NoInlineSuppression = true };
 
     private static List<Finding> OutOfScopeFindings(PrScopeRule rule, PrScopeDeclaration declaration, string heading, IReadOnlyList<string> paths, IReadOnlyList<string> excludeGlobs, AnalysisLimits limits)
     {
@@ -199,8 +203,8 @@ public static class PrScopeCheck
 
         var message = ScopeMessage(declaration.KnownAreas, heading);
         var findings = outside.Take(rule.MaxFiles).Select(path =>
-            PrHygieneSkill.Make(PrHygieneSkill.OutOfScopeId, PrHygieneSkill.ScopeRule, rule.Severity, rule.Mode, message,
-                "Add the area of this file to the scope of the pull request, or move the change to another pull request.", path)).ToList();
+            NoInline(PrHygieneSkill.Make(PrHygieneSkill.OutOfScopeId, PrHygieneSkill.ScopeRule, rule.Severity, rule.Mode, message,
+                "Add the area of this file to the scope of the pull request, or move the change to another pull request.", path))).ToList();
         if (outside.Count > rule.MaxFiles)
             limits.Record(PrHygieneSkill.ScopeLimitArea, AnalysisLimitKinds.Cap,
                 $"scope: {outside.Count - rule.MaxFiles} more out-of-scope files after the first {rule.MaxFiles} (prHygiene.scope.maxFiles) were not reported one by one.", outside.Count - rule.MaxFiles);

@@ -623,6 +623,8 @@ def explain_fields(finding, catalogue):
         "advisory": {True: "true", False: "false"}.get(advisory, "") if isinstance(advisory, bool) else "",
         # findings.json 1.7: present and true only for a finding of a PR hygiene rule in error mode.
         "blocks-any-severity": "true" if blocks_any is True else "false",
+        # "false" for a finding that /eip dismiss refuses, so the reply does not suggest a dismissal.
+        "dismissable": "false" if dismiss_refused(finding) or out_of_scope_finding(finding) else "true",
         "message": sanitise_reason(message) if isinstance(message, str) else "",
     }
 
@@ -686,6 +688,11 @@ def render_explanation(values, catalogue):
         rows.append(f"| Gate | blocks at any severity: a PR hygiene rule in `error` mode ([Modes]({MODES_DOC_URL})) |")
     elif values.get("advisory") == "false":
         rows.append("| Gate | can gate, at or above `gate.failThreshold` |")
+    if values.get("dismissable") == "false":
+        dismiss_line = f"This finding cannot be dismissed with `/eip dismiss` ([Baseline decisions]({DOC_URL}))."
+    else:
+        dismiss_line = (f"To record that it is a false positive or an accepted risk, a maintainer "
+                        f"can comment `/eip dismiss {fingerprint} <reason>` ([Baseline decisions]({DOC_URL})).")
     message = sanitise_reason(values.get("message", ""))
     why = f"The finding says: {message}" if message else "The finding carries no message that can be shown."
     lines = [
@@ -701,8 +708,7 @@ def render_explanation(values, catalogue):
         "",
         f"**How to fix it.** {entry['fix']} See {_doc_link('the rule documentation', entry['doc'])}.",
         "",
-        f"**How to suppress it.** {suppress_line} To record that it is a false positive or an accepted risk, a maintainer "
-        f"can comment `/eip dismiss {fingerprint} <reason>` ([Baseline decisions]({DOC_URL})).",
+        f"**How to suppress it.** {suppress_line} {dismiss_line}",
         "",
         f"<sub>Built deterministically from the EIP rule catalogue and the findings artefact of commit `{head_sha}`; "
         f"no AI is involved. See [EIP commands]({COMMANDS_DOC_URL}).</sub>",
@@ -725,6 +731,7 @@ def run_explain(gh, environ, catalogue=None):
         "suppressed": environ.get("EIP_SUPPRESSED", ""),
         "advisory": environ.get("EIP_ADVISORY", ""),
         "blocks-any-severity": environ.get("EIP_BLOCKS_ANY_SEVERITY", ""),
+        "dismissable": environ.get("EIP_DISMISSABLE", ""),
         "message": environ.get("EIP_MESSAGE", ""),
     }
     body = render_explanation(values, catalogue or load_catalogue())

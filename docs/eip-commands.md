@@ -21,7 +21,7 @@ The refusal holds for every way of naming the finding:
 - **By fingerprint.** `/eip dismiss <fingerprint> <reason>` is refused when the finding with that fingerprint has the id `PrHygiene-OutOfScope` or the rule `PrHygiene-Scope`.
 - **By id.** `/eip dismiss PrHygiene-OutOfScope <reason>` is refused too. The id is compared after the letter case, spaces, punctuation and invisible characters (zero-width and bidirectional characters, soft hyphens, the byte order mark) are removed and full-width letters are folded to plain ones, so `prhygiene-outofscope`, `PrHygiene_OutOfScope`, `PrHygiene-OutOfScope` with a zero-width space inside, and the rule name `PrHygiene-Scope` all get the same reply. Spaces or tabs between the parts of the command do not matter. The refusal needs the same write permission as a dismissal, and comes before the check for a reason, so a command without a reason gets the same reply.
 
-`/eip accept` and `/eip explain` are not affected.
+`/eip accept` and `/eip explain` are not affected. The reply of `/eip explain` for a finding that cannot be dismissed says so, instead of suggesting a dismissal.
 
 ## Explain a finding
 

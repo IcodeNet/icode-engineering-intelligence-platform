@@ -439,7 +439,8 @@ Unit tests for parsing the Scope section (bullets, commas, case, unknown names),
 - **Escape.** The one-PR override of item 6 is not built, so a file that is out of scope on purpose is handled by naming its area, adding a glob to `alwaysInScope`, or a policy suppression of `PrHygiene-Scope`.
 - **The refusal.** `/eip dismiss` also reads `/eip dismiss PrHygiene-OutOfScope <reason>` (and `PrHygiene-Scope`), in any letter case, spacing, punctuation or invisible-character spelling, and refuses it with the reply code `out-of-scope`; a fingerprint of a finding with that id or rule is refused the same way, and `BaselineDecisions` ignores such an entry and counts it in the existing Info note. The id is compared after removing everything but letters and digits (Python `id_key`, C# `PrHygieneScopeIds`).
 - **Records.** `run-summary.json` `PreMergeChecks.Checks` gains a fifth entry, `scope`, so the schema version rises from 1.11 to 1.12 (additive); `dashboard-record.json` does not change. The golden set gains case 57 (a recorded issue body).
-- **Explain.** The catalogue has entries for `PrHygiene-Scope` and the three finding ids. The explain reply still ends with the generic sentence about recording a dismissal, which does not fit a finding that cannot be dismissed; that sentence is unchanged here, as it is for secrets.
+- **Explain.** The catalogue has entries for `PrHygiene-Scope` and the three finding ids. The explain reply leaves out the sentence about recording a dismissal for every finding that `/eip dismiss` refuses (out-of-scope, secrets, Blockers and findings with no file), through a new `dismissable` value passed from the reading job to the reply job.
+- **No inline markers.** Scope findings set `NoInlineSuppression`, so `eip-ignore` and `eip-ignore-file` markers in a changed file do not apply; only policy suppressions do.
 
 ## 5. Merge risk line
 
