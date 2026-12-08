@@ -1,0 +1,23 @@
+# Written by EIP from the templates policy section. Change the policy, not this file.
+name: "Chore"
+description: "Maintenance work that changes no behaviour, such as an upgrade or a clean-up."
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: "What needs doing and why"
+      description: "The work, and the reason it is needed now."
+    validations:
+      required: true
+  - type: dropdown
+    id: affected-areas
+    attributes:
+      label: "Affected areas"
+      description: "The parts of the code this issue touches, from the list of areas in the EIP policy. Pick one or more."
+      multiple: true
+      options:
+        - "web"
+        - "api"
+        - "docs"
+    validations:
+      required: true

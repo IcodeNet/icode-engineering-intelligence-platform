@@ -42,21 +42,44 @@ Set `EIP_POLICY_PATH` to override the policy path in any environment.
 
 ### Policy commands
 
-Two commands read or write the policy and exit before any review run. They make no network call and read no credential.
+Three commands read the policy, or write a file from it, and exit before any review run. They make no network call and read no credential.
 
 ```bash
-ReviewHost --init-policy [--profile advisory|enforce] [--output <path>] [--force]
+ReviewHost --init-policy [--profile advisory|enforce] [--stack <name>[,<name>...]] [--output <path>] [--force]
 ReviewHost --explain-policy [--policy <path>] [--org-policy <path>]
+ReviewHost --render-templates <dir> [--policy <path>] [--org-policy <path>]
 ```
 
 - `--init-policy` writes a commented starter policy: profile `advisory` (the default: `gate.advisoryOnly: true`, AI review off) or `enforce` (`failThreshold: Major`, `advisoryOnly: false`, `inlineSuppressions.enabled: false`, AI review off). The default output is `.github/eip/policy.yml`. The output must be a file inside the current directory: a path with `..` segments, an absolute path elsewhere, a directory, a symbolic link and a path under a symbolic link are refused. An existing file is kept unless `--force` is given. The file starts with the `yaml-language-server` modeline and the starter loads with no validator note.
 - `--explain-policy` prints the effective policy with the layer that set each key (`base`, `org` or `repo`), the locks of the organisation policy, the keys that no layer sets, the notes that a run reports as `EIP-Config` findings and the AI provider and governance settings. It composes the layers with the same code as a run (`PolicyComposer`) and reads the same settings: `GITHUB_WORKSPACE`, `EIP_POLICY_PATH` (default `.github/eip/policy.yml`), `EIP_BASE_POLICY_PATH`, `EIP_ORG_POLICY_PATH`, `EIP_ORG_POLICY_SOURCE`, `EIP_POLICY_SOURCE`, `EIP_POLICY_OVERLAY` and `EIP_ADVISORY_ONLY`; `--policy` and `--org-policy` take precedence over the first and the third, relative to the current directory. An organisation policy file must lie outside the checkout, as in a run. A value that looks like a credential, or sits under a key named like one, prints as `***`; an endpoint prints as scheme, host and port.
 
+- `--render-templates <dir>` writes the pull request template and the issue forms that the [`templates`](../docs/wiki/Policy-cookbook.md#templates) section of the effective policy describes; see [Write the PR template and issue forms](#write-the-pr-template-and-issue-forms).
+
 | Exit code | Meaning |
 |-----------|---------|
-| 0 | `--init-policy` wrote the file; `--explain-policy` read the policy without a refusal |
-| 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, or a locked key set under `lockViolation: block` in a gating run |
+| 0 | `--init-policy` wrote the file; `--explain-policy` read the policy without a refusal; `--render-templates` wrote its files (or had none to write) |
+| 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, a locked key set under `lockViolation: block` in a gating run (`--explain-policy`), or a target of `--render-templates` that is not a place GitHub reads, or has a symbolic link, a file or a folder in the way, or a file that could not be written |
 | 2 | Invalid arguments; the usage text is printed |
+
+#### Write the PR template and issue forms
+
+`ReviewHost --render-templates <dir>` composes the policy layers like `--explain-policy` (the same settings, and `--policy` and `--org-policy` take precedence in the same way), reads the `templates` section and writes into `<dir>`, at their paths in the repository:
+
+- `.github/pull_request_template.md` (or `templates.pullRequest.path`), unless `templates.pullRequest.source` is `repo-file`: then the repository's own file is the definition and nothing is written for it;
+- `.github/ISSUE_TEMPLATE/bug.yml`, `feature.yml` and `chore.yml` (or `templates.issueForms.directory` and `templates.issueForms.forms`), only when `templates.issueForms.enabled` is true. These are GitHub issue forms: YAML files that GitHub shows as a web form.
+
+```bash
+ReviewHost --render-templates /tmp/eip-templates
+cp -R /tmp/eip-templates/.github .   # then commit on a branch and open a pull request
+```
+
+The output is deterministic: the same policy always gives the same bytes (UTF-8 without a byte order mark, line feeds, one line feed at the end), and each file starts with a comment that says EIP wrote it. Every file is checked before the first is written, and the command stops with exit 1 and writes nothing when:
+
+- a file is not at a place GitHub reads (`.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md` for the template; `bug.yml`, `feature.yml` or `chore.yml` directly in `.github/ISSUE_TEMPLATE` for the forms), or two files are the same file or one lies inside the other (letter case ignored);
+- a symbolic link is anywhere on the way, the file itself included;
+- a file is where a folder is needed, or a folder is where the file goes.
+
+When the disk refuses a write, the command stops with exit 1; the files it printed as written are complete. The configuration notes of the section print as `Note:` lines: among them each refused path, with the reason (the full list of refused paths is in [Paths that are refused](../docs/wiki/Policy-cookbook.md#paths-that-are-refused): for example one under `.git` or `.github/workflows/`, one that starts with `-`, contains `..` or is absolute). The command never opens a pull request; a person adds the files to one and merges it. Without a `templates` section it writes the default template (Summary, Scope, Testing and Checklist) and no issue form.
 
 ### Fix proposal command
 

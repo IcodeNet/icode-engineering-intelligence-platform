@@ -86,6 +86,27 @@ public static class PolicyValidator
                         if (kv.Value != null && IsContainer(kv.Value))
                             Expected($"{path}.{PolicyLoader.SanitiseForMessage(kv.Key)}", "a string", kv.Value!, warnings);
                 break;
+            case PolicyKind.ListMap:
+                if (AsMap(value) is not { } lists)
+                {
+                    Expected(path, "a map", value, warnings);
+                    break;
+                }
+                foreach (var kv in lists)
+                {
+                    if (kv.Value == null)
+                        continue;
+                    var entryPath = $"{path}.{PolicyLoader.SanitiseForMessage(kv.Key)}";
+                    if (AsList(kv.Value!) is not { } entries)
+                    {
+                        Expected(entryPath, "a list", kv.Value!, warnings);
+                        continue;
+                    }
+                    for (var i = 0; i < entries.Count; i++)
+                        if (entries[i] != null && IsContainer(entries[i]!))
+                            Expected($"{entryPath}[{i}]", "a string", entries[i]!, warnings);
+                }
+                break;
             case PolicyKind.Object:
                 CheckObject(node, value, path, warnings);
                 break;

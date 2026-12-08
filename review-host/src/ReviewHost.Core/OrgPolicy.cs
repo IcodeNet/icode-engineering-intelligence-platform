@@ -492,6 +492,7 @@ public static class OrgPolicyLayer
                 // The next segment is a free-form name; keys of the entry may follow it.
                 return next + 1 == segments.Length || Resolves(node.Children!, segments, next + 1);
             case PolicyKind.StringMap:
+            case PolicyKind.ListMap:
                 return next + 1 == segments.Length;
             default:
                 return false;

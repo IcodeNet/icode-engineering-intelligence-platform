@@ -1,0 +1,37 @@
+# Written by EIP from the templates policy section. Change the policy, not this file.
+name: "Bug report"
+description: "Something does not work as expected."
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: "What happened"
+      description: "What you saw, including any error message."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "What you expected"
+      description: "What should have happened instead."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      description: "The steps that make the problem happen, one per line."
+    validations:
+      required: true
+  - type: dropdown
+    id: affected-areas
+    attributes:
+      label: "Affected areas"
+      description: "The parts of the code this issue touches, from the list of areas in the EIP policy. Pick one or more."
+      multiple: true
+      options:
+        - "web"
+        - "api"
+        - "docs"
+    validations:
+      required: true

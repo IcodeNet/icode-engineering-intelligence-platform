@@ -554,6 +554,13 @@ With `advisory-only: "true"`, the step succeeds even when the Review Host crashe
 - **Not in the action.** Reviewer routing from CODEOWNERS, risk labels on the pull request, the organisation policy layer, baseline download and publishing, and the deprecated bootstrap engine belong to the reusable workflow. The action accepts a baseline or scanner results that the caller has already placed on the runner (`baseline-path`, `ingest-dir`).
 - **Marketplace.** Listing an action on GitHub Marketplace is a repository setting that the owner of the repository controls. Until it is set, the action is used by repository reference as shown above.
 
+### The base commit in the checkout
+
+Some checks read a file as it is at the base commit of the pull request (the commit of the target branch that the pull request is compared with), never the copy the pull request changes. The Review Host runs `git show "$EIP_BASE_SHA:<path>"` in the checkout for each such file. The file read this way is the repository's own pull request template, when the policy sets [`templates.pullRequest.source: repo-file`](wiki/Policy-cookbook.md#templates).
+
+- **Reusable workflow.** Nothing to do: it fetches the base commit into its checkout before the policy is read, also when the checkout is shallow.
+- **Composite action.** The caller's checkout must hold the base commit. `fetch-depth: 0`, as in the example above, holds it; with a shallow checkout the action's policy step fetches a missing base commit one commit deep, and stops with an error when it cannot. If the Review Host still finds no base commit (for example when it runs outside the action), it does not read the template and adds no note.
+
 ---
 
 ## 14) Findings to issues and work items

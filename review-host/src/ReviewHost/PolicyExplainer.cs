@@ -296,7 +296,7 @@ public static class PolicyExplainer
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     /// <summary>Deletes the temporary file that a merge wrote, and never the base or repository policy.</summary>
-    private static void DeleteMergedFile(PolicyComposition composition)
+    internal static void DeleteMergedFile(PolicyComposition composition)
     {
         var path = composition.EffectivePolicyPath;
         if (string.IsNullOrEmpty(path) || path == composition.BasePolicyPath || path == composition.FullRepoPolicyPath)
