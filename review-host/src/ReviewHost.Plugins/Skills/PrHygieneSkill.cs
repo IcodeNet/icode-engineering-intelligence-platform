@@ -73,6 +73,26 @@ public sealed class PrHygieneSkill : IReviewSkill
     // A Markdown task list item: a bullet, a box with a space or an x, and the text.
     private static readonly Regex Checkbox = new(@"^[-*+]\s+\[(?<mark>[ xX])\]\s+(?<text>.*)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+    /// <summary>Finding id: a required section of the pull request template has its heading in the description and no text under it.</summary>
+    public const string DescriptionSectionEmptyId = "PrHygiene-DescriptionSectionEmpty";
+    /// <summary>Finding id: a required section holds only the template's example text, a text of <c>template.placeholders</c>, or too little beyond the example text.</summary>
+    public const string DescriptionPlaceholderId = "PrHygiene-DescriptionPlaceholder";
+    /// <summary>The area of the Analysis limits entry of the template-aware description check.</summary>
+    public const string DescriptionTemplateLimitArea = "PrHygiene.DescriptionTemplate";
+
+    private readonly Func<ReviewContext, IBaseCommitReader?> _readerFactory;
+
+    /// <summary>A skill that reads the repository's own pull request template at the base commit (<see cref="ReviewContext.BaseSha"/>) with git.</summary>
+    public PrHygieneSkill() : this(null)
+    {
+    }
+
+    /// <summary>A skill whose base commit reader comes from <paramref name="readerFactory"/> (tests); null reads the checkout with git.</summary>
+    internal PrHygieneSkill(Func<ReviewContext, IBaseCommitReader?>? readerFactory)
+    {
+        _readerFactory = readerFactory ?? (context => new GitBaseCommitReader(context.RepoRoot, context.BaseSha));
+    }
+
     public bool IsApplicable(ReviewContext context) =>
         !string.IsNullOrEmpty(context.PolicyPath) && !string.IsNullOrWhiteSpace(context.PrTitle);
 
@@ -96,12 +116,16 @@ public sealed class PrHygieneSkill : IReviewSkill
         }
 
         var title = context.PrTitle.Trim();
-        var body = StripHtmlComments(context.PrBody ?? "").Trim();
+        // Invisible characters (zero-width spaces, joiners and the like) show nothing on the page, so they are removed before any text is judged.
+        var body = StripHtmlComments(TextNormaliser.StripInvisibleCharacters(context.PrBody)).Trim();
 
         if (config.Title.Enabled)
             CheckTitle(config.Title, title, findings, warnings);
         if (config.Description.Enabled)
-            CheckDescription(config.Description, body, findings);
+        {
+            var sections = RequiredTemplateSections(config.Description, context, warnings);
+            CheckDescription(config.Description, body, sections, findings);
+        }
         if (config.LinkedWorkItem.Enabled)
             CheckLinkedWorkItem(config.LinkedWorkItem, title + "\n" + body, findings, warnings);
         if (config.LinkedIssue.Enabled)
@@ -139,7 +163,44 @@ public sealed class PrHygieneSkill : IReviewSkill
         }
     }
 
-    private static void CheckDescription(PrDescriptionRule rule, string body, List<Finding> findings)
+    /// <summary>
+    /// The effective pull request template for <paramref name="rule"/>: null when the template check is off or the policy has no <c>templates</c> section
+    /// (there is no template to judge by). Otherwise <see cref="EffectiveTemplate.Resolve"/> decides: <c>source: policy</c> reads the sections from the policy,
+    /// <c>source: repo-file</c> reads the repository's file at the base commit through <paramref name="reader"/>. Used by the host to tell the Pre-merge checks row
+    /// whether the template was applied.
+    /// </summary>
+    public static EffectivePullRequestTemplate? ResolveDescriptionTemplate(PrDescriptionRule rule, string? policyPath, IBaseCommitReader? reader)
+    {
+        if (!rule.Enabled || !rule.Template.Enabled)
+            return null;
+        var templates = PolicyLoader.LoadTemplates(policyPath ?? "");
+        return templates.Defined ? EffectiveTemplate.Resolve(templates, reader) : null;
+    }
+
+    /// <summary>
+    /// The required sections of the effective template, or an empty list when the template check is off or no template could be used. A reason that is not
+    /// already reported elsewhere is reported here: a policy without a <c>templates</c> section is a configuration note, and a base commit that is not in the
+    /// checkout is an Analysis limits entry. A missing or oversized repository file and a refused path are already notes of the host and the policy loader.
+    /// </summary>
+    private IReadOnlyList<TemplateSection> RequiredTemplateSections(PrDescriptionRule rule, ReviewContext context, List<string> warnings)
+    {
+        if (!rule.Enabled || !rule.Template.Enabled)
+            return Array.Empty<TemplateSection>();
+        var template = ResolveDescriptionTemplate(rule, context.PolicyPath, _readerFactory(context));
+        if (template == null)
+        {
+            warnings.Add("prHygiene.description.template.enabled is true, but the policy has no templates section, so there is no pull request template to judge the description by");
+            return Array.Empty<TemplateSection>();
+        }
+        if (template.Status == EffectiveTemplateStatus.BaseUnavailable)
+            context.Limits.Record(DescriptionTemplateLimitArea, AnalysisLimitKinds.Skip,
+                $"description-template: the repository's pull request template was not read ({GitBaseCommitReader.BaseUnavailableReason}): the base commit is not in the checkout, so the description was not checked against the template's sections. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
+        return template.Status == EffectiveTemplateStatus.Ready
+            ? template.Sections.Where(section => section.Required).ToList()
+            : Array.Empty<TemplateSection>();
+    }
+
+    private static void CheckDescription(PrDescriptionRule rule, string body, IReadOnlyList<TemplateSection> templateSections, List<Finding> findings)
     {
         if (body.Length == 0)
         {
@@ -154,8 +215,6 @@ public sealed class PrHygieneSkill : IReviewSkill
                 "Describe what the change does and why, and how it was tested."));
         }
 
-        if (rule.RequiredLines.Count == 0)
-            return;
         var lines = body.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
         foreach (var required in rule.RequiredLines)
         {
@@ -164,6 +223,173 @@ public sealed class PrHygieneSkill : IReviewSkill
                     $"The pull request description lacks the line '{PolicyLoader.SanitiseForMessage(required)}' that the policy requires.",
                     "Add the line from the pull request template to the description."));
         }
+
+        // The required sections of the pull request template add to requiredLines: a heading that requiredLines already names is not asked for twice.
+        // The heading text comes from the template (the policy, or the repository's file at the base commit), never from the description.
+        foreach (var section in templateSections)
+        {
+            var heading = TemplateHeadingLine(section);
+            if (rule.RequiredLines.Any(required => string.Equals(FoldWhiteSpace(required), FoldWhiteSpace(heading), StringComparison.OrdinalIgnoreCase)))
+                continue;
+            if (SectionLines(body, section.Heading) == null)
+                findings.Add(Make("PrHygiene-DescriptionMissingLine", DescriptionRule, rule.Severity, rule.Mode,
+                    $"The pull request description lacks the line '{PolicyLoader.SanitiseForMessage(heading)}' that the pull request template requires.",
+                    "Add the heading from the pull request template to the description and fill in the section."));
+        }
+
+        foreach (var section in templateSections)
+        {
+            if (SectionLines(body, section.Heading) is not { } sectionLines)
+                continue; // the heading is missing: reported above as a missing line
+            var name = PolicyLoader.SanitiseForMessage(section.Heading);
+            switch (JudgeSection(section, sectionLines, rule.Template))
+            {
+                case SectionState.Empty:
+                    findings.Add(Make("PrHygiene-DescriptionSectionEmpty", DescriptionRule, rule.Severity, rule.Mode,
+                        $"The section '{name}' of the pull request template is empty.",
+                        $"Write under '{TemplateHeadingLine(section)}' what applies to this change."));
+                    break;
+                case SectionState.Placeholder:
+                    findings.Add(Make("PrHygiene-DescriptionPlaceholder", DescriptionRule, rule.Severity, rule.Mode,
+                        $"The section '{name}' still holds the template's example text.",
+                        $"Replace the example text under '{TemplateHeadingLine(section)}' with what applies to this change."));
+                    break;
+            }
+        }
+    }
+
+    /// <summary>The heading line of a template section as the description must write it: a level-2 Markdown heading.</summary>
+    private static string TemplateHeadingLine(TemplateSection section) => "## " + section.Heading;
+
+    /// <summary>The state of one required section of the description.</summary>
+    internal enum SectionState
+    {
+        /// <summary>The section holds text of its own.</summary>
+        Filled,
+        /// <summary>The section has no text once comments, blank lines and the template's own unticked boxes are removed.</summary>
+        Empty,
+        /// <summary>The section holds only the template's example text, an extra placeholder, or too little beyond the example text.</summary>
+        Placeholder
+    }
+
+    /// <summary>
+    /// Judges the text under one required heading. Unticked checkboxes whose text is one of the template section's own checkboxes are removed first, then blank
+    /// lines; HTML comments are already removed from the description. With nothing left the section is <see cref="SectionState.Empty"/>. The remaining text, with
+    /// white space folded to one space and case ignored, is a <see cref="SectionState.Placeholder"/> when it equals the template's example text or one of
+    /// <see cref="PrDescriptionTemplateRule.Placeholders"/>, or when it holds the template's example text and adds fewer than
+    /// <see cref="PrDescriptionTemplateRule.MinSectionLength"/> characters. A section whose template has no example text only has the empty test.
+    /// </summary>
+    internal static SectionState JudgeSection(TemplateSection section, IReadOnlyList<string> sectionLines, PrDescriptionTemplateRule rule)
+    {
+        var templateBoxes = section.Checkboxes.Select(FoldWhiteSpace).ToList();
+        var kept = new List<string>();
+        foreach (var line in sectionLines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0)
+                continue;
+            var box = MatchCheckbox(trimmed);
+            if (box != null && !box.Value.Ticked && templateBoxes.Any(t => string.Equals(t, FoldWhiteSpace(box.Value.Text), StringComparison.OrdinalIgnoreCase)))
+                continue;
+            kept.Add(trimmed);
+        }
+
+        var text = FoldWhiteSpace(string.Join(" ", kept));
+        if (text.Length == 0)
+            return SectionState.Empty;
+
+        var example = section.Placeholder == null ? "" : FoldWhiteSpace(TextNormaliser.StripHtmlComments(section.Placeholder));
+        if (example.Length > 0 && string.Equals(text, example, StringComparison.OrdinalIgnoreCase))
+            return SectionState.Placeholder;
+        foreach (var extra in rule.Placeholders)
+        {
+            var folded = FoldWhiteSpace(extra);
+            if (folded.Length > 0 && string.Equals(text, folded, StringComparison.OrdinalIgnoreCase))
+                return SectionState.Placeholder;
+        }
+        if (example.Length > 0)
+        {
+            var at = text.IndexOf(example, StringComparison.OrdinalIgnoreCase);
+            if (at >= 0 && FoldWhiteSpace(text.Remove(at, example.Length)).Length < rule.MinSectionLength)
+                return SectionState.Placeholder;
+        }
+        return SectionState.Filled;
+    }
+
+    /// <summary>
+    /// The lines under the level-2 heading <paramref name="heading"/> in <paramref name="body"/>, up to the next heading of level 1 or 2 (deeper headings belong to
+    /// the section); null when the description has no such heading. The heading matches with white space folded and case ignored; the same words at another level
+    /// (<c>### Testing</c>) do not match. Lines inside a code fence are never headings. Where the heading appears twice the first counts.
+    /// </summary>
+    internal static IReadOnlyList<string>? SectionLines(string body, string heading)
+    {
+        var wanted = FoldWhiteSpace(heading);
+        List<string>? result = null;
+        var inFence = false;
+        foreach (var line in body.Replace("\r\n", "\n").Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal))
+                inFence = !inFence;
+            else if (!inFence && ParseHeading(line) is { } found)
+            {
+                if (result != null && found.Level <= 2)
+                    return result;
+                if (result == null && found.Level == 2 && string.Equals(FoldWhiteSpace(found.Text), wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    result = new List<string>();
+                    continue;
+                }
+            }
+            result?.Add(line);
+        }
+        return result;
+    }
+
+    /// <summary>A Markdown heading line: up to three spaces, one to six <c>#</c>, a space or tab, the text and an optional closing run of <c>#</c>; null for any other line.</summary>
+    private static (int Level, string Text)? ParseHeading(string line)
+    {
+        var i = 0;
+        while (i < line.Length && i < 4 && line[i] == ' ')
+            i++;
+        if (i > 3)
+            return null;
+        var start = i;
+        while (i < line.Length && line[i] == '#')
+            i++;
+        var level = i - start;
+        if (level is < 1 or > 6)
+            return null;
+        if (i < line.Length && line[i] != ' ' && line[i] != '\t')
+            return null;
+        var text = line[i..].Trim();
+        var closing = text.TrimEnd('#');
+        if (closing.Length < text.Length && (closing.Length == 0 || closing.EndsWith(' ') || closing.EndsWith('\t')))
+            text = closing.Trim();
+        return (level, text);
+    }
+
+    /// <summary>Removes invisible characters, folds every run of white space to one space and trims the ends. Case is left as it is; compare with <see cref="StringComparison.OrdinalIgnoreCase"/>.</summary>
+    internal static string FoldWhiteSpace(string? text)
+    {
+        text = TextNormaliser.StripInvisibleCharacters(text);
+        if (string.IsNullOrEmpty(text))
+            return "";
+        var sb = new StringBuilder(text.Length);
+        var pendingSpace = false;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                pendingSpace = sb.Length > 0;
+                continue;
+            }
+            if (pendingSpace)
+                sb.Append(' ');
+            pendingSpace = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     private static void CheckLinkedWorkItem(PrLinkedWorkItemRule rule, string text, List<Finding> findings, List<string> warnings)

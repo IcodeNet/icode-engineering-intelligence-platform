@@ -310,6 +310,31 @@ public class OrgPolicyTests : IDisposable
     }
 
     [Fact]
+    public void TheDescriptionTemplateKeys_LayerKeyByKey_AndALockedKeyKeepsTheOrganisationValue()
+    {
+        var layered = Compose(
+            null,
+            "prHygiene:\n  description:\n    mode: warning\n    template: { enabled: true, minSectionLength: 20 }\n",
+            "prHygiene:\n  description:\n    template: { placeholders: [TBD] }\n",
+            out var noViolations);
+        var layeredRule = PolicyLoader.LoadPrHygiene(layered).Description;
+        Assert.True(layeredRule.Template.Enabled);
+        Assert.Equal(20, layeredRule.Template.MinSectionLength);
+        Assert.Equal(new[] { "TBD" }, layeredRule.Template.Placeholders.ToArray());
+        Assert.Empty(noViolations);
+
+        var locked = Compose(
+            null,
+            "locked:\n  - prHygiene.description.template.minSectionLength\nprHygiene:\n  description:\n    mode: warning\n    template: { enabled: true, minSectionLength: 20 }\n",
+            "prHygiene:\n  description:\n    template: { minSectionLength: 3, placeholders: [TBD] }\n",
+            out var violations);
+        var lockedRule = PolicyLoader.LoadPrHygiene(locked).Description;
+        Assert.Equal(20, lockedRule.Template.MinSectionLength);
+        Assert.Equal(new[] { "TBD" }, lockedRule.Template.Placeholders.ToArray());
+        Assert.Equal(new[] { "prHygiene.description.template.minSectionLength" }, violations.ToArray());
+    }
+
+    [Fact]
     public void Lock_OnAKey_KeepsTheBaseValueWhenTheOrganisationSetsNone()
     {
         var effective = Compose(
