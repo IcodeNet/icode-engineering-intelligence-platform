@@ -32,6 +32,8 @@ public static class PreMergeChecksBuilder
     /// <paramref name="prTitle"/> only tells whether the run had pull request text; it is never shown. <paramref name="pluginStatus"/> is the PrHygiene plugin
     /// outcome (<c>success</c>, <c>failure</c> or <c>timeout</c>), or null when the plugin did not run (for example <c>plugins.enabled</c> turns it off).
     /// <paramref name="linkedIssues"/> is what the host read for the linked issue rule; when the rule raised no finding and an issue was not read, its row is not run.
+    /// <paramref name="descriptionTemplateChecked"/> is true when <c>prHygiene.description.template</c> is on and the effective pull request template was found with at least one required section, so the
+    /// description row of a passing check says that the required sections were filled in; without a template the row keeps its other reasons.
     /// </summary>
     public static PreMergeCheckList? Build(
         PrHygieneConfig config,
@@ -40,7 +42,8 @@ public static class PreMergeChecksBuilder
         string? pluginStatus,
         GateConfig gate,
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
-        LinkedIssueLookup? linkedIssues = null)
+        LinkedIssueLookup? linkedIssues = null,
+        bool descriptionTemplateChecked = false)
     {
         if (!config.AnyEnabled)
             return null;
@@ -50,7 +53,7 @@ public static class PreMergeChecksBuilder
         if (config.Title.Enabled)
             checks.Add(Check(TitleCheck, PrHygieneSkill.TitleRule, TitlePassWhy(config.Title), notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.Description.Enabled)
-            checks.Add(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description), notRun, findings, gate, advisoryOnlyPluginNames));
+            checks.Add(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description, descriptionTemplateChecked), notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedWorkItem.Enabled)
             checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, WorkItemPassWhy, notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedIssue.Enabled)
@@ -88,7 +91,8 @@ public static class PreMergeChecksBuilder
         GateConfig gate,
         bool checkRunsEnabled,
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
-        LinkedIssueLookup? linkedIssues = null)
+        LinkedIssueLookup? linkedIssues = null,
+        bool descriptionTemplateChecked = false)
     {
         var notRun = NotRunReason(prTitle, pluginStatus);
         PreMergeCheckEntry Entry(string id, string title, bool enabled, PrCheckMode mode, string rule, string passWhy)
@@ -113,7 +117,7 @@ public static class PreMergeChecksBuilder
             Checks =
             [
                 Entry(PreMergeCheckCodes.TitleId, TitleCheck, config.Title.Enabled, config.Title.Mode, PrHygieneSkill.TitleRule, TitlePassWhy(config.Title)),
-                Entry(PreMergeCheckCodes.DescriptionId, DescriptionCheck, config.Description.Enabled, config.Description.Mode, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description)),
+                Entry(PreMergeCheckCodes.DescriptionId, DescriptionCheck, config.Description.Enabled, config.Description.Mode, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description, descriptionTemplateChecked)),
                 Entry(PreMergeCheckCodes.LinkedWorkItemId, WorkItemCheck, config.LinkedWorkItem.Enabled, config.LinkedWorkItem.Mode, PrHygieneSkill.WorkItemRule, WorkItemPassWhy),
                 LinkedIssueEntry(),
             ]
@@ -165,6 +169,8 @@ public static class PreMergeChecksBuilder
                 PrHygieneSkill.DescriptionEmptyId => "the description is empty",
                 PrHygieneSkill.DescriptionTooShortId => "the description is shorter than the policy minimum",
                 PrHygieneSkill.DescriptionMissingLineId => count == 1 ? "the description lacks 1 required line" : $"the description lacks {count} required lines",
+                PrHygieneSkill.DescriptionSectionEmptyId => count == 1 ? "1 required section of the pull request template is empty" : $"{count} required sections of the pull request template are empty",
+                PrHygieneSkill.DescriptionPlaceholderId => count == 1 ? "1 required section of the pull request template still holds only its example text" : $"{count} required sections of the pull request template still hold only their example text",
                 PrHygieneSkill.NoWorkItemId => "no issue or work item is referenced",
                 PrHygieneSkill.LinkedIssueMissingId => "the pull request closes no issue",
                 PrHygieneSkill.LinkedIssueNotFoundId => count == 1 ? "1 linked issue does not exist or cannot be seen" : $"{count} linked issues do not exist or cannot be seen",
@@ -189,11 +195,24 @@ public static class PreMergeChecksBuilder
         _ => "The rule sets no minimum length or pattern, so nothing failed.",
     };
 
-    private static string DescriptionPassWhy(PrDescriptionRule rule) => (rule.MinLength > 0, rule.RequiredLines.Count > 0) switch
+    /// <summary>
+    /// The "Why" of a passing description row, from what the rule checks: "is not empty" (always), the minimum length, the required lines and, when the effective
+    /// template was found (<paramref name="templateChecked"/>), the required sections of the pull request template.
+    /// </summary>
+    private static string DescriptionPassWhy(PrDescriptionRule rule, bool templateChecked)
     {
-        (true, true) => "The description meets the policy minimum length and holds every required line.",
-        (true, false) => "The description meets the policy minimum length.",
-        (false, true) => "The description is not empty and holds every required line.",
-        _ => "The description is not empty.",
-    };
+        var parts = new List<string>();
+        if (rule.MinLength > 0)
+            parts.Add("meets the policy minimum length");
+        else
+            parts.Add("is not empty");
+        if (rule.RequiredLines.Count > 0)
+            parts.Add("holds every required line");
+        if (templateChecked)
+            parts.Add("fills in every required section of the pull request template beyond its example text");
+        if (parts.Count == 1 && rule.MinLength <= 0)
+            return "The description is not empty.";
+        var joined = parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
+        return $"The description {joined}.";
+    }
 }

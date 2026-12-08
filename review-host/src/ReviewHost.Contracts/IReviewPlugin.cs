@@ -27,6 +27,11 @@ public sealed record ReviewContext
     public string? PolicySource { get; init; }
     /// <summary>The repository policy file of the run (the repository layer before the base and organisation layers are merged), or null or empty when there is none.</summary>
     public string? RepositoryPolicyPath { get; init; }
+    /// <summary>
+    /// The base commit of the pull request (<c>EIP_BASE_SHA</c>), or null for a run without one. A check that reads a file as the pull request started from it
+    /// (the repository's own pull request template) reads it at this commit, never from the checkout.
+    /// </summary>
+    public string? BaseSha { get; init; }
     /// <summary>PR title when running in CI (from EIP_PR_TITLE).</summary>
     public string? PrTitle { get; init; }
     /// <summary>PR body/description when running in CI (from EIP_PR_BODY).</summary>

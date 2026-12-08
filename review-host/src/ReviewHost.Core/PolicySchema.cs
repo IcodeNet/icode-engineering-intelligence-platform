@@ -102,7 +102,7 @@ public static class PolicySchema
             B("fetchFullContext"), S("azureDevOpsOrg"), S("azureDevOpsProject")),
         Obj("prHygiene",
             Obj("title", S("mode"), B("enabled"), I("minLength"), S("pattern"), S("severity")),
-            Obj("description", S("mode"), B("enabled"), I("minLength"), L("requiredLines"), S("severity")),
+            Obj("description", S("mode"), B("enabled"), I("minLength"), L("requiredLines"), Obj("template", B("enabled"), I("minSectionLength"), L("placeholders")), S("severity")),
             Obj("linkedWorkItem", S("mode"), B("enabled"), L("patterns"), S("severity")),
             Obj("linkedIssue", S("mode"), B("enabled"), L("allowedRepositories"), S("requiredLabel"), B("allowClosedCompleted"), B("requireClosingReference"), S("severity"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),

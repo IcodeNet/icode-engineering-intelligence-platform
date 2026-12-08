@@ -105,7 +105,7 @@ if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
 }
 var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
 var prBody = Environment.GetEnvironmentVariable("EIP_PR_BODY");
-var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PolicySource = policySource, RepositoryPolicyPath = fullRepoPolicyPath, PrTitle = prTitle, PrBody = prBody, Limits = analysisLimits };
+var context = new ReviewContext { RepoRoot = repoRoot, ChangedFiles = changedFiles, UnifiedDiff = unifiedDiff, PolicyPath = effectivePolicyPath, PolicySource = policySource, RepositoryPolicyPath = fullRepoPolicyPath, PrTitle = prTitle, PrBody = prBody, BaseSha = baseSha?.Trim(), Limits = analysisLimits };
 
 // paths.exclude: generated, vendored and lock files are removed from the file list and the diff before any check runs.
 // SecretScan and SARIF ingest still read the whole change (ReviewContext.AllChangedFiles); secretScan.excludePaths removes a path from the secret scan.
@@ -344,19 +344,22 @@ var routing = CodeownersParser.GetSuggestedReviewers(repoRoot, context.AllChange
 var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePolicyPath);
 var prHygieneConfig = PolicyLoader.LoadPrHygiene(effectivePolicyPath);
 var prHygieneStatus = pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status;
+// prHygiene.description.template: whether the description was judged by the sections of the effective pull request template (the Pre-merge checks row says so).
+var descriptionTemplate = ReviewHost.Skills.PrHygieneSkill.ResolveDescriptionTemplate(prHygieneConfig.Description, effectivePolicyPath, new GitBaseCommitReader(repoRoot, baseSha));
+var descriptionTemplateChecked = descriptionTemplate is { Status: EffectiveTemplateStatus.Ready } && descriptionTemplate.Sections.Any(section => section.Required);
 // report.preMergeChecks.enabled (default on): one row per enabled prHygiene rule near the top of report.md, from the findings, the PrHygiene plugin outcome
 // and the gate. Display-only; the pull request title and description are never shown in it.
 if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
 {
     metadata = metadata with
     {
-        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues)
+        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked)
     };
 }
 // PreMergeChecks of run-summary.json: every pre-merge check with its mode, result and reason, and report.checkRuns.enabled (default off), on every run
 // whatever report.preMergeChecks.enabled says. A follow-on workflow reads it to create one check run per check.
 var preMergeChecksSummary = ReviewHost.Skills.PreMergeChecksBuilder.BuildSummary(
-    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues);
+    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked);
 // report.mergeRisk.enabled (default on): one level from Minimal to Critical for the head commit, with its reasons, from the findings, the gate, the PR risk
 // tier and the pre-merge checks. Display and outputs only: it never changes a finding or the gate. AI findings never count. PR risk counts only when the
 // check is on and finished.

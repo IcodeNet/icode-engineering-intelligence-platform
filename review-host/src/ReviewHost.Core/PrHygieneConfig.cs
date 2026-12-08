@@ -16,6 +16,12 @@ public static class PrHygieneLimits
     public const int MaxRequiredLines = 20;
     /// <summary>Longest accepted entry of <c>prHygiene.description.requiredLines</c>, in characters.</summary>
     public const int MaxRequiredLineLength = 200;
+    /// <summary>Default <c>prHygiene.description.template.minSectionLength</c>: characters a required section needs beyond the template's example text.</summary>
+    public const int DefaultMinSectionLength = 10;
+    /// <summary>Most entries read from <c>prHygiene.description.template.placeholders</c>. Later entries are ignored and reported.</summary>
+    public const int MaxPlaceholders = 20;
+    /// <summary>Longest accepted entry of <c>prHygiene.description.template.placeholders</c>, in characters.</summary>
+    public const int MaxPlaceholderLength = 200;
     /// <summary>Most entries read from <c>prHygiene.linkedWorkItem.patterns</c>. Later entries are ignored and reported.</summary>
     public const int MaxPatterns = 10;
     /// <summary>Most entries read from <c>prHygiene.linkedIssue.allowedRepositories</c>. Later entries are ignored and reported.</summary>
@@ -59,7 +65,21 @@ public sealed record PrTitleRule
     public Severity Severity { get; init; } = Severity.Minor;
 }
 
-/// <summary>The <c>prHygiene.description</c> rule: a non-empty description of a minimum length that holds the required lines.</summary>
+/// <summary>
+/// The <c>prHygiene.description.template</c> key: judge the description by the sections of the effective pull request template (the <c>templates</c> policy
+/// section). A required section whose heading is missing is a missing required line; one that is empty, or holds only the template's example text, is a finding.
+/// </summary>
+public sealed record PrDescriptionTemplateRule
+{
+    /// <summary><c>prHygiene.description.template.enabled</c>: take the required sections from the effective template. Off by default.</summary>
+    public bool Enabled { get; init; }
+    /// <summary><c>prHygiene.description.template.minSectionLength</c>: characters a section that keeps the template's example text must add to it (0 to 2000).</summary>
+    public int MinSectionLength { get; init; } = PrHygieneLimits.DefaultMinSectionLength;
+    /// <summary><c>prHygiene.description.template.placeholders</c>: extra texts that count as example text when they are all a section holds, for example <c>TBD</c>.</summary>
+    public IReadOnlyList<string> Placeholders { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>The <c>prHygiene.description</c> rule: a non-empty description of a minimum length that holds the required lines and, with <see cref="Template"/>, the required sections.</summary>
 public sealed record PrDescriptionRule
 {
     /// <summary>True when the rule runs: <c>prHygiene.description.mode</c> is <c>warning</c> or <c>error</c>, or, without <c>mode</c>, <c>prHygiene.description.enabled</c> is true. Off by default.</summary>
@@ -70,6 +90,8 @@ public sealed record PrDescriptionRule
     public int MinLength { get; init; } = PrHygieneLimits.DefaultDescriptionMinLength;
     /// <summary><c>prHygiene.description.requiredLines</c>: headings or checkbox lines the description must hold.</summary>
     public IReadOnlyList<string> RequiredLines { get; init; } = Array.Empty<string>();
+    /// <summary><c>prHygiene.description.template</c>: the required sections of the effective pull request template.</summary>
+    public PrDescriptionTemplateRule Template { get; init; } = new();
     /// <summary><c>prHygiene.description.severity</c>. Minor by default.</summary>
     public Severity Severity { get; init; } = Severity.Minor;
 }

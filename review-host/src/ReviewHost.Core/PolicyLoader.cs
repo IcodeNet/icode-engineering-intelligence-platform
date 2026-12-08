@@ -1149,6 +1149,7 @@ public static class PolicyLoader
                 Mode = descriptionMode,
                 MinLength = ReadMinLength(d, "prHygiene.description", PrHygieneLimits.DefaultDescriptionMinLength, warnings),
                 RequiredLines = lines,
+                Template = ReadDescriptionTemplate(d, warnings),
                 Severity = ReadHygieneSeverity(d, "prHygiene.description", warnings)
             };
         }
@@ -1296,14 +1297,44 @@ public static class PolicyLoader
         return chosen.Value;
     }
 
-    private static int ReadMinLength(Dictionary<object, object> rule, string loc, int defaultValue, List<string> warnings)
+    /// <summary>Reads <c>prHygiene.description.template</c>: <c>enabled</c>, <c>minSectionLength</c> (0 to 2000) and up to 20 <c>placeholders</c> of 200 characters. A value that cannot be used is a note and is ignored.</summary>
+    private static PrDescriptionTemplateRule ReadDescriptionTemplate(Dictionary<object, object> description, List<string> warnings)
     {
-        if (!rule.TryGetValue("minLength", out var value) || value == null)
+        if (AsMap(description, "template") is not { } template)
+            return new PrDescriptionTemplateRule();
+        var placeholders = new List<string>();
+        var raw = GetList(template, "placeholders") ?? new List<object>();
+        for (var i = 0; i < raw.Count; i++)
+        {
+            if (i >= PrHygieneLimits.MaxPlaceholders)
+            {
+                warnings.Add($"prHygiene.description.template.placeholders: more than {PrHygieneLimits.MaxPlaceholders} texts; the texts from number {PrHygieneLimits.MaxPlaceholders + 1} onward are ignored");
+                break;
+            }
+            var text = TextNormaliser.StripUnsafeCharacters(raw[i]?.ToString()).Trim();
+            if (text.Length == 0)
+                warnings.Add($"prHygiene.description.template.placeholders[{i}]: empty; ignored");
+            else if (text.Length > PrHygieneLimits.MaxPlaceholderLength)
+                warnings.Add($"prHygiene.description.template.placeholders[{i}]: longer than {PrHygieneLimits.MaxPlaceholderLength} characters; ignored");
+            else
+                placeholders.Add(text);
+        }
+        return new PrDescriptionTemplateRule
+        {
+            Enabled = GetBool(template, "enabled", false),
+            MinSectionLength = ReadMinLength(template, "prHygiene.description.template", PrHygieneLimits.DefaultMinSectionLength, warnings, "minSectionLength"),
+            Placeholders = placeholders
+        };
+    }
+
+    private static int ReadMinLength(Dictionary<object, object> rule, string loc, int defaultValue, List<string> warnings, string key = "minLength")
+    {
+        if (!rule.TryGetValue(key, out var value) || value == null)
             return defaultValue;
-        var parsed = GetInt(rule, "minLength");
+        var parsed = GetInt(rule, key);
         if (parsed is >= 0 and <= PrHygieneLimits.MaxMinLength)
             return parsed.Value;
-        warnings.Add($"{loc}.minLength: '{SanitiseForMessage(value.ToString())}' is not a whole number from 0 to {PrHygieneLimits.MaxMinLength}; using {defaultValue}");
+        warnings.Add($"{loc}.{key}: '{SanitiseForMessage(value.ToString())}' is not a whole number from 0 to {PrHygieneLimits.MaxMinLength}; using {defaultValue}");
         return defaultValue;
     }
 
