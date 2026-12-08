@@ -872,6 +872,10 @@ prHygiene:
       - '## Summary'
       - '## Testing'
       - '- [x] No secrets or personal data in the diff'
+    template:
+      enabled: true          # judge the description by the sections of the pull request template (the templates section)
+      minSectionLength: 10
+      placeholders: ['TBD']
     severity: Minor
   linkedWorkItem:
     mode: off
@@ -908,6 +912,9 @@ Write the value in lower case; the loader and the [policy schema](../../review-h
 | `description.enabled` | Turns the description rule on when `mode` is not set. An empty description is then a finding. | `false` |
 | `description.minLength` | Fewest characters of the trimmed description, from 0 to 2000. `0` checks only that it is not empty. | `20` |
 | `description.requiredLines` | Headings or checkbox lines the description must hold, at most 20 of 200 characters. | None |
+| `description.template.enabled` | Takes the required sections from the effective pull request template and checks each: see [Template-aware description check](#template-aware-description-check). | `false` |
+| `description.template.minSectionLength` | Characters a section that keeps the template's example text must add to it, from 0 to 2000. | `10` |
+| `description.template.placeholders` | More texts that count as example text when they are all a section holds, for example `TBD`, at most 20 of 200 characters. | None |
 | `description.severity` | As `title.severity`. | `Minor` |
 | `linkedWorkItem.mode` | As `title.mode`. | Not set, so `linkedWorkItem.enabled` applies |
 | `linkedWorkItem.enabled` | Turns the linked work item rule on when `mode` is not set. | `false` |
@@ -924,6 +931,8 @@ What each rule reports. Every finding has no file and a fixed message that never
 | `PrHygiene-DescriptionEmpty` | `PrHygiene-Description` | The description is empty. |
 | `PrHygiene-DescriptionTooShort` | `PrHygiene-Description` | The description is not empty and shorter than `description.minLength`. |
 | `PrHygiene-DescriptionMissingLine` | `PrHygiene-Description` | One finding for each entry of `description.requiredLines` that no line of the description matches; the message names the entry. |
+| `PrHygiene-DescriptionSectionEmpty` | `PrHygiene-Description` | `description.template.enabled` is on and a required section of the pull request template has its heading in the description and no text under it. The message names the section from the template. |
+| `PrHygiene-DescriptionPlaceholder` | `PrHygiene-Description` | `description.template.enabled` is on and a required section holds only the template's example text, one of `description.template.placeholders`, or less than `minSectionLength` characters beyond the example text. |
 | `PrHygiene-NoWorkItem` | `PrHygiene-WorkItem` | The title and the description reference no issue or work item. |
 | The eight linked issue findings, such as `PrHygiene-LinkedIssueClosed` | `PrHygiene-LinkedIssue` | A problem with an issue the pull request closes, or no closing reference; each finding is listed in [Linked issue state](#linked-issue-state). |
 
@@ -1000,6 +1009,40 @@ What it reports. Every finding has the rule `PrHygiene-LinkedIssue`, no file, an
 - **Edited description or issue.** The result changes only when the review runs again: add `edited` to the caller's `pull_request` types to recheck on a description edit. A label added or an issue closed later is seen at the next run.
 - **Long description.** References after the first 8,192 characters of the description are not seen, as for the other rules.
 
+### Template-aware description check
+
+`description.requiredLines` only asks that a heading is there, so a template heading with nothing under it, or with the template's own example text left as it was, passes. With `description.template.enabled: true` the description is also judged by the **effective pull request template**: the sections of the [`templates`](#templates) policy section, or, with `templates.pullRequest.source: repo-file`, the sections of the repository's own file, read at the base commit (the commit of the target branch, so a pull request is judged by the template it started from, never by a template it changes). A **required** section is one that the template does not mark optional; optional sections are never checked.
+
+```yaml
+prHygiene:
+  description:
+    mode: warning
+    template:
+      enabled: true         # default false
+      minSectionLength: 10  # characters a section must add to the template's example text, 0 to 2000
+      placeholders: ['TBD', 'n/a']   # more example texts, for any section
+templates:
+  pullRequest:
+    sections:
+      - heading: Summary
+        hint: What does the change do, and why?        # a hint is an HTML comment, so it is never text
+      - heading: Testing
+        placeholder: Describe how you tested the change.   # example text that a section must not keep alone
+```
+
+For each required section the check reads the lines under its heading, up to the next heading of level 1 or 2 (deeper headings such as `###` belong to the section):
+
+| Finding id | When | Message |
+|------------|------|---------|
+| `PrHygiene-DescriptionMissingLine` | The description has no level-2 heading (`## Testing`) for a required section. The heading matches with case ignored and white space folded; `### Testing` and a heading inside a code fence do not match. A heading that `requiredLines` already names is asked for once. | The pull request description lacks the line '## Testing' that the pull request template requires. |
+| `PrHygiene-DescriptionSectionEmpty` | The heading is there and, once HTML comments, blank lines and unticked checkboxes copied from the template are removed, no text is left. A ticked box, or an unticked box that is not in the template, is text. | The section 'Testing' of the pull request template is empty. |
+| `PrHygiene-DescriptionPlaceholder` | The text equals the template's example text for that section, or one of `placeholders`, after white space is folded to one space and case is ignored; or it keeps the example text and adds fewer than `minSectionLength` characters. | The section 'Testing' still holds the template's example text. |
+
+- **Section names come from the template**, never from the description, so the messages repeat no text of the pull request. One finding is reported for each section, at most 20.
+- **No example text, only the empty test.** A section whose template has a hint but no example text (a `Summary` that only asks a question) fails only when it is empty. `placeholders` applies to every required section, but only when the placeholder is all the section holds, so `TBD after the review` passes.
+- **No template, no check.** Without a `templates` section the template tests do not run, and an Info `EIP-Config` note says so; the row keeps its other reasons. With `source: repo-file` a file that the base commit lacks (or that is larger than 512 KB) is already an `EIP-Config` note, and a base commit that is not in the checkout is an [Analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited) entry with the reason code `base-unavailable` (the commit is not in the checkout; fetch it, for example with `fetch-depth: 0`). In each case the template tests do not run.
+- **Gate.** The findings follow the rule's [mode](#modes) and `severity` like the other description findings.
+
 ### Pre-merge checks
 
 When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
@@ -1017,7 +1060,7 @@ report:
 | `warning` | The rule reported a problem that does not block the merge: the rule is in `warning` mode, the finding is below the threshold, the gate or the plugin is advisory only, or the finding is suppressed. |
 | `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). |
 
-- **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
+- **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` A description row with the [template-aware check](#template-aware-description-check) on says, for the template findings, `1 required section of the pull request template is empty` (or `2 required sections ... are empty`) and `1 required section of the pull request template still holds only its example text`, and, when it passes, that the description `fills in every required section of the pull request template beyond its example text`. It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the table on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the table stays on.
 - **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
@@ -1077,6 +1120,7 @@ The `templates` section describes the pull request template and three issue form
   cp -R "$dir"/. .   # every rendered file, wherever it goes in the repository
   ```
 - **Each file says where it comes from.** The first line is a comment: "Written by EIP from the templates policy section. Change the policy, not this file."
+- **The description check reads them.** With `prHygiene.description.template.enabled: true`, the required sections of the effective template (these keys, or the repository's own file with `source: repo-file`) decide what a pull request description must fill in; see [Template-aware description check](#template-aware-description-check).
 - **A repository can override the templates** through its own policy (any key of `templates`, unless the organisation [locks it](Organisation-policy.md#templates-and-locks)), or with `source: repo-file`, which makes the repository's own file the definition (below).
 
 ```yaml

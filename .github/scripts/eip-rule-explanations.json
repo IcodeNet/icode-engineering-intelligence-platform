@@ -166,7 +166,7 @@
     },
     "PrHygiene-Description": {
       "title": "Pull request description",
-      "checks": "Checks the pull request description against `prHygiene.description`: not empty, a minimum length and the required lines. HTML comments are removed first.",
+      "checks": "Checks the pull request description against `prHygiene.description`: not empty, a minimum length, the required lines and, when `template.enabled` is on, the required sections of the pull request template. HTML comments are removed first.",
       "fix": "Fill in the description, including every line your policy requires.",
       "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
       "suppress": "PrHygiene-Description"
@@ -187,9 +187,23 @@
     },
     "PrHygiene-DescriptionMissingLine": {
       "title": "Description misses a required line",
-      "checks": "Reports each entry of `prHygiene.description.requiredLines`, a heading or a checkbox, that no line of the description matches. The message names the entry.",
+      "checks": "Reports each entry of `prHygiene.description.requiredLines`, a heading or a checkbox, that no line of the description matches, and, with `prHygiene.description.template.enabled`, each required level-2 heading of the pull request template that the description lacks. The message names the entry or the heading.",
       "fix": "Add the missing heading or tick the missing checkbox in the description.",
       "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
+      "suppress": "PrHygiene-Description"
+    },
+    "PrHygiene-DescriptionSectionEmpty": {
+      "title": "Description section empty",
+      "checks": "With `prHygiene.description.template.enabled`, reports each required section of the pull request template (from the `templates` policy section, or the repository's own file at the base commit) whose heading has no text under it. HTML comments, blank lines and the template's own unticked checkboxes do not count as text. The message names the section from the template.",
+      "fix": "Write under the heading what applies to this change. A section that does not apply can say so in a few words.",
+      "doc": "docs/wiki/Policy-cookbook.md#template-aware-description-check",
+      "suppress": "PrHygiene-Description"
+    },
+    "PrHygiene-DescriptionPlaceholder": {
+      "title": "Description section keeps the template's example text",
+      "checks": "With `prHygiene.description.template.enabled`, reports each required section of the pull request template that holds only the template's example text, one of `prHygiene.description.template.placeholders`, or fewer than `minSectionLength` characters beside the example text. White space and letter case are ignored when comparing. The message names the section from the template.",
+      "fix": "Replace the example text under the heading with what applies to this change.",
+      "doc": "docs/wiki/Policy-cookbook.md#template-aware-description-check",
       "suppress": "PrHygiene-Description"
     },
     "PrHygiene-WorkItem": {

@@ -362,6 +362,16 @@
             "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on when mode is not set: an empty description is a finding, which gates by its severity. Default false. mode wins when both are set, and an EIP-Config note names a disagreement."},
             "minLength": {"type": "integer", "description": "Fewest characters of the trimmed description, from 0 to 2000. 0 checks only that it is not empty. Default 20."},
             "requiredLines": {"type": "array", "items": {"type": "string"}, "description": "Headings or checkbox lines the description must hold, at most 20 of 200 characters. A line matches when it is equal after trimming, case ignored. A checkbox written unticked (- [ ] text) matches a ticked or an unticked box with the same text; one written ticked (- [x] text) matches only a ticked box."},
+            "template": {
+              "description": "Judge the description by the required sections of the effective pull request template (the templates policy section; with templates.pullRequest.source: repo-file, the repository's own file at the base commit). A required section whose heading is missing is a PrHygiene-DescriptionMissingLine finding; one that is empty is PrHygiene-DescriptionSectionEmpty; one that holds only the template's example text, or adds fewer than minSectionLength characters to it, is PrHygiene-DescriptionPlaceholder. Without a templates section the checks do not run.",
+              "type": "object",
+              "properties": {
+                "enabled": {"type": ["boolean", "integer", "string"], "description": "true: take the required sections from the effective template. Default false."},
+                "minSectionLength": {"type": "integer", "description": "Fewest characters a section that keeps the template's example text must add to it, from 0 to 2000. Default 10."},
+                "placeholders": {"type": "array", "items": {"type": "string"}, "description": "Extra texts that count as example text when they are all a section holds, for example TBD. At most 20 of 200 characters. Compared with white space folded to one space and case ignored."}
+              },
+              "additionalProperties": false
+            },
             "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
           },
           "additionalProperties": false
