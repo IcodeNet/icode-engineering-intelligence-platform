@@ -316,7 +316,7 @@ rm -rf "${STUB_FILES}"; run --repos "${root}/repos.txt" --eip-ref "${sha40}" --t
 if grep -qF "skipped: both files are already on main" "${root}/out.log" && ! grep -qE '\-X (POST|PUT) repos/acme-co/done/' "${STUB_LOG}"; then pass "an onboarded repository is still skipped with --templates-from"; else fail "an onboarded repository is still skipped with --templates-from"; cat "${root}/out.log"; fi
 
 # the onboarded repository's output says plainly that no templates were added, and where to go
-if grep -qF "no templates were added" "${root}/out.log" && grep -qF "templates-sync box on the EIP dashboard issue" "${root}/out.log" && grep -qF "ReviewHost --render-templates" "${root}/out.log"; then pass "an onboarded repository says no templates were added and names the route"; else fail "an onboarded repository says no templates were added and names the route"; cat "${root}/out.log"; fi
+if grep -qF "no templates were added" "${root}/out.log" && grep -qF "templates-sync box on the EIP controls issue" "${root}/out.log" && grep -qF "ReviewHost --render-templates" "${root}/out.log"; then pass "an onboarded repository says no templates were added and names the route"; else fail "an onboarded repository says no templates were added and names the route"; cat "${root}/out.log"; fi
 run --repos "${root}/repos.txt" --eip-ref "${sha40}"
 if ! grep -qF "no templates were added" "${root}/out.log"; then pass "without --templates-from the onboarded message does not mention templates"; else fail "without --templates-from the onboarded message does not mention templates"; fi
 

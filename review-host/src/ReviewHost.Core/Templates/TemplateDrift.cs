@@ -157,7 +157,7 @@ public static class TemplateDrift
 
     /// <summary>The message of <c>Templates-Missing</c>.</summary>
     public static string MissingMessage(string path) =>
-        $"The file {path}, which the templates policy section manages, is missing. Tick \"Write the PR template and issue forms\" in the controls issue to add it.";
+        $"The file {path}, which the templates policy section manages, is missing. Tick \"Write the PR template and issue forms\" in the controls issue to add it, or, without a controls issue, run ReviewHost --render-templates and add the file through a pull request.";
 
     /// <summary>
     /// Records one <c>base-unavailable</c> Analysis limits entry when the base commit could not be read for any managed file, with the number of files not checked.

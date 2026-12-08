@@ -61,6 +61,9 @@
     "files": {
       "description": "Since 1.1, only for templates-sync: the repository-relative paths of the files the pull request writes, each one of the pull request template places (.github/pull_request_template.md, docs/pull_request_template.md, pull_request_template.md) or .github/ISSUE_TEMPLATE/bug.yml, feature.yml or chore.yml. Never a path under .github/workflows. At least one and at most four, each once.",
       "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
       "items": {
         "type": "string",
         "pattern": "^(\\.github/pull_request_template\\.md|docs/pull_request_template\\.md|pull_request_template\\.md|\\.github/ISSUE_TEMPLATE/(bug|feature|chore)\\.yml)$"

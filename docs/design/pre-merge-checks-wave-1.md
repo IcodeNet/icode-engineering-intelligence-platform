@@ -328,7 +328,7 @@ On a pull request that changes a managed file, the run also adds one Info findin
 | Finding id | Rule | Message |
 |------------|------|---------|
 | `Templates-Drift` | `Templates` | This file is written by EIP from the `templates` policy section; change the policy instead, or set `templates.pullRequest.source: repo-file`. |
-| `Templates-Missing` | `Templates` | The file `.github/ISSUE_TEMPLATE/bug.yml`, which the `templates` policy section manages, is missing. Tick "Write the PR template and issue forms" in the controls issue to add it. |
+| `Templates-Missing` | `Templates` | The file `.github/ISSUE_TEMPLATE/bug.yml`, which the `templates` policy section manages, is missing. Tick "Write the PR template and issue forms" in the controls issue to add it, or, without a controls issue, run ReviewHost --render-templates and add the file through a pull request. |
 
 `Templates-Missing` is added only on runs on the default branch, at the missing path.
 

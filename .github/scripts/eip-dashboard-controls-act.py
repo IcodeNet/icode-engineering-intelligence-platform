@@ -801,14 +801,16 @@ TEMPLATES_REFUSALS = {
     "templates-no-version": "the controls caller passes no `eip-version` input (the release tag of `eip-ref`), so EIP has "
                             "no verified Review Host to write the files with",
     "templates-host-unavailable": "EIP could not download the Review Host of the release in `eip-version`, or its checksum "
-                                  "or its build proof (the attestation that GitHub signs for a release build) did not "
+                                  "(a fingerprint of the file that shows it was not changed) or its build proof (the attestation that GitHub signs for a release build) did not "
                                   "verify, so nothing was written; the run's log says which",
     "templates-version-mismatch": "`eip-ref` is not the commit of the release tag in `eip-version`, so the scripts and the "
-                                  "Review Host would be from different releases",
+                                  "Review Host would be from different releases, or the tag could not be read; the run's "
+                                  "log says which",
     "templates-render-refused": "the Review Host refused to render the files from the policy (for example a policy layer or "
                                 "a target path was refused); its message is in the run's log, and nothing was written",
     "templates-render-unsafe": "the rendered folder holds something other than the pull request template and the three issue "
-                               "forms at their exact paths, or a file that is not plain text of a safe size, so nothing was "
+                               "forms at their exact paths, or a file that is not plain text (no NUL character, the zero byte that "
+                               "marks a binary file) or is over 64 KB, or there is no rendered folder, so nothing was "
                                "written",
     "templates-repo-file": "the only file that differs is the repository's own pull request template, because "
                            "`templates.pullRequest.source` is `repo-file`: the repository's file is the definition, so EIP "
@@ -886,6 +888,8 @@ def _read_rendered(out):
     at most one pull request template."""
     found = {}
     root = Path(out)
+    if os.path.islink(root) or not os.path.isdir(root):  # a missing or swapped root is never "nothing to write"
+        return None
     for folder, dirs, names in os.walk(root, followlinks=False):
         for name in dirs:
             if os.path.islink(os.path.join(folder, name)):
@@ -1062,7 +1066,7 @@ def _read_text(path):
 def _templates_rendered(env):
     """({path: text}, None), or (None, refusal code): the Review Host was fetched and verified, the files were prepared and
     rendered, and the rendered folder holds only allowed files."""
-    if env.get("TAG_OUTCOME") not in (None, "", "success"):
+    if env.get("TAG_OUTCOME") != "success":
         return None, "templates-version-mismatch"
     if env.get("HOST_OUTCOME") != "success":
         return None, "templates-host-unavailable"

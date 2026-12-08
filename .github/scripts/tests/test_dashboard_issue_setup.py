@@ -343,6 +343,13 @@ class TemplatesCheckTests(unittest.TestCase):
         self.assertIn("`templates-repo-file`", check["details"][1])
         self.assertNotIn("tick", check["details"][1])
 
+    def test_a_drifted_own_file_is_worded_by_its_reason_code(self):
+        for reason, words in (("no-required-section", "has no required section (`no-required-section`)"),
+                              ("too-large", "is over 512 KB (`too-large`)")):
+            _, check = self.result(tmpl("drifted", (PR_TEMPLATE, "repo-file", "Drifted", reason)))
+            self.assertIn("the repository's own template `%s` %s" % (PR_TEMPLATE, words), check["details"][0])
+            self.assertNotIn("or is too large", check["details"][0])
+
     def test_unknown_names_the_reason_in_words(self):
         _, check = self.result(tmpl("unknown", (PR_TEMPLATE, "policy", "Unknown", "base-unavailable")))
         self.assertEqual(check["status"], "unknown")

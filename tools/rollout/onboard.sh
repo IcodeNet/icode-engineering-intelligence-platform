@@ -298,7 +298,7 @@ onboard() {
   if (( existing_wf && existing_policy )); then
     echo "  skipped: both files are already on ${default_branch}"
     if (( templates_given )); then
-      echo "  no templates were added: a repository that is already onboarded is skipped. To add templates to it, use the templates-sync box on the EIP dashboard issue ("Write the PR template and issue forms", see docs/dashboard-controls.md#write-the-pr-template-and-issue-forms), or run 'ReviewHost --render-templates' and open a pull request by hand."
+      echo "  no templates were added: a repository that is already onboarded is skipped. To add templates to it, use the templates-sync box on the EIP controls issue (\"Write the PR template and issue forms\", see docs/dashboard-controls.md#write-the-pr-template-and-issue-forms), or run 'ReviewHost --render-templates' and open a pull request by hand."
     fi
     return 0
   fi

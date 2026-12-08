@@ -77,7 +77,7 @@ on:
         default: .github/workflows/eip-dashboard-issue.yml
         type: string
       eip-version:
-        description: "Optional. Release tag of the EIP release whose prebuilt Review Host writes the PR template and issue forms, for example v1.9.0 (the commit of eip-ref must be this tag's commit). Without it the Write the PR template and issue forms box is not offered. Its checksum and build provenance are verified before it runs."
+        description: "Optional. Release tag of the EIP release whose prebuilt Review Host writes the PR template and issue forms, for example v1.10.0 (the commit of eip-ref must be this tag's commit; it must be a release that has this input, the first after v1.9.0 or later). Without it the Write the PR template and issue forms box is not offered. Its checksum and build provenance are verified before it runs."
         required: false
         default: ""
         type: string
@@ -313,7 +313,8 @@ jobs:
           python3 -I "${EIP_DIR}/.github/scripts/eip-dashboard-controls-act.py" templates-prepare \
             --facts "${RUNNER_TEMP}/eip-dashboard-controls/act-facts.json"
 
-      # The Review Host renders the files from the policy into <folder>/out with an empty environment (env -i: no token). Its
+      # The Review Host renders the files from the policy into <folder>/out with an empty environment (env -i: no token is passed to it; the attestation check that proves the
+      # build came from upstream is the real control). Its
       # exit code is read by the act step, which checks every file again before one is written.
       - name: Render the PR template and issue forms
         id: render

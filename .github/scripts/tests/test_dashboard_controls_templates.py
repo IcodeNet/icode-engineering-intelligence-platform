@@ -84,7 +84,7 @@ def validate_record(case, record):
     if jsonschema is None:
         return
     jsonschema.validate(record, schema)
-    for bad in ({"files": [".github/workflows/x.yml"]}, {"files": "README.md"}, {"target": "ai.enabled"}, {"value": "2"}):
+    for bad in ({"files": [".github/workflows/x.yml"]}, {"files": "README.md"}, {"files": []}, {"files": [PR_TEMPLATE, PR_TEMPLATE]}, {"files": [PR_TEMPLATE, BUG, FEATURE, CHORE, "pull_request_template.md"]}, {"target": "ai.enabled"}, {"value": "2"}):
         with case.assertRaises(jsonschema.ValidationError, msg=bad):
             jsonschema.validate(dict(record, **bad), schema)
     without = dict(record)
@@ -259,6 +259,34 @@ class RefusalTests(unittest.TestCase):
         self.refused("templates-no-version", Gh(), Work(self, EIP_VERSION=""), prepare=False)
         for bad in ("1.9.0", "v1.9", "v1.9.0; echo", "${{ x }}"):
             self.refused("templates-no-version", Gh(), Work(self, EIP_VERSION=bad), prepare=False)
+
+    def test_a_tag_check_that_did_not_succeed_is_a_mismatch_whatever_it_says(self):
+        for outcome in ("failure", "skipped", "cancelled", "", None, "Success"):
+            with self.subTest(outcome=outcome):
+                work = Work(self)
+                if outcome is None:
+                    del work.env["TAG_OUTCOME"]
+                else:
+                    work.env["TAG_OUTCOME"] = outcome
+                self.refused("templates-version-mismatch", Gh(), work)
+        self.assertIn("the tag could not be read", act.SETTING_REFUSALS["templates-version-mismatch"])
+
+    def test_a_missing_or_swapped_output_folder_is_unsafe_never_in_sync(self):
+        import shutil
+        work = Work(self)
+        gh = Gh()
+        work.prepare(gh)
+        shutil.rmtree(work.dir / "out")  # the Review Host wrote nothing and made no folder
+        reply = act.act(gh, work.env, tick_event(), "act", "", ["templates-sync"], "", FACTS, DAY)
+        self.assertIn("(templates-render-unsafe)", reply)
+        self.assertNotIn("templates-in-sync", reply)
+        os.symlink(work.dir / "workspace", work.dir / "out")  # a link in place of the folder
+        self.assertIsNone(act._read_rendered(work.dir / "out"))
+        os.unlink(work.dir / "out")
+        (work.dir / "out").write_text("x", encoding="utf-8")  # a file in place of the folder
+        self.assertIsNone(act._read_rendered(work.dir / "out"))
+        self.assertEqual(gh.commits, {})
+        self.assertIn("over 64 KB", act.SETTING_REFUSALS["templates-render-unsafe"])
 
     def test_the_host_could_not_be_fetched_or_the_tag_does_not_match(self):
         self.refused("templates-host-unavailable", Gh(), Work(self, HOST_OUTCOME="failure"))

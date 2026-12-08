@@ -19,7 +19,7 @@ SPEC.loader.exec_module(facts)
 SUPPORTED = {"$schema", "$id", "$defs", "$ref", "$comment", "title", "description", "type", "properties", "required", "items",
              "additionalProperties", "const", "pattern", "format"}
 # Schemas that no .NET contract test reads, validated only with a full JSON Schema validator, may also use these keywords.
-PYTHON_ONLY = {"controls-record.schema.json": {"allOf", "if", "then"}, "repo-health-week.schema.json": {"minimum"}}
+PYTHON_ONLY = {"controls-record.schema.json": {"allOf", "if", "then", "minItems", "maxItems", "uniqueItems"}, "repo-health-week.schema.json": {"minimum"}}
 
 
 def walk(schema, path):
