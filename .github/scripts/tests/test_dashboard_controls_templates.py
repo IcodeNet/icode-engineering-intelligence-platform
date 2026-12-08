@@ -286,6 +286,12 @@ class RefusalTests(unittest.TestCase):
         (work.dir / "out").write_text("x", encoding="utf-8")  # a file in place of the folder
         self.assertIsNone(act._read_rendered(work.dir / "out"))
         self.assertEqual(gh.commits, {})
+        (work.dir / "out").unlink()
+        (work.dir / "out").mkdir()  # an existing folder with nothing in it
+        self.assertIsNone(act._read_rendered(work.dir / "out"))
+        reply = act.act(gh, work.env, tick_event(), "act", "", ["templates-sync"], "", FACTS, DAY)
+        self.assertIn("(templates-render-unsafe)", reply)
+        self.assertNotIn("templates-in-sync", reply)
         self.assertIn("over 64 KB", act.SETTING_REFUSALS["templates-render-unsafe"])
 
     def test_the_host_could_not_be_fetched_or_the_tag_does_not_match(self):

@@ -40,11 +40,12 @@ jobs:
       - name: Build
         run: dotnet build review-host/ReviewHost.slnx -c Release --no-restore
 
-      # The controls box "Write the PR template and issue forms" runs the prebuilt Review Host with exactly this environment
+      # The controls box "Write the PR template and issue forms" runs the prebuilt Review Host with these variables
       # (eip-dashboard-controls.yml, step "Render the PR template and issue forms"): an empty environment, the repository
       # policy from a folder outside any checkout, EIP_POLICY_SOURCE=base and the organisation layer as a JSON file, or
-      # EIP_ORG_POLICY_PATH empty when there is none. This step runs the freshly built Review Host the same way, so the box
-      # cannot work in its tests and still fail for a real caller.
+      # EIP_ORG_POLICY_PATH empty when there is none. This step runs the freshly built Review Host with the same variables.
+      # Two things differ: PATH (and DOTNET_ROOT) is passed so that dotnet is found, and the launcher is
+      # `dotnet ReviewHost.dll` instead of the self-contained binary of a release.
       - name: Render templates with the controls workflow's environment
         if: ${{ !cancelled() }}
         env:

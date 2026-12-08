@@ -77,7 +77,7 @@ on:
         default: .github/workflows/eip-dashboard-issue.yml
         type: string
       eip-version:
-        description: "Optional. Release tag of the EIP release whose prebuilt Review Host writes the PR template and issue forms, for example v1.10.0 (the commit of eip-ref must be this tag's commit; it must be a release that has this input, the first after v1.9.0 or later). Without it the Write the PR template and issue forms box is not offered. Its checksum and build provenance are verified before it runs."
+        description: "Optional. Release tag of the EIP release whose prebuilt Review Host writes the PR template and issue forms, for example <release tag> (the commit of eip-ref must be this tag's commit; the release must have this input: the first release after 1.9.0, or any release after it). Without it the Write the PR template and issue forms box is not offered. Its checksum and build provenance are verified before it runs."
         required: false
         default: ""
         type: string

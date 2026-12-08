@@ -888,8 +888,8 @@ def _read_rendered(out):
     at most one pull request template."""
     found = {}
     root = Path(out)
-    if os.path.islink(root) or not os.path.isdir(root):  # a missing or swapped root is never "nothing to write"
-        return None
+    if os.path.islink(root) or not os.path.isdir(root) or not any(root.iterdir()):
+        return None  # a missing, swapped or empty folder is never "nothing to write": the Review Host always writes files
     for folder, dirs, names in os.walk(root, followlinks=False):
         for name in dirs:
             if os.path.islink(os.path.join(folder, name)):
