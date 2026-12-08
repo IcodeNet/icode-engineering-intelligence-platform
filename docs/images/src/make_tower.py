@@ -1,9 +1,9 @@
 """Draws docs/images/eip-tower.svg: EIP as a futuristic building.
 
 Usage: python3 make_tower.py <ai-head.webp>
-The head at the top is EIP: iCode's AI head artwork, ai-head-640.webp from icode-web public/images/hero/, embedded in the
-file (an SVG shown through <img> cannot load other files). Without the argument the script draws its own head in profile,
-the earlier artwork. Each floor holds rooms for the work it serves
+The head at the top is EIP: the iCode AI head image, ai-head-640.webp,
+embedded in the file (an SVG shown through <img> cannot load other files).
+Without the argument the script draws its own head in profile. Each floor holds rooms for the work it serves
 (checks, gates, repositories, reports). Animated signals travel from EIP
 down to every room and back. Colours are the icode-design-tokens dark theme.
 """
