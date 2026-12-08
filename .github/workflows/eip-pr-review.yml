@@ -1242,11 +1242,11 @@ jobs:
 
             try {
               await github.rest.issues.update({ owner, repo, issue_number, labels: newLabels });
-              try { require("@actions/core").summary.addRaw(`EIP risk label applied: **${applied}** (visible in PR list).`).write(); } catch (_) {}
+              // `core` is the @actions/core object that actions/github-script passes to the script; require() of it is not reliable.
+              try { await core.summary.addRaw(`EIP risk label applied: **${applied}** (visible in PR list).`).write(); } catch (_) {}
               console.log("EIP risk label set:", applied);
             } catch (err) {
-              const core = require("@actions/core");
-              if (core && core.warning) core.warning("EIP risk label update failed: " + err.message);
+              core.warning("EIP risk label update failed: " + err.message);
               console.error("Update labels failed:", err.message);
             }
 
