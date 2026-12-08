@@ -278,6 +278,52 @@ public class PrHygieneTemplateTests : IDisposable
         Assert.Empty(Ids(Run(PolicyDefined(), body)));
     }
 
+    // --- Invisible characters ---
+
+    [Theory]
+    [InlineData("\u200B")]
+    [InlineData("\u200D")]
+    [InlineData("\u2060")]
+    [InlineData("\uFEFF")]
+    [InlineData("\u2800")]
+    [InlineData("\u3164")]
+    public void InvisibleCharacters_DoNotFillInASection(string invisible)
+    {
+        var body = Filled.Replace("Ran the export against the sample orders and compared the totals.", invisible + invisible);
+        var (fromPolicy, fromFile) = RunBoth(body);
+
+        Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(fromPolicy));
+        Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(fromFile));
+    }
+
+    [Fact]
+    public void AnExtraPlaceholder_WithAnInvisibleCharacter_IsStillAPlaceholder()
+    {
+        var rule = RuleOn.Replace("{ enabled: true }", "{ enabled: true, placeholders: ['TBD'] }");
+        var body = Filled.Replace("Adds the order export for the acme-orders-web back office.", "T\u200BBD\u200D");
+        var (fromPolicy, fromFile) = RunBoth(body, rule);
+
+        Assert.Equal(["PrHygiene-DescriptionPlaceholder"], Ids(fromPolicy));
+        Assert.Equal(["PrHygiene-DescriptionPlaceholder"], Ids(fromFile));
+    }
+
+    [Fact]
+    public void TheExampleText_PlusInvisibleCharacters_DoesNotReachMinSectionLength()
+    {
+        var body = Filled.Replace("Ran the export against the sample orders and compared the totals.", "Describe how you tested the change." + new string('\u200B', 10) + new string('\u2800', 10));
+        var (fromPolicy, fromFile) = RunBoth(body);
+
+        Assert.Equal(["PrHygiene-DescriptionPlaceholder"], Ids(fromPolicy));
+        Assert.Equal(["PrHygiene-DescriptionPlaceholder"], Ids(fromFile));
+    }
+
+    [Fact]
+    public void AnInvisibleCharacter_InsideAHeading_DoesNotHideIt()
+    {
+        var body = Filled.Replace("## Testing", "## Tes\u200Bting");
+        Assert.Empty(Ids(Run(PolicyDefined(), body)));
+    }
+
     // --- Missing heading, levels, optional sections ---
 
     [Fact]
@@ -553,6 +599,18 @@ public class PrHygieneTemplateTests : IDisposable
 
         Assert.Equal(PreMergeCheckResult.Pass, row.Result);
         Assert.Equal("The description is not empty.", row.Why);
+    }
+
+    [Fact]
+    public void TheRow_NamesNoSectionsWhenTheTemplateHasNoRequiredSection()
+    {
+        // The host passes descriptionTemplateChecked only when the template has a required section.
+        var policy = Policy(RuleOn + "\ntemplates:\n  pullRequest:\n    sections:\n      - { heading: Notes, required: false }\n");
+        var template = PrHygieneSkill.ResolveDescriptionTemplate(PolicyLoader.LoadPrHygiene(policy).Description, policy, null);
+
+        Assert.Equal(EffectiveTemplateStatus.Ready, template!.Status);
+        Assert.DoesNotContain(template.Sections, section => section.Required);
+        Assert.Equal("The description is not empty.", DescriptionRow(policy, "## Notes\nAnything.", templateChecked: false).Why);
     }
 
     [Fact]

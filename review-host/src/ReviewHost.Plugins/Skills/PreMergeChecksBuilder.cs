@@ -32,7 +32,7 @@ public static class PreMergeChecksBuilder
     /// <paramref name="prTitle"/> only tells whether the run had pull request text; it is never shown. <paramref name="pluginStatus"/> is the PrHygiene plugin
     /// outcome (<c>success</c>, <c>failure</c> or <c>timeout</c>), or null when the plugin did not run (for example <c>plugins.enabled</c> turns it off).
     /// <paramref name="linkedIssues"/> is what the host read for the linked issue rule; when the rule raised no finding and an issue was not read, its row is not run.
-    /// <paramref name="descriptionTemplateChecked"/> is true when <c>prHygiene.description.template</c> is on and the effective pull request template was found, so the
+    /// <paramref name="descriptionTemplateChecked"/> is true when <c>prHygiene.description.template</c> is on and the effective pull request template was found with at least one required section, so the
     /// description row of a passing check says that the required sections were filled in; without a template the row keeps its other reasons.
     /// </summary>
     public static PreMergeCheckList? Build(

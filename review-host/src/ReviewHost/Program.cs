@@ -345,8 +345,8 @@ var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePoli
 var prHygieneConfig = PolicyLoader.LoadPrHygiene(effectivePolicyPath);
 var prHygieneStatus = pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status;
 // prHygiene.description.template: whether the description was judged by the sections of the effective pull request template (the Pre-merge checks row says so).
-var descriptionTemplateChecked = ReviewHost.Skills.PrHygieneSkill.ResolveDescriptionTemplate(prHygieneConfig.Description, effectivePolicyPath, new GitBaseCommitReader(repoRoot, baseSha))
-    is { Status: EffectiveTemplateStatus.Ready };
+var descriptionTemplate = ReviewHost.Skills.PrHygieneSkill.ResolveDescriptionTemplate(prHygieneConfig.Description, effectivePolicyPath, new GitBaseCommitReader(repoRoot, baseSha));
+var descriptionTemplateChecked = descriptionTemplate is { Status: EffectiveTemplateStatus.Ready } && descriptionTemplate.Sections.Any(section => section.Required);
 // report.preMergeChecks.enabled (default on): one row per enabled prHygiene rule near the top of report.md, from the findings, the PrHygiene plugin outcome
 // and the gate. Display-only; the pull request title and description are never shown in it.
 if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)

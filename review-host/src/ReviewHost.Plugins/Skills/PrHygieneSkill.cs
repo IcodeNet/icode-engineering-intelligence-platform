@@ -116,7 +116,8 @@ public sealed class PrHygieneSkill : IReviewSkill
         }
 
         var title = context.PrTitle.Trim();
-        var body = StripHtmlComments(context.PrBody ?? "").Trim();
+        // Invisible characters (zero-width spaces, joiners and the like) show nothing on the page, so they are removed before any text is judged.
+        var body = StripHtmlComments(TextNormaliser.StripInvisibleCharacters(context.PrBody)).Trim();
 
         if (config.Title.Enabled)
             CheckTitle(config.Title, title, findings, warnings);
@@ -368,9 +369,10 @@ public sealed class PrHygieneSkill : IReviewSkill
         return (level, text);
     }
 
-    /// <summary>Folds every run of white space to one space and trims the ends. Case is left as it is; compare with <see cref="StringComparison.OrdinalIgnoreCase"/>.</summary>
+    /// <summary>Removes invisible characters, folds every run of white space to one space and trims the ends. Case is left as it is; compare with <see cref="StringComparison.OrdinalIgnoreCase"/>.</summary>
     internal static string FoldWhiteSpace(string? text)
     {
+        text = TextNormaliser.StripInvisibleCharacters(text);
         if (string.IsNullOrEmpty(text))
             return "";
         var sb = new StringBuilder(text.Length);
