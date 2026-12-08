@@ -10,6 +10,7 @@ namespace ReviewHost.Tests.Core;
 /// The <c>prHygiene.linkedIssue</c> rule: the policy keys and their validation, the finding of each lookup outcome and close reason, the Analysis limits entries
 /// with their reason codes, the modes, the Pre-merge checks row, and the token, which appears in no finding, limit or artefact.
 /// </summary>
+[Collection("IssueTokenEnvironment")]
 public class LinkedIssueRuleTests : IDisposable
 {
     private const string Repo = "acme-co/acme-orders-web";
