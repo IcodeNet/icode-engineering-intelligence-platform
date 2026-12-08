@@ -178,14 +178,13 @@ if ((linkedIssueRule.Enabled || hygieneConfig.Scope is { Enabled: true, UseLinke
 configWarnings.AddRange(PolicyDiagnostics.FeatureWarnings(effectivePolicyPath));
 
 // templates.pullRequest.source: repo-file makes the repository's own PR template the definition. It is read at the base commit with git show, never from the
-// pull request, so a pull request is judged by the template it started from. A missing or oversized file is a note; nothing else in this run reads the template yet.
+// pull request, so a pull request is judged by the template it started from. A missing or oversized file is a note. The template is worked out once here: the
+// description check (PrHygiene) and the Pre-merge checks row both use this value, so they always agree and the base commit is read once.
 var templatesConfig = PolicyLoader.LoadTemplates(effectivePolicyPath);
-if (templatesConfig.PullRequest.Source == TemplateSource.RepoFile && !string.IsNullOrWhiteSpace(baseSha))
-{
-    var effectiveTemplate = EffectiveTemplate.Resolve(templatesConfig, new GitBaseCommitReader(repoRoot, baseSha));
-    if (TemplateNotes.ForRepoFile(effectiveTemplate) is { } templateNote)
-        configWarnings.Add(templateNote);
-}
+var resolvedPullRequestTemplate = templatesConfig.Defined ? EffectiveTemplate.Resolve(templatesConfig, new GitBaseCommitReader(repoRoot, baseSha)) : null;
+if (templatesConfig.PullRequest.Source == TemplateSource.RepoFile && !string.IsNullOrWhiteSpace(baseSha) && resolvedPullRequestTemplate != null
+    && TemplateNotes.ForRepoFile(resolvedPullRequestTemplate) is { } templateNote)
+    configWarnings.Add(templateNote);
 // Template drift, on every run: each file the templates section manages, read at the base commit, against the effective policy. A run of the default branch
 // (the whole-tree baseline run, whose base is the empty tree) reads the default branch's own commit instead. Templates-Drift and Templates-Missing are Info
 // and never block; a base commit that is not in the checkout gives Unknown and one base-unavailable Analysis limits entry.
@@ -207,7 +206,7 @@ var allPlugins = new IReviewPlugin[]
     prRiskPlugin,
     new ReviewHost.Plugins.CrossRepoBoundaryPlugin(),
     new ReviewHost.Plugins.WorkItemLinkagePlugin(),
-    new ReviewHost.Plugins.PrHygienePlugin(),
+    new ReviewHost.Plugins.PrHygienePlugin(resolvedPullRequestTemplate),
     new ReviewHost.Plugins.IncidentCorrelationPlugin(),
     new ReviewHost.Plugins.AICodeReviewPlugin(),
     new ReasoningStubPlugin()
@@ -429,7 +428,7 @@ var advisoryOnlyPlugins = PolicyLoader.LoadAdvisoryOnlyPluginNames(effectivePoli
 var prHygieneConfig = PolicyLoader.LoadPrHygiene(effectivePolicyPath);
 var prHygieneStatus = pluginOutcomes.FirstOrDefault(o => o.Name == ReviewHost.Skills.PrHygieneSkill.PluginName)?.Status;
 // prHygiene.description.template: whether the description was judged by the sections of the effective pull request template (the Pre-merge checks row says so).
-var descriptionTemplate = ReviewHost.Skills.PrHygieneSkill.ResolveDescriptionTemplate(prHygieneConfig.Description, effectivePolicyPath, new GitBaseCommitReader(repoRoot, baseSha));
+var descriptionTemplate = prHygieneConfig.Description is { Enabled: true, Template.Enabled: true } ? resolvedPullRequestTemplate : null;
 var descriptionTemplateChecked = descriptionTemplate is { Status: EffectiveTemplateStatus.Ready } && descriptionTemplate.Sections.Any(section => section.Required);
 // prHygiene.scope: whether the check could decide (the policy has areas, the pull request declares some); the Pre-merge checks row says why when it could not.
 ReviewHost.Skills.PrScopeState? scopeState = prHygieneConfig.Scope.Enabled
