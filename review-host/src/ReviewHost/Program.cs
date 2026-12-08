@@ -181,7 +181,7 @@ configWarnings.AddRange(PolicyDiagnostics.FeatureWarnings(effectivePolicyPath));
 // pull request, so a pull request is judged by the template it started from. A missing or oversized file is a note. The template is worked out once here: the
 // description check (PrHygiene) and the Pre-merge checks row both use this value, so they always agree and the base commit is read once.
 var templatesConfig = PolicyLoader.LoadTemplates(effectivePolicyPath);
-var resolvedPullRequestTemplate = templatesConfig.Defined ? EffectiveTemplate.Resolve(templatesConfig, new GitBaseCommitReader(repoRoot, context.BaseSha)) : null;
+var resolvedPullRequestTemplate = templatesConfig.Defined ? EffectiveTemplate.Resolve(templatesConfig, new GitBaseCommitReader(repoRoot, baseSha)) : null;
 if (templatesConfig.PullRequest.Source == TemplateSource.RepoFile && !string.IsNullOrWhiteSpace(baseSha) && resolvedPullRequestTemplate != null
     && TemplateNotes.ForRepoFile(resolvedPullRequestTemplate) is { } templateNote)
     configWarnings.Add(templateNote);

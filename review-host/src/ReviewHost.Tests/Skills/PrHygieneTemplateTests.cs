@@ -675,6 +675,7 @@ public class PrHygieneTemplateTests : IDisposable
         var policy = Policy(RuleOn);
         var findings = PrHygieneSkill.WithResolvedTemplate(null).Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, PrTitle = "feat: add the order export", PrBody = "Adds the order export." });
 
+        Assert.Contains(findings, f => f.Message.Contains("the policy has no templates section", StringComparison.Ordinal));
         Assert.Equal(Run(policy, "Adds the order export.").Select(f => f.Id + "|" + f.Message), findings.Select(f => f.Id + "|" + f.Message));
     }
 
