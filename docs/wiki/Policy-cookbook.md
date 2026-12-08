@@ -1152,6 +1152,32 @@ A heading, hint, placeholder or checkbox that holds `<!--` or `-->` (the marks t
 
 Every other value that cannot be used (an unknown `source`, a repeated heading, an area name that is not allowed) is also an Info `EIP-Config` note, which never blocks a merge, and the value is left out or its default applies.
 
+### Template drift
+
+On every run, when the policy has a `templates` section, the Review Host compares each file that the section manages with the policy, as the file is at the base commit (read with `git show`, never the copy the pull request changes):
+
+- a file EIP writes (the pull request template with `source: policy`, and each issue form when `issueForms.enabled` is true) must equal what `ReviewHost --render-templates` writes, once line endings are made the same, trailing white space is removed from each line and blank lines are removed from the end;
+- the repository's own template (`source: repo-file`) only has to exist and have at least one required section.
+
+The result is `Templates` in `run-summary.json` and `templates` in `dashboard-record.json` ([Template drift](../artefact-schemas.md#template-drift) has the fields). Each file gets one status, and the overall status is the first of `Unknown`, `Missing` and `Drifted` that any file has, otherwise `InSync`:
+
+| Status | Meaning |
+|--------|---------|
+| `InSync` | The file matches the policy. |
+| `Drifted` | The file differs from what the policy renders, or is over 512 KB; for the repository's own template, it has no required section. |
+| `Missing` | The file is not at the base commit. |
+| `Unknown` | The file could not be read, so the run cannot say. With the reason code `base-unavailable` the base commit is not in the checkout, and Analysis limits has one `Templates` entry that says so ([Why does my report say analysis was limited?](Troubleshooting.md#why-does-my-report-say-analysis-was-limited)). |
+| `NotUsed` | Overall only: the policy has no `templates` section, or every path in it was refused, so nothing is compared. |
+
+Two findings come with it. Both are Info, rule `Templates`, and never block a merge, whatever `gate.failThreshold` says:
+
+| Finding id | When | Message |
+|------------|------|---------|
+| `Templates-Drift` | A pull request changes a file EIP writes. Not on a merge queue run, and never for the repository's own template | This file is written by EIP from the templates policy section; change the policy instead, or set templates.pullRequest.source: repo-file. (For an issue form the end reads: or leave this form out of templates.issueForms.forms.) |
+| `Templates-Missing` | A file EIP writes is missing, on a run of the default branch only, at the missing path | The file .github/ISSUE_TEMPLATE/bug.yml, which the templates policy section manages, is missing. Write it with ReviewHost --render-templates and add it through a pull request. |
+
+A run of the default branch is a run that is not for a pull request or a merge queue, on the branch that `EIP_DEFAULT_BRANCH` names. The reusable workflow sets that variable in its whole-tree baseline job (`publish-baseline`), whose base is the empty tree, so that run reads the files at the default branch's own commit instead. A missing repository template gives the `EIP-Config` note above instead of `Templates-Missing`, because EIP does not write that file. Planned: a setup check of the [EIP dashboard issue](../dashboard-issue.md) built on `templates`, and a box of the controls issue that opens the pull request with the files.
+
 ### Layers of the templates section
 
 Without an organisation policy, a `templates` section in your file replaces the whole base section, like every section. With an organisation policy the layers merge key by key: `areas` is a map, so a repository can add an area to the organisation's list or change the globs of one area; `sections` is a list, so the higher layer replaces it whole. See [Templates and locks](Organisation-policy.md#templates-and-locks).

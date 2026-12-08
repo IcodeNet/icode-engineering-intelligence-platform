@@ -5,10 +5,10 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.10 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.11 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
-| `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.1 |
+| `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
 | `repo-health-week.json` | The numbers of one weekly repo health report (scores, recommended actions, delivery flow, blockages, quality and stability, repeated issues and hotspots, file checks, and the earlier weeks the trends were read from), uploaded as the `repo-health-week` artefact of the repo health workflow and kept in the issue as a hidden block ([The repo health week document](repo-health-week.md)) | [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json) | 1.5 |
 
 `ReviewHost --fix` (the fix proposal command: the host entry, part 3a of step 3 of [AI autofix](design/ai-autofix.md#rollout-steps), which is delivered as the opt-in [AI fix command](fix-command.md)) writes two files of its own, not part of a review run: `fix-proposals.json` ([`schemas/fix-proposals.schema.json`](../schemas/fix-proposals.schema.json)) and `fix-summary.json` ([`schemas/fix-summary.schema.json`](../schemas/fix-summary.schema.json)), both at version 1.0 with PascalCase property names ([Fix proposal command](../review-host/README.md#fix-proposal-command)).
@@ -248,6 +248,30 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
     { "Code": "risk-tier-medium", "Text": "PR risk tier is Medium (score 64 of 100)." },
     { "Code": "major-findings", "Text": "2 active Major findings do not block the merge gate." },
     { "Code": "check-warning", "Text": "The PR description check gave a warning." }
+  ]
+}
+```
+
+## Template drift
+
+`run-summary.json` has a `Templates` object (since 1.11) on every run: the result of the [template drift check](wiki/Policy-cookbook.md#template-drift), which compares the files that the `templates` policy section manages (the pull request template and the issue forms) with the policy, as they are at the base commit. Without a `templates` section it is `{ "Status": "NotUsed", "Files": [] }`. It never affects the gate. `dashboard-record.json` carries the same values in lower camel case as `templates` (since 1.2). A reader of version 1.10 or earlier finds no `Templates` and treats it as absent.
+
+| Property | Meaning |
+|----------|---------|
+| `Status` | `NotUsed` (no `templates` section, or every path in it was refused), otherwise the first of `Unknown`, `Missing` and `Drifted` that any file has, otherwise `InSync`. The statuses are explained in [Template drift](wiki/Policy-cookbook.md#template-drift). |
+| `Files` | Each managed file: the pull request template first, then the issue forms in the order bug, feature, chore. Empty when `Status` is `NotUsed`. |
+| `Files[].Path` | The path relative to the repository root, from `templates.pullRequest.path` or `templates.issueForms.directory`. |
+| `Files[].Kind` | `pull-request-template` or `issue-form` (a GitHub issue form). |
+| `Files[].Source` | `policy` when EIP writes the file from the policy, or `repo-file` when the repository's own template is the definition (`templates.pullRequest.source: repo-file`). |
+| `Files[].Status` | `InSync`, `Drifted`, `Missing` or `Unknown`. |
+| `Files[].Reason` | A reason code when the status alone does not say why, otherwise `null`: `base-unavailable` (the base commit is not in the checkout, so the file was not read; Analysis limits has a `Templates` entry), `too-large` (the file is over 512 KB, so it was not read: `Drifted` for a file EIP writes, `Unknown` for the repository's own template) or `no-required-section` (the repository's own template has no required section, so it is `Drifted`). Later minor versions can add codes: read a code you do not know as unknown. |
+
+```json
+"Templates": {
+  "Status": "Missing",
+  "Files": [
+    { "Path": ".github/pull_request_template.md", "Kind": "pull-request-template", "Source": "policy", "Status": "InSync", "Reason": null },
+    { "Path": ".github/ISSUE_TEMPLATE/bug.yml", "Kind": "issue-form", "Source": "policy", "Status": "Missing", "Reason": null }
   ]
 }
 ```

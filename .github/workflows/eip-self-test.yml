@@ -316,7 +316,9 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.10", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.11", summary["SchemaVersion"]
+          # The fixture policy has no templates section, so the template drift record is NotUsed with no files.
+          assert summary["Templates"] == {"Status": "NotUsed", "Files": []}, summary["Templates"]
           # The fixture policy leaves report.mergeRisk on, so MergeRisk names one of the five levels for the pull request head commit.
           merge_risk = summary["MergeRisk"]
           assert merge_risk["Level"] in ("Critical", "High", "Moderate", "Low", "Minimal"), merge_risk
@@ -348,7 +350,8 @@ jobs:
           print("fingerprint v2, status and baseline summary present")
           # dashboard-record.json: a projection of run-summary.json and findings.json (docs/dashboard-record.md).
           record = json.load(open("artefacts/dashboard-record.json"))
-          assert record["schemaVersion"] == "1.1", record["schemaVersion"]
+          assert record["schemaVersion"] == "1.2", record["schemaVersion"]
+          assert record["templates"] == {"status": "NotUsed", "files": []}, record["templates"]
           assert record["mergeRisk"] == {"level": merge_risk["Level"], "sha": merge_risk["Sha"]}, record["mergeRisk"]
           assert record["event"] == "pull_request" and record["pullRequest"] is not None and record["baseRef"], record
           assert record["headSha"] == summary["HeadSha"] and record["runId"] == summary["RunId"], record

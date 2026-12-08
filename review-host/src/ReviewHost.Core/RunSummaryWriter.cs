@@ -29,7 +29,8 @@ public static class RunSummaryWriter
         RunCost? cost = null,
         ReviewEffort? reviewEffort = null,
         PreMergeChecksSummary? preMergeChecks = null,
-        MergeRiskSummary? mergeRisk = null)
+        MergeRiskSummary? mergeRisk = null,
+        TemplatesDriftSummary? templates = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -77,7 +78,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.10",
+            SchemaVersion = "1.11",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -108,7 +109,8 @@ public static class RunSummaryWriter
             Cost = cost ?? new RunCost { HostDurationMs = Math.Max(0, metadata?.ExecutionDurationMs ?? 0) },
             ReviewEffort = reviewEffort,
             PreMergeChecks = preMergeChecks ?? new PreMergeChecksSummary(),
-            MergeRisk = mergeRisk
+            MergeRisk = mergeRisk,
+            Templates = templates ?? TemplatesDriftSummary.NotUsed
         };
     }
 }
@@ -159,6 +161,8 @@ public sealed record RunSummary
     public PreMergeChecksSummary? PreMergeChecks { get; init; }
     /// <summary>The merge risk of the run (schema 1.10): the level from Minimal to Critical, the commit SHA it covers and every reason. Null when <c>report.mergeRisk.enabled</c> is false.</summary>
     public MergeRiskSummary? MergeRisk { get; init; }
+    /// <summary>The template drift of the run (schema 1.11): whether the files the <c>templates</c> policy section manages match the policy at the base commit, with each file. Always present; <c>NotUsed</c> without a <c>templates</c> section.</summary>
+    public TemplatesDriftSummary? Templates { get; init; }
 }
 
 /// <summary>

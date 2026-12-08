@@ -178,6 +178,14 @@ if (templatesConfig.PullRequest.Source == TemplateSource.RepoFile && !string.IsN
     if (TemplateNotes.ForRepoFile(effectiveTemplate) is { } templateNote)
         configWarnings.Add(templateNote);
 }
+// Template drift, on every run: each file the templates section manages, read at the base commit, against the effective policy. A run of the default branch
+// (the whole-tree baseline run, whose base is the empty tree) reads the default branch's own commit instead. Templates-Drift and Templates-Missing are Info
+// and never block; a base commit that is not in the checkout gives Unknown and one base-unavailable Analysis limits entry.
+var runEventName = Environment.GetEnvironmentVariable(DashboardRecordWriter.EventNameVariable);
+var defaultBranchRun = TemplateDrift.IsDefaultBranchRun(runEventName, Environment.GetEnvironmentVariable("GITHUB_REF"), Environment.GetEnvironmentVariable(TemplateDrift.DefaultBranchVariable));
+var templatesDrift = TemplateDrift.Check(templatesConfig, new GitBaseCommitReader(repoRoot, defaultBranchRun ? headSha : baseSha));
+TemplateDrift.RecordLimits(templatesDrift, analysisLimits);
+var templateFindings = TemplateDrift.Findings(templatesDrift, context.AllChangedFiles, DashboardRecordWriter.Event(runEventName) == "pull_request", defaultBranchRun);
 
 // V1 plugins. filter by policy plugins.enabled (missing = enabled). AICodeReviewPlugin replaces ReasoningStub.
 var prRiskPlugin = new ReviewHost.Plugins.PrRiskPlugin();
@@ -264,6 +272,9 @@ if (configWarnings.Count > 0)
 
 if (orgViolationFindings.Count > 0)
     findings = findings!.Concat(orgViolationFindings).ToList();
+
+if (templateFindings.Count > 0)
+    findings = findings!.Concat(templateFindings).ToList();
 
 // Apply suppressions (inline eip-ignore + policy-level) before gate and artifact write
 var policySuppressions = PolicyLoader.LoadSuppressions(effectivePolicyPath);
@@ -486,7 +497,7 @@ var runCost = RunCostBuilder.Build(
 var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
     : null;
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk, templatesDrift);
 RunSummaryWriter.Write(outputDir, runSummary);
 // dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
 // adds one entry per finding. GITHUB_BASE_REF, GITHUB_RUN_ATTEMPT and GITHUB_EVENT_NAME are set by the runner on every step.

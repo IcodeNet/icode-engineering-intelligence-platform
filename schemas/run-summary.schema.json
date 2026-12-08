@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.10. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.10",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.11. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.11",
   "type": "object",
   "properties": {
     "SchemaVersion": {
@@ -161,6 +161,10 @@
     "MergeRisk": {
       "$ref": "#/$defs/mergeRisk",
       "description": "The merge risk of the run (since 1.10): one level from Minimal (nothing found) to Critical (do not merge) for the reviewed commit, the commit SHA it covers and every reason, highest level first. report.md and the pull request comment show the level, the commit and the first 3 reasons; the workflow outputs merge-risk and merge-risk-sha carry the level and the SHA. null when report.mergeRisk.enabled is false. A reader of 1.9 or earlier finds no MergeRisk and treats it as absent. AI findings never count."
+    },
+    "Templates": {
+      "$ref": "#/$defs/templates",
+      "description": "The template drift of the run (since 1.11): whether the files that the templates policy section manages (the pull request template and the issue forms) match the effective policy at the base commit, worked out on every run. NotUsed with no files when the policy has no templates section. A reader of 1.10 finds no Templates and treats it as absent. See docs/wiki/Policy-cookbook.md, Templates."
     }
   },
   "required": [
@@ -1002,6 +1006,73 @@
       "required": [
         "Code",
         "Text"
+      ],
+      "additionalProperties": true
+    },
+    "templates": {
+      "description": "The template drift of the run (since 1.11).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Status": {
+          "description": "The overall result: NotUsed when the policy has no templates section or manages no file; otherwise Unknown when any file is Unknown, else Missing when any file is Missing, else Drifted when any file is Drifted, else InSync. InSync (every managed file matches the policy), Drifted (a managed file differs from what the policy renders, or the repository's own template has no required section), Missing (a managed file is not at the base commit), Unknown (a managed file could not be read, so the run cannot say; see the file's Reason).",
+          "type": "string",
+          "pattern": "^(InSync|Drifted|Missing|NotUsed|Unknown)$"
+        },
+        "Files": {
+          "description": "Each managed file, the pull request template first, then the issue forms in the order bug, feature, chore. Empty when Status is NotUsed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/templateFile"
+          }
+        }
+      },
+      "required": [
+        "Status",
+        "Files"
+      ],
+      "additionalProperties": true
+    },
+    "templateFile": {
+      "description": "One managed file and its drift result.",
+      "type": "object",
+      "properties": {
+        "Path": {
+          "description": "The path relative to the repository root, for example .github/pull_request_template.md, from templates.pullRequest.path or templates.issueForms.directory.",
+          "type": "string"
+        },
+        "Kind": {
+          "description": "pull-request-template (the pull request template) or issue-form (one GitHub issue form).",
+          "type": "string",
+          "pattern": "^(pull-request-template|issue-form)$"
+        },
+        "Source": {
+          "description": "policy when EIP writes the file from the templates policy section (compared with its rendering after line endings are made the same and trailing white space is removed), or repo-file when the repository's own file is the definition (templates.pullRequest.source: repo-file; it only has to exist and have at least one required section).",
+          "type": "string",
+          "pattern": "^(policy|repo-file)$"
+        },
+        "Status": {
+          "description": "InSync (every managed file matches the policy), Drifted (a managed file differs from what the policy renders, or the repository's own template has no required section), Missing (a managed file is not at the base commit), Unknown (a managed file could not be read, so the run cannot say; see the file's Reason).",
+          "type": "string",
+          "pattern": "^(InSync|Drifted|Missing|Unknown)$"
+        },
+        "Reason": {
+          "description": "Why the file has its status, when the status alone does not say: base-unavailable (the base commit is not in the checkout, so the file was not read; the run also adds an Analysis limits entry), too-large (the file is larger than 512 KB, so it was not read) or no-required-section (the repository's own template has no required section). null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(base-unavailable|too-large|no-required-section)$"
+        }
+      },
+      "required": [
+        "Path",
+        "Kind",
+        "Source",
+        "Status",
+        "Reason"
       ],
       "additionalProperties": true
     }

@@ -556,10 +556,10 @@ With `advisory-only: "true"`, the step succeeds even when the Review Host crashe
 
 ### The base commit in the checkout
 
-Some checks read a file as it is at the base commit of the pull request (the commit of the target branch that the pull request is compared with), never the copy the pull request changes. The Review Host runs `git show "$EIP_BASE_SHA:<path>"` in the checkout for each such file. The file read this way is the repository's own pull request template, when the policy sets [`templates.pullRequest.source: repo-file`](wiki/Policy-cookbook.md#templates).
+Some checks read a file as it is at the base commit of the pull request (the commit of the target branch that the pull request is compared with), never the copy the pull request changes. The Review Host runs `git show "$EIP_BASE_SHA:<path>"` in the checkout for each such file. The files read this way are the repository's own pull request template, when the policy sets [`templates.pullRequest.source: repo-file`](wiki/Policy-cookbook.md#templates), and every file that the `templates` section manages, which the [template drift check](wiki/Policy-cookbook.md#template-drift) compares with the policy.
 
 - **Reusable workflow.** Nothing to do: it fetches the base commit into its checkout before the policy is read, also when the checkout is shallow.
-- **Composite action.** The caller's checkout must hold the base commit. `fetch-depth: 0`, as in the example above, holds it; with a shallow checkout the action's policy step fetches a missing base commit one commit deep, and stops with an error when it cannot. If the Review Host still finds no base commit (for example when it runs outside the action), it does not read the template and adds no note.
+- **Composite action.** The caller's checkout must hold the base commit. `fetch-depth: 0`, as in the example above, holds it; with a shallow checkout the action's policy step fetches a missing base commit one commit deep, and stops with an error when it cannot. If the Review Host still finds no base commit (for example when it runs outside the action), it does not read the template, `Templates` in `run-summary.json` says `Unknown`, and Analysis limits has one `Templates` entry with the reason code `base-unavailable` (the base commit is not in the checkout).
 
 ---
 

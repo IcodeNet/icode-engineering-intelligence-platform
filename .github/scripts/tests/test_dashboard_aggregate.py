@@ -183,6 +183,26 @@ class ValidateTests(unittest.TestCase):
         self.assertTrue(self.reason(dict(record(), schemaVersion="1.1", mergeRisk={"level": "Severe", "sha": None})).startswith("schema:$.mergeRisk.level"))
         self.assertTrue(self.reason(dict(record(), schemaVersion="1.1", mergeRisk={"level": "Low", "sha": "short"})).startswith("schema:$.mergeRisk.sha"))
 
+    def test_a_1_2_record_with_templates_is_accepted_and_bad_values_refused(self):
+        # dashboard-record.json 1.2 adds templates: the drift status of the PR template and issue forms, with each managed file.
+        files = [{"path": ".github/pull_request_template.md", "kind": "pull-request-template", "source": "policy", "status": "Drifted", "reason": None},
+                 {"path": ".github/ISSUE_TEMPLATE/bug.yml", "kind": "issue-form", "source": "policy", "status": "Unknown", "reason": "base-unavailable"}]
+        for templates in ({"status": "Unknown", "files": files}, {"status": "NotUsed", "files": []}):
+            rec = dict(record(), schemaVersion="1.2", templates=templates)
+            self.assertEqual(self.valid(rec)["templates"], templates)
+        # A 1.1 record without templates is still accepted.
+        self.assertNotIn("templates", self.valid(dict(record(), schemaVersion="1.1")))
+        bad = (({"status": "Stale", "files": []}, "schema:$.templates.status"),
+               ({"status": "InSync"}, "schema:$.templates.files:required"),
+               ({"status": "Drifted", "files": [dict(files[0], kind="readme")]}, "schema:$.templates.files[0].kind"),
+               ({"status": "Drifted", "files": [dict(files[0], status="NotUsed")]}, "schema:$.templates.files[0].status"),
+               ({"status": "Drifted", "files": [dict(files[0], reason="offline")]}, "schema:$.templates.files[0].reason"),
+               ({"status": "Drifted", "files": [{k: v for k, v in files[0].items() if k != "path"}]}, "schema:$.templates.files[0].path:required"),
+               ("InSync", "schema:$.templates:type"))
+        for templates, reason in bad:
+            with self.subTest(templates=templates):
+                self.assertTrue(self.reason(dict(record(), schemaVersion="1.2", templates=templates)).startswith(reason))
+
     def test_details_null_stays_null(self):
         self.assertIsNone(self.valid(record(details=None))["details"])
 

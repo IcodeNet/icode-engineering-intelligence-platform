@@ -359,6 +359,27 @@
       "fix": "Read the note and decide whether it applies; it needs no change to pass the gate.",
       "doc": "docs/ai-providers.md",
       "suppress": "AI-General"
+    },
+    "Templates": {
+      "title": "PR template and issue forms drift",
+      "checks": "Compares the files that the `templates` policy section manages (the pull request template and the issue forms) with what the policy renders, as they are at the base commit. The result is `Templates` in `run-summary.json`. Information only: it never blocks a merge.",
+      "fix": "Change the `templates` section of the EIP policy instead of the files, and write the files again with `ReviewHost --render-templates`.",
+      "doc": "docs/wiki/Policy-cookbook.md#template-drift",
+      "suppress": "Templates"
+    },
+    "Templates-Drift": {
+      "title": "Pull request edits a file EIP writes",
+      "checks": "The pull request changes the PR template or an issue form that EIP writes from the `templates` policy section, so the next rendering would overwrite the change.",
+      "fix": "Undo the edit and change the policy instead, or set `templates.pullRequest.source: repo-file` so the repository's own PR template is the definition.",
+      "doc": "docs/wiki/Policy-cookbook.md#template-drift",
+      "suppress": "Templates"
+    },
+    "Templates-Missing": {
+      "title": "A file EIP manages is missing",
+      "checks": "On a run of the default branch, a PR template or issue form that the `templates` policy section manages is not in the repository.",
+      "fix": "Write the file with `ReviewHost --render-templates` into a new folder, copy it into a branch and open a pull request.",
+      "doc": "docs/wiki/Policy-cookbook.md#template-drift",
+      "suppress": "Templates"
     }
   },
   "families": [
