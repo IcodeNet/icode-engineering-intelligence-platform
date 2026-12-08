@@ -47,7 +47,8 @@ public static class PreMergeChecksBuilder
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
         LinkedIssueLookup? linkedIssues = null,
         bool descriptionTemplateChecked = false,
-        PrScopeState? scopeState = null)
+        PrScopeState? scopeState = null,
+        OverrideEvaluation? overrides = null)
     {
         if (!config.AnyEnabled)
             return null;
@@ -55,15 +56,15 @@ public static class PreMergeChecksBuilder
         var notRun = NotRunReason(prTitle, pluginStatus);
         var checks = new List<PreMergeCheck>();
         if (config.Title.Enabled)
-            checks.Add(Check(TitleCheck, PrHygieneSkill.TitleRule, TitlePassWhy(config.Title), notRun, findings, gate, advisoryOnlyPluginNames));
+            checks.Add(WithOverride(Check(TitleCheck, PrHygieneSkill.TitleRule, TitlePassWhy(config.Title), notRun, findings, gate, advisoryOnlyPluginNames), PreMergeCheckCodes.TitleId, PrHygieneSkill.TitleRule, findings, overrides));
         if (config.Description.Enabled)
-            checks.Add(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description, descriptionTemplateChecked), notRun, findings, gate, advisoryOnlyPluginNames));
+            checks.Add(WithOverride(Check(DescriptionCheck, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description, descriptionTemplateChecked), notRun, findings, gate, advisoryOnlyPluginNames), PreMergeCheckCodes.DescriptionId, PrHygieneSkill.DescriptionRule, findings, overrides));
         if (config.LinkedWorkItem.Enabled)
-            checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, WorkItemPassWhy, notRun, findings, gate, advisoryOnlyPluginNames));
+            checks.Add(WithOverride(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, WorkItemPassWhy, notRun, findings, gate, advisoryOnlyPluginNames), PreMergeCheckCodes.LinkedWorkItemId, PrHygieneSkill.WorkItemRule, findings, overrides));
         if (config.LinkedIssue.Enabled)
-            checks.Add(LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues));
+            checks.Add(WithOverride(LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues), PreMergeCheckCodes.LinkedIssueId, PrHygieneSkill.LinkedIssueRule, findings, overrides));
         if (config.Scope.Enabled)
-            checks.Add(ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState));
+            checks.Add(WithOverride(ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState), PreMergeCheckCodes.ScopeId, PrHygieneSkill.ScopeRule, findings, overrides));
         return new PreMergeCheckList(checks);
     }
 
@@ -116,14 +117,15 @@ public static class PreMergeChecksBuilder
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
         LinkedIssueLookup? linkedIssues = null,
         bool descriptionTemplateChecked = false,
-        PrScopeState? scopeState = null)
+        PrScopeState? scopeState = null,
+        OverrideEvaluation? overrides = null)
     {
         var notRun = NotRunReason(prTitle, pluginStatus);
         PreMergeCheckEntry Entry(string id, string title, bool enabled, PrCheckMode mode, string rule, string passWhy)
         {
             if (!enabled)
                 return new PreMergeCheckEntry(id, title, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
-            var row = Check(title, rule, passWhy, notRun, findings, gate, advisoryOnlyPluginNames);
+            var row = WithOverride(Check(title, rule, passWhy, notRun, findings, gate, advisoryOnlyPluginNames), id, rule, findings, overrides);
             return new PreMergeCheckEntry(id, title, PreMergeCheckCodes.Mode(mode), PreMergeCheckCodes.Result(row.Result), row.Why);
         }
 
@@ -131,7 +133,7 @@ public static class PreMergeChecksBuilder
         {
             if (!config.LinkedIssue.Enabled)
                 return new PreMergeCheckEntry(PreMergeCheckCodes.LinkedIssueId, LinkedIssueStateCheck, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
-            var row = LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues);
+            var row = WithOverride(LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues), PreMergeCheckCodes.LinkedIssueId, PrHygieneSkill.LinkedIssueRule, findings, overrides);
             return new PreMergeCheckEntry(PreMergeCheckCodes.LinkedIssueId, LinkedIssueStateCheck, PreMergeCheckCodes.Mode(config.LinkedIssue.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
         }
 
@@ -139,7 +141,7 @@ public static class PreMergeChecksBuilder
         {
             if (!config.Scope.Enabled)
                 return new PreMergeCheckEntry(PreMergeCheckCodes.ScopeId, ScopeCheck, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
-            var row = ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState);
+            var row = WithOverride(ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState), PreMergeCheckCodes.ScopeId, PrHygieneSkill.ScopeRule, findings, overrides);
             return new PreMergeCheckEntry(PreMergeCheckCodes.ScopeId, ScopeCheck, PreMergeCheckCodes.Mode(config.Scope.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
         }
 
@@ -155,6 +157,21 @@ public static class PreMergeChecksBuilder
                 ScopeEntry(),
             ]
         };
+    }
+
+    /// <summary>
+    /// The row of an overridden check: "pass (overridden)" with the fixed sentence "Overridden by &lt;login&gt; on commit &lt;short SHA&gt;: see the comment.". It applies only to a row that
+    /// would otherwise say warning because every finding of the check is suppressed by the override (<c>SuppressionSource</c> <c>override</c>); a check with no finding, or with a
+    /// finding that is active or suppressed by something else, keeps its own row. The login is a validated GitHub login, so no other text of a comment reaches the row.
+    /// </summary>
+    internal static PreMergeCheck WithOverride(PreMergeCheck row, string checkId, string rule, IReadOnlyList<Finding> findings, OverrideEvaluation? overrides)
+    {
+        if (overrides == null || row.Result != PreMergeCheckResult.Warning || !overrides.AppliedByCheck.TryGetValue(checkId, out var entry))
+            return row;
+        var own = findings.Where(f => f.Rule == rule && (f.SourcePlugin == null || f.SourcePlugin == PrHygieneSkill.PluginName)).ToList();
+        if (own.Count == 0 || !own.All(f => f.IsSuppressed && f.SuppressionSource == PrOverrides.SuppressionSourceName))
+            return row;
+        return new PreMergeCheck(row.Name, PreMergeCheckResult.Pass, PrOverrides.OverriddenWhy(entry), Overridden: true);
     }
 
     /// <summary>Why every rule did not run, or null when the rules ran.</summary>

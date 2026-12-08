@@ -22,8 +22,17 @@ Modes (the first argument):
             request with a link. Needs contents: write and pull-requests: write.
   reply     Reply on the source pull request that the command was not accepted, with a fixed message for the reason code.
             Needs pull-requests: write.
+  confirm   Reply on the source pull request that an `/eip override` or `/eip override-clear` was accepted. The reply of an
+            override carries the hidden confirmation line that the Review Host looks for (PrOverrides.Marker). Needs
+            pull-requests: write.
   explain   Re-validate the values from `check` and reply on the source pull request with the fixed explanation template.
             Needs pull-requests: write.
+
+`/eip override <check>@<commit> <reason>` and `/eip override-clear <check>` change nothing in the repository: the
+override belongs to one pull request and one commit, and the next review run decides it (docs/design/pre-merge-checks-wave-1.md,
+item 6). `check` only refuses what it can see without the policy (a bot, a person without write access, the pull request's
+author, a fork, a check name that is not one of the five pre-merge checks, a commit that is not the pull request's head, no
+reason); the review run checks the rest again and reads the policy.
 
 Trusted: the event fields that the workflow passes in the environment and this repository's REST answers. Untrusted: the
 comment text (parsed by a strict pattern; the reason is reduced to a safe character set) and the artefact (only the v2
@@ -93,6 +102,18 @@ DISMISS_BY_ID = re.compile(r"/eip[ \t]+dismiss[ \t]+(\S+)(?:[ \t]+(\S.*))?")
 # The out-of-scope finding's id and its rule, reduced by `id_key` (letters and digits only, lower case): a case, spacing,
 # punctuation or invisible-character variant of either name reduces to the same key.
 OUT_OF_SCOPE_KEYS = frozenset({"prhygieneoutofscope", "prhygienescope"})
+# `/eip override <check>@<commit> <reason>` and `/eip override-clear <check>`: one line. The first token holds the check and
+# the commit; it is split at the first `@` afterwards, so that a missing commit is a refusal with a reason and not silence.
+OVERRIDE = re.compile(r"/eip[ \t]+override[ \t]+(\S+)(?:[ \t]+(\S.*))?")
+OVERRIDE_CLEAR = re.compile(r"/eip[ \t]+override-clear[ \t]+(\S+)")
+OVERRIDE_COMMIT = re.compile(r"[0-9a-fA-F]{12,40}")
+# The pre-merge check ids that can be overridden (PrOverrides.CheckIds in the Review Host), by their `id_key`.
+OVERRIDE_CHECKS = {"title": "title", "description": "description", "linkedworkitem": "linked-work-item",
+                   "linkedissue": "linked-issue", "scope": "scope"}
+OVERRIDE_REASON_MIN = 10
+OVERRIDE_REASON_MAX = 300
+OVERRIDE_VERBS = ("override", "override-clear")
+COMMENT_ID = r"[1-9][0-9]{0,17}"
 DECISIONS = {"dismiss": "dismissed", "accept": "accepted"}
 SECRET_SCAN = "SecretScan"
 EXPIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -136,8 +157,15 @@ REJECTIONS = {
     "write-failed": "the decision could not be written to a new pull request",
     "explain-reason": "`/eip explain` takes only the finding id",
     "out-of-scope": "an out-of-scope finding (`PrHygiene-OutOfScope`) cannot be dismissed, because a dismissal would hide that a file is outside the declared scope; add the file's area to the pull request's Scope section, move the change to another pull request, or use a policy suppression with an expiry instead",
+    "override-permission": "only a person with write access to the repository can override a check",
+    "override-reason": "`/eip override` needs a reason of 10 to 300 characters after the commit, in plain words",
+    "bad-commit": "write the command as `/eip override <check>@<commit> <reason>`, with 12 to 40 hexadecimal characters of the head commit you reviewed",
+    "unknown-check": "the check must be one of `title`, `description`, `linked-work-item`, `linked-issue` or `scope`; no other check, finding or lock can be overridden",
+    "not-head": "that commit is not the pull request's current head commit, so a push has probably happened since you looked; review the new changes, then comment again with the new head commit",
+    "override-author": "the author of a pull request cannot override its checks",
     "not-dismissable": "a secret, Blocker or pull-request-level finding (one with no file) cannot be dismissed, because its finding id can match a different finding later; use a policy suppression with an expiry instead",
 }
+OVERRIDE_FORK = "overrides never apply to a pull request from a fork, because its code is not code that this repository's people wrote; fix the check, or ask a maintainer to deal with it on a branch of this repository"
 EXPLAIN_FORK = ("EIP does not explain findings on a fork pull request: its findings artefact comes from a run whose files "
                 "the fork controls. Read the finding in the report, or ask for the explanation on a pull request from a branch "
                 f"of this repository. See [EIP commands]({COMMANDS_DOC_URL}).")
@@ -180,6 +208,32 @@ def parse_command(body):
     return match.group(1), match.group(2), match.group(3)
 
 
+def parse_override(body):
+    """Return ("override", check_token, commit_token or "", raw_reason or "") or ("override-clear", check_token, "", "") for a
+    well-formed override command, or None for any other comment. Same shape rules as parse_command: one line, at most
+    COMMENT_MAX characters, nothing else in the comment. Nothing is validated here; `run_override` does that, so that each
+    mistake is a refusal with a reason."""
+    if not isinstance(body, str) or len(body) > COMMENT_MAX:
+        return None
+    text = body.strip()
+    if "\n" in text or "\r" in text:
+        return None
+    clear = OVERRIDE_CLEAR.fullmatch(text)
+    if clear:
+        return "override-clear", clear.group(1), "", ""
+    match = OVERRIDE.fullmatch(text)
+    if not match:
+        return None
+    check, _, commit = match.group(1).partition("@")
+    return "override", check, commit, match.group(2) or ""
+
+
+def override_check_id(token):
+    """The canonical check id that `token` names, or None. Folded with `id_key`, so case, spacing, punctuation, invisible
+    characters and full-width forms cannot make a name that is not one of the five checks look like one, or the reverse."""
+    return OVERRIDE_CHECKS.get(id_key(token))
+
+
 def id_key(value):
     """Reduce a finding id or rule name to its letters and digits in lower case, after NFKC normalisation, with every
     control, format (zero-width, bidirectional, soft hyphen, byte order mark), separator and other invisible character
@@ -202,14 +256,14 @@ _WWW = re.compile(r"(?i)(www)\.")
 _GH_REF = re.compile(r"(?i)\b(gh)-(?=[0-9])")
 
 
-def sanitise_reason(raw):
+def sanitise_reason(raw, limit=REASON_MAX):
     """Reduce a reason to plain text that cannot inject Markdown, HTML, mentions, workflow commands or outputs.
 
     Unicode is normalised (NFKC); every character outside letters, digits, space and `.,;:()'/+=%?!-` becomes a space (so
     `_`, `@`, `&`, backticks, `<`, `>`, `|`, `#`, `*`, `[`, `]`, `$`, control and format characters all go, and no emphasis
     forms); a run of colons becomes a space, `//` becomes `/ /`, every `www.` becomes `www .` and `GH-` before a digit
     becomes `GH -`, so no workflow command, link or issue reference forms; white space is collapsed;
-    the text is cut to REASON_MAX characters. Returns "" when nothing readable is left.
+    the text is cut to `limit` characters (REASON_MAX by default). Returns "" when nothing readable is left.
     """
     if not isinstance(raw, str):
         return ""
@@ -221,7 +275,7 @@ def sanitise_reason(raw):
     text = _WWW.sub(r"\1 .", text)  # no `www.` anywhere, so a bare host cannot become a link
     text = _GH_REF.sub(r"\1 -", text)  # no `GH-` before a digit, so no issue reference forms
     text = re.sub(r"\s+", " ", text).strip()
-    text = text[:REASON_MAX].rstrip()
+    text = text[:limit].rstrip()
     return text if re.search(r"[^\W_]", text) else ""
 
 
@@ -803,6 +857,12 @@ def run_check(gh, environ, work_dir):
     if not REVIEW_WORKFLOW.fullmatch(review_workflow) or ".." in review_workflow:
         raise ConfigError("EIP_REVIEW_WORKFLOW must be a workflow path such as .github/workflows/eip-review.yml")
     login = environ.get("EIP_COMMENTER", "")
+    override = parse_override(environ.get("EIP_COMMENT_BODY", ""))
+    if override is not None:
+        if is_bot(login, environ.get("EIP_COMMENTER_TYPE", "")) or not LOGIN.fullmatch(login):
+            print("EIP baseline command: the comment is from a bot or an unusable login; ignored.")
+            return {"outcome": "ignored"}
+        return run_override(gh, environ, repo, pr, login, override)
     parsed = parse_command(environ.get("EIP_COMMENT_BODY", ""))
     if parsed is None:
         print("EIP baseline command: the comment is not a command; nothing to do.")
@@ -867,6 +927,50 @@ def run_check(gh, environ, work_dir):
     if verb == "explain":
         return {"outcome": "explain", **base, "head-sha": head_sha, **fields}
     return {"outcome": "accepted", **base, "rule": ids[fingerprint] or "", "reason": reason, "head-sha": head_sha}
+
+
+def run_override(gh, environ, repo, pr, login, parsed):
+    """The `check` of `/eip override` and `/eip override-clear`: refuse what can be seen without the policy, and otherwise
+    return the outcome `override` or `override-clear` with the values that `confirm` needs. Nothing is read from the
+    findings artefact and nothing of the pull request is run: only the pull request's REST fields are read."""
+    verb, check_token, commit, raw_reason = parsed
+    comment_id = _need(environ, "EIP_COMMENT_ID", COMMENT_ID)
+    base = {"pr": pr, "verb": verb, "fingerprint": "", "login": login}
+    try:
+        answer = gh.api(f"repos/{repo}/collaborators/{login}/permission")
+    except RuntimeError:
+        answer = None
+    if not permission_allows(answer, ALLOWED_PERMISSIONS):
+        print("::notice title=EIP override refused::The commenter does not have write, maintain or admin permission.")
+        return {"outcome": "rejected", "code": "override-permission", **base}
+    try:
+        check_id = override_check_id(check_token)
+        if check_id is None:
+            raise Rejected("unknown-check")
+        if verb == "override":
+            if not OVERRIDE_COMMIT.fullmatch(commit):
+                raise Rejected("bad-commit")
+            reason = sanitise_reason(raw_reason, OVERRIDE_REASON_MAX)
+            if not OVERRIDE_REASON_MIN <= len(raw_reason.strip()) <= OVERRIDE_REASON_MAX or len(reason) < OVERRIDE_REASON_MIN:
+                raise Rejected("override-reason")
+        pull = gh.api(f"repos/{repo}/pulls/{pr}") or {}
+        head_sha = (pull.get("head") or {}).get("sha")
+        if pull.get("state") != "open" or not (isinstance(head_sha, str) and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
+            raise Rejected("not-open")
+        head_repo = (pull.get("head") or {}).get("repo")
+        head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+        if not (isinstance(head_name, str) and head_name.lower() == repo.lower()):
+            raise Rejected("fork-pr")
+        author = (pull.get("user") or {}).get("login")
+        if not isinstance(author, str) or author.lower() == login.lower():
+            raise Rejected("override-author")
+        if verb == "override" and not head_sha.startswith(commit.lower()):
+            raise Rejected("not-head")
+    except Rejected as rejected:
+        print(f"::notice title=EIP override refused::{REJECTIONS[rejected.code]}")
+        return {"outcome": "rejected", "code": rejected.code, **base}
+    print(f"EIP baseline command: {verb} of the {check_id} check by {login} on pull request {pr} is valid.")
+    return {"outcome": verb, **base, "override-check": check_id, "comment-id": comment_id, "head-sha": head_sha}
 
 
 def _contents(gh, repo, path, ref):
@@ -973,7 +1077,11 @@ def run_reply(gh, environ):
         raise ConfigError("EIP_CODE is not a known rejection")
     fingerprint = environ.get("EIP_FINGERPRINT", "")
     subject = f" on finding `{fingerprint}`" if FINGERPRINT.fullmatch(fingerprint) else ""
-    if environ.get("EIP_VERB", "") == "explain":
+    if environ.get("EIP_VERB", "") in OVERRIDE_VERBS:
+        what = "override" if environ.get("EIP_VERB") == "override" else "override clear"
+        reason = OVERRIDE_FORK if code == "fork-pr" else REJECTIONS[code]
+        body = f"EIP did not accept the {what}: {reason}. See [EIP commands]({COMMANDS_DOC_URL}#override-a-check-for-one-pull-request)."
+    elif environ.get("EIP_VERB", "") == "explain":
         if code == "fork-pr":
             body = EXPLAIN_FORK
         else:
@@ -983,6 +1091,41 @@ def run_reply(gh, environ):
         body = REJECTIONS[code]
     else:
         body = f"EIP did not record the decision{subject}: {REJECTIONS[code]}. See [Baseline decisions]({DOC_URL})."
+    gh.api(f"repos/{repo}/issues/{pr}/comments", method="POST", payload={"body": body})
+    return body
+
+
+def override_marker(check_id, comment_id, head_sha):
+    """The hidden line of the confirmation; PrOverrides.Marker in the Review Host writes and reads the same form."""
+    return f"<!-- eip-override v1 check={check_id} comment={comment_id} head={head_sha} -->"
+
+
+def run_confirm(gh, environ):
+    """Reply that an override or an override clear was accepted. Every value is re-validated, and nothing from the comment
+    text reaches the reply: the check is one of five fixed ids, the numbers and the commit are matched to their forms."""
+    repo = _need(environ, "EIP_REPOSITORY", _REPO)
+    pr = _need(environ, "EIP_PR_NUMBER", r"[1-9][0-9]{0,9}")
+    verb = _need(environ, "EIP_VERB", "override|override-clear")
+    login = _need(environ, "EIP_COMMENTER", LOGIN.pattern)
+    check_id = environ.get("EIP_OVERRIDE_CHECK", "")
+    if check_id not in OVERRIDE_CHECKS.values():
+        raise ConfigError("EIP_OVERRIDE_CHECK is not a pre-merge check id")
+    comment_id = _need(environ, "EIP_COMMENT_ID", COMMENT_ID)
+    head_sha = _need(environ, "EIP_HEAD_SHA", r"[0-9a-f]{40}")
+    url = f"{COMMANDS_DOC_URL}#override-a-check-for-one-pull-request"
+    if verb == "override":
+        body = (f"EIP recorded the override of the `{check_id}` check for commit `{head_sha[:12]}`, asked by {login}. "
+                "It applies to that commit only: a new push ends it. "
+                "It takes effect in the next review run of the same commit, which starts when the title or description is edited "
+                "(when the review workflow lists `edited`), when someone comments `/eip recheck`, or when someone chooses "
+                "\"Re-run all jobs\" on the review run. "
+                "The review run decides: it applies the override only when the person is an approver of that commit, a code owner "
+                "or listed in `prHygiene.overrides.allowedUsers`, and the policy lists this check in `prHygiene.overrides.checks`. "
+                f"See [EIP commands]({url}).\n\n{override_marker(check_id, comment_id, head_sha)}")
+    else:
+        body = (f"EIP recorded that {login} cleared the override of the `{check_id}` check. "
+                "It takes effect in the next review run, started in the same ways as an override, "
+                f"and ends the override on every commit. See [EIP commands]({url}).")
     gh.api(f"repos/{repo}/issues/{pr}/comments", method="POST", payload={"body": body})
     return body
 
@@ -1013,7 +1156,10 @@ def main(argv=None, environ=None, gh=None):
         if mode == "explain":
             run_explain(gh, environ)
             return 0
-        raise ConfigError("the mode must be check, open-pr, reply or explain")
+        if mode == "confirm":
+            run_confirm(gh, environ)
+            return 0
+        raise ConfigError("the mode must be check, open-pr, reply, explain or confirm")
     except ConfigError as err:
         print(f"::error title=EIP baseline command::{err}")
         return 1

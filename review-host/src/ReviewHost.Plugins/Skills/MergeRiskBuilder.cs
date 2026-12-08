@@ -41,7 +41,8 @@ public static class MergeRiskBuilder
         bool prRiskMeasured,
         PreMergeChecksSummary? preMergeChecks,
         string? headSha,
-        MergeRiskRunState? runState = null)
+        MergeRiskRunState? runState = null,
+        OverrideEvaluation? overrides = null)
     {
         var reasons = new List<Ranked>();
         var state = runState ?? new MergeRiskRunState(!GateLogic.Passes(findings, gate, advisoryOnlyPluginNames));
@@ -50,12 +51,13 @@ public static class MergeRiskBuilder
         if (prRiskMeasured && prRisk != null)
             AddTierReason(reasons, prRisk);
         AddCheckReasons(reasons, preMergeChecks?.Checks ?? [], findings);
+        var overriddenAny = AddOverrideReasons(reasons, preMergeChecks?.Checks ?? [], overrides);
         // A failed gate always gives at least High, so merge-risk and gate-passed never disagree.
         if (state.GateFails && reasons.All(r => r.Level < MergeRiskLevel.High))
             Add(reasons, MergeRiskLevel.High, 2, MergeRiskCodes.GateFailed, "The merge gate fails.");
 
         var level = reasons.Count == 0 ? MergeRiskLevel.Minimal : reasons.Max(r => r.Level);
-        if (level == MergeRiskLevel.Minimal)
+        if (level == MergeRiskLevel.Minimal && !overriddenAny)
             Add(reasons, MergeRiskLevel.Minimal, 1, MergeRiskCodes.NothingFound, "No active finding above Info, and every pre-merge check passed or is off.");
 
         var ordered = reasons
@@ -174,6 +176,28 @@ public static class MergeRiskBuilder
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// One Minimal reason for each check that a person overrode for this commit (<c>/eip override</c>) and that gave a pass because of it: "The scope check was overridden by &lt;login&gt;.".
+    /// An override does not raise the level, because its findings are suppressed and do not count, but the line must say that the check passed by a person's decision. Returns
+    /// whether any reason was added, so that the "nothing found" reason, which says every check passed, is not added next to it.
+    /// </summary>
+    private static bool AddOverrideReasons(List<Ranked> reasons, IReadOnlyList<PreMergeCheckEntry> checks, OverrideEvaluation? overrides)
+    {
+        if (overrides == null)
+            return false;
+        var applied = overrides.AppliedByCheck;
+        var any = false;
+        for (var i = 0; i < checks.Count; i++)
+        {
+            if (checks[i].Result != PreMergeCheckCodes.ResultPass || !applied.TryGetValue(checks[i].Id, out var entry)
+                || checks[i].Reason != PrOverrides.OverriddenWhy(entry))
+                continue;
+            Add(reasons, MergeRiskLevel.Minimal, 30 + i, MergeRiskCodes.CheckOverridden, $"The {CheckName(checks[i])} check was overridden by {entry.By}.");
+            any = true;
+        }
+        return any;
     }
 
     /// <summary>True when the check has at least one finding that is not suppressed; a check id this version does not know is treated as having one.</summary>

@@ -28,6 +28,8 @@ if (PolicyCommandLine.IsPolicyCommand(args))
 // The tokens of the linked issue check (EIP_ISSUES_TOKEN and EIP_ISSUES_OTHER_TOKEN) are read and removed from the environment before anything else runs,
 // so no child process (git for the diff, az for the Azure DevOps credential) and no plugin inherits them.
 var issueTokens = GitHubIssueTokens.TakeFromEnvironment();
+// The same for the tokens of the one-pull-request override (EIP_OVERRIDE_TOKEN and EIP_ORG_READ_TOKEN).
+var overrideTokens = GitHubOverrideTokens.TakeFromEnvironment();
 
 var executionTimer = Stopwatch.StartNew();
 // The host's wall clock for the Cost block of run-summary.json: from here to the end of the artefact writing.
@@ -302,6 +304,83 @@ if (BaselineDecisions.RefusedNote(refusedDismissals) is { } refusedNote)
     configWarnings.Add(refusedNote);
     findings = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(findings.Concat(ConfigFindings.FromWarnings(new[] { refusedNote })).ToList())).ToList();
 }
+// prHygiene.overrides: a person's /eip override comment, bound to one check and to this head commit, suppresses that check's findings (SuppressionSource "override").
+// Nothing is read unless the key is on. The policy comes from the base commit, so a pull request cannot switch it on for itself. A secret, a Blocker and every finding that
+// is not one of the PrHygiene check's never take an override. Any failure leaves the findings as they are, so a check in error mode keeps blocking.
+var overrideEvaluation = OverrideEvaluation.None;
+if (hygieneConfig.Overrides.Enabled)
+{
+    var overridePullRequest = 0;
+    var overrideHead = headSha?.Trim();
+    if (string.Equals(runEventName, "merge_group", StringComparison.Ordinal))
+    {
+        if (PrOverrides.ParseMergeQueueRef(Environment.GetEnvironmentVariable("GITHUB_REF")) is { } queued)
+        {
+            overridePullRequest = queued.PullRequest;
+            overrideHead = queued.HeadSha;
+        }
+        else
+            analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "Overrides were not applied: the merge queue branch name does not end in pr-<number>-<commit>.");
+    }
+    else if (int.TryParse(Environment.GetEnvironmentVariable("GITHUB_EVENT_PULL_REQUEST_NUMBER"), out var eventPullRequest))
+    {
+        overridePullRequest = eventPullRequest;
+    }
+
+    if (overridePullRequest > 0)
+    {
+        // CODEOWNERS is read at the base commit with git show, never from the checkout, so the pull request cannot change who owns a file.
+        string? codeownersText = null;
+        var codeownersReader = new GitBaseCommitReader(repoRoot, baseSha);
+        foreach (var codeownersPath in new[] { ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS" })
+        {
+            var read = codeownersReader.Read(codeownersPath);
+            if (read.Status == BaseFileStatus.Read)
+            {
+                codeownersText = read.Content;
+                break;
+            }
+            if (read.Status == BaseFileStatus.BaseUnavailable)
+            {
+                analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "base-unavailable: the base commit is not in the checkout, so code owners are not read and only approvers and listed users can override.");
+                break;
+            }
+        }
+
+        try
+        {
+            using var overrideApi = new GitHubOverrideApi(overrideTokens, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), apiBaseUrl: Environment.GetEnvironmentVariable("GITHUB_API_URL"));
+            using var overrideTimeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(PrHygieneLimits.OverrideTimeLimitSeconds));
+            overrideEvaluation = PrOverrides.EvaluateAsync(
+                new OverrideContext
+                {
+                    Config = hygieneConfig.Overrides,
+                    RunningChecks = new HashSet<string>(new[]
+                    {
+                        (hygieneConfig.Title.Enabled, PreMergeCheckCodes.TitleId),
+                        (hygieneConfig.Description.Enabled, PreMergeCheckCodes.DescriptionId),
+                        (hygieneConfig.LinkedWorkItem.Enabled, PreMergeCheckCodes.LinkedWorkItemId),
+                        (hygieneConfig.LinkedIssue.Enabled, PreMergeCheckCodes.LinkedIssueId),
+                        (hygieneConfig.Scope.Enabled, PreMergeCheckCodes.ScopeId)
+                    }.Where(c => c.Item1).Select(c => c.Item2)),
+                    HeadSha = overrideHead,
+                    PullRequestNumber = overridePullRequest,
+                    Repository = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"),
+                    ServerUrl = Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"),
+                    CodeownersText = codeownersText,
+                    ChangedFiles = context.AllChangedFiles
+                },
+                overrideApi, analysisLimits, overrideTimeout.Token).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "override-unavailable: the override step failed, so no override is applied.");
+            overrideEvaluation = OverrideEvaluation.None;
+        }
+        (findings, overrideEvaluation) = PrOverrides.Apply(findings!, overrideEvaluation, ReviewHost.Skills.PrHygieneSkill.CheckIdOfFinding);
+        Console.WriteLine($"Overrides: {overrideEvaluation.Entries.Count(e => e.Status == OverrideCodes.StatusApplied)} applied, {overrideEvaluation.Entries.Count(e => e.Status == OverrideCodes.StatusRefused)} refused.");
+    }
+}
 var (statusFindings, baselineSummary) = BaselineStore.Apply(findings, baselineFingerprints);
 findings = statusFindings;
 
@@ -362,13 +441,13 @@ if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
 {
     metadata = metadata with
     {
-        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState)
+        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState, overrideEvaluation)
     };
 }
 // PreMergeChecks of run-summary.json: every pre-merge check with its mode, result and reason, and report.checkRuns.enabled (default off), on every run
 // whatever report.preMergeChecks.enabled says. A follow-on workflow reads it to create one check run per check.
 var preMergeChecksSummary = ReviewHost.Skills.PreMergeChecksBuilder.BuildSummary(
-    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState);
+    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState, overrideEvaluation);
 // report.mergeRisk.enabled (default on): one level from Minimal to Critical for the head commit, with its reasons, from the findings, the gate, the PR risk
 // tier and the pre-merge checks. Display and outputs only: it never changes a finding or the gate. AI findings never count. PR risk counts only when the
 // check is on and finished.
@@ -382,7 +461,8 @@ var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
             GateFails: !GateLogic.Passes(findings, gate, advisoryOnlyPlugins) || policyRefusalFailsRun || orgPolicyFailsRun || orgBlocksRun,
             RepositoryPolicyRefused: policyRefusalFailsRun,
             OrganisationPolicyFailed: orgPolicyFailsRun,
-            LockViolationBlocks: orgBlocksRun))
+            LockViolationBlocks: orgBlocksRun),
+        overrideEvaluation)
     : null;
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
@@ -509,7 +589,7 @@ var runCost = RunCostBuilder.Build(
 var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
     : null;
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk, templatesDrift);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk, templatesDrift, overrideEvaluation);
 RunSummaryWriter.Write(outputDir, runSummary);
 // dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
 // adds one entry per finding. GITHUB_BASE_REF, GITHUB_RUN_ATTEMPT and GITHUB_EVENT_NAME are set by the runner on every step.

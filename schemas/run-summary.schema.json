@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.12. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.12",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.13. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.13",
   "type": "object",
   "properties": {
     "SchemaVersion": {
@@ -165,6 +165,13 @@
     "Templates": {
       "$ref": "#/$defs/templates",
       "description": "The template drift of the run (since 1.11): whether the files that the templates policy section manages (the pull request template and the issue forms) match the effective policy at the base commit, worked out on every run. NotUsed with no files when the policy has no templates section. A reader of 1.10 finds no Templates and treats it as absent. See docs/wiki/Policy-cookbook.md, Templates."
+    },
+    "Overrides": {
+      "description": "The /eip override comments of the pull request that the run applied or refused (since 1.13), oldest first, at most 50: one entry each, with the check, the person, the comment, the head commit of the run, the status and the reason code. An empty array when prHygiene.overrides.enabled is false or no comment held a command. The reason the person wrote stays in the comment and is never copied here. A reader of 1.12 or earlier finds no Overrides and treats it as an empty array. See docs/wiki/Policy-cookbook.md, Override a check for one pull request.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/override"
+      }
     }
   },
   "required": [
@@ -954,6 +961,59 @@
       ],
       "additionalProperties": true
     },
+    "override": {
+      "description": "One /eip override comment that the run judged (since 1.13). Only values that the host checked itself: no text of the comment.",
+      "type": "object",
+      "properties": {
+        "Check": {
+          "description": "The check id the comment names: title, description, linked-work-item, linked-issue or scope; unknown when the comment names none of them (for example a secret check, which has no id and cannot be overridden). Read a value you do not know as unknown.",
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*$"
+        },
+        "By": {
+          "description": "The GitHub login of the commenter; unknown when it is not a valid login.",
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,38}|unknown)$"
+        },
+        "CommentId": {
+          "description": "The number of the comment.",
+          "type": "integer"
+        },
+        "CommentUrl": {
+          "description": "The link to the comment on the run's GitHub server; null when the run does not know the repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "HeadSha": {
+          "description": "The 40-character head commit of the run that judged the override: the pull request head, or the commit at the end of the merge queue branch name.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "Status": {
+          "description": "applied (the check's findings are suppressed with SuppressionSource override) or refused (ReasonCode says why). Read a value you do not know as unknown.",
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*$"
+        },
+        "ReasonCode": {
+          "description": "Why a refused override was refused: not-approver, is-author, not-overridable, check-off, edited, team-unresolved, stale-head, no-confirmation, fork, bad-commit, no-write-access or cleared; null for an applied override. Read a code you do not know as unknown.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z][a-z-]*$"
+        }
+      },
+      "required": [
+        "Check",
+        "By",
+        "CommentId",
+        "HeadSha",
+        "Status"
+      ],
+      "additionalProperties": true
+    },
     "mergeRisk": {
       "description": "The merge risk of the run (since 1.10). The level is the highest that any rule gives; see docs/artefact-schemas.md#merge-risk for the rules.",
       "type": [
@@ -994,7 +1054,7 @@
       "type": "object",
       "properties": {
         "Code": {
-          "description": "The fixed reason code: gate-failed-policy, secret-findings, blocker-findings, policy-lock-findings, risk-tier-high, blocking-findings, check-failed, gate-failed, risk-tier-medium, major-findings, check-warning, check-not-run, minor-findings, risk-tier-low, nothing-found or risk-not-measured. Read a code you do not know as unknown.",
+          "description": "The fixed reason code: gate-failed-policy, secret-findings, blocker-findings, policy-lock-findings, risk-tier-high, blocking-findings, check-failed, gate-failed, risk-tier-medium, major-findings, check-warning, check-not-run, minor-findings, risk-tier-low, check-overridden, nothing-found or risk-not-measured. Read a code you do not know as unknown.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
         },

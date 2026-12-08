@@ -5,7 +5,7 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.12 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.13 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
@@ -236,6 +236,7 @@ Each entry of `Checks` has five properties. None of them holds the pull request 
 | `check-not-run` | Moderate | The linked work item check did not run, so it decided nothing. |
 | `minor-findings` | Low | 3 active Minor findings. |
 | `risk-tier-low` | Minimal | PR risk tier is Low (score 20 of 100). |
+| `check-overridden` | Minimal | The scope check was overridden by rita-reviewer. (One reason for each check that a person [overrode for this pull request](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request); it replaces `nothing-found`, because the run did find something and a person decided it may merge.) |
 | `nothing-found` | Minimal | No active finding above Info, and every pre-merge check passed or is off. |
 | `risk-not-measured` | none | PR risk was not measured, because the PR risk check is off or did not finish. Always last; the line in `report.md` shows it as its own sentence, "PR risk was not measured." |
 
@@ -275,6 +276,51 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
     { "Path": ".github/ISSUE_TEMPLATE/bug.yml", "Kind": "issue-form", "Source": "policy", "Status": "Missing", "Reason": null }
   ]
 }
+```
+
+## Overrides
+
+`run-summary.json` has an `Overrides` array (since 1.13) on every run: one entry for each `/eip override` comment that the run judged, [applied or refused](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request), oldest comment first, at most 50. It is an empty array when the policy has not turned overrides on (`prHygiene.overrides.enabled`) or no comment held the command. An entry never holds the text of the comment: the reason that the person wrote stays in the comment, which the entry links to. A reader of version 1.12 or earlier finds no `Overrides` and treats it as an empty array.
+
+| Property | Meaning |
+|----------|---------|
+| `Check` | The check id the comment names (`title`, `description`, `linked-work-item`, `linked-issue` or `scope`), written in this canonical form whatever spelling the comment used. `unknown` when the comment names none of the five, for example a secret check or the organisation lock, which have no id and cannot be overridden. |
+| `By` | The GitHub login of the person who commented. |
+| `CommentId` | The number of the comment. |
+| `CommentUrl` | The link to the comment on the run's GitHub server, or `null` when the run does not know the repository. |
+| `HeadSha` | The 40-character commit SHA that the run judged the override against: the pull request head commit, or the merge group head commit in a merge queue run. An override is valid only for the commit it names, so a new push gives a new run and a new value here. |
+| `Status` | `applied` (the findings of the check are suppressed, with `SuppressionSource` `override` in `findings.json`) or `refused`. |
+| `ReasonCode` | Why a refused override was refused, otherwise `null`. See the table below. |
+
+| `ReasonCode` | Meaning |
+|--------------|---------|
+| `not-approver` | The person has write access but is not allowed: not in `allowedUsers`, no approving review of this commit, and not a code owner of a changed file. |
+| `is-author` | The person opened the pull request. Nobody overrides their own pull request. |
+| `no-write-access` | The person has no write access to the repository, or the run could not read it. An approving review does not make up for this, because anybody can leave one on a public repository. |
+| `not-overridable` | The check is not in `prHygiene.overrides.checks`, the comment names no pre-merge check, or the check has a secret or a Blocker finding. |
+| `check-off` | The check is off in the policy, so there is nothing to override. |
+| `bad-commit` | The commit in the comment is not 12 to 40 hexadecimal characters. |
+| `stale-head` | The commit in the comment is not the head commit of this run, so a push has happened since. |
+| `edited` | The comment was edited after it was written. |
+| `no-confirmation` | The command workflow did not confirm the comment for this commit (see [commands](eip-commands.md#override-a-check-for-one-pull-request)). |
+| `team-unresolved` | A code owner is a team and the run could not read the team's members (no `org-read-token`), so it cannot tell whether the person is in it. |
+| `fork` | The pull request comes from a fork. Overrides never apply there. |
+| `cleared` | A later `/eip override-clear` ended the override. |
+
+Later minor versions can add codes: read a `ReasonCode` you do not know as unknown. The run also lists a limit under [Analysis limits](#analysis-limits), in the area `PrHygiene.Overrides`, when it could not read the comments, the permission of a person or a team (`override-unavailable`, `override-permission-unavailable`, `override-comments-capped`): then no override is applied, and a check in `error` mode keeps blocking.
+
+```json
+"Overrides": [
+  {
+    "Check": "scope",
+    "By": "rita-reviewer",
+    "CommentId": 1001,
+    "CommentUrl": "https://github.com/acme-co/acme-orders-web/pull/7#issuecomment-1001",
+    "HeadSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "Status": "applied",
+    "ReasonCode": null
+  }
+]
 ```
 
 ## Validating an artefact

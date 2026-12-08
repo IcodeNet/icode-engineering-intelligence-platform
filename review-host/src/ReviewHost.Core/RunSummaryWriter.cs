@@ -30,7 +30,8 @@ public static class RunSummaryWriter
         ReviewEffort? reviewEffort = null,
         PreMergeChecksSummary? preMergeChecks = null,
         MergeRiskSummary? mergeRisk = null,
-        TemplatesDriftSummary? templates = null)
+        TemplatesDriftSummary? templates = null,
+        OverrideEvaluation? overrides = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -78,7 +79,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.12",
+            SchemaVersion = "1.13",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -110,7 +111,8 @@ public static class RunSummaryWriter
             ReviewEffort = reviewEffort,
             PreMergeChecks = preMergeChecks ?? new PreMergeChecksSummary(),
             MergeRisk = mergeRisk,
-            Templates = templates ?? TemplatesDriftSummary.NotUsed
+            Templates = templates ?? TemplatesDriftSummary.NotUsed,
+            Overrides = overrides?.Entries ?? []
         };
     }
 }
@@ -163,6 +165,8 @@ public sealed record RunSummary
     public MergeRiskSummary? MergeRisk { get; init; }
     /// <summary>The template drift of the run (schema 1.11): whether the files the <c>templates</c> policy section manages match the policy at the base commit, with each file. Always present; <c>NotUsed</c> without a <c>templates</c> section.</summary>
     public TemplatesDriftSummary? Templates { get; init; }
+    /// <summary>The <c>/eip override</c> comments of the pull request that the run applied or refused (schema 1.13), oldest first, at most 50: the check, the person, the comment, the head commit, the status and the reason code. Always present; an empty array when overrides are off or no comment held a command. The reason a person wrote stays in the comment.</summary>
+    public IReadOnlyList<OverrideEntry> Overrides { get; init; } = [];
 }
 
 /// <summary>

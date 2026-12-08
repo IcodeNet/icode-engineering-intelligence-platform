@@ -128,6 +128,15 @@ public class ArtefactSchemaTests : IDisposable
         ]
     };
 
+    private static OverrideEvaluation RichOverrides() => new()
+    {
+        Entries =
+        [
+            new OverrideEntry { Check = "scope", By = "rita-reviewer", CommentId = 1001, CommentUrl = "https://github.com/acme-co/acme-orders-web/pull/7#issuecomment-1001", HeadSha = "0123456789abcdef0123456789abcdef01234567", Status = OverrideCodes.StatusApplied },
+            new OverrideEntry { Check = "description", By = "sam-author", CommentId = 1002, CommentUrl = null, HeadSha = "0123456789abcdef0123456789abcdef01234567", Status = OverrideCodes.StatusRefused, ReasonCode = OverrideCodes.IsAuthor }
+        ]
+    };
+
     private static AnalysisLimit[] RichLimits() =>
     [
         new AnalysisLimit("PrRisk.BlastRadius", AnalysisLimitKinds.Cap, "The importer scan stopped at its limit of 20000 source files; the blast radius count is a lower bound.", 20000),
@@ -157,7 +166,8 @@ public class ArtefactSchemaTests : IDisposable
             ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true),
             RichPreMergeChecks(),
             RichMergeRisk(),
-            RichTemplates());
+            RichTemplates(),
+            RichOverrides());
         RunSummaryWriter.Write(dir, summary);
         DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, findings, advisory: false, includeDetails: true, baseRef: "main", runAttempt: "2", eventName: "pull_request"));
     }
@@ -464,6 +474,48 @@ public class ArtefactSchemaTests : IDisposable
         Assert.Equal("issue-form", recordTemplates.GetProperty("files")[1].GetProperty("kind").GetString());
         using var bareRecord = ReadJson(Path.Combine(Sample("minimal"), "dashboard-record.json"));
         Assert.Equal("NotUsed", bareRecord.RootElement.GetProperty("templates").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void Overrides_IsWrittenOnEveryRun_WithOnlyCheckedValues_AndIsEmptyWithoutAnOverride()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var overrides = rich.RootElement.GetProperty("Overrides");
+        Assert.Equal(2, overrides.GetArrayLength());
+        Assert.Equal(new[] { "Check", "By", "CommentId", "CommentUrl", "HeadSha", "Status", "ReasonCode" }, overrides[0].EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("applied", overrides[0].GetProperty("Status").GetString());
+        Assert.Equal(JsonValueKind.Null, overrides[0].GetProperty("ReasonCode").ValueKind);
+        Assert.Equal("is-author", overrides[1].GetProperty("ReasonCode").GetString());
+        Assert.Equal(JsonValueKind.Null, overrides[1].GetProperty("CommentUrl").ValueKind);
+        Assert.Equal(0, minimal.RootElement.GetProperty("Overrides").GetArrayLength());
+    }
+
+    [Fact]
+    public void Validator_RejectsAnOverrideWithAnUppercaseCheck_ALongHead_OrAMissingStatus()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+        foreach (var (edit, expected) in new (Action<JsonObject>, string)[]
+        {
+            (o => o["Check"] = "Scope", "Check"),
+            (o => o["HeadSha"] = "0123456789ab", "HeadSha"),
+            (o => o["By"] = "not a login", "By"),
+            (o => o.Remove("Status"), "Status")
+        })
+        {
+            var root = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+            edit(root["Overrides"]![0]!.AsObject());
+            using var doc = JsonDocument.Parse(root.ToJsonString());
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains(expected, StringComparison.Ordinal));
+        }
+
+        var valid = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        using (var doc = JsonDocument.Parse(valid.ToJsonString()))
+            Assert.Empty(schema.Validate(doc.RootElement, false));
     }
 
     [Fact]

@@ -56,6 +56,10 @@ public static class PrHygieneLimits
     public const int ScopeTimeLimitSeconds = 5;
     /// <summary>Most characters kept from the "Affected areas" field of one issue.</summary>
     public const int MaxIssueAreasChars = 2000;
+    /// <summary>Most entries read from <c>prHygiene.overrides.allowedUsers</c>. Later entries are ignored and reported.</summary>
+    public const int MaxOverrideAllowedUsers = 20;
+    /// <summary>The time limit, in seconds, of all the GitHub reads of the override step together; a read still running at the limit is cancelled and no override is applied.</summary>
+    public const int OverrideTimeLimitSeconds = 30;
     /// <summary>Most lines kept from the "Affected areas" field of one issue.</summary>
     public const int MaxIssueAreasLines = 50;
 }
@@ -187,6 +191,24 @@ public sealed record PrScopeRule
     public Severity Severity { get; init; } = Severity.Minor;
 }
 
+/// <summary>
+/// The <c>prHygiene.overrides</c> key: whether a person may tell EIP, with <c>/eip override</c>, to treat one pre-merge check as passed for one pull request on one
+/// commit, which checks that applies to, and which logins may do it besides the approvers of the commit and the code owners of the changed files.
+/// Off by default. The policy is read at the base commit, so a pull request cannot switch it on for itself.
+/// </summary>
+public sealed record PrOverridesRule
+{
+    /// <summary><c>prHygiene.overrides.enabled</c>: allow <c>/eip override</c> for this repository. Default false.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>
+    /// <c>prHygiene.overrides.checks</c>: the check ids (<see cref="PreMergeCheckCodes"/>) that can be overridden, in canonical form. An empty list allows none. Only the five
+    /// pre-merge check ids can appear: no other check, and no secret, Blocker or policy lock finding, has an id that can be listed.
+    /// </summary>
+    public IReadOnlyList<string> Checks { get; init; } = Array.Empty<string>();
+    /// <summary><c>prHygiene.overrides.allowedUsers</c>: GitHub logins that may override besides approvers and code owners, at most <see cref="PrHygieneLimits.MaxOverrideAllowedUsers"/>.</summary>
+    public IReadOnlyList<string> AllowedUsers { get; init; } = Array.Empty<string>();
+}
+
 /// <summary>The <c>prHygiene</c> policy section: rules about the pull request itself. Every rule is off by default.</summary>
 public sealed record PrHygieneConfig
 {
@@ -195,6 +217,8 @@ public sealed record PrHygieneConfig
     public PrLinkedWorkItemRule LinkedWorkItem { get; init; } = new();
     public PrLinkedIssueRule LinkedIssue { get; init; } = new();
     public PrScopeRule Scope { get; init; } = new();
+    /// <summary>The one-pull-request override of a check (<c>prHygiene.overrides</c>). Off by default.</summary>
+    public PrOverridesRule Overrides { get; init; } = new();
 
     /// <summary>Problems found while reading the section; each becomes an Info <c>EIP-Config</c> finding.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();

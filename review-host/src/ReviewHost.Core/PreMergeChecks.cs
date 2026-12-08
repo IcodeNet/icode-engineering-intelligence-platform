@@ -16,8 +16,11 @@ public enum PreMergeCheckResult
     NotRun
 }
 
-/// <summary>One row of the "Pre-merge checks" block: the check, its result and one short sentence that says why.</summary>
-public sealed record PreMergeCheck(string Name, PreMergeCheckResult Result, string Why);
+/// <summary>
+/// One row of the "Pre-merge checks" block: the check, its result and one short sentence that says why. <paramref name="Overridden"/> is true when the result is
+/// <see cref="PreMergeCheckResult.Pass"/> because a person overrode the check for this commit (<c>/eip override</c>); the row then reads "pass (overridden)".
+/// </summary>
+public sealed record PreMergeCheck(string Name, PreMergeCheckResult Result, string Why, bool Overridden = false);
 
 /// <summary>The rows of the "Pre-merge checks" block, one per enabled <c>prHygiene</c> rule, in the order title, description, linked work item, linked issue, scope.</summary>
 public sealed record PreMergeCheckList(IReadOnlyList<PreMergeCheck> Checks);
@@ -119,11 +122,14 @@ public static class PreMergeChecksMarkdown
         lines.Add("| Check | Result | Why |");
         lines.Add("|-------|--------|-----|");
         foreach (var check in checks.Checks)
-            lines.Add($"| {Cell(check.Name)} | {ResultText(check.Result)} | {Cell(check.Why)} |");
+            lines.Add($"| {Cell(check.Name)} | {ResultText(check)} | {Cell(check.Why)} |");
         lines.Add("");
         lines.Add("</details>");
         lines.Add("");
     }
+
+    /// <summary>The words of a row's result: pass, fail, warning or not run, and "pass (overridden)" for a check that a person overrode.</summary>
+    public static string ResultText(PreMergeCheck check) => check.Overridden ? "pass (overridden)" : ResultText(check.Result);
 
     /// <summary>The words of a result: pass, fail, warning or not run.</summary>
     public static string ResultText(PreMergeCheckResult result) => result switch
