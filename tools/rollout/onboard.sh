@@ -250,6 +250,18 @@ POLICY
 
 b64() { base64 | tr -d '\n'; }
 
+# Prints the base64 of a template file, reading the file once through a file descriptor (a number the system gives an open file) so
+# that nothing can be swapped between the check and the read. It opens the file, checks through that descriptor that it is a regular
+# file, checks that the path is not a symbolic link and still names the file that was opened, then reads from the descriptor only.
+# Bash on Linux and on macOS both give /dev/fd/9 for descriptor 9. Prints nothing and returns 1 when a check fails.
+read_template_b64() { # read_template_b64 <path>
+  (
+    exec 9<"$1" || exit 1
+    [[ -f /dev/fd/9 && ! -L "$1" && "$1" -ef /dev/fd/9 ]] || exit 1
+    b64 <&9
+  ) 2>/dev/null
+}
+
 # Runs gh, or prints the call in a dry run. Reads are never made in a dry run, so the checks they would make are printed as plans.
 plan() { echo "  [dry-run] gh api $*"; }
 
@@ -354,15 +366,16 @@ onboard() {
 
   # Template files: a file the repository already has on its default branch is never overwritten; its own file wins.
   # tpath_state[i] is skip, onbranch or write. All the checks run before the first write, so an error other than 404 (403, 500) writes nothing.
-  local tpath
+  local tpath tcontent
   for tpath in ${template_files[@]+"${template_files[@]}"}; do
     if [[ "${tpath_state[${tpath}]}" == write ]]; then
-      # Check again just before the read: the file was checked at the start, and a symbolic link swapped in since then must not be sent.
-      if [[ -L "${templates_dir}/${tpath}" || ! -f "${templates_dir}/${tpath}" ]]; then
-        echo "  failed: ${tpath} in the templates folder is no longer a regular file (it is a symbolic link now, or it is gone), so it was not sent"
+      # The file is opened once and read through that open descriptor, after a check through the same descriptor, so a symbolic link
+      # swapped in since the first check, or between a check and the read, is never sent.
+      if ! tcontent="$(read_template_b64 "${templates_dir}/${tpath}")" || [[ -z "${tcontent}" ]]; then
+        echo "  failed: ${tpath} in the templates folder is no longer a regular file (it is a symbolic link now, or it is gone, or it is empty), so it was not sent"
         return 1
       fi
-      "${gh_bin}" api -X PUT "repos/${repo}/contents/${tpath}" -f "branch=${branch}" -f "message=Add ${tpath} for EIP" -f "content=$(b64 < "${templates_dir}/${tpath}")" --silent \
+      "${gh_bin}" api -X PUT "repos/${repo}/contents/${tpath}" -f "branch=${branch}" -f "message=Add ${tpath} for EIP" -f "content=${tcontent}" --silent \
         || { echo "  failed: cannot write ${tpath}"; return 1; }
       echo "  ${tpath}: written"
       templates_written+=("${tpath}")
