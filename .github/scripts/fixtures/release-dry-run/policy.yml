@@ -1,6 +1,7 @@
 # Fixture policy for the release dry run (.github/workflows/eip-release-dry-run.yml). A low per-function cyclomatic limit makes the
 # synthetic function in Orders.cs.txt produce a finding that exists only when the AST path ran. AI, persistence and
-# work-item fetches are off, so the run needs no credentials.
+# work-item fetches are off, so the run needs no credentials. The Pre-merge checks block of report.md is off
+# (report.preMergeChecks.enabled: false): run-summary.json must still carry PreMergeChecks, which the check runs workflow reads.
 schemaVersion: "1.0"
 
 gate:
@@ -32,3 +33,7 @@ businessContext:
 
 incidentFeedback:
   enabled: false
+
+report:
+  preMergeChecks:
+    enabled: false

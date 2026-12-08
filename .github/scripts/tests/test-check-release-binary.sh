@@ -13,7 +13,8 @@ version="1.2.0-dryrun"
 commit="0123456789abcdef0123456789abcdef01234567"
 short="0123456789ab"
 
-# The stub behaves as STUB_MODE says: ok, wrong-flag, wrong-banner, wrong-sarif, wrong-stamp, no-ast, regex-fallback, no-line, crash.
+# The stub behaves as STUB_MODE says: ok, wrong-flag, wrong-banner, wrong-sarif, wrong-stamp, no-ast, regex-fallback, no-line,
+# no-pre-merge (run-summary.json without PreMergeChecks), crash.
 cat > "${root}/ReviewHost" <<'STUB'
 #!/usr/bin/env bash
 mode="${STUB_MODE:-ok}"
@@ -38,7 +39,9 @@ findings='[{"Id":"PrRisk-FunctionComplexity","Line":'"${line}"',"Message":"'"${m
 [[ "${mode}" == "no-ast" ]] && findings='[]'
 printf '{"eip":{"version":"%s","commit":"x"},"findings":%s}' "${stamp}" "${findings}" > "${out}/findings.json"
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"EIP","version":"%s"}}}]}' "${sarif_version}" > "${out}/results.sarif"
-printf '{"Eip":{"Version":"%s","Commit":"x"}}' "${stamp}" > "${out}/run-summary.json"
+pre_merge='{"CheckRunsEnabled":false,"Checks":[{"Id":"title"},{"Id":"description"},{"Id":"linked-work-item"},{"Id":"linked-issue"},{"Id":"scope"}]}'
+[[ "${mode}" == "no-pre-merge" ]] && pre_merge='null'
+printf '{"Eip":{"Version":"%s","Commit":"x"},"PreMergeChecks":%s}' "${stamp}" "${pre_merge}" > "${out}/run-summary.json"
 echo "EIP Review Host (${banner}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to ${out}; 1 changed file(s); 1 finding(s); gate passed."
 STUB
 chmod +x "${root}/ReviewHost"
@@ -52,13 +55,13 @@ run_check() { # run_check <mode>
     bash "${script}" "${root}/ReviewHost" "${version}" "${commit}" > "${root}/run.log" 2>&1
 }
 
-if run_check ok && grep -q "Release binary check passed" "${root}/run.log" && grep -q "AST findings: PrRisk-FunctionComplexity" "${root}/run.log"; then
+if run_check ok && grep -q "Release binary check passed" "${root}/run.log" && grep -q "AST findings: PrRisk-FunctionComplexity" "${root}/run.log" && grep -q "carries PreMergeChecks with the five checks" "${root}/run.log"; then
   echo "ok   - a correct binary passes"
 else
   echo "FAIL - a correct binary passes"; cat "${root}/run.log"; failures=$((failures + 1))
 fi
 
-for mode in wrong-flag wrong-banner wrong-sarif wrong-stamp no-ast regex-fallback no-line crash; do
+for mode in wrong-flag wrong-banner wrong-sarif wrong-stamp no-ast regex-fallback no-line no-pre-merge crash; do
   if run_check "${mode}"; then
     echo "FAIL - ${mode} should fail"; cat "${root}/run.log"; failures=$((failures + 1))
   else
