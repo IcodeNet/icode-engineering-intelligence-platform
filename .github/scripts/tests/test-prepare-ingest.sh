@@ -140,5 +140,22 @@ if env -u GITHUB_WORKSPACE EIP_INGEST_ARTIFACTS=a1 EIP_INGEST_DIR="${root}/keep"
 elif [[ -f "${root}/keep/f" ]]; then echo "ok   - unset GITHUB_WORKSPACE is refused and nothing is deleted"
 else echo "FAIL - directory was deleted"; failures=$((failures + 1)); fi
 
+# A download step that did not succeed: its folder is removed and not read; a successful one is kept.
+rm -rf "${root}/ingest"; mkdir -p "${root}/ingest/scan-a" "${root}/ingest/scan-b"
+echo '{}' > "${root}/ingest/scan-a/a.sarif"
+echo '{}' > "${root}/ingest/scan-b/partial.sarif"
+: > "${root}/gh-output"
+EIP_INGEST_NAMES="scan-a,scan-b" EIP_INGEST_OUTCOMES="success,failure,skipped" EIP_INGEST_DIR="${root}/ingest" \
+  GITHUB_WORKSPACE="${root}/ws" RUNNER_TEMP="${root}" GITHUB_OUTPUT="${root}/gh-output" \
+  bash "${script}" finish > "${root}/out.log" 2>&1
+rc=$?
+if [[ "${rc}" == 0 && -f "${root}/ingest/scan-a/a.sarif" && ! -e "${root}/ingest/scan-b" ]] \
+   && grep -q "The download of 'scan-b' did not succeed (failure)" "${root}/out.log" \
+   && grep -q "The artefact 'scan-b' was not found" "${root}/out.log"; then
+  echo "ok   - finish removes the folder of a download that did not succeed"
+else
+  echo "FAIL - finish with a failed download"; cat "${root}/out.log"; failures=$((failures + 1))
+fi
+
 if [[ ${failures} -ne 0 ]]; then echo "${failures} failure(s)"; exit 1; fi
 echo "all prepare-ingest tests passed"
