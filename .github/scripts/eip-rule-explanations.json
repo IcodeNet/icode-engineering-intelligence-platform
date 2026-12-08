@@ -412,7 +412,7 @@
     "Templates-Drift": {
       "title": "Pull request edits a file EIP writes",
       "checks": "The pull request changes the PR template or an issue form that EIP writes from the `templates` policy section, so the next rendering would overwrite the change.",
-      "fix": "Undo the edit and change the policy instead, or set `templates.pullRequest.source: repo-file` so the repository's own PR template is the definition.",
+      "fix": "Undo the edit and change the `templates` policy section instead. For the PR template only, you can also set `templates.pullRequest.source: repo-file` so the repository's own file is the definition; for an issue form, leave the form out of `templates.issueForms.forms` instead.",
       "doc": "docs/wiki/Policy-cookbook.md#template-drift",
       "suppress": "Templates"
     },

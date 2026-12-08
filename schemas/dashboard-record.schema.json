@@ -405,7 +405,7 @@
       ],
       "properties": {
         "status": {
-          "description": "As run-summary.json Templates.Status: InSync, Drifted, Missing, NotUsed or Unknown.",
+          "description": "As run-summary.json Templates.Status: InSync, Drifted, Missing, NotUsed or Unknown. The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(InSync|Drifted|Missing|NotUsed|Unknown)$"
         },
@@ -432,22 +432,22 @@
           "type": "string"
         },
         "kind": {
-          "description": "pull-request-template or issue-form.",
+          "description": "pull-request-template or issue-form. The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(pull-request-template|issue-form)$"
         },
         "source": {
-          "description": "policy (EIP writes the file) or repo-file (the repository's own template is the definition).",
+          "description": "policy (EIP writes the file) or repo-file (the repository's own template is the definition). The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(policy|repo-file)$"
         },
         "status": {
-          "description": "InSync, Drifted, Missing or Unknown.",
+          "description": "InSync, Drifted, Missing or Unknown. The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": "string",
           "pattern": "^(InSync|Drifted|Missing|Unknown)$"
         },
         "reason": {
-          "description": "base-unavailable, too-large, no-required-section, or null; as run-summary.json Templates.Files[].Reason.",
+          "description": "base-unavailable, too-large, no-required-section, or null; as run-summary.json Templates.Files[].Reason. The values listed belong to this schema version. A later minor version can add a value, so a reader should treat a value it does not know as Unknown (the run could not say).",
           "type": [
             "string",
             "null"
