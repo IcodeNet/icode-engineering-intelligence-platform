@@ -91,6 +91,8 @@ Usage:
                   review run would report for the same text. It makes no network call, runs no git command and writes no file; the
                   rule file is not changed. A check that needs GitHub or git (the linked issue lookup, the comparison of the changed
                   files with the declared scope, the repository's own pull request template) is listed as "not run" with the reason.
+                  Only the rule file is read: the EIP base policy and the organisation policy are not applied, so a rule they set or
+                  lock may give a different result in a real run.
                   A text file may be at most 256 KB and must not be a symbolic link (a shortcut to another file).
 
 Exit codes: 0 done; 1 refused (an existing file, an unsafe output path, a refused policy layer, a locked key set under lockViolation: block, a missing,
