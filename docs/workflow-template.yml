@@ -133,10 +133,13 @@ jobs:
   # "EIP pre-merge: PR title", so that a ruleset can require a single check (docs/wiki/Adoption-2-Enforce.md, "Require a single
   # pre-merge check"). It needs both this job and `report.checkRuns.enabled: true` in the policy; without the policy key the job
   # makes nothing. The job has `checks: write`, which no other EIP job has. It reads only run-summary.json of the job above, never
-  # runs pull request code, and skips pull requests from forks, whose token is read-only. Keep `artifact-prefix` the same as above.
+  # runs pull request code, and skips pull requests from forks, whose token is read-only (Dependabot's is too, so it makes no check run there either). Keep `artifact-prefix` the same as above.
+  # Require a per-check name such as "EIP pre-merge: PR title" in a ruleset, never "EIP pre-merge": that one is made only when a run
+  # could not decide. A required check that was never made blocks the merge, so do not require one in a repository that takes fork pull requests.
   # pre-merge-check-runs:
   #   needs: eip
-  #   if: ${{ always() && needs.eip.result != 'cancelled' && needs.eip.result != 'skipped' }}
+  #   # Also when the review was cancelled: it left no run summary, so this job sets the earlier results of the commit to failure.
+  #   if: ${{ always() && needs.eip.result != 'skipped' }}
   #   permissions:
   #     checks: write      # create the check runs
   #     contents: read     # check out the EIP script

@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,7 +30,7 @@ def entry(check_id, result="pass", mode="warning", reason="The title meets the p
 
 
 def record(entries=None, enabled=True, version="1.13", overrides=None, **extra):
-    doc = {"SchemaVersion": version, "GatePassed": True,
+    doc = {"SchemaVersion": version, "GatePassed": True, "HeadSha": SHA, "RunId": "555",
            "PreMergeChecks": {"CheckRunsEnabled": enabled, "Checks": entries if entries is not None else [entry(i) for i in IDS]}}
     if overrides is not None:
         doc["Overrides"] = overrides
@@ -47,9 +48,9 @@ def env(directory, event="pull_request", **over):
 
 
 class FakeGh:
-    def __init__(self, existing=None, fail_status=None, list_fails=False):
+    def __init__(self, existing=None, fail_status=None, list_fails=False, fail_message="denied"):
         self.existing = existing or []
-        self.fail_status, self.list_fails = fail_status, list_fails
+        self.fail_status, self.list_fails, self.fail_message = fail_status, list_fails, fail_message
         self.calls = []
 
     def api(self, path, method="GET", payload=None):
@@ -57,9 +58,10 @@ class FakeGh:
         if method == "GET":
             if self.list_fails:
                 raise cr.ApiError("boom", 500)
-            return {"check_runs": self.existing}
+            name = path.split("check_name=")[1].split("&")[0] if "check_name=" in path else None
+            return {"check_runs": [c for c in self.existing if name is None or urllib.parse.quote(c["name"], safe="") == name]}
         if self.fail_status:
-            raise cr.ApiError("denied", self.fail_status)
+            raise cr.ApiError(self.fail_message, self.fail_status)
         return {}
 
     def writes(self):
@@ -100,9 +102,11 @@ class MappingTests(Base):
     def test_warning_is_neutral(self):
         self.assertEqual(self.conclusion_of("warning")["conclusion"], "neutral")
 
-    def test_not_run_and_off_are_skipped(self):
-        self.assertEqual(self.conclusion_of("not-run")["conclusion"], "skipped")
+    def test_off_is_skipped_and_not_run_fails_on_a_pull_request(self):
         self.assertEqual(self.conclusion_of("off")["conclusion"], "skipped")
+        body = self.conclusion_of("not-run")
+        self.assertEqual(body["conclusion"], "failure")
+        self.assertIn("must not pass when it could not decide", body["output"]["summary"])
 
     def test_pass_overridden_is_neutral_and_says_so(self):
         override = [{"Check": "title", "By": "rita-reviewer", "CommentId": 1, "CommentUrl": None, "HeadSha": SHA, "Status": "applied", "ReasonCode": None}]
@@ -116,9 +120,10 @@ class MappingTests(Base):
         applied = [dict(refused[0], Status="applied", ReasonCode=None)]
         self.assertEqual(self.conclusion_of("pass", overrides=applied)["conclusion"], "success")
 
-    def test_an_unknown_result_is_neutral(self):
+    def test_an_unknown_result_fails_and_says_to_align_eip_ref(self):
         body = self.conclusion_of("banana")
-        self.assertEqual((body["conclusion"], body["output"]["title"]), ("neutral", "Unknown result"))
+        self.assertEqual((body["conclusion"], body["output"]["title"]), ("failure", "Unknown result"))
+        self.assertIn("same eip-ref", body["output"]["summary"])
 
     def test_an_older_summary_version_without_overrides_still_maps(self):
         self.assertEqual(self.conclusion_of("pass", version="1.9")["conclusion"], "success")
@@ -159,7 +164,7 @@ class MappingTests(Base):
     def test_the_switch_off_makes_nothing(self):
         self.put(record(enabled=False))
         code, gh = self.run_script()
-        self.assertEqual((code, gh.calls), (0, []))
+        self.assertEqual((code, gh.writes()), (0, []))
 
     def test_job_summary_lists_fixed_values_only(self):
         self.put(record([entry("title", "fail", reason="@octocat <script>")]))
@@ -188,8 +193,8 @@ class UnusableRecordTests(Base):
         for data, text in (
             (b"not json", "not valid JSON"),
             (b"[]", "expected shape"),
-            (json.dumps({"SchemaVersion": "2.0", "PreMergeChecks": {}}).encode(), "schema version"),
-            (json.dumps({"SchemaVersion": "1.8", "PreMergeChecks": {"CheckRunsEnabled": True, "Checks": []}}).encode(), "schema version"),
+            (json.dumps({"SchemaVersion": "2.0", "PreMergeChecks": {}}).encode(), "SchemaVersion"),
+            (json.dumps({"SchemaVersion": "1.8", "PreMergeChecks": {"CheckRunsEnabled": True, "Checks": []}}).encode(), "SchemaVersion"),
             (json.dumps({"SchemaVersion": "1.13"}).encode(), "expected shape"),
             (json.dumps({"SchemaVersion": "1.13", "PreMergeChecks": {"CheckRunsEnabled": "true", "Checks": []}}).encode(), "expected shape"),
             (b'{"SchemaVersion": "1.13", "SchemaVersion": "1.13"}', "not valid JSON"),
@@ -249,7 +254,7 @@ class UnusableRecordTests(Base):
 
 class HeadShaTests(Base):
     def test_the_commit_comes_from_the_event_never_from_the_record(self):
-        self.put(record(HeadSha=OTHER_SHA, MergeRisk={"Level": "Low", "Sha": OTHER_SHA, "Reasons": []}))
+        self.put(record(MergeRisk={"Level": "Low", "Sha": OTHER_SHA, "Reasons": []}))
         _, gh = self.run_script()
         self.assertTrue(gh.writes())
         for _, path, payload in gh.writes():
@@ -257,7 +262,34 @@ class HeadShaTests(Base):
             self.assertNotIn(OTHER_SHA, json.dumps(payload))
             self.assertNotIn(OTHER_SHA, path)
         for _, path, _ in gh.calls:
-            self.assertIn(SHA, path) if "/commits/" in path else None
+            if "/commits/" in path:
+                self.assertIn(SHA, path)
+
+    def test_a_record_of_another_commit_is_not_used(self):
+        self.put(record(HeadSha=OTHER_SHA))
+        code, gh = self.run_script()
+        self.assertEqual(code, 0)
+        (call,) = gh.writes()
+        self.assertEqual((call[2]["name"], call[2]["conclusion"], call[2]["head_sha"]), ("EIP pre-merge", "failure", SHA))
+        self.assertIn("does not belong to this run", call[2]["output"]["summary"])
+
+    def test_a_record_of_another_run_or_without_the_fields_is_not_used(self):
+        for extra in ({"RunId": "556"}, {"RunId": 555}, {"RunId": None}, {"HeadSha": None}, {"HeadSha": SHA.upper()}):
+            self.put(record(**extra))
+            _, gh = self.run_script()
+            self.assertEqual([c[2]["name"] for c in gh.writes()], ["EIP pre-merge"], extra)
+        doc = json.loads(record())
+        del doc["HeadSha"], doc["RunId"]
+        self.put(json.dumps(doc).encode())
+        _, gh = self.run_script()
+        self.assertEqual([c[2]["name"] for c in gh.writes()], ["EIP pre-merge"])
+
+    def test_a_file_the_pull_request_committed_is_not_used(self):
+        # A forged record has to guess both the commit that does not exist yet and the id of a run that has not started.
+        forged = record(HeadSha="c" * 40, RunId="1")
+        self.put(forged)
+        _, gh = self.run_script()
+        self.assertEqual([(c[2]["name"], c[2]["conclusion"]) for c in gh.writes()], [("EIP pre-merge", "failure")])
 
     def test_a_missing_or_malformed_event_commit_fails_the_run(self):
         self.put(record())
@@ -295,11 +327,26 @@ class ForkTests(Base):
         _, gh = self.run_script(EIP_PR_HEAD_REPO=REPO.upper())
         self.assertTrue(gh.writes())
 
-    def test_a_read_only_token_is_a_notice_not_a_failure(self):
+    def test_a_read_only_token_is_a_warning_and_a_job_summary_not_a_failure(self):
         self.put(record())
-        code, gh = self.run_script(gh=FakeGh(fail_status=403))
+        path = Path(self._tmp.name) / "step-summary.md"
+        code, gh = self.run_script(gh=FakeGh(fail_status=403), GITHUB_STEP_SUMMARY=str(path))
         self.assertEqual(code, 0)
         self.assertEqual(len(gh.writes()), 1)
+        self.assertIn("waits for ever", path.read_text())
+
+    def test_a_rate_limit_is_an_error_not_a_quiet_skip(self):
+        self.put(record())
+        gh = FakeGh(fail_status=403, fail_message="You have exceeded a secondary rate limit (HTTP 403) retry-after 60")
+        code, _ = self.run_script(gh=gh)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(gh.writes()), 5)
+
+    def test_error_text_is_one_line(self):
+        self.put(record([entry("title")]))
+        gh = FakeGh(fail_status=500, fail_message="bad\n::set-output name=x::y")
+        code, _ = self.run_script(gh=gh)
+        self.assertEqual(code, 1)
 
     def test_another_api_error_fails_the_run_but_posts_the_others(self):
         self.put(record())
@@ -334,11 +381,74 @@ class UpdateTests(Base):
         self.assertEqual([c[0] for c in gh.writes()], ["POST"])
 
 
+class StaleResultTests(Base):
+    """An earlier success must not stay on a commit that a later run could not decide."""
+
+    def owned(self, id_, check_id, conclusion="success", aggregate=False):
+        name = "EIP pre-merge" if aggregate else f"EIP pre-merge: {TITLES[check_id]}"
+        external = "eip-pre-merge:summary" if aggregate else f"eip-pre-merge:{check_id}"
+        return {"id": id_, "name": name, "external_id": external, "conclusion": conclusion, "app": {"slug": "github-actions"}}
+
+    def earlier_successes(self):
+        return [self.owned(10 + n, i) for n, i in enumerate(IDS)]
+
+    def test_pass_then_missing_record_sets_every_owned_check_run_to_failure(self):
+        os.rmdir(self.dir)
+        gh = FakeGh(existing=self.earlier_successes())
+        code, gh = self.run_script(gh=gh)
+        self.assertEqual(code, 0)
+        patched = {c[1]: c[2] for c in gh.writes() if c[0] == "PATCH"}
+        self.assertEqual(sorted(patched), sorted(f"repos/{REPO}/check-runs/{10 + n}" for n in range(5)))
+        for payload in patched.values():
+            self.assertEqual(payload["conclusion"], "failure")
+            self.assertIn("could not decide this check", payload["output"]["summary"])
+        posts = [c[2] for c in gh.writes() if c[0] == "POST"]
+        self.assertEqual([(p["name"], p["conclusion"]) for p in posts], [("EIP pre-merge", "failure")])
+
+    def test_pass_then_cancelled_review_is_the_same_as_a_missing_record(self):
+        # A cancelled review uploads nothing, so the download finds no artefact and the folder is empty.
+        gh = FakeGh(existing=self.earlier_successes())
+        code, gh = self.run_script(gh=gh)
+        self.assertEqual(code, 0)
+        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), 5)
+
+    def test_pass_then_forged_record_sets_owned_runs_to_failure(self):
+        self.put(record(HeadSha=OTHER_SHA))
+        _, gh = self.run_script(gh=FakeGh(existing=self.earlier_successes()))
+        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), 5)
+
+    def test_a_check_run_of_another_app_or_external_id_is_not_changed(self):
+        other = dict(self.owned(40, "title"), app={"slug": "other-app"})
+        foreign = dict(self.owned(41, "scope"), external_id="x")
+        _, gh = self.run_script(gh=FakeGh(existing=[other, foreign]))
+        self.assertEqual([c[0] for c in gh.writes()], ["POST"])
+
+    def test_a_usable_record_closes_an_earlier_eip_pre_merge_failure(self):
+        self.put(record([entry("title")]))
+        gh = FakeGh(existing=[self.owned(7, None, "failure", aggregate=True)])
+        _, gh = self.run_script(gh=gh)
+        patch = [c for c in gh.writes() if c[0] == "PATCH"]
+        self.assertEqual([(c[1], c[2]["conclusion"]) for c in patch], [(f"repos/{REPO}/check-runs/7", "success")])
+        self.assertIn("no longer reports a problem", patch[0][2]["output"]["summary"])
+
+    def test_a_usable_record_leaves_no_failure_alone_and_makes_no_aggregate(self):
+        self.put(record([entry("title")]))
+        _, gh = self.run_script()
+        self.assertEqual([c[2]["name"] for c in gh.writes()], ["EIP pre-merge: PR title"])
+
+    def test_the_switch_off_also_closes_an_earlier_failure(self):
+        self.put(record(enabled=False))
+        _, gh = self.run_script(gh=FakeGh(existing=[self.owned(7, None, "failure", aggregate=True)]))
+        self.assertEqual([c[0] for c in gh.writes()], ["PATCH"])
+
+
 class SanitiseTests(unittest.TestCase):
     def test_mentions_links_html_images_and_markdown_are_neutralised(self):
         text = "@octocat see https://evil.example/x www.evil.example <b>x</b> ![i](http://x) `code` **b** [l](u) #12 a|b &#64;octocat\n# heading\n> quote"
-        out = cr.sanitise_reason(text)
+        out = cr.sanitise_reason(text + " WWW.evil.example \ud800")
         self.assertNotIn("\n", out)
+        self.assertNotIn("WWW.", out)
+        out.encode("utf-8")
         self.assertNotIn("<", out)
         self.assertNotIn(">", out)
         self.assertNotIn("@o", out)

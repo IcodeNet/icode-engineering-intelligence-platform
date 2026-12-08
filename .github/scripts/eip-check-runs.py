@@ -17,9 +17,13 @@ that runs this script has the `checks: write` permission, so everything it reads
 
 Result mapping (the conclusion is the result that GitHub shows and that a required check reads):
   pass -> success; pass with an applied override -> neutral ("pass (overridden)"); fail -> failure; warning -> neutral;
-  not-run and off -> skipped; a result this version does not know -> neutral.
-A record that is missing, too large or does not have the expected shape gives one check run, `EIP pre-merge`, with the
-conclusion failure, so a required check never passes by mistake.
+  off -> skipped; not-run -> failure on a pull request run and skipped on a merge queue run; a result this version does
+  not know -> failure.
+A record that is missing, too large, does not have the expected shape or does not belong to this run (its HeadSha or RunId
+differs from the event's) gives one check run, `EIP pre-merge`, with the conclusion failure, and sets every per-check run of
+this script that is already on the commit to failure, so an earlier success cannot stay on a commit that a later run could
+not decide. A usable record closes an `EIP pre-merge` failure of an earlier run. `EIP pre-merge` is a signal for people, not
+a check to require: a required check that is never made waits for ever, so require a per-check name.
 
 Uses the `gh` CLI for the REST calls (GH_TOKEN in the environment). Standard library only. Exit codes: 0 done or skipped
 (a skip logs a ::notice::), 1 a failure (a wiring fault or an API error).
@@ -39,13 +43,13 @@ from pathlib import Path
 # ---------------------------------------------------------------------------------------------------------------------
 
 SUMMARY_FILE_NAME = "run-summary.json"
-SUMMARY_FILE_CAP = 256 * 1024     # bytes of run-summary.json that are read; the same cap as the fork comment publisher
-MAX_CHECKS = 20                   # entries of PreMergeChecks.Checks that are read (five exist; later versions add a few)
+SUMMARY_FILE_CAP = 256 * 1024     # bytes (256 KB, kilobytes) of run-summary.json that are read: about a hundred times the size of a real one, and the same cap as the fork comment publisher
+MAX_CHECKS = 20                   # entries of PreMergeChecks.Checks that are read: five exist, so 20 leaves room for later checks and still bounds the work
 MAX_OVERRIDES = 50                # entries of Overrides that are read; the schema allows at most 50
-FIELD_CAP = 2000                  # characters of any one text field of the record; a longer one makes the record invalid
+FIELD_CAP = 2000                  # characters of any one text field of the record; a real reason is under 200 (the table cuts at 200), so a longer one is not from the host
 REASON_CAP = 500                  # characters of the reason that are shown, before escaping; the table of report.md cuts at 200
 CHECK_OUTPUT_LIMIT = 65535        # characters that GitHub accepts in the summary of a check run
-SUPPORTED_SUMMARY_VERSION = re.compile(r"^1\.([0-9]{1,4})$")   # major version 1 only
+SUPPORTED_SUMMARY_VERSION = re.compile(r"1\.([0-9]{1,4})")   # the SchemaVersion field of run-summary.json: major version 1, any minor version
 FIRST_MINOR_WITH_CHECKS = 9       # PreMergeChecks exists since run-summary.json 1.9
 OVERRIDES_MINOR = 13              # Overrides exists since run-summary.json 1.13
 ZWSP = "​"                   # zero-width space: breaks a mention or a link without showing
@@ -87,10 +91,15 @@ FAILURE_TEXT = {
     "too-large": "The run summary is larger than this workflow reads, so it was not used.",
     "unsafe-file": "The run summary artefact did not hold exactly one ordinary file named run-summary.json, so it was not used.",
     "not-json": "The run summary is not valid JSON, so it was not used.",
-    "bad-version": "The run summary has a schema version that this workflow does not read (it reads major version 1 from 1.9 on), so it was not used.",
+    "bad-version": "The run summary has a SchemaVersion that this workflow does not read (it reads 1.9 and later 1.x versions), so it was not used. Use the same eip-ref for the review and for this workflow.",
     "bad-shape": "The run summary does not have the expected shape (the PreMergeChecks object with CheckRunsEnabled and Checks), so it was not used.",
     "no-checks": "The run summary lists no pre-merge check that this workflow knows, so no check run was made for any of them.",
+    "not-this-run": "The run summary does not belong to this run: its HeadSha or RunId is not the commit and run that GitHub reports. A file that the pull request committed can look like this, so it was not used.",
 }
+
+# Said on a check run that an earlier run made and this run could not decide, and on its recovery.
+STALE_TEXT = "A later run on this commit could not decide this check (the run summary was missing or unusable), so an earlier result is not kept. Open the review run to see why."
+RECOVERED_TEXT = "A later run on this commit read a usable run summary, so this check run no longer reports a problem. The per-check check runs hold the results."
 
 # Characters that could hide or reorder text: control characters except tab and newline, the C1 controls, the soft hyphen, bidirectional
 # marks and isolates, zero-width characters, the byte order mark, line and paragraph separators, variation selectors and the tag block.
@@ -196,11 +205,13 @@ def _text(value):
     return value
 
 
-def parse_record(data):
+def parse_record(data, head_sha, run_id):
     """Validate run-summary.json bytes and return {"enabled": bool, "checks": [(id, mode, result, reason)], "overridden": set, "unknown": int}.
 
     Raises Unusable for anything that is not major version 1 from minor 9 on, or whose PreMergeChecks and Overrides do not have the
-    shape of the schema. Properties that the schema does not know are ignored. No value of the record is trusted beyond this
+    shape of the schema, or whose HeadSha and RunId are not `head_sha` and `run_id` (the values GitHub reports for this run). The two
+    values tie the record to this run: a file that the pull request committed cannot hold the SHA of its own commit or the id of a
+    run that has not started yet. Properties that the schema does not know are ignored. No value of the record is trusted beyond this
     check: an id the code does not know gets no check run, and a result the code does not know gets a neutral one.
     """
     try:
@@ -210,7 +221,7 @@ def parse_record(data):
     if not isinstance(doc, dict):
         raise Unusable("bad-shape")
     version = doc.get("SchemaVersion")
-    match = SUPPORTED_SUMMARY_VERSION.match(version) if isinstance(version, str) else None
+    match = SUPPORTED_SUMMARY_VERSION.fullmatch(version) if isinstance(version, str) else None
     if not match or int(match.group(1)) < FIRST_MINOR_WITH_CHECKS:
         raise Unusable("bad-version")
     minor = int(match.group(1))
@@ -250,6 +261,8 @@ def parse_record(data):
                 raise Unusable("bad-shape")
             if status == "applied" and check in CHECKS:
                 overridden.add(check)
+    if doc.get("HeadSha") != head_sha or doc.get("RunId") != run_id:
+        raise Unusable("not-this-run")
     return {"enabled": enabled, "checks": checks, "overridden": overridden, "unknown": unknown}
 
 
@@ -269,20 +282,24 @@ def sanitise_reason(text, cap=REASON_CAP):
     - every `@` gets a zero-width space after it and `://` and `www.` are broken the same way, so nobody is notified and no link is made.
     """
     text = _UNSAFE_CHARS.sub("", text if isinstance(text, str) else "")
+    text = text.encode("utf-8", "ignore").decode("utf-8")   # drops lone surrogates, which GitHub's JSON parser refuses
     text = " ".join(text.split())
     if len(text) > cap:
         text = text[: cap - 1].rstrip() + "…"
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     text = _MARKDOWN_SPECIAL.sub(r"\\\1", text)
-    text = text.replace("@", "@" + ZWSP).replace("://", ":" + ZWSP + "//").replace("www.", "www" + ZWSP + ".")
+    text = text.replace("@", "@" + ZWSP).replace("://", ":" + ZWSP + "//")
+    text = re.sub(r"(?i)www\.", lambda m: m.group(0)[:3] + ZWSP + ".", text)
     return text
 
 
-def classify(check_id, result, reason, overridden):
+def classify(check_id, result, reason, overridden, event):
     """Return (conclusion, label): the GitHub conclusion and the words of the result.
 
     A pass with an applied override and the host's own fixed sentence ("Overridden by ...") is "pass (overridden)": neutral, so the
-    check run shows that a person decided, and a required check still lets the merge go ahead. The record's result decides everything else.
+    check run shows that a person decided, and a required check still lets the merge go ahead. A check that could not run (`not-run`)
+    is a failure on a pull request run, because a required check must not pass when it could not run; on a merge queue run the pull
+    request text checks never run, so it is skipped there. A result this version does not know is a failure for the same reason.
     """
     if result == "pass":
         if check_id in overridden and reason.startswith("Overridden by "):
@@ -293,20 +310,20 @@ def classify(check_id, result, reason, overridden):
     if result == "warning":
         return "neutral", "warning"
     if result == "not-run":
-        return "skipped", "not run"
+        return ("skipped", "not run") if event == "merge_group" else ("failure", "not run")
     if result == "off":
         return "skipped", "off"
-    return "neutral", "unknown result"
+    return "failure", "unknown result"
 
 
 def external_id(check_id=None):
     return EXTERNAL_ID_PREFIX + (check_id or "summary")
 
 
-def build_check_run(check_id, mode, result, reason, overridden, run_url):
+def build_check_run(check_id, mode, result, reason, overridden, run_url, event="pull_request"):
     """The name, conclusion and output of one check run. Only fixed strings and the sanitised reason reach it."""
     title, meaning = CHECKS[check_id]
-    conclusion, label = classify(check_id, result, reason, overridden)
+    conclusion, label = classify(check_id, result, reason, overridden, event)
     mode_text = MODES.get(mode, "unknown. This version of EIP does not know the mode that the run summary names.")
     lines = [
         f"**Result: {label}**",
@@ -318,6 +335,12 @@ def build_check_run(check_id, mode, result, reason, overridden, run_url):
         f"**Mode.** {mode_text}",
         "",
         f"**What the result means for a merge.** {CONCLUSION_TEXT[conclusion]}",
+    ]
+    if label == "unknown result":
+        lines += ["", "**What to do.** This version of EIP does not know the result that the run summary names. Use the same eip-ref for the review and for this workflow, so that both read the same version."]
+    elif label == "not run" and conclusion == "failure":
+        lines += ["", "**Why a check that did not run fails.** A required check must not pass when it could not decide. Fix the cause named above, or edit the pull request and run /eip recheck."]
+    lines += [
         "",
         "This check run is one of the pre-merge checks of the EIP review. The workflow eip-check-runs.yml made it from the run summary "
         f"of [the review run]({run_url}). The check run is on the commit that GitHub names for this run. "
@@ -351,6 +374,30 @@ def build_failure_run(code, run_url):
         "output": {"title": "No usable run summary", "summary": fit("\n".join(lines))},
         "label": "could not decide",
     }
+
+
+def build_stale_run(check_id, run_url):
+    """A per-check run of an earlier run, set to failure because this run could not decide."""
+    title = CHECKS[check_id][0]
+    lines = [
+        "**Result: could not decide**", "",
+        f"**Why.** {STALE_TEXT}", "",
+        f"**What the result means for a merge.** {CONCLUSION_TEXT['failure']}", "",
+        f"Updated by the workflow eip-check-runs.yml for [the review run]({run_url}). See [Require a single pre-merge check]({DOC_URL}).",
+    ]
+    return {"name": f"{CHECK_RUN_PREFIX}: {title}", "external_id": external_id(check_id), "conclusion": "failure",
+            "output": {"title": "Could not decide", "summary": fit("\n".join(lines))}, "label": "could not decide"}
+
+
+def build_recovered_run(run_url):
+    """The run `EIP pre-merge` of an earlier run, set to success because this run read a usable record."""
+    lines = [
+        "**Result: recovered**", "",
+        f"**Why.** {RECOVERED_TEXT}", "",
+        f"Updated by the workflow eip-check-runs.yml for [the review run]({run_url}). See [Require a single pre-merge check]({DOC_URL}).",
+    ]
+    return {"name": AGGREGATE_NAME, "external_id": external_id(), "conclusion": "success",
+            "output": {"title": "Recovered", "summary": fit("\n".join(lines))}, "label": "recovered"}
 
 
 def fit(summary):
@@ -424,11 +471,30 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def publish(gh, ctx, run):
-    """Create the check run, or update the one of this script that already exists on the commit. Returns "created" or "updated".
+def find_owned(gh, ctx, name, external):
+    """The newest check run on the commit with this fixed name, this fixed external id and the github-actions app, or None.
 
-    A rerun of the review finds the check run of the first attempt by its name, its fixed external id and the github-actions app, and
-    updates it, so the list of checks shows one entry per name. A check run of another app with the same name is never touched.
+    The external id is a fixed label that this script stores on each check run it makes, so that a later run finds its own check runs
+    and never one of another app that has the same name. A list that cannot be read gives None.
+    """
+    try:
+        query = urllib.parse.quote(name, safe="")
+        listing = gh.api(f"repos/{ctx['repository']}/commits/{ctx['head_sha']}/check-runs?check_name={query}&per_page=100") or {}
+    except ApiError:
+        return None
+    owned = [
+        item for item in listing.get("check_runs", [])
+        if isinstance(item, dict) and type(item.get("id")) is int and item.get("name") == name
+        and item.get("external_id") == external and (item.get("app") or {}).get("slug") == GITHUB_ACTIONS_APP_SLUG
+    ]
+    return max(owned, key=lambda item: item["id"]) if owned else None
+
+
+def publish(gh, ctx, run, only_if_exists=False):
+    """Create the check run, or update the one of this script that already exists on the commit.
+
+    Returns "created", "updated" or, with `only_if_exists` and no check run of this script on the commit, None. A rerun of the review
+    finds the check run of the first attempt and updates it, so the list of checks shows one entry per name.
     """
     repo, sha = ctx["repository"], ctx["head_sha"]
     body = {
@@ -440,23 +506,13 @@ def publish(gh, ctx, run):
         "details_url": ctx["run_url"],
         "output": run["output"],
     }
-    existing = None
-    try:
-        query = urllib.parse.quote(run["name"], safe="")
-        listing = gh.api(f"repos/{repo}/commits/{sha}/check-runs?check_name={query}&per_page=100") or {}
-        owned = [
-            item for item in listing.get("check_runs", [])
-            if isinstance(item, dict) and type(item.get("id")) is int and item.get("name") == run["name"]
-            and item.get("external_id") == run["external_id"] and (item.get("app") or {}).get("slug") == GITHUB_ACTIONS_APP_SLUG
-        ]
-        if owned:
-            existing = max(owned, key=lambda item: item["id"])["id"]
-    except ApiError:
-        existing = None  # the list could not be read: make a new check run; the list shows the newest of a name
+    existing = find_owned(gh, ctx, run["name"], run["external_id"])
     if existing is not None:
         patch = {key: value for key, value in body.items() if key != "name"}
-        gh.api(f"repos/{repo}/check-runs/{existing}", method="PATCH", payload=patch)
+        gh.api(f"repos/{repo}/check-runs/{existing['id']}", method="PATCH", payload=patch)
         return "updated"
+    if only_if_exists:
+        return None
     body["head_sha"] = sha
     gh.api(f"repos/{repo}/check-runs", method="POST", payload=body)
     return "created"
@@ -474,6 +530,17 @@ def write_job_summary(path, ctx, lines):
         handle.write("\n".join(head + lines) + "\n")
 
 
+def one_line(text, cap=300):
+    """Fold white space (new lines too) so that text from a command cannot add a workflow command line."""
+    return " ".join(str(text).split())[:cap]
+
+
+def is_rate_limit(err):
+    """A 403 that GitHub sends for a rate limit (primary or secondary), not for a missing permission."""
+    text = str(err).lower()
+    return any(word in text for word in ("rate limit", "retry-after", "retry after", "abuse"))
+
+
 def run(environ, gh):
     """Do the work. Returns the exit code; raises ConfigError for a wiring fault."""
     summary_path = environ.get("GITHUB_STEP_SUMMARY", "")
@@ -482,38 +549,65 @@ def run(environ, gh):
     except Skip as skip:
         print(f"::notice title=EIP check runs::{skip}")
         return 0
+    stale = []      # runs that only update a check run of an earlier run, when one exists
     try:
-        record = parse_record(read_record_bytes(ctx["summary_dir"]))
+        record = parse_record(read_record_bytes(ctx["summary_dir"]), ctx["head_sha"], ctx["run_id"])
+        if record["enabled"] and not any(c[0] in CHECKS for c in record["checks"]):
+            raise Unusable("no-checks")
     except Unusable as bad:
-        runs = [build_failure_run(bad.code, ctx["run_url"])]
         record = None
+        runs = [build_failure_run(bad.code, ctx["run_url"])]
+        stale = [build_stale_run(check_id, ctx["run_url"]) for check_id in CHECKS]
     else:
+        # A usable record closes the failure of an earlier run that could not decide.
+        stale = [build_recovered_run(ctx["run_url"])]
         if not record["enabled"]:
             print("::notice title=EIP check runs::report.checkRuns.enabled is off in the policy, so no check run was made.")
-            write_job_summary(summary_path, ctx, ["The policy key `report.checkRuns.enabled` is off, so no check run was made."])
-            return 0
-        runs = [
-            build_check_run(check_id, mode, result, reason, record["overridden"], ctx["run_url"])
-            for check_id, mode, result, reason in record["checks"]
-        ]
-        if not runs:
-            runs = [build_failure_run("no-checks", ctx["run_url"])]
+            runs = []
+        else:
+            runs = [
+                build_check_run(check_id, mode, result, reason, record["overridden"], ctx["run_url"], ctx["event"])
+                for check_id, mode, result, reason in record["checks"]
+            ]
     rows, failed = ["| Check run | Result |", "|-----------|--------|"], 0
-    for item in runs:
-        try:
-            action = publish(gh, ctx, item)
-        except ApiError as err:
-            if err.status == 403:
-                print("::notice title=EIP check runs::the run token cannot write check runs here (a read-only token, as on a fork or a Dependabot pull request), so none was made.")
-                return 0
-            print(f"::error title=EIP check runs::could not publish '{item['name']}': {err}")
-            failed += 1
-            continue
-        print(f"{action} check run '{item['name']}': {item['conclusion']}")
-        rows.append(f"| {item['name']} | {item['label']} ({item['conclusion']}) |")
+    try:
+        for item in runs:
+            try:
+                action = publish(gh, ctx, item)
+            except ApiError as err:
+                if err.status == 403 and not is_rate_limit(err):
+                    raise
+                print(f"::error title=EIP check runs::could not publish '{item['name']}': {one_line(err)}")
+                failed += 1
+                continue
+            print(f"{action} check run '{item['name']}': {item['conclusion']}")
+            rows.append(f"| {item['name']} | {item['label']} ({item['conclusion']}) |")
+        for item in stale:
+            if record is not None and item["name"] == AGGREGATE_NAME:
+                existing = find_owned(gh, ctx, item["name"], item["external_id"])
+                if existing is None or existing.get("conclusion") == "success":
+                    continue
+            try:
+                action = publish(gh, ctx, item, only_if_exists=True)
+            except ApiError as err:
+                if err.status == 403 and not is_rate_limit(err):
+                    raise
+                print(f"::error title=EIP check runs::could not update '{item['name']}': {one_line(err)}")
+                failed += 1
+                continue
+            if action:
+                print(f"{action} the earlier check run '{item['name']}': {item['conclusion']}")
+                rows.append(f"| {item['name']} (earlier) | {item['label']} ({item['conclusion']}) |")
+    except ApiError as err:
+        print("::warning title=EIP check runs::the run token cannot write check runs here (HTTP 403). This is a read-only token, as on a fork or a Dependabot pull request, or the caller job lacks checks: write. No check run was made, so a required per-check check run waits for ever on this pull request.")
+        write_job_summary(summary_path, ctx, ["The run token cannot write check runs here (HTTP 403): no check run was made. A required per-check check run waits for ever on this pull request. See the caller job's permissions."])
+        return 0
     if record is not None and record["unknown"]:
         print(f"::notice title=EIP check runs::{record['unknown']} pre-merge check(s) in the run summary have an id this version does not know; no check run was made for them.")
-    write_job_summary(summary_path, ctx, rows)
+    if record is not None and not record["enabled"]:
+        write_job_summary(summary_path, ctx, ["The policy key `report.checkRuns.enabled` is off, so no check run was made."])
+    else:
+        write_job_summary(summary_path, ctx, rows)
     return 1 if failed else 0
 
 

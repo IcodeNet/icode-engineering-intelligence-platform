@@ -922,7 +922,8 @@ jobs:
           EIP_BASE_POLICY_PATH: ${{ runner.temp }}/eip-repo/review-host/policy/policy.yml
           EIP_HOST_DLL: ${{ runner.temp }}/eip-repo/review-host/publish/ReviewHost.dll
           EIP_HOST_BIN: ${{ inputs.eip-version != '' && format('{0}/eip-host/ReviewHost', runner.temp) || '' }}
-          EIP_OUTPUT: ${{ github.workspace }}/.eip-out
+          # Outside the checkout, so that no file the pull request commits can stand in for what the host writes (see the copy step below).
+          EIP_OUTPUT: ${{ runner.temp }}/eip-out
           EIP_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           EIP_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           # Empty unless use-baseline found a default-branch baseline; the path is outside the checkout.
@@ -998,12 +999,17 @@ jobs:
       - name: Copy Review Host artefacts to workspace root
         if: ${{ inputs.eip-ref != '' && always() }}
         shell: bash
+        env:
+          EIP_OUT_DIR: ${{ runner.temp }}/eip-out
         run: |
+          # The checkout is the pull request's, so a file of the same name may have been committed. It is removed first: what the upload
+          # steps find in the workspace root is then only what the Review Host wrote (a host that did not run leaves nothing to upload).
           for f in findings.json report.md results.sarif routing.json run-summary.json dashboard-record.json; do
-            if [[ -f ".eip-out/${f}" ]]; then
-              cp ".eip-out/${f}" "${f}"
+            rm -rf -- "${f}"
+            if [[ -f "${EIP_OUT_DIR}/${f}" && ! -L "${EIP_OUT_DIR}/${f}" ]]; then
+              cp -- "${EIP_OUT_DIR}/${f}" "${f}"
             else
-              echo "::warning::.eip-out/${f} was not written by the Review Host."
+              echo "::warning::${f} was not written by the Review Host."
             fi
           done
 
@@ -1015,10 +1021,12 @@ jobs:
         id: summary
         if: ${{ inputs.eip-ref != '' && always() }}
         shell: bash
+        env:
+          EIP_OUT_DIR: ${{ runner.temp }}/eip-out
         run: |
           set -euo pipefail
-          f=.eip-out/run-summary.json
-          [[ -s "${f}" ]] || f=run-summary.json
+          # Only the file the host wrote outside the checkout is read; a file of the pull request's checkout never feeds an output.
+          f="${EIP_OUT_DIR}/run-summary.json"
           if [[ -s "${f}" ]] && jq -e . "${f}" > /dev/null 2>&1; then
             {
               echo "gate-passed=$(jq -r 'if .GatePassed == null then "" else (.GatePassed | tostring) end' "${f}")"
@@ -1054,6 +1062,13 @@ jobs:
           EIP_ADVISORY_ONLY: ${{ inputs.advisory-only }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python -I .eip-repo/.github/scripts/eip-bootstrap-review.py
+
+      # The bootstrap engine writes only findings.json and report.md. Any other report file in the workspace root came from the pull
+      # request's checkout and must not be uploaded as an artefact of this run.
+      - name: Remove report files that the bootstrap engine does not write
+        if: ${{ inputs.engine == 'bootstrap' && always() }}
+        shell: bash
+        run: rm -rf -- routing.json run-summary.json dashboard-record.json results.sarif
 
       # --- Artefacts & PR comment ---
       # upload artefacts even when job fails (so failed runs still leave findings/report for inspection)
@@ -1300,7 +1315,7 @@ jobs:
           EIP_SS_BASELINE_FOUND: ${{ steps.baseline.outputs.path != '' }}
           EIP_SS_ORG_POLICY_REPO: ${{ inputs.org-policy-repo }}
           EIP_SS_ORG_POLICY_SOURCE: ${{ steps.orgpolicy.outputs.source }}
-          EIP_SS_RUN_SUMMARY_PATH: ${{ github.workspace }}/.eip-out/run-summary.json
+          EIP_SS_RUN_SUMMARY_PATH: ${{ runner.temp }}/eip-out/run-summary.json
           # Names of the providers whose key is set (see the Run Review Host step); never a value.
           EIP_SS_AI_KEYS: ${{ steps.runhost.outputs.ai-keys }}
           EIP_SS_MD_PATH: ${{ runner.temp }}/eip-setup-status/setup-status.md

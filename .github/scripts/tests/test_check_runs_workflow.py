@@ -134,11 +134,13 @@ class CallerJobTests(unittest.TestCase):
     def test_permissions_are_the_two_scopes_of_the_called_job(self):
         self.assertEqual(self.job["permissions"], JOB["permissions"])
 
-    def test_it_runs_after_the_review_and_not_for_a_cancelled_or_skipped_review(self):
+    def test_it_runs_after_the_review_also_when_it_was_cancelled_but_not_when_it_was_skipped(self):
         self.assertEqual(self.job["needs"], "eip")
         cond = " ".join(self.job["if"].split())
-        for part in ("always()", "needs.eip.result != 'cancelled'", "needs.eip.result != 'skipped'"):
+        for part in ("always()", "needs.eip.result != 'skipped'"):
             self.assertIn(part, cond)
+        # A cancelled review leaves no record; the job must still run so that earlier results are set to failure.
+        self.assertNotIn("cancelled", cond)
 
     def test_it_calls_the_workflow_with_known_inputs(self):
         self.assertRegex(self.job["uses"], rf"^{EIP_REPO}/\.github/workflows/eip-check-runs\.yml@EIP_REF$")
@@ -147,6 +149,51 @@ class CallerJobTests(unittest.TestCase):
             self.assertIn(key, inputs)
         self.assertEqual(self.job["with"]["eip-ref"], "EIP_REF")
         self.assertEqual(self.job["with"]["artifact-prefix"], "eip")
+
+
+class ReviewWorkflowOutputLocationTests(unittest.TestCase):
+    """Nothing that the pull request's checkout holds can be uploaded as a review artefact or feed a workflow output."""
+
+    REVIEW = (ROOT / ".github/workflows/eip-pr-review.yml").read_text()
+    DOC = yaml.safe_load(REVIEW)
+    STEPS = DOC["jobs"]["review"]["steps"] if "review" in DOC["jobs"] else next(iter(DOC["jobs"].values()))["steps"]
+
+    def step(self, name):
+        return next(s for s in self.STEPS if s.get("name") == name)
+
+    def test_the_host_writes_outside_the_checkout(self):
+        env = self.step("Run Review Host")["env"]
+        self.assertEqual(env["EIP_OUTPUT"], "${{ runner.temp }}/eip-out")
+        self.assertNotIn(".eip-out", self.REVIEW.replace("# ", ""))
+
+    def test_the_copy_step_removes_checkout_files_before_copying_from_the_output_folder(self):
+        step = self.step("Copy Review Host artefacts to workspace root")
+        run = step["run"]
+        self.assertLess(run.index('rm -rf -- "${f}"'), run.index("cp --"))
+        self.assertEqual(step["env"]["EIP_OUT_DIR"], "${{ runner.temp }}/eip-out")
+        for name in ("findings.json", "report.md", "results.sarif", "routing.json", "run-summary.json", "dashboard-record.json"):
+            self.assertIn(name, run)
+
+    def test_the_workflow_outputs_never_read_a_file_of_the_checkout(self):
+        run = self.step("Expose run summary as workflow outputs")["run"]
+        self.assertIn('f="${EIP_OUT_DIR}/run-summary.json"', run)
+        self.assertNotIn("|| f=run-summary.json", run)
+
+    def test_the_bootstrap_engine_removes_the_report_files_it_does_not_write(self):
+        step = self.step("Remove report files that the bootstrap engine does not write")
+        for name in ("routing.json", "run-summary.json", "dashboard-record.json", "results.sarif"):
+            self.assertIn(name, step["run"])
+        names = [s.get("name") for s in self.STEPS]
+        self.assertLess(names.index("Run bootstrap deterministic checks"), names.index(step["name"]))
+        self.assertLess(names.index(step["name"]), names.index("Upload findings artifact"))
+
+    def test_every_upload_comes_after_the_copy_step(self):
+        names = [s.get("name") for s in self.STEPS]
+        copy = names.index("Copy Review Host artefacts to workspace root")
+        for index, step in enumerate(self.STEPS):
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@") and step["with"]["path"] in (
+                    "findings.json", "report.md", "routing.json", "run-summary.json", "dashboard-record.json", "results.sarif"):
+                self.assertGreater(index, copy, step["name"])
 
 
 if __name__ == "__main__":

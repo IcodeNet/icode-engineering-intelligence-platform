@@ -199,7 +199,7 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("inputs.eip-ref != ''", step["if"])
         self.assertTrue(step["env"]["EIP_SS_MD_PATH"].startswith("${{ runner.temp }}/"))
         self.assertTrue(step["env"]["EIP_SS_JSON_PATH"].startswith("${{ runner.temp }}/"))
-        self.assertEqual(step["env"]["EIP_SS_RUN_SUMMARY_PATH"], "${{ github.workspace }}/.eip-out/run-summary.json")
+        self.assertEqual(step["env"]["EIP_SS_RUN_SUMMARY_PATH"], "${{ runner.temp }}/eip-out/run-summary.json")
         self.assertIn("runner.temp", self.STEPS["Upload Setup status artifact"]["with"]["path"])
 
     def test_ai_keys_output_holds_provider_names_only(self):

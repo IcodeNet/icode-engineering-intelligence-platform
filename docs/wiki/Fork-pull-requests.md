@@ -23,7 +23,7 @@ The [one-pull-request override](Policy-cookbook.md#override-a-check-for-one-pull
 
 The opt-in workflow `eip-check-runs.yml` makes one check run per [pre-merge check](Policy-cookbook.md#pre-merge-checks) ([the details](../cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml)). Making a check run needs `checks: write`, which a fork pull request's read-only token does not have, and EIP does not use `pull_request_target` to get it. So for a fork pull request:
 
-- the job does not run, and no check run is made;
+- the job does not run, and no check run is made (a Dependabot pull request is the same: its token is read-only, the job ends with a warning and no check run is made);
 - the review's own check, **EIP deterministic review**, still runs and still gates;
 - a ruleset that requires a per-check check run such as **EIP pre-merge: PR title** would wait for ever on a fork pull request. In a repository that takes fork pull requests, require the EIP check and do not require a per-check one.
 
