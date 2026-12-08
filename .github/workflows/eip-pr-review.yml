@@ -807,17 +807,99 @@ jobs:
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
         run: bash "${EIP_SCRIPT}" validate
 
-      # Downloads only artefacts of the current run (no token input, so no other run or repository is read).
-      # A pattern that matches two or more artefacts extracts each into <path>/<artefact name>/, and one that matches a single
-      # artefact extracts it straight into <path>; prepare-ingest.sh finish moves that one into its folder. An artefact that
-      # does not exist matches nothing and does not fail the step. The action extracts the zip as plain files; the next step removes any symbolic link.
-      - name: Download ingest artefacts
-        id: ingestdownload
-        if: ${{ steps.ingestnames.outcome == 'success' }}
+      # Downloads only artefacts of the current run (no token input, so no other run or repository is read). Each name is
+      # downloaded on its own, by name, into <path>/<artefact name>/, so the layout never depends on how many artefacts
+      # exist. validate writes the names as name1 to name10 (at most 10); an artefact that does not exist fails only its own
+      # step, which continues, and the Review Host then reports <name>.ingest-incomplete for a gating source. The action
+      # extracts the zip as plain files; the next step removes any symbolic link.
+      - name: Download ingest artefact 1
+        id: ingestdownload1
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name1 != '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ steps.ingestnames.outputs.pattern }}
-          path: ${{ runner.temp }}/eip-ingest
+          name: ${{ steps.ingestnames.outputs.name1 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name1 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 2
+        id: ingestdownload2
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name2 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name2 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name2 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 3
+        id: ingestdownload3
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name3 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name3 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name3 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 4
+        id: ingestdownload4
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name4 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name4 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name4 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 5
+        id: ingestdownload5
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name5 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name5 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name5 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 6
+        id: ingestdownload6
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name6 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name6 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name6 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 7
+        id: ingestdownload7
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name7 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name7 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name7 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 8
+        id: ingestdownload8
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name8 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name8 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name8 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 9
+        id: ingestdownload9
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name9 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name9 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name9 }}
+        continue-on-error: true
+
+      - name: Download ingest artefact 10
+        id: ingestdownload10
+        if: ${{ steps.ingestnames.outcome == 'success' && steps.ingestnames.outputs.name10 != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.ingestnames.outputs.name10 }}
+          path: ${{ runner.temp }}/eip-ingest/${{ steps.ingestnames.outputs.name10 }}
         continue-on-error: true
 
       - name: Check ingest artefacts
@@ -826,7 +908,6 @@ jobs:
         shell: bash
         env:
           EIP_INGEST_NAMES: ${{ steps.ingestnames.outputs.names }}
-          EIP_INGEST_DOWNLOAD_OUTCOME: ${{ steps.ingestdownload.outcome }}
           EIP_INGEST_DIR: ${{ runner.temp }}/eip-ingest
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
         run: bash "${EIP_SCRIPT}" finish
