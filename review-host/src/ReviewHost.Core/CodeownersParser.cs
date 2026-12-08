@@ -82,7 +82,9 @@ public static class CodeownersParser
             List<SuggestedReviewer>? lastMatch = null;
             foreach (var (pattern, ruleOwners) in rules)
             {
-                if (Matches(pattern, relativePath))
+                // A folder rule (`src/`) owns everything under it; the matcher alone reads it as a name with an empty last part.
+                var effective = pattern.EndsWith('/') ? pattern.TrimStart('/') + "**" : pattern.TrimStart('/');
+                if (Matches(effective, relativePath))
                     lastMatch = ruleOwners;
             }
             if (lastMatch != null)

@@ -1229,9 +1229,9 @@ public static class PolicyLoader
         var rawUsers = GetList(map, "allowedUsers") ?? new List<object>();
         for (var i = 0; i < rawUsers.Count; i++)
         {
-            if (i >= PrHygieneLimits.MaxOverrideAllowedUsers)
+            if (users.Count >= PrHygieneLimits.MaxOverrideAllowedUsers)
             {
-                warnings.Add($"prHygiene.overrides.allowedUsers: more than {PrHygieneLimits.MaxOverrideAllowedUsers} logins; the entries from number {PrHygieneLimits.MaxOverrideAllowedUsers + 1} onward are ignored");
+                warnings.Add($"prHygiene.overrides.allowedUsers: more than {PrHygieneLimits.MaxOverrideAllowedUsers} logins; the later entries are ignored");
                 break;
             }
             var login = rawUsers[i]?.ToString() ?? "";
