@@ -1,7 +1,7 @@
 # iCode Engineering Intelligence Platform (EIP)
 
 <p align="center">
-  <img src="docs/images/eip-tower.svg" width="760" alt="EIP as a tower: a head in profile at the top, human at the front and a network of neurons at the back, above four floors of rooms for checks, gates, repositories and reports. Signals travel from EIP to every room and back.">
+  <img src="docs/images/eip-tower.svg" width="760" alt="EIP as a tower: iCode's AI head at the top, a face of light and circuitry, above four floors of rooms for checks, gates, repositories and reports. Signals travel from EIP to every room and back.">
 </p>
 
 The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering quality and governance system.
