@@ -85,7 +85,7 @@ Boolean text that is not a boolean is reported as described under [Booleans](#bo
 
 ## Architecture boundaries
 
-`fromPrefix` selects changed files by whole path segments, case-insensitively. `architecture.matchMode` chooses how a reference to `toPrefix` is found.
+`fromPrefix` selects changed files by whole path segments, case-insensitively. Older names still work for the same keys: `fromPathPrefix` or `from` for `fromPrefix`, and `forbiddenTextPattern` or `to` for `toPrefix`. When an entry has more than one of them, the first in that order wins (`fromPathPrefix`, then `fromPrefix`, then `from`; `toPrefix`, then `forbiddenTextPattern`, then `to`). Use `fromPrefix` and `toPrefix` in new policies. `architecture.matchMode` chooses how a reference to `toPrefix` is found.
 
 - `substring` (the default): a file is flagged when its content contains the exact, case-sensitive `toPrefix` text anywhere, comments and strings included. The finding has no line number.
 - `imports`: the import statements of C#, TypeScript, JavaScript, Python and Java files are read, and an import on an added line that names `toPrefix` is flagged at that line. Comments and string literals that are not import specifiers are ignored. Files of other languages are checked as text, as in `substring` mode.
@@ -144,6 +144,8 @@ crossRepo:
     - fromPrefix: src/ui
       toPrefix: acme-payments-internal
 ```
+
+`fromLayer` and `toLayer` are older names for `fromPrefix` and `toPrefix` in `crossRepo.forbiddenCrossings`, and still work; when an entry has both, `fromPrefix` and `toPrefix` win. Use `fromPrefix` and `toPrefix` in new policies.
 
 ## Exclude paths
 
