@@ -344,7 +344,7 @@ public class TemplatesDriftTests : IDisposable
         Assert.Empty(TemplateDrift.Findings(summary, [], pullRequestRun: true, defaultBranchRun: false));
         var finding = Assert.Single(TemplateDrift.Findings(summary, [], pullRequestRun: false, defaultBranchRun: true));
         Assert.Equal((TemplateDrift.MissingId, BugPath, Severity.Info, true), (finding.Id, finding.File, finding.Severity, finding.Advisory));
-        Assert.Equal("The file .github/ISSUE_TEMPLATE/bug.yml, which the templates policy section manages, is missing. Tick \"Write the PR template and issue forms\" in the controls issue to add it.", finding.Message);
+        Assert.Equal("The file .github/ISSUE_TEMPLATE/bug.yml, which the templates policy section manages, is missing. Tick \"Write the PR template and issue forms\" in the controls issue to add it, or, without a controls issue, run ReviewHost --render-templates and add the file through a pull request.", finding.Message);
     }
 
     [Fact]

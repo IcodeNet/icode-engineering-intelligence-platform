@@ -748,6 +748,9 @@ TEMPLATE_REASON_WORDS = {
     "too-large": "the file is over 512 KB",
     "no-required-section": "the repository's own template has no required section"}
 BOX = 'Write the PR template and issue forms'
+# Why the repository's own template is Drifted, by the reason code the review records.
+OWN_FILE_DRIFT_WORDS = {"no-required-section": "has no required section (`no-required-section`)",
+                        "too-large": "is over 512 KB (`too-large`)"}
 
 
 def _template_fix(setup, policy_files, own_files):
@@ -779,7 +782,7 @@ def _check_templates(setup, days):
         words = ["`%s` %s" % (f["path"], "is missing" if f["status"] == "Missing" else "differs from the policy")
                  for f in policy_files]
         words += ["the repository's own template `%s` %s" % (f["path"], "is missing" if f["status"] == "Missing"
-                                                              else "has no required section or is too large")
+                                                              else OWN_FILE_DRIFT_WORDS.get(f["reason"], "differs"))
                   for f in own_files]
         head = "the files that the `templates` policy section manages differ from it" + (
             ": " + ", ".join(words) if words else "")

@@ -40,6 +40,42 @@ jobs:
       - name: Build
         run: dotnet build review-host/ReviewHost.slnx -c Release --no-restore
 
+      # The controls box "Write the PR template and issue forms" runs the prebuilt Review Host with these variables
+      # (eip-dashboard-controls.yml, step "Render the PR template and issue forms"): an empty environment, the repository
+      # policy from a folder outside any checkout, EIP_POLICY_SOURCE=base and the organisation layer as a JSON file, or
+      # EIP_ORG_POLICY_PATH empty when there is none. This step runs the freshly built Review Host with the same variables.
+      # Two things differ: PATH (and DOTNET_ROOT) is passed so that dotnet is found, and the launcher is
+      # `dotnet ReviewHost.dll` instead of the self-contained binary of a release.
+      - name: Render templates with the controls workflow's environment
+        if: ${{ !cancelled() }}
+        env:
+          WORK: ${{ runner.temp }}/render-templates-check
+        run: |
+          set -euo pipefail
+          dll="$(find review-host/src/ReviewHost/bin/Release -name ReviewHost.dll | head -n 1)"
+          [[ -n "${dll}" ]] || { echo "::error::ReviewHost.dll was not built"; exit 1; }
+          rm -rf "${WORK}"
+          mkdir -p "${WORK}/workspace" "${WORK}/home"
+          printf 'templates:\n  pullRequest:\n    source: policy\n  issueForms:\n    enabled: true\n' > "${WORK}/workspace/policy.yml"
+          printf '{"locked": [], "templates": {"areas": {"web": ["src/**"]}}}' > "${WORK}/org-policy.json"
+          pass_through=(PATH="${PATH}")
+          [[ -z "${DOTNET_ROOT:-}" ]] || pass_through+=(DOTNET_ROOT="${DOTNET_ROOT}")
+          for org in "" "${WORK}/org-policy.json"; do
+            out="${WORK}/out-plain"; [[ -z "${org}" ]] || out="${WORK}/out-org"
+            mkdir -p "${out}"
+            env -i "${pass_through[@]}" HOME="${WORK}/home" TMPDIR="${WORK}/home" \
+              DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+              GITHUB_WORKSPACE="${WORK}/workspace" EIP_POLICY_PATH="${WORK}/workspace/policy.yml" \
+              EIP_POLICY_SOURCE=base EIP_BASE_POLICY_PATH="${PWD}/review-host/policy/policy.yml" \
+              EIP_ORG_POLICY_PATH="${org}" EIP_ADVISORY_ONLY=false \
+              dotnet "${dll}" --render-templates "${out}"
+            for file in .github/pull_request_template.md .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/feature.yml .github/ISSUE_TEMPLATE/chore.yml; do
+              [[ -s "${out}/${file}" ]] || { echo "::error::${file} was not written (organisation layer: '${org}')"; exit 1; }
+            done
+          done
+          grep -q "web" "${WORK}/out-org/.github/ISSUE_TEMPLATE/bug.yml" || { echo "::error::the organisation layer's area is missing from the bug form"; exit 1; }
+          ! grep -q "web" "${WORK}/out-plain/.github/ISSUE_TEMPLATE/bug.yml" || { echo "::error::the area appears without the organisation layer"; exit 1; }
+
       - name: Golden drift check
         if: ${{ !cancelled() }}
         run: >

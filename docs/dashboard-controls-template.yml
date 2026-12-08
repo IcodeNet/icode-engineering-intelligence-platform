@@ -36,5 +36,6 @@ jobs:
       # review-workflow: .github/workflows/eip-review.yml
       # dashboard-workflow: .github/workflows/eip-dashboard-issue.yml
       # Optional, to offer the "Write the PR template and issue forms" box: the release tag whose commit is the <sha>
-      # above (the box opens a pull request with the PR template and issue forms that your policy describes):
-      # eip-version: v1.9.0
+      # above (the box opens a pull request with the PR template and issue forms that your policy describes). Use a release
+      # from the first release after 1.9.0 (or any release after it): earlier releases have neither this input nor ReviewHost --render-templates.
+      # eip-version: <release tag>
