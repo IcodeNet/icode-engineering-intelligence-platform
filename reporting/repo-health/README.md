@@ -35,7 +35,7 @@ The reusable workflow ships in EIP 1.7.0; the delivery flow, blockages, quality 
 
 2. Pin the release. Open the [Releases page](https://github.com/IcodeNet/icode-engineering-intelligence-platform/releases), take the tag of the latest release (for example `v1.10.0`), and get its commit SHA:
 
-       gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.9.0 --jq .object.sha
+       gh api repos/IcodeNet/icode-engineering-intelligence-platform/git/ref/tags/v1.10.0 --jq .object.sha
 
    EIP release tags point straight at their commit, so this prints the 40-character commit SHA. Put that SHA in place of both `<sha>` (after `@` on the `uses:` line and in `eip-ref`), and, when you pin a later release than the one in the comment, put its tag in the comment. Both `<sha>` values must be the same.
 3. Commit and push to the default branch.

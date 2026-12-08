@@ -21,7 +21,7 @@ jobs:
   recheck-command:
     name: EIP recheck command
     if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/eip recheck') }}
-    # The v1.9.0 in the comment below is the placeholder pin. Use a release that ships this workflow: needs 1.10.0 or later: 1.9.0 has no eip-recheck-command.yml.
+    # The v1.10.0 in the comment below names the release of the placeholder pin. Use 1.10.0 or later: 1.9.0 has no eip-recheck-command.yml.
     uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-recheck-command.yml@0123456789abcdef0123456789abcdef01234567 # v1.10.0
     with:
       eip-ref: 0123456789abcdef0123456789abcdef01234567
