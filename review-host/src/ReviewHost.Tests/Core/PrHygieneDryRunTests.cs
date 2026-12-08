@@ -164,7 +164,7 @@ public class PrHygieneDryRunTests : IDisposable
         var (exit, output, _) = Try("prHygiene:\n  title: { enabled: true, minLength: 40, severity: Blocker }\n", "Short title", "");
 
         Assert.Equal(PolicyCommands.ExitWouldBlock, exit);
-        Assert.Contains("advisoryOnly set to false", output);
+        Assert.Contains("advisoryOnly is set to false", output);
     }
 
     [Fact]
