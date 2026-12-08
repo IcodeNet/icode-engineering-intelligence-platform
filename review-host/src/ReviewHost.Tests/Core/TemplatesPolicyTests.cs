@@ -409,7 +409,8 @@ public class TemplatesPolicyTests : IDisposable
         var config = Load($"templates:\n  pullRequest:\n    sections:\n      - heading: Testing\n        placeholder: '{placeholder}'\n");
 
         Assert.Null(Assert.Single(config.PullRequest.Sections).Placeholder);
-        Assert.Contains("templates.pullRequest.sections[0].placeholder: starts with '#', a code fence (``` or ~~~), '<' (an HTML block such as <pre>) or a checkbox ('- [ ]' or '1. [ ]'), so it would change the template's structure instead of being example text; ignored", config.Warnings);
+        var advice = placeholder.StartsWith('<') ? "; to keep it, write it without the leading '<', for example 'Describe the change'" : "";
+        Assert.Contains("templates.pullRequest.sections[0].placeholder: starts with '#', a code fence (``` or ~~~), '<' (an HTML block such as <pre>) or a checkbox ('- [ ]' or '1. [ ]'), so it would change the template's structure instead of being example text; ignored" + advice, config.Warnings);
     }
 
     [Theory]
