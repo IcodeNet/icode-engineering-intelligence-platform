@@ -31,7 +31,7 @@ on:
         default: eip
         type: string
       review-wrote-record:
-        description: "Whether the review job of this attempt wrote a run summary: true or false. Wire it as docs/workflow-template.yml shows (gate-passed of the review job is not empty). A rerun is a new attempt of the same run, and the artefact download can return the run summary of an earlier attempt; with false, no downloaded run summary is used and every check run of the commit is set to failure. Leave it empty only if you cannot wire it."
+        description: "Whether the review job of this attempt wrote a run summary: true or false. Wire it as docs/workflow-template.yml shows (gate-passed of the review job is not empty). A rerun is a new attempt of the same run, and the artefact download can return the run summary of an earlier attempt; with false, no downloaded run summary is used and every check run of the commit is set to failure. Leave it empty only if you cannot wire it: then a rerun whose review wrote no summary can reuse the result of an earlier attempt."
         required: false
         default: ""
         type: string

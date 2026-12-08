@@ -148,5 +148,5 @@ jobs:
   #   with:
   #     eip-ref: EIP_REF
   #     artifact-prefix: eip
-  #     # Empty when this attempt's review wrote no run summary (cancelled, failed early), so an earlier attempt's summary is never used.
+  #     # false when this attempt's review wrote no run summary (cancelled, failed early), so an earlier attempt's summary is never used.
   #     review-wrote-record: ${{ needs.eip.outputs.gate-passed != '' && 'true' || 'false' }}
