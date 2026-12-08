@@ -337,7 +337,7 @@ class BodyTests(unittest.TestCase):
         self.assertNotIn("[workflow run", html)
 
     def test_says_that_checks_arrive_later(self):
-        self.assertIn("No checks yet; they arrive in later steps.", body_for())
+        self.assertIn("No review records were given (the --records option)", body_for())
 
     def test_scores_are_explained_and_linked(self):
         body = body_for()

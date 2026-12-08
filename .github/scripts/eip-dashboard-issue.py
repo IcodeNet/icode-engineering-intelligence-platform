@@ -217,7 +217,7 @@ def _cell(text):
 
 
 def section_needs_you(build_line):
-    return ["## Needs you now", "", "No checks yet; they arrive in later steps.", "", build_line, ""]
+    return ["## Needs you now", "", "No review records were given (the --records option), so the checks of this section were not worked out. The workflow always gives them; this only happens in a run by hand.", "", build_line, ""]
 
 
 NOT_APPLICABLE_WHY = {

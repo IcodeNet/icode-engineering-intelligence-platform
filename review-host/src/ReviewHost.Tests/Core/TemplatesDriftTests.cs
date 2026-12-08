@@ -303,7 +303,7 @@ public class TemplatesDriftTests : IDisposable
     }
 
     [Fact]
-    public void TemplatesDrift_IsNotAdded_OnAMergeQueueRun_OrForTheRepositorysOwnFile_OrForAnotherLetterCase()
+    public void TemplatesDrift_IsNotAdded_OnAMergeQueueRun_OrForTheRepositorysOwnFile()
     {
         var config = Config();
         var summary = TemplateDrift.Check(config, new FakeReader(Rendered(config)));
@@ -311,7 +311,43 @@ public class TemplatesDriftTests : IDisposable
 
         Assert.Empty(TemplateDrift.Findings(summary, [PrPath], pullRequestRun: false, defaultBranchRun: false));
         Assert.Empty(TemplateDrift.Findings(repoFile, [PrPath], pullRequestRun: true, defaultBranchRun: false));
-        Assert.Empty(TemplateDrift.Findings(summary, [".GITHUB/PULL_REQUEST_TEMPLATE.md"], pullRequestRun: true, defaultBranchRun: false));
+    }
+
+    [Fact]
+    public void TemplatesDrift_IsNotAdded_WhenTheFileIsMissingOrDriftedAtTheBase_SoASyncPullRequestPasses()
+    {
+        var config = Config();
+        var files = Rendered(config);
+        files.Remove(BugPath);
+        files[PrPath] = new BaseFileResult(BaseFileStatus.Read, "## Something else\n");
+        var summary = TemplateDrift.Check(config, new FakeReader(files));
+        Assert.Equal(TemplateDriftStatus.Missing, summary.Files.Single(f => f.Path == BugPath).Status);
+        Assert.Equal(TemplateDriftStatus.Drifted, summary.Files.Single(f => f.Path == PrPath).Status);
+
+        Assert.Empty(TemplateDrift.Findings(summary, [PrPath, BugPath], pullRequestRun: true, defaultBranchRun: false));
+    }
+
+    [Fact]
+    public void TemplatesDrift_IsNotAdded_WhenAnAlreadyDriftedFileIsChangedFurther_TheRecordsStillSayDrifted()
+    {
+        // Documented limit: the run does not compare the pull request's content with the rendering.
+        var config = Config();
+        var files = Rendered(config);
+        files[PrPath] = new BaseFileResult(BaseFileStatus.Read, "## Something else\n");
+        var summary = TemplateDrift.Check(config, new FakeReader(files));
+
+        Assert.Empty(TemplateDrift.Findings(summary, [PrPath], pullRequestRun: true, defaultBranchRun: false));
+        Assert.Equal(TemplateDriftStatus.Drifted, summary.Status);
+    }
+
+    [Fact]
+    public void TemplatesDrift_IsAdded_WhenThePullRequestChangesTheFileInAnotherLetterCase()
+    {
+        var config = Config();
+        var summary = TemplateDrift.Check(config, new FakeReader(Rendered(config)));
+
+        var finding = Assert.Single(TemplateDrift.Findings(summary, [".github/PULL_REQUEST_TEMPLATE.md"], pullRequestRun: true, defaultBranchRun: false));
+        Assert.Equal((TemplateDrift.DriftId, PrPath), (finding.Id, finding.File));
     }
 
     [Fact]
