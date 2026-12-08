@@ -908,6 +908,9 @@ jobs:
         shell: bash
         env:
           EIP_INGEST_NAMES: ${{ steps.ingestnames.outputs.names }}
+          # The outcome of each download step, in the order of the names: a step that did not succeed (an error after some files
+          # were written, such as a digest mismatch) has its folder removed, so a partial download is never read.
+          EIP_INGEST_OUTCOMES: ${{ steps.ingestdownload1.outcome }},${{ steps.ingestdownload2.outcome }},${{ steps.ingestdownload3.outcome }},${{ steps.ingestdownload4.outcome }},${{ steps.ingestdownload5.outcome }},${{ steps.ingestdownload6.outcome }},${{ steps.ingestdownload7.outcome }},${{ steps.ingestdownload8.outcome }},${{ steps.ingestdownload9.outcome }},${{ steps.ingestdownload10.outcome }}
           EIP_INGEST_DIR: ${{ runner.temp }}/eip-ingest
           EIP_SCRIPT: ${{ runner.temp }}/eip-repo/.github/scripts/prepare-ingest.sh
         run: bash "${EIP_SCRIPT}" finish

@@ -14,6 +14,8 @@
 # Environment:
 #   EIP_INGEST_ARTIFACTS   comma-separated artefact names (validate)
 #   EIP_INGEST_NAMES       the names written by validate (finish)
+#   EIP_INGEST_OUTCOMES    the outcome of each download step, comma-separated in the order of the names (finish); a folder whose
+#                          download did not end with "success" is removed, so a partial download is never read
 #   EIP_INGEST_DIR         directory the artefacts are downloaded to; outside the checkout
 #   GITHUB_WORKSPACE       the checkout (required); EIP_INGEST_DIR must not lie inside it
 #   RUNNER_TEMP            when set, EIP_INGEST_DIR must lie under it
@@ -117,8 +119,17 @@ case "${mode}" in
       find "${dir}" -type l -exec rm -f -- {} +
     fi
     IFS=',' read -r -a names <<< "${joined}"
+    IFS=',' read -r -a outcomes <<< "${EIP_INGEST_OUTCOMES-}"
+    index=0
     for name in "${names[@]+"${names[@]}"}"; do
+      outcome="${outcomes[${index}]-}"
+      index=$((index + 1))
       [[ -n "${name}" ]] || continue
+      # Without EIP_INGEST_OUTCOMES (a run by hand) no outcome is checked.
+      if [[ -n "${EIP_INGEST_OUTCOMES+set}" && "${outcome}" != "success" && -d "${dir}/${name}" ]]; then
+        echo "::warning title=ingest artefact not used::The download of '${name}' did not succeed (${outcome:-no outcome}), so any files it left were removed and not read."
+        rm -rf -- "${dir:?}/${name:?}"
+      fi
       count=0
       [[ -d "${dir}/${name}" ]] && count="$(find "${dir}/${name}" -type f | wc -l | tr -d ' ')"
       if [[ "${count}" != "0" ]]; then
