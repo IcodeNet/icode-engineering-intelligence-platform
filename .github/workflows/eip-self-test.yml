@@ -115,6 +115,7 @@ jobs:
     with:
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       artifact-prefix: eip-self-test
+      review-wrote-record: ${{ needs.review.outputs.gate-passed != '' && 'true' || 'false' }}
 
   # The same workflow with a one-commit checkout: the review needs only the base and head commits, which the
   # workflow fetches one commit deep. It runs after the first review so that the two runs do not race to update

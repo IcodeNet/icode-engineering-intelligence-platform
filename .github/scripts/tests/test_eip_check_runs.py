@@ -442,6 +442,53 @@ class StaleResultTests(Base):
         self.assertEqual([c[0] for c in gh.writes()], ["PATCH"])
 
 
+class RerunAndOrderTests(Base):
+    """A rerun must not reuse an earlier attempt's record; a listing error must not keep an earlier success; a newer run wins."""
+
+    owned = StaleResultTests.owned
+    earlier_successes = StaleResultTests.earlier_successes
+
+    def test_this_attempt_wrote_no_record_ignores_an_earlier_attempts_valid_record(self):
+        self.put(record([entry(i) for i in IDS]))
+        code, gh = self.run_script(gh=FakeGh(existing=self.earlier_successes()), EIP_REVIEW_WROTE_RECORD="false")
+        self.assertEqual(code, 0)
+        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), 5)
+        posts = [c[2] for c in gh.writes() if c[0] == "POST"]
+        self.assertEqual([(p["name"], p["conclusion"]) for p in posts], [("EIP pre-merge", "failure")])
+        self.assertIn("wrote no run summary", posts[0]["output"]["summary"])
+
+    def test_this_attempt_wrote_a_record_uses_it(self):
+        self.put(record([entry("title")]))
+        _, gh = self.run_script(EIP_REVIEW_WROTE_RECORD="true")
+        self.assertEqual([c[2]["name"] for c in gh.writes()], ["EIP pre-merge: PR title"])
+
+    def test_a_listing_error_in_the_stale_path_fails_the_job(self):
+        os.rmdir(self.dir)
+        code, _ = self.run_script(gh=FakeGh(existing=self.earlier_successes(), list_fails=True))
+        self.assertEqual(code, 1)
+
+    def test_a_check_run_that_a_newer_run_wrote_is_left_alone(self):
+        newer = dict(self.owned(20, "title"), details_url=f"https://github.com/{REPO}/actions/runs/999")
+        older = dict(self.owned(21, "description"), details_url=f"https://github.com/{REPO}/actions/runs/100")
+        os.rmdir(self.dir)
+        _, gh = self.run_script(gh=FakeGh(existing=[newer, older]))
+        patched = [c[1] for c in gh.writes() if c[0] == "PATCH"]
+        self.assertEqual(patched, [f"repos/{REPO}/check-runs/21"])
+
+    def test_a_check_missing_from_a_usable_record_loses_its_earlier_success(self):
+        self.put(record([entry("title")]))
+        _, gh = self.run_script(gh=FakeGh(existing=self.earlier_successes()))
+        failures = [c[1] for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]
+        self.assertEqual(len(failures), 4)
+        self.assertNotIn(f"repos/{REPO}/check-runs/10", failures)
+
+    def test_run_id_of_reads_only_a_run_link(self):
+        self.assertEqual(cr.run_id_of({"details_url": "https://github.com/o/r/actions/runs/42"}), 42)
+        self.assertEqual(cr.run_id_of({"details_url": "https://github.com/o/r/actions/runs/42/attempts/2"}), 42)
+        self.assertIsNone(cr.run_id_of({"details_url": "https://example.com/x"}))
+        self.assertIsNone(cr.run_id_of(None))
+
+
 class SanitiseTests(unittest.TestCase):
     def test_mentions_links_html_images_and_markdown_are_neutralised(self):
         text = "@octocat see https://evil.example/x www.evil.example <b>x</b> ![i](http://x) `code` **b** [l](u) #12 a|b &#64;octocat\n# heading\n> quote"

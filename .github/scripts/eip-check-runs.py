@@ -95,6 +95,7 @@ FAILURE_TEXT = {
     "bad-shape": "The run summary does not have the expected shape (the PreMergeChecks object with CheckRunsEnabled and Checks), so it was not used.",
     "no-checks": "The run summary lists no pre-merge check that this workflow knows, so no check run was made for any of them.",
     "not-this-run": "The run summary does not belong to this run: its HeadSha or RunId is not the commit and run that GitHub reports. A file that the pull request committed can look like this, so it was not used.",
+    "not-this-attempt": "The review job of this attempt wrote no run summary (it was cancelled, failed early or timed out), so a run summary left by an earlier attempt of the same run was not used. Open the review run to see why.",
 }
 
 # Said on a check run that an earlier run made and this run could not decide, and on its recovery.
@@ -212,7 +213,7 @@ def parse_record(data, head_sha, run_id):
     shape of the schema, or whose HeadSha and RunId are not `head_sha` and `run_id` (the values GitHub reports for this run). The two
     values tie the record to this run: a file that the pull request committed cannot hold the SHA of its own commit or the id of a
     run that has not started yet. Properties that the schema does not know are ignored. No value of the record is trusted beyond this
-    check: an id the code does not know gets no check run, and a result the code does not know gets a neutral one.
+    check: an id the code does not know gets no check run, and a result the code does not know gets a failure.
     """
     try:
         doc = json.loads(data.decode("utf-8"), parse_constant=_reject_constant, object_pairs_hook=_no_duplicate_keys)
@@ -419,6 +420,8 @@ def read_context(environ):
         "run_id": environ.get("EIP_RUN_ID", ""),
         "server_url": environ.get("EIP_SERVER_URL", ""),
         "summary_dir": environ.get("EIP_SUMMARY_DIR", ""),
+        # "false" when the caller says the review job of this attempt wrote no run summary (input review-wrote-record); "" when not given.
+        "review_wrote_record": environ.get("EIP_REVIEW_WROTE_RECORD", "").strip().lower(),
     }
     for key, pattern in (("repository", _REPOSITORY), ("run_id", _RUN_ID), ("server_url", _SERVER_URL)):
         if not pattern.match(ctx[key]):
@@ -471,16 +474,19 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def find_owned(gh, ctx, name, external):
+def find_owned(gh, ctx, name, external, strict=False):
     """The newest check run on the commit with this fixed name, this fixed external id and the github-actions app, or None.
 
     The external id is a fixed label that this script stores on each check run it makes, so that a later run finds its own check runs
-    and never one of another app that has the same name. A list that cannot be read gives None.
+    and never one of another app that has the same name. A list that cannot be read gives None, unless `strict` is set: then the error
+    is raised, because a caller that must change an earlier result cannot treat "could not look" as "nothing there".
     """
     try:
         query = urllib.parse.quote(name, safe="")
         listing = gh.api(f"repos/{ctx['repository']}/commits/{ctx['head_sha']}/check-runs?check_name={query}&per_page=100") or {}
     except ApiError:
+        if strict:
+            raise
         return None
     owned = [
         item for item in listing.get("check_runs", [])
@@ -490,11 +496,19 @@ def find_owned(gh, ctx, name, external):
     return max(owned, key=lambda item: item["id"]) if owned else None
 
 
+def run_id_of(check_run):
+    """The workflow run id in a check run's details link (.../actions/runs/<id>), or None."""
+    match = re.search(r"/actions/runs/([0-9]{1,20})(?:[/?#]|$)", str((check_run or {}).get("details_url") or ""))
+    return int(match.group(1)) if match else None
+
+
 def publish(gh, ctx, run, only_if_exists=False):
     """Create the check run, or update the one of this script that already exists on the commit.
 
-    Returns "created", "updated" or, with `only_if_exists` and no check run of this script on the commit, None. A rerun of the review
-    finds the check run of the first attempt and updates it, so the list of checks shows one entry per name.
+    Returns "created", "updated", "kept-newer" or, with `only_if_exists` and no check run of this script on the commit, None. A rerun
+    of the review finds the check run of the first attempt and updates it, so the list of checks shows one entry per name. A check run
+    that a newer workflow run wrote (a higher run id in its details link; run ids only rise) is left as it is, so a slow older run that
+    finishes late never overwrites a newer result.
     """
     repo, sha = ctx["repository"], ctx["head_sha"]
     body = {
@@ -506,7 +520,10 @@ def publish(gh, ctx, run, only_if_exists=False):
         "details_url": ctx["run_url"],
         "output": run["output"],
     }
-    existing = find_owned(gh, ctx, run["name"], run["external_id"])
+    existing = find_owned(gh, ctx, run["name"], run["external_id"], strict=only_if_exists)
+    newer = run_id_of(existing)
+    if existing is not None and newer is not None and newer > int(ctx["run_id"]):
+        return "kept-newer"
     if existing is not None:
         patch = {key: value for key, value in body.items() if key != "name"}
         gh.api(f"repos/{repo}/check-runs/{existing['id']}", method="PATCH", payload=patch)
@@ -551,6 +568,10 @@ def run(environ, gh):
         return 0
     stale = []      # runs that only update a check run of an earlier run, when one exists
     try:
+        # A rerun is a new attempt of the same run, with the same run id and head commit, and the artefact download can return the
+        # run summary of an earlier attempt. When the caller says this attempt's review wrote none, never use what was downloaded.
+        if ctx["review_wrote_record"] == "false":
+            raise Unusable("not-this-attempt")
         record = parse_record(read_record_bytes(ctx["summary_dir"]), ctx["head_sha"], ctx["run_id"])
         if record["enabled"] and not any(c[0] in CHECKS for c in record["checks"]):
             raise Unusable("no-checks")
@@ -569,6 +590,9 @@ def run(environ, gh):
                 build_check_run(check_id, mode, result, reason, record["overridden"], ctx["run_url"], ctx["event"])
                 for check_id, mode, result, reason in record["checks"]
             ]
+            # A check that this record does not list (an older Review Host, for example) must not keep an earlier result.
+            listed = {c[0] for c in record["checks"]}
+            stale += [build_stale_run(check_id, ctx["run_url"]) for check_id in CHECKS if check_id not in listed]
     rows, failed = ["| Check run | Result |", "|-----------|--------|"], 0
     try:
         for item in runs:
@@ -580,20 +604,27 @@ def run(environ, gh):
                 print(f"::error title=EIP check runs::could not publish '{item['name']}': {one_line(err)}")
                 failed += 1
                 continue
+            if action == "kept-newer":
+                print(f"::notice title=EIP check runs::'{item['name']}' was written by a newer run on this commit, so it was left as it is.")
+                rows.append(f"| {item['name']} | left as a newer run wrote it |")
+                continue
             print(f"{action} check run '{item['name']}': {item['conclusion']}")
             rows.append(f"| {item['name']} | {item['label']} ({item['conclusion']}) |")
         for item in stale:
-            if record is not None and item["name"] == AGGREGATE_NAME:
-                existing = find_owned(gh, ctx, item["name"], item["external_id"])
-                if existing is None or existing.get("conclusion") == "success":
-                    continue
             try:
+                if record is not None and item["name"] == AGGREGATE_NAME:
+                    existing = find_owned(gh, ctx, item["name"], item["external_id"], strict=True)
+                    if existing is None or existing.get("conclusion") == "success":
+                        continue
                 action = publish(gh, ctx, item, only_if_exists=True)
             except ApiError as err:
                 if err.status == 403 and not is_rate_limit(err):
                     raise
                 print(f"::error title=EIP check runs::could not update '{item['name']}': {one_line(err)}")
                 failed += 1
+                continue
+            if action == "kept-newer":
+                print(f"::notice title=EIP check runs::'{item['name']}' was written by a newer run on this commit, so it was left as it is.")
                 continue
             if action:
                 print(f"{action} the earlier check run '{item['name']}': {item['conclusion']}")

@@ -30,7 +30,7 @@ class CheckRunsWorkflowTests(unittest.TestCase):
 
     def test_inputs_and_secrets(self):
         call = on(WORKFLOW)["workflow_call"]
-        self.assertEqual(sorted(call["inputs"]), ["artifact-prefix", "eip-ref"])
+        self.assertEqual(sorted(call["inputs"]), ["artifact-prefix", "eip-ref", "review-wrote-record"])
         self.assertEqual(call["inputs"]["artifact-prefix"]["default"], "eip")
         self.assertEqual(list(call["secrets"]), ["eip-repo-token"])
 
@@ -109,7 +109,8 @@ class CheckRunsWorkflowTests(unittest.TestCase):
             "EIP_PR_HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
             "EIP_PR_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
             "EIP_MERGE_GROUP_HEAD_SHA": "${{ github.event.merge_group.head_sha }}", "EIP_RUN_ID": "${{ github.run_id }}",
-            "EIP_SERVER_URL": "${{ github.server_url }}", "EIP_SUMMARY_DIR": "${{ runner.temp }}/eip-check-runs"})
+            "EIP_SERVER_URL": "${{ github.server_url }}", "EIP_SUMMARY_DIR": "${{ runner.temp }}/eip-check-runs",
+            "EIP_REVIEW_WROTE_RECORD": "${{ inputs.review-wrote-record }}"})
 
     def test_the_head_commit_never_comes_from_the_artefact_step(self):
         self.assertNotIn("steps.", TEXT.replace("# ", ""))
