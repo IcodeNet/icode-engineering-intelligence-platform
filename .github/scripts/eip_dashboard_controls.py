@@ -13,6 +13,12 @@
                    boxes the current facts render) and the one policy choice it may carry
   controls_key     the body with every tick cleared, so the rebuild edits the issue only when the controls change
 
+The box `templates-sync` (Write the PR template and issue forms) is offered only when the controls caller passes the
+`eip-version` input and the newest review record says the files that the `templates` policy section manages differ from
+the policy. The controls workflow cannot read review records, so its tamper check also accepts the list with that one box
+added, when the caller passes `eip-version` (see block_variants); the act job then checks again, against the files
+themselves, that something differs.
+
 This module acts on nothing: it reads no API and opens no pull request. The rebuild job (part 2,
 eip-dashboard-controls-issue.py) reads the facts and renders the issue with it; the act workflow (part 3,
 eip-dashboard-controls-act.py) runs the sender check, the tamper check and the tick transitions on each edit. Every parser normalises CRLF to LF and splits on "\\n" only; str.splitlines is never used,
@@ -53,7 +59,16 @@ MIN_DIFF_CHARS = 500  # the host keeps at least this many characters of the chan
 REVIEW_DEPLOYMENTS = "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments"
 GATE_DOCS = "docs/wiki/Adoption-2-Enforce.md#how-the-gate-works"
 SOURCES = ("base", "head", "head-fallback", "unknown")
-ACTION_IDS = ("rerun-health", "refresh-baseline", "upgrade")
+TEMPLATES_ID = "templates-sync"  # Write the PR template and issue forms
+ACTION_IDS = ("rerun-health", "refresh-baseline", TEMPLATES_ID, "upgrade")
+# The release tag form of the controls caller's `eip-version` input (the same form fetch-review-host.sh accepts).
+TAG = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-[0-9A-Za-z.]{1,40})?", re.ASCII)
+# What the newest review record says about the files that the templates policy section manages (setup check states).
+TEMPLATE_STATES = ("in-sync", "drifted", "missing", "unknown", "not-used", "none")
+TEMPLATE_FILE_STATUSES = ("InSync", "Drifted", "Missing", "Unknown")
+TEMPLATE_PATH = re.compile(r"(\.github/pull_request_template\.md|docs/pull_request_template\.md|pull_request_template\.md"
+                           r"|\.github/ISSUE_TEMPLATE/(bug|feature|chore)\.yml)", re.ASCII | re.IGNORECASE)
+TEMPLATE_REASONS = ("base-unavailable", "too-large", "no-required-section")
 # The setting boxes that the act workflow turns into a one-change policy pull request (eip_dashboard_policy_edit.py):
 # every one of them.
 ACTING_SETTINGS = ("ai-enabled", "gate-advisory", "gate-new-findings-only", "dashboard-details", "ai-provider",
@@ -248,6 +263,23 @@ def _clean_docs(docs):
     return {"repository": repo, "ref": ref} if repo and ref and ".." not in ref else None
 
 
+def clean_templates(value):
+    """The template facts: the release tag the controls caller passes as `eip-version` (None when it passes none), and what
+    the newest review record says about the files (a state, and for each file its path, source and status; at most 6
+    files, each path one of the places the Review Host writes). Anything else becomes None or is dropped."""
+    value = _dict(value)
+    state = value.get("state") if value.get("state") in TEMPLATE_STATES else "none"
+    files = []
+    for entry in value.get("files") if isinstance(value.get("files"), list) else []:
+        entry = _dict(entry)
+        path = _match(entry.get("path"), TEMPLATE_PATH)
+        if path and len(files) < 6 and path not in [f["path"] for f in files]:
+            files.append({"path": path, "source": "repo-file" if entry.get("source") == "repo-file" else "policy",
+                          "status": entry.get("status") if entry.get("status") in TEMPLATE_FILE_STATUSES else "Unknown",
+                          "reason": entry.get("reason") if entry.get("reason") in TEMPLATE_REASONS else None})
+    return {"version": _match(value.get("version"), TAG), "state": state, "files": files}
+
+
 def clean_facts(facts):
     """The facts with only values of a fixed form; anything else becomes None (shown as unknown, never offered).
 
@@ -263,6 +295,7 @@ def clean_facts(facts):
             "statusIssue": _issue_number(facts.get("statusIssue")), "eipDocs": _clean_docs(_dict(facts.get("eipDocs"))),
             "actions": _clean_actions(_dict(facts.get("actions"))),
             "policy": _clean_policy(_dict(facts.get("policy"))),
+            "templates": clean_templates(facts.get("templates")),
             "secrets": _clean_secrets(facts.get("secrets"))}
 
 
@@ -274,14 +307,36 @@ def _newer(latest, pinned):
     return pinned is None or tuple(int(p) for p in latest.split(".")) > tuple(int(p) for p in pinned.split("."))
 
 
-def action_controls(facts):
-    """The boxes that start an existing workflow, each shown only when the facts allow it."""
+TEMPLATES_TITLE = "Write the PR template and issue forms"
+TEMPLATES_TEXT = (TEMPLATES_TITLE + ": opens a pull request that adds or updates the pull request template and the issue "
+                  "forms that the policy's `templates` section describes, so that the files match it, for you to review "
+                  "and merge. The repository's own template (`templates.pullRequest.source: repo-file`) is never written.")
+
+
+def templates_capable(facts):
+    """True when the controls caller passes the `eip-version` input, so the act job can fetch the Review Host of that
+    release. Without it the box is never offered."""
+    return facts["templates"]["version"] is not None
+
+
+def templates_offered(facts):
+    """True when the box is offered: the caller passes `eip-version` and the newest review record says that the files
+    drift from the policy (`drifted`, or `missing`)."""
+    return templates_capable(facts) and facts["templates"]["state"] in ("drifted", "missing")
+
+
+def action_controls(facts, force_templates=False):
+    """The boxes that start an existing workflow or open a pull request of files, each shown only when the facts allow it.
+    force_templates adds the templates box whenever the caller passes `eip-version`, whatever the record says (see
+    block_variants)."""
     actions = facts["actions"]
     out = [("rerun-health", "Rebuild the dashboard now: starts the dashboard issue workflow, which refreshes both issues.")]
     if actions["reviewDispatch"] and actions["publishBaseline"]:
         out.append(("refresh-baseline", "Refresh the baseline: starts the review workflow on the default branch, which "
                                         "reviews its newest commit and publishes a new baseline (the findings that "
                                         "already exist there, so pull requests are judged on new findings)."))
+    if templates_offered(facts) or (force_templates and templates_capable(facts)):
+        out.append((TEMPLATES_ID, TEMPLATES_TEXT))
     if actions["appToken"] and _newer(actions["latestRelease"], actions["pinnedRelease"]):
         out.append(("upgrade", "Upgrade EIP to %s, the latest release: opens a pull request that moves every EIP pin "
                                "to it, for you to review and merge." % actions["latestRelease"]))
@@ -389,18 +444,29 @@ def _gating_text(facts):
     return text + "."
 
 
-def controls(facts):
+def controls(facts, force_templates=False):
     """Every box the facts allow, in a fixed order: the workflow boxes, then the policy boxes."""
-    return action_controls(facts) + config_controls(facts)
+    return action_controls(facts, force_templates) + config_controls(facts)
 
 
 def control_line(cid, text, ticked=False):
     return "- [%s] %s <!-- eip-control:%s -->" % ("x" if ticked else " ", text, cid)
 
 
-def render_block(facts):
+def render_block(facts, force_templates=False):
     """The lines between the block markers, every box unticked."""
-    return [control_line(cid, text) for cid, text in controls(facts)]
+    return [control_line(cid, text) for cid, text in controls(facts, force_templates)]
+
+
+def block_variants(facts):
+    """The control blocks that the tamper check accepts, ticks ignored: the list the facts render, and, when the caller
+    passes `eip-version` but the facts do not say that the files drift, the same list with the templates box added in
+    its place. The controls workflow reads no review record, so it cannot tell which of the two the rebuild drew; it
+    accepts both, and no other line. The act job then checks against the files themselves that something differs."""
+    variants = [render_block(facts)]
+    if templates_capable(facts) and not templates_offered(facts):
+        variants.append(render_block(facts, force_templates=True))
+    return variants
 
 
 # ---------------------------------------------------------------- body
@@ -464,6 +530,7 @@ def settings_lines(facts):
     if held and not pairing_problem(facts, "ai-provider"):
         lines.append("- Not offered: %s, because %s (provider-needs-model)." % (
             ", ".join("`%s`" % p for p in held), PAIRING_WORDS["provider-needs-model"]))
+    lines.append(templates_line(facts))
     if policy["advisoryOnlyInput"]:
         lines.append("- The review caller sets the `advisory-only` workflow input (default true), which keeps every "
                      "run advisory whatever the policy says; a box here cannot change it.")
@@ -472,6 +539,29 @@ def settings_lines(facts):
                       "itself. Set `policy-source: base` in the review caller to change settings from here."
                   % SOURCE_WORDS[policy["source"]]]
     return lines
+
+
+TEMPLATE_STATE_WORDS = {
+    "in-sync": "the files match the policy",
+    "drifted": "at least one file differs from what the policy renders",
+    "missing": "at least one file is missing",
+    "unknown": "the newest review could not compare the files with the policy",
+    "not-used": "the policy has no `templates` section, so nothing is compared",
+    "none": "no review record with a template result was read"}
+
+
+def templates_line(facts):
+    """The PR template and issue forms in plain words: what the newest review record says, and whether the box is
+    offered and why not."""
+    templates = facts["templates"]
+    line = "- PR template and issue forms (the `templates` policy section): %s." % TEMPLATE_STATE_WORDS[templates["state"]]
+    if templates_offered(facts):
+        return line + " The box \"%s\" is offered." % TEMPLATES_TITLE
+    if not templates_capable(facts):
+        return line + (" The box \"%s\" is not offered, because the controls caller does not pass the `eip-version` "
+                       "input (the release tag of `eip-ref`), which the workflow needs to fetch the Review Host that "
+                       "writes the files." % TEMPLATES_TITLE)
+    return line + " The box \"%s\" is offered when they differ." % TEMPLATES_TITLE
 
 
 def _secret_lines(facts, settings_url):
@@ -554,14 +644,14 @@ def _untick(line):
 
 def tamper_check(before, after, facts):
     """None when both bodies hold exactly the rendered block, ticks ignored; else a reason code."""
-    expected = render_block(facts)
+    expected = block_variants(facts)
     for name, body in (("before", before), ("after", after)):
         block, outside = parse_block(body)
         if block is None:
             return "block-missing-" + name
         if outside:
             return "control-outside-block-" + name
-        if [_untick(line) for line in block] != expected:
+        if [_untick(line) for line in block] not in expected:
             return "block-mismatch-" + name
     return None
 
@@ -588,7 +678,7 @@ def newly_ticked(before, after, facts):
     code = tamper_check(before, after, facts)
     if code:
         return [], None, code
-    allowed = set(cid for cid, _ in controls(facts))
+    allowed = set(cid for cid, _ in controls(facts, force_templates=True))
     old, new = ticks(before), ticks(after)
     turned = [cid for cid, ticked in new.items() if ticked and not old.get(cid, False) and cid in allowed]
     workflow = [cid for cid in turned if cid in ACTION_IDS]
@@ -620,7 +710,7 @@ REFUSAL_WORDS = {
 
 # The short title of each box that starts a workflow: the words before the colon of its text in action_controls.
 ACTION_TITLES = {"rerun-health": "Rebuild the dashboard now", "refresh-baseline": "Refresh the baseline",
-                 "upgrade": "Upgrade EIP"}
+                 TEMPLATES_ID: TEMPLATES_TITLE, "upgrade": "Upgrade EIP"}
 
 
 def refusal_reply(code):

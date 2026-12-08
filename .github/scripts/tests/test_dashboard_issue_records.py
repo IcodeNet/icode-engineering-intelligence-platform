@@ -269,6 +269,44 @@ class CollectTests(unittest.TestCase):
         self.assertIn("the record does not match its schema at $.gate", dash.reason_words("schema:$.gate:type"))
 
 
+class TemplatesRecordTests(unittest.TestCase):
+    """The templates result of the newest trusted record reaches the setup part of the records document."""
+
+    TEMPLATES = {"status": "Missing", "files": [
+        {"path": ".github/ISSUE_TEMPLATE/bug.yml", "kind": "issue-form", "source": "policy", "status": "Missing", "reason": None},
+        {"path": ".github/pull_request_template.md", "kind": "pull-request-template", "source": "policy", "status": "InSync",
+         "reason": None}]}
+
+    def collect_with(self, *records):
+        gh = FakeGh()
+        for number, extra, day in records:
+            rec = record(number, event="merge_group", day=day)
+            rec["schemaVersion"] = "1.2"
+            if extra is not None:
+                rec["templates"] = extra
+            gh.add(number, rec, event="merge_group", day=day)
+        gh.get_json_original = gh.get_json
+        return dash.collect(gh, REPO, WORKFLOW, "eip", 30, SCHEMA, now=NOW, branch="main", eip_repository="acme-co/eip")
+
+    def test_the_newest_record_decides(self):
+        doc = self.collect_with(("101", {"status": "InSync", "files": []}, 10), ("102", self.TEMPLATES, 20))
+        self.assertEqual(doc["records"][0]["templates"]["state"] in ("in-sync", "missing"), True)
+        self.assertEqual(doc["setup"]["templates"]["state"], "missing")
+        self.assertEqual([f["path"] for f in doc["setup"]["templates"]["files"]],
+                         [".github/ISSUE_TEMPLATE/bug.yml", ".github/pull_request_template.md"])
+
+    def test_a_record_without_a_result_is_none(self):
+        doc = self.collect_with(("101", self.TEMPLATES, 10), ("102", None, 20))
+        self.assertEqual(doc["setup"]["templates"], {"state": "none", "files": []})
+
+    def test_no_record_is_none(self):
+        self.assertEqual(self.collect_with()["setup"]["templates"], {"state": "none", "files": []})
+
+    def test_the_result_is_a_state_and_paths_only(self):
+        text = json.dumps(self.collect_with(("101", self.TEMPLATES, 20)))
+        self.assertNotIn("SECRET-MESSAGE", text)
+
+
 class SettingsTests(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(dash.collect_settings({}), (WORKFLOW, "eip", 30))

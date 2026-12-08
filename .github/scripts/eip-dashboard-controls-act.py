@@ -86,7 +86,7 @@ status = _load("eip_dashboard_issue", "eip-dashboard-issue.py")
 editor = _load("eip_dashboard_policy_edit", "eip_dashboard_policy_edit.py")
 facts_reader = _load("eip_dashboard_controls_issue", "eip-dashboard-controls-issue.py")
 
-ACTING = ("rerun-health", "refresh-baseline")  # the boxes this part acts on; `upgrade` is part 4
+ACTING = ("rerun-health", "refresh-baseline", "templates-sync")  # the boxes this workflow acts on; `upgrade` needs an App token
 DEFAULT_DASHBOARD_WORKFLOW = ".github/workflows/eip-dashboard-issue.yml"
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", re.ASCII)
 OUTCOMES = ("ignore", "refuse", "go", "act")
@@ -285,7 +285,7 @@ BRANCH_PREFIX = "eip-controls/"
 RECORD_DIR = ".github/eip/controls"
 PR_MARKER = "<!-- eip-dashboard-controls-pr v1 -->"
 RECORD_SCHEMA = "eip-controls-record"
-RECORD_SCHEMA_VERSION = "1.0"  # schemas/controls-record.schema.json
+RECORD_SCHEMA_VERSION = "1.1"  # schemas/controls-record.schema.json
 # The short title of each on and off setting box, by its target: the words a person reads in the reply and the pull
 # request title. setting_title gives the titles of the provider, model and cost boxes.
 SETTING_TITLES = {
@@ -740,34 +740,42 @@ def remove_branch(gh, env, branch):
             "the branch instead of opening a pull request." % branch)
 
 
-def _write_and_open(gh, env, event, setting, facts, day):
-    files, refusal = _edited_files(gh, env, event, setting, facts, day)
-    if refusal:
-        return refusal
-    repo, branch = env["EIP_REPO"], branch_name(setting, day)
-    section, key, value = editor.change(setting)
-    message = "%s\n\nSet %s.%s to %s in %s, ticked by %s in the EIP dashboard controls issue.\n" % (
-        pull_title(setting, facts), section, key, editor.literal(value), list(files)[0], sender_login(event))
+def _commit_branch_open(gh, env, facts, branch, files, message, open_pull):
+    """Writes files in one commit on the head of the default branch, creates the branch at it and opens the pull request
+    with open_pull(branch); returns the reply line. Never touches the default branch itself: only the new branch points at
+    the commit."""
+    repo = env["EIP_REPO"]
     commit = _commit(gh, repo, facts["head"], files, message)
     if commit is None:
-        return "%s %s" % (_refused(setting, "", "EIP could not write the commit"), see_run(env))
+        return "%s %s" % (_refused(None, "", "EIP could not write the commit"), see_run(env))
     try:
         code, _ = gh.request("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/heads/" + branch, "sha": commit})
     except Exception:  # noqa: BLE001 - the branch may exist without an answer; remove it only if it is this run's
-        return "%s %s %s" % (_refused(setting, "", "EIP stopped with an unexpected error while creating the branch"),
+        return "%s %s %s" % (_refused(None, "", "EIP stopped with an unexpected error while creating the branch"),
                              remove_own_branch(gh, env, branch, commit), see_run(env))
     if code == 422:  # the branch exists: another run handled the same tick first
         earlier = _pull_of_branch(gh, repo, branch)
         where = (" See %s." % _pull_link(earlier)) if earlier else " See the branch %s." % _branch_link(env, branch)
-        return _refused(setting, "branch-exists") + where
+        return _refused(None, "branch-exists") + where
     if code != 201:
-        return "%s %s" % (_refused(setting, "", "EIP could not create the branch `%s` (GitHub answered with HTTP "
-                                                "status %s)" % (branch, code)), see_run(env))
+        return "%s %s" % (_refused(None, "", "EIP could not create the branch `%s` (GitHub answered with HTTP "
+                                             "status %s)" % (branch, code)), see_run(env))
     try:
-        return _open_pull(gh, env, event, setting, facts, branch, files)
+        return open_pull(branch)
     except Exception:  # noqa: BLE001 - whatever stops the pull request, the branch must not stay behind
-        return "%s %s %s" % (_refused(setting, "", "EIP stopped with an unexpected error while opening the pull "
-                                                   "request"), remove_branch(gh, env, branch), see_run(env))
+        return "%s %s %s" % (_refused(None, "", "EIP stopped with an unexpected error while opening the pull "
+                                                "request"), remove_branch(gh, env, branch), see_run(env))
+
+
+def _write_and_open(gh, env, event, setting, facts, day):
+    files, refusal = _edited_files(gh, env, event, setting, facts, day)
+    if refusal:
+        return refusal
+    section, key, value = editor.change(setting)
+    message = "%s\n\nSet %s.%s to %s in %s, ticked by %s in the EIP dashboard controls issue.\n" % (
+        pull_title(setting, facts), section, key, editor.literal(value), list(files)[0], sender_login(event))
+    return _commit_branch_open(gh, env, facts, branch_name(setting, day), files, message,
+                               lambda branch: _open_pull(gh, env, event, setting, facts, branch, files))
 
 
 def open_policy_pull(gh, env, event, setting, facts, day):
@@ -776,6 +784,376 @@ def open_policy_pull(gh, env, event, setting, facts, day):
                                                     setting)
     line = _preflight(gh, env, event, setting, facts, day) or _write_and_open(gh, env, event, setting, facts, day)
     return "%s %s" % (head, line)
+
+
+# ---------------------------------------------------------------- the templates box: the pull request of the files
+
+TEMPLATES_ID = ctl.TEMPLATES_ID  # templates-sync, "Write the PR template and issue forms"
+TEMPLATES_BRANCH_PREFIX = BRANCH_PREFIX + "templates-sync-"
+# The only files the Review Host writes (ReviewHost --render-templates), at exactly these paths: one pull request
+# template at one of the three places where GitHub reads it, and the three issue forms. Nothing else is ever written
+# from the box, and nothing under .github/workflows/.
+PR_TEMPLATE_TARGETS = (".github/pull_request_template.md", "docs/pull_request_template.md", "pull_request_template.md")
+FORM_TARGETS = (".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/feature.yml", ".github/ISSUE_TEMPLATE/chore.yml")
+TEMPLATE_TARGETS = PR_TEMPLATE_TARGETS + FORM_TARGETS
+MAX_TEMPLATE_BYTES = 64 * 1024  # one rendered file; the Review Host writes far less
+TEMPLATES_REFUSALS = {
+    "templates-no-version": "the controls caller passes no `eip-version` input (the release tag of `eip-ref`), so EIP has "
+                            "no verified Review Host to write the files with",
+    "templates-host-unavailable": "EIP could not download the Review Host of the release in `eip-version`, or its checksum "
+                                  "or its build proof (the attestation that GitHub signs for a release build) did not "
+                                  "verify, so nothing was written; the run's log says which",
+    "templates-version-mismatch": "`eip-ref` is not the commit of the release tag in `eip-version`, so the scripts and the "
+                                  "Review Host would be from different releases",
+    "templates-render-refused": "the Review Host refused to render the files from the policy (for example a policy layer or "
+                                "a target path was refused); its message is in the run's log, and nothing was written",
+    "templates-render-unsafe": "the rendered folder holds something other than the pull request template and the three issue "
+                               "forms at their exact paths, or a file that is not plain text of a safe size, so nothing was "
+                               "written",
+    "templates-repo-file": "the only file that differs is the repository's own pull request template, because "
+                           "`templates.pullRequest.source` is `repo-file`: the repository's file is the definition, so EIP "
+                           "never writes it; add or fix that file by a pull request of your own",
+    "templates-in-sync": "the files already match the policy, so there is nothing to write",
+    "templates-path-not-file": "a path that EIP would write holds something other than a regular file (a folder, a link or a "
+                               "submodule), which EIP never replaces",
+    "templates-repo-unreadable": "EIP could not read one of the files from the default branch to compare it with the policy",
+}
+SETTING_REFUSALS.update(TEMPLATES_REFUSALS)
+
+
+def policy_facts_org(facts):
+    """True when an organisation policy is in use."""
+    return (facts.get("policy") or {}).get("orgPolicy") is True
+
+
+def templates_check(env, facts):
+    """None when the box may go on, or a refusal code: the facts of the default branch were read, the controls caller passes
+    a release tag as `eip-version` (EIP_VERSION), the policy is readable and its layers are known."""
+    if not isinstance(facts, dict) or not SHA.fullmatch(str(facts.get("head") or "")):
+        return "facts-unreadable"
+    if not ctl.TAG.fullmatch(env.get("EIP_VERSION", "")):
+        return "templates-no-version"
+    policy = ctl.clean_facts(facts)["policy"]
+    if not policy["readable"] or policy["path"] is None:
+        return "policy-unreadable"
+    if effective_of(facts) is None or (policy_facts_org(facts) and not isinstance(facts["policy"]["layers"].get("org"), dict)):
+        return "policy-layers-unreadable"
+    return None
+
+
+def _fresh_dir(path):
+    import shutil  # noqa: PLC0415
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    return path
+
+
+def templates_dir(env):
+    """The working folder of the box, under the runner's temporary folder; anything else is refused."""
+    folder, temp = env.get("TEMPLATES_DIR", ""), env.get("RUNNER_TEMP", "")
+    if not folder or not temp:
+        raise SystemExit("::error::TEMPLATES_DIR and RUNNER_TEMP are required")
+    real_folder, real_temp = os.path.realpath(folder), os.path.realpath(temp)
+    if real_folder == real_temp or os.path.commonpath([real_folder, real_temp]) != real_temp:
+        raise SystemExit("::error::TEMPLATES_DIR must be a folder under RUNNER_TEMP")
+    return Path(folder)
+
+
+def templates_prepare(gh, env, facts):
+    """Writes what `ReviewHost --render-templates` reads, outside any checkout: the repository policy file of the default
+    branch at <dir>/workspace/policy.yml (an empty mapping when the repository has none), the organisation policy layer at
+    <dir>/org/org-policy.json when one is in use, and an empty <dir>/out. Returns a refusal code, or None."""
+    code = templates_check(env, facts)
+    if code:
+        return code
+    work = templates_dir(env)
+    policy_path = ctl.clean_facts(facts)["policy"]["path"]
+    text, code = read_policy_file(gh, env["EIP_REPO"], policy_path, facts["head"])
+    if code and code != "policy-file-missing":
+        return code
+    for name in ("workspace", "org", "out", "home"):
+        _fresh_dir(work / name)
+    (work / "workspace" / "policy.yml").write_text(text if text is not None else "{}\n", encoding="utf-8")
+    if policy_facts_org(facts):
+        (work / "org" / "org-policy.json").write_text(json.dumps(facts["policy"]["layers"]["org"], sort_keys=True),
+                                                      encoding="utf-8")
+    return None
+
+
+def _read_rendered(out):
+    """{path: text} of the rendered files, or None when the folder holds anything but the allowed files. Every entry must
+    be a regular file (never a link) at one of the exact target paths, plain UTF-8 text without a NUL, at most 64 KB, with
+    at most one pull request template."""
+    found = {}
+    root = Path(out)
+    for folder, dirs, names in os.walk(root, followlinks=False):
+        for name in dirs:
+            if os.path.islink(os.path.join(folder, name)):
+                return None
+        for name in names:
+            full = os.path.join(folder, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if rel not in TEMPLATE_TARGETS or os.path.islink(full) or not os.path.isfile(full) \
+                    or os.path.getsize(full) > MAX_TEMPLATE_BYTES:
+                return None
+            try:
+                with open(full, "rb") as handle:
+                    text = handle.read().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                return None
+            if "\x00" in text:
+                return None
+            found[rel] = text
+    if len([p for p in found if p in PR_TEMPLATE_TARGETS]) > 1:
+        return None
+    return found
+
+
+def normalise(text):
+    """The comparison of the drift check (TemplateDrift.Normalise in the Review Host): no byte order mark, line endings made
+    the same, trailing white space removed from each line and blank lines from the end."""
+    lines = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(line.rstrip() for line in lines).rstrip("\n")
+
+
+def read_repo_file(gh, repo, path, head):
+    """("missing", None), ("file", text or None when it cannot equal a rendered file) or ("other", None) for the path at
+    head; raises RuntimeError when GitHub does not answer clearly."""
+    code, data = gh.request("GET", "/repos/%s/contents/%s?ref=%s" % (repo, urllib.parse.quote(path, safe="/"), head))
+    if code == 404:
+        return "missing", None
+    if code != 200:
+        raise RuntimeError("contents answered %s" % code)
+    if not isinstance(data, dict) or data.get("type") != "file":
+        return "other", None
+    if data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+        return "file", None  # larger than the contents API serves: it cannot equal a rendered file
+    try:
+        return "file", base64.b64decode(data["content"]).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return "file", None
+
+
+def repo_file_source(facts, policy_text):
+    """True when the effective policy sets templates.pullRequest.source to repo-file (letter case and surrounding white
+    space ignored, as the Review Host reads it)."""
+    try:
+        layer = facts_reader.load_yaml_map(policy_text) if policy_text.strip() else {}
+        templates = effective_of(facts)(layer).get("templates")
+        section = templates.get("pullRequest") if isinstance(templates, dict) else None
+        source = section.get("source") if isinstance(section, dict) else None
+    except Exception:  # noqa: BLE001 - an unreadable layer was refused earlier; here it means "not repo-file"
+        return False
+    return isinstance(source, str) and source.strip().lower() == "repo-file"
+
+
+def templates_branch(day):
+    return TEMPLATES_BRANCH_PREFIX + day
+
+
+def is_templates_branch(ref):
+    """True only for the branch of this box on some day: the prefix, a date and nothing else."""
+    return isinstance(ref, str) and re.fullmatch(re.escape(TEMPLATES_BRANCH_PREFIX) + r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+                                                 ref) is not None
+
+
+def existing_templates_pull(gh, repo):
+    """The open pull request of this box that the github-actions app opened from this repository, from any day, or None."""
+    for pull in gh.pages("/repos/%s/pulls?state=open" % repo):
+        head = pull.get("head") or {}
+        if (is_templates_branch(head.get("ref")) and (head.get("repo") or {}).get("full_name") == repo
+                and (pull.get("user") or {}).get("login") == status.BOT_LOGIN):
+            return pull
+    return None
+
+
+def record_templates(facts, login, issue, run_id, day, policy_path, written):
+    """The record file of one templates tick. It follows controls-record.schema.json: the fields every record has, with the
+    fixed target `templates` (the box has no choice), the setting `templates` (the policy section the files are rendered
+    from), the number of files written as value, and `files`, the paths written."""
+    doc = {"schema": RECORD_SCHEMA, "schemaVersion": RECORD_SCHEMA_VERSION, "control": TEMPLATES_ID, "target": "templates",
+           "setting": "templates", "value": len(written), "policyFile": policy_path, "files": sorted(written),
+           "tickedBy": login, "issue": issue, "run": int(run_id), "baseCommit": facts["head"], "date": day}
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
+def templates_title(count):
+    return "EIP controls: write the PR template and issue forms (%d file%s)" % (count, "" if count == 1 else "s")
+
+
+def templates_body(env, login, issue, rows, record_path, branch, own_template):
+    """The pull request text: who ticked what, which files are added or updated, what the files are, and what happens next.
+    rows is a list of (path, "added" or "updated")."""
+    server, repo = env.get("SERVER_URL") or "https://github.com", env["EIP_REPO"]
+    run = this_run(env)
+    lines = [
+        PR_MARKER,
+        "`%s` ticked **%s** (the box `%s`) in the [EIP dashboard controls issue](%s/%s/issues/%d). EIP (Engineering "
+        "Intelligence Platform, the code review and governance checks of this repository) opened this pull request so "
+        "that the pull request template and the issue forms match the `templates` section of the EIP policy, the file of "
+        "settings that EIP reads for each review." % (login, ctl.TEMPLATES_TITLE, TEMPLATES_ID, server, repo, issue),
+        "",
+        "| File | Change |", "|------|--------|"]
+    lines += ["| `%s` | %s |" % (path, change) for path, change in rows]
+    lines += [
+        "",
+        "Each file starts with a comment that says EIP wrote it from the policy, so a later change to the policy, not to "
+        "the file, is the way to change it. An issue form is a YAML file that GitHub shows as a web form when someone "
+        "opens an issue. The pull request also adds `%s`, a record of the tick (who ticked the box, the day, the issue and "
+        "the run that opened this pull request). Nothing reads the record; it keeps the history of changes made from the "
+        "controls issue." % record_path]
+    if own_template:
+        lines += ["", "The repository's own pull request template is not in this list: `templates.pullRequest.source` is "
+                      "`repo-file`, so that file is the definition and EIP never writes it."]
+    lines += [
+        "",
+        "**What happens next**",
+        "",
+        "- Nothing changes until a person reviews and merges this pull request. EIP never merges or approves it, and never "
+        "turns on auto-merge.",
+        "- Checks do not start by themselves: a pull request opened with a workflow's own token (`GITHUB_TOKEN`) starts no "
+        "workflows. To run them, close and reopen this pull request, or push a commit to its branch.",
+        "- If the repository requires a review from a code owner (a person or team named for these files in `CODEOWNERS`), "
+        "this pull request waits for one.",
+        "- To decline the change, close this pull request and delete its branch `%s`. While the branch exists, ticking the "
+        "same box links this pull request instead of opening another." % branch,
+        "",
+        "See [how the templates box works](%s)." % eip_doc(env, "docs/dashboard-controls.md#write-the-pr-template-and-issue-forms")
+        + (" Opened by [this run](%s) of the controls workflow." % run if run else ""),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _templates_preflight(gh, env, event, facts, day):
+    """The refusal or replay line when the box must not go on now, else None."""
+    code = templates_check(env, facts)
+    if not code and sender_login(event) is None:
+        code = "sender-unknown"
+    if not code and not RUN_ID.fullmatch(env.get("RUN_ID", "")):
+        code = "run-unknown"
+    if code:
+        return _refused(None, code)
+    repo = env["EIP_REPO"]
+    try:
+        pull = existing_templates_pull(gh, repo)
+    except RuntimeError:
+        return "%s %s" % (_refused(None, "", "EIP could not list the open pull requests"), see_run(env))
+    if pull:
+        return ("A pull request for this box is already open, so EIP opened no other: see %s. It takes effect once a person "
+                "reviews and merges it." % _pull_link(pull))
+    branch = templates_branch(day)
+    if branch_exists(gh, repo, branch):
+        earlier = _pull_of_branch(gh, repo, branch)
+        state = " (closed)" if earlier and earlier.get("state") == "closed" else ""
+        where = (" Its pull request is %s%s." % (_pull_link(earlier), state)) if earlier else ""
+        return ("This tick was already handled today: the branch %s exists, so EIP opened no other pull request.%s The "
+                "branch name holds the day, so to tick the same box again today, delete that branch first; tomorrow a tick "
+                "opens a new pull request." % (_branch_link(env, branch), where))
+    return None
+
+
+def _read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _templates_rendered(env):
+    """({path: text}, None), or (None, refusal code): the Review Host was fetched and verified, the files were prepared and
+    rendered, and the rendered folder holds only allowed files."""
+    if env.get("TAG_OUTCOME") not in (None, "", "success"):
+        return None, "templates-version-mismatch"
+    if env.get("HOST_OUTCOME") != "success":
+        return None, "templates-host-unavailable"
+    work = templates_dir(env)
+    prepared = _read_text(work / "prepare.txt").strip()
+    if prepared != "ok":
+        return None, prepared if prepared in SETTING_REFUSALS else "templates-render-refused"
+    if _read_text(work / "render-exit.txt").strip() != "0":
+        return None, "templates-render-refused"
+    rendered = _read_rendered(work / "out")
+    return (rendered, None) if rendered is not None else (None, "templates-render-unsafe")
+
+
+def _templates_changes(gh, env, facts, rendered):
+    """(rows, files to write, refusal code): the rendered files that differ from the default branch (compared as the drift
+    check compares), with "added" or "updated"; a path that holds something other than a file refuses the whole box."""
+    rows, files = [], {}
+    for path in sorted(rendered):
+        try:
+            kind, text = read_repo_file(gh, env["EIP_REPO"], path, facts["head"])
+        except RuntimeError:
+            return None, None, "templates-repo-unreadable"
+        if kind == "other":
+            return None, None, "templates-path-not-file"
+        if kind == "file" and text is not None and normalise(text) == normalise(rendered[path]):
+            continue
+        rows.append((path, "added" if kind == "missing" else "updated"))
+        files[path] = rendered[path]
+    return rows, files, None
+
+
+def open_templates_pull(gh, env, event, facts, day):
+    """The reply line for the ticked templates box: the pull request it opened or linked, or why it did nothing. Checks
+    again, against the files themselves, that something differs; refuses the repository's own template."""
+    head = "`%s` ticked **%s** (the box `%s`)." % (sender_login(event) or "someone", ctl.TEMPLATES_TITLE, TEMPLATES_ID)
+    line = _templates_preflight(gh, env, event, facts, day) or _templates_go(gh, env, event, facts, day)
+    return "%s %s" % (head, line)
+
+
+def _templates_go(gh, env, event, facts, day):
+    rendered, code = _templates_rendered(env)
+    if code:
+        return _refused(None, code)
+    rows, files, code = _templates_changes(gh, env, facts, rendered)
+    if code:
+        return _refused(None, code)
+    own_template = repo_file_source(facts, _read_text(templates_dir(env) / "workspace" / "policy.yml"))
+    if not files:
+        return _refused(None, "templates-repo-file" if own_template else "templates-in-sync")
+    policy_path = ctl.clean_facts(facts)["policy"]["path"]
+    branch = templates_branch(day)
+    record_path = "%s/%s-%s.json" % (RECORD_DIR, TEMPLATES_ID, env["RUN_ID"])
+    if not set(files) <= set(TEMPLATE_TARGETS) or any(p.lower().startswith(".github/workflows") for p in files):
+        return _refused(None, "templates-render-unsafe")  # never reached: _read_rendered checks the same list
+    to_write = dict(files)
+    to_write[record_path] = record_templates(facts, sender_login(event), issue_number(event), env["RUN_ID"], day,
+                                             policy_path, list(files))
+    title = templates_title(len(files))
+    message = ("%s\n\nWritten from the templates policy section by the Review Host %s, ticked by %s in the EIP dashboard "
+               "controls issue.\n" % (title, env["EIP_VERSION"], sender_login(event)))
+
+    def open_pull(new_branch):
+        code, pull = gh.request("POST", "/repos/%s/pulls" % env["EIP_REPO"], {
+            "title": title, "head": new_branch, "base": env["DEFAULT_BRANCH"],
+            "body": templates_body(env, sender_login(event), issue_number(event), rows, record_path, new_branch,
+                                   own_template)})
+        if code == 201 and isinstance(pull, dict):
+            return ("EIP opened %s, titled \"%s\", on the branch %s. It writes %d file%s from the policy and adds a record "
+                    "of this tick. They take effect once a person reviews and merges it; EIP never merges or approves it. "
+                    "Its checks start once a person closes and reopens it." % (
+                        _pull_link(pull), title, _branch_link(env, new_branch), len(files), "" if len(files) == 1 else "s"))
+        if code == 403:
+            why = ("GitHub refused to open the pull request (HTTP status 403): the repository or organisation setting "
+                   "\"Allow GitHub Actions to create and approve pull requests\" is off, or the controls caller does not "
+                   "grant `pull-requests: write`")
+        else:
+            why = "EIP could not open the pull request (GitHub answered with HTTP status %s)" % code
+        return "%s %s %s" % (_refused(None, "", why), remove_branch(gh, env, new_branch), see_run(env))
+
+    return _commit_branch_open(gh, env, facts, branch, to_write, message, open_pull)
+
+
+def _templates_reply(gh, env, event, facts, day):
+    """The line of the templates box. An unexpected error here becomes this box's line only."""
+    try:
+        return open_templates_pull(gh, env, event, facts, day or _today())
+    except Exception as error:  # noqa: BLE001 - a person ticked the box and must hear back
+        print("::warning::the templates box stopped with %s" % type(error).__name__)
+        return ("`%s` ticked the box `%s`. EIP stopped with an unexpected error while acting on it, so it may not have "
+                "opened a pull request. %s Untick the box, then tick it again to retry."
+                % (sender_login(event) or "someone", TEMPLATES_ID, see_run(env)))
 
 
 def _workflow_paths(env):
@@ -834,6 +1212,9 @@ def _act(gh, env, event, outcome, code, controls, setting, facts, day):
     repo, server, branch = env["EIP_REPO"], env.get("SERVER_URL") or "https://github.com", env["DEFAULT_BRANCH"]
     lines = []
     for cid in controls:
+        if cid == TEMPLATES_ID:
+            lines.append(_templates_reply(gh, env, event, facts, day))
+            continue
         result, detail = start(gh, repo, server, paths[cid], branch)
         lines.append("`%s` ticked **%s** (the box `%s`). %s" % (
             login, ctl.ACTION_TITLES[cid], cid, started_line(cid, result, detail, server, repo, paths[cid], branch, env)))
@@ -884,6 +1265,8 @@ def main(argv=None, env=None, gh=None):
     sub.add_parser("check")
     t = sub.add_parser("ticks")
     t.add_argument("--facts", required=True, help="the facts that eip-dashboard-controls-issue.py collect wrote")
+    sub.add_parser("templates-prepare").add_argument("--facts", required=True,
+                                                     help="the facts that collect --with-layers wrote in the act job")
     a = sub.add_parser("act")
     a.add_argument("--facts", help="the facts that eip-dashboard-controls-issue.py collect wrote in the act job; read "
                                    "only for a setting box, which is refused when the file is missing")
@@ -912,13 +1295,28 @@ def main(argv=None, env=None, gh=None):
             outcome, code, " ".join(controls), setting))
         print("controls ticks: %s %s %s %s" % (outcome, code, " ".join(controls), setting))
         return 0
+    if args.command == "templates-prepare":
+        try:
+            with open(args.facts, encoding="utf-8") as handle:
+                facts = json.load(handle)
+        except (OSError, ValueError):
+            facts = None
+        code = templates_prepare(gh, env, facts)
+        work = templates_dir(env)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "prepare.txt").write_text(code or "ok", encoding="utf-8")
+        status.append(outputs, "prepared=%s\norg-policy=%s\n" % (
+            "false" if code else "true",
+            str(work / "org" / "org-policy.json") if not code and policy_facts_org(facts) else ""))
+        print("templates prepare: %s" % (code or "ok"))
+        return 0
     check_paths(env)
     outcome, code, controls, setting = checked_values(env)
     number = issue_number(event)
     if number is None or not ctl.is_controls_issue(event.get("issue")):
         raise SystemExit("::error::the event is not an edit of the controls issue")
     facts = None
-    if setting and args.facts:
+    if (setting or TEMPLATES_ID in controls) and args.facts:
         try:
             with open(args.facts, encoding="utf-8") as handle:
                 facts = json.load(handle)

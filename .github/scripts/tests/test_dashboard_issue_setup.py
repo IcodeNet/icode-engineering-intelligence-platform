@@ -163,7 +163,8 @@ class StructureTests(unittest.TestCase):
         doc = setup.clean_setup(raw)
         statuses = {c["id"]: c["status"] for c in setup.checks(doc, 30)}
         self.assertEqual(statuses, {"pins": "unknown", "same-release": "unknown", "review-permissions": "unknown",
-                                    "baseline": "unknown", "workflow-protection": "unknown"})
+                                    "baseline": "unknown", "workflow-protection": "unknown",
+                                    "templates": "unknown"})
         self.assertIn("1 `uses:` line that names the EIP repository could not be read",
                       " ".join(setup.checks(doc, 30)[0]["details"]))
         self.assertIn("may be incomplete", "\n".join(setup.section_currency(doc, LINKS)))
@@ -277,6 +278,94 @@ class CurrencyTests(unittest.TestCase):
         self.assertIn("not a release", "\n".join(setup.section_currency(doc, LINKS)))
 
 
+CONTROLS = """name: EIP dashboard controls
+on:
+  issues:
+    types: [edited]
+jobs:
+  controls:
+    uses: acme-co/eip/.github/workflows/eip-dashboard-controls.yml@%s # v1.7.0
+    with:
+      eip-ref: %s
+%s""" % (SHA_170, SHA_170, "%s")
+PR_TEMPLATE = ".github/pull_request_template.md"
+BUG_FORM = ".github/ISSUE_TEMPLATE/bug.yml"
+
+
+def tmpl(state_name, *files):
+    """The templates part of the setup: a state and (path, source, status, reason) files."""
+    return {"state": state_name, "files": [{"path": p, "source": s, "status": st, "reason": r} for p, s, st, r in files]}
+
+
+class TemplatesCheckTests(unittest.TestCase):
+    """The setup check "PR template and issue forms match the policy": in sync, drifted, missing, unknown, not used."""
+
+    def result(self, templates, controls_with="      eip-version: v1.7.0\n"):
+        callers = caller(REVIEW) + caller(CONTROLS % controls_with, ".github/workflows/eip-dashboard-controls.yml")
+        doc = setup.clean_setup({"callers": callers, "releases": releases("v1.7.0"), "tags": TAGS,
+                                 "baseline": {"state": "none"}, "ruleset": {"state": "none"}, "templates": templates})
+        return doc, {c["id"]: c for c in setup.checks(doc, 30)}["templates"]
+
+    def test_in_sync_passes(self):
+        _, check = self.result(tmpl("in-sync", (PR_TEMPLATE, "policy", "InSync", None)))
+        self.assertEqual(check["status"], "pass")
+        self.assertIn("match the `templates` policy section", check["details"][0])
+
+    def test_drifted_fails_and_names_the_box_when_it_is_offered(self):
+        doc, check = self.result(tmpl("drifted", (PR_TEMPLATE, "policy", "Drifted", None), (BUG_FORM, "policy", "InSync", None)))
+        self.assertEqual(check["status"], "fail")
+        self.assertIn("`%s` differs from the policy" % PR_TEMPLATE, check["details"][0])
+        self.assertNotIn(BUG_FORM, check["details"][0])
+        self.assertIn('tick "Write the PR template and issue forms" in the EIP dashboard controls issue', check["details"][1])
+        links = setup.Links("https://github.com", EIP, "e" * 40, REPO)
+        item = [i for i in setup.needs_you_items(doc, 30, links) if "PR template" in i][0]
+        self.assertIn("Setup check failed: PR template and issue forms match the policy.", item)
+        self.assertIn("label%3Aeip-dashboard-controls", item)  # a link to the controls issue
+
+    def test_missing_fails_in_words(self):
+        _, check = self.result(tmpl("missing", (BUG_FORM, "policy", "Missing", None)))
+        self.assertEqual(check["status"], "fail")
+        self.assertIn("`%s` is missing" % BUG_FORM, check["details"][0])
+
+    def test_without_eip_version_the_box_is_not_named(self):
+        doc, check = self.result(tmpl("missing", (BUG_FORM, "policy", "Missing", None)), controls_with="")
+        self.assertIsNone(setup.controls_version(doc))
+        self.assertIn("add `eip-version:", check["details"][1])
+        self.assertNotIn("tick", check["details"][1])
+        # an expression is never read as a version
+        doc, _ = self.result(tmpl("none"), controls_with="      eip-version: ${{ vars.EIP }}\n")
+        self.assertIsNone(setup.controls_version(doc))
+
+    def test_only_the_repositorys_own_file_is_explained_not_offered(self):
+        _, check = self.result(tmpl("missing", (PR_TEMPLATE, "repo-file", "Missing", None)))
+        self.assertEqual(check["status"], "fail")
+        self.assertIn("the repository's own template `%s` is missing" % PR_TEMPLATE, check["details"][0])
+        self.assertIn("`templates-repo-file`", check["details"][1])
+        self.assertNotIn("tick", check["details"][1])
+
+    def test_unknown_names_the_reason_in_words(self):
+        _, check = self.result(tmpl("unknown", (PR_TEMPLATE, "policy", "Unknown", "base-unavailable")))
+        self.assertEqual(check["status"], "unknown")
+        self.assertIn("the base commit was not in the review's checkout", check["details"][0])
+
+    def test_no_record_is_unknown_and_no_section_is_not_used(self):
+        self.assertEqual(self.result(tmpl("none"))[1]["status"], "unknown")
+        _, check = self.result(tmpl("not-used"))
+        self.assertEqual(check["status"], "not-used")
+        self.assertIn("no `templates` section", check["details"][0])
+
+    def test_values_of_another_form_are_dropped(self):
+        clean = setup.clean_templates({"state": "<b>", "files": [{"path": "../../x", "source": "policy"},
+                                                                {"path": PR_TEMPLATE, "status": "bad", "reason": "x y"}]})
+        self.assertEqual(clean, {"state": "none", "files": [{"path": PR_TEMPLATE, "source": "policy", "status": "Unknown",
+                                                              "reason": None}]})
+
+    def test_the_failed_check_is_not_listed_twice_and_the_other_checks_keep_their_form(self):
+        doc, _ = self.result(tmpl("drifted", (PR_TEMPLATE, "policy", "Drifted", None)))
+        items = setup.needs_you_items(doc, 30, LINKS)
+        self.assertEqual(len([i for i in items if "PR template" in i]), 1)
+
+
 class CheckTests(unittest.TestCase):
     def by_id(self, doc):
         return {c["id"]: c for c in setup.checks(doc, 30)}
@@ -286,7 +375,7 @@ class CheckTests(unittest.TestCase):
                     baseline={"state": "found", "createdAt": "2030-01-30T08:00:00Z"}, ruleset="pass")
         self.assertEqual({k: v["status"] for k, v in self.by_id(doc).items()},
                          {"pins": "pass", "same-release": "pass", "review-permissions": "pass", "baseline": "pass",
-                          "workflow-protection": "pass"})
+                          "workflow-protection": "pass", "templates": "unknown"})
 
     def test_mismatched_comment_and_unpinned_callers_fail_in_words(self):
         text = REVIEW.replace("@%s # v1.7.0" % SHA_170, "@%s # v1.8.0" % SHA_170) + \
@@ -450,7 +539,7 @@ class RenderTests(unittest.TestCase):
                       "`.github/workflows/eip-review.yml` grants `contents: write`; the template grants `contents: read`.", needs)
         self.assertIn("#setup-checks)", needs)
         self.assertIn("<summary><b>EIP version: you run 1.7.0; 1.8.0 is out</b></summary>", body)
-        self.assertIn("<summary><b>Setup checks: 2 pass, 1 fail, 1 unknown, 1 not used</b></summary>", body)
+        self.assertIn("<summary><b>Setup checks: 2 pass, 1 fail, 2 unknown, 1 not used</b></summary>", body)
         self.assertLess(body.index("Open pull requests:"), body.index("EIP version:"))
         self.assertLess(body.index("EIP version:"), body.index("Setup checks:"))
 

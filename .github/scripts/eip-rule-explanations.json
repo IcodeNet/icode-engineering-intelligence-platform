@@ -363,7 +363,7 @@
     "Templates": {
       "title": "PR template and issue forms drift",
       "checks": "Compares the files that the `templates` policy section manages (the pull request template and the issue forms) with what the policy renders, as they are at the base commit. The result is `Templates` in `run-summary.json`. Information only: it never blocks a merge.",
-      "fix": "Change the `templates` section of the EIP policy instead of the files, and write the files again with `ReviewHost --render-templates`.",
+      "fix": "Change the `templates` section of the EIP policy instead of the files. To write the files again, tick \"Write the PR template and issue forms\" in the EIP controls issue (it opens a pull request that a person merges), or run `ReviewHost --render-templates`.",
       "doc": "docs/wiki/Policy-cookbook.md#template-drift",
       "suppress": "Templates"
     },
@@ -377,7 +377,7 @@
     "Templates-Missing": {
       "title": "A file EIP manages is missing",
       "checks": "On a run of the default branch, a PR template or issue form that the `templates` policy section manages is not in the repository.",
-      "fix": "Write the file with `ReviewHost --render-templates` into a new folder, copy it into a branch and open a pull request.",
+      "fix": "Tick \"Write the PR template and issue forms\" in the EIP controls issue, which opens a pull request that adds the file for a person to merge. Without the controls issue, write the file with `ReviewHost --render-templates` into a new folder, copy it into a branch and open a pull request.",
       "doc": "docs/wiki/Policy-cookbook.md#template-drift",
       "suppress": "Templates"
     }

@@ -38,7 +38,7 @@
 # template file. A refusal exits with status 2, the script's code for a mistake in the options. A file the repository already has on its
 # default branch is not overwritten: the script skips it and says so, so the repository's own file wins (for the pull request template, any of
 # its three places counts). A repository that is already onboarded is skipped as before, and no templates are added to it: the script says so
-# plainly. For such a repository, use the templates-sync box on the EIP dashboard issue when it ships, or run `ReviewHost --render-templates`
+# plainly. For such a repository, use the templates-sync box ("Write the PR template and issue forms") on the EIP controls issue (docs/dashboard-controls.md#write-the-pr-template-and-issue-forms), or run `ReviewHost --render-templates`
 # and open a pull request by hand. Without the option, only two files.
 # A private organisation policy repository needs the org-policy-token secret added to each workflow by hand.
 # Authentication is whatever `gh` uses (GH_TOKEN or `gh auth login`); the token needs contents and pull requests write access.
@@ -298,7 +298,7 @@ onboard() {
   if (( existing_wf && existing_policy )); then
     echo "  skipped: both files are already on ${default_branch}"
     if (( templates_given )); then
-      echo "  no templates were added: a repository that is already onboarded is skipped. To add templates to it, use the templates-sync box on the EIP dashboard issue when it is available, or run 'ReviewHost --render-templates' and open a pull request by hand."
+      echo "  no templates were added: a repository that is already onboarded is skipped. To add templates to it, use the templates-sync box on the EIP dashboard issue ("Write the PR template and issue forms", see docs/dashboard-controls.md#write-the-pr-template-and-issue-forms), or run 'ReviewHost --render-templates' and open a pull request by hand."
     fi
     return 0
   fi
