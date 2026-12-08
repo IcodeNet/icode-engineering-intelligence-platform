@@ -93,13 +93,13 @@ public static class PrHygieneDryRunCommand
         if (title.Length > MaxTitleCharacters)
         {
             title = Cut(title, MaxTitleCharacters);
-            notes.Add($"The title was cut to its first {MaxTitleCharacters:N0} characters (MaxTitleCharacters), as the review workflow cuts a title it reads again.");
+            notes.Add($"The title was cut to its first {MaxTitleCharacters:N0} characters, as the review workflow cuts a title it reads again.");
         }
         var body = bodyText;
         if (body.Length > MaxDescriptionCharacters)
         {
             body = Cut(body, MaxDescriptionCharacters);
-            notes.Add($"The description was cut to its first {MaxDescriptionCharacters:N0} characters (MaxDescriptionCharacters), as the review workflow cuts it before the Review Host reads it.");
+            notes.Add($"The description was cut to its first {MaxDescriptionCharacters:N0} characters, as the review workflow cuts it before the Review Host reads it.");
         }
 
         DryRunResult? result;
@@ -218,7 +218,7 @@ public static class PrHygieneDryRunCommand
         string Show(string? text) => TextNormaliser.StripUnsafeCharacters(TextNormaliser.StripInvisibleCharacters(text));
 
         output.WriteLine("EIP pull request hygiene dry run");
-        output.WriteLine($"Rule file:        {Show(arguments.RuleFile)}");
+        output.WriteLine($"Rule file:        {Show(arguments.RuleFile)} (the only policy file read)");
         output.WriteLine($"Title file:       {Show(arguments.TitleFile)}");
         output.WriteLine($"Description file: {Show(arguments.BodyFile)}");
         output.WriteLine("Nothing was saved, and no network call or git command was made. The title and the description were read like a review run reads them.");
@@ -263,7 +263,8 @@ public static class PrHygieneDryRunCommand
         foreach (var limit in result.Limits)
             output.WriteLine($"Limit: {Show(limit)}");
 
-        output.WriteLine($"Gate used for the table: the gate section of the rule file (failThreshold {result.Gate.FailThreshold}, newFindingsOnly {(result.Gate.NewFindingsOnly ? "true" : "false")}), with advisoryOnly set to false so that the table shows what a gating run decides. A repository whose gate is advisory never blocks a merge, whatever the table says.");
+        output.WriteLine("Only this rule file was read. The EIP base policy and the organisation policy were not applied, so a rule they set or lock may give a different result in a real run.");
+        output.WriteLine($"Gate used for the table: the gate section of the rule file. failThreshold {result.Gate.FailThreshold} means findings at or above that severity count. newFindingsOnly {(result.Gate.NewFindingsOnly ? "true" : "false")} means {(result.Gate.NewFindingsOnly ? "only findings that are new since the baseline count" : "every finding counts, whether or not it is new since the baseline")}. advisoryOnly is set to false so that the table shows what a gating run decides, and plugins.PrHygiene.advisoryOnly in the file is ignored. A repository whose gate is advisory never blocks a merge, whatever the table says.");
         output.WriteLine(result.AnyFail
             ? $"Result: at least one check fails, so a review run that gates would block the merge. Exit code {PolicyCommands.ExitWouldBlock} (the dry run worked; at least one check fails)."
             : $"Result: no check fails. Exit code {PolicyCommands.ExitOk} (done).");

@@ -312,7 +312,7 @@ public class PrHygieneDryRunTests : IDisposable
     {
         const string rule = Gating + "prHygiene:\n  description: { enabled: true, minLength: 0, requiredLines: ['## Summary'] }\n";
 
-        var (exit, output, _) = Try(rule, "A good enough title", "## Sum​mary\nText.\n");
+        var (exit, output, _) = Try(rule, "A good enough title", "## Sum\u200Bmary\nText.\n");
 
         Assert.Equal(PolicyCommands.ExitOk, exit);
         Assert.Contains("Pre-merge checks (1 passed)", output);
@@ -422,8 +422,9 @@ public class PrHygieneDryRunTests : IDisposable
     // --- No writes ---
 
     [Fact]
-    public void TheCommand_WritesNoFile_AndLeavesTheRuleFileAsItWas()
+    public void TheCommand_WritesNoFileInItsFolders_AndLeavesTheRuleFileAsItWas()
     {
+        // The system temp folder is not snapshotted: other tests write there in parallel. The folders of the command's inputs are.
         const string rule = Gating + "prHygiene:\n  title: { enabled: true, minLength: 40 }\n  linkedIssue: { enabled: true }\n";
         Write("rule.yml", rule);
         Write("title.txt", "Short\n");
@@ -439,20 +440,39 @@ public class PrHygieneDryRunTests : IDisposable
     }
 
     [Fact]
-    public void TheCommand_MakesNoNetworkCall_ForALinkedIssue_AndIgnoresTheTokenSettings()
+    public void TheCommand_IgnoresTheEnvironment_AndHasNoNetworkClient()
     {
-        // A closing reference would be read through the GitHub API in a run. The command has no HTTP client: the reference is "not run", and the settings are not read.
-        var output = new StringWriter();
+        // A closing reference would be read through the GitHub API in a run. The command has no HTTP client, so the reference is "not run" and the result does not depend on the settings.
         Write("rule.yml", Gating + "prHygiene:\n  linkedIssue: { enabled: true }\n");
         Write("title.txt", "A good enough title\n");
-        Write("body.txt", "Closes acme-co/acme-orders-web#9\n");
-        var asked = new List<string>();
+        Write("body.txt", "Closes #9\n");
+        string[] args = ["--dry-run-pr-hygiene", "rule.yml", "--title-file", "title.txt", "--body-file", "body.txt"];
+        var names = new[] { "GITHUB_REPOSITORY", "EIP_ISSUES_TOKEN" };
+        var saved = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        try
+        {
+            foreach (var name in names)
+                Environment.SetEnvironmentVariable(name, null);
+            var plain = new StringWriter();
+            var plainExit = PolicyCommands.Run(args, plain, new StringWriter(), _cwd, _ => null);
 
-        var exit = PolicyCommands.Run(["--dry-run-pr-hygiene", "rule.yml", "--title-file", "title.txt", "--body-file", "body.txt"], output, new StringWriter(), _cwd, name => { asked.Add(name); return "secret"; });
+            Environment.SetEnvironmentVariable("GITHUB_REPOSITORY", "acme-co/acme-orders-web");
+            Environment.SetEnvironmentVariable("EIP_ISSUES_TOKEN", "not-a-real-token");
+            var asked = new List<string>();
+            var set = new StringWriter();
+            var setExit = PolicyCommands.Run(args, set, new StringWriter(), _cwd, name => { asked.Add(name); return "not-a-real-token"; });
 
-        Assert.Equal(PolicyCommands.ExitOk, exit);
-        Assert.Empty(asked);
-        Assert.DoesNotContain("secret", output.ToString());
-        Assert.Contains("not run", output.ToString());
+            Assert.Equal(PolicyCommands.ExitOk, plainExit);
+            Assert.Equal(plainExit, setExit);
+            Assert.Equal(plain.ToString(), set.ToString());
+            Assert.Empty(asked);
+            Assert.DoesNotContain("not-a-real-token", set.ToString());
+            Assert.Contains("not run", set.ToString());
+        }
+        finally
+        {
+            for (var i = 0; i < names.Length; i++)
+                Environment.SetEnvironmentVariable(names[i], saved[i]);
+        }
     }
 }
