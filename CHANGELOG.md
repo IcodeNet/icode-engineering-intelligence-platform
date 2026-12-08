@@ -53,6 +53,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 ### Changed
 
 - **`Templates-Drift` is quieter and harder to miss.** It now matches the changed file in any letter case (a pull request that adds `.github/PULL_REQUEST_TEMPLATE.md` beside the file EIP writes changes the template too), and it is no longer added when the file is already `Missing` or `Drifted` at the base, so the pull request that adds or repairs the files (from the templates-sync box, for example) gets no finding.
+- **Blank-looking template sections count as empty.** The template-aware description check (`prHygiene.description.template`) now treats a required section as empty when it has no letter or digit outside HTML tags (`<p></p>`, `<br>`), character references (`&nbsp;`) and punctuation, because such a section shows as blank or says nothing. It reports `PrHygiene-DescriptionSectionEmpty` for it. The check is off unless `template.enabled` is true.
 
 - **The description checks ignore invisible characters.** Every `prHygiene.description` check now reads the description with invisible characters removed (characters that take up no space on the page, such as the zero-width space, and control characters other than tab and line breaks). This applies even when `template.enabled` is false: invisible characters no longer count towards `minLength` or hide a line that `requiredLines` asks for, so a description padded with them can now be too short.
 
