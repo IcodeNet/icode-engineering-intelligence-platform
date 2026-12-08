@@ -89,6 +89,25 @@ public class TemplatesBaseCommitTests : IDisposable
     }
 
     [Fact]
+    public void RepoFile_InUpperCase_IsReadAtThePolicySpelling()
+    {
+        // git matches tree paths with letter case, so a template committed as .github/PULL_REQUEST_TEMPLATE.md must be read at that spelling.
+        Git("init", "-q");
+        Write(".github/PULL_REQUEST_TEMPLATE.md", BaseTemplate);
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "base");
+        var baseSha = Git("rev-parse", "HEAD");
+        Assert.Null(TemplatePaths.CheckPullRequestPath(".github/PULL_REQUEST_TEMPLATE.md", out var path));
+
+        var template = EffectiveTemplate.Resolve(RepoFile(path), new GitBaseCommitReader(_root, baseSha));
+
+        Assert.Equal(EffectiveTemplateStatus.Ready, template.Status);
+        Assert.Equal(".github/PULL_REQUEST_TEMPLATE.md", template.Path);
+        Assert.Equal(new[] { "Summary", "Testing", "Notes" }, template.Sections.Select(s => s.Heading));
+        Assert.Null(TemplateNotes.ForRepoFile(template));
+    }
+
+    [Fact]
     public void Reader_ReturnsTheBaseCopy()
     {
         var baseSha = CommitBaseAndHead();

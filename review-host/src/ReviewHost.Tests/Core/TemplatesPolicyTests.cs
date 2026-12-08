@@ -255,17 +255,19 @@ public class TemplatesPolicyTests : IDisposable
     }
 
     [Theory]
-    [InlineData(".github/pull_request_template.md", ".github/pull_request_template.md")]
-    [InlineData("docs/pull_request_template.md", "docs/pull_request_template.md")]
-    [InlineData("pull_request_template.md", "pull_request_template.md")]
-    [InlineData("./.GITHUB/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md")]
-    [InlineData("Docs/Pull_Request_Template.md", "docs/pull_request_template.md")]
-    [InlineData("PULL_REQUEST_TEMPLATE.md", "pull_request_template.md")]
-    public void PullRequestPath_AtAPlaceGitHubReads_IsKept_InTheCanonicalSpelling(string path, string expected)
+    [InlineData(".github/pull_request_template.md", ".github/pull_request_template.md", ".github/pull_request_template.md")]
+    [InlineData("docs/pull_request_template.md", "docs/pull_request_template.md", "docs/pull_request_template.md")]
+    [InlineData("pull_request_template.md", "pull_request_template.md", "pull_request_template.md")]
+    [InlineData("./.GITHUB/PULL_REQUEST_TEMPLATE.md", ".GITHUB/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md")]
+    [InlineData("Docs/Pull_Request_Template.md", "Docs/Pull_Request_Template.md", "docs/pull_request_template.md")]
+    [InlineData("PULL_REQUEST_TEMPLATE.md", "PULL_REQUEST_TEMPLATE.md", "pull_request_template.md")]
+    public void PullRequestPath_AtAPlaceGitHubReads_KeepsThePolicySpelling_AndWritesTheCanonicalOne(string path, string read, string written)
     {
+        // git matches paths with letter case, so a repository's own template is read at the policy's spelling; EIP writes GitHub's spelling.
         Assert.Null(TemplatePaths.CheckPullRequestPath(path, out var cleaned));
-        Assert.Equal(expected, cleaned);
+        Assert.Equal(read, cleaned);
         Assert.True(TemplatePaths.IsPullRequestLocation(cleaned));
+        Assert.Equal(written, TemplatePaths.CanonicalPullRequestPath(cleaned));
     }
 
     [Theory]
@@ -301,8 +303,11 @@ public class TemplatesPolicyTests : IDisposable
         var config = Load("templates:\n  pullRequest:\n    path: .GITHUB/PULL_REQUEST_TEMPLATE.md\n  issueForms:\n    enabled: true\n    directory: .GitHub/issue_template\n");
 
         Assert.Empty(config.Warnings);
-        Assert.Equal(".github/pull_request_template.md", config.PullRequest.Path);
+        Assert.Equal(".GITHUB/PULL_REQUEST_TEMPLATE.md", config.PullRequest.Path);
         Assert.Equal(".github/ISSUE_TEMPLATE", config.IssueForms.Directory);
+        Assert.Equal(
+            new[] { ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/feature.yml", ".github/ISSUE_TEMPLATE/chore.yml" },
+            TemplateRenderer.Render(config).Select(f => f.Path));
     }
 
     [Theory]

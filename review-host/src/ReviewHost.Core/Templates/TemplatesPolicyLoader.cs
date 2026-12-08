@@ -384,8 +384,9 @@ public static class TemplatePaths
 
     /// <summary>
     /// <see cref="Check"/>, and the path must be one of <see cref="PullRequestLocations"/>, letter case ignored. The path must be ASCII, so a lookalike letter
-    /// such as the long s (U+017F, which upper-cases to S) cannot match. <paramref name="cleaned"/> is the entry of <see cref="PullRequestLocations"/> in its own
-    /// spelling, for example <c>.github/pull_request_template.md</c> for <c>.GITHUB/PULL_REQUEST_TEMPLATE.md</c>, so EIP always writes and reads that spelling.
+    /// such as the long s (U+017F, which upper-cases to S) cannot match. <paramref name="cleaned"/> keeps the policy's spelling (without a leading <c>./</c>),
+    /// because git matches paths with letter case: a repository's own template (<c>source: repo-file</c>) is read at exactly that path. EIP writes the file at
+    /// <see cref="CanonicalPullRequestPath"/> instead.
     /// </summary>
     public static string? CheckPullRequestPath(string? raw, out string cleaned)
     {
@@ -396,12 +397,8 @@ public static class TemplatePaths
             cleaned = "";
             return nonAscii;
         }
-        var path = cleaned;
-        if (PullRequestLocations.FirstOrDefault(location => string.Equals(location, path, StringComparison.OrdinalIgnoreCase)) is { } canonical)
-        {
-            cleaned = canonical;
+        if (IsPullRequestLocation(cleaned))
             return null;
-        }
         cleaned = "";
         return "GitHub reads a pull request template only at .github/pull_request_template.md, docs/pull_request_template.md or pull_request_template.md in the repository root";
     }
@@ -432,7 +429,15 @@ public static class TemplatePaths
     private static string? NonAsciiProblem(string path) =>
         path.All(char.IsAscii)
             ? null
-            : "it holds a character outside ASCII (plain English letters, digits and punctuation), such as the long s (ſ), which could pass for a letter of GitHub's path";
+            : "it holds a character outside ASCII (plain English letters, digits and punctuation), such as the long s (ſ), which could pass for a letter of one of the places GitHub reads";
+
+    /// <summary>
+    /// The entry of <see cref="PullRequestLocations"/> that <paramref name="path"/> names, in the entry's own spelling, for example
+    /// <c>.github/pull_request_template.md</c> for <c>.GITHUB/PULL_REQUEST_TEMPLATE.md</c>; <paramref name="path"/> itself when it names none. EIP writes the
+    /// pull request template at this path.
+    /// </summary>
+    public static string CanonicalPullRequestPath(string path) =>
+        PullRequestLocations.FirstOrDefault(location => string.Equals(location, path, StringComparison.OrdinalIgnoreCase)) ?? path;
 
     /// <summary>True when <paramref name="path"/> is one of <see cref="PullRequestLocations"/>, letter case ignored.</summary>
     public static bool IsPullRequestLocation(string path) => PullRequestLocations.Contains(path, StringComparer.OrdinalIgnoreCase);
