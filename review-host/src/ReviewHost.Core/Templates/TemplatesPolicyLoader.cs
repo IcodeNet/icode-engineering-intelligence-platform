@@ -197,17 +197,19 @@ public static class TemplatesPolicyLoader
                 break;
             }
             var text = CleanLine(Text(items[i]));
-            if (text.Length == 0)
-                warnings.Add($"{loc}.checkboxes[{i}]: empty; ignored");
-            else if (text.Length > TemplatesLimits.MaxCheckboxLength)
-                warnings.Add($"{loc}.checkboxes[{i}]: longer than {TemplatesLimits.MaxCheckboxLength} characters; ignored");
-            else if (HasCommentMark(text))
-                warnings.Add($"{loc}.checkboxes[{i}]: {CommentMarkProblem}; ignored");
+            if (CheckboxProblem(text) is { } problem)
+                warnings.Add($"{loc}.checkboxes[{i}]: {problem}; ignored");
             else
                 result.Add(text);
         }
         return result;
     }
+
+    private static string? CheckboxProblem(string text) =>
+        text.Length == 0 ? "empty"
+        : text.Length > TemplatesLimits.MaxCheckboxLength ? $"longer than {TemplatesLimits.MaxCheckboxLength} characters"
+        : HasCommentMark(text) ? CommentMarkProblem
+        : null;
 
     private static IReadOnlyList<TemplateArea> ReadAreas(object? node, List<string> warnings)
     {

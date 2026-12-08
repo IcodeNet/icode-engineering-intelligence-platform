@@ -143,17 +143,23 @@ public static class TemplateRenderCommand
         for (var i = 0; i < parts.Length; i++)
         {
             current = Path.Combine(current, parts[i]);
-            var last = i == parts.Length - 1;
-            if (IsLink(current))
-                return last ? "a symbolic link has that name" : "a symbolic link is on the way";
-            if (last)
-                return Directory.Exists(current) ? "a folder has that name" : null;
-            if (File.Exists(current))
-                return "a file is in the way where a folder is needed";
-            if (!Directory.Exists(current))
-                return null;
+            var (problem, goOn) = PartProblem(current, i == parts.Length - 1);
+            if (problem != null || !goOn)
+                return problem;
         }
         return null;
+    }
+
+    /// <summary>The problem with one part of the target path, if any, and whether the parts below it still need checking (they do only below an existing folder).</summary>
+    private static (string? Problem, bool GoOn) PartProblem(string part, bool last)
+    {
+        if (IsLink(part))
+            return (last ? "a symbolic link has that name" : "a symbolic link is on the way", false);
+        if (last)
+            return (Directory.Exists(part) ? "a folder has that name" : null, false);
+        if (File.Exists(part))
+            return ("a file is in the way where a folder is needed", false);
+        return (null, Directory.Exists(part));
     }
 
     /// <summary>True when <paramref name="path"/> is a symbolic link or reparse point; false when nothing is there. A path whose type cannot be read counts as a link, so the check fails closed.</summary>
