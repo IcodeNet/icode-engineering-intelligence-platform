@@ -335,7 +335,7 @@ if [[ ${rc} -eq 1 ]] && grep -qF "was not sent: it is a symbolic link now" "${ro
 rm -rf "${STUB_FILES}" "${root}/t/swap"; cp -R "${valid}" "${root}/t/swap"
 started=${SECONDS}
 STUB_SWAP_DIR="${root}/t/swap" STUB_SWAP_KIND=fifo run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/swap"
-if [[ ${rc} -eq 1 ]] && (( SECONDS - started < 30 )) && grep -qF "was not sent: it did not open within" "${root}/out.log" && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template swapped for a named pipe after the check is not sent and does not hang"; else fail "a template swapped for a named pipe after the check is not sent and does not hang"; cat "${root}/out.log"; fi
+if [[ ${rc} -eq 1 ]] && (( SECONDS - started < 30 )) && grep -qF "was not sent: it did not open and read within" "${root}/out.log" && [[ ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" ]]; then pass "a template swapped for a named pipe after the check is not sent and does not hang"; else fail "a template swapped for a named pipe after the check is not sent and does not hang"; cat "${root}/out.log"; fi
 
 # an error other than 404 on a template check fails that repository and writes no template
 for code in 403 500; do

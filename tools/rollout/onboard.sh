@@ -43,6 +43,7 @@
 # A private organisation policy repository needs the org-policy-token secret added to each workflow by hand.
 # Authentication is whatever `gh` uses (GH_TOKEN or `gh auth login`); the token needs contents and pull requests write access.
 # The environment variable GH names the gh executable (default gh); the tests set it to a stub.
+# Needs bash 4 or later (associative arrays). macOS ships bash 3.2: install a newer bash (for example with Homebrew) and run it with that bash.
 set -euo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -256,8 +257,8 @@ b64() { base64 | tr -d '\n'; }
 # descriptor only. Bash on Linux and on macOS both give /dev/fd/9 for descriptor 9.
 # Opening a named pipe (a FIFO, a file that passes data from one program to another) waits until another program writes to it, so a
 # pipe swapped in after the first check would stop the run. The open therefore runs in the background and is stopped after
-# open_wait_seconds. When the file is not sent, it prints the reason (one line) and returns 1.
-open_wait_seconds=2
+# open_wait_seconds (the open and read of a regular template file takes a fraction of a second). When the file is not sent, it prints the reason (one line) and returns 1.
+open_wait_seconds=5
 read_template_b64() { # read_template_b64 <path> <out file>
   local path="$1" out="$2" err pid rc=0 waited=0
   [[ -L "${path}" ]] && { echo "it is a symbolic link now"; return 1; }
@@ -273,18 +274,18 @@ read_template_b64() { # read_template_b64 <path> <out file>
   while kill -0 "${pid}" 2>/dev/null; do
     if (( waited >= open_wait_seconds * 10 )); then
       kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null || true; rm -f -- "${err}"
-      echo "it did not open within ${open_wait_seconds} seconds, so it is not a regular file now (a named pipe waits for a writer)"
+      echo "it did not open and read within ${open_wait_seconds} seconds (a named pipe waits for a program to write to it)"
       return 1
     fi
     sleep 0.1; waited=$(( waited + 1 ))
   done
   wait "${pid}" || rc=$?
   case "${rc}" in
-    0) if [[ -s "${out}" ]]; then rc=0; else rc=1; echo "it is empty"; fi ;;
+    0) [[ -s "${out}" ]] || { rc=1; echo "it is empty"; } ;;
     2) echo "it could not be opened: $(sed -n '$s/.*: //p' "${err}")" ;;
     3) echo "it is not a regular file now (a folder, a named pipe or a device)" ;;
     4) echo "it is a symbolic link now, or its path names another file than the one opened" ;;
-    *) echo "it could not be read" ;;
+    *) echo "it could not be read: $(sed -n '$s/.*: //p' "${err}")" ;;
   esac
   rm -f -- "${err}"
   (( rc == 0 ))
