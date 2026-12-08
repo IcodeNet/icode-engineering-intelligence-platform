@@ -307,6 +307,10 @@ public class PrHygieneTemplateTests : IDisposable
     [InlineData("-")]
     [InlineData(". . .")]
     [InlineData("<p>&nbsp;</p> --")]
+    [InlineData("<")]
+    [InlineData("&")]
+    [InlineData("<<p>>")]
+    [InlineData("\u2705")]
     public void TagsReferencesOrPunctuationOnly_DoNotFillInASection(string blank)
     {
         var body = Filled.Replace("Ran the export against the sample orders and compared the totals.", blank);
@@ -322,9 +326,24 @@ public class PrHygieneTemplateTests : IDisposable
     [InlineData("a < b and c > d: 1 < 2")]
     [InlineData("1")]
     [InlineData("[the run](https://example.com/run/1)")]
+    [InlineData("R&D")]
+    [InlineData("a <b")]
+    [InlineData("<< x")]
+    [InlineData("é")]
+    [InlineData("日本語")]
+    [InlineData("\U00020000")]
     public void AnyLetterOrDigit_OutsideTagsAndReferences_FillsInASection(string text)
     {
         Assert.True(PrHygieneSkill.HasLetterOrDigit(text));
+    }
+
+    [Fact]
+    public void ManyOpeningBrackets_WithNoClosingOne_AreScannedQuickly()
+    {
+        var text = new string('<', 60_000) + "x";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(PrHygieneSkill.HasLetterOrDigit(text));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1));
     }
 
     [Fact]
