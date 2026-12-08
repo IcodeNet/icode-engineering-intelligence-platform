@@ -27,6 +27,7 @@ On every pull request:
 | Fix suggestions on the pull request | [Fixes and suggestions](wiki/Policy-cookbook.md#fixes-and-suggestions) |
 | Architecture rules, work-item checks and every other policy section | [Policy cookbook](wiki/Policy-cookbook.md) |
 | AI review | [Choose your model provider](wiki/Choose-your-model-provider.md), [AI providers](ai-providers.md), [Azure AI setup](azure-ai-setup.md) |
+| A default pull request template and issue forms in many repositories | [Add the pull request template and issue forms](wiki/Organisation-policy.md#add-the-pull-request-template-and-issue-forms) (`onboard.sh --templates-from`), [Templates](wiki/Policy-cookbook.md#templates) |
 | Moving from advisory to gating | [Adoption 2: Enforce](wiki/Adoption-2-Enforce.md) |
 | Issues, work items and follow-on workflows | [integrations.md](integrations.md) |
 | Weekly repo-health report | Copy [repo-health-template.yml](repo-health-template.yml), which calls the reusable `eip-repo-health.yml`; see [Set up in two minutes](../reporting/repo-health/README.md#set-up-in-two-minutes) |

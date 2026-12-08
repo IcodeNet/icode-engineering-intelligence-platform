@@ -4,6 +4,7 @@
 # repository call and no branch is ever written as the reference. The dry run makes no repository call, a repository without
 # the files gets a branch, two files and a pull request, and repositories that are onboarded, have an open pull request or an
 # existing branch are skipped or resumed. The rendered workflow and policy are checked, and invalid options are refused.
+# --templates-from adds the allowed template files, refuses anything else before any call, and never overwrites a file that the repository has.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +20,7 @@ fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
 #   acme-co/done     both files on the default branch
 #   acme-co/open     no files, an open onboarding pull request
 #   acme-co/resume   the branch exists and already holds the workflow file
+#   STUB_HAS_MAIN    space-separated <repository>:<path> entries that exist on the default branch (for example fresh:docs/pull_request_template.md)
 # and for the EIP repository (IcodeNet/...):
 #   releases/latest  STUB_LATEST (default v1.2.0); STUB_API_FAIL=1 makes every EIP lookup fail with HTTP 500
 #   tag v1.2.0       a lightweight tag at commit_v120
@@ -61,6 +63,8 @@ case "${args}" in
   *"/git/ref/heads/main --jq .object.sha") echo 0123456789abcdef0123456789abcdef01234567 ;;
   *"/contents/"*"?ref=main --silent")
     [[ "${name}" == "done" ]] && exit 0
+    path="$(sed -E 's|.*/contents/([^?]+)\?ref=.*|\1|' <<<"${args}")"
+    [[ " ${STUB_HAS_MAIN:-} " == *" ${name}:${path} "* ]] && exit 0
     notfound ;;
   *"/contents/"*"?ref=eip/onboard --silent")
     [[ "${name}" == "resume" && "${args}" == *"eip-review.yml"* ]] && exit 0
@@ -254,6 +258,111 @@ expect_refused "an unknown option" --repos "${root}/one.txt" --eip-version v1.2.
 printf 'not a repo\n' > "${root}/bad.txt"
 run --repos "${root}/bad.txt" --eip-ref "${sha40}"
 if [[ ${rc} -eq 1 && ! -s "${STUB_LOG}" ]]; then pass "an invalid repository line fails the run without a call"; else fail "an invalid repository line fails the run without a call"; cat "${root}/out.log"; fi
+
+
+# --- --templates-from ---
+mkdir -p "${root}/t"
+valid="${root}/t/valid"
+mkdir -p "${valid}/.github/ISSUE_TEMPLATE"
+printf '## Summary\n' > "${valid}/.github/pull_request_template.md"
+for f in bug feature chore; do printf 'name: %s\n' "${f}" > "${valid}/.github/ISSUE_TEMPLATE/${f}.yml"; done
+all_five=".github/pull_request_template.md .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/feature.yml .github/ISSUE_TEMPLATE/chore.yml"
+
+# no option: the pull request still has two files and the options text names the new option
+rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-ref "${sha40}"
+n="$(find "${STUB_FILES}" -type f | wc -l)"
+if [[ ${rc} -eq 0 && "${n}" -eq 2 ]] && ! grep -q 'Templates from' "${root}/out.log"; then pass "without --templates-from only two files are added"; else fail "without --templates-from only two files are added"; cat "${root}/out.log"; fi
+if ! grep -q 'ReviewHost --render-templates' <(grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}"); then pass "without --templates-from the pull request body does not mention templates"; else fail "without --templates-from the pull request body does not mention templates"; fi
+bash "${script}" --help | grep -qF -- '--templates-from <dir>' && pass "the usage text names --templates-from" || fail "the usage text names --templates-from"
+
+# a valid directory: the template and the three forms are added, byte for byte, next to the two files
+rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+ok=1
+[[ ${rc} -eq 0 ]] || ok=0
+for f in ${all_five}; do cmp -s "${valid}/${f}" "${STUB_FILES}/fresh/${f}" || ok=0; done
+[[ "$(find "${STUB_FILES}" -type f | wc -l)" -eq 6 ]] || ok=0
+if (( ok )); then pass "a valid directory adds the template and the three forms, unchanged"; else fail "a valid directory adds the template and the three forms, unchanged"; cat "${root}/out.log"; find "${STUB_FILES}" -type f; fi
+grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" | grep -q 'pull_request_template.md' && pass "the pull request body lists the template files" || fail "the pull request body lists the template files"
+
+# a docs/ pull request template and only one form
+rm -rf "${STUB_FILES}" "${root}/t/docs"; mkdir -p "${root}/t/docs/docs"
+printf 'x\n' > "${root}/t/docs/docs/pull_request_template.md"
+run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/docs"
+[[ ${rc} -eq 0 && -f "${STUB_FILES}/fresh/docs/pull_request_template.md" ]] && pass "a template at docs/ is added" || { fail "a template at docs/ is added"; cat "${root}/out.log"; }
+
+# a dry run lists the planned calls and makes none
+run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}" --dry-run
+if [[ ${rc} -eq 0 && ! -s "${STUB_LOG}" ]] && grep -qF "[dry-run] gh api -X PUT repos/acme-co/fresh/contents/.github/ISSUE_TEMPLATE/bug.yml" "${root}/out.log" && grep -qF "contents/.github/pull_request_template.md?ref=<default-branch>" "${root}/out.log"; then pass "the dry run plans the template files and makes no call"; else fail "the dry run plans the template files and makes no call"; cat "${root}/out.log"; fi
+
+# an existing file on the default branch is skipped, with the reason; the others are still added
+rm -rf "${STUB_FILES}"; STUB_HAS_MAIN="fresh:.github/ISSUE_TEMPLATE/bug.yml" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+if [[ ${rc} -eq 0 && ! -e "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/bug.yml" && -f "${STUB_FILES}/fresh/.github/ISSUE_TEMPLATE/feature.yml" ]] \
+   && grep -qF ".github/ISSUE_TEMPLATE/bug.yml: skipped, the repository already has .github/ISSUE_TEMPLATE/bug.yml on main" "${root}/out.log"; then pass "an existing issue form is skipped and the reason is printed"; else fail "an existing issue form is skipped and the reason is printed"; cat "${root}/out.log"; fi
+# a pull request template in another place counts too, because GitHub reads only one
+rm -rf "${STUB_FILES}"; STUB_HAS_MAIN="fresh:docs/pull_request_template.md" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+if [[ ${rc} -eq 0 && ! -e "${STUB_FILES}/fresh/.github/pull_request_template.md" ]] && grep -qF "skipped, the repository already has docs/pull_request_template.md on main" "${root}/out.log"; then pass "a pull request template in another allowed place is not duplicated"; else fail "a pull request template in another allowed place is not duplicated"; cat "${root}/out.log"; fi
+# every template present: none written, and the pull request body says so
+rm -rf "${STUB_FILES}"; STUB_HAS_MAIN="fresh:.github/pull_request_template.md fresh:.github/ISSUE_TEMPLATE/bug.yml fresh:.github/ISSUE_TEMPLATE/feature.yml fresh:.github/ISSUE_TEMPLATE/chore.yml" run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+if [[ ${rc} -eq 0 && "$(find "${STUB_FILES}" -type f | wc -l)" -eq 2 ]] && grep -F -- '-X POST repos/acme-co/fresh/pulls' "${STUB_LOG}" | grep -q 'repository.s own template wins'; then pass "when the repository has every template none is written"; else fail "when the repository has every template none is written"; cat "${root}/out.log"; fi
+# a repository that is already onboarded is skipped, templates and all
+rm -rf "${STUB_FILES}"; run --repos "${root}/repos.txt" --eip-ref "${sha40}" --templates-from "${valid}"
+if grep -qF "skipped: both files are already on main" "${root}/out.log" && ! grep -qE '\-X (POST|PUT) repos/acme-co/done/' "${STUB_LOG}"; then pass "an onboarded repository is still skipped with --templates-from"; else fail "an onboarded repository is still skipped with --templates-from"; cat "${root}/out.log"; fi
+
+# refusals: before any call, exit 2, nothing written, the file named in the message
+refused_dir() { # refused_dir <label> <expected message> <directory>
+  local label="$1" msg="$2" dir="$3"
+  rm -rf "${STUB_FILES}"; run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${dir}"
+  if [[ ${rc} -eq 2 ]] && grep -qF -- "${msg}" "${root}/out.log" && [[ ! -s "${STUB_LOG}" && ! -e "${STUB_FILES}" ]]; then pass "refused: ${label}"; else fail "refused: ${label}"; cat "${root}/out.log" "${STUB_LOG}"; fi
+}
+fresh_dir() { rm -rf "${root}/t/bad"; cp -R "${valid}" "${root}/t/bad"; }
+fresh_dir; printf 'x\n' > "${root}/t/bad/README.md"
+refused_dir "another file" "README.md is refused: it is not a pull request template or an issue form" "${root}/t/bad"
+fresh_dir; printf 'x\n' > "${root}/t/bad/.github/ISSUE_TEMPLATE/config.yml"
+refused_dir "an issue form that is not bug, feature or chore" "config.yml is refused" "${root}/t/bad"
+fresh_dir; ln -s /etc/passwd "${root}/t/bad/pull_request_template.md"
+refused_dir "a symbolic link" "pull_request_template.md is refused: it is a symbolic link" "${root}/t/bad"
+fresh_dir; rm "${root}/t/bad/.github/ISSUE_TEMPLATE/bug.yml"; ln -s "${valid}/.github/ISSUE_TEMPLATE/bug.yml" "${root}/t/bad/.github/ISSUE_TEMPLATE/bug.yml"
+refused_dir "a symbolic link to a good file" "bug.yml is refused: it is a symbolic link" "${root}/t/bad"
+fresh_dir; rm -rf "${root}/t/bad/.github/ISSUE_TEMPLATE"; ln -s "${valid}/.github/ISSUE_TEMPLATE" "${root}/t/bad/.github/ISSUE_TEMPLATE"
+refused_dir "a symbolic link to a folder" "ISSUE_TEMPLATE is refused: it is a symbolic link" "${root}/t/bad"
+ln -sfn "${valid}" "${root}/t/link"
+refused_dir "a symbolic link as the directory" "is a symbolic link" "${root}/t/link"
+fresh_dir; mkdir -p "${root}/t/bad/.github/workflows"; printf 'x\n' > "${root}/t/bad/.github/workflows/ci.yml"
+refused_dir "a file under .github/workflows" "is refused: it is under .github/workflows" "${root}/t/bad"
+fresh_dir; mkdir -p "${root}/t/bad/.git"; printf 'x\n' > "${root}/t/bad/.git/config"
+refused_dir "a .git folder" "has a .git part" "${root}/t/bad"
+fresh_dir; mkdir -p "${root}/t/bad/docs/.GIT"; printf 'x\n' > "${root}/t/bad/docs/.GIT/x"
+refused_dir "a .GIT folder in another letter case" "has a .git part" "${root}/t/bad"
+fresh_dir; mkdir -p "${root}/t/bad/.GitHub/Workflows"; printf 'x\n' > "${root}/t/bad/.GitHub/Workflows/ci.yml"
+refused_dir ".GitHub/Workflows in another letter case" "is under .github/workflows" "${root}/t/bad"
+fresh_dir; mkdir -p "${root}/t/bad/..x"; printf 'x\n' > "${root}/t/bad/..x/y"
+refused_dir "a folder that only starts with two dots" "is refused" "${root}/t/bad"
+fresh_dir; printf 'x\n' > "${root}/t/bad/.github/pull_request_templatе.md" # the last letter is a Cyrillic e
+refused_dir "a non-ASCII name" "has a character other than ASCII" "${root}/t/bad"
+fresh_dir; printf 'x\n' > "${root}/t/bad/.github/Pull_Request_Template.md"
+refused_dir "an allowed place in another letter case" "Pull_Request_Template.md is refused" "${root}/t/bad"
+fresh_dir; printf 'x\n' > "${root}/t/bad/docs_pull request.md"
+refused_dir "a name with a space" "has a character other than ASCII" "${root}/t/bad"
+fresh_dir; mkdir -p "${root}/t/bad/docs"; printf 'x\n' > "${root}/t/bad/docs/pull_request_template.md"
+refused_dir "two pull request templates" "more than one pull request template" "${root}/t/bad"
+fresh_dir; mkfifo "${root}/t/bad/pull_request_template.md"
+refused_dir "a file that is not a regular file" "is not a regular file" "${root}/t/bad"
+# the options that name the directory
+refused_dir "a missing directory" "is not a directory" "${root}/t/nowhere"
+printf 'x\n' > "${root}/t/afile"
+refused_dir "a file given as the directory" "is not a directory" "${root}/t/afile"
+rm -rf "${root}/t/empty"; mkdir -p "${root}/t/empty"
+refused_dir "an empty directory" "is empty" "${root}/t/empty"
+rm -rf "${root}/t/folders"; mkdir -p "${root}/t/folders/.github"
+refused_dir "a directory with only an empty folder" "holds no template file" "${root}/t/folders"
+refused_dir "an empty directory name" "needs a directory" ""
+# every refusal is listed, not only the first
+fresh_dir; printf 'x\n' > "${root}/t/bad/a.txt"; printf 'x\n' > "${root}/t/bad/b.txt"
+run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/bad"
+if [[ ${rc} -eq 2 ]] && grep -qF "a.txt is refused" "${root}/out.log" && grep -qF "b.txt is refused" "${root}/out.log"; then pass "every refused file is listed"; else fail "every refused file is listed"; cat "${root}/out.log"; fi
+# a refused directory stops a dry run too
+run --repos "${root}/one.txt" --eip-ref "${sha40}" --templates-from "${root}/t/bad" --dry-run
+[[ ${rc} -eq 2 && ! -s "${STUB_LOG}" ]] && pass "a refused directory stops a dry run too" || { fail "a refused directory stops a dry run too"; cat "${root}/out.log"; }
 
 if (( failures > 0 )); then
   echo "${failures} failure(s)"
