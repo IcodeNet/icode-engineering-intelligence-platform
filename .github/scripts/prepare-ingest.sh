@@ -2,8 +2,9 @@
 # Helper for the ingest-artifacts input of the reusable review workflow.
 #
 #   prepare-ingest.sh validate   checks the artefact names, empties EIP_INGEST_DIR and writes the
-#                                names and the download-artifact pattern to GITHUB_OUTPUT.
-#   prepare-ingest.sh finish     after the download: removes symbolic links, logs a notice for each
+#                                names, and each name as name1 to name10, to GITHUB_OUTPUT. The workflow
+#                                downloads every name on its own to <EIP_INGEST_DIR>/<name>.
+#   prepare-ingest.sh finish     after the downloads: removes symbolic links, logs a notice for each
 #                                artefact that was not found and writes dir=<EIP_INGEST_DIR> to GITHUB_OUTPUT.
 #
 # The names come from the caller's workflow configuration, not from the pull request. An invalid name
@@ -14,7 +15,6 @@
 #   EIP_INGEST_ARTIFACTS   comma-separated artefact names (validate)
 #   EIP_INGEST_NAMES       the names written by validate (finish)
 #   EIP_INGEST_DIR         directory the artefacts are downloaded to; outside the checkout
-#   EIP_INGEST_DOWNLOAD_OUTCOME  outcome of the download step (finish); anything but success is a warning
 #   GITHUB_WORKSPACE       the checkout (required); EIP_INGEST_DIR must not lie inside it
 #   RUNNER_TEMP            when set, EIP_INGEST_DIR must lie under it
 #   GITHUB_OUTPUT          receives the step outputs
@@ -93,16 +93,14 @@ case "${mode}" in
       exit 1
     fi
     check_outside_workspace
-    # An exact name is a plain glob; two or more names become one brace pattern. Every character of a
-    # validated name is a literal in a glob, so the pattern matches those names and nothing else.
     joined="$(IFS=','; echo "${names[*]}")"
-    if (( ${#names[@]} == 1 )); then pattern="${names[0]}"; else pattern="{${joined}}"; fi
     # Start from an empty directory so nothing else can be read as scanner output.
     rm -rf -- "${dir}"
     mkdir -p -- "${dir}"
     {
       echo "names=${joined}"
-      echo "pattern=${pattern}"
+      # One output per name, so that each download step takes its own name and a missing artefact fails only that step.
+      for i in $(seq 1 "${max_names}"); do echo "name${i}=${names[i-1]-}"; done
     } >> "${out}"
     echo "Ingest artefacts to download: ${joined}"
     ;;
@@ -118,18 +116,15 @@ case "${mode}" in
       echo "::warning title=ingest-artifacts::${links} symbolic link(s) in the downloaded artefacts were removed"
       find "${dir}" -type l -exec rm -f -- {} +
     fi
-    outcome="${EIP_INGEST_DOWNLOAD_OUTCOME:-success}"
-    if [[ "${outcome}" != "success" ]]; then
-      echo "::warning title=ingest-artifacts::The artefact download step ended with '${outcome}'. This is a download failure, not only a missing artefact; the artefacts below may be incomplete."
-    fi
     IFS=',' read -r -a names <<< "${joined}"
     for name in "${names[@]+"${names[@]}"}"; do
       [[ -n "${name}" ]] || continue
-      if [[ -d "${dir}/${name}" ]]; then
-        count="$(find "${dir}/${name}" -type f | wc -l | tr -d ' ')"
+      count=0
+      [[ -d "${dir}/${name}" ]] && count="$(find "${dir}/${name}" -type f | wc -l | tr -d ' ')"
+      if [[ "${count}" != "0" ]]; then
         echo "Ingest artefact ${name}: ${count} file(s) in ${dir}/${name}"
       else
-        echo "::notice title=ingest artefact not found::The artefact '${name}' was not found in this run (download step: ${outcome}). A gating ingest source that reads it reports <source>.ingest-incomplete; an advisory source reports an Info note. Check that the scanner job uploaded it and that the review job lists it in needs."
+        echo "::notice title=ingest artefact not found::The artefact '${name}' was not found in this run, or held no file. A gating ingest source that reads it reports <source>.ingest-incomplete; an advisory source reports an Info note. Check that the scanner job uploaded it and that the review job lists it in needs."
       fi
     done
     echo "dir=${dir}" >> "${out}"
