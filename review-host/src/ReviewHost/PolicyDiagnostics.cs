@@ -19,8 +19,9 @@ public static class PolicyDiagnostics
     }
 
     /// <summary>
-    /// Notes on the optional features: a <c>testExpectation.stacks</c> name that no stack has, <c>incidentFeedback</c> without data, AI settings that are corrected, and values of the <c>templates</c> section that cannot be used (a refused path among them), an AI review that cannot run as configured (an unusable provider,
-    /// a refused model or host, an unreadable governance key, a missing credential variable; the notes name the variable and never its value). A missing file gives none.
+    /// Notes on the optional features: a <c>testExpectation.stacks</c> name that no stack has; <c>incidentFeedback</c> without data; values of the <c>templates</c> section
+    /// that cannot be used, a refused path among them; AI settings that are corrected; and an AI review that cannot run as configured (an unusable provider, a refused
+    /// model or host, an unreadable governance key, a missing credential variable; the notes name the variable and never its value). A missing file gives none.
     /// </summary>
     public static IReadOnlyList<string> FeatureWarnings(string effectivePolicyPath)
     {

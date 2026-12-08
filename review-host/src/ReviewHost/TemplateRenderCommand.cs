@@ -88,6 +88,12 @@ public static class TemplateRenderCommand
         if (!config.IssueForms.Enabled)
             output.WriteLine("The issue forms are not written, because templates.issueForms.enabled is not true.");
 
+        if (TemplatePaths.TargetProblem(files.Select(f => f.Path).ToList()) is { } placeProblem)
+        {
+            error.WriteLine($"ReviewHost: {TextNormaliser.StripUnsafeCharacters(placeProblem)}. No file was written.");
+            return PolicyCommands.ExitRefused;
+        }
+
         var targets = new List<(string Full, RenderedTemplateFile File)>();
         foreach (var file in files)
         {
@@ -101,31 +107,51 @@ public static class TemplateRenderCommand
             targets.Add((full, file));
         }
 
-        foreach (var (full, file) in targets)
+        try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, file.Content, Utf8NoBom);
-            output.WriteLine($"Wrote {file.Path}");
+            foreach (var (full, file) in targets)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, file.Content, Utf8NoBom);
+                output.WriteLine($"Wrote {file.Path}");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine("ReviewHost: a file could not be written (the disk refused it or access was denied); the files listed above as written are complete, and the others were not written.");
+            return PolicyCommands.ExitRefused;
         }
         if (targets.Count == 0)
             output.WriteLine("No file was written.");
         return PolicyCommands.ExitOk;
     }
 
-    /// <summary>Why <paramref name="full"/> must not be written, or null: it is outside <paramref name="directory"/>, a directory or symbolic link is in the way, or a part of the path is a symbolic link.</summary>
+    /// <summary>
+    /// Why <paramref name="full"/> must not be written, or null. Every part of the path below <paramref name="directory"/> is checked from the top down: a
+    /// symbolic link anywhere, a file where a folder is needed, or a folder where the file goes refuses it. A part that does not exist yet ends the check, because
+    /// nothing can be below it.
+    /// </summary>
     private static string? UnsafeTarget(string directory, string full)
     {
-        if (!PathContainment.IsLexicallyInside(full, directory) || string.Equals(full, Path.GetFullPath(directory), StringComparison.Ordinal))
+        var root = Path.GetFullPath(directory);
+        if (!PathContainment.IsLexicallyInside(full, root) || string.Equals(full, root, StringComparison.Ordinal))
             return "the path leads outside the directory";
-        if (Directory.Exists(full))
-            return "a directory has that name";
-        var current = full;
-        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar);
-        while (current.Length > root.Length)
+        if (File.Exists(root))
+            return "the output directory is a file";
+        var current = root;
+        var parts = Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar);
+        for (var i = 0; i < parts.Length; i++)
         {
+            current = Path.Combine(current, parts[i]);
+            var last = i == parts.Length - 1;
             if (IsLink(current))
-                return "a symbolic link is on the way";
-            current = Path.GetDirectoryName(current) ?? root;
+                return last ? "a symbolic link has that name" : "a symbolic link is on the way";
+            if (last)
+                return Directory.Exists(current) ? "a folder has that name" : null;
+            if (File.Exists(current))
+                return "a file is in the way where a folder is needed";
+            if (!Directory.Exists(current))
+                return null;
         }
         return null;
     }

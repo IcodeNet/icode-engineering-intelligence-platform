@@ -58,7 +58,7 @@ ReviewHost --render-templates <dir> [--policy <path>] [--org-policy <path>]
 | Exit code | Meaning |
 |-----------|---------|
 | 0 | `--init-policy` wrote the file; `--explain-policy` read the policy without a refusal; `--render-templates` wrote its files (or had none to write) |
-| 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, a locked key set under `lockViolation: block` in a gating run (`--explain-policy`), or a target of `--render-templates` with a symbolic link or a directory in the way |
+| 1 | Refused: an existing file, an unsafe output path, a policy file that is missing (`--policy`) or not YAML, a refused policy layer, a locked key set under `lockViolation: block` in a gating run (`--explain-policy`), or a target of `--render-templates` that is not a place GitHub reads, or has a symbolic link, a file or a folder in the way, or a file that could not be written |
 | 2 | Invalid arguments; the usage text is printed |
 
 #### Write the PR template and issue forms
@@ -73,7 +73,13 @@ ReviewHost --render-templates /tmp/eip-templates
 cp -R /tmp/eip-templates/.github .   # then commit on a branch and open a pull request
 ```
 
-The output is deterministic: the same policy always gives the same bytes (UTF-8 without a byte order mark, line feeds, one line feed at the end), and each file starts with a comment that says EIP wrote it. Every file is checked before the first is written: a symbolic link or a directory in the way refuses the command (exit 1) and nothing is written. The configuration notes of the section, such as a refused path (one that starts with `-`, contains `..` or is absolute), print as `Note:` lines. The command never opens a pull request; a person adds the files to one and merges it. Without a `templates` section it writes the default template (Summary, Scope, Testing and Checklist) and no issue form.
+The output is deterministic: the same policy always gives the same bytes (UTF-8 without a byte order mark, line feeds, one line feed at the end), and each file starts with a comment that says EIP wrote it. Every file is checked before the first is written, and the command stops with exit 1 and writes nothing when:
+
+- a file is not at a place GitHub reads (`.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md` for the template; `bug.yml`, `feature.yml` or `chore.yml` directly in `.github/ISSUE_TEMPLATE` for the forms), or two files are the same file or one lies inside the other (letter case ignored);
+- a symbolic link is anywhere on the way, the file itself included;
+- a file is where a folder is needed, or a folder is where the file goes.
+
+When the disk refuses a write, the command stops with exit 1; the files it printed as written are complete. The configuration notes of the section print as `Note:` lines: among them each refused path, with the reason (the full list of refused paths is in [Paths that are refused](../docs/wiki/Policy-cookbook.md#paths-that-are-refused): for example one under `.git` or `.github/workflows/`, one that starts with `-`, contains `..` or is absolute). The command never opens a pull request; a person adds the files to one and merges it. Without a `templates` section it writes the default template (Summary, Scope, Testing and Checklist) and no issue form.
 
 ### Fix proposal command
 

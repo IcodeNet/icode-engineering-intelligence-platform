@@ -1102,16 +1102,16 @@ templates:
 | Key | Meaning | Limits and default |
 |-----|---------|--------------------|
 | `pullRequest.source` | `policy`: EIP writes the template from these keys. `repo-file`: the repository's own file at `path` is the definition, and EIP never writes it | Default `policy` |
-| `pullRequest.path` | Where the template lives, relative to the repository root. GitHub also reads a template from the repository root and from `docs/`; EIP uses only this path | Default `.github/pull_request_template.md`; at most 200 characters |
+| `pullRequest.path` | Where the template lives, relative to the repository root. Only the three places where GitHub reads a single pull request template are accepted: `.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md` in the root (letter case ignored) | Default `.github/pull_request_template.md`; see [Paths that are refused](#paths-that-are-refused) |
 | `pullRequest.sections` | The sections, in order. Each has a `heading` (written as `## <heading>`), `required` (default `true`), an optional `hint`, an optional `placeholder` and optional `checkboxes` | At most 20 sections; a heading at most 80 characters and used once; a hint or placeholder at most 300 characters on one line; at most 20 checkboxes of 200 characters. Default: Summary, Scope and Testing (required) and Checklist (optional) |
 | `issueForms.enabled` | Write the issue forms | Default `false` |
-| `issueForms.directory` | Where the forms go | Default `.github/ISSUE_TEMPLATE`, where GitHub reads them |
+| `issueForms.directory` | Where the forms go | Only `.github/ISSUE_TEMPLATE`, the folder where GitHub reads issue forms (letter case ignored); it is the default |
 | `issueForms.forms` | Which built-in forms | Any of `bug`, `feature`, `chore`; default all three |
-| `areas` | Area name to path globs, with the glob syntax of [custom rules](#custom-rules): `**` matches any number of folders, `*` and `?` stay inside one folder | At most 50 areas of 20 globs each; a name has 1 to 40 letters, digits and hyphens, and cannot be `none`, which GitHub keeps for "no choice" |
+| `areas` | Area name to path globs, with the glob syntax of [custom rules](#custom-rules): `**` matches any number of folders, `*` and `?` stay inside one folder | At most 50 areas of 20 globs each; a name has 1 to 40 letters, digits and hyphens and starts with a letter or digit. `none` is not allowed, as a precaution: GitHub writes "None" into the issue body for a field nobody answered, so an area called none could not be told apart from no answer |
 
 **The pull request template.** For each section the file has its heading, then the hint as an HTML comment (`<!-- ... -->`, which GitHub hides and EIP never counts as text), the placeholder as plain text, and the checkboxes unticked (`- [ ] ...`). An optional section has the line `<!-- eip: optional -->` under its heading.
 
-**The issue forms.** Each form has its own text boxes, all required, and an **Affected areas** field built from `areas`: a drop-down list where more than one name can be picked, or a text box when no area is defined. GitHub writes a submitted form into the issue body with each field under a `### <label>` heading, so the areas can be read later from the `### Affected areas` section.
+**The issue forms.** Each form has its own text boxes, all required, and an **Affected areas** field built from `areas`: a drop-down list where more than one name can be picked, or a text box when no area is defined. GitHub writes a submitted form into the issue body with each field under a `### <label>` heading, so the areas can be read later from the `### Affected areas` section. GitHub enforces a required field (`validations.required: true`) only in public repositories; in a private or internal repository it is shown but can be left empty ([GitHub's issue forms syntax](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-githubs-form-schema) says "Only for public repositories").
 
 | Form | File | Fields |
 |------|------|--------|
@@ -1123,11 +1123,31 @@ EIP writes only these three names and never deletes another file in the director
 
 **The repository's own file (`source: repo-file`).** EIP does not write the template. It reads the file at the base commit of each pull request, the commit of the target branch that the pull request is compared with, by running `git show "$EIP_BASE_SHA:<path>"` in the checkout, never the copy the pull request changes. So a pull request is judged by the template it started from. Every level-2 heading (`## ...`) outside a code block is a required section, unless the first line under it is `<!-- eip: optional -->`; text under a heading that is not an HTML comment is its placeholder. `sections` is ignored. When the base commit has no file at `path`, or the file is larger than 512 KB, the run adds an Info `EIP-Config` note. The reusable workflow already fetches the base commit; a caller of the composite action needs it in the checkout ([Cross-repo consumption](../cross-repo-consumption.md#the-base-commit-in-the-checkout)).
 
-**Paths that are refused.** `path` and `directory` come from the policy, and the policy can come from a pull request, so before EIP writes a file or runs `git show`, a path is refused with an Info `EIP-Config` note when it starts with `-` (git could read it as an option), contains `..` (it could lead outside the repository), is absolute (`/...`, `~/...` or a drive letter), or holds a backslash. A refused `path` means the template is neither written nor read; a refused `directory` means no form is written.
+### Paths that are refused
+
+`path` and `directory` come from the policy, and the policy can come from a pull request, so before EIP writes a file or runs `git show`, it checks them. A path is refused, with an Info `EIP-Config` note, when it:
+
+- is not one of the places GitHub reads the file: for `path`, `.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md`; for `directory`, `.github/ISSUE_TEMPLATE` (letter case ignored in both);
+- has a `.git` segment (git's own data) or is under `.github/workflows/` (the workflows GitHub Actions runs), letter case ignored;
+- starts with `-`, so git could read it as an option;
+- contains `..`, which could lead outside the repository;
+- is absolute: it starts with `/` or `~`, or with a drive letter such as `C:`;
+- holds a backslash (`\`) anywhere;
+- is empty, starts or ends with white space, or is longer than 200 characters;
+- holds a control character or an invisible one (such as a zero-width space);
+- has an empty or `.` segment (`a//b`, `a/./b`) or ends with `/`. A leading `./` is allowed and removed.
+
+A refused `path` means the template is neither written nor read; a refused `directory` means no form is written. `ReviewHost --render-templates` checks the files again just before it writes them: each must be at one of those places, and no two may be the same file or one inside the other (letter case ignored), so the template can never overwrite a form or the forms folder.
+
+### Text that could change the template's structure
+
+A heading, hint, placeholder or checkbox that holds `<!--` or `-->` (the marks that open and close an HTML comment, which could hide the rest of the template) is left out with a note, and so is a placeholder that starts with `#` (a heading), a code fence (```` ``` ```` or `~~~`) or a checkbox (`- [ ]`). A section whose heading is left out is left out whole.
 
 Every other value that cannot be used (an unknown `source`, a repeated heading, an area name that is not allowed) is also an Info `EIP-Config` note, which never blocks a merge, and the value is left out or its default applies.
 
-**Layers.** Without an organisation policy, a `templates` section in your file replaces the whole base section, like every section. With an organisation policy the layers merge key by key: `areas` is a map, so a repository can add an area to the organisation's list or change the globs of one area; `sections` is a list, so the higher layer replaces it whole. See [Templates and locks](Organisation-policy.md#templates-and-locks).
+### Layers of the templates section
+
+Without an organisation policy, a `templates` section in your file replaces the whole base section, like every section. With an organisation policy the layers merge key by key: `areas` is a map, so a repository can add an area to the organisation's list or change the globs of one area; `sections` is a list, so the higher layer replaces it whole. See [Templates and locks](Organisation-policy.md#templates-and-locks).
 
 ## AI reviewer notes per path
 

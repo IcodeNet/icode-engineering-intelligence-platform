@@ -31,7 +31,7 @@ public interface IBaseCommitReader
 
 /// <summary>
 /// Reads a file at the base commit with <c>git show "&lt;base commit&gt;:&lt;path&gt;"</c> in the checkout, the commit that <c>EIP_BASE_SHA</c> names.
-/// The path is checked with <see cref="TemplatePaths.Check"/> first, the commit must be a hexadecimal object name, and git runs without a shell, so neither
+/// The path is checked with <see cref="TemplatePaths.Check"/> first, the commit must be a full commit id (40 or 64 lower-case hexadecimal characters), and git runs without a shell, so neither
 /// can be read as an option or a command. A file is read only when the commit exists in the checkout and the path names a file (a blob) in it.
 /// </summary>
 public sealed class GitBaseCommitReader : IBaseCommitReader
@@ -39,7 +39,8 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
     /// <summary>The reason code written when the base commit is not in the checkout.</summary>
     public const string BaseUnavailableReason = "base-unavailable";
 
-    private static readonly Regex ObjectName = new("^[0-9a-fA-F]{7,64}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    /// <summary>A full commit id as the workflow passes it: 40 lower-case hexadecimal characters (SHA-1) or 64 (SHA-256). A short or upper-case id is not accepted.</summary>
+    private static readonly Regex ObjectName = new("^([0-9a-f]{40}|[0-9a-f]{64})$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly TimeSpan GitTimeLimit = TimeSpan.FromSeconds(30);
 
     private readonly string _repoRoot;

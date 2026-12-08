@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class TemplatesPolicyLoader
 {
-    private static readonly Regex AreaName = new("^[A-Za-z0-9-]+$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex AreaName = new("^[A-Za-z0-9][A-Za-z0-9-]*$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>Reads <c>templates</c> from the policy file. A missing file or section gives the defaults with <see cref="TemplatesConfig.Defined"/> false.</summary>
     public static TemplatesConfig Load(string? policyPath)
@@ -55,7 +55,7 @@ public static class TemplatesPolicyLoader
             }
         }
 
-        var path = ReadPath(map, "path", "templates.pullRequest.path", TemplatesLimits.DefaultPullRequestPath, "the pull request template is neither written nor read", warnings);
+        var path = ReadPath(map, "path", "templates.pullRequest.path", TemplatesLimits.DefaultPullRequestPath, "the pull request template is neither written nor read", TemplatePaths.CheckPullRequestPath, warnings);
         var sections = Get(map, "sections") is { } raw ? ReadSections(raw, warnings) : TemplatesDefaults.Sections;
         return new PullRequestTemplateConfig { Source = source, Path = path, Sections = sections };
     }
@@ -65,7 +65,7 @@ public static class TemplatesPolicyLoader
         if (AsMap(node) is not { } map)
             return new IssueFormsConfig();
         var enabled = PolicyLoader.ParseBool(Text(Get(map, "enabled")), false, out _);
-        var directory = ReadPath(map, "directory", "templates.issueForms.directory", TemplatesLimits.DefaultIssueFormsDirectory, "no issue form is written", warnings);
+        var directory = ReadPath(map, "directory", "templates.issueForms.directory", TemplatesLimits.DefaultIssueFormsDirectory, "no issue form is written", TemplatePaths.CheckIssueFormsDirectory, warnings);
 
         IReadOnlyList<string> forms = TemplatesDefaults.FormNames;
         if (Get(map, "forms") is { } formsNode)
@@ -87,8 +87,11 @@ public static class TemplatesPolicyLoader
         return new IssueFormsConfig { Enabled = enabled, Directory = directory, Forms = forms };
     }
 
-    /// <summary>A path key: the default when it is missing, null (with a note that ends with <paramref name="outcome"/>) when <see cref="TemplatePaths.Check"/> refuses it.</summary>
-    private static string? ReadPath(IReadOnlyDictionary<string, object?> map, string key, string loc, string defaultValue, string outcome, List<string> warnings)
+    /// <summary>The signature of the <see cref="TemplatePaths"/> checks: null and the cleaned path when the path can be used, otherwise the reason.</summary>
+    private delegate string? PathCheck(string? raw, out string cleaned);
+
+    /// <summary>A path key: the default when it is missing, null (with a note that ends with <paramref name="outcome"/>) when <paramref name="check"/> refuses it.</summary>
+    private static string? ReadPath(IReadOnlyDictionary<string, object?> map, string key, string loc, string defaultValue, string outcome, PathCheck check, List<string> warnings)
     {
         if (!map.TryGetValue(key, out var value) || value == null)
             return defaultValue;
@@ -98,7 +101,7 @@ public static class TemplatesPolicyLoader
             warnings.Add($"{loc}: expected a path; {outcome}");
             return null;
         }
-        var reason = TemplatePaths.Check(raw, out var cleaned);
+        var reason = check(raw, out var cleaned);
         if (reason == null)
             return cleaned;
         warnings.Add($"{loc}: '{PolicyLoader.SanitiseForMessage(raw)}' is refused because {reason}; {outcome}");
@@ -130,6 +133,7 @@ public static class TemplatesPolicyLoader
         var heading = CleanLine(Text(Get(entry, "heading"))).TrimStart('#').Trim();
         var problem = heading.Length == 0 ? "missing or empty"
             : heading.Length > TemplatesLimits.MaxHeadingLength ? $"longer than {TemplatesLimits.MaxHeadingLength} characters"
+            : HasCommentMark(heading) ? CommentMarkProblem
             : !headings.Add(heading) ? $"'{PolicyLoader.SanitiseForMessage(heading)}' is already the heading of an earlier section"
             : null;
         if (problem != null)
@@ -167,9 +171,14 @@ public static class TemplatesPolicyLoader
             warnings.Add($"{loc}.{key}: longer than {TemplatesLimits.MaxHintLength} characters; ignored");
             return null;
         }
-        if (text.Contains("<!--", StringComparison.Ordinal) || text.Contains("-->", StringComparison.Ordinal))
+        if (HasCommentMark(text))
         {
-            warnings.Add($"{loc}.{key}: holds '<!--' or '-->', the marks that start and end an HTML comment; ignored");
+            warnings.Add($"{loc}.{key}: {CommentMarkProblem}; ignored");
+            return null;
+        }
+        if (key == "placeholder" && StartsABlock(text))
+        {
+            warnings.Add($"{loc}.placeholder: starts with '#', a code fence (``` or ~~~) or a checkbox ('- [ ]'), so it would change the template's structure instead of being example text; ignored");
             return null;
         }
         return text;
@@ -192,6 +201,8 @@ public static class TemplatesPolicyLoader
                 warnings.Add($"{loc}.checkboxes[{i}]: empty; ignored");
             else if (text.Length > TemplatesLimits.MaxCheckboxLength)
                 warnings.Add($"{loc}.checkboxes[{i}]: longer than {TemplatesLimits.MaxCheckboxLength} characters; ignored");
+            else if (HasCommentMark(text))
+                warnings.Add($"{loc}.checkboxes[{i}]: {CommentMarkProblem}; ignored");
             else
                 result.Add(text);
         }
@@ -245,10 +256,10 @@ public static class TemplatesPolicyLoader
     private static string? AreaNameProblem(string name)
     {
         if (name.Length == 0 || name.Length > TemplatesLimits.MaxAreaNameLength || !IsAreaName(name))
-            return $"an area name has 1 to {TemplatesLimits.MaxAreaNameLength} letters, digits and hyphens";
-        // GitHub refuses an issue form whose drop-down list offers the option "None", because it uses that word for "no choice".
+            return $"an area name has 1 to {TemplatesLimits.MaxAreaNameLength} letters, digits and hyphens, and starts with a letter or digit";
+        // A precaution: GitHub writes "None" into the issue body for a field nobody answered, so an area called none would look like no answer.
         if (string.Equals(name, "none", StringComparison.OrdinalIgnoreCase))
-            return "'none' cannot be an area name, because GitHub issue forms keep the word for \"no choice\"";
+            return "'none' is not allowed as an area name, as a precaution: GitHub shows \"None\" for an issue form field that nobody answered, so an area called none could not be told apart from no answer";
         return null;
     }
 
@@ -274,6 +285,25 @@ public static class TemplatesPolicyLoader
             return false;
         }
     }
+
+    /// <summary>The note for a value that holds a mark that starts or ends an HTML comment.</summary>
+    private const string CommentMarkProblem = "holds '<!--' or '-->', the marks that start and end an HTML comment, which could hide or break the rest of the template";
+
+    /// <summary>True when <paramref name="text"/> holds <c>&lt;!--</c> or <c>--&gt;</c>, which would open or close an HTML comment in the rendered template.</summary>
+    private static bool HasCommentMark(string text) =>
+        text.Contains("<!--", StringComparison.Ordinal) || text.Contains("-->", StringComparison.Ordinal);
+
+    /// <summary>
+    /// True when a placeholder starts a Markdown block that would change the template's structure: a heading (<c>#</c>), a code fence (<c>```</c> or <c>~~~</c>)
+    /// or a checkbox (<c>- [ ]</c>, also with <c>*</c> or <c>+</c>, ticked or not).
+    /// </summary>
+    private static bool StartsABlock(string text) =>
+        text.StartsWith('#')
+        || text.StartsWith("```", StringComparison.Ordinal)
+        || text.StartsWith("~~~", StringComparison.Ordinal)
+        || CheckboxStart.IsMatch(text);
+
+    private static readonly Regex CheckboxStart = new(@"^[-*+]\s*\[[ xX]?\]", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>One line of text: unsafe characters removed, line breaks folded to spaces, trimmed.</summary>
     private static string CleanLine(string? value) => TextNormaliser.StripUnsafeCharacters(value).Trim();
@@ -302,15 +332,23 @@ public static class TemplatesPolicyLoader
 }
 
 /// <summary>
-/// Checks a path that the <c>templates</c> policy section names before it is written to or passed to <c>git show</c>. The policy can come from a pull request,
-/// so a path that git could read as an option, that could leave the repository, or that is absolute is refused.
+/// Checks the paths that the <c>templates</c> policy section names before a file is written there or the path is passed to <c>git show</c>. The policy can
+/// come from a pull request, so only the places where GitHub reads these files are accepted, and a path that git could read as an option, that could
+/// leave the repository, that reaches into <c>.git</c> or <c>.github/workflows</c>, or that is absolute is refused.
 /// </summary>
 public static class TemplatePaths
 {
+    /// <summary>The places where GitHub reads a pull request template, compared without regard to letter case.</summary>
+    public static IReadOnlyList<string> PullRequestLocations { get; } = [".github/pull_request_template.md", "docs/pull_request_template.md", "pull_request_template.md"];
+
+    /// <summary>The folder where GitHub reads issue forms, compared without regard to letter case.</summary>
+    public const string IssueFormsLocation = ".github/ISSUE_TEMPLATE";
+
     /// <summary>
-    /// Returns null when <paramref name="raw"/> can be used, with <paramref name="cleaned"/> set to the path without a leading <c>./</c>; otherwise the reason
-    /// it is refused, in plain words: empty, longer than <see cref="TemplatesLimits.MaxPathLength"/>, it starts with <c>-</c>, it contains <c>..</c>, it is
-    /// absolute, or it holds a backslash, a control character or white space at either end.
+    /// Returns null when <paramref name="raw"/> is a safe relative path, with <paramref name="cleaned"/> set to the path without a leading <c>./</c>; otherwise
+    /// the reason it is refused, in plain words: empty; white space at either end; longer than <see cref="TemplatesLimits.MaxPathLength"/> characters; a
+    /// control or invisible character; it starts with <c>-</c>; it contains <c>..</c>; it is absolute; it holds a backslash; an empty or <c>.</c> segment or a
+    /// trailing <c>/</c>; a <c>.git</c> segment; or it is under <c>.github/workflows/</c> (letter case ignored for the last two).
     /// </summary>
     public static string? Check(string? raw, out string cleaned)
     {
@@ -322,10 +360,65 @@ public static class TemplatePaths
         var path = raw;
         while (path.StartsWith("./", StringComparison.Ordinal))
             path = path[2..];
-        if (path.Length == 0 || path.EndsWith('/') || path.Split('/').Any(segment => segment.Length == 0 || segment == "."))
-            return "it is not a plain relative path such as .github/pull_request_template.md";
+        if ((ShapeProblem(path) ?? ProtectedProblem(path)) is { } shape)
+            return shape;
         cleaned = path;
         return null;
+    }
+
+    /// <summary><see cref="Check"/>, and the path must be one of <see cref="PullRequestLocations"/>.</summary>
+    public static string? CheckPullRequestPath(string? raw, out string cleaned)
+    {
+        if (Check(raw, out cleaned) is { } problem)
+            return problem;
+        if (IsPullRequestLocation(cleaned))
+            return null;
+        cleaned = "";
+        return "GitHub reads a pull request template only at .github/pull_request_template.md, docs/pull_request_template.md or pull_request_template.md in the repository root";
+    }
+
+    /// <summary><see cref="Check"/>, and the folder must be <see cref="IssueFormsLocation"/>.</summary>
+    public static string? CheckIssueFormsDirectory(string? raw, out string cleaned)
+    {
+        if (Check(raw, out cleaned) is { } problem)
+            return problem;
+        if (string.Equals(cleaned, IssueFormsLocation, StringComparison.OrdinalIgnoreCase))
+            return null;
+        cleaned = "";
+        return "GitHub reads issue forms only from .github/ISSUE_TEMPLATE";
+    }
+
+    /// <summary>True when <paramref name="path"/> is one of <see cref="PullRequestLocations"/>, letter case ignored.</summary>
+    public static bool IsPullRequestLocation(string path) => PullRequestLocations.Contains(path, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Why the rendered files must not be written, or null. Each path must pass <see cref="Check"/> and be a pull request template location or a built-in form
+    /// (<c>bug.yml</c>, <c>feature.yml</c> or <c>chore.yml</c>) directly in <see cref="IssueFormsLocation"/>, and no path may equal another or lie inside
+    /// another, letter case ignored, so the template can never collide with a form file or with the forms folder.
+    /// </summary>
+    public static string? TargetProblem(IReadOnlyList<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            if (Check(path, out var cleaned) is { } problem)
+                return $"{path}: {problem}";
+            if (!IsPullRequestLocation(cleaned) && !IsFormLocation(cleaned))
+                return $"{path}: it is not a place where GitHub reads a pull request template or an issue form";
+        }
+        for (var i = 0; i < paths.Count; i++)
+            for (var j = 0; j < paths.Count; j++)
+                if (i != j && (string.Equals(paths[i], paths[j], StringComparison.OrdinalIgnoreCase)
+                               || paths[j].StartsWith(paths[i] + "/", StringComparison.OrdinalIgnoreCase)))
+                    return $"{paths[i]}: it collides with {paths[j]}";
+        return null;
+    }
+
+    private static bool IsFormLocation(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        return slash > 0
+            && string.Equals(path[..slash], IssueFormsLocation, StringComparison.OrdinalIgnoreCase)
+            && TemplatesDefaults.FormNames.Any(form => string.Equals(path[(slash + 1)..], form + ".yml", StringComparison.Ordinal));
     }
 
     /// <summary>White space at either end, length, and control or invisible characters.</summary>
@@ -351,6 +444,21 @@ public static class TemplatePaths
             return "it is absolute; write it relative to the repository root";
         if (raw.Contains('\\'))
             return "it holds a backslash; write it with '/'";
+        return null;
+    }
+
+    private static string? ShapeProblem(string path) =>
+        path.Length == 0 || path.EndsWith('/') || path.Split('/').Any(segment => segment.Length == 0 || segment == ".")
+            ? "it is not a plain relative path such as .github/pull_request_template.md: it has an empty or '.' segment or ends with '/'"
+            : null;
+
+    /// <summary>The folders that a template must never reach: git's own data and the workflows that GitHub Actions runs.</summary>
+    private static string? ProtectedProblem(string path)
+    {
+        if (path.Split('/').Any(segment => string.Equals(segment, ".git", StringComparison.OrdinalIgnoreCase)))
+            return "it has a '.git' segment, which is git's own data";
+        if (path.StartsWith(".github/workflows/", StringComparison.OrdinalIgnoreCase) || string.Equals(path, ".github/workflows", StringComparison.OrdinalIgnoreCase))
+            return "it is under .github/workflows/, where GitHub Actions reads workflows";
         return null;
     }
 

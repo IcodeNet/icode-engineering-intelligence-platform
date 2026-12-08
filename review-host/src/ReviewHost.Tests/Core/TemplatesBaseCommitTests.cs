@@ -150,6 +150,17 @@ public class TemplatesBaseCommitTests : IDisposable
     }
 
     [Fact]
+    public void ShortOrUpperCaseBaseCommit_IsNotAccepted_EvenWhenGitWouldFindIt()
+    {
+        var baseSha = CommitBaseAndHead();
+
+        Assert.Equal(BaseFileStatus.BaseUnavailable, new GitBaseCommitReader(_root, baseSha[..7]).Read(TemplatesLimits.DefaultPullRequestPath).Status);
+        Assert.Equal(BaseFileStatus.BaseUnavailable, new GitBaseCommitReader(_root, baseSha[..12]).Read(TemplatesLimits.DefaultPullRequestPath).Status);
+        Assert.Equal(BaseFileStatus.BaseUnavailable, new GitBaseCommitReader(_root, baseSha.ToUpperInvariant()).Read(TemplatesLimits.DefaultPullRequestPath).Status);
+        Assert.Equal(BaseFileStatus.Read, new GitBaseCommitReader(_root, baseSha).Read(TemplatesLimits.DefaultPullRequestPath).Status);
+    }
+
+    [Fact]
     public void NoReader_IsBaseUnavailable()
     {
         Assert.Equal(EffectiveTemplateStatus.BaseUnavailable, EffectiveTemplate.Resolve(RepoFile(), null).Status);
@@ -159,6 +170,7 @@ public class TemplatesBaseCommitTests : IDisposable
     [InlineData("-p")]
     [InlineData("../outside.md")]
     [InlineData("/etc/passwd")]
+    [InlineData(".git/config")]
     public void UnsafePath_IsRefused_BeforeGitRuns(string path)
     {
         // The repository root does not exist, so any git call would fail differently; a refusal comes first.

@@ -236,6 +236,14 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(rb.effective_locks(["prHygiene.title.enabled", "gate"]), ["prHygiene.title.enabled", "gate", "prHygiene.title.mode"])
         self.assertEqual(rb.effective_locks(["prHygiene.title.enabled", "prhygiene.TITLE.mode"]), ["prHygiene.title.enabled", "prhygiene.TITLE.mode"])
 
+    def test_a_lock_on_one_template_area_keeps_its_globs_and_other_areas_still_merge(self):
+        # templates.areas is a map of area name to path globs: a lock on one area freezes that area only, as in the Review Host.
+        org = {"locked": ["templates.areas.web"], "templates": {"areas": {"web": ["src/web/**"]}}}
+        repo = {"templates": {"areas": {"web": ["**"], "api": ["src/api/**"]}}}
+        effective, locked = rb.effective_policy({}, org, repo)
+        self.assertEqual(effective["templates"]["areas"], {"web": ["src/web/**"], "api": ["src/api/**"]})
+        self.assertEqual(locked, ["templates.areas.web"])
+
     def test_effective_locks_match_the_review_host(self):
         text = (ROOT / "review-host/src/ReviewHost.Core/OrgPolicy.cs").read_text(encoding="utf-8")
         self.assertIn('var implied = $"{segments[0]}.{segments[1]}.mode";', text)

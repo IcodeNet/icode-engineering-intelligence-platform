@@ -298,6 +298,59 @@ public class TemplatesRenderTests : IDisposable
     }
 
     [Fact]
+    public void Command_RefusesAFileWhereAFolderIsNeeded_AndWritesNothing()
+    {
+        WritePolicy(TemplatesPolicyTests.FullPolicy);
+        Directory.CreateDirectory(Path.Combine(_cwd, "out", ".github"));
+        File.WriteAllText(Path.Combine(_cwd, "out", ".github", "ISSUE_TEMPLATE"), "a file, not a folder");
+
+        var (exit, output, error) = Render("--render-templates", "out");
+
+        Assert.Equal(PolicyCommands.ExitRefused, exit);
+        Assert.Contains("a file is in the way where a folder is needed", error);
+        Assert.DoesNotContain("Wrote", output);
+        Assert.False(File.Exists(Path.Combine(_cwd, "out", ".github", "pull_request_template.md")));
+    }
+
+    [Fact]
+    public void Command_RefusesASymbolicLinkAsTheFileItself_AndWritesNothing()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // A symbolic link needs extra rights on Windows; CI runs on Linux.
+        WritePolicy(TemplatesPolicyTests.FullPolicy);
+        var victim = Path.Combine(_parent, "elsewhere", "victim.md");
+        File.WriteAllText(victim, "keep me");
+        Directory.CreateDirectory(Path.Combine(_cwd, "out", ".github"));
+        File.CreateSymbolicLink(Path.Combine(_cwd, "out", ".github", "pull_request_template.md"), victim);
+
+        var (exit, _, error) = Render("--render-templates", "out");
+
+        Assert.Equal(PolicyCommands.ExitRefused, exit);
+        Assert.Contains("a symbolic link has that name", error);
+        Assert.Equal("keep me", File.ReadAllText(victim));
+        Assert.False(Directory.Exists(Path.Combine(_cwd, "out", ".github", "ISSUE_TEMPLATE")));
+    }
+
+    [Theory]
+    [InlineData("path: .git/hooks/pre-commit", "it has a '.git' segment")]
+    [InlineData("path: .github/workflows/release.yml", "where GitHub Actions reads workflows")]
+    [InlineData("path: .github/ISSUE_TEMPLATE/bug.yml", "GitHub reads a pull request template only at")]
+    public void Command_NeverWritesTheTemplateOutsideGitHubsPlaces(string pathLine, string note)
+    {
+        WritePolicy($"templates:\n  pullRequest:\n    {pathLine}\n  issueForms:\n    enabled: true\n");
+
+        var (exit, output, _) = Render("--render-templates", "out");
+
+        Assert.Equal(PolicyCommands.ExitOk, exit);
+        Assert.Contains(note, output);
+        Assert.False(Directory.Exists(Path.Combine(_cwd, "out", ".git")));
+        Assert.False(Directory.Exists(Path.Combine(_cwd, "out", ".github", "workflows")));
+        Assert.DoesNotContain("Wrote .github/pull_request_template.md", output);
+        Assert.Equal(new[] { "bug.yml", "chore.yml", "feature.yml" },
+            Directory.GetFiles(Path.Combine(_cwd, "out", ".github", "ISSUE_TEMPLATE")).Select(f => Path.GetFileName(f)).OrderBy(n => n, StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void Command_WithAMissingExplicitPolicy_IsRefused()
     {
         var (exit, _, error) = Render("--render-templates", "out", "--policy", "missing.yml");

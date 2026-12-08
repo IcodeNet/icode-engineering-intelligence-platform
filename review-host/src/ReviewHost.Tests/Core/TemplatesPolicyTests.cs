@@ -200,7 +200,7 @@ public class TemplatesPolicyTests : IDisposable
         Assert.Equal(new[] { "web", "api" }, config.Areas.Select(a => a.Name));
         Assert.Equal(new[] { "src/api/**", "src/shared/api/**" }, config.Areas[1].Globs);
         Assert.Contains(config.Warnings, w => w.StartsWith("templates.areas.Web: the same name as an earlier area", StringComparison.Ordinal));
-        Assert.Contains(config.Warnings, w => w.StartsWith("templates.areas.none: 'none' cannot be an area name", StringComparison.Ordinal));
+        Assert.Contains(config.Warnings, w => w.StartsWith("templates.areas.none: 'none' is not allowed as an area name, as a precaution", StringComparison.Ordinal));
         Assert.Contains(config.Warnings, w => w.StartsWith("templates.areas.two words: an area name has 1 to 40 letters, digits and hyphens", StringComparison.Ordinal));
         Assert.Contains("templates.areas.empty: no path globs; the area is ignored", config.Warnings);
     }
@@ -226,8 +226,18 @@ public class TemplatesPolicyTests : IDisposable
     [InlineData("~/template.md", "it is absolute; write it relative to the repository root")]
     [InlineData("C:/repo/template.md", "it is absolute; write it relative to the repository root")]
     [InlineData(".github\\template.md", "it holds a backslash; write it with '/'")]
-    [InlineData(".github//template.md", "it is not a plain relative path such as .github/pull_request_template.md")]
-    [InlineData(".github/", "it is not a plain relative path such as .github/pull_request_template.md")]
+    [InlineData(".github//template.md", "it is not a plain relative path such as .github/pull_request_template.md: it has an empty or '.' segment or ends with '/'")]
+    [InlineData(".github/", "it is not a plain relative path such as .github/pull_request_template.md: it has an empty or '.' segment or ends with '/'")]
+    [InlineData(".github/./template.md", "it is not a plain relative path such as .github/pull_request_template.md: it has an empty or '.' segment or ends with '/'")]
+    [InlineData(" .github/template.md", "it starts or ends with white space")]
+    [InlineData(".github/template.md ", "it starts or ends with white space")]
+    [InlineData(".github/\u200btemplate.md", "it holds a control or invisible character")]
+    [InlineData("docs\\..\\x", "it contains '..', which could lead outside the repository")]
+    [InlineData("docs\\template.md", "it holds a backslash; write it with '/'")]
+    [InlineData(".git/hooks/pre-commit", "it has a '.git' segment, which is git's own data")]
+    [InlineData("src/.GIT/config", "it has a '.git' segment, which is git's own data")]
+    [InlineData(".github/workflows/ci.yml", "it is under .github/workflows/, where GitHub Actions reads workflows")]
+    [InlineData(".GitHub/Workflows/ci.yml", "it is under .github/workflows/, where GitHub Actions reads workflows")]
     public void TemplatePath_ThatIsUnsafe_IsRefused(string path, string reason)
     {
         Assert.Equal(reason, TemplatePaths.Check(path, out var cleaned));
@@ -242,6 +252,131 @@ public class TemplatesPolicyTests : IDisposable
     {
         Assert.Null(TemplatePaths.Check(path, out var cleaned));
         Assert.Equal(expected, cleaned);
+    }
+
+    [Theory]
+    [InlineData(".github/pull_request_template.md")]
+    [InlineData("docs/pull_request_template.md")]
+    [InlineData("pull_request_template.md")]
+    [InlineData("./.GITHUB/PULL_REQUEST_TEMPLATE.md")]
+    public void PullRequestPath_AtAPlaceGitHubReads_IsKept(string path)
+    {
+        Assert.Null(TemplatePaths.CheckPullRequestPath(path, out var cleaned));
+        Assert.True(TemplatePaths.IsPullRequestLocation(cleaned));
+    }
+
+    [Theory]
+    [InlineData(".github/PULL_REQUEST_TEMPLATE/feature.md")]
+    [InlineData("src/pull_request_template.md")]
+    [InlineData(".github/ISSUE_TEMPLATE/bug.yml")]
+    [InlineData("README.md")]
+    public void PullRequestPath_ElsewhereIsRefused(string path)
+    {
+        Assert.StartsWith("GitHub reads a pull request template only at", TemplatePaths.CheckPullRequestPath(path, out var cleaned), StringComparison.Ordinal);
+        Assert.Equal("", cleaned);
+    }
+
+    [Theory]
+    [InlineData(".github/ISSUE_TEMPLATE", null)]
+    [InlineData(".github/issue_template", null)]
+    [InlineData(".github", "GitHub reads issue forms only from .github/ISSUE_TEMPLATE")]
+    [InlineData(".github/workflows", "it is under .github/workflows/, where GitHub Actions reads workflows")]
+    [InlineData("docs/forms", "GitHub reads issue forms only from .github/ISSUE_TEMPLATE")]
+    public void IssueFormsDirectory_OnlyWhereGitHubReadsThem(string path, string? reason)
+    {
+        Assert.Equal(reason, TemplatePaths.CheckIssueFormsDirectory(path, out _));
+    }
+
+    [Fact]
+    public void PolicyPaths_OutsideGitHubsPlaces_AreNotes_AndNothingIsWritten()
+    {
+        var config = Load("templates:\n  pullRequest:\n    path: .github/workflows/ci.yml\n  issueForms:\n    enabled: true\n    directory: .git/hooks\n");
+
+        Assert.Null(config.PullRequest.Path);
+        Assert.Null(config.IssueForms.Directory);
+        Assert.Contains("templates.pullRequest.path: '.github/workflows/ci.yml' is refused because it is under .github/workflows/, where GitHub Actions reads workflows; the pull request template is neither written nor read", config.Warnings);
+        Assert.Contains("templates.issueForms.directory: '.git/hooks' is refused because it has a '.git' segment, which is git's own data; no issue form is written", config.Warnings);
+        Assert.Empty(TemplateRenderer.Render(config));
+    }
+
+    [Theory]
+    [InlineData(new[] { ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/bug.yml" }, null)]
+    [InlineData(new[] { ".github/ISSUE_TEMPLATE/bug.yml", ".github/issue_template/BUG.yml" }, "it is not a place where GitHub reads")]
+    [InlineData(new[] { ".github/ISSUE_TEMPLATE/bug.yml", ".github/issue_template/bug.yml" }, "it collides with")]
+    [InlineData(new[] { ".github/ISSUE_TEMPLATE", ".github/ISSUE_TEMPLATE/bug.yml" }, "it is not a place where GitHub reads")]
+    [InlineData(new[] { ".github/workflows/ci.yml" }, "where GitHub Actions reads workflows")]
+    [InlineData(new[] { ".git/config" }, "git's own data")]
+    [InlineData(new[] { "docs/notes.md" }, "it is not a place where GitHub reads")]
+    public void RenderTargets_MustBeGitHubsPlaces_AndMustNotCollide(string[] paths, string? problem)
+    {
+        var result = TemplatePaths.TargetProblem(paths);
+
+        if (problem == null)
+            Assert.Null(result);
+        else
+            Assert.Contains(problem, result);
+    }
+
+    // --- Markdown injection ---
+
+    [Fact]
+    public void CommentMarks_AndBlockStarts_AreRefusedInEveryField()
+    {
+        var config = Load("""
+            templates:
+              pullRequest:
+                sections:
+                  - heading: "Summary <!-- hidden"
+                  - heading: Testing
+                    placeholder: "# Not a heading"
+                    checkboxes: ["Done -->", "Reviewed"]
+                  - heading: Notes
+                    placeholder: "```"
+                  - heading: Risks
+                    placeholder: "~~~ shell"
+                  - heading: Rollout
+                    placeholder: "- [ ] Smuggled checkbox"
+                  - heading: Links
+                    placeholder: "* [x] Ticked already"
+                  - heading: Context
+                    placeholder: "Text that only mentions # and - [ ] later"
+            """);
+
+        Assert.Equal(new[] { "Testing", "Notes", "Risks", "Rollout", "Links", "Context" }, config.PullRequest.Sections.Select(s => s.Heading));
+        Assert.Contains(config.Warnings, w => w.StartsWith("templates.pullRequest.sections[0].heading: holds '<!--' or '-->'", StringComparison.Ordinal));
+        Assert.Contains(config.Warnings, w => w.StartsWith("templates.pullRequest.sections[1].checkboxes[0]: holds '<!--' or '-->'", StringComparison.Ordinal));
+        foreach (var i in new[] { 1, 2, 3, 4, 5 })
+            Assert.Contains(config.Warnings, w => w.StartsWith($"templates.pullRequest.sections[{i}].placeholder: starts with '#', a code fence", StringComparison.Ordinal));
+        Assert.All(config.PullRequest.Sections.Take(5), s => Assert.Null(s.Placeholder));
+        Assert.Equal(new[] { "Reviewed" }, config.PullRequest.Sections[0].Checkboxes);
+        Assert.Equal("Text that only mentions # and - [ ] later", config.PullRequest.Sections[5].Placeholder);
+    }
+
+    // --- Area names ---
+
+    [Fact]
+    public void AreaNames_ThatLookLikeOtherYamlValues_StayText_AndRenderQuoted()
+    {
+        var path = Write("templates:\n  areas:\n    true: ['src/flags/**']\n    123: ['src/numbers/**']\n    null: ['src/null/**']\n");
+        var config = PolicyLoader.LoadTemplates(path);
+
+        Assert.Equal(new[] { "true", "123", "null" }, config.Areas.Select(a => a.Name));
+        var form = TemplateRenderer.RenderIssueForm("bug", config.Areas);
+        Assert.Contains("        - \"true\"\n        - \"123\"\n        - \"null\"\n", form);
+        var options = ((List<object>)((Dictionary<object, object>)((List<object>)new YamlDotNet.Serialization.DeserializerBuilder().Build()
+            .Deserialize<Dictionary<string, object>>(form)["body"]).Cast<Dictionary<object, object>>().Last()["attributes"])["options"]);
+        Assert.Equal(new object[] { "true", "123", "null" }, options);
+    }
+
+    [Theory]
+    [InlineData("-web")]
+    [InlineData("web_ui")]
+    public void AreaName_MustStartWithALetterOrDigit_AndHoldOnlyLettersDigitsAndHyphens(string name)
+    {
+        var config = Load($"templates:\n  areas:\n    '{name}': ['src/**']\n");
+
+        Assert.Empty(config.Areas);
+        Assert.Contains(config.Warnings, w => w.Contains("starts with a letter or digit", StringComparison.Ordinal));
     }
 
     [Fact]

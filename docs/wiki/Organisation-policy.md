@@ -115,7 +115,7 @@ Lock the keys a repository must not change:
 ```yaml
 locked:
   - templates.pullRequest.source     # every repository uses the organisation's template; repo-file is not allowed
-  - templates.pullRequest.sections   # the sections cannot be changed
+  - templates.pullRequest.sections   # the policy's sections cannot be changed (fixed only together with the source lock above)
   - templates.areas.api              # one area keeps the organisation's globs; others can still be added
 templates:
   pullRequest:
@@ -129,7 +129,7 @@ templates:
     api: ['src/api/**']
 ```
 
-A repository that sets a locked key, for example `source: repo-file` under the first lock, commits a violation ([What a violation causes](#what-a-violation-causes)); the organisation value applies. Lock `templates` to fix the whole section.
+Lock `templates.pullRequest.sections` together with `templates.pullRequest.source`: a sections lock alone does not fix the sections, because a repository could still set `source: repo-file` and use its own file instead. Locks also cannot widen where files go: `path` and `directory` are accepted only at the places GitHub reads them ([Paths that are refused](Policy-cookbook.md#paths-that-are-refused)). A repository that sets a locked key, for example `source: repo-file` under the first lock, commits a violation ([What a violation causes](#what-a-violation-causes)); the organisation value applies. Lock `templates` to fix the whole section.
 
 ### Lock presets
 

@@ -553,7 +553,7 @@
       "additionalProperties": false
     },
     "templates": {
-      "description": "The pull request template and the issue forms that EIP writes into the repository, and the areas of the code. EIP writes the files only through a pull request that a person merges: run ReviewHost --render-templates <dir> to write them. Layered like every other section: the EIP base policy, then the organisation policy, then the repository policy, merged key by key, with keys the organisation locks (locked:) left at the organisation's value. A value that cannot be used is reported as an EIP-Config note (Info, never blocks a merge).",
+      "description": "The pull request template and the issue forms that EIP writes into the repository, and the areas of the code. EIP writes the files only through a pull request that a person merges: run ReviewHost --render-templates <dir> to write them. Without an organisation policy, a templates section in the repository policy replaces the whole base section, like every section. With an organisation policy the layers (EIP base, organisation, repository) merge key by key, and keys the organisation locks (locked:) keep the organisation's value. A value that cannot be used is reported as an EIP-Config note (Info, never blocks a merge).",
       "type": "object",
       "properties": {
         "pullRequest": {
@@ -569,12 +569,21 @@
               ]
             },
             "path": {
-              "description": "Where the template lives, relative to the repository root. Default .github/pull_request_template.md. GitHub also reads a template from the repository root and from docs/; EIP uses only this path. A path that starts with -, contains .. or is absolute is refused with an EIP-Config note, and the template is then neither written nor read.",
+              "description": "Where the template lives, relative to the repository root. Only the places where GitHub reads a single pull request template are accepted, letter case ignored: .github/pull_request_template.md (the default), docs/pull_request_template.md or pull_request_template.md in the root; a leading ./ is allowed. Any other path is refused with an EIP-Config note, and the template is then neither written nor read. The refused forms are listed in the Policy cookbook (Paths that are refused): among them a .git segment, a path under .github/workflows/, a leading -, .., an absolute path, a backslash anywhere, white space at either end, control or invisible characters, an empty or . segment and a trailing /.",
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
+              "pattern": "^(\\./)*((\\.[Gg][Ii][Tt][Hh][Uu][Bb]|[Dd][Oo][Cc][Ss])/)?[Pp][Uu][Ll][Ll]_[Rr][Ee][Qq][Uu][Ee][Ss][Tt]_[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]\\.[Mm][Dd]$",
+              "examples": [
+                ".github/pull_request_template.md",
+                "docs/pull_request_template.md",
+                "pull_request_template.md"
+              ],
               "not": {
                 "anyOf": [
+                  {
+                    "pattern": "^\\s|\\s$"
+                  },
                   {
                     "pattern": "^-"
                   },
@@ -582,10 +591,10 @@
                     "pattern": "\\.\\."
                   },
                   {
-                    "pattern": "^[/~\\\\]"
+                    "pattern": "\\\\"
                   },
                   {
-                    "pattern": "^[A-Za-z]:"
+                    "pattern": "//|/\\./|/$"
                   }
                 ]
               }
@@ -598,7 +607,7 @@
                 "type": "object",
                 "properties": {
                   "heading": {
-                    "description": "The heading text, without ##. At most 80 characters; no two sections share a heading.",
+                    "description": "The heading text, without ##. At most 80 characters; no two sections share a heading. A heading that holds <!-- or --> (the marks that open and close an HTML comment) is refused, and the section with it.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80
@@ -617,12 +626,12 @@
                     "maxLength": 300
                   },
                   "placeholder": {
-                    "description": "Example text written under the heading. A section left with only this text counts as not filled in. At most 300 characters, one line.",
+                    "description": "Example text written under the heading. A section left with only this text counts as not filled in. At most 300 characters, one line, without <!-- or -->, and not starting with # (a heading), a code fence (``` or ~~~) or a checkbox (- [ ]), which would change the template's structure.",
                     "type": "string",
                     "maxLength": 300
                   },
                   "checkboxes": {
-                    "description": "Checkbox lines written unticked under the heading (- [ ] text). At most 20 of 200 characters.",
+                    "description": "Checkbox lines written unticked under the heading (- [ ] text). At most 20 of 200 characters, without <!-- or -->.",
                     "type": "array",
                     "maxItems": 20,
                     "items": {
@@ -650,26 +659,14 @@
               ]
             },
             "directory": {
-              "description": "Where the forms are written, relative to the repository root. Default .github/ISSUE_TEMPLATE, where GitHub reads them. Refused like path.",
+              "description": "Where the forms are written: only .github/ISSUE_TEMPLATE, the folder where GitHub reads issue forms (letter case ignored; a leading ./ is allowed). It is the default. Any other folder is refused with an EIP-Config note, and no form is written.",
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "not": {
-                "anyOf": [
-                  {
-                    "pattern": "^-"
-                  },
-                  {
-                    "pattern": "\\.\\."
-                  },
-                  {
-                    "pattern": "^[/~\\\\]"
-                  },
-                  {
-                    "pattern": "^[A-Za-z]:"
-                  }
-                ]
-              }
+              "pattern": "^(\\./)*\\.[Gg][Ii][Tt][Hh][Uu][Bb]/[Ii][Ss][Ss][Uu][Ee]_[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]$",
+              "examples": [
+                ".github/ISSUE_TEMPLATE"
+              ]
             },
             "forms": {
               "description": "Which built-in forms to write. Default all three. EIP writes only these names and never deletes other files.",
@@ -688,10 +685,13 @@
           "additionalProperties": false
         },
         "areas": {
-          "description": "Area name to path globs, for example web: ['src/web/**']. The names become the options of the Affected areas field of the issue forms (a drop-down list where more than one can be picked; a text box when no area is defined). The globs use the syntax of customRules include: ** matches any number of folders, * and ? stay inside one folder. At most 50 areas of 20 globs each; a name has 1 to 40 letters, digits and hyphens, and cannot be none, which GitHub keeps for \"no choice\". Maps merge key by key across the layers, so a repository can add an area to the organisation's list.",
+          "description": "Area name to path globs, for example web: ['src/web/**']. The names become the options of the Affected areas field of the issue forms (a drop-down list where more than one can be picked; a text box when no area is defined). The globs use the syntax of customRules include: ** matches any number of folders, * and ? stay inside one folder. At most 50 areas of 20 globs each. A name has 1 to 40 letters, digits and hyphens and starts with a letter or digit. none is not allowed, as a precaution: GitHub writes \"None\" into the issue body for a field nobody answered, so an area called none could not be told apart from no answer. With an organisation policy, maps merge key by key across the layers, so a repository can add an area to the organisation's list.",
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Za-z0-9-]{1,40}$"
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,39}$",
+            "not": {
+              "pattern": "^[Nn][Oo][Nn][Ee]$"
+            }
           },
           "maxProperties": 50,
           "additionalProperties": {
