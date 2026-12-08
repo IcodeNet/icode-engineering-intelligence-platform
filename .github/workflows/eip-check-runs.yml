@@ -70,7 +70,7 @@ jobs:
       # Only an artefact of the current run (no token input). A missing artefact does not fail the step: the script then makes the
       # one check run "EIP pre-merge" with the conclusion failure.
       - name: Download the run summary of the review job
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-run-summary
           path: ${{ runner.temp }}/eip-check-runs

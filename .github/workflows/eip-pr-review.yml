@@ -808,12 +808,13 @@ jobs:
         run: bash "${EIP_SCRIPT}" validate
 
       # Downloads only artefacts of the current run (no token input, so no other run or repository is read).
-      # A pattern always extracts into <path>/<artefact name>/, and an artefact that does not exist matches nothing
-      # and does not fail the step. The action extracts the zip as plain files; the next step removes any symbolic link.
+      # A pattern that matches two or more artefacts extracts each into <path>/<artefact name>/, and one that matches a single
+      # artefact extracts it straight into <path>; prepare-ingest.sh finish moves that one into its folder. An artefact that
+      # does not exist matches nothing and does not fail the step. The action extracts the zip as plain files; the next step removes any symbolic link.
       - name: Download ingest artefacts
         id: ingestdownload
         if: ${{ steps.ingestnames.outcome == 'success' }}
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ steps.ingestnames.outputs.pattern }}
           path: ${{ runner.temp }}/eip-ingest

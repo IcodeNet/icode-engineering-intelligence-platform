@@ -123,6 +123,31 @@ case "${mode}" in
       echo "::warning title=ingest-artifacts::The artefact download step ended with '${outcome}'. This is a download failure, not only a missing artefact; the artefacts below may be incomplete."
     fi
     IFS=',' read -r -a names <<< "${joined}"
+    # The download action unpacks into <dir>/<artefact name>/ when the pattern matches two or more artefacts, but straight
+    # into <dir> when it matches exactly one. Both layouts end as <dir>/<artefact name>/.
+    top="$(find "${dir}" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+    if [[ "${top}" != "0" ]]; then
+      nested=1
+      while IFS= read -r -d '' entry; do
+        known=0
+        for name in "${names[@]+"${names[@]}"}"; do
+          [[ -d "${entry}" && ! -L "${entry}" && "$(basename -- "${entry}")" == "${name}" ]] && known=1
+        done
+        (( known == 1 )) || nested=0
+      done < <(find "${dir}" -mindepth 1 -maxdepth 1 -print0)
+      if (( ${#names[@]} == 1 )) && [[ "${names[0]}" != "" ]]; then
+        # One name can match only that artefact, so everything in the directory belongs to it. A directory of that
+        # name inside it is the artefact's own content, which an artefact of two or more matches cannot be told from.
+        stage="$(mktemp -d "${dir}/.eip-stage.XXXXXX")"
+        find "${dir}" -mindepth 1 -maxdepth 1 ! -path "${stage}" -exec mv -t "${stage}" -- {} +
+        mv -- "${stage}" "${dir}/${names[0]}"
+      elif (( nested == 0 )); then
+        # Two or more names and one artefact found: its files cannot be assigned to a name, so none is read and
+        # every gating source reports <source>.ingest-incomplete.
+        echo "::warning title=ingest-artifacts::Only one of the ${#names[@]} named artefacts was found, and the download does not say which. Its files are not read. List only the artefacts that this run uploads, or make sure that every named artefact is uploaded."
+        find "${dir}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      fi
+    fi
     for name in "${names[@]+"${names[@]}"}"; do
       [[ -n "${name}" ]] || continue
       if [[ -d "${dir}/${name}" ]]; then

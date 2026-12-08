@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline test for prepare-ingest.sh: name validation (characters, length, count, empty and duplicate
-# names), the download pattern, an ingest directory inside the checkout, symbolic link removal and the
-# notice for a missing artefact.
+# names), the download pattern, an ingest directory inside the checkout, symbolic link removal,
+# notice for a missing artefact, and the folder layout of one or several downloaded artefacts.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -107,6 +107,41 @@ if [[ ${rc} -eq 0 ]] && grep -q "::warning title=ingest-artifacts::The artefact 
   echo "ok   - finish reports a download failure"
 else
   echo "FAIL - finish reports a download failure"; cat "${root}/out.log"; failures=$((failures + 1))
+fi
+
+# One artefact found: the download action unpacks it straight into the directory, and finish moves it into <dir>/<name>/.
+rm -rf "${root}/ingest"; mkdir -p "${root}/ingest/sub"
+echo '{}' > "${root}/ingest/deps.sarif"; echo '{}' > "${root}/ingest/sub/more.sarif"; echo '{}' > "${root}/ingest/.hidden.sarif"
+finish "scan-deps"
+if [[ ${rc} -eq 0 && -f "${root}/ingest/scan-deps/deps.sarif" && -f "${root}/ingest/scan-deps/sub/more.sarif" && -f "${root}/ingest/scan-deps/.hidden.sarif" ]] \
+    && [[ ! -e "${root}/ingest/deps.sarif" && ! -e "${root}/ingest/sub" ]] \
+    && grep -q "Ingest artefact scan-deps: 3 file(s)" "${root}/out.log" && ! grep -q "::notice" "${root}/out.log"; then
+  echo "ok   - finish moves a single downloaded artefact into its folder"
+else
+  echo "FAIL - finish with a flat single artefact"; cat "${root}/out.log"; find "${root}/ingest"; failures=$((failures + 1))
+fi
+
+# Two or more artefacts found: each is already in its own folder and stays there.
+rm -rf "${root}/ingest"; mkdir -p "${root}/ingest/scan-deps" "${root}/ingest/scan-iac"
+echo '{}' > "${root}/ingest/scan-deps/deps.sarif"; echo '{}' > "${root}/ingest/scan-iac/iac.sarif"
+finish "scan-deps,scan-iac,scan-secrets"
+if [[ ${rc} -eq 0 && -f "${root}/ingest/scan-deps/deps.sarif" && -f "${root}/ingest/scan-iac/iac.sarif" ]] \
+    && grep -q "'scan-secrets'" "${root}/out.log" && ! grep -q "::warning title=ingest-artifacts::Only one" "${root}/out.log"; then
+  echo "ok   - finish keeps artefacts that are already in their folders"
+else
+  echo "FAIL - finish with nested artefacts"; cat "${root}/out.log"; find "${root}/ingest"; failures=$((failures + 1))
+fi
+
+# Several names and one artefact found: its files cannot be assigned to a name, so none is kept.
+rm -rf "${root}/ingest"; mkdir -p "${root}/ingest"
+echo '{}' > "${root}/ingest/deps.sarif"
+finish "scan-deps,scan-iac"
+if [[ ${rc} -eq 0 && ! -e "${root}/ingest/deps.sarif" && -z "$(ls -A "${root}/ingest")" ]] \
+    && grep -q "::warning title=ingest-artifacts::Only one of the 2 named artefacts" "${root}/out.log" \
+    && grep -q "'scan-deps'" "${root}/out.log" && grep -q "'scan-iac'" "${root}/out.log"; then
+  echo "ok   - finish drops files that cannot be assigned to an artefact name"
+else
+  echo "FAIL - finish with an ambiguous single artefact"; cat "${root}/out.log"; find "${root}/ingest"; failures=$((failures + 1))
 fi
 
 # GITHUB_WORKSPACE unset is refused and nothing is deleted.
