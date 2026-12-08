@@ -17,6 +17,9 @@
 # whose cyclomatic complexity is above the fixture policy's threshold. The host must report an AST finding for it: a
 # PrRisk-FunctionComplexity finding with a line whose message names the function. The regex fallback of the host
 # words its finding differently, so a binary whose AST libraries do not load fails this check.
+# The fixture policy turns the Pre-merge checks block of report.md off; run-summary.json must still carry PreMergeChecks with the
+# five checks (title, description, linked work item, linked issue, scope), because the opt-in check runs workflow reads it on
+# every run whatever that setting says.
 set -euo pipefail
 
 binary="${1:?usage: check-release-binary.sh <binary> <version> <commit>}"
@@ -127,6 +130,14 @@ if findings is not None:
 if summary is not None:
     if (summary.get("Eip") or {}).get("Version") != expected:
         errors.append(f"run-summary.json Eip.Version is {(summary.get('Eip') or {}).get('Version')!r}, expected {expected!r}")
+    pre_merge = summary.get("PreMergeChecks")
+    ids = [c.get("Id") for c in (pre_merge or {}).get("Checks") or [] if isinstance(c, dict)]
+    if ids != ["title", "description", "linked-work-item", "linked-issue", "scope"]:
+        errors.append(f"run-summary.json PreMergeChecks lists {ids!r}; it must list the five checks even when report.preMergeChecks.enabled is false")
+    elif (pre_merge or {}).get("CheckRunsEnabled") is not False:
+        errors.append(f"run-summary.json PreMergeChecks.CheckRunsEnabled is {(pre_merge or {}).get('CheckRunsEnabled')!r}; the fixture policy leaves report.checkRuns off")
+    else:
+        print("run-summary.json carries PreMergeChecks with the five checks while the report block is off")
 
 if errors:
     print("\n".join(f"::error::{e}" for e in errors))
