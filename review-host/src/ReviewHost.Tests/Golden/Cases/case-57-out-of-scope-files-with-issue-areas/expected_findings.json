@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "PrHygiene-ScopeUnknownArea",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrHygiene-OutOfScope",
+    "File": "src/billing/invoice.ts",
+    "Line": null
+  }
+]

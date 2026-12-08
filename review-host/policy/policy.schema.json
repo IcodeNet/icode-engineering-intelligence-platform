@@ -339,7 +339,7 @@
       "additionalProperties": false
     },
     "prHygiene": {
-      "description": "Rules about the pull request itself: its title, its description, a linked issue or work item, and the state of the issues it closes. Each rule is off unless its mode is warning or error or, without mode, its enabled is true. The rules read EIP_PR_TITLE and EIP_PR_BODY (the reusable workflow and the composite action set both from the pull request event) and do not run when the title is not set. Findings use the rules PrHygiene-Title, PrHygiene-Description, PrHygiene-WorkItem and PrHygiene-LinkedIssue and have no file. How they gate depends on the mode: warning never blocks a merge, error blocks a gating run at any severity, and a rule turned on with enabled and no mode gates by its severity like other deterministic findings.",
+      "description": "Rules about the pull request itself: its title, its description, a linked issue or work item, the state of the issues it closes, and whether the changed files lie inside the areas it declares. Each rule is off unless its mode is warning or error or, without mode, its enabled is true. The rules read EIP_PR_TITLE and EIP_PR_BODY (the reusable workflow and the composite action set both from the pull request event) and do not run when the title is not set. Findings use the rules PrHygiene-Title, PrHygiene-Description, PrHygiene-WorkItem, PrHygiene-LinkedIssue and PrHygiene-Scope; only PrHygiene-OutOfScope names a file. How they gate depends on the mode: warning never blocks a merge, error blocks a gating run at any severity, and a rule turned on with enabled and no mode gates by its severity like other deterministic findings.",
       "type": "object",
       "properties": {
         "title": {
@@ -397,6 +397,21 @@
             "requiredLabel": {"type": ["string", "null"], "description": "A label every linked issue must carry, for example ready, matched without regard to case, at most 50 characters. null (the default) checks no label."},
             "allowClosedCompleted": {"type": ["boolean", "integer", "string"], "description": "true: an issue closed as completed (GitHub's state_reason completed) also passes. Default false, because a pull request rarely delivers work that is already done."},
             "requireClosingReference": {"type": ["boolean", "integer", "string"], "description": "true (the default): a pull request that closes no issue is the finding PrHygiene-LinkedIssueMissing. false: no closing reference passes."},
+            "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
+          },
+          "additionalProperties": false
+        },
+        "scope": {
+          "description": "The changed files lie inside the areas that the pull request declares. The declared areas are the names under the level-2 heading of the description named by heading (Scope by default) and in the Affected areas field of each linked issue; each name maps to path globs through templates.areas. A file is in scope when a glob of a declared area or of alwaysInScope matches it. A name that is not an area of the policy is reported, never matched loosely. Findings use the rule PrHygiene-Scope: PrHygiene-OutOfScope (names a file and cannot be dismissed with /eip dismiss), PrHygiene-ScopeUnknownArea and PrHygiene-ScopeMissing. Without templates.areas, or when the pull request declares no area and requireDeclared is false, the check does not run.",
+          "type": "object",
+          "properties": {
+            "mode": {"type": "string", "anyOf": [{"enum": ["off", "warning", "error"]}, {"pattern": "^ *([Oo][Ff][Ff]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr]) *$"}], "description": "Whether the rule runs and whether it can block a merge. Written in lower case (off, warning or error); any letter case is accepted, as the loader reads it. off: the rule does not run. warning: it runs and its findings are advisory, so they never block a merge. error: it runs and its findings block a gating run whatever gate.failThreshold is (nothing blocks when the gate is advisory, gate.advisoryOnly or the advisory-only input, or when plugins.PrHygiene.advisoryOnly is true). When mode is set it decides and enabled is not needed; a value that is not off, warning or error is reported as an EIP-Config note and enabled applies instead."},
+            "enabled": {"type": ["boolean", "integer", "string"], "description": "Turns the rule on when mode is not set; its findings then gate by their severity. Default false. mode wins when both are set, and an EIP-Config note names a disagreement."},
+            "heading": {"type": "string", "description": "The level-2 heading of the description section that lists the affected areas, 1 to 80 characters, compared with white space folded and case ignored. Default Scope."},
+            "sources": {"type": "array", "items": {"type": "string"}, "description": "Where area names are read, written description or linkedIssue (any letter case): description (the section named by heading) and linkedIssue (the Affected areas field of each issue the pull request closes, read with the same token and limits as prHygiene.linkedIssue). Default both."},
+            "alwaysInScope": {"type": "array", "items": {"type": "string"}, "description": "Path globs of files that are in scope whatever areas are declared, at most 100 of 200 characters. Default: **/*.md, **/packages.lock.json and **/package-lock.json. An empty list means no file is always in scope."},
+            "requireDeclared": {"type": ["boolean", "integer", "string"], "description": "true: a pull request that declares no area is the finding PrHygiene-ScopeMissing. false (the default): the check does not run for it."},
+            "maxFiles": {"type": "integer", "description": "The most out-of-scope files reported one by one, from 1 to 100. The rest are counted under Analysis limits. Default 10."},
             "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
           },
           "additionalProperties": false

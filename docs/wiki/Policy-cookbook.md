@@ -856,7 +856,7 @@ businessContext:
 
 ## PR hygiene
 
-`prHygiene` holds rules about the pull request itself: its title, its description, a linked issue or work item, and the state of the GitHub issues it closes ([Linked issue state](#linked-issue-state)). Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
+`prHygiene` holds rules about the pull request itself: its title, its description, a linked issue or work item, the state of the GitHub issues it closes ([Linked issue state](#linked-issue-state)), and whether its files stay inside the areas it declares ([Changes in scope](#changes-in-scope)). Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
 
 ```yaml
 prHygiene:
@@ -885,6 +885,9 @@ prHygiene:
     mode: warning
     allowedRepositories: ['acme-co/acme-platform']
     requiredLabel: ready
+  scope:
+    mode: warning            # needs areas in the templates section; see Changes in scope
+    requireDeclared: false
 ```
 
 #### Modes
@@ -921,8 +924,9 @@ Write the value in lower case; the loader and the [policy schema](../../review-h
 | `linkedWorkItem.patterns` | More reference forms, as .NET regular expressions, at most 10 of 500 characters. | None |
 | `linkedWorkItem.severity` | As `title.severity`. | `Minor` |
 | `linkedIssue.*` | The keys of the linked issue state check; see [Linked issue state](#linked-issue-state). | `mode` not set and `enabled` not true, so off |
+| `scope.*` | The keys of the changes in scope check; see [Changes in scope](#changes-in-scope). | `mode` not set and `enabled` not true, so off |
 
-What each rule reports. Every finding has no file and a fixed message that never repeats the pull request text:
+What each rule reports. Every finding except `PrHygiene-OutOfScope` has no file, and every message is fixed text that never repeats the pull request text (the scope findings name only areas of the policy; see [Changes in scope](#changes-in-scope)):
 
 | Finding id | Rule | When |
 |------------|------|------|
@@ -935,6 +939,7 @@ What each rule reports. Every finding has no file and a fixed message that never
 | `PrHygiene-DescriptionPlaceholder` | `PrHygiene-Description` | `description.template.enabled` is on and a required section holds only the template's example text, one of `description.template.placeholders`, or less than `minSectionLength` characters beyond the example text. |
 | `PrHygiene-NoWorkItem` | `PrHygiene-WorkItem` | The title and the description reference no issue or work item. |
 | The eight linked issue findings, such as `PrHygiene-LinkedIssueClosed` | `PrHygiene-LinkedIssue` | A problem with an issue the pull request closes, or no closing reference; each finding is listed in [Linked issue state](#linked-issue-state). |
+| The three scope findings, such as `PrHygiene-OutOfScope` | `PrHygiene-Scope` | A changed file outside the declared areas, a declared name that is not an area, or no declared scope; each finding is listed in [Changes in scope](#changes-in-scope). `PrHygiene-OutOfScope` has a file; the others have none. |
 
 How the rules read the pull request:
 
@@ -945,7 +950,7 @@ How the rules read the pull request:
 - **Work item references.** The built-in forms are those of `WorkItemLinkage`: `#123`, `acme-co/acme-orders-web#123` (both also after a closing keyword such as `Closes` or `Fixes`) and the Azure DevOps `AB#123`, and also a closing keyword followed by an issue URL (`Fixes https://github.com/acme-co/acme-orders-web/issues/12`). Any `#` followed by digits counts, wherever it is in the title or the description. `linkedWorkItem.patterns` adds forms, such as the keys of another tracker.
 - **Regular expressions.** Each pattern has a 250 ms match timeout. A title pattern that times out counts as not matching, a work item pattern that times out counts as no match, and each adds an Info `EIP-Config` note.
 - **Configuration problems.** A `mode` that is not `off`, `warning` or `error`, a `mode` that disagrees with `enabled`, a `minLength` that is not a whole number from 0 to 2000, an unknown `severity`, an empty, over-long or invalid pattern and an empty or over-long required line are Info `EIP-Config` findings; the default is used or the entry is skipped, and the rule still runs.
-- **Pipeline.** Findings carry `SourcePlugin: PrHygiene`. How they gate depends on the [mode](#modes): `warning` never blocks, `error` blocks at any severity, and a rule turned on with `enabled` and no `mode` gates by `gate.failThreshold` like the other deterministic checks. They appear in `findings.json`, `report.md` and the pull request comment and have fingerprints. Like the other findings that have no file, they are not in `results.sarif`, so Code Scanning does not annotate them. `plugins.PrHygiene.advisoryOnly: true` keeps them out of the gate, and a policy suppression with `rule: PrHygiene-Title` (no `file`) suppresses the title findings.
+- **Pipeline.** Findings carry `SourcePlugin: PrHygiene`. How they gate depends on the [mode](#modes): `warning` never blocks, `error` blocks at any severity, and a rule turned on with `enabled` and no `mode` gates by `gate.failThreshold` like the other deterministic checks. They appear in `findings.json`, `report.md` and the pull request comment and have fingerprints. Like the other findings that have no file, they are not in `results.sarif`, so Code Scanning does not annotate them. `plugins.PrHygiene.advisoryOnly: true` keeps them out of the gate, and a policy suppression with `rule: PrHygiene-Title` (no `file`) suppresses the title findings. A suppression with `rule: PrHygiene-Scope` suppresses the scope findings; add a `file` glob to suppress the out-of-scope findings of some files only.
 - **Overlay.** A `prHygiene` section in your repository policy replaces the whole base section, so list every rule you want in your file. The base policy has no `prHygiene` section.
 
 `businessContext.workItemRequireRef` is the simpler check: one Info `WorkItemLinkage-NoRef` finding for the numbered forms only. Use `prHygiene.linkedWorkItem` when the reference should gate a merge or another tracker's keys count.
@@ -1045,9 +1050,63 @@ For each required section the check reads the lines under its heading, up to the
 - **Gate.** The findings follow the rule's [mode](#modes) and `severity` like the other description findings.
 - **What it does not catch.** The check judges whether a section has text, not whether the text is useful. Characters that show nothing on the page (zero-width spaces and the like) are ignored, but a section that holds a single meaningful character such as `x`, text that is only HTML or an HTML entity such as `<br>` or `&nbsp;` (a "non-breaking space" that shows as a blank), or only a link or punctuation, counts as filled in. Treat a pass as "every required section has some text", and keep human review for the content.
 
+### Changes in scope
+
+The scope check answers "does this pull request touch only what it says it touches?". The pull request names the areas it affects, the check compares every changed file with those areas, and a file outside them is a finding. It is deterministic: it reads names and paths, never the meaning of the code, and it does not use AI.
+
+An **area** is a name for a part of the code, such as `web` or `api`. The areas are defined once, in the `templates.areas` map of the policy: each name maps to path globs. A **glob** is a path pattern: `src/web/**` means every file under `src/web`, `*` stays inside one folder, and `**` crosses folders ([Custom rules](#custom-rules) has the full syntax). The globs are the same ones that the issue forms use ([Templates](#templates)).
+
+```yaml
+templates:
+  areas:
+    web: ['src/web/**']
+    api: ['src/api/**']
+    docs: ['docs/**']
+prHygiene:
+  scope:
+    mode: warning                  # off, warning or error; see Modes
+    heading: Scope                 # the description section that names the areas
+    sources: [description, linkedIssue]
+    alwaysInScope: ['**/*.md', '**/packages.lock.json', '**/package-lock.json']
+    requireDeclared: false         # true: a pull request that names no area is a finding
+    maxFiles: 10                   # at most this many out-of-scope files are reported
+    severity: Minor
+```
+
+**Where the areas are declared.** The check collects the names from two places, and a name from either one counts:
+
+- **The description.** A section headed `## Scope` (the heading is the `heading` key; case, extra spaces and zero-width characters do not matter). Write one area per line, with or without a list bullet, or several separated by commas. Backticks around a name are ignored. The section ends at the next heading of the same or a higher level (`##` or `#`), so a `###` heading inside it does not end it. A heading inside a code block, or inside an HTML comment, is not a heading, `_No response_` counts as nothing, and a heading line or a code block (its fence lines and everything inside the fence) inside the section is skipped, never read as a name.
+- **The issues the pull request closes.** The **Affected areas** field of an issue that the description closes (`Closes #12`), as the issue forms of the [Templates](#templates) section write it: GitHub puts each form field under a `### <label>` heading, and the check reads the `### Affected areas` part. Only that part of the issue body is kept: at most 2,000 characters and 50 lines. An issue that is a pull request, or that could not be read, adds no areas. `sources` chooses the places: `description`, `linkedIssue`, or both (the default).
+
+A name matches an area when the two are equal, case ignored. A part of a name, a path or a longer word does not match: `we`, `website` and `src/web` do not match the area `web`.
+
+**Who can change the declared scope.** The author of the pull request writes the Scope section, so the author chooses the areas. The `Affected areas` field of a closed issue can be edited by anyone who can edit that issue, so such a person can widen the scope of every pull request that closes it. Only the first 5 issues a pull request closes are read. Treat the declaration as something a reviewer must look at, not as proof.
+
+**How a file is judged.** A changed file is in scope when it matches a glob of any declared area, or a glob of `alwaysInScope`. The default `alwaysInScope` lets documents (`**/*.md`) and package lock files change in any pull request; set it to `[]` to let nothing through, or to your own list to replace the default. The files that the check looks at are every path in the pull request, including deleted, binary and very large files that the other checks skip: a deleted file counts by its old path, and a renamed file by its new path. A file that `paths.exclude` removes is not checked.
+
+- **Renames.** A renamed file counts by its new path. Its old path is seen only when the repository's git settings turn rename detection off (git then reports a rename as one deletion and one addition).
+- **Letter case.** Glob matching ignores letter case, so `src/Web/Page.ts` matches `src/web/**`.
+
+| Finding id | When | Message |
+|------------|------|---------|
+| `PrHygiene-OutOfScope` | A changed file is in no declared area and in no `alwaysInScope` glob. One finding for each file, with the file set, at most `maxFiles`. | This file is outside the declared scope (web, api). Add its area to the Scope section, or move the change to another pull request. |
+| `PrHygiene-ScopeUnknownArea` | A declared name is not an area of `templates.areas`. No file. At most 10 are reported. | The pull request's scope names 'payments', which is not an area of the policy (templates.areas). |
+| `PrHygiene-ScopeMissing` | `requireDeclared` is true, the policy defines areas, and the pull request declares no area at all. No file. | The pull request declares no scope. List the affected areas under 'Scope'. |
+
+The rule behind all three is `PrHygiene-Scope`. The area names in a message come from your policy, never from the pull request, and a declared name appears in a message only when it is a plain area name (letters, digits and hyphens, up to 40 characters); anything else, such as a link or a mention, is replaced by a fixed sentence. When no declared name is an area of the policy, only the unknown names are reported, because there is nothing to judge the files against.
+
+- **No areas, no check.** When the policy has no `templates.areas`, the check does not run, even with `requireDeclared: true`, and the row of the [Pre-merge checks](#pre-merge-checks) table shows `not run` with "The policy defines no areas."
+- **No declared scope.** A pull request that names no area gets no finding, because the check cannot guess its intent: the row shows `not run` with "The pull request declares no scope." Set `requireDeclared: true` to make that a finding.
+- **Limits.** The check reads at most the first 8,192 characters of the description, at most 100 names, and compares at most 5,000 files, within 5 seconds. Every out-of-scope file beyond `maxFiles` (1 to 100, default 10), every name beyond the limits and every issue that could not be read is counted under Analysis limits ([Troubleshooting](Troubleshooting.md#why-does-my-report-say-analysis-was-limited)); the check never fails because of a limit. Invisible characters are removed from the description and the issue text before anything is read.
+- **Reading the issue.** When `sources` includes `linkedIssue`, the check reads the issues through the same GitHub REST calls and limits as [Linked issue state](#linked-issue-state) (the first 5 issues, 10 seconds, 2 MB), even when `prHygiene.linkedIssue` is off. It needs no extra permission beyond the read access to issues that the linked issue check already uses.
+- **Inline markers do not apply.** A marker written in a changed file, such as `// eip-ignore-file: PrHygiene-Scope`, does not silence a scope finding. The pull request's author writes that file, and once it is merged the marker would hide the check for that file in every later pull request. Only a policy suppression applies, because the policy is read from the base commit (the branch the pull request merges into), not from the pull request.
+- **Cannot be dismissed.** `/eip dismiss` refuses a `PrHygiene-OutOfScope` finding, whatever its spelling in the command, because a dismissal would hide that a file is outside the scope and would carry over to later pull requests. The Review Host also ignores such a dismissal in the baseline decisions file. Fix the cause (name the area, or move the file), add the file to `alwaysInScope`, or use a policy suppression with an expiry ([Suppressions with expiry](#suppressions-with-expiry)). `/eip accept` still works ([EIP commands](../eip-commands.md)).
+- **Gate.** The findings follow the rule's [mode](#modes) and `severity`: in `warning` mode they never block, and in `error` mode they block at any severity.
+- **What it does not catch.** The check trusts the names that the author declares: a pull request can name every area. It makes the declaration visible and checkable by a reviewer, but it does not judge whether the change is good. A file in a declared area can still be unrelated to the pull request.
+
 ### Pre-merge checks
 
-When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
+When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`, `Changes in scope`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
 
 ```yaml
 report:
@@ -1060,12 +1119,12 @@ report:
 | `pass` | The rule ran and reported nothing. |
 | `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only), and either the rule is in `error` mode or the finding is not exempt under `gate.newFindingsOnly` and its severity is at or above `gate.failThreshold`. |
 | `warning` | The rule reported a problem that does not block the merge: the rule is in `warning` mode, the finding is below the threshold, the gate or the plugin is advisory only, or the finding is suppressed. |
-| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). |
+| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). For `Changes in scope` also when the policy defines no areas or the pull request declares no scope, and the check raised no finding ([Changes in scope](#changes-in-scope)). |
 
 - **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` A description row with the [template-aware check](#template-aware-description-check) on says, for the template findings, `1 required section of the pull request template is empty` (or `2 required sections ... are empty`) and `1 required section of the pull request template still holds only its example text`, and, when it passes, that the description `fills in every required section of the pull request template beyond its example text`. It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the table on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the table stays on.
-- **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
+- **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`, `scope`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
 - **One check run per check.** `report.checkRuns.enabled: true` (default `false`) asks for one GitHub check run per pre-merge check, so a ruleset could require a single check. The Review Host only records the value as `PreMergeChecks.CheckRunsEnabled`; it creates no check run, and the workflow that would create them is a plan ([One GitHub check run per pre-merge check](../design/pre-merge-checks-wave-1.md#8-one-github-check-run-per-pre-merge-check)). A value that is not a boolean is an Info `EIP-Config` finding and the key stays off.
 
 ```yaml

@@ -697,7 +697,7 @@ public class OrgPolicyTests : IDisposable
         Assert.Equal("block", org.GetProperty("LockViolation").GetString());
         Assert.Equal(2, org.GetProperty("Locked").GetArrayLength());
         Assert.Equal("secretScan", org.GetProperty("LockViolations")[0].GetString());
-        Assert.Equal("1.11", json.RootElement.GetProperty("SchemaVersion").GetString());
+        Assert.Equal("1.12", json.RootElement.GetProperty("SchemaVersion").GetString());
     }
 
     // --- Lock presets ---

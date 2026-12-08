@@ -27,6 +27,10 @@ public sealed class PrHygieneSkill : IReviewSkill
     public const string LinkedIssueRule = "PrHygiene-LinkedIssue";
     /// <summary>The area of the Analysis limits entries of the linked issue rule.</summary>
     public const string LinkedIssueLimitArea = "PrHygiene.LinkedIssue";
+    /// <summary>Rule of the scope findings (<see cref="PrHygieneScopeIds.Rule"/>).</summary>
+    public const string ScopeRule = PrHygieneScopeIds.Rule;
+    /// <summary>The area of the Analysis limits entries of the scope check.</summary>
+    public const string ScopeLimitArea = "PrHygiene.Scope";
 
     /// <summary>The policy key of a PrHygiene rule id, for messages (<c>PrHygiene-Title</c> is <c>prHygiene.title</c>); null for any other rule.</summary>
     public static string? PolicyKeyOfRule(string rule) => rule switch
@@ -35,6 +39,7 @@ public sealed class PrHygieneSkill : IReviewSkill
         DescriptionRule => "prHygiene.description",
         WorkItemRule => "prHygiene.linkedWorkItem",
         LinkedIssueRule => "prHygiene.linkedIssue",
+        ScopeRule => "prHygiene.scope",
         _ => null
     };
 
@@ -67,6 +72,13 @@ public sealed class PrHygieneSkill : IReviewSkill
     public const string LinkedIssueRepositoryId = "PrHygiene-LinkedIssueRepository";
     /// <summary>Finding id: the issue lacks <c>prHygiene.linkedIssue.requiredLabel</c>.</summary>
     public const string LinkedIssueLabelId = "PrHygiene-LinkedIssueLabel";
+
+    /// <summary>Finding id: a changed file matches no declared area. It cannot be dismissed (<see cref="PrHygieneScopeIds.OutOfScopeId"/>).</summary>
+    public const string OutOfScopeId = PrHygieneScopeIds.OutOfScopeId;
+    /// <summary>Finding id: a declared name is not an area of <c>templates.areas</c>.</summary>
+    public const string ScopeUnknownAreaId = PrHygieneScopeIds.UnknownAreaId;
+    /// <summary>Finding id: <c>prHygiene.scope.requireDeclared</c> is true and the pull request declares no area.</summary>
+    public const string ScopeMissingId = PrHygieneScopeIds.MissingId;
 
     private const string Category = "Governance";
 
@@ -117,7 +129,7 @@ public sealed class PrHygieneSkill : IReviewSkill
 
         var title = context.PrTitle.Trim();
         // Invisible characters (zero-width spaces, joiners and the like) show nothing on the page, so they are removed before any text is judged.
-        var body = StripHtmlComments(TextNormaliser.StripInvisibleCharacters(context.PrBody)).Trim();
+        var body = NormaliseBody(context.PrBody);
 
         if (config.Title.Enabled)
             CheckTitle(config.Title, title, findings, warnings);
@@ -132,10 +144,23 @@ public sealed class PrHygieneSkill : IReviewSkill
             CheckLinkedIssues(config.LinkedIssue, context.LinkedIssues ?? LinkedIssueLookupRunner.Unread(context.PrTitle, context.PrBody,
                 Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), Environment.GetEnvironmentVariable("GITHUB_SERVER_URL")), findings, context.Limits);
 
+        if (config.Scope.Enabled)
+        {
+            // The scope check reads the issues that the host read, for their Affected areas; without a host lookup the references count as not read.
+            var issues = context.LinkedIssues ?? (config.Scope.UseLinkedIssue
+                ? LinkedIssueLookupRunner.Unread(context.PrTitle, context.PrBody, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))
+                : null);
+            findings.AddRange(PrScopeCheck.Evaluate(config.Scope, PolicyLoader.LoadTemplates(context.PolicyPath), body, issues,
+                context.PullRequestPaths ?? context.ChangedFiles, PolicyLoader.LoadPaths(context.PolicyPath).Exclude, context.Limits, config.LinkedIssue.Enabled));
+        }
+
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
         result.AddRange(findings);
         return result;
     }
+
+    /// <summary>The description as every rule reads it: invisible characters removed, HTML comments removed and the ends trimmed.</summary>
+    public static string NormaliseBody(string? raw) => StripHtmlComments(TextNormaliser.StripInvisibleCharacters(raw)).Trim();
 
     private static void CheckTitle(PrTitleRule rule, string title, List<Finding> findings, List<string> warnings)
     {
@@ -544,14 +569,14 @@ public sealed class PrHygieneSkill : IReviewSkill
     /// <see cref="PrCheckMode.Error"/> marks it <see cref="Finding.BlocksAtAnySeverity"/>, so it blocks a gating run whatever <c>gate.failThreshold</c> is;
     /// <see cref="PrCheckMode.BySeverity"/> (no <c>mode</c> key) leaves both false, so it gates by its severity.
     /// </summary>
-    internal static Finding Make(string id, string rule, Severity severity, PrCheckMode mode, string message, string suggestion) => new()
+    internal static Finding Make(string id, string rule, Severity severity, PrCheckMode mode, string message, string suggestion, string file = "") => new()
     {
         Id = id,
         Severity = severity,
         Rule = rule,
         Message = message,
         Suggestion = suggestion,
-        File = "",
+        File = file,
         Category = Category,
         Confidence = 1.0,
         Advisory = mode == PrCheckMode.Warning,

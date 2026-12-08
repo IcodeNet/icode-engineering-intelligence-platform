@@ -55,6 +55,7 @@ public static class GoldenCaseEngine
             PolicyPath = policyPath,
             PrTitle = input.PrTitle,
             PrBody = input.PrBody,
+            LinkedIssues = LinkedIssues(input),
         };
         // As in the host: paths.exclude removes files from the file list and the diff before any check runs.
         ctx = PathExclusion.Apply(ctx, PolicyLoader.LoadPaths(policyPath).Exclude);
@@ -94,6 +95,17 @@ public static class GoldenCaseEngine
         };
     }
 
+    /// <summary>The recorded issues of a case as the host's lookup holds them, or null when the case records none.</summary>
+    internal static LinkedIssueLookup? LinkedIssues(GoldenCaseInput input) => input.LinkedIssues.Length == 0
+        ? null
+        : new LinkedIssueLookup
+        {
+            References = input.LinkedIssues
+                .Select(i => new LinkedIssueCheck(i.Reference, true, LinkedIssueStatus.Read,
+                    new LinkedIssueFacts(true, null, false, [], ScopeAreaNames.ExtractIssueSection(i.Body))))
+                .ToList()
+        };
+
     /// <summary>
     /// The "Pre-merge checks" block as <c>report.md</c> carries it (report.preMergeChecks.enabled), built from every finding of the run (suppressed ones included),
     /// or empty when the policy turns it off or no prHygiene rule is on. The PrHygiene plugin counts as run with <c>success</c> when the case names it.
@@ -103,7 +115,11 @@ public static class GoldenCaseEngine
     {
         if (!PolicyLoader.LoadReportPreMergeChecks(policyPath).Enabled)
             return "";
-        var checks = PreMergeChecksBuilder.Build(PolicyLoader.LoadPrHygiene(policyPath), findings, input.PrTitle, hygieneRan ? "success" : null, gate, advisoryOnly);
+        var config = PolicyLoader.LoadPrHygiene(policyPath);
+        PrScopeState? scopeState = config.Scope.Enabled
+            ? PrScopeCheck.Declare(config.Scope, PolicyLoader.LoadTemplates(policyPath), PrHygieneSkill.NormaliseBody(input.PrBody), LinkedIssues(input)).State
+            : null;
+        var checks = PreMergeChecksBuilder.Build(config, findings, input.PrTitle, hygieneRan ? "success" : null, gate, advisoryOnly, LinkedIssues(input), false, scopeState);
         var lines = new List<string>();
         PreMergeChecksMarkdown.AppendSection(lines, checks);
         return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");

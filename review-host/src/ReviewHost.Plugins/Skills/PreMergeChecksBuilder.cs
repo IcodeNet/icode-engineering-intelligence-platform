@@ -22,6 +22,8 @@ public static class PreMergeChecksBuilder
     public const string WorkItemCheck = "Linked work item";
     /// <summary>Check name of <c>prHygiene.linkedIssue</c>.</summary>
     public const string LinkedIssueStateCheck = "Linked issue state";
+    /// <summary>Check name of <c>prHygiene.scope</c>.</summary>
+    public const string ScopeCheck = "Changes in scope";
     /// <summary>The "Why" of the linked issue row when no finding was raised but at least one linked issue could not be read.</summary>
     public const string LinkedIssueUndecidedWhy = "The issue could not be read, so the check did not decide.";
 
@@ -34,6 +36,7 @@ public static class PreMergeChecksBuilder
     /// <paramref name="linkedIssues"/> is what the host read for the linked issue rule; when the rule raised no finding and an issue was not read, its row is not run.
     /// <paramref name="descriptionTemplateChecked"/> is true when <c>prHygiene.description.template</c> is on and the effective pull request template was found with at least one required section, so the
     /// description row of a passing check says that the required sections were filled in; without a template the row keeps its other reasons.
+    /// <paramref name="scopeState"/> is whether the scope check could decide (<see cref="PrScopeCheck.Declare"/>); null counts as <see cref="PrScopeState.Declared"/>.
     /// </summary>
     public static PreMergeCheckList? Build(
         PrHygieneConfig config,
@@ -43,7 +46,8 @@ public static class PreMergeChecksBuilder
         GateConfig gate,
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
         LinkedIssueLookup? linkedIssues = null,
-        bool descriptionTemplateChecked = false)
+        bool descriptionTemplateChecked = false,
+        PrScopeState? scopeState = null)
     {
         if (!config.AnyEnabled)
             return null;
@@ -58,7 +62,26 @@ public static class PreMergeChecksBuilder
             checks.Add(Check(WorkItemCheck, PrHygieneSkill.WorkItemRule, WorkItemPassWhy, notRun, findings, gate, advisoryOnlyPluginNames));
         if (config.LinkedIssue.Enabled)
             checks.Add(LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues));
+        if (config.Scope.Enabled)
+            checks.Add(ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState));
         return new PreMergeCheckList(checks);
+    }
+
+    /// <summary>
+    /// The row of the scope check. When the check could not decide it is <see cref="PreMergeCheckResult.NotRun"/> with a fixed sentence: the policy defines no areas,
+    /// or the pull request declares no scope and <c>requireDeclared</c> is false. Otherwise it follows the findings like every other row.
+    /// </summary>
+    private static PreMergeCheck ScopeRow(PrScopeRule rule, string? notRun, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisory, PrScopeState? state)
+    {
+        var row = Check(ScopeCheck, PrHygieneSkill.ScopeRule, PrScopeCheck.PassWhy, notRun, findings, gate, advisory);
+        if (row.Result != PreMergeCheckResult.Pass)
+            return row;
+        return state switch
+        {
+            PrScopeState.NoAreas => new PreMergeCheck(ScopeCheck, PreMergeCheckResult.NotRun, PrScopeCheck.NoAreasWhy),
+            PrScopeState.NoneDeclared when !rule.RequireDeclared => new PreMergeCheck(ScopeCheck, PreMergeCheckResult.NotRun, PrScopeCheck.NoneDeclaredWhy),
+            _ => row
+        };
     }
 
     /// <summary>
@@ -80,7 +103,7 @@ public static class PreMergeChecksBuilder
 
     /// <summary>
     /// The <c>PreMergeChecks</c> object of <c>run-summary.json</c>: every pre-merge check, off ones included, in the order title, description, linked work item,
-    /// linked issue, with the same result and reason as the row of the "Pre-merge checks" block, and <paramref name="checkRunsEnabled"/> (<c>report.checkRuns.enabled</c>).
+    /// linked issue, scope, with the same result and reason as the row of the "Pre-merge checks" block, and <paramref name="checkRunsEnabled"/> (<c>report.checkRuns.enabled</c>).
     /// It does not depend on <c>report.preMergeChecks.enabled</c>. The arguments are those of <see cref="Build"/>.
     /// </summary>
     public static PreMergeChecksSummary BuildSummary(
@@ -92,7 +115,8 @@ public static class PreMergeChecksBuilder
         bool checkRunsEnabled,
         IReadOnlySet<string>? advisoryOnlyPluginNames = null,
         LinkedIssueLookup? linkedIssues = null,
-        bool descriptionTemplateChecked = false)
+        bool descriptionTemplateChecked = false,
+        PrScopeState? scopeState = null)
     {
         var notRun = NotRunReason(prTitle, pluginStatus);
         PreMergeCheckEntry Entry(string id, string title, bool enabled, PrCheckMode mode, string rule, string passWhy)
@@ -111,6 +135,14 @@ public static class PreMergeChecksBuilder
             return new PreMergeCheckEntry(PreMergeCheckCodes.LinkedIssueId, LinkedIssueStateCheck, PreMergeCheckCodes.Mode(config.LinkedIssue.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
         }
 
+        PreMergeCheckEntry ScopeEntry()
+        {
+            if (!config.Scope.Enabled)
+                return new PreMergeCheckEntry(PreMergeCheckCodes.ScopeId, ScopeCheck, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
+            var row = ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState);
+            return new PreMergeCheckEntry(PreMergeCheckCodes.ScopeId, ScopeCheck, PreMergeCheckCodes.Mode(config.Scope.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
+        }
+
         return new PreMergeChecksSummary
         {
             CheckRunsEnabled = checkRunsEnabled,
@@ -120,6 +152,7 @@ public static class PreMergeChecksBuilder
                 Entry(PreMergeCheckCodes.DescriptionId, DescriptionCheck, config.Description.Enabled, config.Description.Mode, PrHygieneSkill.DescriptionRule, DescriptionPassWhy(config.Description, descriptionTemplateChecked)),
                 Entry(PreMergeCheckCodes.LinkedWorkItemId, WorkItemCheck, config.LinkedWorkItem.Enabled, config.LinkedWorkItem.Mode, PrHygieneSkill.WorkItemRule, WorkItemPassWhy),
                 LinkedIssueEntry(),
+                ScopeEntry(),
             ]
         };
     }
@@ -180,6 +213,9 @@ public static class PreMergeChecksBuilder
                 PrHygieneSkill.LinkedIssueDisabledId => count == 1 ? "1 linked issue is in a repository with issues turned off" : $"{count} linked issues are in repositories with issues turned off",
                 PrHygieneSkill.LinkedIssueRepositoryId => count == 1 ? "1 linked issue is in a repository the policy does not allow" : $"{count} linked issues are in repositories the policy does not allow",
                 PrHygieneSkill.LinkedIssueLabelId => count == 1 ? "1 linked issue lacks the required label" : $"{count} linked issues lack the required label",
+                PrHygieneSkill.OutOfScopeId => count == 1 ? "1 changed file is outside the declared scope" : $"{count} changed files are outside the declared scope",
+                PrHygieneSkill.ScopeUnknownAreaId => count == 1 ? "the scope names 1 area that the policy does not define" : $"the scope names {count} areas that the policy does not define",
+                PrHygieneSkill.ScopeMissingId => "the pull request declares no scope",
                 _ => "the rule reported a problem",
             });
         }

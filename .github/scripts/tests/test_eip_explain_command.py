@@ -54,7 +54,7 @@ def reply_env(outputs):
     env = {"EIP_REPOSITORY": REPO, "EIP_PR_NUMBER": outputs.get("pr", "7")}
     for key, name in (("fingerprint", "EIP_FINGERPRINT"), ("head-sha", "EIP_HEAD_SHA"), ("explain-key", "EIP_EXPLAIN_KEY"),
                       ("severity", "EIP_SEVERITY"), ("file", "EIP_FILE"), ("line", "EIP_LINE"), ("status", "EIP_STATUS"),
-                      ("suppressed", "EIP_SUPPRESSED"), ("advisory", "EIP_ADVISORY"), ("blocks-any-severity", "EIP_BLOCKS_ANY_SEVERITY"), ("message", "EIP_MESSAGE")):
+                      ("suppressed", "EIP_SUPPRESSED"), ("advisory", "EIP_ADVISORY"), ("blocks-any-severity", "EIP_BLOCKS_ANY_SEVERITY"), ("dismissable", "EIP_DISMISSABLE"), ("message", "EIP_MESSAGE")):
         env[name] = outputs.get(key, "")
     return env
 
@@ -235,6 +235,28 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(self.outputs(dict(item, blocksAtAnySeverity="true"))["blocks-any-severity"], "false")
         self.assertEqual(self.outputs(finding())["blocks-any-severity"], "false")
 
+    def test_a_finding_that_cannot_be_dismissed_gets_no_dismissal_sentence(self):
+        cases = {
+            "out-of-scope": finding(Id="PrHygiene-OutOfScope", Rule="PrHygiene-Scope", severity="Minor", File="src/a.ts"),
+            "scope finding without a file": finding(Id="PrHygiene-ScopeUnknownArea", Rule="PrHygiene-Scope", severity="Minor", File=""),
+            "secret": finding(Id="SecretScan-Token", Rule="SecretScan", severity="Major", File="cfg/settings.py"),
+            "ingested secret": finding(Id="SarifIngest-x", Rule="gitleaks.key", severity="Major", File="cfg/a.py", secret=True),
+            "blocker": finding(Id="PrRisk-CyclomaticComplexity", Rule="PrRisk", severity="Blocker", File="src/a.ts"),
+        }
+        for name, item in cases.items():
+            with self.subTest(name):
+                out = self.outputs(item)
+                self.assertEqual(out["dismissable"], "false")
+                body = cmd.run_explain(base.FakeGh(), reply_env(out))
+                self.assertIn("This finding cannot be dismissed with `/eip dismiss`", body)
+                self.assertNotIn("<reason>", body)
+                assert_inert(self, body)
+
+    def test_a_dismissable_finding_keeps_the_dismissal_sentence(self):
+        out = self.outputs(finding())
+        self.assertEqual(out["dismissable"], "true")
+        self.assertIn(f"`/eip dismiss {FP} <reason>`", cmd.run_explain(base.FakeGh(), reply_env(out)))
+
     def test_hostile_evidence_is_inert(self):
         item = finding(Id="Rule`x`|<b>@team", Rule="<img src=x>", severity="Blocker\n| x |", File="src/<b>/@x.ts",
                        Line=10 ** 12, status="new\n## injected", Message=HOSTILE_MESSAGE)
@@ -383,7 +405,7 @@ class RuleCoverageTests(unittest.TestCase):
 
     def test_suppress_rules_are_policy_rule_names(self):
         allowed = {"PrRisk", "SecretScan", "ArchitectureBoundary", "TestExpectation", "CrossRepo-BoundaryViolation",
-                   "WorkItemLinkage", "PrHygiene-Title", "PrHygiene-Description", "PrHygiene-WorkItem", "PrHygiene-LinkedIssue", "Templates", "AI-General"}
+                   "WorkItemLinkage", "PrHygiene-Title", "PrHygiene-Description", "PrHygiene-WorkItem", "PrHygiene-LinkedIssue", "PrHygiene-Scope", "Templates", "AI-General"}
         for key, entry in CATALOGUE["rules"].items():
             self.assertTrue(entry["suppress"] is None or entry["suppress"] in allowed, key)
             if key.startswith("PrRisk"):

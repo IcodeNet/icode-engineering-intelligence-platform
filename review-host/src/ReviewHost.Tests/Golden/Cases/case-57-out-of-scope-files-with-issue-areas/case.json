@@ -1,0 +1,23 @@
+{
+  "description": "acme-orders-web: the scope check (prHygiene.scope, mode error) with the areas web, api and docs. The description's Scope section declares web and the linked issue #12, recorded as GitHub returned it (an issue form body), declares api and payments; payments is not an area of the policy. src/web and src/api files are in scope, README.md is always in scope, and src/billing/invoice.ts matches no declared area, so it is one out-of-scope finding on that file. The unknown area is one finding with no file. The Pre-merge checks row (expected_pre_merge_checks.md) fails and the Minor gate fails.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/web/orders.ts",
+    "src/api/export.ts",
+    "src/billing/invoice.ts",
+    "README.md"
+  ],
+  "prTitle": "feat(export): export orders as CSV",
+  "prBody": "Fixes #12\n\n## Summary\n\nExports the orders list as CSV.\n\n## Scope\n\n- web\n",
+  "linkedIssues": [
+    {
+      "reference": "#12",
+      "body": "### What needs doing and why\n\nOrders cannot be exported.\n\n### Affected areas\n\napi, payments\n"
+    }
+  ],
+  "unifiedDiff": "diff --git a/src/web/orders.ts b/src/web/orders.ts\n--- a/src/web/orders.ts\n+++ b/src/web/orders.ts\n@@ -1,3 +1,4 @@\n export function listOrders(): Order[] {\n-  return [];\n+  const orders: Order[] = [];\n+  return orders;\n }\n",
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprHygiene:\n  scope:\n    mode: error\ntemplates:\n  areas:\n    web: ['src/web/**']\n    api: ['src/api/**']\n    docs: ['docs/**']\n",
+  "expectGatePass": false
+}

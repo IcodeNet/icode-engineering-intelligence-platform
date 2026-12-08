@@ -34,6 +34,30 @@ public static class PrHygieneLimits
     public const int LinkedIssueTimeLimitSeconds = 10;
     /// <summary>The most bytes read from one answer of the issues API (2 MB); a longer answer is not read and is listed as <c>api-unavailable</c>.</summary>
     public const int MaxIssueResponseBytes = 2 * 1024 * 1024;
+    /// <summary>Most characters of the description that the scope check reads; the workflow and the action already pass no more (8,192).</summary>
+    public const int MaxDescriptionChars = 8192;
+    /// <summary>Default <c>prHygiene.scope.heading</c>: the level-2 heading of the description section that lists the affected areas.</summary>
+    public const string DefaultScopeHeading = "Scope";
+    /// <summary>Longest accepted <c>prHygiene.scope.heading</c>, in characters (the longest heading of a pull request template section).</summary>
+    public const int MaxScopeHeadingLength = TemplatesLimits.MaxHeadingLength;
+    /// <summary>Default <c>prHygiene.scope.maxFiles</c>: the most out-of-scope files reported one by one.</summary>
+    public const int DefaultScopeMaxFiles = 10;
+    /// <summary>Largest accepted <c>prHygiene.scope.maxFiles</c>. A larger value is reported and the default is used.</summary>
+    public const int MaxScopeMaxFiles = 100;
+    /// <summary>The globs of <c>prHygiene.scope.alwaysInScope</c> when the policy does not set it: Markdown files and the lock files of the package managers.</summary>
+    public static readonly IReadOnlyList<string> DefaultAlwaysInScope = ["**/*.md", "**/packages.lock.json", "**/package-lock.json"];
+    /// <summary>Most area names read from the description and the linked issues together; later names are ignored and listed under Analysis limits.</summary>
+    public const int MaxDeclaredNames = 100;
+    /// <summary>Most <c>PrHygiene-ScopeUnknownArea</c> findings of one run; the unknown names after them are counted under Analysis limits.</summary>
+    public const int MaxUnknownAreaFindings = 10;
+    /// <summary>Most changed paths the scope check compares with the areas; the paths after them are counted under Analysis limits.</summary>
+    public const int MaxScopeFilesChecked = 5000;
+    /// <summary>The time limit, in seconds, of the whole scope comparison; the files not reached are counted under Analysis limits.</summary>
+    public const int ScopeTimeLimitSeconds = 5;
+    /// <summary>Most characters kept from the "Affected areas" field of one issue.</summary>
+    public const int MaxIssueAreasChars = 2000;
+    /// <summary>Most lines kept from the "Affected areas" field of one issue.</summary>
+    public const int MaxIssueAreasLines = 50;
 }
 
 /// <summary>
@@ -136,6 +160,33 @@ public sealed record PrLinkedIssueRule
         || AllowedRepositories.Any(r => string.Equals(r, repository, StringComparison.OrdinalIgnoreCase));
 }
 
+/// <summary>
+/// The <c>prHygiene.scope</c> rule: the changed files lie inside the areas that the pull request declares. The declared areas are the names under the
+/// description's <see cref="Heading"/> section and in the "Affected areas" field of the linked issues; each name maps to path globs through
+/// <c>templates.areas</c>. The check uses no AI and no guess: a name that is not in the map is reported, never matched loosely.
+/// </summary>
+public sealed record PrScopeRule
+{
+    /// <summary>True when the rule runs: <c>prHygiene.scope.mode</c> is <c>warning</c> or <c>error</c>, or, without <c>mode</c>, <c>prHygiene.scope.enabled</c> is true. Off by default.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>How the findings of the rule gate when it runs (<c>prHygiene.scope.mode</c>). <see cref="PrCheckMode.BySeverity"/> without <c>mode</c>.</summary>
+    public PrCheckMode Mode { get; init; } = PrCheckMode.BySeverity;
+    /// <summary><c>prHygiene.scope.heading</c>: the level-2 heading of the description section that lists the areas. <c>Scope</c> by default.</summary>
+    public string Heading { get; init; } = PrHygieneLimits.DefaultScopeHeading;
+    /// <summary><c>prHygiene.scope.sources</c> contains <c>description</c>: take area names from the description's section. Default true.</summary>
+    public bool UseDescription { get; init; } = true;
+    /// <summary><c>prHygiene.scope.sources</c> contains <c>linkedIssue</c>: take area names from the "Affected areas" field of each linked issue. Default true.</summary>
+    public bool UseLinkedIssue { get; init; } = true;
+    /// <summary><c>prHygiene.scope.alwaysInScope</c>: path globs of files that are in scope whatever areas are declared.</summary>
+    public IReadOnlyList<string> AlwaysInScope { get; init; } = PrHygieneLimits.DefaultAlwaysInScope;
+    /// <summary><c>prHygiene.scope.requireDeclared</c>: true makes a pull request that declares no area a finding. Default false.</summary>
+    public bool RequireDeclared { get; init; }
+    /// <summary><c>prHygiene.scope.maxFiles</c>: the most out-of-scope files reported one by one (1 to 100). The rest are counted under Analysis limits.</summary>
+    public int MaxFiles { get; init; } = PrHygieneLimits.DefaultScopeMaxFiles;
+    /// <summary><c>prHygiene.scope.severity</c>. Minor by default.</summary>
+    public Severity Severity { get; init; } = Severity.Minor;
+}
+
 /// <summary>The <c>prHygiene</c> policy section: rules about the pull request itself. Every rule is off by default.</summary>
 public sealed record PrHygieneConfig
 {
@@ -143,20 +194,22 @@ public sealed record PrHygieneConfig
     public PrDescriptionRule Description { get; init; } = new();
     public PrLinkedWorkItemRule LinkedWorkItem { get; init; } = new();
     public PrLinkedIssueRule LinkedIssue { get; init; } = new();
+    public PrScopeRule Scope { get; init; } = new();
 
     /// <summary>Problems found while reading the section; each becomes an Info <c>EIP-Config</c> finding.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 
-    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item, linked issue. Their findings block a gating run at any severity.</summary>
+    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item, linked issue, scope. Their findings block a gating run at any severity.</summary>
     public IReadOnlyList<string> ErrorModeRuleKeys =>
         new (bool Error, string Key)[]
         {
             (Title.Enabled && Title.Mode == PrCheckMode.Error, "prHygiene.title"),
             (Description.Enabled && Description.Mode == PrCheckMode.Error, "prHygiene.description"),
             (LinkedWorkItem.Enabled && LinkedWorkItem.Mode == PrCheckMode.Error, "prHygiene.linkedWorkItem"),
-            (LinkedIssue.Enabled && LinkedIssue.Mode == PrCheckMode.Error, "prHygiene.linkedIssue")
+            (LinkedIssue.Enabled && LinkedIssue.Mode == PrCheckMode.Error, "prHygiene.linkedIssue"),
+            (Scope.Enabled && Scope.Mode == PrCheckMode.Error, "prHygiene.scope")
         }.Where(r => r.Error).Select(r => r.Key).ToArray();
 
     /// <summary>True when at least one rule is on.</summary>
-    public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled || LinkedIssue.Enabled;
+    public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled || LinkedIssue.Enabled || Scope.Enabled;
 }

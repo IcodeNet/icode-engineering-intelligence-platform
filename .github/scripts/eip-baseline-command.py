@@ -87,6 +87,12 @@ LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})")
 # One line, nothing else: `/eip dismiss <id> <reason>`, `/eip accept <id>` or `/eip explain <id>`. Spaces or tabs between
 # the parts.
 COMMAND = re.compile(r"/eip[ \t]+(dismiss|accept|explain)[ \t]+([0-9a-f]{32})(?:[ \t]+(\S.*))?")
+# `/eip dismiss` followed by a token that is not a finding fingerprint. It is read only to refuse a dismissal that names
+# the out-of-scope finding by its id (for example `PrHygiene-OutOfScope`) instead of by its fingerprint.
+DISMISS_BY_ID = re.compile(r"/eip[ \t]+dismiss[ \t]+(\S+)(?:[ \t]+(\S.*))?")
+# The out-of-scope finding's id and its rule, reduced by `id_key` (letters and digits only, lower case): a case, spacing,
+# punctuation or invisible-character variant of either name reduces to the same key.
+OUT_OF_SCOPE_KEYS = frozenset({"prhygieneoutofscope", "prhygienescope"})
 DECISIONS = {"dismiss": "dismissed", "accept": "accepted"}
 SECRET_SCAN = "SecretScan"
 EXPIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -129,6 +135,7 @@ REJECTIONS = {
     "bad-decisions-file": "the decisions file on the default branch is not a valid decisions file",
     "write-failed": "the decision could not be written to a new pull request",
     "explain-reason": "`/eip explain` takes only the finding id",
+    "out-of-scope": "an out-of-scope finding (`PrHygiene-OutOfScope`) cannot be dismissed, because a dismissal would hide that a file is outside the declared scope; add the file's area to the pull request's Scope section, move the change to another pull request, or use a policy suppression with an expiry instead",
     "not-dismissable": "a secret, Blocker or pull-request-level finding (one with no file) cannot be dismissed, because its finding id can match a different finding later; use a policy suppression with an expiry instead",
 }
 EXPLAIN_FORK = ("EIP does not explain findings on a fork pull request: its findings artefact comes from a run whose files "
@@ -165,8 +172,29 @@ def parse_command(body):
         return None
     match = COMMAND.fullmatch(text)
     if not match:
+        by_id = DISMISS_BY_ID.fullmatch(text)
+        if by_id and is_out_of_scope_id(by_id.group(1)):
+            # The finding id is not kept: it is not a fingerprint, and the refusal needs only the verb.
+            return "dismiss", "", by_id.group(2)
         return None
     return match.group(1), match.group(2), match.group(3)
+
+
+def id_key(value):
+    """Reduce a finding id or rule name to its letters and digits in lower case, after NFKC normalisation, with every
+    control, format (zero-width, bidirectional, soft hyphen, byte order mark), separator and other invisible character
+    removed first. Case, spacing, punctuation, invisible characters and full-width forms cannot change the key."""
+    if not isinstance(value, str):
+        return ""
+    text = unicodedata.normalize("NFKC", value)
+    text = "".join(ch for ch in text if not unicodedata.category(ch).startswith(("C", "Z")))
+    return "".join(ch for ch in text if ch.isalnum()).lower()
+
+
+def is_out_of_scope_id(value):
+    """True when `value` names the out-of-scope finding (id `PrHygiene-OutOfScope`) or its rule (`PrHygiene-Scope`), in any
+    spelling that `id_key` folds together."""
+    return id_key(value) in OUT_OF_SCOPE_KEYS
 
 
 _REASON_KEEP = re.compile(r"[^\w .,;:()'/+=%?!-]", re.UNICODE)
@@ -235,6 +263,12 @@ def parse_findings(findings_bytes):
         if isinstance(fp, str) and FINGERPRINT.fullmatch(fp):
             by_fingerprint.setdefault(fp, f)
     return by_fingerprint
+
+
+def out_of_scope_finding(finding):
+    """True when `finding` is an out-of-scope finding: its id or its rule is `PrHygiene-OutOfScope` or `PrHygiene-Scope`, in
+    any spelling that `id_key` folds together."""
+    return isinstance(finding, dict) and (is_out_of_scope_id(_field(finding, "Id", "id")) or is_out_of_scope_id(_field(finding, "Rule", "rule")))
 
 
 def dismiss_refused(finding):
@@ -589,6 +623,8 @@ def explain_fields(finding, catalogue):
         "advisory": {True: "true", False: "false"}.get(advisory, "") if isinstance(advisory, bool) else "",
         # findings.json 1.7: present and true only for a finding of a PR hygiene rule in error mode.
         "blocks-any-severity": "true" if blocks_any is True else "false",
+        # "false" for a finding that /eip dismiss refuses, so the reply does not suggest a dismissal.
+        "dismissable": "false" if dismiss_refused(finding) or out_of_scope_finding(finding) else "true",
         "message": sanitise_reason(message) if isinstance(message, str) else "",
     }
 
@@ -652,6 +688,11 @@ def render_explanation(values, catalogue):
         rows.append(f"| Gate | blocks at any severity: a PR hygiene rule in `error` mode ([Modes]({MODES_DOC_URL})) |")
     elif values.get("advisory") == "false":
         rows.append("| Gate | can gate, at or above `gate.failThreshold` |")
+    if values.get("dismissable") == "false":
+        dismiss_line = f"This finding cannot be dismissed with `/eip dismiss` ([Baseline decisions]({DOC_URL}))."
+    else:
+        dismiss_line = (f"To record that it is a false positive or an accepted risk, a maintainer "
+                        f"can comment `/eip dismiss {fingerprint} <reason>` ([Baseline decisions]({DOC_URL})).")
     message = sanitise_reason(values.get("message", ""))
     why = f"The finding says: {message}" if message else "The finding carries no message that can be shown."
     lines = [
@@ -667,8 +708,7 @@ def render_explanation(values, catalogue):
         "",
         f"**How to fix it.** {entry['fix']} See {_doc_link('the rule documentation', entry['doc'])}.",
         "",
-        f"**How to suppress it.** {suppress_line} To record that it is a false positive or an accepted risk, a maintainer "
-        f"can comment `/eip dismiss {fingerprint} <reason>` ([Baseline decisions]({DOC_URL})).",
+        f"**How to suppress it.** {suppress_line} {dismiss_line}",
         "",
         f"<sub>Built deterministically from the EIP rule catalogue and the findings artefact of commit `{head_sha}`; "
         f"no AI is involved. See [EIP commands]({COMMANDS_DOC_URL}).</sub>",
@@ -691,6 +731,7 @@ def run_explain(gh, environ, catalogue=None):
         "suppressed": environ.get("EIP_SUPPRESSED", ""),
         "advisory": environ.get("EIP_ADVISORY", ""),
         "blocks-any-severity": environ.get("EIP_BLOCKS_ANY_SEVERITY", ""),
+        "dismissable": environ.get("EIP_DISMISSABLE", ""),
         "message": environ.get("EIP_MESSAGE", ""),
     }
     body = render_explanation(values, catalogue or load_catalogue())
@@ -780,6 +821,8 @@ def run_check(gh, environ, work_dir):
         return {"outcome": "ignored"}
     base = {"pr": pr, "verb": verb, "fingerprint": fingerprint, "login": login}
     try:
+        if verb == "dismiss" and not FINGERPRINT.fullmatch(fingerprint):
+            raise Rejected("out-of-scope")  # parse_command passes only an out-of-scope id token without a fingerprint
         reason = sanitise_reason(raw_reason or "")
         if verb == "dismiss" and not reason:
             raise Rejected("no-reason")
@@ -811,6 +854,8 @@ def run_check(gh, environ, work_dir):
         ids = finding_ids(parsed)
         if fingerprint not in ids:
             raise Rejected("unknown-id")
+        if verb == "dismiss" and out_of_scope_finding(find_finding(parsed, fingerprint)):
+            raise Rejected("out-of-scope")
         if verb == "dismiss" and dismiss_refused(find_finding(parsed, fingerprint)):
             raise Rejected("not-dismissable")
         if verb == "explain":

@@ -283,6 +283,34 @@
       "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
       "suppress": "PrHygiene-LinkedIssue"
     },
+    "PrHygiene-Scope": {
+      "title": "Changes outside the declared scope",
+      "checks": "Compares the files of the pull request with the areas that its description (a `Scope` section) and the issues it closes (an `Affected areas` field) declare. The areas come from `templates.areas` in the policy; `prHygiene.scope` switches the check on.",
+      "fix": "Follow the finding: add the file's area to the Scope section, or move the change to another pull request.",
+      "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
+      "suppress": "PrHygiene-Scope"
+    },
+    "PrHygiene-OutOfScope": {
+      "title": "File outside the declared scope",
+      "checks": "Reports a changed file that is in none of the declared areas and in none of the `prHygiene.scope.alwaysInScope` globs. Deleted files count by their old path and renamed files by their new path. This finding cannot be dismissed with `/eip dismiss`.",
+      "fix": "Add the file's area to the Scope section of the description, or move the change to another pull request. To keep a file out of the check for good, add a glob to `alwaysInScope` or use a policy suppression with an expiry.",
+      "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
+      "suppress": "PrHygiene-Scope"
+    },
+    "PrHygiene-ScopeUnknownArea": {
+      "title": "Declared area is not in the policy",
+      "checks": "Reports a name in the Scope section or in a linked issue's Affected areas that is not an area of `templates.areas`. The name is matched whole and without regard to case; part of a name does not match.",
+      "fix": "Use the name of an area from `templates.areas`, or add the area to the policy.",
+      "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
+      "suppress": "PrHygiene-Scope"
+    },
+    "PrHygiene-ScopeMissing": {
+      "title": "No scope declared",
+      "checks": "Reports a pull request that declares no scope at all, when `prHygiene.scope.requireDeclared` is true and the policy defines areas.",
+      "fix": "Add a Scope section that lists the affected areas to the description, or name them in the Affected areas field of a linked issue.",
+      "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
+      "suppress": "PrHygiene-Scope"
+    },
     "SecretScan": {
       "title": "Secret scan",
       "checks": "Matches the added lines of the diff against secret patterns, such as API keys, tokens, private keys and connection strings. The finding names the pattern and the line, never the value.",
