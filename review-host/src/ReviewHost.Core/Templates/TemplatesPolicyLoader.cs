@@ -113,49 +113,48 @@ public static class TemplatesPolicyLoader
         var headings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < items.Count; i++)
         {
-            var loc = $"templates.pullRequest.sections[{i}]";
             if (i >= TemplatesLimits.MaxSections)
             {
                 warnings.Add($"templates.pullRequest.sections: more than {TemplatesLimits.MaxSections} sections; the sections from number {TemplatesLimits.MaxSections + 1} onward are ignored");
                 break;
             }
-            if (AsMap(items[i]) is not { } entry)
-                continue; // the validator reports an entry that is not a map
-            var heading = CleanLine(Text(Get(entry, "heading"))).TrimStart('#').Trim();
-            if (heading.Length == 0)
-            {
-                warnings.Add($"{loc}.heading: missing or empty; the section is ignored");
-                continue;
-            }
-            if (heading.Length > TemplatesLimits.MaxHeadingLength)
-            {
-                warnings.Add($"{loc}.heading: longer than {TemplatesLimits.MaxHeadingLength} characters; the section is ignored");
-                continue;
-            }
-            if (!headings.Add(heading))
-            {
-                warnings.Add($"{loc}.heading: '{PolicyLoader.SanitiseForMessage(heading)}' is already the heading of an earlier section; the section is ignored");
-                continue;
-            }
-
-            var required = true;
-            if (Text(Get(entry, "required")) is { } requiredText)
-            {
-                required = PolicyLoader.ParseBool(requiredText, true, out var recognised);
-                if (!recognised)
-                    warnings.Add($"{loc}.required: '{PolicyLoader.SanitiseForMessage(requiredText)}' is not a boolean; using true");
-            }
-
-            result.Add(new TemplateSection
-            {
-                Heading = heading,
-                Required = required,
-                Hint = ReadHint(entry, "hint", loc, warnings),
-                Placeholder = ReadHint(entry, "placeholder", loc, warnings),
-                Checkboxes = ReadCheckboxes(Get(entry, "checkboxes"), loc, warnings)
-            });
+            if (AsMap(items[i]) is { } entry && ReadSection(entry, $"templates.pullRequest.sections[{i}]", headings, warnings) is { } section)
+                result.Add(section);
         }
         return result;
+    }
+
+    /// <summary>One section, or null (with a note) when its heading cannot be used. <paramref name="headings"/> holds the headings already taken.</summary>
+    private static TemplateSection? ReadSection(IReadOnlyDictionary<string, object?> entry, string loc, HashSet<string> headings, List<string> warnings)
+    {
+        var heading = CleanLine(Text(Get(entry, "heading"))).TrimStart('#').Trim();
+        var problem = heading.Length == 0 ? "missing or empty"
+            : heading.Length > TemplatesLimits.MaxHeadingLength ? $"longer than {TemplatesLimits.MaxHeadingLength} characters"
+            : !headings.Add(heading) ? $"'{PolicyLoader.SanitiseForMessage(heading)}' is already the heading of an earlier section"
+            : null;
+        if (problem != null)
+        {
+            warnings.Add($"{loc}.heading: {problem}; the section is ignored");
+            return null;
+        }
+        return new TemplateSection
+        {
+            Heading = heading,
+            Required = ReadRequired(entry, loc, warnings),
+            Hint = ReadHint(entry, "hint", loc, warnings),
+            Placeholder = ReadHint(entry, "placeholder", loc, warnings),
+            Checkboxes = ReadCheckboxes(Get(entry, "checkboxes"), loc, warnings)
+        };
+    }
+
+    private static bool ReadRequired(IReadOnlyDictionary<string, object?> entry, string loc, List<string> warnings)
+    {
+        if (Text(Get(entry, "required")) is not { } text)
+            return true;
+        var required = PolicyLoader.ParseBool(text, true, out var recognised);
+        if (!recognised)
+            warnings.Add($"{loc}.required: '{PolicyLoader.SanitiseForMessage(text)}' is not a boolean; using true");
+        return required;
     }
 
     private static string? ReadHint(IReadOnlyDictionary<string, object?> entry, string key, string loc, List<string> warnings)
