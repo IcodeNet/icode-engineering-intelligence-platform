@@ -117,6 +117,17 @@ public class ArtefactSchemaTests : IDisposable
         ]
     };
 
+    private static TemplatesDriftSummary RichTemplates() => new()
+    {
+        Status = TemplateDriftStatus.Unknown,
+        Files =
+        [
+            new TemplateFileDrift(".github/pull_request_template.md", TemplateFileKinds.PullRequestTemplate, TemplateDrift.RepoFileSource, TemplateDriftStatus.Drifted, TemplateDriftReasons.NoRequiredSection),
+            new TemplateFileDrift(".github/ISSUE_TEMPLATE/bug.yml", TemplateFileKinds.IssueForm, TemplateDrift.PolicySource, TemplateDriftStatus.Missing),
+            new TemplateFileDrift(".github/ISSUE_TEMPLATE/feature.yml", TemplateFileKinds.IssueForm, TemplateDrift.PolicySource, TemplateDriftStatus.Unknown, TemplateDriftReasons.BaseUnavailable)
+        ]
+    };
+
     private static AnalysisLimit[] RichLimits() =>
     [
         new AnalysisLimit("PrRisk.BlastRadius", AnalysisLimitKinds.Cap, "The importer scan stopped at its limit of 20000 source files; the blast radius count is a lower bound.", 20000),
@@ -145,7 +156,8 @@ public class ArtefactSchemaTests : IDisposable
             new RunCost { HostDurationMs = 2300, JobStartedAt = "2030-01-01T09:58:00Z", JobElapsedMsAtHostEnd = 125000, ArtefactBytes = 48213 },
             ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 2, modules: 2, testsChanged: false, sourceChanged: true, hotspot: true),
             RichPreMergeChecks(),
-            RichMergeRisk());
+            RichMergeRisk(),
+            RichTemplates());
         RunSummaryWriter.Write(dir, summary);
         DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, findings, advisory: false, includeDetails: true, baseRef: "main", runAttempt: "2", eventName: "pull_request"));
     }
@@ -429,6 +441,59 @@ public class ArtefactSchemaTests : IDisposable
         record["mergeRisk"]!.AsObject()["level"] = "Severe";
         using (var doc = JsonDocument.Parse(record.ToJsonString()))
             Assert.Contains(recordSchema.Validate(doc.RootElement, false), e => e.Contains("mergeRisk.level", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Templates_IsWrittenOnEveryRun_InBothRecords_AndNotUsedWithoutASection()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var templates = rich.RootElement.GetProperty("Templates");
+        Assert.Equal("Unknown", templates.GetProperty("Status").GetString());
+        Assert.Equal(3, templates.GetProperty("Files").GetArrayLength());
+        Assert.Equal("no-required-section", templates.GetProperty("Files")[0].GetProperty("Reason").GetString());
+        Assert.Equal("NotUsed", minimal.RootElement.GetProperty("Templates").GetProperty("Status").GetString());
+        Assert.Equal(0, minimal.RootElement.GetProperty("Templates").GetProperty("Files").GetArrayLength());
+
+        using var record = ReadJson(Path.Combine(Sample("rich"), "dashboard-record.json"));
+        var recordTemplates = record.RootElement.GetProperty("templates");
+        Assert.Equal(new[] { "status", "files" }, recordTemplates.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "path", "kind", "source", "status", "reason" }, recordTemplates.GetProperty("files")[0].EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("issue-form", recordTemplates.GetProperty("files")[1].GetProperty("kind").GetString());
+        using var bareRecord = ReadJson(Path.Combine(Sample("minimal"), "dashboard-record.json"));
+        Assert.Equal("NotUsed", bareRecord.RootElement.GetProperty("templates").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void Validator_RejectsTemplatesWithAnUnknownStatus_KindOrReason_OrWithoutFiles()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        foreach (var (edit, expected) in new (Action<JsonObject>, string)[]
+        {
+            (t => t["Status"] = "Stale", "Templates.Status"),
+            (t => t["Files"]![0]!.AsObject()["Kind"] = "readme", "Kind"),
+            (t => t["Files"]![0]!.AsObject()["Status"] = "NotUsed", "Status"),
+            (t => t["Files"]![0]!.AsObject()["Reason"] = "offline", "Reason"),
+            (t => t.Remove("Files"), "Files")
+        })
+        {
+            var root = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+            edit(root["Templates"]!.AsObject());
+            using var doc = JsonDocument.Parse(root.ToJsonString());
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains(expected, StringComparison.Ordinal));
+        }
+
+        using var recordSchemaDoc = ReadJson(SchemaPath("dashboard-record.schema.json"));
+        var recordSchema = new MiniJsonSchema(recordSchemaDoc.RootElement);
+        var record = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "dashboard-record.json")))!.AsObject();
+        record["templates"]!.AsObject()["status"] = "Stale";
+        using (var doc = JsonDocument.Parse(record.ToJsonString()))
+            Assert.Contains(recordSchema.Validate(doc.RootElement, false), e => e.Contains("templates.status", StringComparison.Ordinal));
     }
 
     [Fact]

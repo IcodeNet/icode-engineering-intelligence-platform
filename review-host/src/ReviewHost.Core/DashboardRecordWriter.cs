@@ -14,7 +14,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class DashboardRecordWriter
 {
-    public const string SchemaVersion = "1.1";
+    public const string SchemaVersion = "1.2";
     public const string FileName = "dashboard-record.json";
     public const string RunAttemptVariable = "GITHUB_RUN_ATTEMPT";
     public const string BaseRefVariable = "GITHUB_BASE_REF";
@@ -99,6 +99,13 @@ public static class DashboardRecordWriter
             },
             ReviewEffort = summary.ReviewEffort is { } effort ? new DashboardReviewEffort { Score = effort.Score, Minutes = effort.Minutes } : null,
             MergeRisk = summary.MergeRisk is { } risk ? new DashboardMergeRisk { Level = Clean(risk.Level) ?? "", Sha = MergeRiskMarkdown.IsFullSha(risk.Sha) ? risk.Sha : null } : null,
+            Templates = summary.Templates is { } templates
+                ? new DashboardTemplates
+                {
+                    Status = templates.Status,
+                    Files = templates.Files.Select(f => new DashboardTemplateFile { Path = Clean(f.Path) ?? "", Kind = f.Kind, Source = f.Source, Status = f.Status, Reason = f.Reason }).ToList()
+                }
+                : null,
             Details = includeDetails ? Details(findings) : null
         };
     }
@@ -167,7 +174,7 @@ public static class DashboardRecordWriter
     }
 }
 
-/// <summary>The dashboard record of one run (<c>dashboard-record.json</c>, schema 1.1).</summary>
+/// <summary>The dashboard record of one run (<c>dashboard-record.json</c>, schema 1.2).</summary>
 public sealed record DashboardRecord
 {
     public required string SchemaVersion { get; init; }
@@ -192,6 +199,8 @@ public sealed record DashboardRecord
     public DashboardReviewEffort? ReviewEffort { get; init; }
     /// <summary>The merge risk level and the commit it covers (<c>run-summary.json</c> <c>MergeRisk</c>, schema 1.1); null when <c>report.mergeRisk.enabled</c> is false.</summary>
     public DashboardMergeRisk? MergeRisk { get; init; }
+    /// <summary>The template drift (<c>run-summary.json</c> <c>Templates</c>, schema 1.2): the overall status and each managed file. Null only when the run summary has none.</summary>
+    public DashboardTemplates? Templates { get; init; }
     /// <summary>One entry per finding, suppressed ones included; null when <c>dashboard.details</c> is false.</summary>
     public IReadOnlyList<DashboardFinding>? Details { get; init; }
 }
@@ -248,6 +257,25 @@ public sealed record DashboardMergeRisk
     public required string Level { get; init; }
     /// <summary>The 40-character commit SHA the level covers; null when the run had none.</summary>
     public string? Sha { get; init; }
+}
+
+/// <summary>The template drift of the run (<c>run-summary.json</c> <c>Templates</c>), in lower camel case.</summary>
+public sealed record DashboardTemplates
+{
+    /// <summary><c>InSync</c>, <c>Drifted</c>, <c>Missing</c>, <c>NotUsed</c> or <c>Unknown</c>.</summary>
+    public required string Status { get; init; }
+    /// <summary>Each managed file; empty when the status is <c>NotUsed</c>.</summary>
+    public IReadOnlyList<DashboardTemplateFile> Files { get; init; } = [];
+}
+
+/// <summary>One managed file of <see cref="DashboardTemplates"/>.</summary>
+public sealed record DashboardTemplateFile
+{
+    public required string Path { get; init; }
+    public required string Kind { get; init; }
+    public required string Source { get; init; }
+    public required string Status { get; init; }
+    public string? Reason { get; init; }
 }
 
 /// <summary>One finding of <c>details</c>. <c>message</c> is null for a secret finding.</summary>

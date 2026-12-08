@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/dashboard-record.schema.json",
   "title": "EIP dashboard-record.json",
-  "description": "dashboard-record.json: one compact record of a run for an organisation-wide dashboard, a stable projection of run-summary.json and findings.json. Property names are lower camel case. A property that does not apply is written as null, not left out. It never carries the pull request title, description or author, and a secret finding has no message. Every string is on one line, with invisible and control characters removed. Schema version note: this schema describes dashboard-record.json at schema version 1.1. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-record.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.1",
+  "description": "dashboard-record.json: one compact record of a run for an organisation-wide dashboard, a stable projection of run-summary.json and findings.json. Property names are lower camel case. A property that does not apply is written as null, not left out. It never carries the pull request title, description or author, and a secret finding has no message. Every string is on one line, with invisible and control characters removed. Schema version note: this schema describes dashboard-record.json at schema version 1.2. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/dashboard-record.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.2",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -106,6 +106,10 @@
     "mergeRisk": {
       "$ref": "#/$defs/mergeRisk",
       "description": "The merge risk level and the commit it covers (run-summary.json MergeRisk, since 1.1), without its reasons; null when report.mergeRisk.enabled is false. A reader of 1.0 finds no mergeRisk and treats it as absent."
+    },
+    "templates": {
+      "$ref": "#/$defs/templates",
+      "description": "The template drift of the run (run-summary.json Templates, since 1.2): the overall status and each managed file, with the same values in lower camel case. null only when the run summary has none. A reader of 1.1 finds no templates and treats it as absent."
     },
     "details": {
       "description": "One entry per finding, suppressed ones included, sorted by file (findings without a file last), line, rule, fingerprint and id. null when the policy sets dashboard.details to false, so the record has counts only.",
@@ -390,6 +394,73 @@
         "rule",
         "severity",
         "status"
+      ],
+      "additionalProperties": true
+    },
+    "templates": {
+      "description": "The template drift of the run (since 1.2).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "status": {
+          "description": "As run-summary.json Templates.Status: InSync, Drifted, Missing, NotUsed or Unknown.",
+          "type": "string",
+          "pattern": "^(InSync|Drifted|Missing|NotUsed|Unknown)$"
+        },
+        "files": {
+          "description": "As run-summary.json Templates.Files; empty when status is NotUsed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/templateFile"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "files"
+      ],
+      "additionalProperties": true
+    },
+    "templateFile": {
+      "description": "One managed file (run-summary.json Templates.Files).",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The path relative to the repository root.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "pull-request-template or issue-form.",
+          "type": "string",
+          "pattern": "^(pull-request-template|issue-form)$"
+        },
+        "source": {
+          "description": "policy (EIP writes the file) or repo-file (the repository's own template is the definition).",
+          "type": "string",
+          "pattern": "^(policy|repo-file)$"
+        },
+        "status": {
+          "description": "InSync, Drifted, Missing or Unknown.",
+          "type": "string",
+          "pattern": "^(InSync|Drifted|Missing|Unknown)$"
+        },
+        "reason": {
+          "description": "base-unavailable, too-large, no-required-section, or null; as run-summary.json Templates.Files[].Reason.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(base-unavailable|too-large|no-required-section)$"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "source",
+        "status",
+        "reason"
       ],
       "additionalProperties": true
     }

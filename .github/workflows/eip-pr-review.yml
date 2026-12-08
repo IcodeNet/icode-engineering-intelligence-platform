@@ -1573,6 +1573,8 @@ jobs:
           EIP_OUTPUT: ${{ runner.temp }}/eip-baseline-out
           EIP_BASE_SHA: 4b825dc642cb6eb9a060e54bf8d69288fbee4904  # the empty tree
           EIP_HEAD_SHA: ${{ github.sha }}
+          # Marks a run of the default branch, so the template drift check reads the managed files at this commit and adds Templates-Missing.
+          EIP_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           # Pinned empty: the whole-tree run applies no baseline decisions, whatever the job environment holds.
           EIP_DECISIONS_PATH: ""
           GITHUB_RUN_ID: ${{ github.run_id }}
