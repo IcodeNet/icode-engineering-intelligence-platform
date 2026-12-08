@@ -315,7 +315,7 @@ public class PrScopeCheckTests : IDisposable
     public void GlobMatching_IgnoresCase_StaysInsideOneSegmentForAStar_AndDoesNotMatchLoosely()
     {
         var (findings, _) = Run(Warning + Areas, "## Scope\napi\n", ["SRC/API/Export.ts", "src/shared/util.ts", "src/shared/deep/util.ts", "src/apix/export.ts", "xsrc/api/export.ts"]);
-        Assert.Equal(new[] { "src/shared/deep/util.ts", "src/apix/export.ts", "xsrc/api/export.ts" }, findings.Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "src/apix/export.ts", "src/shared/deep/util.ts", "xsrc/api/export.ts" }, findings.Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
     }
 
     [Fact]

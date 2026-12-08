@@ -65,20 +65,26 @@ public static class PrScopeCheck
         if (body.Length > PrHygieneLimits.MaxDescriptionChars)
             body = body[..PrHygieneLimits.MaxDescriptionChars];
         var written = new List<string>();
+        var truncated = false;
         if (rule.UseDescription && PrHygieneSkill.SectionLines(body, rule.Heading) is { } lines)
-            written.AddRange(ScopeAreaNames.Parse(lines, out _));
+        {
+            written.AddRange(ScopeAreaNames.Parse(lines, out var cut));
+            truncated |= cut;
+        }
         if (rule.UseLinkedIssue && issues != null)
         {
             foreach (var check in issues.References)
             {
                 if (check.Status == LinkedIssueStatus.Read && check.Issue is { IsPullRequest: false, AffectedAreas: { } section })
-                    written.AddRange(ScopeAreaNames.ParseSection(section, out _));
+                {
+                    written.AddRange(ScopeAreaNames.ParseSection(section, out var cut));
+                    truncated |= cut;
+                }
             }
         }
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new List<string>();
-        var truncated = false;
         foreach (var name in written)
         {
             if (!seen.Add(name))
