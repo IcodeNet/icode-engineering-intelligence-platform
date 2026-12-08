@@ -223,7 +223,7 @@ A configured organisation policy that cannot be read is never replaced by a weak
 
 ## Rollout kit
 
-`tools/rollout/onboard.sh` opens the onboarding pull request in every repository of a list. It uses `gh api` (REST) and adds two files:
+`tools/rollout/onboard.sh` opens the onboarding pull request in every repository of a list. It uses `gh api` (REST) and adds two files, plus the pull request template and issue forms when you ask for them with `--templates-from` ([below](#add-the-pull-request-template-and-issue-forms)):
 
 - `.github/workflows/eip-review.yml`, from [workflow-template.yml](../workflow-template.yml), pinned to a release commit and, when given, with the organisation policy inputs filled in.
 - `.github/eip/policy.yml`, a minimal repository policy (advisory gate).
@@ -243,6 +243,29 @@ tools/rollout/onboard.sh --repos repos.txt \
   --org-policy-ref 0123456789abcdef0123456789abcdef01234567
 ```
 
+### Add the pull request template and issue forms
+
+By default the onboarding pull request holds the two files above and nothing else. `--templates-from <dir>` adds the template files that the `templates` policy section describes ([Templates](Policy-cookbook.md#templates)) to the same pull request. First write the files from your policy into an empty folder with the Review Host command, which makes no network call, then name that folder:
+
+```bash
+dir=$(mktemp -d)
+ReviewHost --render-templates "$dir" --org-policy path/to/org-policy.yml
+tools/rollout/onboard.sh --repos repos.txt --templates-from "$dir" --dry-run
+tools/rollout/onboard.sh --repos repos.txt --templates-from "$dir"
+```
+
+The folder may hold only the files that `--render-templates` writes, at exactly these paths: one pull request template (`.github/pull_request_template.md`, `docs/pull_request_template.md` or `pull_request_template.md`, the three places where GitHub reads it) and the issue forms `.github/ISSUE_TEMPLATE/bug.yml`, `feature.yml` and `chore.yml`. The script checks the whole folder before it reads any repository and refuses, with a message that names each file and nothing written, when the folder:
+
+- is missing, is empty or holds no template file;
+- holds any other file or folder, a second pull request template, or a path at another letter case than the list above;
+- holds a symbolic link (a file that only points at another file, which could lead out of the folder), or has one as its own name;
+- holds a path with `..` (a step up to the parent folder), a `.git` part (the folder where Git keeps its data) or a part under `.github/workflows` (the folder of GitHub Actions workflows, which a template pull request must never change);
+- holds a name with a character other than the ASCII letters, digits, `.`, `_`, `-` and `/` (ASCII is plain English letters, digits and punctuation; a lookalike letter from another alphabet could pass for a letter of an allowed path).
+
+These are the same places and refusals as [Paths that are refused](Policy-cookbook.md#paths-that-are-refused).
+
+**The repository's own file wins.** A template file that the repository already has on its default branch is never overwritten: the script skips it and prints why, for example `.github/ISSUE_TEMPLATE/bug.yml: skipped, the repository already has .github/ISSUE_TEMPLATE/bug.yml on main, and the repository's own file is kept`. GitHub reads only one pull request template, so any of its three places counts as the repository's own. This is how a repository overrides the templates; see [Templates](Policy-cookbook.md#templates) for the other two ways (its policy, and `source: repo-file`). The pull request body lists the files that were added. A repository that is already onboarded (both files on its default branch) is skipped as before, and no template is added to it. A dry run prints the folder and the planned calls, and makes none. The options `--branch`, `--dry-run` and the others work as without `--templates-from`. A person reviews and merges the pull request; EIP never pushes the files to the default branch.
+
 ### The EIP pin
 
 The script resolves the EIP version once, before it touches any repository, and writes the same pin into every workflow:
@@ -255,7 +278,7 @@ The workflow gets `uses: IcodeNet/icode-engineering-intelligence-platform/.githu
 
 The script is safe to run again:
 
-- A repository with both files on its default branch is skipped.
+- A repository with both files on its default branch is skipped (also with `--templates-from`).
 - A repository with an open pull request from the branch (default `eip/onboard`, set with `--branch`) is skipped.
 - A file already on the branch is not written again, so a repeated run finishes an interrupted one.
 

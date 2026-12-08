@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Opens the two-file EIP onboarding pull request in each repository of a list, with the GitHub REST API through `gh api`.
+# Opens the EIP onboarding pull request in each repository of a list, with the GitHub REST API through `gh api`.
 #
 #   onboard.sh --repos <file> [--eip-version <tag> | --eip-ref <sha>] [options]
 #
-# Files added to each repository:
+# Files added to each repository (two, plus the template files when --templates-from is given):
 #   .github/workflows/eip-review.yml   the caller workflow, from docs/workflow-template.yml, pinned to a release commit
 #   .github/eip/policy.yml             a minimal repository policy overlay
+#   (with --templates-from)            the pull request template and issue forms that `ReviewHost --render-templates` wrote
 #
 # Options:
 #   --repos <file>              one <owner>/<repository> per line; blank lines and lines starting with # are ignored (required)
@@ -16,6 +17,7 @@
 #   --org-policy-path <path>    path of the organisation policy file (default eip/org-policy.yml)
 #   --policy-file <file>        repository policy overlay to add instead of the minimal one
 #   --branch <name>             branch to create in each repository (default eip/onboard)
+#   --templates-from <dir>      also add the template files in <dir>, which `ReviewHost --render-templates <dir>` writes (see below)
 #   --dry-run                   print the planned `gh api` calls and make none
 #   -h, --help                  this text
 #
@@ -27,6 +29,13 @@
 #
 # A repository is skipped when both files already exist on its default branch or when an onboarding pull request from the branch
 # is open. A file that is already on the branch is not written again, so a repeated run finishes an interrupted one.
+# --templates-from: the directory may hold only these files, at exactly these paths: one pull request template (.github/pull_request_template.md,
+# docs/pull_request_template.md or pull_request_template.md) and the issue forms .github/ISSUE_TEMPLATE/bug.yml, feature.yml and chore.yml.
+# Anything else is refused before any repository is touched, and nothing is written: another file or folder, a symbolic link, a path with
+# `..`, a `.git` part or a `.github/workflows` part, a name with a character other than ASCII letters, digits, `.`, `_`, `-` and `/`, two
+# pull request templates, and a directory that is missing or holds no template file. A file the repository already has on its default branch is
+# not overwritten: the script skips it and says so, so the repository's own file wins (for the pull request template, any of its three places
+# counts). A repository that is already onboarded is skipped as before, and its templates are not added. Without the option, only two files.
 # A private organisation policy repository needs the org-policy-token secret added to each workflow by hand.
 # Authentication is whatever `gh` uses (GH_TOKEN or `gh auth login`); the token needs contents and pull requests write access.
 # The environment variable GH names the gh executable (default gh); the tests set it to a stub.
@@ -38,7 +47,7 @@ template="${here}/../../docs/workflow-template.yml"
 eip_repo="IcodeNet/icode-engineering-intelligence-platform"
 eip_sha_pattern='^[0-9a-f]{40}$'
 eip_tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
-repos_file="" eip_ref="" eip_version="" org_repo="" org_ref="" org_path="" policy_file="" branch="eip/onboard" dry_run=0
+templates_given=0 repos_file="" templates_from="" eip_ref="" eip_version="" org_repo="" org_ref="" org_path="" policy_file="" branch="eip/onboard" dry_run=0
 workflow_path=".github/workflows/eip-review.yml"
 policy_path=".github/eip/policy.yml"
 
@@ -55,6 +64,7 @@ while (( $# > 0 )); do
     --org-policy-path) org_path="${2:-}"; shift 2 ;;
     --policy-file) policy_file="${2:-}"; shift 2 ;;
     --branch) branch="${2:-}"; shift 2 ;;
+    --templates-from) templates_from="${2:-}"; templates_given=1; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option '$1' (see --help)" ;;
@@ -73,6 +83,76 @@ if [[ -n "${org_repo}${org_ref}${org_path}" ]]; then
 fi
 [[ -f "${template}" ]] || die "workflow template not found at ${template}"
 [[ -z "${policy_file}" || -f "${policy_file}" ]] || die "--policy-file must name a file"
+
+# --templates-from: the only files that may be added, at exactly these paths (the places where GitHub reads a pull request template and
+# the three issue forms that `ReviewHost --render-templates` writes).
+allowed_pr_templates=(".github/pull_request_template.md" "docs/pull_request_template.md" "pull_request_template.md")
+allowed_issue_forms=(".github/ISSUE_TEMPLATE/bug.yml" ".github/ISSUE_TEMPLATE/feature.yml" ".github/ISSUE_TEMPLATE/chore.yml")
+allowed_template_dirs=(".github" ".github/ISSUE_TEMPLATE" "docs") # folders that may hold the files above
+templates_dir="" template_files=()
+
+in_list() { local needle="$1" item; shift; for item in "$@"; do [[ "${item}" == "${needle}" ]] && return 0; done; return 1; }
+shown() { printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9._/-' '?'; } # a name for a message, with every other character shown as ?
+
+# Checks the whole directory before anything is read from GitHub. Prints every refusal, then stops; it writes nothing.
+check_templates_dir() {
+  local dir="$1" entry rel seg lower reason count=0 pr_count=0 refused=0 segments
+  [[ ! -L "${dir}" ]] || die "--templates-from '$(shown "${dir}")' is a symbolic link; name the real directory"
+  [[ -d "${dir}" ]] || die "--templates-from '$(shown "${dir}")' is not a directory (it is missing, or it is a file)"
+  templates_dir="$(cd -- "${dir}" && pwd -P)" || die "--templates-from '$(shown "${dir}")' cannot be opened"
+  while IFS= read -r -d '' entry; do
+    count=$((count + 1))
+    rel="${entry#"${templates_dir}"/}"
+    lower="$(printf '%s' "${rel}" | LC_ALL=C tr 'A-Z' 'a-z')"
+    reason=""
+    if [[ -L "${entry}" ]]; then
+      reason="it is a symbolic link"
+    elif [[ -n "$(printf '%s' "${rel}" | LC_ALL=C tr -d 'A-Za-z0-9._/-')" ]]; then
+      reason="its name has a character other than ASCII letters, digits, '.', '_', '-' and '/' (ASCII is plain English letters, digits and punctuation; a lookalike letter could pass for a letter of an allowed path)"
+    else
+      IFS=/ read -ra segments <<<"${rel}"
+      for seg in "${segments[@]}"; do
+        [[ "${seg}" != ".." ]] || reason="its path has '..', which leads out of the directory"
+      done
+      if [[ -z "${reason}" ]]; then
+        for seg in "${segments[@]}"; do
+          [[ "$(printf '%s' "${seg}" | LC_ALL=C tr 'A-Z' 'a-z')" != ".git" ]] || reason="its path has a .git part (the folder where Git keeps its data)"
+        done
+      fi
+      if [[ -z "${reason}" && ( "${lower}" == ".github/workflows" || "${lower}" == ".github/workflows/"* ) ]]; then
+        reason="it is under .github/workflows (the folder of GitHub Actions workflows; a template pull request must never change a workflow)"
+      fi
+      if [[ -z "${reason}" ]]; then
+        if [[ -d "${entry}" ]]; then
+          in_list "${rel}" "${allowed_template_dirs[@]}" || reason="it is a folder that no template is read from"
+        elif [[ ! -f "${entry}" ]]; then
+          reason="it is not a regular file"
+        elif in_list "${rel}" "${allowed_pr_templates[@]}"; then
+          pr_count=$((pr_count + 1)); template_files+=("${rel}")
+        elif in_list "${rel}" "${allowed_issue_forms[@]}"; then
+          template_files+=("${rel}")
+        else
+          reason="it is not a pull request template or an issue form at one of the allowed paths (spelled exactly as in --help)"
+        fi
+      fi
+    fi
+    if [[ -n "${reason}" ]]; then
+      echo "error: --templates-from: $(shown "${rel}") is refused: ${reason}" >&2
+      refused=1
+    fi
+  done < <(find "${templates_dir}" -mindepth 1 -print0 | LC_ALL=C sort -z)
+  (( count > 0 )) || die "--templates-from '$(shown "${dir}")' is empty; write the files into it first with: ReviewHost --render-templates <dir>"
+  if (( pr_count > 1 )); then
+    echo "error: --templates-from: more than one pull request template (GitHub reads only one place; keep one)" >&2
+    refused=1
+  fi
+  (( refused == 0 )) || die "--templates-from '$(shown "${dir}")' holds files that are not allowed, so nothing was written and no repository was read"
+  (( ${#template_files[@]} > 0 )) || die "--templates-from '$(shown "${dir}")' holds no template file (only empty folders)"
+}
+if (( templates_given )); then
+  [[ -n "${templates_from}" ]] || die "--templates-from needs a directory"
+  check_templates_dir "${templates_from}"
+fi
 
 # Resolves what the workflow is pinned to: eip_sha (always a commit SHA) and eip_tag (a release tag, or empty with --eip-ref alone).
 # Lookups only read. A failed lookup stops the script; there is no fallback to a branch or a moving ref.
@@ -127,6 +207,10 @@ else
   echo "EIP pin: ${eip_sha} (explicit commit; no release tag, eip-version left out)"
 fi
 
+if (( templates_given )); then
+  echo "Templates from ${templates_dir}: ${template_files[*]}"
+fi
+
 # The workflow: the template with the EIP reference filled in and, when asked for, the organisation policy inputs enabled.
 render_workflow() {
   local text note=""
@@ -178,6 +262,11 @@ onboard() {
     plan "-X POST repos/${repo}/git/refs -f ref=refs/heads/${branch} -f sha=<default-branch-sha>"
     plan "-X PUT repos/${repo}/contents/${workflow_path} -f branch=${branch} -f message=... -f content=<base64>"
     plan "-X PUT repos/${repo}/contents/${policy_path} -f branch=${branch} -f message=... -f content=<base64>"
+    local tpath
+    for tpath in ${template_files[@]+"${template_files[@]}"}; do
+      plan "repos/${repo}/contents/${tpath}?ref=<default-branch>   (skip this file when the repository has it; for a pull request template, when it has any of the three places)"
+      plan "-X PUT repos/${repo}/contents/${tpath} -f branch=${branch} -f message=... -f content=<base64 of the file in ${templates_dir}>"
+    done
     plan "-X POST repos/${repo}/pulls -f head=${branch} -f base=<default-branch> -f title=..."
     return 0
   fi
@@ -235,8 +324,41 @@ onboard() {
   put_file "${workflow_path}" "$(render_workflow)" "${existing_wf}" || return 1
   put_file "${policy_path}" "$(render_policy)" "${existing_policy}" || return 1
 
+  # Template files: a file the repository already has on its default branch is never overwritten; its own file wins.
+  local tpath candidate template_found trc templates_written=()
+  local -a candidates
+  for tpath in ${template_files[@]+"${template_files[@]}"}; do
+    candidates=("${tpath}")
+    if in_list "${tpath}" "${allowed_pr_templates[@]}"; then candidates=("${allowed_pr_templates[@]}"); fi
+    template_found=""
+    for candidate in "${candidates[@]}"; do
+      rc=0
+      exists "${candidate}" "${default_branch}" || rc=$?
+      case "${rc}" in 0) template_found="${candidate}"; break ;; 1) ;; *) return 1 ;; esac
+    done
+    if [[ -n "${template_found}" ]]; then
+      echo "  ${tpath}: skipped, the repository already has ${template_found} on ${default_branch}, and the repository's own file is kept"
+      continue
+    fi
+    trc=0
+    exists "${tpath}" "${branch}" || trc=$?
+    if (( trc == 0 )); then echo "  ${tpath}: already on ${branch}"; templates_written+=("${tpath}"); continue; fi
+    if (( trc == 2 )); then return 1; fi
+    "${gh_bin}" api -X PUT "repos/${repo}/contents/${tpath}" -f "branch=${branch}" -f "message=Add ${tpath} for EIP" -f "content=$(b64 < "${templates_dir}/${tpath}")" --silent \
+      || { echo "  failed: cannot write ${tpath}"; return 1; }
+    echo "  ${tpath}: written"
+    templates_written+=("${tpath}")
+  done
+
   local body url
   body="This pull request adds the EIP review workflow (\`${workflow_path}\`) and a repository policy overlay (\`${policy_path}\`). The workflow starts in advisory mode: findings are reported and never fail the check. Review the policy, then merge. Before gating, protect the caller workflow: add CODEOWNERS for \`.github/workflows/\` and \`.github/eip/\` and require the check with a ruleset, because a pull request that edits the caller workflow can change \`advisory-only\` or drop the organisation policy inputs. A private organisation policy repository also needs the \`org-policy-token\` secret under \`secrets:\` in the workflow."
+  if (( templates_given )); then
+    if (( ${#templates_written[@]} > 0 )); then
+      body+=" It also adds the pull request template and issue forms that EIP renders from the policy (\`ReviewHost --render-templates\`): ${templates_written[*]}. A file the repository already had was not overwritten, so the repository's own template wins."
+    else
+      body+=" The template files were not added: the repository already has them, and the repository's own template wins."
+    fi
+  fi
   url="$("${gh_bin}" api -X POST "repos/${repo}/pulls" -f "title=Add EIP review" -f "head=${branch}" -f "base=${default_branch}" -f "body=${body}" --jq .html_url)" \
     || { echo "  failed: cannot open the pull request"; return 1; }
   echo "  opened ${url}"

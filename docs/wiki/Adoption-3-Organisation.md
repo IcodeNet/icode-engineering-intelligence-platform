@@ -21,6 +21,7 @@ Roll EIP out across many repositories on one pinned version, with the same stage
 | Artefacts kept in Azure Blob Storage for audit | Built |
 | [Organisation policy](Organisation-policy.md): one policy file that governs many repositories, with locked keys | Built |
 | Rollout kit: one script opens the onboarding pull request across a repository list, and a ruleset requires the check | Built |
+| Default pull request template and issue forms in the onboarding pull request (`onboard.sh --templates-from`; a repository's own file wins) | Built |
 | Cross-repository trend dashboard (one view across all repositories) | Planned |
 | Finding lifecycle per repository (new, existing, resolved; default-branch baseline; per-finding outcomes in the trend report) | Built |
 
@@ -30,7 +31,7 @@ Without an organisation policy each repository holds its own full policy section
 
 ## Policy to switch on
 
-Pin one EIP version in every caller workflow, with the same full commit SHA in `uses:` and `eip-ref:`. Move all repositories to a new version in one coordinated set of pull requests. The [rollout kit](Organisation-policy.md#rollout-kit) opens the onboarding pull request in each repository of a list and the [ruleset recipe](Organisation-policy.md#require-the-check-with-a-ruleset) requires the check.
+Pin one EIP version in every caller workflow, with the same full commit SHA in `uses:` and `eip-ref:`. Move all repositories to a new version in one coordinated set of pull requests. The [rollout kit](Organisation-policy.md#rollout-kit) opens the onboarding pull request in each repository of a list and the [ruleset recipe](Organisation-policy.md#require-the-check-with-a-ruleset) requires the check. To add the default pull request template and issue forms to those pull requests, render them from your policy and pass the folder with [`--templates-from`](Organisation-policy.md#add-the-pull-request-template-and-issue-forms); a repository keeps any template file it already has.
 
 Set the organisation policy with `org-policy-repo`, `org-policy-ref` and `org-policy-path` ([inputs](../cross-repo-consumption.md#12-organisation-policy)).
 
