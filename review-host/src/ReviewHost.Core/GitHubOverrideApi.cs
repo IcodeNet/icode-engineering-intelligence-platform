@@ -80,11 +80,14 @@ public sealed class GitHubOverrideApi : IOverrideApi, IDisposable
             if (root.ValueKind != JsonValueKind.Object)
                 return null;
             var author = root.TryGetProperty("user", out var user) && user.ValueKind == JsonValueKind.Object ? Text(user, "login") : null;
-            string? headRepository = null;
-            if (root.TryGetProperty("head", out var head) && head.ValueKind == JsonValueKind.Object
-                && head.TryGetProperty("repo", out var repo) && repo.ValueKind == JsonValueKind.Object)
-                headRepository = Text(repo, "full_name");
-            return new OverridePullRequest(author, headRepository);
+            string? headRepository = null, headSha = null;
+            if (root.TryGetProperty("head", out var head) && head.ValueKind == JsonValueKind.Object)
+            {
+                headSha = Text(head, "sha");
+                if (head.TryGetProperty("repo", out var repo) && repo.ValueKind == JsonValueKind.Object)
+                    headRepository = Text(repo, "full_name");
+            }
+            return new OverridePullRequest(author, headRepository, headSha);
         }
         catch (JsonException)
         {

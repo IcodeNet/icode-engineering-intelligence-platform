@@ -63,41 +63,6 @@ public static class CodeownersParser
     private static List<(string pattern, List<SuggestedReviewer> owners)> ParseCodeownersFile(string path, string repoRoot)
     {
         var lines = SafeFileReader.ReadLines(repoRoot, Path.GetRelativePath(repoRoot, path)).Lines.Select(l => l.Text).ToArray();
-        return ParseCodeownersLines(lines);
-    }
-
-    /// <summary>
-    /// The owners of <paramref name="changedFiles"/> by the CODEOWNERS text <paramref name="codeownersText"/>: for each file the owners of the last rule that matches it, all
-    /// files together, without repeats. The one-pull-request override reads the text of CODEOWNERS at the base commit and passes it here, so the pull request cannot change who owns a file.
-    /// </summary>
-    public static IReadOnlyList<SuggestedReviewer> OwnersOfFiles(string codeownersText, IReadOnlyList<string> changedFiles)
-    {
-        var rules = ParseCodeownersLines(codeownersText.Split('\n').Select(l => l.TrimEnd('\r')).ToArray());
-        var owners = new HashSet<SuggestedReviewer>(ByValueEquality());
-        if (rules.Count == 0)
-            return [];
-        foreach (var file in changedFiles)
-        {
-            var relativePath = file.Replace('\\', '/').TrimStart('/');
-            List<SuggestedReviewer>? lastMatch = null;
-            foreach (var (pattern, ruleOwners) in rules)
-            {
-                // A folder rule (`src/`) owns everything under it; the matcher alone reads it as a name with an empty last part.
-                var effective = pattern.EndsWith('/') ? pattern.TrimStart('/') + "**" : pattern.TrimStart('/');
-                if (Matches(effective, relativePath))
-                    lastMatch = ruleOwners;
-            }
-            if (lastMatch != null)
-            {
-                foreach (var owner in lastMatch)
-                    owners.Add(owner);
-            }
-        }
-        return owners.ToList();
-    }
-
-    private static List<(string pattern, List<SuggestedReviewer> owners)> ParseCodeownersLines(IReadOnlyList<string> lines)
-    {
         var rules = new List<(string pattern, List<SuggestedReviewer> owners)>();
 
         foreach (var line in lines)

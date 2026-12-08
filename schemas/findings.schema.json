@@ -222,7 +222,7 @@
           ]
         },
         "SuppressionSource": {
-          "description": "What suppressed it: inline (an eip-ignore marker), policy (a policy suppression) or decision (a recorded dismissal in the baseline decisions file, since 1.5); null when it is not suppressed.",
+          "description": "What suppressed it: inline (an eip-ignore marker), policy (a policy suppression) or decision (a recorded dismissal in the baseline decisions file, since 1.5) or override (a person overrode a pre-merge check for one commit with /eip override; SuppressionReason names the person and the short commit); null when it is not suppressed.",
           "type": [
             "string",
             "null"

@@ -39,6 +39,8 @@ public static class OverrideCodes
     public const string NoWriteAccess = "no-write-access";
     /// <summary>A later <c>/eip override-clear</c> by a person who may override ended the override.</summary>
     public const string Cleared = "cleared";
+    /// <summary>The pull request has more comments than the run reads, so a later <c>/eip override-clear</c> may be unseen and no override is applied.</summary>
+    public const string CommentsCapped = "comments-capped";
 }
 
 /// <summary>
@@ -86,8 +88,8 @@ public sealed record OverrideComment(long Id, string? Login, string? UserType, s
 /// <summary>A review of the pull request, as much of it as the override step reads.</summary>
 public sealed record OverrideReview(long Id, string? Login, string? State, string? CommitId);
 
-/// <summary>The facts of the pull request that the override step needs: its author and the repository its head branch is in (null when that repository was deleted).</summary>
-public sealed record OverridePullRequest(string? Author, string? HeadRepository);
+/// <summary>The facts of the pull request that the override step needs: its author, the repository its head branch is in (null when that repository was deleted) and its head commit.</summary>
+public sealed record OverridePullRequest(string? Author, string? HeadRepository, string? HeadSha = null);
 
 /// <summary>One list read from the API: what was read, whether a page cap stopped it, and whether it failed.</summary>
 public sealed record OverridePageResult<T>(IReadOnlyList<T> Items, bool Capped, bool Failed);
@@ -117,7 +119,7 @@ public sealed record OverrideContext
     public required PrOverridesRule Config { get; init; }
     /// <summary>The check ids whose mode is not <c>off</c> in the effective policy.</summary>
     public IReadOnlySet<string> RunningChecks { get; init; } = new HashSet<string>();
-    /// <summary>The full 40-character head commit of the run (the pull request head, or the one at the end of a merge group branch name).</summary>
+    /// <summary>The full 40-character head commit of the pull request that this run reviews. Null on a merge queue run, which reviews a merge commit: the head is then read from the pull request.</summary>
     public string? HeadSha { get; init; }
     public int PullRequestNumber { get; init; }
     /// <summary>This repository as <c>&lt;org&gt;/&lt;repo&gt;</c>. A pull request whose head branch is in another repository is a fork pull request.</summary>
@@ -140,8 +142,10 @@ public static class PrOverrides
     public const int MaxCommentPages = 10;
     /// <summary>The most review pages read (100 reviews each).</summary>
     public const int MaxReviewPages = 5;
-    /// <summary>The most override and clear comments judged in one run; later ones are counted under Analysis limits.</summary>
+    /// <summary>The most override and clear comments judged in one run; older ones are counted under Analysis limits.</summary>
     public const int MaxEntries = 50;
+    /// <summary>The most override and clear comments judged for one commenter (the newest), so that a person who cannot override cannot push a real override out of the window.</summary>
+    public const int MaxEntriesPerLogin = 5;
     /// <summary>The shortest reason, in characters.</summary>
     public const int MinReasonLength = 10;
     /// <summary>The longest reason, in characters.</summary>
@@ -160,6 +164,8 @@ public static class PrOverrides
     public const string ConfirmationLogin = "github-actions[bot]";
     /// <summary>The user type GitHub reports for a person.</summary>
     public const string PersonType = "User";
+    /// <summary>The user type GitHub reports for the account of a workflow (<c>github-actions[bot]</c>).</summary>
+    public const string BotType = "Bot";
 
     /// <summary>The check ids that can be overridden, in the order of the Pre-merge checks table.</summary>
     public static IReadOnlyList<string> CheckIds { get; } =
@@ -181,7 +187,7 @@ public static class PrOverrides
     private static readonly Regex MarkerPattern = new(
         @"^<!-- eip-override v1 check=(?<check>[a-z-]{1,32}) comment=(?<comment>[0-9]{1,18}) head=(?<head>[0-9a-f]{40}) -->[ \t]*\r?$",
         RegexOptions.CultureInvariant | RegexOptions.Multiline, MatchTimeout);
-    private static readonly Regex MergeQueuePattern = new(@"pr-([0-9]+)-([0-9a-f]{40})\z", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex MergeQueuePattern = new(@"pr-([0-9]+)-[0-9a-f]{40}\z", RegexOptions.CultureInvariant, MatchTimeout);
 
     /// <summary>
     /// The check id that <paramref name="text"/> names, or null. The text is compared as <see cref="PrHygieneScopeIds.Key"/> folds it (invisible characters removed, compatibility
@@ -264,10 +270,11 @@ public static class PrOverrides
     }
 
     /// <summary>
-    /// The pull request number and head commit in the name of a merge queue branch (<c>gh-readonly-queue/&lt;base&gt;/pr-&lt;number&gt;-&lt;sha&gt;</c>), or null when the name has another form. The base
-    /// branch name can itself contain <c>/</c>, so the name is read from its end.
+    /// The pull request number in the name of a merge queue branch (<c>gh-readonly-queue/&lt;base&gt;/pr-&lt;number&gt;-&lt;sha&gt;</c>), or null when the name has another form. The base
+    /// branch name can itself contain <c>/</c>, so the name is read from its end. The <c>&lt;sha&gt;</c> at the end is the queue's own commit, not the pull request's head, so it is
+    /// not used: the head commit comes from the pull request.
     /// </summary>
-    public static (int PullRequest, string HeadSha)? ParseMergeQueueRef(string? refName)
+    public static int? ParseMergeQueueRef(string? refName)
     {
         if (string.IsNullOrEmpty(refName) || refName.Length > 400)
             return null;
@@ -276,7 +283,7 @@ public static class PrOverrides
             var match = MergeQueuePattern.Match(refName);
             if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number <= 0)
                 return null;
-            return (number, match.Groups[2].Value);
+            return number;
         }
         catch (RegexMatchTimeoutException)
         {
@@ -290,12 +297,13 @@ public static class PrOverrides
 
     /// <summary>
     /// True when <paramref name="confirmation"/> is a valid confirmation of the override comment <paramref name="overrideComment"/> for <paramref name="checkId"/> on
-    /// <paramref name="headSha"/>: written by <see cref="ConfirmationLogin"/> (a bot account), never edited, newer than the override comment, and holding the marker line exactly,
+    /// <paramref name="headSha"/>: written by <see cref="ConfirmationLogin"/> (an account of type <see cref="BotType"/>), never edited, newer than the override comment, and holding the marker line exactly,
     /// with the comment's number, the check and the full head commit of this run.
     /// </summary>
     public static bool IsConfirmation(OverrideComment confirmation, OverrideComment overrideComment, string checkId, string headSha)
     {
         if (!string.Equals(confirmation.Login, ConfirmationLogin, StringComparison.Ordinal)
+            || !string.Equals(confirmation.UserType, BotType, StringComparison.Ordinal)
             || confirmation.Id <= overrideComment.Id
             || IsEdited(confirmation)
             || confirmation.Body == null
@@ -334,10 +342,9 @@ public static class PrOverrides
     {
         if (!context.Config.Enabled)
             return OverrideEvaluation.None;
-        var head = context.HeadSha;
-        if (!MergeRiskMarkdown.IsFullSha(head) || context.PullRequestNumber <= 0)
+        if (context.PullRequestNumber <= 0)
         {
-            limits.Record(LimitArea, AnalysisLimitKinds.Skip, "Overrides were not read: the run has no pull request number or head commit.");
+            limits.Record(LimitArea, AnalysisLimitKinds.Skip, "override-unavailable: the run has no pull request number, so no override is applied.");
             return OverrideEvaluation.None;
         }
 
@@ -348,7 +355,7 @@ public static class PrOverrides
             return OverrideEvaluation.None;
         }
         if (comments.Capped)
-            limits.Record(LimitArea, AnalysisLimitKinds.Cap, "override-comments-capped: the pull request has more comments than the run reads, so a later override may not have been seen.");
+            limits.Record(LimitArea, AnalysisLimitKinds.Cap, "override-comments-capped: the pull request has more comments than the run reads, so a later /eip override-clear may not have been seen and no override is applied.");
 
         var ordered = comments.Items.OrderBy(c => c.Id).ToList();
         var commands = new List<(OverrideComment Comment, Command Command)>();
@@ -361,11 +368,17 @@ public static class PrOverrides
         }
         if (commands.Count == 0)
             return OverrideEvaluation.None;
-        if (commands.Count > MaxEntries)
-        {
-            limits.Record(LimitArea, AnalysisLimitKinds.Cap, "The pull request has more override comments than the run judges, so the oldest ones are not listed.", commands.Count - MaxEntries);
-            commands = commands.Skip(commands.Count - MaxEntries).ToList();
-        }
+        // Only the newest few commands of each commenter are judged, and then only the newest MaxEntries in all, so that comments of people who cannot override push no real override out.
+        var window = commands
+            .GroupBy(c => c.Comment.Login!, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(g => g.OrderBy(c => c.Comment.Id).TakeLast(MaxEntriesPerLogin))
+            .OrderBy(c => c.Comment.Id)
+            .ToList();
+        if (window.Count > MaxEntries)
+            window = window.Skip(window.Count - MaxEntries).ToList();
+        if (window.Count < commands.Count)
+            limits.Record(LimitArea, AnalysisLimitKinds.Cap, "override-entries-capped: the pull request has more override comments than the run judges (the newest 5 of each person and the newest 50 in all), so the older ones are not listed.", commands.Count - window.Count);
+        commands = window;
 
         var pull = await api.GetPullRequestAsync(context.PullRequestNumber, cancellationToken).ConfigureAwait(false);
         if (pull == null)
@@ -373,15 +386,22 @@ public static class PrOverrides
             limits.Record(LimitArea, AnalysisLimitKinds.Skip, "override-unavailable: the pull request could not be read, so no override is applied.");
             return OverrideEvaluation.None;
         }
+        // A pull request run knows its head from the event. A merge queue run reviews a merge commit, so the head is the pull request's own.
+        var head = MergeRiskMarkdown.IsFullSha(context.HeadSha) ? context.HeadSha : pull.HeadSha;
+        if (!MergeRiskMarkdown.IsFullSha(head))
+        {
+            limits.Record(LimitArea, AnalysisLimitKinds.Skip, "override-unavailable: the head commit of the pull request is not known, so no override is applied.");
+            return OverrideEvaluation.None;
+        }
         // A head branch in another repository (or in a deleted one) is a fork: overrides never apply there.
         var isFork = pull.HeadRepository == null || !string.Equals(pull.HeadRepository, context.Repository, StringComparison.OrdinalIgnoreCase);
         var judge = new Judge(context, api, limits, ordered, head!, pull.Author, isFork, cancellationToken);
+
+        // A clear only makes the run stricter, so it is honoured for anyone who is not the author and has write access, and also when the permission cannot be read.
         var clears = new List<(OverrideComment Comment, string Check)>();
         foreach (var (comment, command) in commands.Where(c => c.Command.Clear))
         {
-            if (CanonicalCheckId(command.CheckToken) is not { } checkId || isFork || IsEdited(comment))
-                continue;
-            if (await judge.EligibleAsync(comment.Login!).ConfigureAwait(false) == null)
+            if (CanonicalCheckId(command.CheckToken) is { } checkId && await judge.MayClearAsync(comment.Login!).ConfigureAwait(false))
                 clears.Add((comment, checkId));
         }
 
@@ -389,7 +409,7 @@ public static class PrOverrides
         foreach (var (comment, command) in commands.Where(c => !c.Command.Clear))
         {
             var checkId = CanonicalCheckId(command.CheckToken);
-            var code = await judge.RefusalAsync(comment, command, checkId).ConfigureAwait(false);
+            var code = comments.Capped ? OverrideCodes.CommentsCapped : await judge.RefusalAsync(comment, command, checkId).ConfigureAwait(false);
             if (code == null && checkId != null && clears.Any(c => c.Check == checkId && c.Comment.Id > comment.Id))
                 code = OverrideCodes.Cleared;
             entries.Add(new OverrideEntry
@@ -466,6 +486,14 @@ public static class PrOverrides
             return confirmed ? null : OverrideCodes.NoConfirmation;
         }
 
+        /// <summary>True when a clear by <paramref name="login"/> counts: not the author, and not known to lack write access. An unreadable permission does not stop a clear.</summary>
+        public async Task<bool> MayClearAsync(string login)
+        {
+            if (_author == null || string.Equals(login, _author, StringComparison.OrdinalIgnoreCase))
+                return false;
+            return await _api.HasWriteAccessAsync(login, _token).ConfigureAwait(false) != false;
+        }
+
         /// <summary>Null when <paramref name="login"/> may override, otherwise the code of the refusal. The answer is kept per login.</summary>
         public async Task<string?> EligibleAsync(string login)
         {
@@ -524,10 +552,14 @@ public static class PrOverrides
                     _reviewsFailed = true;
                     _limits.Record(LimitArea, AnalysisLimitKinds.Skip, "override-unavailable: the pull request's reviews could not be read, so an approval is not counted.");
                 }
+                else if (reviews.Capped)
+                {
+                    // The newest reviews are the ones that are missing, and one of them may withdraw an approval: no approval is counted.
+                    _reviewsFailed = true;
+                    _limits.Record(LimitArea, AnalysisLimitKinds.Cap, "override-comments-capped: the pull request has more reviews than the run reads, so a later review may have withdrawn an approval and no approval is counted.");
+                }
                 else
                 {
-                    if (reviews.Capped)
-                        _limits.Record(LimitArea, AnalysisLimitKinds.Cap, "override-comments-capped: the pull request has more reviews than the run reads, so a later override may not have been seen.");
                     _latestReviews = new Dictionary<string, OverrideReview>(StringComparer.OrdinalIgnoreCase);
                     foreach (var review in reviews.Items.OrderBy(r => r.Id))
                     {
@@ -549,19 +581,21 @@ public static class PrOverrides
                 return;
             _ownerLogins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _ownerTeams = [];
-            if (string.IsNullOrEmpty(_context.CodeownersText))
-                return;
-            foreach (var owner in CodeownersParser.OwnersOfFiles(_context.CodeownersText, _context.ChangedFiles))
+            var owners = CodeownersOwnership.OwnersOf(_context.CodeownersText, _context.ChangedFiles);
+            foreach (var login in owners.Logins)
             {
-                if (owner.Login != null && IsLogin(owner.Login))
-                    _ownerLogins.Add(owner.Login);
-                else if (owner.Team is { } team && team.StartsWith('@') && IsTeamName(team[1..]) && !_ownerTeams.Contains(team[1..], StringComparer.OrdinalIgnoreCase))
-                    _ownerTeams.Add(team[1..]);
+                if (IsLogin(login))
+                    _ownerLogins.Add(login);
+            }
+            foreach (var team in owners.Teams)
+            {
+                if (IsTeamName(team) && !_ownerTeams.Contains(team, StringComparer.OrdinalIgnoreCase))
+                    _ownerTeams.Add(team);
             }
         }
     }
 
-    private static readonly Regex TeamPattern = new(@"^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9_.-]{1,100}\z", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex TeamPattern = new(@"^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9_-]{1,100}\z", RegexOptions.CultureInvariant, MatchTimeout);
 
     private static bool IsTeamName(string text) => TeamPattern.IsMatch(text);
 

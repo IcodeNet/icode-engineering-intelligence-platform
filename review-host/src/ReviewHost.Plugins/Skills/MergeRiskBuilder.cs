@@ -179,7 +179,7 @@ public static class MergeRiskBuilder
     }
 
     /// <summary>
-    /// One Minimal reason for each check that a person overrode for this commit (<c>/eip override</c>) and that gave a pass because of it: "The scope check was overridden by &lt;login&gt;.".
+    /// One Moderate reason (so an override never lets the auto-merge recipe, which merges at Minimal or Low, merge unattended) for each check that a person overrode for this commit (<c>/eip override</c>) and that gave a pass because of it: "The scope check was overridden by &lt;login&gt;.".
     /// An override does not raise the level, because its findings are suppressed and do not count, but the line must say that the check passed by a person's decision. Returns
     /// whether any reason was added, so that the "nothing found" reason, which says every check passed, is not added next to it.
     /// </summary>
@@ -194,7 +194,7 @@ public static class MergeRiskBuilder
             if (checks[i].Result != PreMergeCheckCodes.ResultPass || !applied.TryGetValue(checks[i].Id, out var entry)
                 || checks[i].Reason != PrOverrides.OverriddenWhy(entry))
                 continue;
-            Add(reasons, MergeRiskLevel.Minimal, 30 + i, MergeRiskCodes.CheckOverridden, $"The {CheckName(checks[i])} check was overridden by {entry.By}.");
+            Add(reasons, MergeRiskLevel.Moderate, 30 + i, MergeRiskCodes.CheckOverridden, $"The {CheckName(checks[i])} check was overridden by {entry.By}.");
             any = true;
         }
         return any;

@@ -209,7 +209,7 @@ on:
         description: "Token with Issues: read on other private repositories whose issues a pull request may close, for the prHygiene.linkedIssue rule (repositories listed in prHygiene.linkedIssue.allowedRepositories). Mapped to EIP_ISSUES_OTHER_TOKEN for the Review Host step on pull request runs only. When absent, issues of this repository and of public repositories are read with the run's own token, and an issue in another private repository is listed under Analysis limits as no-access (the token may not read it) instead of being checked."
         required: false
       org-read-token:
-        description: "Token with organisation members read access (fine-grained token or GitHub App token), for the one-pull-request override (prHygiene.overrides) only: it lets the review find out whether a person is a member of a team that CODEOWNERS names, which the run's own token cannot read. Mapped to EIP_ORG_READ_TOKEN for the Review Host step on pull request runs only. When absent, a person who is a code owner only through a team cannot override, and the override is recorded as refused with the code team-unresolved."
+        description: "Token with organisation members read access (fine-grained token or GitHub App token), for the one-pull-request override (prHygiene.overrides) only: it lets the review find out whether a person is a member of a team that CODEOWNERS names, which the run's own token cannot read. Mapped to EIP_ORG_READ_TOKEN for the Review Host step on pull request and merge queue runs only. When absent, a person who is a code owner only through a team cannot override, and the override is recorded as refused with the code team-unresolved."
         required: false
       baseline-token:
         description: "Token with read access to Actions artefacts of this repository (fine-grained token or GitHub App token with Actions: read). Used by use-baseline and by the lookup of the last reviewed commit for the Since last review block of the comment. When absent, both use the run's own token, which has no Actions scope in this workflow, so they work only where artefacts are readable without one (a public repository). A failed lookup is a notice, or a reason line in the block, and the run continues."
@@ -962,9 +962,9 @@ jobs:
           EIP_ISSUES_OTHER_TOKEN: ${{ github.event.pull_request.number != null && secrets.issues-token || '' }}
           # prHygiene.overrides: the run's own token reads the pull request's comments and reviews and the permission of a commenter (issues: write and pull-requests: write
           # above include read), and the optional org-read-token secret reads team membership. The host reads both, removes them from its environment and uses them only as
-          # the Authorization header of GET requests. The run token is passed on merge queue runs too, because the override of a pull request in the queue is read from its comments.
-          EIP_OVERRIDE_TOKEN: ${{ github.token }}
-          EIP_ORG_READ_TOKEN: ${{ github.event.pull_request.number != null && secrets.org-read-token || '' }}
+          # the Authorization header of GET requests. Both reach the host on pull request and merge queue runs only (a merge queue run is not a fork context, and the override of a pull request in the queue is read from its comments).
+          EIP_OVERRIDE_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.token || '' }}
+          EIP_ORG_READ_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && secrets.org-read-token || '' }}
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.azure-storage-connection-string }}
         run: |
           mkdir -p "$EIP_OUTPUT"

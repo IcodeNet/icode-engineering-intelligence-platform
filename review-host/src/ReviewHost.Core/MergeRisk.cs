@@ -61,7 +61,7 @@ public static class MergeRiskCodes
     public const string MajorFindings = "major-findings";
     public const string CheckWarning = "check-warning";
     public const string CheckNotRun = "check-not-run";
-    /// <summary>A pre-merge check passed because a person overrode it for this commit (<c>/eip override</c>). A Minimal reason: the check's findings are suppressed and do not count, and the line says so.</summary>
+    /// <summary>A pre-merge check passed because a person overrode it for this commit (<c>/eip override</c>). A Moderate reason: the check's findings are suppressed and do not count, and the line says so.</summary>
     public const string CheckOverridden = "check-overridden";
     public const string MinorFindings = "minor-findings";
     public const string RiskTierLow = "risk-tier-low";

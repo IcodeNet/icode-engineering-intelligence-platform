@@ -1,8 +1,7 @@
 """Structure test for the tokens of the one-pull-request override (prHygiene.overrides).
 
 The run's own token reaches the Review Host step as EIP_OVERRIDE_TOKEN, and the optional org-read-token secret (reusable workflow)
-or input (composite action) as EIP_ORG_READ_TOKEN. The organisation token carries the guard of the AI keys, so only a pull request
-run gets it: a merge queue run does not. No other step, job or composite action step reads the secret, the input or the two
+or input (composite action) as EIP_ORG_READ_TOKEN. Both carry a guard: only a pull request run or a merge queue run gets them, never another event. No other step, job or composite action step reads the secret, the input or the two
 variables, and the publish-baseline job never gets them. The token is only read from, so no permission is added.
 """
 import re
@@ -15,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW_TEXT = (ROOT / ".github/workflows/eip-pr-review.yml").read_text()
 WORKFLOW = yaml.safe_load(WORKFLOW_TEXT)
 ACTION = yaml.safe_load((ROOT / "action.yml").read_text())
-GUARD = "github.event.pull_request.number != null"
+GUARD = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
 SECRET = "org-read-token"
 RUN_VARIABLE = "EIP_OVERRIDE_TOKEN"
 ORG_VARIABLE = "EIP_ORG_READ_TOKEN"
@@ -36,14 +35,14 @@ class WorkflowOrgReadTokenTests(unittest.TestCase):
     def test_the_secret_is_optional_and_described(self):
         spec = workflow_on()["workflow_call"]["secrets"][SECRET]
         self.assertFalse(spec["required"])
-        for word in ("members read", ORG_VARIABLE, "pull request runs only", "team-unresolved"):
+        for word in ("members read", ORG_VARIABLE, "pull request and merge queue runs only", "team-unresolved"):
             self.assertIn(word, spec["description"])
 
     def test_the_host_step_maps_both_tokens(self):
         step = next(s for s in WORKFLOW["jobs"]["review"]["steps"] if s["name"] == HOST_STEP)
         self.assertEqual(step["env"][ORG_VARIABLE], "${{ %s && secrets.%s || '' }}" % (GUARD, SECRET))
-        # The run's own token is passed on merge queue runs too: the override of a queued pull request is read from its comments.
-        self.assertEqual(step["env"][RUN_VARIABLE], "${{ github.token }}")
+        # Both reach the host on pull request and merge queue runs only, never on another event.
+        self.assertEqual(step["env"][RUN_VARIABLE], "${{ %s && github.token || '' }}" % GUARD)
 
     def test_no_other_step_or_job_reads_the_secret_or_the_variables(self):
         readers = [(job_name, step.get("name")) for job_name, job in WORKFLOW["jobs"].items()
@@ -73,7 +72,7 @@ class ActionOrgReadTokenTests(unittest.TestCase):
     def test_the_host_step_maps_both_tokens(self):
         step = next(s for s in ACTION["runs"]["steps"] if s.get("name") == HOST_STEP)
         self.assertEqual(step["env"][ORG_VARIABLE], "${{ %s && inputs.%s || '' }}" % (GUARD, SECRET))
-        self.assertEqual(step["env"][RUN_VARIABLE], "${{ github.token }}")
+        self.assertEqual(step["env"][RUN_VARIABLE], "${{ %s && github.token || '' }}" % GUARD)
 
     def test_no_other_step_reads_the_input_or_the_variables(self):
         readers = [s.get("name", s.get("id")) for s in ACTION["runs"]["steps"] if mentions_a_token(s)]

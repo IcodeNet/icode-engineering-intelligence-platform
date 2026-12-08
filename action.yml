@@ -329,8 +329,8 @@ runs:
         EIP_ISSUES_OTHER_TOKEN: ${{ github.event.pull_request.number != null && inputs.issues-token || '' }}
         # prHygiene.overrides: the run's own token reads the comments, reviews and permissions (the caller's job needs issues: read and pull-requests: read), and the optional
         # org-read-token input reads team membership. The host removes both from its environment and uses them only as the Authorization header of GET requests.
-        EIP_OVERRIDE_TOKEN: ${{ github.token }}
-        EIP_ORG_READ_TOKEN: ${{ github.event.pull_request.number != null && inputs.org-read-token || '' }}
+        EIP_OVERRIDE_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.token || '' }}
+        EIP_ORG_READ_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.org-read-token || '' }}
       run: |
         mkdir -p "${EIP_OUTPUT}"
         # truncate PR body to avoid env size limits (first 8K chars)

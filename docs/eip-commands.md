@@ -215,8 +215,8 @@ Each reply also links back to this section. The [troubleshooting page](wiki/Trou
 - **The check** is one of `title`, `description`, `linked-work-item`, `linked-issue` or `scope`. Capital letters, underscores and invisible characters in the name are ignored, so `Scope` and `linked_work_item` work, but nothing else does: a secret finding, a finding of `Blocker` severity and a finding of the organisation lock (`EIP-Policy-Lock`) are not checks and can never be overridden.
 - **The commit** is the head commit you looked at: the first 12 to 40 characters of its SHA (the commit's identifier), written after the check with an `@`. It must be the head of the pull request when you comment, or EIP refuses it (`not-head`). A short commit of fewer than 12 characters is refused, because a short one could be matched by trying commits until one fits. A new push ends the override: look at the new changes and comment again with the new commit.
 - **The reason** is required, 10 to 300 characters of plain words. It stays in your comment: EIP does not copy it into the report, the table or the records. Characters that could make a link, a mention or a command are replaced by spaces if EIP ever repeats it.
-- **Who.** The command workflow accepts a person with write, maintain or admin permission who did not open the pull request, on a pull request from a branch of this repository, and replies once. The review run then checks the person again against the policy, because only the review run reads it: the person must also have an approving review of this commit, or be a code owner of a changed file, or be listed in `prHygiene.overrides.allowedUsers`. A bot, a person with less permission and the author are refused.
-- **Take it back.** `/eip override-clear <check>` from a person who may override ends the override of that check on every commit.
+- **Who.** The command workflow accepts a person with write, maintain or admin permission who did not open the pull request, on a pull request from a branch of this repository, and replies once. The review run then checks the person again against the policy, because only the review run reads it (the commit is read from the pull request on a merge queue run too): the person must also have an approving review of this commit, or be a code owner of a changed file, or be listed in `prHygiene.overrides.allowedUsers`. A bot is ignored, a person with less permission gets no reply (as for `/eip dismiss`), and the author is refused.
+- **Take it back.** `/eip override-clear <check>` from anyone with write access who did not open the pull request ends the override of that check on every commit. It needs no approval, so a withdrawn approval cannot bring a cleared override back.
 
 The command **starts no review run**. A review run is what decides, and a push would end the override anyway. The override takes effect in the next review run of the same commit, started in one of three ways:
 
@@ -228,7 +228,6 @@ When the command is accepted, EIP replies with the short commit, for example "EI
 
 | Reply says | What happened | What to do |
 |------------|---------------|------------|
-| only a person with write access to the repository can override a check | The commenter has read or triage access | Ask a person with write access |
 | the author of a pull request cannot override its checks | The commenter opened the pull request | Ask a reviewer |
 | that commit is not the pull request's current head commit | A push happened, or the commit is wrong | Look at the new changes, then comment again with the new head commit |
 | write the command as `/eip override <check>@<commit> <reason>` | The commit is missing, shorter than 12 characters or not hexadecimal | Copy the first 12 characters of the head commit |

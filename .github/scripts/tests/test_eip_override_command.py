@@ -163,10 +163,12 @@ class CheckTests(unittest.TestCase):
         _, result = self.accepted(command(reason="r" * 300))
         self.assertEqual(result["outcome"], "override")
 
-    def test_permission_refused(self):
-        for permission in ("read", "triage", "none", ""):
-            self.assert_rejected("override-permission", permission=permission)
-        self.assert_rejected("override-permission", fail_permission=True)
+    def test_permission_refused_is_silent(self):
+        for kwargs in ({"permission": "read"}, {"permission": "triage"}, {"permission": "none"}, {"permission": ""}, {"fail_permission": True}):
+            gh = FakeGh(**kwargs)
+            self.assertEqual(check(gh, command()), {"outcome": "ignored"})
+            self.assertEqual(gh.writes(), [])
+            self.assertEqual([c[1] for c in gh.calls], [f"repos/{REPO}/collaborators/rita-reviewer/permission"])
 
     def test_maintain_and_admin_are_writers(self):
         for permission in ("admin", "write"):
@@ -222,7 +224,7 @@ class ClearTests(unittest.TestCase):
         self.assertEqual(gh.writes(), [])
 
     def test_clear_has_the_same_refusals(self):
-        self.assertEqual(check(FakeGh(permission="read"), "/eip override-clear scope")["code"], "override-permission")
+        self.assertEqual(check(FakeGh(permission="read"), "/eip override-clear scope"), {"outcome": "ignored"})
         self.assertEqual(check(FakeGh(), "/eip override-clear secrets")["code"], "unknown-check")
         self.assertEqual(check(FakeGh(author="rita-reviewer"), "/eip override-clear scope")["code"], "override-author")
         self.assertEqual(check(FakeGh(head_repo="x/y"), "/eip override-clear scope")["code"], "fork-pr")
@@ -284,14 +286,14 @@ class RejectionReplyTests(unittest.TestCase):
         return body
 
     def test_every_override_code_has_a_fixed_reply_that_links_to_the_docs(self):
-        for code in ("override-permission", "override-reason", "bad-commit", "unknown-check", "not-head", "override-author", "fork-pr", "not-open"):
+        for code in ("override-reason", "bad-commit", "unknown-check", "not-head", "override-author", "fork-pr", "not-open"):
             body = self.reply(code)
             self.assertTrue(body.startswith("EIP did not accept the override: "), body)
             self.assertIn("#override-a-check-for-one-pull-request", body)
             self.assertNotIn("decision", body.lower().replace("decisions", ""))  # not the wording of a baseline decision
 
     def test_the_clear_reply_says_clear(self):
-        self.assertTrue(self.reply("override-permission", "override-clear").startswith("EIP did not accept the override clear: "))
+        self.assertTrue(self.reply("not-head", "override-clear").startswith("EIP did not accept the override clear: "))
 
     def test_the_fork_reply_is_about_overrides(self):
         self.assertIn("overrides never apply to a pull request from a fork", self.reply("fork-pr"))

@@ -106,6 +106,7 @@ A finding that is suppressed stays in `results.sarif` and carries the SARIF 2.1.
 |---|---|---|
 | `policy` | `external` | A `suppressions` rule of the policy |
 | `decision` | `external` | A recorded dismissal in the [baseline decisions file](baseline-decisions.md) |
+| `override` | `external` | A person [overrode a pre-merge check](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request) for one commit with `/eip override`; the reason holds the login and the short commit |
 | `inline` | `inSource` | An `eip-ignore` or `eip-ignore-file` marker in the changed file |
 
 - `status` is always `accepted`.
@@ -236,7 +237,7 @@ Each entry of `Checks` has five properties. None of them holds the pull request 
 | `check-not-run` | Moderate | The linked work item check did not run, so it decided nothing. |
 | `minor-findings` | Low | 3 active Minor findings. |
 | `risk-tier-low` | Minimal | PR risk tier is Low (score 20 of 100). |
-| `check-overridden` | Minimal | The scope check was overridden by rita-reviewer. (One reason for each check that a person [overrode for this pull request](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request); it replaces `nothing-found`, because the run did find something and a person decided it may merge.) |
+| `check-overridden` | Moderate | The scope check was overridden by rita-reviewer. (One reason for each check that a person [overrode for this pull request](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request); it is never lower than Moderate, so the [auto-merge recipe](wiki/Adoption-2-Enforce.md), which merges at Minimal or Low only, does not merge a pull request with an override on its own: a person decided that the check may pass.) |
 | `nothing-found` | Minimal | No active finding above Info, and every pre-merge check passed or is off. |
 | `risk-not-measured` | none | PR risk was not measured, because the PR risk check is off or did not finish. Always last; the line in `report.md` shows it as its own sentence, "PR risk was not measured." |
 
@@ -288,7 +289,7 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 | `By` | The GitHub login of the person who commented. |
 | `CommentId` | The number of the comment. |
 | `CommentUrl` | The link to the comment on the run's GitHub server, or `null` when the run does not know the repository. |
-| `HeadSha` | The 40-character commit SHA that the run judged the override against: the pull request head commit, or the merge group head commit in a merge queue run. An override is valid only for the commit it names, so a new push gives a new run and a new value here. |
+| `HeadSha` | The 40-character commit SHA that the run judged the override against: the pull request's head commit. A merge queue run judges against the head of the queued pull request, read from GitHub, not against the queue's own commit. An override is valid only for the commit it names, so a new push gives a new run and a new value here. |
 | `Status` | `applied` (the findings of the check are suppressed, with `SuppressionSource` `override` in `findings.json`) or `refused`. |
 | `ReasonCode` | Why a refused override was refused, otherwise `null`. See the table below. |
 
@@ -306,8 +307,9 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 | `team-unresolved` | A code owner is a team and the run could not read the team's members (no `org-read-token`), so it cannot tell whether the person is in it. |
 | `fork` | The pull request comes from a fork. Overrides never apply there. |
 | `cleared` | A later `/eip override-clear` ended the override. |
+| `comments-capped` | The pull request has more than 1,000 comments, so a later `/eip override-clear` may not have been read; no override is applied. |
 
-Later minor versions can add codes: read a `ReasonCode` you do not know as unknown. The run also lists a limit under [Analysis limits](#analysis-limits), in the area `PrHygiene.Overrides`, when it could not read the comments, the permission of a person or a team (`override-unavailable`, `override-permission-unavailable`, `override-comments-capped`): then no override is applied, and a check in `error` mode keeps blocking.
+Later minor versions can add codes: read a `ReasonCode` you do not know as unknown. The run also lists a limit under [Analysis limits](#analysis-limits), in the area `PrHygiene.Overrides`, when it could not read the comments, the permission of a person or a team (`override-unavailable`, `override-permission-unavailable`, `override-comments-capped`, `override-entries-capped`), or when the 30-second limit for these reads ran out (`override-unavailable`): then no override is applied, and a check in `error` mode keeps blocking.
 
 ```json
 "Overrides": [

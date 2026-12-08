@@ -314,11 +314,10 @@ if (hygieneConfig.Overrides.Enabled)
     var overrideHead = headSha?.Trim();
     if (string.Equals(runEventName, "merge_group", StringComparison.Ordinal))
     {
-        if (PrOverrides.ParseMergeQueueRef(Environment.GetEnvironmentVariable("GITHUB_REF")) is { } queued)
-        {
-            overridePullRequest = queued.PullRequest;
-            overrideHead = queued.HeadSha;
-        }
+        // A merge queue run reviews a merge commit. Only the pull request number is read from the branch name; the head commit is the pull request's own, read from GitHub.
+        overrideHead = null;
+        if (PrOverrides.ParseMergeQueueRef(Environment.GetEnvironmentVariable("GITHUB_REF")) is { } queuedPullRequest)
+            overridePullRequest = queuedPullRequest;
         else
             analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "Overrides were not applied: the merge queue branch name does not end in pr-<number>-<commit>.");
     }

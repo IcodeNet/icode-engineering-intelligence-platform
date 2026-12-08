@@ -32,14 +32,17 @@ public class PrOverridesTests
         public bool PullFails { get; set; }
         public bool CommentsFail { get; set; }
         public bool CommentsCapped { get; set; }
+        public string? PullHead { get; set; } = Head;
+        public bool ReviewsCapped { get; set; }
         public bool PermissionUnknown { get; set; }
+        public HashSet<string> PermissionUnknownFor { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool TeamUnknown { get; set; }
         public int Calls { get; private set; }
 
         public Task<OverridePullRequest?> GetPullRequestAsync(int pullRequest, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult<OverridePullRequest?>(PullFails ? null : new OverridePullRequest(PullAuthor, HeadRepository));
+            return Task.FromResult<OverridePullRequest?>(PullFails ? null : new OverridePullRequest(PullAuthor, HeadRepository, PullHead));
         }
 
         public Task<OverridePageResult<OverrideComment>> ListCommentsAsync(int pullRequest, CancellationToken cancellationToken)
@@ -51,13 +54,13 @@ public class PrOverridesTests
         public Task<OverridePageResult<OverrideReview>> ListReviewsAsync(int pullRequest, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult(new OverridePageResult<OverrideReview>(Reviews, false, false));
+            return Task.FromResult(new OverridePageResult<OverrideReview>(Reviews, ReviewsCapped, false));
         }
 
         public Task<bool?> HasWriteAccessAsync(string login, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult<bool?>(PermissionUnknown ? null : Writers.Contains(login));
+            return Task.FromResult<bool?>(PermissionUnknown || PermissionUnknownFor.Contains(login) ? null : Writers.Contains(login));
         }
 
         public Task<bool?> IsTeamMemberAsync(string organisation, string team, string login, CancellationToken cancellationToken)
@@ -211,13 +214,8 @@ public class PrOverridesTests
     [InlineData("refs/heads/gh-readonly-queue/master/pr-42-a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", 42)]
     [InlineData("gh-readonly-queue/release/2030/pr-7-a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", 7)]
     [InlineData("refs/heads/gh-readonly-queue/feature/pr-3-x/pr-9-a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", 9)]
-    public void ParseMergeQueueRef_ReadsTheNumberAndTheHeadFromTheEndOfTheName(string refName, int number)
-    {
-        var parsed = PrOverrides.ParseMergeQueueRef(refName);
-        Assert.NotNull(parsed);
-        Assert.Equal(number, parsed!.Value.PullRequest);
-        Assert.Equal(Head, parsed.Value.HeadSha);
-    }
+    public void ParseMergeQueueRef_ReadsOnlyTheNumberFromTheEndOfTheName(string refName, int number) =>
+        Assert.Equal(number, PrOverrides.ParseMergeQueueRef(refName));
 
     [Theory]
     [InlineData(null)]
@@ -230,6 +228,28 @@ public class PrOverridesTests
     [InlineData("refs/heads/pr-99999999999-a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")]
     public void ParseMergeQueueRef_IsNullForAnyOtherName(string? refName) => Assert.Null(PrOverrides.ParseMergeQueueRef(refName));
 
+    [Fact]
+    public async Task Evaluate_OnAMergeQueueRun_JudgesAgainstTheHeadOfThePullRequest_NotTheQueueCommit()
+    {
+        // The run has no head of its own (it reviews a merge commit); the head is the pull request's.
+        var api = Approved();
+        var context = Context(head: null);
+        var entry = Assert.Single((await Evaluate(api, context)).Entries);
+        Assert.Equal(OverrideCodes.StatusApplied, entry.Status);
+        Assert.Equal(Head, entry.HeadSha);
+
+        // A comment that names the queue's commit, or an older head, is stale, as on a pull request run.
+        var stale = Approved(commit: OldHead[..12]);
+        Assert.Equal(OverrideCodes.StaleHead, Code(await Evaluate(stale, Context(head: null))));
+
+        // The pull request's head could not be read: nothing is applied.
+        var unknown = Approved();
+        unknown.PullHead = null;
+        var limits = new AnalysisLimits();
+        Assert.Empty((await Evaluate(unknown, Context(head: null), limits)).Entries);
+        Assert.NotEmpty(limits.Snapshot());
+    }
+
     // ---- the confirmation ----
 
     [Fact]
@@ -240,6 +260,7 @@ public class PrOverridesTests
         Assert.False(PrOverrides.IsConfirmation(Confirmation(11, "scope", 10, login: "mallory"), command, "scope", Head));
         Assert.False(PrOverrides.IsConfirmation(Confirmation(11, "scope", 10, login: "github-actions"), command, "scope", Head));
         Assert.False(PrOverrides.IsConfirmation(Confirmation(9, "scope", 10), command, "scope", Head));
+        Assert.False(PrOverrides.IsConfirmation(new OverrideComment(11, PrOverrides.ConfirmationLogin, "User", PrOverrides.Marker("scope", 10, Head), Created, Created), command, "scope", Head));
         Assert.False(PrOverrides.IsConfirmation(Confirmation(11, "scope", 10, updated: Edited), command, "scope", Head));
         Assert.False(PrOverrides.IsConfirmation(Confirmation(11, "scope", 99), command, "scope", Head));
         Assert.False(PrOverrides.IsConfirmation(Confirmation(11, "title", 10), command, "scope", Head));
@@ -576,9 +597,11 @@ public class PrOverridesTests
     public async Task Evaluate_DoesNothing_WhenTheRunHasNoFullHeadOrNoPullRequestNumber()
     {
         var limits = new AnalysisLimits();
-        Assert.Empty((await Evaluate(Approved(), Context(head: "a1b2c3"), limits)).Entries);
+        var noHead = Approved();
+        noHead.PullHead = null;
+        Assert.Empty((await Evaluate(noHead, Context(head: "a1b2c3"), limits)).Entries);
         Assert.Empty((await Evaluate(Approved(), Context() with { PullRequestNumber = 0 }, limits)).Entries);
-        Assert.NotEmpty(limits.Snapshot());
+        Assert.Equal(2, limits.Snapshot().Count);
     }
 
     [Fact]
@@ -586,11 +609,49 @@ public class PrOverridesTests
     {
         var api = new StubApi();
         for (var i = 0; i < PrOverrides.MaxEntries + 5; i++)
-            api.Comments.Add(Person(100 + i, "randy-reader", Command()));
+            api.Comments.Add(Person(100 + i, $"reader-{i}", Command()));
         var limits = new AnalysisLimits();
         var evaluation = await Evaluate(api, limits: limits);
         Assert.Equal(PrOverrides.MaxEntries, evaluation.Entries.Count);
-        Assert.Contains(limits.Snapshot(), l => l.Area == PrOverrides.LimitArea && l.Count == 5);
+        Assert.Contains(limits.Snapshot(), l => l.Area == PrOverrides.LimitArea && l.Count == 5 && l.Detail.StartsWith("override-entries-capped", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Evaluate_KeepsOnlyTheNewestFewCommandsOfOnePerson_SoJunkCannotPushARealOverrideOut()
+    {
+        var api = Approved();
+        for (var i = 0; i < 200; i++)
+            api.Comments.Add(Person(100 + i, "randy-reader", Command()));
+        var evaluation = await Evaluate(api);
+        Assert.Equal(PrOverrides.MaxEntriesPerLogin + 1, evaluation.Entries.Count);
+        Assert.Equal(OverrideCodes.StatusApplied, evaluation.Entries.Single(e => e.By == Approver).Status);
+    }
+
+    [Fact]
+    public async Task Evaluate_AppliesNothingAndRefusesEveryEntry_WhenTheCommentsWereCapped()
+    {
+        // A later /eip override-clear may be among the comments that were not read.
+        var api = Approved();
+        api.CommentsCapped = true;
+        var evaluation = await Evaluate(api);
+        Assert.Equal(OverrideCodes.CommentsCapped, Code(evaluation));
+        Assert.Empty(evaluation.AppliedByCheck);
+    }
+
+    [Fact]
+    public async Task Evaluate_CountsNoApproval_WhenTheReviewsWereCapped()
+    {
+        var api = Approved();
+        api.ReviewsCapped = true;
+        var limits = new AnalysisLimits();
+        Assert.Equal(OverrideCodes.NotApprover, Code(await Evaluate(api, limits: limits)));
+        Assert.Contains(limits.Snapshot(), l => l.Detail.StartsWith("override-comments-capped", StringComparison.Ordinal));
+
+        // An allowed user does not need a review, so a capped list does not matter for that person.
+        var allowed = Approved(login: "ada-allowed");
+        allowed.ReviewsCapped = true;
+        var rule = new PrOverridesRule { Enabled = true, Checks = ["scope"], AllowedUsers = ["ada-allowed"] };
+        Assert.Equal(OverrideCodes.StatusApplied, Assert.Single((await Evaluate(allowed, Context(rule))).Entries).Status);
     }
 
     // ---- clear ----
@@ -616,6 +677,33 @@ public class PrOverridesTests
         author.Writers.Add(Author);
         author.Comments.Add(Person(20, Author, "/eip override-clear scope"));
         Assert.Equal(OverrideCodes.StatusApplied, Assert.Single((await Evaluate(author)).Entries).Status);
+    }
+
+    [Fact]
+    public async Task Clear_ByAnyWriterWhoIsNotTheAuthor_EndsTheOverride_EvenWithoutAnApproval()
+    {
+        // A dismissed approval must not bring a cleared override back, so a clear does not need the person to be an approver.
+        var api = Approved();
+        api.Writers.Add("wendy-writer");
+        api.Comments.Add(Person(20, "wendy-writer", "/eip override-clear scope"));
+        Assert.Equal(OverrideCodes.Cleared, Code(await Evaluate(api)));
+    }
+
+    [Fact]
+    public async Task Clear_IsHonoured_WhenThePermissionOfTheClearerCannotBeRead()
+    {
+        var api = Approved();
+        api.PermissionUnknownFor.Add("wendy-writer");
+        api.Comments.Add(Person(20, "wendy-writer", "/eip override-clear scope"));
+        Assert.Equal(OverrideCodes.Cleared, Code(await Evaluate(api)));
+    }
+
+    [Fact]
+    public async Task Clear_AnEditedClearStillCounts_BecauseItOnlyMakesTheRunStricter()
+    {
+        var api = Approved();
+        api.Comments.Add(Person(20, Approver, "/eip override-clear scope", Edited));
+        Assert.Equal(OverrideCodes.Cleared, Code(await Evaluate(api)));
     }
 
     [Fact]
@@ -777,7 +865,7 @@ public class PrOverridesTests
     }
 
     [Fact]
-    public void TheMergeRisk_OfAnOverriddenCheck_IsMinimalWithTheOverrideReason_NotTheNothingFoundReason()
+    public void TheMergeRisk_OfAnOverriddenCheck_IsAtLeastModerate_SoTheAutoMergeRecipeNeverMergesIt()
     {
         var gate = new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false };
         var config = new PrHygieneConfig { Scope = new PrScopeRule { Enabled = true, Mode = PrCheckMode.Error }, Overrides = Rule("scope") };
@@ -786,7 +874,7 @@ public class PrOverridesTests
         var summary = PreMergeChecksBuilder.BuildSummary(config, suppressed, "A title that is long enough", "success", gate, true, overrides: applied)!;
 
         var risk = MergeRiskBuilder.Build(suppressed, gate, null, null, false, summary, Head, overrides: applied);
-        Assert.Equal("Minimal", risk.Level);
+        Assert.Equal("Moderate", risk.Level);
         Assert.Contains(risk.Reasons, r => r.Code == MergeRiskCodes.CheckOverridden && r.Text.Contains(Approver, StringComparison.Ordinal));
         Assert.DoesNotContain(risk.Reasons, r => r.Code == MergeRiskCodes.NothingFound);
     }

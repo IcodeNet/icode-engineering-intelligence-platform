@@ -477,6 +477,16 @@ public class ArtefactSchemaTests : IDisposable
     }
 
     [Fact]
+    public void FindingsSchema_NamesOverrideAsASuppressionSource()
+    {
+        using var schemaDoc = ReadJson(SchemaPath("findings.schema.json"));
+        var description = schemaDoc.RootElement.GetProperty("$defs").GetProperty("finding").GetProperty("properties")
+            .GetProperty("SuppressionSource").GetProperty("description").GetString();
+        foreach (var source in new[] { "inline", "policy", "decision", "override" })
+            Assert.Contains(source, description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Overrides_IsWrittenOnEveryRun_WithOnlyCheckedValues_AndIsEmptyWithoutAnOverride()
     {
         WriteRich();

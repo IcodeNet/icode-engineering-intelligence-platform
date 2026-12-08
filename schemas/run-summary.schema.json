@@ -987,7 +987,7 @@
           ]
         },
         "HeadSha": {
-          "description": "The 40-character head commit of the run that judged the override: the pull request head, or the commit at the end of the merge queue branch name.",
+          "description": "The 40-character head commit of the run that judged the override: the head commit of the pull request (on a merge queue run, the head of the queued pull request, read from GitHub).",
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
         },
@@ -997,7 +997,7 @@
           "pattern": "^[a-z][a-z-]*$"
         },
         "ReasonCode": {
-          "description": "Why a refused override was refused: not-approver, is-author, not-overridable, check-off, edited, team-unresolved, stale-head, no-confirmation, fork, bad-commit, no-write-access or cleared; null for an applied override. Read a code you do not know as unknown.",
+          "description": "Why a refused override was refused: not-approver, is-author, not-overridable, check-off, edited, team-unresolved, stale-head, no-confirmation, fork, bad-commit, no-write-access, cleared or comments-capped; null for an applied override. Read a code you do not know as unknown.",
           "type": [
             "string",
             "null"

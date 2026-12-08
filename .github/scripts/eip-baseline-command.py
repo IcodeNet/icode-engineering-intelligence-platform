@@ -157,7 +157,6 @@ REJECTIONS = {
     "write-failed": "the decision could not be written to a new pull request",
     "explain-reason": "`/eip explain` takes only the finding id",
     "out-of-scope": "an out-of-scope finding (`PrHygiene-OutOfScope`) cannot be dismissed, because a dismissal would hide that a file is outside the declared scope; add the file's area to the pull request's Scope section, move the change to another pull request, or use a policy suppression with an expiry instead",
-    "override-permission": "only a person with write access to the repository can override a check",
     "override-reason": "`/eip override` needs a reason of 10 to 300 characters after the commit, in plain words",
     "bad-commit": "write the command as `/eip override <check>@<commit> <reason>`, with 12 to 40 hexadecimal characters of the head commit you reviewed",
     "unknown-check": "the check must be one of `title`, `description`, `linked-work-item`, `linked-issue` or `scope`; no other check, finding or lock can be overridden",
@@ -941,8 +940,9 @@ def run_override(gh, environ, repo, pr, login, parsed):
     except RuntimeError:
         answer = None
     if not permission_allows(answer, ALLOWED_PERMISSIONS):
-        print("::notice title=EIP override refused::The commenter does not have write, maintain or admin permission.")
-        return {"outcome": "rejected", "code": "override-permission", **base}
+        # Silent, as for a dismissal: a person without write access gets no reply, so the command cannot be used to make EIP post on a pull request.
+        print("::notice title=EIP override ignored::The commenter does not have write, maintain or admin permission.")
+        return {"outcome": "ignored"}
     try:
         check_id = override_check_id(check_token)
         if check_id is None:
