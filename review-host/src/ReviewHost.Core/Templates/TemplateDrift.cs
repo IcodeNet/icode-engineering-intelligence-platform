@@ -101,9 +101,14 @@ public static class TemplateDrift
         var rendered = TemplateRenderer.Render(config);
         if (config.PullRequest.Source == TemplateSource.RepoFile && config.PullRequest.Path != null)
             files.Add(CheckRepoFile(config.PullRequest.Path, reader));
+        // EIP writes the pull request template at GitHub's own spelling (TemplatePaths.CanonicalPullRequestPath), which can differ in letter case from the
+        // policy's path, so the rendered file is matched against that spelling, not the policy's.
+        var writtenPullRequestPath = config.PullRequest.Source == TemplateSource.Policy && config.PullRequest.Path != null
+            ? TemplatePaths.CanonicalPullRequestPath(config.PullRequest.Path)
+            : null;
         foreach (var file in rendered)
         {
-            var kind = file.Path == config.PullRequest.Path && config.PullRequest.Source == TemplateSource.Policy
+            var kind = writtenPullRequestPath != null && string.Equals(file.Path, writtenPullRequestPath, StringComparison.Ordinal)
                 ? TemplateFileKinds.PullRequestTemplate
                 : TemplateFileKinds.IssueForm;
             files.Add(CheckRendered(file, kind, reader));

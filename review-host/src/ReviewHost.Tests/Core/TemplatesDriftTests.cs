@@ -315,6 +315,25 @@ public class TemplatesDriftTests : IDisposable
     }
 
     [Fact]
+    public void PolicyPathInAnotherLetterCase_IsStillThePullRequestTemplate_AtGitHubsSpelling()
+    {
+        var config = new TemplatesConfig
+        {
+            Defined = true,
+            PullRequest = new PullRequestTemplateConfig { Source = TemplateSource.Policy, Path = ".github/PULL_REQUEST_TEMPLATE.md" },
+            IssueForms = new IssueFormsConfig { Enabled = false },
+            Areas = [new TemplateArea("web", ["src/web/**"])]
+        };
+
+        var summary = TemplateDrift.Check(config, new FakeReader(Rendered(config)));
+
+        var file = Assert.Single(summary.Files);
+        Assert.Equal((PrPath, TemplateFileKinds.PullRequestTemplate, TemplateDriftStatus.InSync), (file.Path, file.Kind, file.Status));
+        var finding = Assert.Single(TemplateDrift.Findings(summary, [PrPath], pullRequestRun: true, defaultBranchRun: false));
+        Assert.Equal(TemplateDrift.DriftMessage(TemplateFileKinds.PullRequestTemplate), finding.Message);
+    }
+
+    [Fact]
     public void TemplatesMissing_IsAddedOnlyOnTheDefaultBranch_AtTheMissingPath()
     {
         var config = Config();

@@ -258,7 +258,7 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 
 | Property | Meaning |
 |----------|---------|
-| `Status` | `NotUsed` (no `templates` section, or no path that is not refused), otherwise the first of `Unknown`, `Missing` and `Drifted` that any file has, otherwise `InSync`. The statuses are explained in [Template drift](wiki/Policy-cookbook.md#template-drift). |
+| `Status` | `NotUsed` (no `templates` section, or every path in it was refused), otherwise the first of `Unknown`, `Missing` and `Drifted` that any file has, otherwise `InSync`. The statuses are explained in [Template drift](wiki/Policy-cookbook.md#template-drift). |
 | `Files` | Each managed file: the pull request template first, then the issue forms in the order bug, feature, chore. Empty when `Status` is `NotUsed`. |
 | `Files[].Path` | The path relative to the repository root, from `templates.pullRequest.path` or `templates.issueForms.directory`. |
 | `Files[].Kind` | `pull-request-template` or `issue-form` (a GitHub issue form). |
