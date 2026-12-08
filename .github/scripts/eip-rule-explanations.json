@@ -146,7 +146,7 @@
     "PrHygiene-Title": {
       "title": "Pull request title",
       "checks": "Checks the trimmed pull request title against `prHygiene.title`: a minimum length and, when set, a pattern.",
-      "fix": "Edit the title so it is long enough and matches the pattern your policy sets.",
+      "fix": "Edit the title so it is long enough and matches the pattern your policy sets. Where the repository allows it, an approver, a code owner or a listed person can instead override the title check for one commit with `/eip override`.",
       "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
       "suppress": "PrHygiene-Title"
     },
@@ -167,7 +167,7 @@
     "PrHygiene-Description": {
       "title": "Pull request description",
       "checks": "Checks the pull request description against `prHygiene.description`: not empty, a minimum length, the required lines and, when `template.enabled` is on, the required sections of the pull request template. HTML comments are removed first.",
-      "fix": "Fill in the description, including every line your policy requires.",
+      "fix": "Fill in the description, including every line your policy requires. Where the repository allows it, an approver, a code owner or a listed person can instead override the description check for one commit with `/eip override`.",
       "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
       "suppress": "PrHygiene-Description"
     },
@@ -209,7 +209,7 @@
     "PrHygiene-WorkItem": {
       "title": "Linked work item",
       "checks": "Checks that the pull request title or description references an issue or work item, in a built-in form or one of `prHygiene.linkedWorkItem.patterns`.",
-      "fix": "Reference the issue or work item in the title or the description.",
+      "fix": "Reference the issue or work item in the title or the description. Where the repository allows it, an approver, a code owner or a listed person can instead override the linked-work-item check for one commit with `/eip override`.",
       "doc": "docs/wiki/Policy-cookbook.md#pr-hygiene",
       "suppress": "PrHygiene-WorkItem"
     },
@@ -223,7 +223,7 @@
     "PrHygiene-LinkedIssue": {
       "title": "Linked issue state",
       "checks": "Reads each GitHub issue that the pull request closes (`Closes #123`, `Fixes acme-co/acme-orders-web#123` or an issue URL after a closing keyword) and checks `prHygiene.linkedIssue`: the issue exists, is not a pull request, is open, is in this repository or an allowed one, and carries the required label. An issue that could not be read gives no finding.",
-      "fix": "Fix the closing reference or the issue it names, as the finding says.",
+      "fix": "Fix the closing reference or the issue it names, as the finding says. Where the repository allows it, an approver, a code owner or a listed person can instead override the linked-issue check for one commit with `/eip override`.",
       "doc": "docs/wiki/Policy-cookbook.md#linked-issue-state",
       "suppress": "PrHygiene-LinkedIssue"
     },
@@ -286,14 +286,14 @@
     "PrHygiene-Scope": {
       "title": "Changes outside the declared scope",
       "checks": "Compares the files of the pull request with the areas that its description (a `Scope` section) and the issues it closes (an `Affected areas` field) declare. The areas come from `templates.areas` in the policy; `prHygiene.scope` switches the check on.",
-      "fix": "Follow the finding: add the file's area to the Scope section, or move the change to another pull request.",
+      "fix": "Follow the finding: add the file's area to the Scope section, or move the change to another pull request. Where the repository allows it, an approver, a code owner or a listed person can instead override the scope check for one commit with `/eip override`.",
       "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
       "suppress": "PrHygiene-Scope"
     },
     "PrHygiene-OutOfScope": {
       "title": "File outside the declared scope",
       "checks": "Reports a changed file that is in none of the declared areas and in none of the `prHygiene.scope.alwaysInScope` globs. Deleted files count by their old path and renamed files by their new path. This finding cannot be dismissed with `/eip dismiss`.",
-      "fix": "Add the file's area to the Scope section of the description, or move the change to another pull request. To keep a file out of the check for good, add a glob to `alwaysInScope` or use a policy suppression with an expiry.",
+      "fix": "Add the file's area to the Scope section of the description, or move the change to another pull request. To keep a file out of the check for good, add a glob to `alwaysInScope` or use a policy suppression with an expiry. For one pull request only, an approver or code owner can override the `scope` check with `/eip override`.",
       "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
       "suppress": "PrHygiene-Scope"
     },
@@ -384,7 +384,7 @@
     "EIP-Policy-Lock": {
       "title": "Organisation policy lock",
       "checks": "Reports a repository policy key that the organisation policy locks. The organisation value is used instead.",
-      "fix": "Remove the key from the repository policy, or ask the owner of the organisation policy to unlock it.",
+      "fix": "Remove the key from the repository policy, or ask the owner of the organisation policy to unlock it. This finding cannot be overridden with `/eip override`.",
       "doc": "docs/wiki/Organisation-policy.md#locks",
       "suppress": null
     },

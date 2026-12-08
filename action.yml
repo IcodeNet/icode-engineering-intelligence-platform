@@ -79,6 +79,11 @@ inputs:
     required: false
     default: ""
 
+  org-read-token:
+    description: "Optional token with organisation members read access, for the one-pull-request override (prHygiene.overrides) only: it lets the review find out whether a person is a member of a team that CODEOWNERS names, which the run's own token cannot read. Without it a person who is a code owner only through a team cannot override (recorded as refused with the code team-unresolved). The caller's job needs issues: read and pull-requests: read for the override, and the base commit in its checkout."
+    required: false
+    default: ""
+
 outputs:
   gate-passed:
     description: "true when the Review Host gate passed, false when it failed. Empty when no run-summary.json was written."
@@ -322,6 +327,10 @@ runs:
         # Authorization header of the issues API; they are never logged or written to an artefact.
         EIP_ISSUES_TOKEN: ${{ github.event.pull_request.number != null && github.token || '' }}
         EIP_ISSUES_OTHER_TOKEN: ${{ github.event.pull_request.number != null && inputs.issues-token || '' }}
+        # prHygiene.overrides: the run's own token reads the comments, reviews and permissions (the caller's job needs issues: read and pull-requests: read), and the optional
+        # org-read-token input reads team membership. The host removes both from its environment and uses them only as the Authorization header of GET requests.
+        EIP_OVERRIDE_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.token || '' }}
+        EIP_ORG_READ_TOKEN: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.org-read-token || '' }}
       run: |
         mkdir -p "${EIP_OUTPUT}"
         # truncate PR body to avoid env size limits (first 8K chars)

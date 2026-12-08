@@ -279,6 +279,8 @@ public static class PolicyLoader
             }
             if (AsMap(prHygiene, "scope") is { } scopeMap)
                 Check(scopeMap, "prHygiene.scope.", "requireDeclared", false);
+            if (AsMap(prHygiene, "overrides") is { } overridesMap)
+                Check(overridesMap, "prHygiene.overrides.", "enabled", false);
         }
 
         if (GetSection(root, "plugins") is { } plugins)
@@ -1199,7 +1201,47 @@ public static class PolicyLoader
         if (AsMap(section, "scope") is { } sc && ReadHygieneMode(sc, "prHygiene.scope", warnings) is (true, var scopeMode))
             scope = ReadScopeRule(sc, scopeMode, warnings);
 
-        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Scope = scope, Warnings = warnings };
+        var overrides = AsMap(section, "overrides") is { } ov ? ReadOverridesRule(ov, warnings) : new PrOverridesRule();
+
+        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Scope = scope, Overrides = overrides, Warnings = warnings };
+    }
+
+    /// <summary>
+    /// Reads <c>prHygiene.overrides</c>: <c>enabled</c> (default false), <c>checks</c> (check ids; an entry is matched by <see cref="PrOverrides.CanonicalCheckId"/>, so letter case and invisible
+    /// characters cannot make an unknown name look like a known one, and is stored in its canonical form) and <c>allowedUsers</c> (GitHub logins, at most
+    /// <see cref="PrHygieneLimits.MaxOverrideAllowedUsers"/>). An entry that is not a check id or not a login is a note and is skipped, so a mistake never widens what can be overridden.
+    /// </summary>
+    private static PrOverridesRule ReadOverridesRule(Dictionary<object, object> map, List<string> warnings)
+    {
+        var checks = new List<string>();
+        var rawChecks = GetList(map, "checks") ?? new List<object>();
+        for (var i = 0; i < rawChecks.Count; i++)
+        {
+            var text = rawChecks[i]?.ToString() ?? "";
+            var canonical = PrOverrides.CanonicalCheckId(text);
+            if (canonical == null)
+                warnings.Add($"prHygiene.overrides.checks[{i}]: '{SanitiseForMessage(text)}' is not a pre-merge check id ({string.Join(", ", PrOverrides.CheckIds)}); ignored");
+            else if (!checks.Contains(canonical, StringComparer.Ordinal))
+                checks.Add(canonical);
+        }
+
+        var users = new List<string>();
+        var rawUsers = GetList(map, "allowedUsers") ?? new List<object>();
+        for (var i = 0; i < rawUsers.Count; i++)
+        {
+            if (users.Count >= PrHygieneLimits.MaxOverrideAllowedUsers)
+            {
+                warnings.Add($"prHygiene.overrides.allowedUsers: more than {PrHygieneLimits.MaxOverrideAllowedUsers} logins; the later entries are ignored");
+                break;
+            }
+            var login = rawUsers[i]?.ToString() ?? "";
+            if (PrOverrides.IsLogin(login))
+                users.Add(login);
+            else
+                warnings.Add($"prHygiene.overrides.allowedUsers[{i}]: '{SanitiseForMessage(login)}' is not a GitHub login; ignored");
+        }
+
+        return new PrOverridesRule { Enabled = GetBool(map, "enabled", false), Checks = checks, AllowedUsers = users };
     }
 
     /// <summary>

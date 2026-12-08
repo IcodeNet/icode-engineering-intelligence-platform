@@ -43,6 +43,23 @@ public sealed class PrHygieneSkill : IReviewSkill
         _ => null
     };
 
+    /// <summary>
+    /// The check id (<see cref="PreMergeCheckCodes"/>) of a finding that the PrHygiene check wrote, or null for every other finding: a finding of another plugin, a
+    /// secret, an <c>EIP-Policy-Lock</c> finding or a configuration note belongs to no pre-merge check, so a one-pull-request override never touches it.
+    /// </summary>
+    public static string? CheckIdOfFinding(Finding finding) =>
+        finding.SourcePlugin != null && finding.SourcePlugin != PluginName
+            ? null
+            : finding.Rule switch
+            {
+                TitleRule => PreMergeCheckCodes.TitleId,
+                DescriptionRule => PreMergeCheckCodes.DescriptionId,
+                WorkItemRule => PreMergeCheckCodes.LinkedWorkItemId,
+                LinkedIssueRule => PreMergeCheckCodes.LinkedIssueId,
+                ScopeRule => PreMergeCheckCodes.ScopeId,
+                _ => null
+            };
+
     // The finding ids below are also written as literals in the checks, where the rule catalogue scan of /eip explain reads them; PreMergeChecksTests checks that the two agree.
     /// <summary>Finding id: the title is shorter than <c>prHygiene.title.minLength</c>.</summary>
     public const string TitleTooShortId = "PrHygiene-TitleTooShort";

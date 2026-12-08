@@ -10,6 +10,7 @@ namespace ReviewHost.Tests.Core;
 /// <c>ReviewHost --dry-run-pr-hygiene</c>: the arguments and exit codes, a pass, each failing check, the checks that are "not run", parity with the PrHygiene check
 /// of a real run on the golden cases, the safety of the input files, and that nothing is written.
 /// </summary>
+[Collection("IssueTokenEnvironment")]
 public class PrHygieneDryRunTests : IDisposable
 {
     private readonly string _parent = Path.Combine(Path.GetTempPath(), $"eip-dryrun-{Guid.NewGuid():N}");
@@ -475,4 +476,10 @@ public class PrHygieneDryRunTests : IDisposable
                 Environment.SetEnvironmentVariable(names[i], saved[i]);
         }
     }
+}
+
+/// <summary>Tests that set the issue token variables in the process environment run in one collection that never runs in parallel with another test.</summary>
+[CollectionDefinition("IssueTokenEnvironment", DisableParallelization = true)]
+public sealed class IssueTokenEnvironmentCollection
+{
 }

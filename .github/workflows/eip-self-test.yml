@@ -316,7 +316,7 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.12", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.13", summary["SchemaVersion"]
           # The fixture policy has no templates section, so the template drift record is NotUsed with no files.
           assert summary["Templates"] == {"Status": "NotUsed", "Files": []}, summary["Templates"]
           # The fixture policy leaves report.mergeRisk on, so MergeRisk names one of the five levels for the pull request head commit.
