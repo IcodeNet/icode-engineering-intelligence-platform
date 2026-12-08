@@ -5,6 +5,10 @@ name: EIP Baseline Command (Reusable)
 # branch that adds the decision to the baseline decisions file, and replies on the source pull request with a link. Anyone
 # with read access comments `/eip explain <finding-id>`; this workflow replies with a fixed explanation built from the rule
 # catalogue in EIP and the finding's fields, with no AI.
+# `/eip override <check>@<commit> <reason>` and `/eip override-clear <check>` (docs/eip-commands.md) change nothing in the
+# repository. The check job refuses what it can see without the policy and the confirm job replies once, with the hidden
+# line that the Review Host looks for; the next review run decides the override. The jobs for them have the same permissions
+# as the others (read in check, pull-requests: write in the reply), so the override adds no permission.
 # Opt-in: a caller workflow on `issue_comment` calls it (docs/baseline-decisions.md). Trust boundary:
 #   - `issue_comment` runs in the base repository with its token, so nothing of the pull request is checked out or run;
 #     the only checkout is the EIP scripts at the pinned eip-ref;
@@ -93,6 +97,8 @@ jobs:
       blocks-any-severity: ${{ steps.check.outputs.blocks-any-severity }}
       dismissable: ${{ steps.check.outputs.dismissable }}
       message: ${{ steps.check.outputs.message }}
+      override-check: ${{ steps.check.outputs.override-check }}
+      comment-id: ${{ steps.check.outputs.comment-id }}
 
     steps:
       # The EIP repository at a pinned ref, only for the script. This is not the pull request: nothing of it is checked out.
@@ -118,6 +124,7 @@ jobs:
           EIP_COMMENTER_TYPE: ${{ github.event.comment.user.type }}
           EIP_ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
           EIP_REVIEW_WORKFLOW: ${{ inputs.review-workflow }}
+          EIP_COMMENT_ID: ${{ github.event.comment.id }}
         run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py check
 
   record:
@@ -228,3 +235,36 @@ jobs:
           EIP_DISMISSABLE: ${{ needs.check.outputs.dismissable }}
           EIP_MESSAGE: ${{ needs.check.outputs.message }}
         run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py explain
+
+  confirm-override:
+    name: EIP override confirmation
+    needs: check
+    if: ${{ needs.check.outputs.outcome == 'override' || needs.check.outputs.outcome == 'override-clear' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write   # reply on the source pull request; the reply is the confirmation that the Review Host looks for
+
+    steps:
+      - name: Checkout the EIP script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: IcodeNet/icode-engineering-intelligence-platform
+          ref: ${{ inputs.eip-ref }}
+          path: .eip-repo
+          sparse-checkout: .github/scripts
+          token: ${{ secrets.eip-repo-token || github.token }}
+          persist-credentials: false
+
+      - name: Reply that the override was recorded
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EIP_REPOSITORY: ${{ github.repository }}
+          EIP_PR_NUMBER: ${{ needs.check.outputs.pr }}
+          EIP_VERB: ${{ needs.check.outputs.verb }}
+          EIP_COMMENTER: ${{ needs.check.outputs.login }}
+          EIP_OVERRIDE_CHECK: ${{ needs.check.outputs.override-check }}
+          EIP_COMMENT_ID: ${{ needs.check.outputs.comment-id }}
+          EIP_HEAD_SHA: ${{ needs.check.outputs.head-sha }}
+        run: python3 -I .eip-repo/.github/scripts/eip-baseline-command.py confirm

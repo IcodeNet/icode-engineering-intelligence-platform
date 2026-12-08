@@ -54,11 +54,13 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
         self.assertEqual(WORKFLOW["permissions"], {})
 
     def test_job_permissions_are_least_privilege(self):
-        self.assertEqual(list(JOBS), ["check", "record", "reply-rejected", "explain"])
+        self.assertEqual(list(JOBS), ["check", "record", "reply-rejected", "explain", "confirm-override"])
         self.assertEqual(JOBS["check"]["permissions"], {"actions": "read", "contents": "read", "pull-requests": "read"})
         self.assertEqual(JOBS["record"]["permissions"], {"contents": "write", "pull-requests": "write"})
         self.assertEqual(JOBS["reply-rejected"]["permissions"], {"pull-requests": "write"})
         self.assertEqual(JOBS["explain"]["permissions"], {"pull-requests": "write"})
+        # The override adds no permission: its reply job is as small as the other reply jobs.
+        self.assertEqual(JOBS["confirm-override"]["permissions"], {"pull-requests": "write"})
         writers = [name for name, job in JOBS.items() if job["permissions"].get("contents") == "write"]
         self.assertEqual(writers, ["record"])
 
@@ -88,6 +90,30 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
             self.assertEqual(JOBS["check"]["outputs"][output], f"${{{{ steps.check.outputs.{output} }}}}")
         self.assertEqual(step["env"], expected)
         self.assertNotIn("github.event", str(JOBS["explain"]["steps"]))
+
+    def test_override_confirmation_runs_only_for_an_accepted_override_and_gets_check_outputs_through_env(self):
+        job = JOBS["confirm-override"]
+        self.assertEqual(job["needs"], "check")
+        self.assertEqual(job["if"], "${{ needs.check.outputs.outcome == 'override' || needs.check.outputs.outcome == 'override-clear' }}")
+        step = next(s for s in job["steps"] if "run" in s)
+        self.assertTrue(step["run"].endswith("eip-baseline-command.py confirm"))
+        expected = {"GH_TOKEN": "${{ github.token }}", "EIP_REPOSITORY": "${{ github.repository }}"}
+        for name, output in (("EIP_PR_NUMBER", "pr"), ("EIP_VERB", "verb"), ("EIP_COMMENTER", "login"),
+                             ("EIP_OVERRIDE_CHECK", "override-check"), ("EIP_COMMENT_ID", "comment-id"), ("EIP_HEAD_SHA", "head-sha")):
+            expected[name] = f"${{{{ needs.check.outputs.{output} }}}}"
+            self.assertEqual(JOBS["check"]["outputs"][output], f"${{{{ steps.check.outputs.{output} }}}}")
+        self.assertEqual(step["env"], expected)
+        self.assertNotIn("github.event", str(job["steps"]))
+        # Only the check job reads the comment number from the event; it is a number that GitHub assigns.
+        check = next(s for s in JOBS["check"]["steps"] if "run" in s)
+        self.assertEqual(check["env"]["EIP_COMMENT_ID"], "${{ github.event.comment.id }}")
+
+    def test_the_check_job_stays_read_only_and_no_other_job_gains_write_for_the_override(self):
+        self.assertEqual(JOBS["check"]["permissions"], {"actions": "read", "contents": "read", "pull-requests": "read"})
+        self.assertNotIn("write", str(JOBS["check"]["permissions"]))
+        for name, job in JOBS.items():
+            for permission in job["permissions"]:
+                self.assertIn(permission, ("actions", "contents", "pull-requests"), name)
 
     def test_no_job_level_concurrency_so_no_pending_reply_is_cancelled(self):
         # A shared job-level group keeps one pending job and cancels the others, which would drop replies. The caller's
@@ -129,10 +155,10 @@ class BaselineCommandWorkflowTests(unittest.TestCase):
 
     def test_run_steps_have_no_expressions_and_untrusted_values_reach_scripts_through_env(self):
         runs = [s for s in all_steps() if "run" in s]
-        self.assertEqual(len(runs), 4)
+        self.assertEqual(len(runs), 5)
         for step in runs:
             self.assertNotIn("${{", step["run"])
-            self.assertRegex(step["run"], r"^python3 -I \.eip-repo/\.github/scripts/eip-baseline-command\.py (check|open-pr|reply|explain)$")
+            self.assertRegex(step["run"], r"^python3 -I \.eip-repo/\.github/scripts/eip-baseline-command\.py (check|open-pr|reply|explain|confirm)$")
             self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
         check = next(s for s in JOBS["check"]["steps"] if "run" in s)
         self.assertEqual(check["env"]["EIP_COMMENT_BODY"], "${{ github.event.comment.body }}")

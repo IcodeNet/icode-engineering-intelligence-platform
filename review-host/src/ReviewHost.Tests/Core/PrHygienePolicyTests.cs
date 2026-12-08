@@ -187,4 +187,62 @@ public class PrHygienePolicyTests : IDisposable
     {
         Assert.False(WorkItemReferences.HasBuiltInReference(text));
     }
+
+    [Fact]
+    public void Overrides_AreOffByDefault_WithNoChecksAndNoUsers()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  title: { enabled: true }\n"));
+        Assert.False(config.Overrides.Enabled);
+        Assert.Empty(config.Overrides.Checks);
+        Assert.Empty(config.Overrides.AllowedUsers);
+        Assert.Empty(config.Warnings);
+    }
+
+    [Fact]
+    public void Overrides_ReadTheChecksInCanonicalForm_WithoutDuplicates_AndTheAllowedUsers()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("""
+            prHygiene:
+              overrides:
+                enabled: true
+                checks: [Scope, "SC\u200BOPE", linked_work_item, linkedIssue, TITLE]
+                allowedUsers: [rita-reviewer, Ada_Admin]
+            """));
+        Assert.True(config.Overrides.Enabled);
+        Assert.Equal(["scope", "linked-work-item", "linked-issue", "title"], config.Overrides.Checks);
+        Assert.Equal(["rita-reviewer", "Ada_Admin"], config.Overrides.AllowedUsers);
+        Assert.Empty(config.Warnings);
+    }
+
+    [Fact]
+    public void Overrides_NeverListACheckThatIsNotOneOfTheFive_AndSayWhy()
+    {
+        var config = PolicyLoader.LoadPrHygiene(Policy("""
+            prHygiene:
+              overrides:
+                enabled: true
+                checks: [secrets, SecretScan, EIP-Policy-Lock, "*", all, scope]
+            """));
+        Assert.Equal(["scope"], config.Overrides.Checks);
+        Assert.Equal(5, config.Warnings.Count(w => w.Contains("is not a pre-merge check id", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Overrides_SkipALoginThatIsNotOne_AndCapTheList()
+    {
+        var logins = string.Join(", ", Enumerable.Range(0, PrHygieneLimits.MaxOverrideAllowedUsers + 3).Select(i => $"user-{i}"));
+        var config = PolicyLoader.LoadPrHygiene(Policy($"prHygiene:\n  overrides:\n    enabled: true\n    allowedUsers: [\"not a login\", {logins}]\n"));
+        Assert.Equal(PrHygieneLimits.MaxOverrideAllowedUsers, config.Overrides.AllowedUsers.Count);
+        Assert.DoesNotContain("not a login", config.Overrides.AllowedUsers);
+        Assert.Contains(config.Warnings, w => w.Contains("is not a GitHub login", StringComparison.Ordinal));
+        Assert.Contains(config.Warnings, w => w.Contains("more than", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Overrides_WarnAboutABooleanSpelling_AndStayOffWhenItIsNotOne()
+    {
+        var path = Policy("prHygiene:\n  overrides:\n    enabled: maybe\n    checks: [scope]\n");
+        Assert.False(PolicyLoader.LoadPrHygiene(path).Overrides.Enabled);
+        Assert.Contains(PolicyLoader.GetBooleanWarnings(path), w => w.Contains("prHygiene.overrides.enabled", StringComparison.Ordinal));
+    }
 }

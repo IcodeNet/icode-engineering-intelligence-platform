@@ -395,7 +395,7 @@ public class TemplatesDriftTests : IDisposable
         var bare = RunSummaryWriter.Build(Array.Empty<Finding>(), null, gatePassed: true);
         var record = DashboardRecordWriter.Build(run, Array.Empty<Finding>(), advisory: false, includeDetails: false);
 
-        Assert.Equal("1.12", run.SchemaVersion);
+        Assert.Equal("1.13", run.SchemaVersion);
         Assert.Equal(TemplateDriftStatus.NotUsed, bare.Templates!.Status);
         Assert.Equal("1.2", record.SchemaVersion);
         Assert.Equal(TemplateDriftStatus.Missing, record.Templates!.Status);

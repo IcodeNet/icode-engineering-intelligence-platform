@@ -12,6 +12,8 @@ A fourth command, `/eip fix [<finding-id> ...]`, asks an AI model to propose fix
 
 A fifth command, `/eip recheck`, runs the review again for the pull request's current head commit, so an edited description or linked issue is reviewed without a new commit. It also runs through its own opt-in workflow, `.github/workflows/eip-recheck-command.yml`, because starting a run again needs the `actions: write` permission, which none of the other command workflows have; see [Run the review again with `/eip recheck`](#run-the-review-again-with-eip-recheck).
 
+A sixth pair of commands, `/eip override <check>@<commit> <reason>` and `/eip override-clear <check>`, lets a person with authority treat one pre-merge check as passed for one pull request, on one commit. They go through the same workflow as the three commands above, with no new permission; see [Override a check for one pull request](#override-a-check-for-one-pull-request).
+
 The finding id is the finding's v2 fingerprint, 32 lower-case hexadecimal characters: the `Id` column of the findings table in the sticky pull request comment, `Finding id:` in `report.md` and `fingerprintV2` in `findings.json`. A comment holds one command, alone on one line. One more form is read, only to be refused: `/eip dismiss <id> <reason>` where the id is the name of the out-of-scope finding (`PrHygiene-OutOfScope`) instead of a fingerprint; see [Findings that cannot be dismissed](#findings-that-cannot-be-dismissed). A dismissal covers the finding's rule and normalised message in its file, not one line; see [What one dismissal covers](baseline-decisions.md#what-one-dismissal-covers).
 
 ## Findings that cannot be dismissed
@@ -201,6 +203,43 @@ Each reply also links back to this section. The [troubleshooting page](wiki/Trou
 - An edit of the title or description starts a new run when the caller lists `edited` in its `pull_request` types ([workflow template](workflow-template.yml)); `/eip recheck` is for a caller that does not, and for a change in a linked issue, which starts no run.
 - "Re-run all jobs" on the review run in the Actions tab does the same as the command, for a person who has the permission to use it.
 
+## Override a check for one pull request
+
+```text
+/eip override scope@1a2b3c4d5e6f The change to docs/ was agreed in the design review
+/eip override-clear scope
+```
+
+`/eip override <check>@<commit> <reason>` tells EIP to treat one [pre-merge check](wiki/Policy-cookbook.md#pre-merge-checks) as passed for **this pull request, on that commit only**. It is for the rare case where the rule is right in general and wrong here. The policy decides whether it can be used at all: `prHygiene.overrides.enabled` is false until the repository turns it on, and only the checks it lists can be overridden ([Override a check for one pull request](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request) shows the keys).
+
+- **The check** is one of `title`, `description`, `linked-work-item`, `linked-issue` or `scope`. Capital letters, underscores and invisible characters in the name are ignored, so `Scope` and `linked_work_item` work, but nothing else does: a secret finding, a finding of `Blocker` severity and a finding of the organisation lock (`EIP-Policy-Lock`) are not checks and can never be overridden.
+- **The commit** is the head commit you looked at: the first 12 to 40 characters of its SHA (the commit's identifier), written after the check with an `@`. It must be the head of the pull request when you comment, or EIP refuses it (`not-head`). A short commit of fewer than 12 characters is refused, because a short one could be matched by trying commits until one fits. A new push ends the override: look at the new changes and comment again with the new commit.
+- **The reason** is required, 10 to 300 characters of plain words. It stays in your comment: EIP does not copy it into the report, the table or the records. Characters that could make a link, a mention or a command are replaced by spaces if EIP ever repeats it.
+- **Who.** The command workflow accepts a person with write, maintain or admin permission who did not open the pull request, on a pull request from a branch of this repository, and replies once. The review run then checks the person again against the policy, because only the review run reads it (the commit is read from the pull request on a merge queue run too): the person must also have an approving review of this commit, or be a code owner of a changed file, or be listed in `prHygiene.overrides.allowedUsers`. A bot is ignored, a person with less permission gets no reply (as for `/eip dismiss`), and the author is refused.
+- **Take it back.** `/eip override-clear <check>` from anyone with write access who did not open the pull request ends the override of that check on every commit. It needs no approval, so a withdrawn approval cannot bring a cleared override back.
+
+The command **starts no review run**. A review run is what decides, and a push would end the override anyway. The override takes effect in the next review run of the same commit, started in one of three ways:
+
+1. **Edit the title or the description** of the pull request, when the caller's `pull_request` types include `edited` ([workflow template](workflow-template.yml)).
+2. **Comment `/eip recheck`**, when the repository has added the opt-in recheck workflow ([above](#run-the-review-again-with-eip-recheck)).
+3. **Choose "Re-run all jobs"** on the review run in the Actions tab.
+
+When the command is accepted, EIP replies with the short commit, for example "EIP recorded the override of the `scope` check for commit `1a2b3c4d5e6f`", and a hidden line that holds the check, the comment number and the full commit. The review run looks for that line: an override without the reply of the command workflow (the `github-actions[bot]` account, never edited, newer than the command) is refused with `no-confirmation`. A refused command gets a reply that says why:
+
+| Reply says | What happened | What to do |
+|------------|---------------|------------|
+| the author of a pull request cannot override its checks | The commenter opened the pull request | Ask a reviewer |
+| that commit is not the pull request's current head commit | A push happened, or the commit is wrong | Look at the new changes, then comment again with the new head commit |
+| write the command as `/eip override <check>@<commit> <reason>` | The commit is missing, shorter than 12 characters or not hexadecimal | Copy the first 12 characters of the head commit |
+| the check must be one of `title`, `description`, `linked-work-item`, `linked-issue` or `scope` | The name is not one of the five | Use one of the five names |
+| `/eip override` needs a reason of 10 to 300 characters | No reason, or one that is too short, too long or unreadable | Write the reason in plain words |
+| overrides never apply to a pull request from a fork | The pull request comes from a fork | Fix the check, or ask a maintainer |
+| the pull request is not open | It is closed or merged | Nothing to do |
+
+The run's result is in `run-summary.json` as [`Overrides`](artefact-schemas.md#overrides), with a reason code for every refusal, and the Pre-merge checks table shows `pass (overridden)`.
+
+**What the workflow can and cannot do.** The `check` job only reads (the same read permissions as before). The reply job has `pull-requests: write` only. Nothing of the pull request is checked out or run, and nothing from the comment reaches a command line: the check name is one of five fixed ids, the numbers and the commit are matched to their forms again in the reply job, and the reason is not repeated. Any other workflow of the repository that posts user text with the run's own token also posts as `github-actions[bot]`; see the [residual risk](wiki/Policy-cookbook.md#override-a-check-for-one-pull-request).
+
 ## Verification
 
-`test_eip_explain_command.py` covers the parser, the read permission gate, the lookup, fork refusal, the reduction of a finding to safe values, the reply template with hostile evidence, the rejected replies and rule coverage. `test_baseline_command_workflow.py` covers the explain job's permissions and inputs. `test_eip_recheck_command.py` covers the recheck command (a refused commenter, a fork, the wrong commit, no run, a run in progress, a run older than 30 days, success and the second read before the rerun), `test_recheck_command_workflow.py` the workflow's permissions and the caller template (which must equal the one on this page), and `test_eip_current_pr_text.py` the rerun step of the review workflow. The command has not run live yet; see [Verification status](verification-status.md).
+`test_eip_explain_command.py` covers the parser, the read permission gate, the lookup, fork refusal, the reduction of a finding to safe values, the reply template with hostile evidence, the rejected replies and rule coverage. `test_eip_override_command.py` covers the override and clear commands (the parser, the check name folding, the commit rule, every refusal, the confirmation and its hidden line, and that the check job writes nothing). `test_baseline_command_workflow.py` covers the explain job's permissions and inputs. `test_eip_recheck_command.py` covers the recheck command (a refused commenter, a fork, the wrong commit, no run, a run in progress, a run older than 30 days, success and the second read before the rerun), `test_recheck_command_workflow.py` the workflow's permissions and the caller template (which must equal the one on this page), and `test_eip_current_pr_text.py` the rerun step of the review workflow. The command has not run live yet; see [Verification status](verification-status.md).

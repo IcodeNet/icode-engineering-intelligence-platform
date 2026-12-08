@@ -415,6 +415,16 @@
             "severity": {"type": "string", "description": "Info, Minor, Major or Blocker (case-insensitive). Default Minor."}
           },
           "additionalProperties": false
+        },
+        "overrides": {
+          "description": "The one-pull-request override: a person comments /eip override <check-id>@<commit> <reason> and the next review run of that commit treats that one check as passed (its findings are suppressed with SuppressionSource override). The comment names the pull request's head commit (at least 12 hexadecimal characters), so a new push ends it. Only the author-independent people named below can use it: someone whose newest review of the pull request approves the head commit, a code owner of a changed file by CODEOWNERS at the base commit, or a login in allowedUsers; each must also have write access, and never the pull request's author. Never applies to a fork pull request, a check whose mode is off, a check that is not listed in checks, or a check with a secret or Blocker finding. Off by default. Read from the base commit by default (policy-source base), so a pull request cannot switch it on for itself; with policy-source head the pull request controls it.",
+          "type": "object",
+          "properties": {
+            "enabled": {"type": ["boolean", "integer", "string"], "description": "true: allow /eip override for this repository. Default false."},
+            "checks": {"type": "array", "items": {"type": "string"}, "description": "The check ids that can be overridden: title, description, linked-work-item, linked-issue and scope (letter case, hyphens and invisible characters are ignored; an entry that is none of the five is ignored with a note). An empty list, the default, allows none."},
+            "allowedUsers": {"type": "array", "items": {"type": "string"}, "description": "GitHub logins that may override besides approvers and code owners, at most 20. Each must also have write access."}
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

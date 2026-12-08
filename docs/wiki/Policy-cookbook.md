@@ -1136,7 +1136,7 @@ report:
 
 | Result | When |
 |--------|------|
-| `pass` | The rule ran and reported nothing. |
+| `pass` | The rule ran and reported nothing, or a person [overrode the check](#override-a-check-for-one-pull-request) for this commit (the row then shows `pass (overridden)`). |
 | `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only), and either the rule is in `error` mode or the finding is not exempt under `gate.newFindingsOnly` and its severity is at or above `gate.failThreshold`. |
 | `warning` | The rule reported a problem that does not block the merge: the rule is in `warning` mode, the finding is below the threshold, the gate or the plugin is advisory only, or the finding is suppressed. |
 | `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). For `Changes in scope` also when the policy defines no areas or the pull request declares no scope, and the check raised no finding ([Changes in scope](#changes-in-scope)). |
@@ -1152,6 +1152,55 @@ report:
   checkRuns:
     enabled: true   # default false; recorded in run-summary.json
 ```
+
+### Override a check for one pull request
+
+Sometimes a rule is right in general and wrong for one pull request: a file is outside the declared scope on purpose, or a linked issue cannot exist. An **override** lets a person with authority say so, once, for one check, on one commit. The check's findings are then treated as suppressed, and the row of the [Pre-merge checks](#pre-merge-checks) table shows `pass (overridden)`. Overrides are off until the policy turns them on:
+
+```yaml
+prHygiene:
+  overrides:
+    enabled: false        # default false; true allows /eip override for this repository
+    checks: [scope]       # which checks can be overridden: any of title, description, linked-work-item, linked-issue, scope
+    allowedUsers: []      # GitHub logins that may override besides approvers and code owners; at most 20
+```
+
+A person comments on the pull request, naming the check, the commit they looked at (at least 12 hexadecimal characters of it, or all 40) and a reason of 10 to 300 characters:
+
+```text
+/eip override scope@1a2b3c4d5e6f The change to docs/ was agreed in the design review
+```
+
+- **Who may.** A person who has write access to the repository **and** is one of: someone whose newest review is an approval of the current head commit; a code owner of a changed file, by `CODEOWNERS` as it is at the base commit; or a login in `allowedUsers`. Never the person who opened the pull request. Write access is checked on top of the others because anybody can leave an approving review on a public repository.
+- **How code owners are read.** The way GitHub reads `CODEOWNERS`: the last rule that matches a file wins; a rule with no owner clears ownership; a pattern without a slash (`*.js`) matches at any depth; a directory (`docs/`) matches everything below it; `*` stays in one folder and `**` crosses folders; capital letters matter; and a name after an inline `#` comment is not an owner. If a line uses something GitHub does not support (a `!` negation, a `[ ]` range, a backslash) or an owner that is not `@user`, `@org/team` or an email, EIP cannot be sure who owns what, so nobody counts as a code owner and the other two routes still work.
+- **Teams in `CODEOWNERS`.** The run's own token cannot read who is in a team. A person who is a code owner only through a team can override only when the caller passes the optional `org-read-token` secret ([Cross-repo consumption](../cross-repo-consumption.md)); without it the override is refused with `team-unresolved`.
+- **One commit only.** The override names a commit, and it counts only while that commit is still the head of the pull request. Any new push ends it: comment again with the new commit. The comment must not be edited after it is posted.
+- **Which checks.** Only the five pre-merge checks, and only the ones listed in `checks` and not in `mode: off`. Spelling does not matter (`Scope`, `SCOPE` and `linked_work_item` are read as the checks they look like), but a name that is not one of the five is refused. A secret finding, a finding of `Blocker` severity and an `EIP-Policy-Lock` finding (a repository policy that changes a setting the organisation policy locks, including under `lockViolation: block`) are **never** overridden: they are not among the five checks, and a check that has an active Blocker or secret finding keeps all its findings.
+- **Pull requests from forks.** Never. The override is recorded as refused with `fork`.
+- **Take it back.** `/eip override-clear <check>` from anyone with write access who did not open the pull request ends the override of that check on every commit (it needs no approval, so a withdrawn approval cannot bring a cleared override back). It counts even when the run cannot read that person's permission, because it only makes the run stricter.
+- **Never unattended.** A pull request with an override has merge risk `Moderate` at least (the reason `check-overridden`), so the [auto-merge recipe](Adoption-2-Enforce.md), which merges only at `Minimal` or `Low`, never merges it on its own: a person decided that the check may pass, and a person should look at the merge.
+- **Merge queue.** On a merge queue run EIP reads only the pull request number from the queue's branch name and judges the override against the head commit of that pull request, read from GitHub. The commit at the end of the branch name is the queue's own and is not the one you looked at.
+- **The reason** stays in the comment. It is not copied into the report, the table or the records, which hold only the person, the check, the commit and a link to the comment.
+
+The command itself does not start a review, because a review run is what decides. The override takes effect in the next review run of the same commit, which one of these starts:
+
+1. **Edit the title or the description** of the pull request, when the caller's workflow lists `edited` in its `pull_request` types (it does in [the workflow template](../workflow-template.yml)).
+2. **Comment `/eip recheck`**, when the repository has added the opt-in [recheck workflow](../eip-commands.md#run-the-review-again-with-eip-recheck).
+3. **Choose "Re-run all jobs"** on the review run in the Actions tab.
+
+The override applies only when the run itself checks the comment again: its author, the commit, that it was not edited, and a confirmation that the command workflow posts under `github-actions[bot]` after it accepted the comment. If the command workflow is not installed, the override is refused with `no-confirmation`. Every override, applied or refused, is listed in `run-summary.json` as `Overrides` ([Overrides](../artefact-schemas.md#overrides)), and the merge risk line says "The scope check was overridden by rita-reviewer". If GitHub cannot be read, no override is applied and the limit is listed under Analysis limits, so a check in `error` mode keeps blocking.
+
+**Limits to know about.** The override is bound to the head commit and nothing else: an override of `title`, `description` or `linked-issue` stays in force after the pull request's title or description is edited, because an edit makes no new commit (remove it with `/eip override-clear` if the text changes). Only the person who opened the pull request is excluded, not the person who pushed the last commit, so an approver or code owner who also pushed to the branch can override. A pull request author who has write access can edit or delete someone else's `/eip override-clear` comment, which brings the override back; the edit shows in the comment's history. The run reads the comments, reviews and permissions within 30 seconds in all, reads the first 1,000 comments, oldest first (more than that and no override is applied, because a later clear may be unseen) and 500 reviews (more and no approval counts), judges the newest 5 override commands of each person and the newest 50 in all, and ignores a confirmation longer than 4,000 characters.
+
+**Residual risk.** Any other workflow of the repository that posts text a user wrote, using the run's own token, posts as `github-actions[bot]` too. Such a workflow could be used to forge the confirmation of a real override that the command workflow refused. It cannot create an override that no allowed person wrote, nor move one to another commit. Keep such workflows from echoing user text, and protect `.github/workflows/**` with a push ruleset. With `policy-source: head` the policy comes from the pull request, so its author could turn overrides on for it: keep `policy-source: base` (the default).
+
+| Refusal code | Meaning |
+|--------------|---------|
+| `not-approver`, `no-write-access`, `is-author`, `team-unresolved` | The person may not override. |
+| `not-overridable`, `check-off` | The check is not in `checks`, is not one of the five, has a Blocker or secret finding, or is off. |
+| `comments-capped` | The pull request has over 1,000 comments, so no override is applied. |
+| `bad-commit`, `stale-head` | The commit is not 12 to 40 hexadecimal characters, or is not the head any more. |
+| `edited`, `no-confirmation`, `fork`, `cleared` | The comment was edited, was not confirmed, comes from a fork, or was cleared. |
 
 ## Merge risk
 
@@ -1169,7 +1218,7 @@ The level is the highest that any rule gives. Each rule that applies adds its re
 |-------|---------------|--------------------|
 | Critical | Do not merge | An active secret finding; an active `Blocker` finding; an active `EIP-Policy-Lock` finding, which the run adds only when the organisation policy sets `lockViolation: block` and the repository policy changes a locked key ([What a violation causes](Organisation-policy.md#what-a-violation-causes)); a gating run that fails for a policy reason that is not a finding: the repository policy file was refused, the organisation policy could not be used, or a lock violation under `lockViolation: block` |
 | High | Merge only after a careful review | PR risk tier `High`; an active finding that blocks the gate; a pre-merge check that failed; a gate that fails for any other reason, so the level never says less than the gate |
-| Moderate | A normal review is needed | PR risk tier `Medium`; an active `Major` finding that does not block the gate; a pre-merge check that gave a warning for a finding that is not suppressed; a pre-merge check that is on but did not run, because it checked nothing |
+| Moderate | A normal review is needed | A pre-merge check that a person [overrode](#override-a-check-for-one-pull-request) (`check-overridden`); PR risk tier `Medium`; an active `Major` finding that does not block the gate; a pre-merge check that gave a warning for a finding that is not suppressed; a pre-merge check that is on but did not run, because it checked nothing |
 | Low | A light review is enough | Active `Minor` findings |
 | Minimal | Nothing found | None of the above: PR risk tier `Low` (or not measured), no active finding above `Info`, and every pre-merge check passed or is off |
 

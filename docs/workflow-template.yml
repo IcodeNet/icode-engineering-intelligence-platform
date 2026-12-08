@@ -87,6 +87,9 @@ jobs:
     #   # Linked issue state (prHygiene.linkedIssue) for issues in other private repositories: a token with Issues: read on them.
     #   # The run's own token already reads this repository's issues.
     #   issues-token: ${{ secrets.EIP_ISSUES_READ_TOKEN }}
+    #   # One-pull-request override (prHygiene.overrides): a token with Members: read on the organisation, only so that a code owner
+    #   # who is named through a team in CODEOWNERS can override. Without it that person cannot; everyone else is unaffected.
+    #   org-read-token: ${{ secrets.EIP_ORG_READ_TOKEN }}
     #   openai-api-key: ${{ secrets.OPENAI_API_KEY }}
 
   # Optional. Merge automatically only at low merge risk (docs/wiki/Adoption-2-Enforce.md, "Merge automatically only at low risk").
