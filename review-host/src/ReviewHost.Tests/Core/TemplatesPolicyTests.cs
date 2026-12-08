@@ -255,14 +255,59 @@ public class TemplatesPolicyTests : IDisposable
     }
 
     [Theory]
-    [InlineData(".github/pull_request_template.md")]
-    [InlineData("docs/pull_request_template.md")]
-    [InlineData("pull_request_template.md")]
-    [InlineData("./.GITHUB/PULL_REQUEST_TEMPLATE.md")]
-    public void PullRequestPath_AtAPlaceGitHubReads_IsKept(string path)
+    [InlineData(".github/pull_request_template.md", ".github/pull_request_template.md", ".github/pull_request_template.md")]
+    [InlineData("docs/pull_request_template.md", "docs/pull_request_template.md", "docs/pull_request_template.md")]
+    [InlineData("pull_request_template.md", "pull_request_template.md", "pull_request_template.md")]
+    [InlineData("./.GITHUB/PULL_REQUEST_TEMPLATE.md", ".GITHUB/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md")]
+    [InlineData("Docs/Pull_Request_Template.md", "Docs/Pull_Request_Template.md", "docs/pull_request_template.md")]
+    [InlineData("PULL_REQUEST_TEMPLATE.md", "PULL_REQUEST_TEMPLATE.md", "pull_request_template.md")]
+    public void PullRequestPath_AtAPlaceGitHubReads_KeepsThePolicySpelling_AndWritesTheCanonicalOne(string path, string read, string written)
     {
+        // git matches paths with letter case, so a repository's own template is read at the policy's spelling; EIP writes GitHub's spelling.
         Assert.Null(TemplatePaths.CheckPullRequestPath(path, out var cleaned));
+        Assert.Equal(read, cleaned);
         Assert.True(TemplatePaths.IsPullRequestLocation(cleaned));
+        Assert.Equal(written, TemplatePaths.CanonicalPullRequestPath(cleaned));
+    }
+
+    [Theory]
+    [InlineData(".github/pull_reque\u017Ft_template.md")] // the long s, which upper-cases to S
+    [InlineData(".g\u0131thub/pull_request_template.md")] // the dotless i
+    [InlineData(".github/pull_request_template.m\u212A")] // the Kelvin sign, which lower-cases to k
+    public void PullRequestPath_WithALookalikeLetter_IsRefused(string path)
+    {
+        Assert.StartsWith("it holds a character outside ASCII", TemplatePaths.CheckPullRequestPath(path, out var cleaned), StringComparison.Ordinal);
+        Assert.Equal("", cleaned);
+    }
+
+    [Theory]
+    [InlineData(".github/issue_template", ".github/ISSUE_TEMPLATE")]
+    [InlineData(".GITHUB/Issue_Template", ".github/ISSUE_TEMPLATE")]
+    [InlineData("./.github/ISSUE_TEMPLATE", ".github/ISSUE_TEMPLATE")]
+    public void IssueFormsDirectory_IsKept_InTheCanonicalSpelling(string path, string expected)
+    {
+        Assert.Null(TemplatePaths.CheckIssueFormsDirectory(path, out var cleaned));
+        Assert.Equal(expected, cleaned);
+    }
+
+    [Fact]
+    public void IssueFormsDirectory_WithALookalikeLetter_IsRefused()
+    {
+        Assert.StartsWith("it holds a character outside ASCII", TemplatePaths.CheckIssueFormsDirectory(".github/\u0131ssue_template", out var cleaned), StringComparison.Ordinal);
+        Assert.Equal("", cleaned);
+    }
+
+    [Fact]
+    public void PolicyPaths_InAnotherLetterCase_AreRenderedAtTheCanonicalPaths()
+    {
+        var config = Load("templates:\n  pullRequest:\n    path: .GITHUB/PULL_REQUEST_TEMPLATE.md\n  issueForms:\n    enabled: true\n    directory: .GitHub/issue_template\n");
+
+        Assert.Empty(config.Warnings);
+        Assert.Equal(".GITHUB/PULL_REQUEST_TEMPLATE.md", config.PullRequest.Path);
+        Assert.Equal(".github/ISSUE_TEMPLATE", config.IssueForms.Directory);
+        Assert.Equal(
+            new[] { ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/feature.yml", ".github/ISSUE_TEMPLATE/chore.yml" },
+            TemplateRenderer.Render(config).Select(f => f.Path));
     }
 
     [Theory]
@@ -350,6 +395,30 @@ public class TemplatesPolicyTests : IDisposable
         Assert.All(config.PullRequest.Sections.Take(5), s => Assert.Null(s.Placeholder));
         Assert.Equal(new[] { "Reviewed" }, config.PullRequest.Sections[0].Checkboxes);
         Assert.Equal("Text that only mentions # and - [ ] later", config.PullRequest.Sections[5].Placeholder);
+    }
+
+    [Theory]
+    [InlineData("<pre>")]
+    [InlineData("<script>alert(1)</script>")]
+    [InlineData("<details><summary>More</summary>")]
+    [InlineData("1. [ ] Numbered checkbox")]
+    [InlineData("2) [x] Numbered and ticked")]
+    [InlineData("10.[ ] No space")]
+    public void Placeholder_ThatOpensAnHtmlBlock_OrANumberedCheckbox_IsRefused(string placeholder)
+    {
+        var config = Load($"templates:\n  pullRequest:\n    sections:\n      - heading: Testing\n        placeholder: '{placeholder}'\n");
+
+        Assert.Null(Assert.Single(config.PullRequest.Sections).Placeholder);
+        Assert.Contains("templates.pullRequest.sections[0].placeholder: starts with '#', a code fence (``` or ~~~), '<' (an HTML block such as <pre>) or a checkbox ('- [ ]' or '1. [ ]'), so it would change the template's structure instead of being example text; ignored", config.Warnings);
+    }
+
+    [Theory]
+    [InlineData("1. Run the tests")]
+    [InlineData("Compare a < b in the text")]
+    [InlineData("Step 1. [ ] later in the line")]
+    public void Placeholder_ThatOnlyMentionsTheMarksLater_IsKept(string placeholder)
+    {
+        Assert.False(TemplatesPolicyLoader.StartsABlock(placeholder));
     }
 
     // --- Area names ---

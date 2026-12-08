@@ -69,8 +69,9 @@ ReviewHost --render-templates <dir> [--policy <path>] [--org-policy <path>]
 - `.github/ISSUE_TEMPLATE/bug.yml`, `feature.yml` and `chore.yml` (or `templates.issueForms.directory` and `templates.issueForms.forms`), only when `templates.issueForms.enabled` is true. These are GitHub issue forms: YAML files that GitHub shows as a web form.
 
 ```bash
-ReviewHost --render-templates /tmp/eip-templates
-cp -R /tmp/eip-templates/.github .   # then commit on a branch and open a pull request
+dir=$(mktemp -d)   # a new, empty folder for the rendered files
+ReviewHost --render-templates "$dir"
+cp -R "$dir"/. .   # every rendered file, also a template at docs/ or the root; then commit on a branch and open a pull request
 ```
 
 The output is deterministic: the same policy always gives the same bytes (UTF-8 without a byte order mark, line feeds, one line feed at the end), and each file starts with a comment that says EIP wrote it. Every file is checked before the first is written, and the command stops with exit 1 and writes nothing when:

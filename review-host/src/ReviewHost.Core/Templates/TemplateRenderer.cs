@@ -26,14 +26,15 @@ public static class TemplateRenderer
     public const string AffectedAreasId = "affected-areas";
 
     /// <summary>
-    /// The files to write, in a fixed order: the pull request template when the source is <c>policy</c> and its path was not refused, then the issue forms when
+    /// The files to write, in a fixed order: the pull request template when the source is <c>policy</c> and its path was not refused (at
+    /// <see cref="TemplatePaths.CanonicalPullRequestPath"/>, so a policy path in another letter case is written in GitHub's spelling), then the issue forms when
     /// <c>templates.issueForms.enabled</c> is true and the directory was not refused. With <c>source: repo-file</c> the repository's file is its own, so it is never written.
     /// </summary>
     public static IReadOnlyList<RenderedTemplateFile> Render(TemplatesConfig config)
     {
         var files = new List<RenderedTemplateFile>();
         if (config.PullRequest.Source == TemplateSource.Policy && config.PullRequest.Path != null)
-            files.Add(new RenderedTemplateFile(config.PullRequest.Path, RenderPullRequestTemplate(config.PullRequest.Sections)));
+            files.Add(new RenderedTemplateFile(TemplatePaths.CanonicalPullRequestPath(config.PullRequest.Path), RenderPullRequestTemplate(config.PullRequest.Sections)));
         if (config.IssueForms.Enabled && config.IssueForms.Directory != null)
             foreach (var form in config.IssueForms.Forms)
                 files.Add(new RenderedTemplateFile($"{config.IssueForms.Directory}/{form}.yml", RenderIssueForm(form, config.Areas)));

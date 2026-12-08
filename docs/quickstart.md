@@ -127,8 +127,9 @@ The finding is `Minor`, so it is advisory under the default policy and the enfor
 To give the repository a pull request template and issue forms (bug, feature and chore) that match the policy, describe them in the [`templates`](wiki/Policy-cookbook.md#templates) section and write the files; EIP never pushes them itself, so add them to a pull request:
 
 ```bash
-ReviewHost --render-templates /tmp/eip-templates   # .github/pull_request_template.md, and the issue forms when templates.issueForms.enabled is true
-cp -R /tmp/eip-templates/.github .
+dir=$(mktemp -d)   # a new, empty folder for the rendered files
+ReviewHost --render-templates "$dir"   # .github/pull_request_template.md, and the issue forms when templates.issueForms.enabled is true
+cp -R "$dir"/. .   # copies every rendered file, also a template written to docs/ or the repository root
 ```
 
 A repository without the policy file on its base branch is normal for this first pull request: an advisory run reads the policy from the pull request and logs a notice. Once the pull request merges, the base branch holds the policy and later runs read it from there ([Policy location and overlay](cross-repo-consumption.md#8-policy-location-and-overlay)).
