@@ -139,7 +139,7 @@ Built-in checks:
 * PR risk dimensions (size, complexity, blast radius, test impact and more)
 * Cross-repo boundaries
 * Work-item linkage and incident correlation (advisory)
-* Pre-merge checks on the pull request: title, description, linked work item, linked issue state and changes in scope, each `off`, `warning` or `error`, with a merge risk line (one of five levels from Minimal to Critical, saying how careful the merge should be, from the PR risk tier, the findings and these checks) and template drift (a warning when the repository's templates differ from the policy's); see [Pre-merge checks](docs/wiki/Policy-cookbook.md#pre-merge-checks)
+* Pre-merge checks on the pull request: title, description, linked work item, linked issue state and changes in scope, each `off`, `warning` or `error`, with a merge risk line (one of five levels from Minimal to Critical, saying how careful the merge should be, from the PR risk tier, the findings and these checks) and template drift (whether the repository's pull request template and issue forms match the policy's, shown as an Info note that never blocks a merge); see [Pre-merge checks](docs/wiki/Policy-cookbook.md#pre-merge-checks)
 * AI code review (advisory only, never gates)
 
 ### 3. Policy engine
