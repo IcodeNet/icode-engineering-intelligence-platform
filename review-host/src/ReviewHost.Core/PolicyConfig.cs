@@ -427,7 +427,7 @@ public sealed record BusinessContextConfig
     public bool WorkItemLinkCheckEnabled { get; init; } = true;
     /// <summary>When true and no work item ref found in PR title/body, emit advisory finding.</summary>
     public bool WorkItemRequireRef { get; init; }
-    /// <summary>Optional base URL for work item links (e.g. Azure DevOps org/project). When empty, only presence/absence of refs is checked.</summary>
+    /// <summary>Reserved base URL for work item links (for example an Azure DevOps organisation and project). Read and validated, but no check or report uses it yet.</summary>
     public string? WorkItemBaseUrl { get; init; }
     /// <summary>When true, host fetches full work item context (title, description, parent, related, comments) via Azure DevOps API or MCP.</summary>
     public bool FetchFullContext { get; init; }
