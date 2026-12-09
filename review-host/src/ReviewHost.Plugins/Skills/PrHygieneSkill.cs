@@ -352,7 +352,7 @@ public sealed class PrHygieneSkill : IReviewSkill
         }
 
         var text = FoldWhiteSpace(string.Join(" ", kept));
-        if (text.Length == 0 || !HasLetterOrDigit(text))
+        if (text.Length == 0 || !HasLetterOrDigit(WordsBesideLinks(kept)))
             return SectionState.Empty;
 
         var example = section.Placeholder == null ? "" : FoldWhiteSpace(TextNormaliser.StripHtmlComments(section.Placeholder));
@@ -371,6 +371,42 @@ public sealed class PrHygieneSkill : IReviewSkill
                 return SectionState.Placeholder;
         }
         return SectionState.Filled;
+    }
+
+    // Markdown link forms (see WordsBesideLinks). NonBacktracking runs in time linear in the text, whatever a pull request description holds.
+    // A link definition: "[label]:" then an address (in angle brackets, with a scheme, or starting www.) and an optional title. Any other "[label]: text" line is
+    // ordinary text.
+    private static readonly Regex LinkDefinition = new(
+        @"^ {0,3}\[[^\]\n]{1,200}\]:[ \t]*(?:<[^>\n]*>|[A-Za-z][A-Za-z0-9+.-]{1,30}://\S+|www\.\S+)(?:[ \t]+(?:""[^""\n]*""|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$",
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
+    // The destination may hold one level of parentheses, as in https://en.wikipedia.org/wiki/Foo_(bar)_baz.
+    private static readonly Regex InlineLink = new(@"!?\[(?<text>[^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
+    private static readonly Regex ReferenceLink = new(@"!?\[(?<text>[^\]\n]*)\]\[[^\]\n]*\]", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
+    // An address stops at white space, a quote or an angle bracket, so an address inside an HTML attribute (src="https://...") leaves the tag whole.
+    private static readonly Regex BareAddress = new(@"(?:[A-Za-z][A-Za-z0-9+.-]{1,30}://|www\.)[^\s""'<>]+", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The words of <paramref name="lines"/> without the web addresses: a link keeps only its own text (<c>[CI run 1](https://...)</c>
+    /// gives "CI run 1"), an image keeps its alternative text, and a bare address (<c>https://...</c>, <c>www....</c>), a link definition line
+    /// (<c>[1]: https://...</c>, which shows nothing on the page) or a link with no text gives nothing. Invisible characters are removed first, as for the rest
+    /// of the check. So a section that is only a bare address or a link with no words reads as
+    /// <see cref="SectionState.Empty"/>, while a link with words of its own counts as text. An address in angle brackets (<c>&lt;https://...&gt;</c>) already
+    /// reads as a tag in <see cref="HasLetterOrDigit"/>.
+    /// </summary>
+    internal static string WordsBesideLinks(IEnumerable<string> lines)
+    {
+        var words = new StringBuilder();
+        foreach (var line in lines)
+        {
+            var visible = FoldWhiteSpace(line);
+            if (LinkDefinition.IsMatch(visible))
+                continue;
+            var text = InlineLink.Replace(visible, m => m.Groups["text"].Value);
+            text = ReferenceLink.Replace(text, m => m.Groups["text"].Value);
+            text = BareAddress.Replace(text, " ");
+            words.Append(text).Append(' ');
+        }
+        return words.ToString();
     }
 
     /// <summary>
