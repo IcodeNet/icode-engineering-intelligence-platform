@@ -200,7 +200,7 @@ businessContext:
   enabled: true
   workItemLinkCheckEnabled: true
   workItemRequireRef: false  # when true, emit advisory finding if no work item ref (#123 or AB#456) in PR title/body
-  # workItemBaseUrl: "https://dev.azure.com/<your-org>/<your-project>"  # set in your repo policy
+  # workItemBaseUrl: "https://dev.azure.com/<your-org>/<your-project>"  # reserved: read and validated, but no check or report uses it yet
   fetchFullContext: false  # when true, host fetches full WI context via Azure DevOps API or MCP (set org/project + credential in env)
   # Set these in your repo policy, or via EIP_AZURE_DEVOPS_ORG / EIP_AZURE_DEVOPS_PROJECT. When unset, full context is skipped.
   # azureDevOpsOrg: "<your-org>"

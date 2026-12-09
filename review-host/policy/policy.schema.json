@@ -331,7 +331,7 @@
         "enabled": {"type": ["boolean", "integer", "string"]},
         "workItemLinkCheckEnabled": {"type": ["boolean", "integer", "string"]},
         "workItemRequireRef": {"type": ["boolean", "integer", "string"]},
-        "workItemBaseUrl": {"type": "string"},
+        "workItemBaseUrl": {"type": "string", "description": "Reserved for links to work items, such as an Azure DevOps organisation and project address. The host reads and validates it, but no check or report uses it yet, so setting it changes nothing."},
         "fetchFullContext": {"type": ["boolean", "integer", "string"]},
         "azureDevOpsOrg": {"type": "string"},
         "azureDevOpsProject": {"type": "string"}
