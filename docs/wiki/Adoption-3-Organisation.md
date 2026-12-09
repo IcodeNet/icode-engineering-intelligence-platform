@@ -22,7 +22,7 @@ Roll EIP out across many repositories on one pinned version, with the same stage
 | [Organisation policy](Organisation-policy.md): one policy file that governs many repositories, with locked keys | Built |
 | Rollout kit: one script opens the onboarding pull request across a repository list, and a ruleset requires the check | Built |
 | Default pull request template and issue forms in the onboarding pull request (`onboard.sh --templates-from`; a repository's own file wins) | Built |
-| Cross-repository trend dashboard (one view across all repositories) | Planned |
+| Cross-repository trend dashboard (one view across all repositories): the [fleet view](../dashboard-aggregate.md#fleet-view) of the dashboard aggregate, with a gate trend per repository | Built |
 | Finding lifecycle per repository (new, existing, resolved; default-branch baseline; per-finding outcomes in the trend report) | Built |
 
 Keep the organisation policy in one repository, pin it by full commit SHA in every caller workflow, and let each repository hold a thin overlay. The organisation policy locks the keys that repositories must not change, such as the AI governance keys and the secret scan. See [Organisation policy](Organisation-policy.md).

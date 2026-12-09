@@ -36,7 +36,7 @@ The workflow `eip-record-pr-outcome.yml` runs when a PR is **closed**, takes the
 
 1. **Job 1 (on PR closed):** Download the last EIP run’s run-summary for this PR using [dawidd6/action-download-artifact](https://github.com/dawidd6/action-download-artifact), pinned to a full commit SHA, with `pr: ${{ github.event.pull_request.number }}` and your run-summary artifact name (e.g. `eip-run-summary`). Upload it as a new artifact (e.g. `run-summary-for-outcome`) so the next job can pass it.
 
-2. **Job 2:** `uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-record-pr-outcome.yml@<ref>` with `<ref>` set to the full commit SHA of a release tag and inputs `run_summary_artifact_name: run-summary-for-outcome`, `merged: ${{ github.event.pull_request.merged }}`, and, only when the caller's token cannot read EIP, the secret `eip-repo-token`. The reusable workflow downloads that artifact, runs the outcome script, and uploads **eip-outcome** (retention 90 days).
+2. **Job 2:** `uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-record-pr-outcome.yml@<ref>` with `<ref>` set to the full commit SHA of a release tag and inputs `run_summary_artifact_name: run-summary-for-outcome`, `merged: ${{ github.event.pull_request.merged }}`, `eip-ref` (the EIP ref that supplies the outcome script: pass the same commit SHA as the `<ref>` of the `uses:` line; empty takes the script from the EIP default branch, which is not pinned), and, only when the caller's token cannot read EIP, the secret `eip-repo-token`. The reusable workflow downloads that artifact, runs the outcome script, and uploads **eip-outcome** (retention 90 days).
 
 ## Using the data
 
