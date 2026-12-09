@@ -139,6 +139,7 @@ Built-in checks:
 * PR risk dimensions (size, complexity, blast radius, test impact and more)
 * Cross-repo boundaries
 * Work-item linkage and incident correlation (advisory)
+* Pre-merge checks on the pull request: title, description, linked work item, linked issue state and changes in scope, each `off`, `warning` or `error`, with a merge risk line (Low, Moderate or High, from size, coverage and findings) and template drift (a warning when the repository's templates differ from the policy's); see [Pre-merge checks](docs/wiki/Policy-cookbook.md#pre-merge-checks)
 * AI code review (advisory only, never gates)
 
 ### 3. Policy engine
@@ -338,11 +339,12 @@ The roadmap runs in four phases. Each phase builds on the one before it.
 * Secret redaction before AI calls; cost and token budgets
 * Finding persistence (Azure Blob Storage) and run summaries with trend aggregates
 * Full work-item context from Azure DevOps
+* Pre-merge checks: a table of the pull request rules near the top of the report, a merge risk line, the `templates` policy section with template drift, the `/eip recheck` and `/eip override` commands ([EIP commands](docs/eip-commands.md)) and one GitHub check run per check from the opt-in `eip-check-runs.yml`
 * Leadership dashboard across repositories: a dashboard record per run, an aggregate workflow that gathers them in your own private repository and a static fleet view with gate trends, runs and outcomes; see [docs/dashboard-aggregate.md](docs/dashboard-aggregate.md)
 
 ### Next
 
-Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, other CI platforms, compliance and access control, suggested fixes for built-in rules, an AI human-review flag, and repository skills as AI context. Finding lifecycle, AI governance and the audit block, third-party SARIF ingest and suggested fixes for custom rules are delivered in part; the roadmap lists what remains. See [docs/roadmap.md](docs/roadmap.md).
+Candidate capabilities, in no fixed order: an MCP work-item provider, incident data integration, dynamic plugin loading, other CI platforms, compliance and access control, suggested fixes for built-in rules, an AI human-review flag, and repository skills as AI context. Finding lifecycle and suggested fixes are delivered in part (suggested fixes exist for custom rules; patches for built-in rules remain); the roadmap lists what remains. See [docs/roadmap.md](docs/roadmap.md).
 
 ---
 
