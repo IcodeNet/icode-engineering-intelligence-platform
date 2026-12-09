@@ -140,7 +140,7 @@ public class PrHygieneTemplateTests : IDisposable
         Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(fromFile));
     }
 
-    // --- Links (owner decision, 9 Dec 2026): a link with words of its own counts; a bare address or a link with no text does not ---
+    // --- Links: a link with words of its own counts; a bare address or a link with no text does not ---
 
     [Theory]
     [InlineData("https://ci.example.test/acme-orders-web/runs/1")]
@@ -149,27 +149,31 @@ public class PrHygieneTemplateTests : IDisposable
     [InlineData("[https://ci.example.test/runs/1](https://ci.example.test/runs/1)")]
     [InlineData("<https://ci.example.test/acme-orders-web/runs/1>")]
     [InlineData("- https://ci.example.test/runs/1\n- https://ci.example.test/runs/2")]
-    [InlineData("[ci][1]\n\n[1]: https://ci.example.test/runs/1")]
+    [InlineData("[][1]\n\n[1]: https://ci.example.test/runs/1")]
+    [InlineData("[1]: https://ci.example.test/runs/1 \"The export run\"")]
+    [InlineData("[](https://en.wikipedia.org/wiki/Foo_(bar)_baz)")]
+    [InlineData("<img width=\"400\" alt=\"Screenshot\" src=\"https://github.com/user-attachments/assets/1a2b\">")]
+    [InlineData("h\u200Bttps://ci.example.test/runs/1")]
     public void ASectionOfOnlyAddresses_IsEmpty(string testing)
     {
-        // A section that is only a web address, or a link with no words, does not say what was done. The [ci][1] case has words ("ci"), so it is the control
-        // that a reference link keeps its text: it must be the only one that passes.
+        // A section that is only a web address, or a link with no words, does not say what was done.
         var body = Lines("## Summary", "Adds the order export.", "", "## Testing", testing, "", "## Checks", "- [x] No secrets or personal data in the diff");
-        var expected = testing.StartsWith("[ci]", StringComparison.Ordinal) ? Array.Empty<string>() : ["PrHygiene-DescriptionSectionEmpty"];
-        Assert.Equal(expected, Ids(Run(PolicyDefined(), body)));
+        Assert.Equal(["PrHygiene-DescriptionSectionEmpty"], Ids(Run(PolicyDefined(), body)));
     }
 
     [Theory]
     [InlineData("[CI run 1](https://ci.example.test/acme-orders-web/runs/1)")]
     [InlineData("See https://ci.example.test/acme-orders-web/runs/1 for the export run.")]
     [InlineData("![Export totals match](https://ci.example.test/totals.png)")]
+    [InlineData("[ci][1]\n\n[1]: https://ci.example.test/runs/1")]
+    [InlineData("[Result]: all 12 export tests pass")]
     public void ALinkWithWordsOfItsOwn_IsFilled(string testing)
     {
         var body = Lines("## Summary", "Adds the order export.", "", "## Testing", testing, "", "## Checks", "- [x] No secrets or personal data in the diff");
         Assert.Empty(Ids(Run(PolicyDefined(), body)));
     }
 
-    // --- A heading inside a collapsed <details> block (owner decision, 9 Dec 2026): it counts as the section ---
+    // --- A heading inside a collapsed <details> block counts as the section ---
 
     [Fact]
     public void AHeadingInsideDetails_CountsAsTheSection()
