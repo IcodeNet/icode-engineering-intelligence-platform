@@ -164,7 +164,7 @@ The workflow grants no permission at the top level. Three jobs keep their tokens
 **Run it.**
 
 ```bash
-gh workflow run eip-fix-self-test.yml --ref master -f eip-version=v1.9.0
+gh workflow run eip-fix-self-test.yml --ref master -f eip-version=v1.10.0
 ```
 
 If the check that the fix for `greeting.js` was accepted fails, read the reason in the summary table first: the AI model's answer can vary from run to run, so one failure can be model variance rather than a bug. Run it again before you look for a fault.
