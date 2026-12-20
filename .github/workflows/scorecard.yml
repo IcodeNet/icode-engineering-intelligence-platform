@@ -1,0 +1,62 @@
+# OpenSSF Scorecard: scores this repository's own supply-chain security practices
+# (pinned actions, token permissions, branch protection, dependency updates and more).
+# Results go to Code Scanning and, because the repository is public, to the public
+# Scorecard API that serves the badge in README.md. See SECURITY.md, "Supply-chain checks".
+name: OpenSSF Scorecard
+
+on:
+  # Re-score when branch protection settings change.
+  branch_protection_rule:
+  # Weekly, early on Monday (UTC).
+  schedule:
+    - cron: "23 4 * * 1"
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# No permissions by default; the job adds only what it needs.
+permissions: read-all
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    # Scorecard publishes results for the default branch only.
+    if: github.event.repository.default_branch == github.ref_name
+    timeout-minutes: 15
+    permissions:
+      # Upload the results to Code Scanning.
+      security-events: write
+      # Publish the results to the public Scorecard API (OIDC token, no secret).
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Free for public repositories. The badge in README.md reads these results.
+          publish_results: true
+
+      - name: Keep the SARIF file as a run artefact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload to Code Scanning
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: results.sarif
+          category: openssf-scorecard

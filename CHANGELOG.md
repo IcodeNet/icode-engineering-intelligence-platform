@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Added
+
+- **OpenSSF Scorecard on this repository.** The workflow `scorecard.yml` runs [OpenSSF Scorecard](SECURITY.md#supply-chain-checks) (a free check of a public repository's supply-chain practices) on every push to `master`, weekly and when a branch protection rule changes. It uploads the results to Code Scanning, publishes them to the public Scorecard service for the README badge, and holds only `security-events: write` and `id-token: write` on its job, with `read-all` elsewhere.
+
 ### Fixed
 
 - **Description check: a section of only web addresses is empty.** With the template-aware description check on, a required section that holds only a bare address (`https://...` or `www....`), a link with no words of its own, a pasted image whose only text is inside its HTML tag, or a link definition (a line such as `[1]: https://...`, which shows nothing on the page) is reported as `PrHygiene-DescriptionSectionEmpty`. A link with its own words, such as `[CI run 1](https://...)`, still counts as text, and so does a line such as `[Result]: all tests pass`. A template heading inside a collapsed `<details>` block counts as the heading of its section. See [Template-aware description check](docs/wiki/Policy-cookbook.md#template-aware-description-check).

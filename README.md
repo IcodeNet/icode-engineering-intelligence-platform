@@ -4,6 +4,8 @@
   <img src="docs/images/eip-tower.svg" width="760" alt="EIP as a tower: iCode's AI head at the top, a face of light and circuitry, above four floors of rooms for checks, gates, repositories and reports. Signals travel from EIP to every room and back.">
 </p>
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/IcodeNet/icode-engineering-intelligence-platform/badge)](https://scorecard.dev/viewer/?uri=github.com/IcodeNet/icode-engineering-intelligence-platform)
+
 The iCode Engineering Intelligence Platform (EIP) is a GitHub-native engineering quality and governance system.
 It builds deterministic inspection, policy enforcement and optional AI-assisted reasoning into the pull request lifecycle of any company's repositories.
 
