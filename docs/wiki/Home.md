@@ -19,6 +19,7 @@ Why enterprises pick it: [Why EIP](../why-eip.md). Project overview: [README](..
 
 | Page | Use it to |
 |------|-----------|
+| [Install in your own company](../install-for-another-company.md) | Choose between the public action and your own fork, and see what a fork must change |
 | [Adoption 1: Observe](Adoption-1-Observe.md) | Run EIP advisory-only on one repository, tune the rules and decide what to trust |
 | [Adoption 2: Enforce](Adoption-2-Enforce.md) | Turn on the gate in two steps and require the check |
 | [Adoption 3: Organisation](Adoption-3-Organisation.md) | Roll EIP out across many repositories with pinned versions and cross-boundary rules |

@@ -257,6 +257,7 @@ Any company's GitHub repository can adopt EIP by adding one workflow file and on
 
 - [docs/quickstart.md](docs/quickstart.md): the canonical setup path
 - [docs/add-eip-to-your-repo.md](docs/add-eip-to-your-repo.md): where each further topic is documented
+- [docs/install-for-another-company.md](docs/install-for-another-company.md): adopt EIP in your own company: public action or your own fork, prerequisites, signing setup, names to change, what is verified live
 - [docs/cross-repo-consumption.md](docs/cross-repo-consumption.md): access, cross-organisation tokens, inputs and troubleshooting
 - [docs/workflow-template.yml](docs/workflow-template.yml): copy-paste caller workflow
 - [docs/wiki/Organisation-policy.md](docs/wiki/Organisation-policy.md): one policy for many repositories, locked keys, the rollout script and a ruleset recipe
