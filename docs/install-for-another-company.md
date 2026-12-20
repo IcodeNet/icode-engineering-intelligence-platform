@@ -8,7 +8,7 @@ Examples use the invented organisation `acme-co`, the invented application repos
 
 EIP (the Engineering Intelligence Platform) reviews every pull request (a proposed code change) in your GitHub repositories using fixed rules, with optional advice from an AI model, and posts one comment with the risk, the findings and suggestions. It can also turn those rules into a merge gate (a check that must pass before a change can merge) using GitHub's own checks, and every run leaves evidence files you can keep.
 
-It runs in your own GitHub Actions (GitHub's built-in automation) on your runners (the machines that run the jobs). It needs none of the other iCode components. The licence is MIT ([LICENSE](../LICENSE)).
+It runs in your own GitHub Actions (GitHub's built-in automation) on your runners (the machines that run the jobs). It runs on its own. The licence is MIT ([LICENSE](../LICENSE)).
 
 ## 2. Choose one of two ways to use it
 
@@ -17,7 +17,7 @@ It runs in your own GitHub Actions (GitHub's built-in automation) on your runner
 | What you do | Your workflow names the public EIP repository and one release, fixed by its full commit identifier (a 40-character code, called a SHA). | You copy EIP into `acme-co/eip-fork` and point your workflows at your copy with the inputs `eip-repository` and `eip-signer-repository`. |
 | Updates | You move the pin yourself when you choose to. A new release changes nothing until you do. Each release has an upgrade page ([upgrade-to-1.10.md](upgrade-to-1.10.md) is the newest). | You decide when to take upstream changes into your copy. You carry the work of merging them. |
 | Supply chain (who you trust to supply the code that runs in your pull requests) | You trust the public repository. Each release carries a build record (an attestation, a signed statement of how and where the file was built) that the action checks before it runs the binary. The check cannot be switched off. | You trust your own copy, which you can review and freeze. A mirror that copies the upstream release files unmodified can still rely on the upstream build record. A fork that builds its own releases needs its own signing setup (section 6). |
-| Support | The maintainers' published channels and the documentation. See section 9. | You support your copy yourself, or under commercial terms (section 9). |
+| Support | The maintainers' published channels and the documentation. See section 9. | You support your copy yourself. |
 | Effort | About ten minutes per repository. | Section 6 and section 7 first, then the same steps as (a). |
 
 Choose (a) unless a rule of your company forbids running code from a repository you do not control. The reasoning for each case, and the exact trust rules, are in [Mirrors and forks](cross-repo-consumption.md#mirrors-and-forks).
@@ -33,14 +33,14 @@ Choose (a) unless a rule of your company forbids running code from a repository 
 | `gh` command-line tool | Signed in with `gh auth status`, for the quickstart and the rollout kit ([quickstart](quickstart.md)). |
 | Runner version | Self-hosted runners (machines you run yourself) need Actions Runner 2.327.1 or later ([upgrade-to-1.10.md](upgrade-to-1.10.md)). |
 | Workflow permissions | The caller grants `contents: read`, `pull-requests: write`, `issues: write` and `security-events: write` ([Prerequisites](cross-repo-consumption.md#2-prerequisites)). Turn on **Allow GitHub Actions to create and approve pull requests** if the comment does not appear ([Access and trust](cross-repo-consumption.md#1-access-and-trust)). |
-| Plan for enforcing | To require the EIP check before merging you need branch protection or a repository ruleset ([Adoption 2: Enforce](wiki/Adoption-2-Enforce.md)). On GitHub, protected branches and required checks on a private repository need a paid GitHub plan (Team or higher); public repositories can use them on the free plan. Check [GitHub's plans page](https://docs.github.com/en/get-started/learning-about-github/githubs-plans) for the current terms. Advisory mode needs none of this. |
+| Plan for enforcing | To require the EIP check before merging you need branch protection or a repository ruleset (a set of GitHub rules for chosen branches) ([Adoption 2: Enforce](wiki/Adoption-2-Enforce.md)). On GitHub, protected branches and required checks on a private repository need a paid GitHub plan (Team or higher); public repositories can use them on the free plan. Check [GitHub's plans page](https://docs.github.com/en/get-started/learning-about-github/githubs-plans) for the current terms. Advisory mode needs none of this. |
 
 ## 4. Path (a): call the public action at a pinned version
 
 1. **Pin a release.** The caller workflow names one full commit SHA, and the rollout kit finds the latest stable release for you. Follow [Quickstart, step 1](quickstart.md#1-pin-the-eip-release-two-minutes).
 2. **Add the workflow file.** Copy the caller workflow into `.github/workflows/` of `acme-co/acme-orders-web`. The template is [workflow-template.yml](workflow-template.yml). The step-shaped alternative, with every input and output, is [Use as a step](cross-repo-consumption.md#13-use-as-a-step).
 3. **Add a minimal policy** (the file of rules that EIP reads) at `.github/eip/policy.yml`, as in [Quickstart, step 3](quickstart.md#3-add-a-minimal-policy-one-minute). The first policy keeps `gate.advisoryOnly: true`.
-4. **Read the first advisory review.** Open a pull request ([step 4](quickstart.md#4-open-a-pull-request-one-minute)) and read the comment ([step 5](quickstart.md#5-read-the-result-three-minutes)). Advisory means no finding fails the job and no merge is blocked.
+4. **Read the first advisory review** (advisory: findings are shown but never fail the job or block a merge). Open a pull request ([step 4](quickstart.md#4-open-a-pull-request-one-minute)) and read the comment ([step 5](quickstart.md#5-read-the-result-three-minutes)).
 5. **Learn from it.** Follow [Adoption 1: Observe](wiki/Adoption-1-Observe.md) until you trust the findings.
 6. **Move to enforcing mode.** Follow [Adoption 2: Enforce](wiki/Adoption-2-Enforce.md): set the gate off advisory in the policy and in the caller workflow, then require the EIP check in branch protection or a ruleset. Protect the caller workflow with code owners, as that page describes.
 7. **Many repositories.** [Adoption 3: Organisation](wiki/Adoption-3-Organisation.md) and [Organisation policy](wiki/Organisation-policy.md) cover one policy for many repositories and the rollout script.
@@ -50,7 +50,7 @@ Public EIP needs no token. A private copy needs `eip-repo-token` ([Cross-organis
 
 ## 5. Path (b): fork or mirror into your own organisation
 
-Choose the kind of copy first. The table in [Mirrors and forks](cross-repo-consumption.md#mirrors-and-forks) gives four cases. In short:
+Choose the kind of copy first. The table in [Mirrors and forks](cross-repo-consumption.md#mirrors-and-forks) has four cases: the upstream default and the three below. In short:
 
 | Your copy | `eip-repository` | `eip-signer-repository` | Result |
 |-----------|------------------|-------------------------|--------|
@@ -61,19 +61,19 @@ Choose the kind of copy first. The table in [Mirrors and forks](cross-repo-consu
 Steps:
 
 1. Create the copy in `acme-co` with its full git history. Review the commit you intend to run.
-2. Change every IcodeNet-specific name in your copy that matters to you (section 7).
+2. Change the IcodeNet-specific names and the default branch name listed in section 7.
 3. If you build your own releases, set up signing (section 6) and publish your first release.
 4. Write the caller workflow in your application repositories. Pin every action to a full SHA, with the version as a comment:
 
    ```yaml
    jobs:
      eip:
-       uses: acme-co/eip-fork/.github/workflows/eip-pr-review.yml@0123456789abcdef0123456789abcdef01234567 # v1.10.0
+       uses: acme-co/eip-fork/.github/workflows/eip-pr-review.yml@0123456789abcdef0123456789abcdef01234567 # <your fork's release tag>
        with:
          eip-repository: acme-co/eip-fork
          eip-signer-repository: acme-co/eip-fork
          eip-ref: 0123456789abcdef0123456789abcdef01234567
-         eip-version: v1.10.0
+         eip-version: <your fork's release tag>
        secrets:
          eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
    ```
@@ -97,7 +97,7 @@ What the repository documents, in [releasing.md](releasing.md):
   1. Create an App (for example `eip-release-tagger`), webhook off, with the repository permission **Contents: Read and write** and every other permission **No access**, installable on your own account only. Note its App ID and Client ID, generate a private key, and install it on the fork only.
   2. Create the `release` environment with a required reviewer, deployment branches limited to `master`, `prevent_self_review` off and `can_admins_bypass` off (the page gives the `gh api` commands).
   3. Set two environment secrets, never repository secrets: `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY`.
-  4. Create a tag ruleset on `v*` (creation, update, deletion and non-fast-forward blocked) with the repository admin role and your App on its bypass list.
+  4. Create a tag ruleset (a GitHub rule that protects tags) on `v*` (creation, update, deletion and non-fast-forward blocked) with the repository admin role and your App on its bypass list.
 - **Verifying a release.** The `gh attestation verify` commands, with `--signer-workflow` naming the repository that signed ([releasing.md](releasing.md#the-sbom)). Replace the IcodeNet names in those commands with your fork.
 - **Owner steps.** Cut a release candidate, check its assets, cut the release on the same commit, then move the self-review pin ([Owner steps](releasing.md#owner-steps)). Before the first cut, open the Wiki tab once and create the first page, or `EIP wiki publish` fails and blocks the cut ([Checks before a tag](releasing.md#checks-before-a-tag)).
 - **Pre-release checks.** The `EIP live verify` workflow, run after each release candidate ([Verification status](verification-status.md#running-the-live-checks)).
@@ -121,20 +121,28 @@ grep -rn "IcodeNet" .github action.yml tools docs README.md
 | File | What it names | Change to |
 |------|---------------|-----------|
 | [`action.yml`](../action.yml) | Defaults of `eip-repository` and `eip-signer-repository` | Your fork (or set the inputs in every caller). |
-| [`.github/workflows/eip-pr-review.yml`](../.github/workflows/eip-pr-review.yml) | Defaults of the `eip-repository` and `eip-signer-repository` inputs (about lines 79 and 84), and `EIP_UPSTREAM` | Your fork. |
+| [`.github/workflows/eip-pr-review.yml`](../.github/workflows/eip-pr-review.yml) | Defaults of the `eip-repository` and `eip-signer-repository` inputs (the `default:` of each input), and `EIP_UPSTREAM` | Your fork. |
 | [`.github/workflows/eip-review.yml`](../.github/workflows/eip-review.yml) | The `uses:` that makes EIP review itself with a pinned upstream release | Your fork at one of its releases, or remove the workflow. |
-| [`.github/CODEOWNERS`](../.github/CODEOWNERS) | `@IcodeNet` as owner of `/.github/workflows/`, `/.github/eip/` and `/.github/CODEOWNERS` | Your own account or team, so required code owner review works. |
+| [`.github/CODEOWNERS`](../.github/CODEOWNERS) | `@IcodeNet` as owner of `/.github/workflows/`, `/.github/eip/` and `/.github/CODEOWNERS` | Your own account or team, so required code owner review (a rule that the named owners must approve changes to those paths) works. |
 | `tools/rollout/onboard.sh` | The upstream repository as a constant (`eip_repo`) | Your fork. |
 | `.github/workflows/eip-baseline-command.yml`, `eip-recheck-command.yml`, `eip-fix-command.yml`, `eip-check-runs.yml`, `eip-dashboard-issue.yml`, `eip-dashboard-controls.yml`, `eip-dashboard-aggregate.yml`, `eip-trend-report.yml`, `eip-delivery-metrics.yml`, `eip-repo-health.yml`, `eip-findings-to-workitems.yml`, `eip-publish-fork-comment.yml`, `eip-record-pr-outcome.yml` | `repository:` of the checkout that fetches EIP's scripts, and defaults of workflow inputs | Your fork. |
 | `.github/workflows/eip-live-verify.yml`, `eip-self-test.yml`, `eip-fix-self-test.yml` | Each job runs only when the repository is the upstream one (`github.repository ==` the upstream name), so they skip in a fork | Leave, or change the condition to run them in your fork. |
 | [`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml) and [`release.yml`](../.github/workflows/release.yml) | Repository-level settings, not names: the `release` environment, its two secrets and the tag ruleset (section 6) | Create them in your fork. |
 | `docs/` and `README.md` | Example commands and links that name the upstream repository | Your fork, where you publish the docs. |
 
+**Default branch.** EIP's own workflows assume the default branch is `master`. A fork whose default branch is `main` must change these places, or keep `master`:
+
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), `eip-perf.yml`, `eip-repo-health-self-test.yml`, `eip-self-test.yml`, `eip-review.yml` and `eip-wiki-publish.yml`: the `branches: [master]` trigger.
+- [`.github/workflows/eip-wiki-publish.yml`](../.github/workflows/eip-wiki-publish.yml): the condition `github.ref == 'refs/heads/master'`.
+- [`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml): the text of the `sha` input, and the `release` environment's deployment branch (section 6).
+- [`.github/scripts/cut-release-checks.sh`](../.github/scripts/cut-release-checks.sh): the default of `EIP_DEFAULT_BRANCH`, which the cut-release workflow checks the commit against.
+- The branch rules in [releasing.md](releasing.md) and the ruleset names in the CODEOWNERS header.
+
 The policy default and the `.github/eip/policy.yml` of the fork are yours to edit. Two EIP files that check documentation facts (`.github/scripts/check-doc-facts.py` and several workflow tests under `.github/scripts/tests/`) also mention the name, so run `python3 .github/scripts/check-doc-facts.py` and the script tests after the rename and update what they report.
 
 ## 8. What is only tested against stand-ins
 
-[Verification status](verification-status.md) is the ledger. A row at the level "Stub- or structure-tested only" means the code runs in EIP's CI against a stand-in for the real service (a fake `gh`, a fake server) and no live run is part of CI, so your first run is the first live check. At the time of writing, these rows are in that group:
+[Verification status](verification-status.md) is the ledger. A row at the level "Stub- or structure-tested only" means the code runs in EIP's CI against a stand-in for the real service (a fake `gh`, a fake server) and no live run is part of CI, so your first run is the first live check. These rows are in that group:
 
 - The composite action in release mode (`eip-version`).
 - Baseline publish and use (`publish-baseline`, `use-baseline`).
@@ -150,6 +158,6 @@ The ledger also lists rows that no test or workflow runs live (for example the r
 
 ## 9. Support
 
-Commercial support and rollout help: **to be set by the maintainers. Terms are not yet published.** This page states no price, service level or response time.
+Commercial support and rollout help: **contact the maintainers.** This page states no price, service level or response time.
 
 Today, the public channels are the documentation in this repository, the issue tracker, and [SECURITY.md](../SECURITY.md) for private reports of security problems (it also states which versions are supported).
