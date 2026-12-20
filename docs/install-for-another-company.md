@@ -61,11 +61,23 @@ Choose the kind of copy first. The table in [Mirrors and forks](cross-repo-consu
 Steps:
 
 1. Create the copy in `acme-co` with its full git history. Review the commit you intend to run.
-2. Change the IcodeNet-specific names and the default branch name listed in section 7.
+2. For a fork, change the IcodeNet-specific names and the default branch name listed in section 7. An unmodified mirror changes none of them: its callers set `eip-repository` and leave the upstream signer, as in the second example below.
 3. If you build your own releases, set up signing (section 6) and publish your first release.
 4. Write the caller workflow in your application repositories. Pin every action to a full SHA, with the version as a comment:
 
+   Fork that builds and signs its own releases:
+
    ```yaml
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened, ready_for_review]
+
+   permissions:
+     contents: read
+     pull-requests: write
+     issues: write
+     security-events: write
+
    jobs:
      eip:
        uses: acme-co/eip-fork/.github/workflows/eip-pr-review.yml@0123456789abcdef0123456789abcdef01234567 # <your fork's release tag>
@@ -77,6 +89,17 @@ Steps:
        secrets:
          eip-repo-token: ${{ secrets.EIP_REPO_READ_TOKEN }}
    ```
+
+   Unmodified mirror of the upstream release files: the same file, but `eip-repository` names the mirror and `eip-signer-repository` is left out, so the upstream signer stays in force:
+
+   ```yaml
+       with:
+         eip-repository: acme-co/eip-mirror
+         eip-ref: 0123456789abcdef0123456789abcdef01234567
+         eip-version: <the upstream release tag>
+   ```
+
+   The full caller, with the merge queue trigger and every input, is [workflow-template.yml](workflow-template.yml).
 
    The SHA and version above are placeholders. The caller needs the four permissions of section 3. A private fork in the same organisation also needs its **Settings, Actions, General, Access** setting to allow your repositories ([Access and trust](cross-repo-consumption.md#1-access-and-trust)).
 5. Add the policy, read the first advisory review and move to enforcing mode exactly as in section 4, steps 3 to 6.
@@ -112,7 +135,7 @@ Not documented (gaps):
 
 ## 7. Every IcodeNet-specific name to change in a fork
 
-The repository name `IcodeNet/icode-engineering-intelligence-platform` and the account `@IcodeNet` appear in these places. List them in your copy with:
+The repository name `IcodeNet/icode-engineering-intelligence-platform` and the account `@IcodeNet` appear in these places. They matter to a fork; an unmodified mirror changes none of them. List them in your copy with:
 
 ```bash
 grep -rn "IcodeNet" .github action.yml tools docs README.md
@@ -125,8 +148,11 @@ grep -rn "IcodeNet" .github action.yml tools docs README.md
 | [`.github/workflows/eip-review.yml`](../.github/workflows/eip-review.yml) | The `uses:` that makes EIP review itself with a pinned upstream release | Your fork at one of its releases, or remove the workflow. |
 | [`.github/CODEOWNERS`](../.github/CODEOWNERS) | `@IcodeNet` as owner of `/.github/workflows/`, `/.github/eip/` and `/.github/CODEOWNERS` | Your own account or team, so required code owner review (a rule that the named owners must approve changes to those paths) works. |
 | `tools/rollout/onboard.sh` | The upstream repository as a constant (`eip_repo`) | Your fork. |
-| `.github/workflows/eip-baseline-command.yml`, `eip-recheck-command.yml`, `eip-fix-command.yml`, `eip-check-runs.yml`, `eip-dashboard-issue.yml`, `eip-dashboard-controls.yml`, `eip-dashboard-aggregate.yml`, `eip-trend-report.yml`, `eip-delivery-metrics.yml`, `eip-repo-health.yml`, `eip-findings-to-workitems.yml`, `eip-publish-fork-comment.yml`, `eip-record-pr-outcome.yml` | `repository:` of the checkout that fetches EIP's scripts, and defaults of workflow inputs | Your fork. |
-| `.github/workflows/eip-live-verify.yml`, `eip-self-test.yml`, `eip-fix-self-test.yml` | Each job runs only when the repository is the upstream one (`github.repository ==` the upstream name), so they skip in a fork | Leave, or change the condition to run them in your fork. |
+| `.github/workflows/eip-baseline-command.yml`, `eip-recheck-command.yml`, `eip-check-runs.yml`, `eip-dashboard-issue.yml`, `eip-dashboard-controls.yml`, `eip-dashboard-aggregate.yml`, `eip-trend-report.yml`, `eip-delivery-metrics.yml`, `eip-repo-health.yml`, `eip-findings-to-workitems.yml`, `eip-publish-fork-comment.yml`, `eip-record-pr-outcome.yml` | `repository:` of the checkout that fetches EIP's scripts, and defaults of workflow inputs | Your fork. |
+| [`.github/workflows/eip-fix-command.yml`](../.github/workflows/eip-fix-command.yml) | `repository:` of its three checkouts, and the environment values `EIP_REPOSITORY` and `EIP_SIGNER_REPOSITORY` (both name the upstream repository) | Your fork for the checkouts and `EIP_REPOSITORY`. Set `EIP_SIGNER_REPOSITORY` to your fork if it signs its own releases, or leave it upstream for an unmodified mirror. |
+| [`.github/workflows/eip-live-verify.yml`](../.github/workflows/eip-live-verify.yml) | Every job has `if: github.repository == 'IcodeNet/icode-engineering-intelligence-platform' && ...`, so in a fork all its jobs are skipped | Before you run the live verification of a release (section 6), change that upstream-only condition in each job to your fork's name. |
+| [`.github/workflows/eip-self-test.yml`](../.github/workflows/eip-self-test.yml) | Only the `differential` job names the upstream repository, so it skips in a fork. The other jobs run in a fork on a pull request from the same repository that touches the workflow, the action, `.github/scripts/`, `.github/eip-self-test/` or `review-host/`; they skip for fork-origin and Dependabot pull requests | Keep it to test your changes, or disable it: delete the file, or turn the workflow off in the Actions tab. Change the `differential` condition to your fork's name to run that job too. |
+| [`.github/workflows/eip-fix-self-test.yml`](../.github/workflows/eip-fix-self-test.yml) | Runs only in the upstream repository, on its default branch | Leave it; it needs its own GitHub App (section 6). |
 | [`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml) and [`release.yml`](../.github/workflows/release.yml) | Repository-level settings, not names: the `release` environment, its two secrets and the tag ruleset (section 6) | Create them in your fork. |
 | `docs/` and `README.md` | Example commands and links that name the upstream repository | Your fork, where you publish the docs. |
 
