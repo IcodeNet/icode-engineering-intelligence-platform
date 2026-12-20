@@ -47,8 +47,12 @@ jobs:
           results_format: sarif
           # Free for public repositories. The badge in README.md reads these results.
           publish_results: true
+          # Fail the run when the public Scorecard service rejects the result. Network errors and busy replies are retried and only warn.
+          fail_on_publish_error: true
 
       - name: Keep the SARIF file as a run artefact
+        # Keep it even when a later Scorecard stage failed after writing the file.
+        if: ${{ !cancelled() && hashFiles('results.sarif') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorecard-sarif
@@ -56,6 +60,8 @@ jobs:
           retention-days: 5
 
       - name: Upload to Code Scanning
+        # Independent of the artefact step: Code Scanning reads the local file.
+        if: ${{ !cancelled() && hashFiles('results.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: results.sarif

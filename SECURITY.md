@@ -53,7 +53,7 @@ The workflow `.github/workflows/scorecard.yml` runs on every push to `master`, w
 
 Results appear in three places:
 
-- **Security tab, Code scanning**: one alert per check that scores below 10, under the category `openssf-scorecard`.
+- **Security tab, Code scanning**: findings that break the Scorecard policy bundled with the action, under the category `openssf-scorecard`. That policy leaves some checks out (for example signed releases and contributors) and uses its own threshold for each check, and one check can raise several alerts, so the alerts are not one per low score.
 - **The public report**: <https://scorecard.dev/viewer/?uri=github.com/IcodeNet/icode-engineering-intelligence-platform>, which the badge at the top of the [README](README.md) links to.
 - **The run's artefacts**: the `scorecard-sarif` file, kept for 5 days.
 
