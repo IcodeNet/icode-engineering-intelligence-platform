@@ -62,7 +62,7 @@ MAX_NODES = 50000  # PolicyYamlBudget.MaxNodes: nodes of one layer once its alia
 MAX_DEPTH = 64  # PolicyYamlBudget.MaxDepth: the deepest nesting of one layer
 # The top-level sections of the policy (PolicySchema.SectionNames in review-host/src/ReviewHost.Core/PolicySchema.cs);
 # without an organisation policy the Review Host takes each one whole from the repository policy. A test checks the list.
-SECTIONS = ("gate", "architecture", "paths", "secretScan", "customRules", "testExpectation", "prRisk", "suppressions",
+SECTIONS = ("gate", "architecture", "paths", "secretScan", "customRules", "testExpectation", "changedLineCoverage", "prRisk", "suppressions",
             "inlineSuppressions", "ingest", "plugins", "ai", "persistence", "crossRepo", "businessContext", "prHygiene",
             "incidentFeedback", "review", "report", "dashboard", "templates")
 # The AI secrets of eip-pr-review.yml (its workflow_call secrets), in the order the workflow lists them.
