@@ -276,7 +276,10 @@ public sealed class ChangedLineCoverageSkill : IReviewSkill
             + "Check out the head commit (ref: the pull request's head SHA) in the job that runs the tests and EIP.";
     }
 
-    // The commit the checkout is on, from `git rev-parse HEAD`, or null when git cannot say within 10 seconds.
+    /// <summary>How long `git rev-parse HEAD` may take before it is stopped and the commit counts as unknown.</summary>
+    internal const int GitTimeLimitMs = 10_000;
+
+    // The commit the checkout is on, from `git rev-parse HEAD`, or null when git cannot say within GitTimeLimitMs.
     private static string? ReadCheckoutHead(string repoRoot)
     {
         try
@@ -294,10 +297,16 @@ public sealed class ChangedLineCoverageSkill : IReviewSkill
             using var process = System.Diagnostics.Process.Start(start);
             if (process == null)
                 return null;
-            var output = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(10_000) || process.ExitCode != 0)
+            // Read both streams in the background, so a full pipe cannot block git, and the time limit below holds.
+            var output = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(GitTimeLimitMs))
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
                 return null;
-            return output.Trim();
+            }
+            return process.ExitCode == 0 && output.Wait(GitTimeLimitMs) ? output.Result.Trim() : null;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
