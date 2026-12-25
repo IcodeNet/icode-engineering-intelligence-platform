@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
@@ -55,6 +56,13 @@ public sealed class ChangedLineCoverageSkill : IReviewSkill
         if (string.IsNullOrEmpty(context.UnifiedDiff))
         {
             Note(context, AnalysisLimitKinds.Skip, "There is no diff for this run, so the changed lines are not known and their coverage was not measured.");
+            return [];
+        }
+
+        var expectedHead = Environment.GetEnvironmentVariable("EIP_HEAD_SHA") ?? Environment.GetEnvironmentVariable("GITHUB_HEAD_SHA");
+        if (CheckoutMismatchNote(expectedHead, ReadCheckoutHead(context.RepoRoot)) is { } mismatch)
+        {
+            Note(context, AnalysisLimitKinds.Skip, mismatch);
             return [];
         }
 
@@ -247,6 +255,54 @@ public sealed class ChangedLineCoverageSkill : IReviewSkill
         }
         var text = string.Join(", ", ranges.Take(MaxRangesListed).Select(r => r.Start == r.End ? $"{r.Start}" : $"{r.Start}-{r.End}"));
         return ranges.Count > MaxRangesListed ? $"{text} and {ranges.Count - MaxRangesListed} more range(s)" : text;
+    }
+
+    /// <summary>
+    /// The note to record when the checkout is not the pull request's head commit, or null when it is or either commit is unknown.
+    /// The changed line numbers come from the diff of the head commit's files. On a <c>pull_request</c> event, <c>actions/checkout</c>
+    /// checks out a test merge with the base by default, where a coverage report's line numbers can be shifted, so measuring would
+    /// quietly use the wrong lines.
+    /// </summary>
+    internal static string? CheckoutMismatchNote(string? expectedHead, string? checkoutHead)
+    {
+        var expected = expectedHead?.Trim();
+        var actual = checkoutHead?.Trim();
+        if (string.IsNullOrEmpty(expected) || string.IsNullOrEmpty(actual))
+            return null;
+        if (string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return "The checkout is not the pull request's head commit (it may be the test merge with the base that actions/checkout uses by default), "
+            + "so a coverage report's line numbers may not match the changed lines and coverage was not measured. "
+            + "Check out the head commit (ref: the pull request's head SHA) in the job that runs the tests and EIP.";
+    }
+
+    // The commit the checkout is on, from `git rev-parse HEAD`, or null when git cannot say within 10 seconds.
+    private static string? ReadCheckoutHead(string repoRoot)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            start.ArgumentList.Add("-C");
+            start.ArgumentList.Add(repoRoot);
+            start.ArgumentList.Add("rev-parse");
+            start.ArgumentList.Add("HEAD");
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process == null)
+                return null;
+            var output = process.StandardOutput.ReadToEnd();
+            if (!process.WaitForExit(10_000) || process.ExitCode != 0)
+                return null;
+            return output.Trim();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return null;
+        }
     }
 
     private static void Note(ReviewContext context, string kind, string detail, int? count = null) =>

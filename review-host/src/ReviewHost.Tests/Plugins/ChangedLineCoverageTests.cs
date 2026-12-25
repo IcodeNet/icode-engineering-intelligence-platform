@@ -348,4 +348,49 @@ public class ChangedLineCoverageTests : IDisposable
         Assert.Equal(["coverage/unit/lcov.info", "web/coverage/lcov.info"], CoverageReportFinder.Find(repo, ["**/lcov.info"], out var truncated));
         Assert.False(truncated);
     }
+
+    [Theory]
+    [InlineData("<coverage><sources><source>/a/</source><source>/b/</source><source>/c/</source></sources><packages/></coverage>")]
+    [InlineData("<coverage>\n  <sources>\n    <source>/a/</source>\n    <source>/b/</source>\n    <source>/c/</source>\n  </sources>\n  <packages/>\n</coverage>")]
+    public void Cobertura_reads_every_source_folder_with_or_without_white_space(string xml)
+    {
+        var report = CoverageReportParser.ParseCobertura(xml);
+        Assert.NotNull(report);
+        Assert.Equal(["/a/", "/b/", "/c/"], report!.Sources);
+    }
+
+    [Fact]
+    public void Cobertura_reads_two_sources_then_the_class_lines_after_them()
+    {
+        const string xml = "<coverage><sources><source>/a/</source><source>/b/</source></sources><packages><package><classes>"
+            + "<class filename=\"src/x.cs\"><lines><line number=\"3\" hits=\"1\"/></lines></class></classes></package></packages></coverage>";
+        var report = CoverageReportParser.ParseCobertura(xml);
+        Assert.NotNull(report);
+        Assert.Equal(["/a/", "/b/"], report!.Sources);
+    }
+
+    [Theory]
+    [InlineData(null, "abc")]
+    [InlineData("abc", null)]
+    [InlineData("0123456789abcdef0123456789abcdef01234567", "0123456789ABCDEF0123456789ABCDEF01234567")]
+    public void Checkout_matching_or_unknown_head_gives_no_note(string? expected, string? actual) =>
+        Assert.Null(ChangedLineCoverageSkill.CheckoutMismatchNote(expected, actual));
+
+    [Fact]
+    public void Checkout_on_another_commit_gives_a_note_naming_the_head_commit()
+    {
+        var note = ChangedLineCoverageSkill.CheckoutMismatchNote(
+            "0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98");
+        Assert.NotNull(note);
+        Assert.Contains("head commit", note);
+    }
+
+    [Fact]
+    public void Lcov_over_long_file_line_ends_the_previous_record()
+    {
+        var text = "SF:src/a.cs\nDA:1,1\nSF:" + new string('x', CoverageLimits.MaxLcovLineLength + 10) + "\nDA:2,0\nend_of_record\n";
+        var report = CoverageReportParser.ParseLcov(text);
+        Assert.NotNull(report);
+        Assert.Equal([1], report!.Files["src/a.cs"].Keys.Order());
+    }
 }

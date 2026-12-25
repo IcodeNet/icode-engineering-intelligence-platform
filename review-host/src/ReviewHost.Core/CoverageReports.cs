@@ -107,14 +107,19 @@ public static class CoverageReportParser
     private static void ReadCoberturaElements(XmlReader reader, CoverageReport report, Func<string, bool>? keep)
     {
         string? file = null;
-        while (reader.Read())
+        // ReadElementContentAsString leaves the reader on the node after </source>,
+        // so the next Read() must be skipped once, or a following <source> is lost.
+        var alreadyOnNext = false;
+        while (alreadyOnNext || reader.Read())
         {
+            alreadyOnNext = false;
             if (reader.NodeType != XmlNodeType.Element)
                 continue;
             switch (reader.LocalName)
             {
                 case "source":
                     AddSource(report, reader.ReadElementContentAsString());
+                    alreadyOnNext = !reader.EOF;
                     break;
                 case "class":
                     file = KeptPath(reader.GetAttribute("filename"), keep);
@@ -157,7 +162,15 @@ public static class CoverageReportParser
         while (reader.ReadLine() is { } raw)
         {
             if (raw.Length > CoverageLimits.MaxLcovLineLength)
+            {
+                // An over-long SF: line still starts a new record, so the lines after it are not credited to the previous file.
+                if (raw.AsSpan().TrimStart().StartsWith("SF:", StringComparison.Ordinal))
+                {
+                    sawRecord = true;
+                    file = null;
+                }
                 continue;
+            }
             var line = raw.Trim();
             if (line.StartsWith("SF:", StringComparison.Ordinal))
             {
