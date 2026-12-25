@@ -190,6 +190,8 @@ public static class PolicyLoader
         ("gate", "newFindingsOnly", false),
         ("secretScan", "enabled", true),
         ("customRules", "enabled", true),
+        ("actionPinning", "enabled", false),
+        ("actionPinning", "honourLockfile", true),
         ("testExpectation", "enabled", false),
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),

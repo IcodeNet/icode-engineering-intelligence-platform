@@ -67,7 +67,7 @@ public sealed record ActionPinningConfig
     public Severity Severity { get; init; } = Severity.Major;
     /// <summary>Owners (the part before the first <c>/</c>) whose actions may name a tag or branch, compared without regard to letter case. Empty by default.</summary>
     public IReadOnlyList<string> AllowedOwners { get; init; } = Array.Empty<string>();
-    /// <summary>When true (default) and the checkout has an Actions lockfile (<c>.github/workflows/actions.lock</c>), files under <c>.github/workflows/</c> are not checked, because the lockfile records the commit that runs.</summary>
+    /// <summary>When true (default) and the checkout has a readable Actions lockfile (<c>.github/workflows/actions.lock</c>), the action references of the workflow files named in its <c>workflows</c> section are not checked, because the lockfile records the commit that runs. Calls to reusable workflows in other repositories in those files are still checked, because the lockfile does not pin them.</summary>
     public bool HonourLockfile { get; init; } = true;
 }
 

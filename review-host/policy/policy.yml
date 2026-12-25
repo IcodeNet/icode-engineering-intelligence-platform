@@ -99,7 +99,7 @@ actionPinning:
   enabled: false
   severity: Major
   allowedOwners: []     # owners whose actions may name a tag, for example your own organisation
-  honourLockfile: true  # with .github/workflows/actions.lock in the checkout, files under .github/workflows/ are not checked
+  honourLockfile: true  # with .github/workflows/actions.lock, the actions of the workflows it names are not checked; their reusable workflow calls still are
 
 testExpectation:
   enabled: false
