@@ -22,7 +22,8 @@ public enum LicenceVerdict
 /// Reads an SPDX licence expression (identifiers joined by <c>OR</c>, <c>AND</c> and <c>WITH</c>, with brackets) and checks it against the policy lists.
 /// A choice (<c>A OR B</c>) is as good as its best side, because the user may pick either licence; a combination (<c>A AND B</c>) is as bad as its worst
 /// side, because both apply. <c>A WITH exception</c> is checked as <c>A</c>. Identifiers are matched exactly, letter case ignored, so
-/// <c>GPL-3.0-only</c> and <c>GPL-3.0-or-later</c> are different entries.
+/// <c>GPL-3.0-only</c> and <c>GPL-3.0-or-later</c> are different entries. Deprecated GNU identifiers are read as their current form first
+/// (see <see cref="Canonical"/>), in the lockfile and in the policy lists alike.
 /// </summary>
 public sealed class LicencePolicy
 {
@@ -38,8 +39,8 @@ public sealed class LicencePolicy
     /// <summary>A policy with the given allowed list (empty: every licence that is not denied is allowed) and denied list.</summary>
     public LicencePolicy(IEnumerable<string> allowed, IEnumerable<string> denied)
     {
-        _allowed = new HashSet<string>(allowed, StringComparer.OrdinalIgnoreCase);
-        _denied = new HashSet<string>(denied, StringComparer.OrdinalIgnoreCase);
+        _allowed = new HashSet<string>(allowed.Select(Canonical), StringComparer.OrdinalIgnoreCase);
+        _denied = new HashSet<string>(denied.Select(Canonical), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>True when the policy has an allowed list, so a licence that is not known cannot be shown to be allowed.</summary>
@@ -153,8 +154,28 @@ public sealed class LicencePolicy
         return Leaf(token);
     }
 
+    // GNU licence identifiers that SPDX has deprecated. Many packages still give them, so each is read as its current form:
+    // the bare name as "-only" and the name with "+" as "-or-later".
+    private static readonly HashSet<string> DeprecatedGnuIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "GPL-1.0", "GPL-2.0", "GPL-3.0", "LGPL-2.0", "LGPL-2.1", "LGPL-3.0", "AGPL-1.0", "AGPL-3.0", "GFDL-1.1", "GFDL-1.2", "GFDL-1.3",
+    };
+
+    /// <summary>
+    /// The current SPDX form of <paramref name="id"/>: a deprecated GNU identifier such as <c>GPL-3.0</c> becomes <c>GPL-3.0-only</c>, and
+    /// <c>GPL-3.0+</c> becomes <c>GPL-3.0-or-later</c>. Any other identifier is returned as given.
+    /// </summary>
+    public static string Canonical(string id)
+    {
+        var trimmed = id.Trim();
+        if (trimmed.EndsWith('+') && DeprecatedGnuIds.Contains(trimmed[..^1]))
+            return trimmed[..^1] + "-or-later";
+        return DeprecatedGnuIds.Contains(trimmed) ? trimmed + "-only" : trimmed;
+    }
+
     private LicenceVerdict Leaf(string id)
     {
+        id = Canonical(id);
         if (_denied.Contains(id))
             return LicenceVerdict.Denied;
         if (_allowed.Count > 0 && !_allowed.Contains(id))

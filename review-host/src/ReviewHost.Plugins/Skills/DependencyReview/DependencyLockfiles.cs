@@ -259,8 +259,13 @@ public static class DependencyLockfiles
         {
             var start = i + 1;
             var line = lines[i].TrimEnd('\r');
-            while (line.EndsWith('\\') && i + 1 < lines.Length && line.Length <= MaxLineLength)
-                line = line[..^1] + " " + lines[++i].TrimEnd('\r');
+            // pip carries a line that ends in a backslash on to the next line, but never a full-line comment, so a comment cannot hide the next requirement.
+            var physical = line;
+            while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length && line.Length <= MaxLineLength)
+            {
+                physical = lines[++i].TrimEnd('\r');
+                line = line[..^1] + " " + physical;
+            }
             if (line.Length > MaxLineLength)
                 continue;
             var hash = line.IndexOf('#');

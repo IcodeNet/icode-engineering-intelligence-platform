@@ -71,7 +71,15 @@ public sealed class DependencyReviewSkill : IReviewSkill
     internal enum ChangeKind { Added, Removed, Upgraded, Downgraded, Changed }
 
     /// <summary>One package of one lockfile: every version the file holds of it, the first licence given and the first line.</summary>
-    internal sealed record PackageState(string Name, SortedSet<string> Versions, string? Licence, int? Line);
+    /// <summary>
+    /// One package name in a lockfile. A name can appear more than once (for example nested npm copies), so <see cref="Versions"/> holds every version
+    /// and <see cref="Licences"/> every distinct licence given; <see cref="Licence"/> is the first licence given, or null when no copy gives one.
+    /// </summary>
+    internal sealed record PackageState(string Name, SortedSet<string> Versions, string? Licence, int? Line)
+    {
+        /// <summary>Every distinct licence that a copy of the package gives, so a copy under a denied licence is not hidden by another copy.</summary>
+        public SortedSet<string> Licences { get; init; } = Licence == null ? new(StringComparer.Ordinal) : new([Licence], StringComparer.Ordinal);
+    }
 
     /// <summary>One difference between the two versions of a lockfile.</summary>
     internal sealed record PackageChange(ChangeKind Kind, PackageState? Base, PackageState? Head)
@@ -246,16 +254,17 @@ public sealed class DependencyReviewSkill : IReviewSkill
                     "Remove the package, or use an approved alternative."));
                 continue;
             }
-            switch (licences.Check(package.Licence))
+            var (verdict, licence) = WorstLicence(licences, package);
+            switch (verdict)
             {
                 case LicenceVerdict.Denied:
                     packageFindings.Add(PackageFinding(DeniedLicenceId, config.Severity, "Governance", path, package,
-                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(package.Licence)}', which the policy denies (dependencyReview.deniedLicences).",
+                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which the policy denies (dependencyReview.deniedLicences).",
                         "Remove the package or use one under an allowed licence; if the use is approved, record the decision and suppress this finding."));
                     break;
                 case LicenceVerdict.NotAllowed:
                     packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
-                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(package.Licence)}', which is not on the allowed licence list of the policy (dependencyReview.allowedLicences).",
+                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which is not on the allowed licence list of the policy (dependencyReview.allowedLicences).",
                         "Use a package under an allowed licence, or add the licence to dependencyReview.allowedLicences once it is approved."));
                     break;
                 case LicenceVerdict.Unknown or LicenceVerdict.Unreadable when licences.HasAllowedList:
@@ -266,6 +275,32 @@ public sealed class DependencyReviewSkill : IReviewSkill
         if (unknown.Count > 0)
             findings.Add(UnknownLicenceFinding(path, shown, described, unknown, config.UnknownLicenceSeverity));
     }
+
+    /// <summary>
+    /// The worst verdict over every licence that a copy of <paramref name="package"/> gives, and the licence that gave it.
+    /// From worst to best: denied, not on the allowed list, unknown or unreadable, allowed.
+    /// </summary>
+    internal static (LicenceVerdict Verdict, string? Licence) WorstLicence(LicencePolicy licences, PackageState package)
+    {
+        if (package.Licences.Count == 0)
+            return (licences.Check(null), null);
+        (LicenceVerdict Verdict, string? Licence)? worst = null;
+        foreach (var licence in package.Licences)
+        {
+            var verdict = licences.Check(licence);
+            if (worst == null || Badness(verdict) > Badness(worst.Value.Verdict))
+                worst = (verdict, licence);
+        }
+        return worst!.Value;
+    }
+
+    private static int Badness(LicenceVerdict verdict) => verdict switch
+    {
+        LicenceVerdict.Denied => 3,
+        LicenceVerdict.NotAllowed => 2,
+        LicenceVerdict.Unknown or LicenceVerdict.Unreadable => 1,
+        _ => 0,
+    };
 
     private static Dictionary<string, PackageState>? ReadPackages(ReviewContext context, LockfileKind kind, string text, string shown, string described, string which)
     {
@@ -285,6 +320,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
             if (result.TryGetValue(key, out var state))
             {
                 state.Versions.Add(package.Version);
+                if (package.Licence != null)
+                    state.Licences.Add(package.Licence);
                 if (state.Licence == null && package.Licence != null)
                     result[key] = state with { Licence = package.Licence };
             }

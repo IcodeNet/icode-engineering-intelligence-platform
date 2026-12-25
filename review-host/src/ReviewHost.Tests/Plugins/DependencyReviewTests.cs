@@ -205,6 +205,18 @@ public class DependencyReviewTests : IDisposable
     }
 
     [Fact]
+    public void Requirements_CommentEndingInABackslash_DoesNotHideTheNextRequirement()
+    {
+        var repo = Repo();
+        Write(repo, "requirements.txt", "# pinned for now \\\nacme-denied==1.0\nacme-ok==2.0 \\\n# note \\\nacme-after==3.0\n");
+        var findings = Skill().Evaluate(Context(Policy(On + "  deniedPackages: [pip:acme-denied, pip:acme-after]\n"), repo, "requirements.txt"));
+        Assert.Contains(findings, f => f.Id == DependencyReviewSkill.DeniedPackageId && f.Line == 2 && f.Message.Contains("acme-denied"));
+        Assert.Contains(findings, f => f.Id == DependencyReviewSkill.DeniedPackageId && f.Line == 5 && f.Message.Contains("acme-after"));
+        Assert.Equal(["acme-denied", "acme-ok", "acme-after"],
+            DependencyLockfiles.Read(LockfileKind.PipRequirements, "# pinned for now \\\nacme-denied==1.0\nacme-ok==2.0 \\\n# note \\\nacme-after==3.0\n").Packages.Select(p => p.Name));
+    }
+
+    [Fact]
     public void Requirements_DeniedPackage_MatchesThePep503Name()
     {
         var repo = Repo();
@@ -374,6 +386,53 @@ public class DependencyReviewTests : IDisposable
         Assert.True(read.Ok);
         Assert.Equal(["@acme/http", "@acme/http"], read.Packages.Select(p => p.Name));
         Assert.Equal("Apache-2.0", read.Packages[0].Licence);
+    }
+
+    [Theory]
+    [InlineData("MIT", false)]
+    [InlineData("MIT", true)]
+    public void NestedNpmCopy_UnderADeniedLicence_IsReported_EvenWhenAnotherCopyIsAllowed(string nestedLicence, bool expectDenied)
+    {
+        var repo = Repo();
+        var copyleft = expectDenied ? "GPL-3.0-only" : nestedLicence;
+        var head = "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"\": { \"name\": \"acme-root\" },\n"
+            + "    \"node_modules/acme-x\": { \"version\": \"1.0.0\", \"license\": \"MIT\" },\n"
+            + $"    \"node_modules/acme-y/node_modules/acme-x\": {{ \"version\": \"2.0.0\", \"license\": \"{copyleft}\" }}\n  }}\n}}\n";
+        Write(repo, "package-lock.json", head);
+        var baseFiles = new Dictionary<string, string> { ["package-lock.json"] = NpmLock(("acme-x", "1.0.0", "MIT")) };
+
+        var findings = Skill(baseFiles).Evaluate(Context(Policy(On + "  deniedLicences: [GPL-3.0-only]\n"), repo, "package-lock.json"));
+
+        if (expectDenied)
+            Assert.Contains("GPL-3.0-only", Assert.Single(findings, f => f.Id == DependencyReviewSkill.DeniedLicenceId).Message);
+        else
+            Assert.DoesNotContain(findings, f => f.Id == DependencyReviewSkill.DeniedLicenceId);
+    }
+
+    [Theory]
+    [InlineData("GPL-3.0", LicenceVerdict.Denied)]
+    [InlineData("gpl-3.0", LicenceVerdict.Denied)]
+    [InlineData("AGPL-3.0", LicenceVerdict.Denied)]
+    [InlineData("GPL-3.0+", LicenceVerdict.Denied)]
+    [InlineData("LGPL-2.1+", LicenceVerdict.Denied)]
+    [InlineData("GPL-2.0", LicenceVerdict.Allowed)]
+    [InlineData("GPL-3.0-only", LicenceVerdict.Denied)]
+    [InlineData("MIT OR GPL-3.0", LicenceVerdict.Allowed)]
+    public void DeprecatedGnuNames_AreReadAsTheirCurrentForm(string licence, LicenceVerdict expected)
+    {
+        var policy = new LicencePolicy([], ["GPL-3.0-only", "AGPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-or-later"]);
+        Assert.Equal(expected, policy.Check(licence));
+    }
+
+    [Fact]
+    public void DeprecatedGnuNames_InThePolicyLists_AreReadAsTheirCurrentForm()
+    {
+        var policy = new LicencePolicy(["GPL-2.0+"], ["AGPL-3.0"]);
+        Assert.Equal(LicenceVerdict.Denied, policy.Check("AGPL-3.0-only"));
+        Assert.Equal(LicenceVerdict.Allowed, policy.Check("GPL-2.0-or-later"));
+        Assert.Equal(LicenceVerdict.NotAllowed, policy.Check("GPL-2.0-only"));
+        Assert.Equal("GPL-3.0-only", LicencePolicy.Canonical("GPL-3.0"));
+        Assert.Equal("MIT", LicencePolicy.Canonical("MIT"));
     }
 
     [Theory]
