@@ -109,6 +109,17 @@ testExpectation:
   testPathPrefixes: []
   testFileNameRegexes: []  # empty: the built-in patterns for C#, Java, Kotlin, Scala, Python, Go, JavaScript, TypeScript and Ruby test files
 
+# Changed-line coverage. Off by default. Reads a coverage report that your test job has already written (Cobertura XML or LCOV; EIP never
+# runs tests) and reports the share of the pull request's added or changed executable lines that the tests ran. An executable line is one
+# the report lists; blank lines, comments and most declarations are not. Below minimumPercent, one finding at severity. No report, or one
+# that cannot be read, fails nothing: Analysis limits says so. A report that the pull request itself adds or changes is not used.
+changedLineCoverage:
+  enabled: false
+  minimumPercent: 80    # 0 to 100: the share of changed executable lines, across the whole pull request, that the tests must run
+  severity: Major
+  reports: ["coverage/**/*cobertura*.xml", "coverage/**/lcov.info"]  # globs from the repository root
+  exclude: []           # globs of changed files whose lines are not counted, for example "**/Migrations/**"
+
 prRisk:
   enabled: true
   warnIfChangedFilesOver: 50

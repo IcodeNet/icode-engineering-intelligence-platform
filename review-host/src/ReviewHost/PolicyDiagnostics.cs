@@ -32,6 +32,7 @@ public static class PolicyDiagnostics
         var testExpectation = PolicyLoader.LoadTestExpectation(effectivePolicyPath);
         foreach (var unknown in testExpectation.UnknownStacks)
             warnings.Add($"testExpectation.stacks: unknown stack '{PolicyLoader.SanitiseForMessage(unknown)}' is ignored; the stacks are {TestExpectationStacks.NameList}.");
+        warnings.AddRange(PolicyLoader.LoadChangedLineCoverage(effectivePolicyPath).Warnings);
         var incidentFeedback = PolicyLoader.LoadIncidentFeedback(effectivePolicyPath);
         if (incidentFeedback.Enabled && string.IsNullOrWhiteSpace(incidentFeedback.IncidentDataPath))
             warnings.Add("incidentFeedback enabled but incidentDataPath is empty; incident correlation will produce no findings.");

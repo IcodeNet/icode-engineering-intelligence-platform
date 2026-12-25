@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `actionPinning`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `actionPinning`, `testExpectation`, `changedLineCoverage`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -227,6 +227,44 @@ The finding is `Minor`. With the default `failThreshold` (`Blocker`) and `adviso
 A stack counts every file that its source regex matches, so some files that nobody writes by hand count as source: configuration (`vite.config.ts`), Storybook stories (`OrderCard.stories.tsx`), migrations, `AssemblyInfo.cs` and `setup.py`. Generated sources `*.Designer.cs`, `*.g.cs` and `*.g.i.cs` are not source for the `dotnet` stack, and `*.d.ts` declaration files are not source for `node`; any other generated file counts as source unless `paths.exclude` lists it (`paths.exclude: ["**/Migrations/**"]`). `watchPathPrefixes` narrows the check to the folders that hold hand-written code.
 
 `ReviewHost --init-policy --stack dotnet,python` writes the section above into the starter policy (the option can be repeated: `--stack dotnet --stack python`). `ReviewHost --explain-policy` prints a `Test expectation` block that says whether the check is on, which stacks it reads and, when it is off, a hint with the stack names.
+
+## Changed-line coverage
+
+"Did the change come with tests that run it?" A changed test file does not answer that; a coverage report does. A **coverage report** is a file that your test tool writes while the tests run, listing each line of code that could run and how many times it did. EIP reads two common formats:
+
+- **Cobertura** is an XML format written by coverlet and `dotnet-coverage` for .NET, coverage.py (`coverage xml`) for Python, JaCoCo converters for Java and many others.
+- **LCOV** is a plain-text format (usually `lcov.info`) written by Istanbul and nyc for JavaScript and TypeScript (Jest, Vitest), by `cargo llvm-cov` for Rust and by many others.
+
+The check is off by default:
+
+```yaml
+changedLineCoverage:
+  enabled: true
+  minimumPercent: 80      # 0 to 100; default 80
+  severity: Major         # Info, Minor, Major or Blocker; default Major
+  reports: ["coverage/**/*cobertura*.xml", "coverage/**/lcov.info"]  # the default
+  exclude: ["**/Migrations/**", "**/*.generated.cs"]                 # default none
+```
+
+- **EIP never runs your tests.** Run them, with coverage switched on, in a step before the EIP step of the same job, so the report is in the checkout when EIP runs. For example `dotnet test --collect:"XPlat Code Coverage" --results-directory coverage` or `npx jest --coverage --coverageReporters=lcov`.
+- **Today this needs the composite action.** The report must be in the checkout that EIP reads, so use EIP as a step (`uses: <owner>/<repo>@<ref>`) in the same job as your tests. The reusable workflow `eip-pr-review.yml` runs in a job of its own with a fresh checkout, so it cannot see a report that your test job wrote, and you will always get the "No coverage report matches" note. An input to pass the report to the reusable workflow is planned on the [roadmap](../roadmap.md).
+- **Check out the pull request's head commit.** The changed line numbers come from the diff of the head commit's files. On a `pull_request` event, `actions/checkout` checks out a test merge of the pull request into its base by default, and if the base has changed the same file, the report's line numbers are shifted. Set `ref: ${{ github.event.pull_request.head.sha }}` on the checkout step of that job. When the checkout is not the head commit (`EIP_HEAD_SHA`, which the EIP action and workflow set from the pull request), EIP does not measure coverage and says so under Analysis limits, rather than measure the wrong lines. If git cannot say which commit is checked out within 10 seconds, or `EIP_HEAD_SHA` is not set, coverage is measured as usual.
+- **A quality signal, not a security control.** The pull request's own test code runs before EIP and can write any numbers into the report, so treat the share as a guide to how well a change is tested, not as proof.
+- **Executable lines.** An executable line is a line that the coverage report lists: a statement that can run. Blank lines, comments, braces and most declarations are not listed, so they are not counted. Of the lines that the pull request adds or changes (in a diff a changed line is a removed line plus an added one), EIP counts only the executable ones, and a line counts as covered when the report says the tests ran it at least once.
+- **What `minimumPercent` means.** It is the lowest share of the changed executable lines, across the whole pull request, that the tests must run. With 80, a pull request that changes 50 executable lines passes when the tests run at least 40 of them. The share is shown rounded down to one decimal place, so 79.96% shows as 79.9%, not 80%.
+- **What is reported.** One finding for the share, under the rule `ChangedLineCoverage`: `ChangedLineCoverage-BelowMinimum` at `severity` when the share is below the minimum, which gates like any other finding of that severity, or `ChangedLineCoverage-Total` at Info when it meets the minimum. Then one Info finding per file, `ChangedLineCoverage-Uncovered`, at the first line that did not run, listing those lines as ranges (`lines 12-15, 40`); at most 50 files per run, with the rest counted under Analysis limits. A pull request with no changed executable line gets no finding.
+- **Report paths.** Reports are often written on another machine or from another folder, so EIP matches the paths in them to your repository's paths by these rules, in order, after turning back slashes into forward slashes:
+  1. A relative path (such as `src/Orders/Cart.cs` or `./src/Orders/Cart.cs`) is tried as it is, from the repository root.
+  2. From an absolute path (one starting with `/`, `\` or a drive letter such as `D:`), leading folders are dropped one at a time until what is left names a file in the checkout: `/home/runner/work/acme-orders/acme-orders/src/Orders/Cart.cs` becomes `src/Orders/Cart.cs`. A Cobertura file name is also tried joined to each `<source>` folder of the report.
+  3. Otherwise the path matches the one changed file that ends with it at a folder boundary, ignoring letter case, so `Orders/Cart.cs` matches `src/Orders/Cart.cs`. If several changed files end with it, it is not used, and Analysis limits says so.
+
+  Lines that several reports give for one file are merged: a line counts as covered when any report ran it.
+- **When there is no usable report, nothing fails.** No report matching `reports`, a report that cannot be read or is not Cobertura or LCOV, and changed files that no report lists (documentation, configuration, code the tests never load) each give a plain-English entry under Analysis limits, such as "No coverage report matches changedLineCoverage.reports ..., so the coverage of the changed lines was not measured." Changed files missing from every report are not counted as uncovered, because a tool that leaves out files it never loaded cannot tell EIP whether they hold executable lines.
+- **A report the pull request changes is not trusted.** A report committed in the pull request could hold any numbers, so a report that the pull request adds, changes or renames is not read, and Analysis limits says so. Keep reports out of version control (for example `coverage/` in `.gitignore`).
+- **Safe reading.** Reports are read only from inside the checkout, never through a symbolic link, at most 20 of them and 16 MB each. The search for reports starts at the fixed folders at the front of each glob (`coverage/` for `coverage/**/lcov.info`), goes at most 12 folder levels down and skips `.git` and `node_modules`. An XML document type (`<!DOCTYPE`) is refused, so a report cannot make the reader expand entities or open other files. An LCOV line longer than 4,000 characters is skipped; if it is a file line (`SF:`), the lines after it are not credited to any file until the next file line.
+- **`exclude`** leaves changed files out of the count, for example generated code or database migrations. `paths.exclude` applies as well.
+
+To start, set `severity: Minor` with an advisory gate and watch the share for a few weeks before you choose a minimum that gates.
 
 ## Secret scan
 
