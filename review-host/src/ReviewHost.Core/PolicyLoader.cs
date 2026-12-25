@@ -491,7 +491,7 @@ public static class PolicyLoader
         return new TestExpectationConfig { Enabled = enabled, Stacks = stacks, WatchPathPrefixes = watch, TestPathPrefixes = test, TestFileNameRegexes = regexes };
     }
 
-    /// <summary>Load the actionPinning section. A missing section or file gives the defaults (off); an unknown severity gives Major.</summary>
+    /// <summary>Load the actionPinning section. A missing section or file gives the defaults (off); a severity that is not one of the names Info, Minor, Major or Blocker (a number such as 3 included) gives Major.</summary>
     public static ActionPinningConfig LoadActionPinning(string policyPath)
     {
         if (!File.Exists(policyPath))
@@ -500,9 +500,11 @@ public static class PolicyLoader
         var section = GetSection(root, "actionPinning");
         if (section == null)
             return new ActionPinningConfig();
+        // Matched by name only, as report.annotations.minSeverity is: Enum.TryParse would also take a number such as "3".
         var severity = Severity.Major;
-        if (GetString(section, "severity") is { } sevText && Enum.TryParse<Severity>(sevText, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
-            severity = parsed;
+        if (GetString(section, "severity") is { } sevText
+            && Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, sevText.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name)
+            severity = Enum.Parse<Severity>(name);
         return new ActionPinningConfig
         {
             Enabled = GetBool(section, "enabled", false),

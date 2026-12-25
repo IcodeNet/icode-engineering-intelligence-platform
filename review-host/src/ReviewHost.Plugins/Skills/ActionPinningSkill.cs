@@ -17,7 +17,8 @@ namespace ReviewHost.Skills;
 /// (<c>action.yml</c> or <c>action.yaml</c> anywhere) that names a tag or branch instead of a full 40-character commit SHA in lower-case hex. A tag
 /// or branch can be moved by whoever controls the other repository, so the code that runs can change with no change in this one. Local actions
 /// (<c>./</c>) are not checked; a <c>docker://</c> image passes only with an <c>@sha256:</c> digest. The file at head is read as YAML
-/// (<see cref="WorkflowUsesReader"/>), so a <c>uses</c> key is found however it is written; a file the YAML reader cannot take (not safe to read, over the size cap,
+/// (<see cref="WorkflowUsesReader"/>), so a <c>uses</c> key is found however it is written, and only where GitHub reads it as a reference
+/// (in a job, in a step of a job, or in a step of a composite action), not as an <c>env:</c> variable or <c>with:</c> input; a file the YAML reader cannot take (not safe to read, over the size cap,
 /// not well-formed, or over <see cref="PolicyYamlBudget"/>) is read as text, with an Analysis limits entry and stricter rules (fail closed).
 /// A <c>uses</c> key whose value cannot be read on its own line (a block scalar, a value on the next line, an alias, an expression), or a key the
 /// text reader cannot resolve, is reported too, so an unpinned reference cannot be hidden by the way it is written. In a workflow file that the
@@ -94,8 +95,8 @@ public sealed class ActionPinningSkill : IReviewSkill
     /// <summary>The note written when the pull request changes the lockfile and the base version cannot be used.</summary>
     public const string LockfileChangedNote = "The lockfile is changed in this pull request, so it is not trusted; every workflow is checked.";
 
-    /// <summary>The note written when the pull request changes the lockfile and the version on the base commit is used instead.</summary>
-    public const string LockfileFromBaseNote = "The lockfile is changed in this pull request, so it is not trusted; the version on the base commit was used instead.";
+    /// <summary>The note written when the pull request changes the lockfile and the versions on the base commit and in the pull request are both used.</summary>
+    public const string LockfileFromBaseNote = "The lockfile is changed in this pull request, so it is not trusted on its own; a workflow was skipped only when both the version on the base commit and the version in this pull request name it.";
 
     private readonly Func<ReviewContext, IBaseCommitReader?> _baseReaderFactory;
 
@@ -157,8 +158,10 @@ public sealed class ActionPinningSkill : IReviewSkill
         var pairs = read.Status == SafeReadStatus.Ok ? WorkflowUsesReader.Read(read.Text) : null;
         if (pairs != null)
         {
-            var addedNumbers = fileLines.Select(l => l.Number).ToHashSet();
-            found.AddRange(pairs.Where(p => addedNumbers.Contains(p.KeyLine) || addedNumbers.Contains(p.ValueLine))
+            // A pair is checked when any added line is in its key's lines or its value's lines, so a change to the second line of a
+            // multi-line value (`uses: >-` with the reference below it) is not missed.
+            var addedNumbers = fileLines.Select(l => l.Number).ToList();
+            found.AddRange(pairs.Where(p => addedNumbers.Exists(p.Covers))
                 .Select(p => new UsesAt(file, p.KeyLine, p.Uses)));
             return;
         }
@@ -365,8 +368,10 @@ public sealed class ActionPinningSkill : IReviewSkill
     /// <summary>
     /// The workflow files the lockfile covers, from a lockfile the pull request cannot have changed. A pull request that adds, changes or
     /// renames the lockfile could name its own new workflow in it and so hide that workflow's unpinned references, so then the lockfile
-    /// in the checkout is not used: the version on the base commit is read instead, and when that cannot be read (no base commit, no
-    /// lockfile on the base, or one that cannot be parsed) nothing is skipped. Either way one Analysis limits entry says so.
+    /// in the checkout is not trusted on its own: a workflow is skipped only when both the version on the base commit and the version in
+    /// the checkout name it. A workflow the pull request takes out of the lockfile, or a lockfile it deletes, renames or makes unreadable,
+    /// skips nothing, because the runner pins only what the lockfile at head names. When the base version cannot be read (no base commit,
+    /// no lockfile on the base, or one that cannot be parsed) nothing is skipped. Either way one Analysis limits entry says so.
     /// </summary>
     private IReadOnlySet<string> TrustedLockedWorkflows(ReviewContext context, string repoRoot)
     {
@@ -376,6 +381,11 @@ public sealed class ActionPinningSkill : IReviewSkill
         if (fromBase is { Status: BaseFileStatus.Read, Content: { } text } && ParseLockfileWorkflows(text) is { } names)
         {
             context.Limits.Record(LockfileArea, AnalysisLimitKinds.Skip, LockfileFromBaseNote);
+            var atHead = SafeFileReader.ReadText(repoRoot, LockfilePath);
+            var headNames = atHead.Status == SafeReadStatus.Ok ? ParseLockfileWorkflows(atHead.Text) : null;
+            if (headNames == null)
+                return new HashSet<string>(StringComparer.Ordinal);
+            names.IntersectWith(headNames);
             return names;
         }
         context.Limits.Record(LockfileArea, AnalysisLimitKinds.Skip, LockfileChangedNote);

@@ -449,10 +449,14 @@ public class ActionPinningPluginTests : IDisposable
         Assert.Equal(ActionPinningSkill.LockfileChangedNote, Assert.Single(ctx.Limits.Snapshot()).Detail);
     }
 
+    // The lockfile at head names both workflows; only ci.yml is named on the base commit too.
+    private const string LockfileNamingCiAndRelease =
+        "version: 'v0.0.3'\nworkflows:\n  .github/workflows/ci.yml:\n    - acme-tools/setup@v4\n  .github/workflows/release.yml:\n    - acme-tools/checkout@v4\n";
+
     [Fact]
-    public void LockfileChangedInThePullRequest_UsesTheVersionOnTheBaseCommit()
+    public void LockfileChangedInThePullRequest_SkipsOnlyWorkflowsNamedOnTheBaseCommitAndAtHead()
     {
-        var repo = RepoWithLockfile(LockfileNamingRelease);
+        var repo = RepoWithLockfile(LockfileNamingCiAndRelease);
         var diff = NewFileDiff(".github/workflows/actions.lock", "workflows: {}")
             + NewFileDiff(".github/workflows/ci.yml", "      - uses: acme-tools/setup@v4")
             + NewFileDiff(".github/workflows/release.yml", "      - uses: acme-tools/checkout@v4");
@@ -460,6 +464,35 @@ public class ActionPinningPluginTests : IDisposable
         var skill = new ActionPinningSkill(_ => new FakeBaseReader(new BaseFileResult(BaseFileStatus.Read, LockfileNamingCi)));
         Assert.Equal(".github/workflows/release.yml", Assert.Single(skill.Evaluate(ctx)).File);
         Assert.Equal(ActionPinningSkill.LockfileFromBaseNote, Assert.Single(ctx.Limits.Snapshot()).Detail);
+    }
+
+    [Fact]
+    public void LockfileDeletedInThePullRequest_SkipsNothing_EvenForAWorkflowTheBaseNames()
+    {
+        // The base commit's lockfile names ci.yml, but the pull request deletes the lockfile, so the runner no longer pins ci.yml's actions.
+        var repo = Repo();
+        Directory.CreateDirectory(Path.Combine(repo, ".github", "workflows"));
+        var diff = NewFileDiff(".github/workflows/ci.yml", "      - uses: acme-tools/setup@v4");
+        var ctx = Context(Policy(Enabled), diff, repo) with
+        {
+            ChangedFilesBeforeExclusion = [".github/workflows/actions.lock", ".github/workflows/ci.yml"],
+        };
+        var skill = new ActionPinningSkill(_ => new FakeBaseReader(new BaseFileResult(BaseFileStatus.Read, LockfileNamingCi)));
+        Assert.Equal(".github/workflows/ci.yml", Assert.Single(skill.Evaluate(ctx)).File);
+        Assert.Equal(ActionPinningSkill.LockfileFromBaseNote, Assert.Single(ctx.Limits.Snapshot()).Detail);
+    }
+
+    [Fact]
+    public void WorkflowTakenOutOfTheLockfileInThePullRequest_IsChecked()
+    {
+        // The base commit's lockfile names ci.yml; the pull request's lockfile names release.yml only, so neither is skipped.
+        var repo = RepoWithLockfile(LockfileNamingRelease);
+        var diff = NewFileDiff(".github/workflows/actions.lock", "workflows: {}")
+            + NewFileDiff(".github/workflows/ci.yml", "      - uses: acme-tools/setup@v4")
+            + NewFileDiff(".github/workflows/release.yml", "      - uses: acme-tools/checkout@v4");
+        var ctx = Context(Policy(Enabled), diff, repo);
+        var skill = new ActionPinningSkill(_ => new FakeBaseReader(new BaseFileResult(BaseFileStatus.Read, LockfileNamingCi)));
+        Assert.Equal([".github/workflows/ci.yml", ".github/workflows/release.yml"], skill.Evaluate(ctx).Select(f => f.File));
     }
 
     [Fact]
@@ -611,6 +644,91 @@ public class ActionPinningPluginTests : IDisposable
         var pairs = WorkflowUsesReader.Read($"jobs:\n  a:\n    uses: acme-co/acme-orders-web/.github/workflows/b.yml@main\n  b:\n    steps:\n      - uses: acme-tools/x@{Sha}\n")!;
         Assert.Equal([3, 6], pairs.Select(p => p.KeyLine));
         Assert.All(pairs, p => Assert.Equal(ActionPinningSkill.UsesKind.Readable, p.Uses.Kind));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("3")]
+    [InlineData(" 1 ")]
+    public void NumericSeverity_IsNotAName_AndGivesMajor(string severity) =>
+        Assert.Equal(Severity.Major, PolicyLoader.LoadActionPinning(Policy(Enabled + $"  severity: '{severity}'\n")).Severity);
+
+    [Fact]
+    public void ChangeOnlyToTheSecondLineOfABlockScalar_IsReported()
+    {
+        // The key line `uses: >-` is unchanged; the pull request changes only the reference on the line below it.
+        string[] lines = [.. StepsHeader, "      - uses: >-", "          acme-tools/setup@main", "      - name: after"];
+        var (_, findings) = RunWithAddedLines(lines, 7);
+        var finding = Assert.Single(findings);
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(6, finding.Line);
+        Assert.Empty(RunWithAddedLines(lines, 8).Findings);
+    }
+
+    [Fact]
+    public void ChangeOnlyInsideAListValue_IsReported()
+    {
+        string[] lines = [.. StepsHeader, "      - uses:", "          - acme-tools/setup@main", "      - name: after"];
+        Assert.Equal(6, Assert.Single(RunWithAddedLines(lines, 7).Findings).Line);
+        Assert.Empty(RunWithAddedLines(lines, 8).Findings);
+    }
+
+    [Fact]
+    public void QuotedValueThatRunsOnToTheNextLine_IsUnreadable()
+    {
+        // An escaped line break joins the two lines into acme-tools/setup@main, but the value is not on one line, so it is not read.
+        var finding = Assert.Single(RunWithHeadFile([.. StepsHeader, "      - uses: \"acme-tools/setup@\\", "          main\""]));
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(6, finding.Line);
+        var oneLine = Assert.Single(RunWithHeadFile([.. StepsHeader, "      - uses: \"acme-tools/setup@main\"", $"      - uses: 'acme-tools/checkout@{Sha}'"]));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, oneLine.Id);
+        Assert.Contains("acme-tools/setup@main", oneLine.Message);
+    }
+
+    [Fact]
+    public void UsesKeyThatIsNotAReference_IsNotReported()
+    {
+        // An env variable or a with input may be called uses; GitHub does not read either as an action reference.
+        Assert.Empty(RunWithHeadFile(
+            "on: push", "env:", "  uses: acme-tools/top@main", "jobs:", "  build:", "    runs-on: ubuntu-latest",
+            "    env:", "      uses: acme-tools/job-env@main", "    steps:", "      - run: echo",
+            "        env:", "          uses: acme-tools/step-env@main", $"      - uses: acme-tools/setup@{Sha}",
+            "        with:", "          uses: acme-tools/input@main", "          steps:", "            - uses: acme-tools/nested@main"));
+    }
+
+    [Fact]
+    public void UsesKeysAreReadInJobsStepsAndCompositeActionSteps()
+    {
+        var workflow = WorkflowUsesReader.Read(
+            "jobs:\n  call:\n    uses: acme-co/acme-orders-web/.github/workflows/b.yml@main\n    with:\n      uses: x\n"
+            + "  build:\n    steps:\n      - uses: acme-tools/a@main\n      - <<: {uses: acme-tools/b@main}\n")!;
+        Assert.Equal([3, 8, 9], workflow.Select(p => p.KeyLine));
+        var action = WorkflowUsesReader.Read(
+            "runs:\n  using: composite\n  steps:\n    - uses: acme-tools/a@main\n    - run: echo\n      env:\n        uses: x\n")!;
+        Assert.Equal(4, Assert.Single(action).KeyLine);
+    }
+
+    [Fact]
+    public void AliasOfAMapWithUses_IsUnreadableOnlyWhereItCouldBeAStep()
+    {
+        // The anchored map is not a step, so its uses key is not a reference there; aliased as a step it is, but not as an env map.
+        var pairs = WorkflowUsesReader.Read(
+            "x-step: &s {uses: acme-tools/a@main}\njobs:\n  build:\n    env: *s\n    steps:\n      - *s\n")!;
+        var pair = Assert.Single(pairs);
+        Assert.Equal(6, pair.KeyLine);
+        Assert.Equal(ActionPinningSkill.UsesKind.Unreadable, pair.Uses.Kind);
+    }
+
+    // Writes the file at head and a diff that adds only the line addedLine (1-based), as a change to an existing file.
+    private (ReviewContext Context, IReadOnlyList<Finding> Findings) RunWithAddedLines(string[] lines, int addedLine)
+    {
+        var repo = Repo();
+        Directory.CreateDirectory(Path.Combine(repo, ".github", "workflows"));
+        File.WriteAllText(Path.Combine(repo, ".github", "workflows", "ci.yml"), string.Join("\n", lines) + "\n");
+        var diff = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n"
+            + $"@@ -{addedLine},1 +{addedLine},1 @@\n-old\n+{lines[addedLine - 1]}\n";
+        var ctx = Context(Policy(Enabled), diff, repo);
+        return (ctx, new ActionPinningPlugin().Run(ctx));
     }
 
     // Nested anchors and aliases that expand to more than PolicyYamlBudget.MaxNodes nodes: the file is valid YAML, but the YAML reader turns it down.
