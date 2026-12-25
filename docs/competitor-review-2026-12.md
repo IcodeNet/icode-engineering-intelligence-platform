@@ -6,7 +6,8 @@ How the page was written:
 
 - EIP's own column comes from the code in this repository (`review-host/`, `action.yml`, `.github/workflows/`, `reporting/`), not only from the README.
 - A competitor feature is listed only when an official page or changelog dated 2025 or 2026 describes it, and each one links to that page. Where a page carries no date, the row says so.
-- The text paraphrases the sources. Product names are the vendors' own.
+- The text paraphrases the sources. Product names are the vendors' own: this page names public products on purpose, because a comparison needs identifiable products and their official pages. It names no client or employer.
+- Each source has a short id in square brackets, such as [S1] or [G4]: one letter per vendor (for example S for SonarQube, G for GitHub, A for Amp) and a number for each of that vendor's pages. Every id is defined, with its link, in the [list of sources](#sources) below the table.
 - "n/f" in the table means "not found in the pages read for this review". It does not mean the product lacks the feature.
 
 ---
@@ -18,10 +19,10 @@ Read from the code, the features fall into five groups:
 1. **Deterministic checks on the pull request**, each a plugin under `review-host/src/ReviewHost.Plugins`: architecture boundaries (by text or by resolved imports in C#, TypeScript, JavaScript, Python and Java), a secret scan with 13 named credential shapes, custom regular-expression rules with optional fix patches, test expectations per stack, cross-repository boundaries, work-item linkage, incident correlation, and PR risk on 14 dimensions (size, cyclomatic and cognitive complexity per function, nesting depth, blast radius, hotspot churn, ownership spread, interface changes and others).
 2. **Pre-merge checks and gating**: title, description (including the sections of the pull request template), linked work item, linked issue state and changes in scope, each `off`, `warning` or `error`; a merge risk level from Minimal to Critical; a gate that is advisory or blocking; baselines so that only new findings gate; suppressions with expiry; `/eip dismiss`, `/eip accept`, `/eip explain`, `/eip override` and `/eip recheck`; one GitHub check run per pre-merge check.
 3. **Advisory AI review and fixes**: AI review through Azure OpenAI, OpenAI, Anthropic, an OpenAI-compatible server or Ollama, with secret redaction, provider and model allow-lists, a cost stop and an evaluation harness; `/eip fix` posts AI-proposed patches as suggestions after EIP's own checks. AI findings never gate.
-4. **Report and evidence**: one sticky comment with a walkthrough, a call view diagram, related pull requests, "since last review", a prompt block for coding agents and review details; `findings.json`, `report.md`, SARIF for Code Scanning, `routing.json` from CODEOWNERS, `run-summary.json` and `dashboard-record.json`, all with published JSON Schemas; SARIF ingest of other scanners.
+4. **Report and evidence**: one sticky comment with a walkthrough, a call view diagram, related pull requests, "since last review", a prompt block for coding agents and review details; `findings.json`, `report.md`, SARIF for Code Scanning, `routing.json` from CODEOWNERS, `run-summary.json` and `dashboard-record.json`; of these, `findings.json`, `routing.json`, `run-summary.json` and `dashboard-record.json` have published JSON Schemas, SARIF follows the SARIF 2.1.0 standard, and `report.md` is for people and has no schema ([Artefact schemas](artefact-schemas.md)); SARIF ingest of other scanners.
 5. **Fleet and reporting**: a weekly repo health issue, a living dashboard issue with a controls issue, delivery metrics, a trend report and a static fleet view across repositories; a composite action that runs a prebuilt, checksum- and provenance-verified Review Host; organisation policy with locked keys and a rollout script.
 
-Everything runs inside the adopter's own GitHub Actions job. Nothing needs a paid service unless the adopter turns on AI review.
+Everything runs inside the adopter's own GitHub Actions job, so no paid review service is required. Running costs still depend on the adopter's set-up: GitHub Actions minutes for the review job, and Azure usage in the adopter's own subscription if they turn on AI review, persistence or work-item context ([What it costs](why-eip.md#what-it-costs)).
 
 ---
 
@@ -49,9 +50,11 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 | Server for coding agents (MCP) | No (prompt block only) | Yes [S1] | Yes [C1] | Yes [M1] | Yes [K1] | n/f | Yes [D1] | Yes [Y1] | n/f | Yes [R1] | |
 | Inventory of AI use in the code | No | n/f | n/f | n/f | Yes, AI-BOM [K1] | n/f | n/f | Yes [Y1] | n/f | n/f | |
 | Findings and acceptance analytics | Yes (fleet view, outcomes) | n/f | n/f | Yes [M1] | n/f | n/f | n/f | n/f | Yes [Q1] | n/f | |
-| Runs in the adopter's CI with no paid service | Yes | n/f | Part, local MCP [C1] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
+| Runs in the adopter's CI with no paid review service | Yes | n/f | Part, local MCP [C1] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
 
-Sources (all read in December 2026):
+### Sources
+
+All read in December 2026:
 
 - [S1] SonarQube Server 2026.1 LTA, what's new: <https://www.sonarsource.com/products/sonarqube/whats-new/2026-1/>; and 2026.6 release notes (MCP sign-in, new secret shapes such as GitHub App tokens): <https://docs.sonarsource.com/sonarqube-server/2026.6/server-update-and-maintenance/release-notes>
 - [S2] SonarQube Cloud, introduction to quality gates (the default gate: coverage on new code at least 80%, duplication on new code at most 3%, ignored below 20 new lines): <https://docs.sonarsource.com/sonarqube-cloud/standards/managing-quality-gates/introduction-to-quality-gates>. The page carries no date; it is the current version.
@@ -63,16 +66,16 @@ Sources (all read in December 2026):
 - [G1] GitHub Code Quality, about code quality (CodeQL findings on pull requests with one-click fixes, AI findings on recent changes, rulesets that block on thresholds, coverage from Cobertura reports in public preview), © 2026: <https://docs.github.com/en/code-security/concepts/about-code-quality>
 - [G2] GitHub Actions policy supports blocking and SHA pinning, 15 August 2025: <https://github.blog/changelog/2025-08-15-github-actions-policy-now-supports-blocking-and-sha-pinning-actions/>
 - [G3] GitHub dependency review action (fail on severity, allowed and denied licences), © 2026: <https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/configure-dependency-review-action>
-- [G4] GitHub Actions lockfiles generally available, InfoQ, November 2026: <https://infoq.com/news/2026/11/github-actions-lockfiles-ga>
+- [G4] GitHub changelog, GitHub Actions workflow lockfiles are generally available, 28 October 2026 (a lockfile that records the commits of actions and their dependencies, so a workflow runs the locked commits even if a reference moves; a "Require lockfile" policy): <https://github.blog/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available>
 - [D1] DeepSource changelog (AI review engine, SCA with reachability for Java, agentic secrets detection, MCP server with coverage and report card tools), 2025 to 2026: <https://www.deepsource.com/changelog>
 - [Y1] Codacy, what shipped from January 2025 to August 2026 (AI Reviewer, AI Risk Hub, AI Inventory, malicious package and licence scanning, Guardrails in the IDE over MCP): <https://www.codacy.com/shipped-since-you-left>
 - [Q1] Qodo 3.1, October 2026 (automatic deactivation of rules that teams ignore, analytics of findings and acceptance): <https://qodo.ai/blog/latest-updates-to-qodo-october-2026>
 - [R1] CodeRabbit changelog, August to December 2026 (pre-merge checks as Markdown files, learnings, autofix, hosted MCP server, triage): <https://docs.coderabbit.ai/changelog>
 - [R2] CodeRabbit pre-merge checks, March 2026 (title, description, linked issue and scope checks; custom checks in plain English; warning or error mode): <https://coderabbit.ai/blog/pre-merge-checks-built-in-and-custom-pr-enforced>
 - [B1] Cursor Bugbot learning, April 2026 (rules learned from reactions, replies and reviewer comments, disabled when the signal turns negative): <https://cursor.com/blog/bugbot-learning>
-- [A1] Amp adds agentic code review, Tessl, 31 December 2025 (change summary, review order, churn per file): <https://tessl.io/blog/amp-adds-agentic-code-review-to-its-coding-agent-toolkit>
+- [A1] Amp news, Agentic Review, 18 December 2025 (a review agent in its own panel, a summary of the changes per file and overall, a recommended order in which to review the files): <https://ampcode.com/news/agentic-code-review>
 
-Not covered: the Sourcegraph pages found were third-party reviews, not official pages, so Sourcegraph Cody and Amp appear only through [A1]. The GitHub changelog for agentic autofix of Code Quality findings (September 2026) could not be read for this review.
+Not covered: the Sourcegraph pages found were third-party reviews, not official pages, so Sourcegraph Cody is left out, and Amp appears only through its own news page [A1]. The GitHub changelog for agentic autofix of Code Quality findings (September 2026) could not be read for this review.
 
 ---
 
@@ -133,7 +136,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 - **What it is.** Use the dismiss and accept decisions and per-finding outcomes that EIP already records to list the rules that people dismiss most, and propose, in a pull request a person merges, to lower or mute them.
 - **Who has it.** Qodo 3.1 deactivates rules that teams ignore [Q1]; Bugbot learns rules from reactions [B1]; Semgrep memories change severity [M1].
 - **Why a buyer cares.** Noise is the main reason teams switch review tools off.
-- **How it fits.** Deterministic, from data in `outcomes.json`; the change is a proposal, never automatic, in line with policy as code.
+- **How it fits.** Deterministic, from two files EIP already has: `outcomes.json`, which records each finding's outcome, and the baseline decisions file `.github/eip/baseline-decisions.json` ([Baseline decisions](baseline-decisions.md)), which records each `/eip dismiss` (with its reason) and each `/eip accept`. `outcomes.json` alone marks a finding as suppressed without saying whether a person dismissed it, so the report needs both. The change is a proposal, never automatic, in line with policy as code.
 - **Risk.** Low to medium. Small samples mislead, so a minimum count is needed.
 
 ### 8. Duplicated code in the change (M)
