@@ -17,7 +17,8 @@ namespace ReviewHost.Skills;
 /// (<c>action.yml</c> or <c>action.yaml</c> anywhere) that names a tag or branch instead of a full 40-character commit SHA in lower-case hex. A tag
 /// or branch can be moved by whoever controls the other repository, so the code that runs can change with no change in this one. Local actions
 /// (<c>./</c>) are not checked; a <c>docker://</c> image passes only with an <c>@sha256:</c> digest. The file at head is read as YAML
-/// (<see cref="WorkflowUsesReader"/>), so a <c>uses</c> key is found however it is written; a file that cannot be read or parsed is read as text.
+/// (<see cref="WorkflowUsesReader"/>), so a <c>uses</c> key is found however it is written; a file the YAML reader cannot take (not safe to read, over the size cap,
+/// not well-formed, or over <see cref="PolicyYamlBudget"/>) is read as text, with an Analysis limits entry and stricter rules (fail closed).
 /// A <c>uses</c> key whose value cannot be read on its own line (a block scalar, a value on the next line, an alias, an expression), or a key the
 /// text reader cannot resolve, is reported too, so an unpinned reference cannot be hidden by the way it is written. In a workflow file that the
 /// Actions lockfile names, only calls to reusable workflows in other repositories, <c>docker://</c> images and unreadable values are checked,
@@ -128,7 +129,7 @@ public sealed class ActionPinningSkill : IReviewSkill
     /// The <c>uses</c> values on the added lines of the workflow and composite action files of the change, or in each such changed file whole
     /// when there is no diff. A file whose diff the parser could not follow is read whole, so a reference is never dropped without a finding.
     /// Each file is read as YAML at head (<see cref="WorkflowUsesReader"/>), so the key is found however it is written; when the file cannot be
-    /// read or parsed, its lines are read as text instead (<see cref="ReadAllUses"/>), leaving out the lines inside a block scalar (the text of
+    /// used, its lines are read as text instead (<see cref="ReadAllUses"/>, <see cref="IsUnreadableInText"/>, <see cref="NoteTextFallback"/>), leaving out the lines inside a block scalar (the text of
     /// <c>run: |</c> or <c>run: &gt;</c>), because they are script text, not keys.
     /// </summary>
     private static List<UsesAt> UsesInScope(ReviewContext context, string repoRoot)
@@ -137,21 +138,22 @@ public sealed class ActionPinningSkill : IReviewSkill
         if (string.IsNullOrEmpty(context.UnifiedDiff))
         {
             foreach (var file in context.ChangedFiles.Where(IsActionFile))
-                AddWholeFile(repoRoot, file, context.ReadSkips, found);
+                AddWholeFile(repoRoot, file, context, found);
             return found;
         }
         var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff);
         foreach (var file in added.Order.Where(IsActionFile))
-            AddAddedLines(repoRoot, file, added.ByFile[file].Select(l => (l.Number, l.Text)).ToList(), found);
+            AddAddedLines(repoRoot, file, added.ByFile[file].Select(l => (l.Number, l.Text)).ToList(), context, found);
         foreach (var file in added.UnparsedFiles.Where(IsActionFile))
-            AddWholeFile(repoRoot, file, context.ReadSkips, found);
+            AddWholeFile(repoRoot, file, context, found);
         return found;
     }
 
     // The uses values of the added lines: from the YAML of the file at head when it parses, otherwise from the text of the added lines.
-    private static void AddAddedLines(string repoRoot, string file, List<(int Number, string Text)> fileLines, List<UsesAt> found)
+    private static void AddAddedLines(string repoRoot, string file, List<(int Number, string Text)> fileLines, ReviewContext context, List<UsesAt> found)
     {
         var read = SafeFileReader.ReadText(repoRoot, file);
+        context.ReadSkips.Record(read.Status, file);
         var pairs = read.Status == SafeReadStatus.Ok ? WorkflowUsesReader.Read(read.Text) : null;
         if (pairs != null)
         {
@@ -162,12 +164,99 @@ public sealed class ActionPinningSkill : IReviewSkill
         }
         var inBlocks = BlockScalarLines(read.Status == SafeReadStatus.Ok ? NumberedLines(read.Text) : fileLines);
         AddTextLines(file, fileLines.Where(l => !inBlocks.Contains(l.Number)), found);
+        NoteTextFallback(file, read, fileLines.Count == 0 ? 0 : fileLines.Min(l => l.Number), context.Limits, found);
     }
 
+    // Each line's uses values as text, and an unreadable value for a line with a form the text reader cannot follow (see IsUnreadableInText).
     private static void AddTextLines(string file, IEnumerable<(int Number, string Text)> lines, List<UsesAt> found)
     {
         foreach (var (number, text) in lines)
-            found.AddRange(ReadAllUses(TextNormaliser.StripInvisibleCharacters(text)).Select(u => new UsesAt(file, number, u)));
+        {
+            var clean = TextNormaliser.StripInvisibleCharacters(text);
+            found.AddRange(ReadAllUses(clean).Select(u => new UsesAt(file, number, u)));
+            if (IsUnreadableInText(clean))
+                found.Add(new UsesAt(file, number, UnreadableValue));
+        }
+    }
+
+    /// <summary>Why a file was read as text rather than as YAML, and whether the whole file is then reported as unreadable.</summary>
+    private sealed record TextFallbackReason(string Because, bool ReportFile);
+
+    /// <summary>
+    /// Why the YAML reader was not used for a file it could not read: null for a missing file (only the diff's lines exist), not well-formed
+    /// YAML (GitHub cannot run it either, so the text pass is enough), and otherwise a reason whose whole file is reported as unreadable: a file
+    /// over the YAML complexity budget (<see cref="PolicyYamlBudget"/>), over the size cap, or not safe to read.
+    /// </summary>
+    private static TextFallbackReason? FallbackReason(SafeReadResult read) => read.Status switch
+    {
+        SafeReadStatus.Missing => null,
+        SafeReadStatus.Ok when IsOverYamlBudget(read.Text) =>
+            new($"its YAML anchors and aliases are too complex to expand (they {PolicyYamlBudget.Reason})", true),
+        SafeReadStatus.Ok => new("it is not well-formed YAML", false),
+        SafeReadStatus.TooLarge => new($"it is larger than {SafeReadLimits.MaxFileBytes / (1024 * 1024)} MiB (mebibytes), the most the check reads", true),
+        _ => new("it could not be read safely (a symbolic link, not a regular file, or outside the repository)", true),
+    };
+
+    // True when well-formed YAML is over the budget; a file that is not well-formed (the parser may throw for it) is not.
+    private static bool IsOverYamlBudget(string yaml)
+    {
+        try
+        {
+            return PolicyYamlBudget.IsTooComplex(yaml);
+        }
+        catch (Exception ex) when (ex is YamlException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// For a file read as text rather than as YAML: one Analysis limits entry that names the file and says why, and, unless the file is
+    /// not well-formed YAML, one <see cref="UnreadableId"/> finding on <paramref name="firstLine"/>, so a file a pull request makes too large
+    /// or too complex for the YAML reader cannot bring in an unpinned reference without a finding. Nothing for a missing file.
+    /// </summary>
+    private static void NoteTextFallback(string file, SafeReadResult read, int firstLine, AnalysisLimits limits, List<UsesAt> found)
+    {
+        if (firstLine <= 0 || FallbackReason(read) is not { } reason)
+            return;
+        limits.Record(RuleName, AnalysisLimitKinds.Skip, TextFallbackNote(file, reason.Because));
+        if (reason.ReportFile)
+            found.Add(new UsesAt(file, firstLine, UnreadableFileValue));
+    }
+
+    /// <summary>The Analysis limits note for a file read as text rather than as YAML.</summary>
+    internal static string TextFallbackNote(string file, string because) =>
+        $"{file} was read as text, not as YAML, because {because}. Some ways of writing a uses: reference (an alias, a merge key, a map spread over lines) cannot be followed as text, so they are reported as unreadable.";
+
+    // A double- or single-quoted string, and a comment (a # at the start or after a space), removed before the text rules look for YAML syntax.
+    private static readonly Regex QuotedText = new(@"""(?:[^""\\]|\\.)*""|'(?:[^']|'')*'", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex CommentText = new(@"(?:^|\s)#.*$", RegexOptions.CultureInvariant, MatchTimeout);
+
+    // An alias (*name) at the start, after a space or after [ { or ,; a merge key (<<:); a flow continuation line that starts with a comma.
+    private static readonly Regex AliasOrMerge = new(@"(?:^|[\s\[{,])(?:\*[^\s\[\]{},]|<<\s*:)", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex FlowContinuation = new(@"^\s*,", RegexOptions.CultureInvariant, MatchTimeout);
+
+    /// <summary>
+    /// True for a line the text reader cannot follow, so it is reported as unreadable when a file is read as text: an alias (<c>*name</c>,
+    /// outside quotes and comments), which can bring in a whole step with its <c>uses</c> key from another line; a merge key (<c>&lt;&lt;:</c>),
+    /// which copies in the keys of another map; and a line that starts with a comma, the rest of a flow mapping from the line before, when it
+    /// holds <c>uses</c>, a tag (<c>!</c>), an explicit key (<c>?</c>) or an escape (<c>\</c>).
+    /// </summary>
+    internal static bool IsUnreadableInText(string line)
+    {
+        try
+        {
+            if (FlowContinuation.IsMatch(line) && line.IndexOfAny(['!', '?', '\\']) >= 0)
+                return true;
+            if (FlowContinuation.IsMatch(line) && line.Contains("uses", StringComparison.Ordinal))
+                return true;
+            var bare = CommentText.Replace(QuotedText.Replace(line, "''"), "");
+            return AliasOrMerge.IsMatch(bare);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return line.Contains('*') || line.Contains("<<", StringComparison.Ordinal) || line.Contains("uses", StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
@@ -246,6 +335,8 @@ public sealed class ActionPinningSkill : IReviewSkill
     {
         if (uses.Kind == UsesKind.Unreadable)
             return CreateUnreadableFinding(severity, file, line);
+        if (uses.Kind == UsesKind.UnreadableFile)
+            return CreateUnreadableFileFinding(severity, file, line);
         var reference = uses.Kind == UsesKind.Readable ? Unpinned(uses.Reference, allowed) : null;
         if (reference == null || (IsLockedWorkflow(file, locked) && !CheckedEvenWhenLocked(reference)))
             return null;
@@ -389,12 +480,16 @@ public sealed class ActionPinningSkill : IReviewSkill
         Readable,
         /// <summary>The line has a <c>uses</c> key whose value the check cannot read on this line.</summary>
         Unreadable,
+        /// <summary>The file could not be read as YAML (too large or too complex), so its <c>uses</c> references could not all be checked.</summary>
+        UnreadableFile,
     }
 
     /// <summary>What a line's <c>uses</c> key holds: its kind and, when readable, the reference.</summary>
     internal readonly record struct UsesValue(UsesKind Kind, string Reference);
 
     private static readonly UsesValue UnreadableValue = new(UsesKind.Unreadable, "");
+
+    private static readonly UsesValue UnreadableFileValue = new(UsesKind.UnreadableFile, "");
 
     /// <summary>
     /// What the first <c>uses</c> key of a line holds, or the first unreadable one when the line has several (see <see cref="ReadAllUses"/>).
@@ -468,20 +563,22 @@ public sealed class ActionPinningSkill : IReviewSkill
         return reference;
     }
 
-    private static void AddWholeFile(string repoRoot, string file, SafeReadSkips skips, List<UsesAt> found)
+    private static void AddWholeFile(string repoRoot, string file, ReviewContext context, List<UsesAt> found)
     {
         var read = SafeFileReader.ReadText(repoRoot, file);
-        skips.Record(read.Status, file);
-        if (read.Status != SafeReadStatus.Ok)
-            return;
-        if (WorkflowUsesReader.Read(read.Text) is { } pairs)
+        context.ReadSkips.Record(read.Status, file);
+        if (read.Status == SafeReadStatus.Ok && WorkflowUsesReader.Read(read.Text) is { } pairs)
         {
             found.AddRange(pairs.Select(p => new UsesAt(file, p.KeyLine, p.Uses)));
             return;
         }
-        var numbered = NumberedLines(read.Text);
-        var inBlocks = BlockScalarLines(numbered);
-        AddTextLines(file, numbered.Where(l => !inBlocks.Contains(l.Number)), found);
+        if (read.Status == SafeReadStatus.Ok)
+        {
+            var numbered = NumberedLines(read.Text);
+            var inBlocks = BlockScalarLines(numbered);
+            AddTextLines(file, numbered.Where(l => !inBlocks.Contains(l.Number)), found);
+        }
+        NoteTextFallback(file, read, 1, context.Limits, found);
     }
 
     // The value is not echoed: it is not a readable reference, so it may hold any characters.
@@ -496,6 +593,15 @@ public sealed class ActionPinningSkill : IReviewSkill
         Category = "Security",
         Suggestion = "Write the uses: reference on one line, as owner/repo@<full commit SHA>, so it can be checked, for example 'uses: owner/action@<sha> # v1.2.3'.",
         Confidence = 0.9
+    };
+
+    /// <summary>The message of the one finding for a file that could not be read as YAML because it is too large or too complex.</summary>
+    public const string UnreadableFileMessage = "This file could not be read as YAML (too large or too complex), so its uses: references could not all be checked.";
+
+    private static Finding CreateUnreadableFileFinding(Severity severity, string file, int line) => CreateUnreadableFinding(severity, file, line) with
+    {
+        Message = UnreadableFileMessage,
+        Suggestion = "Keep the file under the size cap and its YAML anchors and aliases simple, so every uses: reference can be read and checked.",
     };
 
     // The reference holds only letters, digits and . _ - / @ : + (the pattern allows nothing else), so it is safe to show.

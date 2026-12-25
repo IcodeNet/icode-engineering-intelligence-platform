@@ -612,4 +612,114 @@ public class ActionPinningPluginTests : IDisposable
         Assert.Equal([3, 6], pairs.Select(p => p.KeyLine));
         Assert.All(pairs, p => Assert.Equal(ActionPinningSkill.UsesKind.Readable, p.Uses.Kind));
     }
+
+    // Nested anchors and aliases that expand to more than PolicyYamlBudget.MaxNodes nodes: the file is valid YAML, but the YAML reader turns it down.
+    private static readonly string[] OverBudget =
+    [
+        "on: push",
+        "x-big:",
+        "  l0: &l0 [a, a, a, a, a, a, a, a, a, a]",
+        "  l1: &l1 [*l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0, *l0]",
+        "  l2: &l2 [*l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1, *l1]",
+        "  l3: &l3 [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]",
+        "  l4: [*l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3]",
+        "jobs:",
+        "  build:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+    ];
+
+    // Writes the file at head and a diff that adds only the lines from addedFrom (1-based) on.
+    private (ReviewContext Context, IReadOnlyList<Finding> Findings) RunWithAddedTail(string[] lines, int addedFrom, string padding = "")
+    {
+        var repo = Repo();
+        Directory.CreateDirectory(Path.Combine(repo, ".github", "workflows"));
+        File.WriteAllText(Path.Combine(repo, ".github", "workflows", "ci.yml"), string.Join("\n", lines) + "\n" + padding);
+        var added = lines[(addedFrom - 1)..];
+        var diff = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n"
+            + $"@@ -{addedFrom - 1},0 +{addedFrom},{added.Length} @@\n" + string.Concat(added.Select(l => "+" + l + "\n"));
+        var ctx = Context(Policy(Enabled), diff, repo);
+        return (ctx, new ActionPinningPlugin().Run(ctx));
+    }
+
+    private static void AssertTextFallbackNote(ReviewContext ctx, string because)
+    {
+        var note = Assert.Single(ctx.Limits.Snapshot(), l => l.Area == ActionPinningSkill.RuleName);
+        Assert.Equal(AnalysisLimitKinds.Skip, note.Kind);
+        Assert.Contains(".github/workflows/ci.yml was read as text", note.Detail);
+        Assert.Contains(because, note.Detail);
+    }
+
+    [Fact]
+    public void OverTheYamlBudget_AnAliasOfAnUnpinnedStep_IsReported_WithANote()
+    {
+        // P02: the anchored step with an unpinned uses is on unchanged lines; the pull request adds only `- *evil`.
+        string[] lines = [.. OverBudget, "      - &evil", "        uses: acme-tools/setup@v4", "      - *evil"];
+        Assert.Null(WorkflowUsesReader.Read(string.Join("\n", lines)));
+        var (ctx, findings) = RunWithAddedTail(lines, lines.Length);
+        var finding = Assert.Single(findings);
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(lines.Length, finding.Line);
+        AssertTextFallbackNote(ctx, "too complex");
+    }
+
+    [Fact]
+    public void OverTheSizeCap_AnAliasOfAnUnpinnedStep_IsReported_WithANote()
+    {
+        // P03: the same alias, with comment lines padding the file past the 2 MiB cap of SafeFileReader. The padding is made here, not committed.
+        string[] lines = [.. OverBudget, "      - &evil", "        uses: acme-tools/setup@v4", "      - *evil"];
+        var line = "# " + new string('x', 1000) + "\n";
+        var padding = string.Concat(Enumerable.Repeat(line, (int)(SafeReadLimits.MaxFileBytes / line.Length) + 10));
+        var (ctx, findings) = RunWithAddedTail(lines, lines.Length, padding);
+        var finding = Assert.Single(findings);
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(lines.Length, finding.Line);
+        AssertTextFallbackNote(ctx, "larger than 2 MiB");
+        Assert.Equal(1, ctx.ReadSkips.TooLarge);
+    }
+
+    [Fact]
+    public void OverTheYamlBudget_AFlowMapContinuedAfterAComma_IsReported_WithANote()
+    {
+        // P04: `uses` is on the second line of a flow map, after a comma at the start of the line.
+        string[] lines = [.. OverBudget, "      - {name: x", "        , uses: acme-tools/setup@v4}"];
+        var (ctx, findings) = RunWithAddedTail(lines, lines.Length - 1);
+        Assert.Contains(findings, f => f.Id == ActionPinningSkill.UnreadableId && f.Line == lines.Length);
+        Assert.Contains(findings, f => f.Message == ActionPinningSkill.UnreadableFileMessage && f.Line == lines.Length - 1);
+        AssertTextFallbackNote(ctx, "too complex");
+    }
+
+    [Fact]
+    public void OverTheYamlBudget_AnyAddedLine_GivesOneFindingForTheFile()
+    {
+        string[] lines = [.. OverBudget, $"      - uses: acme-tools/setup@{Sha}"];
+        var (ctx, findings) = RunWithAddedTail(lines, lines.Length);
+        var finding = Assert.Single(findings);
+        Assert.Equal(ActionPinningSkill.UnreadableFileMessage, finding.Message);
+        AssertTextFallbackNote(ctx, "too complex");
+    }
+
+    [Fact]
+    public void FileThatIsNotWellFormed_IsNotedAsReadAsText()
+    {
+        var repo = Repo();
+        Directory.CreateDirectory(Path.Combine(repo, ".github", "workflows"));
+        string[] lines = ["on: [push", "jobs:", "  build:", "    steps:", $"      - uses: acme-tools/setup@{Sha}"];
+        File.WriteAllText(Path.Combine(repo, ".github", "workflows", "ci.yml"), string.Join("\n", lines) + "\n");
+        var ctx = Context(Policy(Enabled), NewFileDiff(".github/workflows/ci.yml", lines), repo);
+        Assert.Empty(new ActionPinningPlugin().Run(ctx));
+        AssertTextFallbackNote(ctx, "not well-formed YAML");
+    }
+
+    [Theory]
+    [InlineData("      - *evil", true)]
+    [InlineData("      <<: *s", true)]
+    [InlineData("      steps: [*a]", true)]
+    [InlineData("        , uses: acme-tools/setup@v4}", true)]
+    [InlineData("        , \"u\\x73es\": acme-tools/setup@v4}", true)]
+    [InlineData("      - run: echo \"*\" # *not-an-alias", false)]
+    [InlineData("      - name: a*b", false)]
+    [InlineData("        , name: x}", false)]
+    public void TextRules_ReportAliasesMergeKeysAndFlowContinuations(string line, bool unreadable) =>
+        Assert.Equal(unreadable, ActionPinningSkill.IsUnreadableInText(line));
 }
