@@ -503,8 +503,9 @@ public static class PolicyLoader
     {
         if (GetString(section, "severity") is not { } text)
             return Severity.Major;
-        if (Enum.TryParse<Severity>(text, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
-            return parsed;
+        // By name only, as ReadHygieneSeverity does: a number such as "0" is not a severity name.
+        if (Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, text.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name)
+            return Enum.Parse<Severity>(name);
         warnings.Add($"changedLineCoverage.severity: '{SanitiseForMessage(text)}' is not Info, Minor, Major or Blocker; using Major");
         return Severity.Major;
     }

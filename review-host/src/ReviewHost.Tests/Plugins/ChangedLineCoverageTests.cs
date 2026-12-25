@@ -393,4 +393,36 @@ public class ChangedLineCoverageTests : IDisposable
         Assert.NotNull(report);
         Assert.Equal([1], report!.Files["src/a.cs"].Keys.Order());
     }
+
+    [Theory]
+    [InlineData(161, 250, 64.4, false)]
+    [InlineData(160, 250, 64.4, true)]
+    [InlineData(40, 50, 80, false)]
+    [InlineData(39, 50, 80, true)]
+    public void BelowMinimum_UsesExactDecimalArithmetic(int covered, int executable, double minimum, bool below) =>
+        Assert.Equal(below, ChangedLineCoverageSkill.IsBelowMinimum(covered, executable, minimum));
+
+    [Fact]
+    public void PathMap_PrefersTheRepositoryRelativeNameOverASourceJoinedOne()
+    {
+        var repo = Repo();
+        Write(repo, "src/a.cs", "class A {}");
+        Write(repo, "generated/src/a.cs", "class A {}");
+        var report = new CoverageReport(CoverageFormat.Cobertura);
+        report.Sources.Add("generated");
+        report.Files["src/a.cs"] = new Dictionary<int, long> { [3] = 1 };
+        var map = CoveragePathMatcher.Map(repo, [report], ["src/a.cs"], out _);
+        Assert.Equal(1, map["src/a.cs"][3]);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("3")]
+    [InlineData("Major, Minor")]
+    public void Severity_IsMatchedByNameOnly(string value)
+    {
+        var config = PolicyLoader.LoadChangedLineCoverage(Policy($"changedLineCoverage:\n  enabled: true\n  severity: \"{value}\"\n"));
+        Assert.Equal(Severity.Major, config.Severity);
+        Assert.Contains(config.Warnings, w => w.Contains("changedLineCoverage.severity"));
+    }
 }

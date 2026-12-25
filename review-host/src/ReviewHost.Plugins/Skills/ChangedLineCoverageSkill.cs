@@ -210,10 +210,17 @@ public sealed class ChangedLineCoverageSkill : IReviewSkill
     /// <summary>The share of covered lines as a percentage rounded down to one decimal place, so a share just under the minimum never shows as equal to it.</summary>
     public static double Percent(int covered, int executable) => Math.Floor(covered * 1000.0 / executable) / 10;
 
+    /// <summary>
+    /// True when covered / executable is below minimumPercent. Compared in decimal arithmetic, so a share that exactly meets a minimum with a
+    /// decimal part (161 of 250 against 64.4) is not reported as below it because of a binary rounding error.
+    /// </summary>
+    internal static bool IsBelowMinimum(int covered, int executable, double minimumPercent) =>
+        covered * 100m < (decimal)minimumPercent * executable;
+
     private static Finding TotalFinding(int executable, int covered, ChangedLineCoverageConfig config)
     {
         var percent = Percent(covered, executable);
-        var below = covered * 100.0 < config.MinimumPercent * executable;
+        var below = IsBelowMinimum(covered, executable, config.MinimumPercent);
         var shown = percent.ToString("0.#", CultureInfo.InvariantCulture);
         var minimum = config.MinimumPercent.ToString("0.#", CultureInfo.InvariantCulture);
         return new Finding

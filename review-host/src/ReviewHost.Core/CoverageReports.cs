@@ -287,10 +287,11 @@ public static class CoveragePathMatcher
     // An absolute path may lose any leading folders; a relative one is tried only as it is, from the repository root.
     private static List<(string[] Parts, bool Absolute)> Variants(string file, IReadOnlyList<string> sources)
     {
-        var variants = new List<(string[], bool)>();
+        // The file name as written comes first, so a repository-relative name that exists wins over a source-joined one,
+        // as the cookbook's matching order says; the source-joined forms are fallbacks.
+        var variants = new List<(string[], bool)> { (Parts(file), IsAbsolute(file)) };
         if (!IsAbsolute(file))
             variants.AddRange(sources.Select(s => (Parts(s + "/" + file), IsAbsolute(s))));
-        variants.Add((Parts(file), IsAbsolute(file)));
         return variants;
     }
 
