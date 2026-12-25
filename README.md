@@ -136,6 +136,7 @@ Built-in checks:
 * Architecture boundary enforcement
 * Secret detection
 * Custom rules written in policy (regex rules with a path scope, severity and suggestion)
+* Action pinning (opt-in): a GitHub Actions reference in a changed workflow or composite action file that names a tag or branch instead of a full commit SHA (the commit's full 40-character id); see [Action pinning](docs/wiki/Policy-cookbook.md#action-pinning)
 * Test expectations
 * Changed-line coverage (opt-in): the share of the pull request's added or changed executable lines that your tests ran, read from a coverage report your test job already wrote (Cobertura XML or LCOV), with a minimum that can gate; see [Changed-line coverage](docs/wiki/Policy-cookbook.md#changed-line-coverage)
 * API contract and interface-change risk (part of PR risk)

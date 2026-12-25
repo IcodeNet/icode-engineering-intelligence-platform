@@ -92,6 +92,16 @@ secretScan:
       severity: Blocker
       regex: "(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{40,200}"
 
+# Action pinning. Off by default. A uses: reference on an added line of a workflow (.github/workflows/*.yml) or composite action (action.yml) file
+# must name a full 40-character commit SHA, because a tag or branch can be moved to other code. Local actions (./...) are not checked,
+# and a docker:// image passes only with an @sha256: digest.
+actionPinning:
+  enabled: false
+  severity: Major
+  allowedOwners: []     # owners whose actions may name a tag, for example your own organisation
+  honourLockfile: true  # with .github/workflows/actions.lock, the actions of the workflows it names are not checked; their reusable workflow calls, docker:// images and unreadable uses values still are.
+                        # A lockfile changed by the pull request is not trusted: the base version is used, or nothing is skipped
+
 testExpectation:
   enabled: false
   stacks: []  # dotnet, node, python, java, go: with a stack, a changed source file needs a changed test file of the stack, with no path prefixes
