@@ -99,7 +99,7 @@ actionPinning:
   enabled: false
   severity: Major
   allowedOwners: []     # owners whose actions may name a tag, for example your own organisation
-  honourLockfile: true  # with .github/workflows/actions.lock, the actions of the workflows it names are not checked; their reusable workflow calls still are.
+  honourLockfile: true  # with .github/workflows/actions.lock, the actions of the workflows it names are not checked; their reusable workflow calls and docker:// images still are.
                         # A lockfile changed by the pull request is not trusted: the base version is used, or nothing is skipped
 
 testExpectation:

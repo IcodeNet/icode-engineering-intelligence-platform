@@ -104,7 +104,6 @@ public class ActionPinningPluginTests : IDisposable
     [InlineData("      - uses: ../shared/action")]
     [InlineData("      # - uses: acme-tools/setup@v4")]
     [InlineData("      run: echo uses: acme-tools/setup@v4")]
-    [InlineData("      - uses: ${{ matrix.action }}")]
     [InlineData("      - uses: docker://ghcr.io/acme-co/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
     [InlineData("    uses: acme-co/acme-orders-web/.github/workflows/build.yml@0123456789abcdef0123456789abcdef01234567")]
     public void PinnedLocalOrUnreadReferences_AreNotReported(string line)
@@ -122,6 +121,89 @@ public class ActionPinningPluginTests : IDisposable
     {
         var diff = NewFileDiff(".github/workflows/ci.yml", line);
         Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff)));
+    }
+
+    private Finding SingleUnreadable(params string[] lines)
+    {
+        var finding = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), NewFileDiff(".github/workflows/ci.yml", lines))));
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(Severity.Major, finding.Severity);
+        Assert.Contains("on one line", finding.Suggestion);
+        return finding;
+    }
+
+    [Fact]
+    public void BlockScalarOnUses_IsReported_AndIsNotABlockOpener()
+    {
+        var finding = SingleUnreadable("    steps:", "      - uses: >-", "          acme-tools/setup@v4", $"      - uses: acme-tools/checkout@{Sha}");
+        Assert.Equal(2, finding.Line);
+        Assert.Empty(ActionPinningSkill.BlockScalarLines([(1, "      - uses: |"), (2, "          uses: acme-tools/setup@v4")]));
+    }
+
+    [Fact]
+    public void UsesValueOnTheNextLine_IsReported()
+    {
+        Assert.Equal(2, SingleUnreadable("    steps:", "      - uses:", "          acme-tools/setup@v4").Line);
+        SingleUnreadable("      - uses: # the value is below", "          acme-tools/setup@v4");
+    }
+
+    [Theory]
+    [InlineData("      - \"uses\": acme-tools/setup@v4")]
+    [InlineData("      - 'uses': acme-tools/setup@v4")]
+    public void QuotedUsesKey_IsReadAndChecked(string line)
+    {
+        var diff = NewFileDiff(".github/workflows/ci.yml", line, $"      - 'uses': acme-tools/checkout@{Sha}");
+        var finding = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff)));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, finding.Id);
+        Assert.Contains("acme-tools/setup@v4", finding.Message);
+    }
+
+    [Fact]
+    public void QuotedUsesKey_WithAnUnreadableValue_IsReported() => SingleUnreadable("      - \"uses\": |", "          acme-tools/setup@v4");
+
+    [Theory]
+    [InlineData("      - { uses: acme-tools/setup@v4 }")]
+    [InlineData("      - {name: setup, \"uses\": 'acme-tools/setup@v4', with: {x: 1}}")]
+    [InlineData("    steps: [{ uses: acme-tools/setup@v4 }]")]
+    public void UsesInAFlowMapping_IsReadAndChecked(string line)
+    {
+        var diff = NewFileDiff(".github/workflows/ci.yml", line, $"      - {{ uses: acme-tools/checkout@{Sha} }}");
+        var finding = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff)));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, finding.Id);
+        Assert.Contains("acme-tools/setup@v4", finding.Message);
+    }
+
+    [Fact]
+    public void UsesInAFlowMapping_WithAnUnreadableValue_IsReported() => SingleUnreadable("      - { name: setup, uses: *setup }");
+
+    [Fact]
+    public void AnchoredUsesValue_IsChecked()
+    {
+        var diff = NewFileDiff(".github/workflows/ci.yml", "      - uses: &setup acme-tools/setup@v4", $"      - uses: &checkout acme-tools/checkout@{Sha}");
+        var finding = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff)));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, finding.Id);
+        Assert.Contains("acme-tools/setup@v4", finding.Message);
+    }
+
+    [Fact]
+    public void AliasAsUsesValue_IsReported() => SingleUnreadable("      - uses: *setup");
+
+    [Theory]
+    [InlineData("      - uses: ${{ matrix.action }}")]
+    [InlineData("      - uses: !!str acme-tools/setup@v4")]
+    [InlineData("      - uses: acme-tools/setup@v4 extra")]
+    public void OtherUnreadableUsesValues_AreReported(string line) => SingleUnreadable(line);
+
+    [Fact]
+    public void OverlongReference_IsReportedAsUnreadable() =>
+        SingleUnreadable("      - uses: acme-tools/" + new string('a', ActionPinningSkill.MaxReferenceLength) + "@v4");
+
+    [Fact]
+    public void UsesKeyInsideARunBlock_IsStillNotRead()
+    {
+        var diff = NewFileDiff(".github/workflows/ci.yml",
+            "      - run: |", "          uses: >-", "          uses:", "          - { uses: *a }", "      - uses: acme-tools/after@v4");
+        Assert.Equal(5, Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff))).Line);
     }
 
     [Fact]
@@ -214,6 +296,23 @@ public class ActionPinningPluginTests : IDisposable
         var finding = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff, repo)));
         Assert.Equal(3, finding.Line);
         Assert.Contains("other-org/repo/.github/workflows/build.yml@main", finding.Message);
+    }
+
+    [Fact]
+    public void Lockfile_DoesNotPinADockerImage_OrAnUnreadableValue()
+    {
+        var repo = RepoWithLockfile(LockfileNamingCi);
+        var diff = NewFileDiff(".github/workflows/ci.yml",
+            "      - uses: docker://ghcr.io/acme-co/tool:1.2",
+            "      - uses: docker://ghcr.io/acme-co/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "      - uses: acme-tools/setup@v4",
+            "      - uses: *setup");
+        var findings = new ActionPinningPlugin().Run(Context(Policy(Enabled), diff, repo));
+        Assert.Equal(2, findings.Count);
+        Assert.Equal(1, findings[0].Line);
+        Assert.Contains("docker://ghcr.io/acme-co/tool:1.2", findings[0].Message);
+        Assert.Equal(4, findings[1].Line);
+        Assert.Equal(ActionPinningSkill.UnreadableId, findings[1].Id);
     }
 
     [Theory]

@@ -122,7 +122,7 @@
         "enabled": {"type": ["boolean", "integer", "string"]},
         "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Default Major.", "type": "string"},
         "allowedOwners": {"description": "Owners (the part before the first /) whose actions may name a tag or branch, for example your own organisation. Case-insensitive. Default: none.", "type": "array", "items": {"type": "string"}},
-        "honourLockfile": {"description": "true (default): when the checkout has .github/workflows/actions.lock, the action references of the workflow files named in its workflows section are not checked. Calls to reusable workflows in other repositories in those files are still checked, because the lockfile does not pin them, and every other workflow file is checked. A lockfile that cannot be read is not used. A lockfile that the pull request adds, changes or renames is not trusted: the version on the base commit is used, or nothing is skipped when there is none.", "type": ["boolean", "integer", "string"]}
+        "honourLockfile": {"description": "true (default): when the checkout has .github/workflows/actions.lock, the action references of the workflow files named in its workflows section are not checked. Calls to reusable workflows in other repositories and docker:// images in those files are still checked, because the lockfile pins action commits and neither of those has one, and every other workflow file is checked. A lockfile that cannot be read is not used. A lockfile that the pull request adds, changes or renames is not trusted: the version on the base commit is used, or nothing is skipped when there is none.", "type": ["boolean", "integer", "string"]}
       },
       "additionalProperties": false
     },

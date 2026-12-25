@@ -16,9 +16,10 @@ namespace ReviewHost.Skills;
 /// Reports a <c>uses:</c> reference on an added line of a workflow file (<c>.github/workflows/*.yml</c> or <c>*.yaml</c>) or a composite action file
 /// (<c>action.yml</c> or <c>action.yaml</c> anywhere) that names a tag or branch instead of a full 40-character commit SHA in lower-case hex. A tag
 /// or branch can be moved by whoever controls the other repository, so the code that runs can change with no change in this one. Local actions
-/// (<c>./</c>) are not checked; a <c>docker://</c> image passes only with an <c>@sha256:</c> digest; a reference built from an expression
-/// (<c>${{ }}</c>) is not read. In a workflow file that the Actions lockfile names, only calls to reusable workflows in other repositories are
-/// checked, because the lockfile pins actions but not those calls. Off by default (<c>actionPinning.enabled</c>).
+/// (<c>./</c>) are not checked; a <c>docker://</c> image passes only with an <c>@sha256:</c> digest. A <c>uses</c> key whose value cannot be read
+/// on its own line (a block scalar, a value on the next line, an alias, an expression) is reported too, so an unpinned reference cannot be hidden
+/// by the way it is written. In a workflow file that the Actions lockfile names, only calls to reusable workflows in other repositories and
+/// <c>docker://</c> images are checked, because the lockfile pins action commits but neither of those. Off by default (<c>actionPinning.enabled</c>).
 /// </summary>
 public sealed class ActionPinningSkill : IReviewSkill
 {
@@ -31,17 +32,35 @@ public sealed class ActionPinningSkill : IReviewSkill
     /// <summary>The Actions lockfile. For each workflow named in its <c>workflows</c> section, the runner uses the action commits it records, whatever tag the workflow names.</summary>
     public const string LockfilePath = ".github/workflows/actions.lock";
 
+    /// <summary>The id of a finding for a <c>uses</c> key whose value the check cannot read on that line.</summary>
+    public const string UnreadableId = "ActionPinning-Unreadable";
+
     /// <summary>Findings reported per run; the rest are counted in one Analysis limits entry.</summary>
     public const int MaxFindings = 100;
 
-    /// <summary>Longest reference echoed in a message; a longer one is not read.</summary>
+    /// <summary>Longest reference the check reads (and echoes in a message); a longer value is reported as unreadable.</summary>
     public const int MaxReferenceLength = 200;
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(100);
 
-    // A block-style `uses:` key, optionally as a list item, with an optionally quoted value of reference characters only and an optional comment.
-    private static readonly Regex UsesLine = new(
-        @"^\s*(?:-\s+)?uses\s*:\s*(?<q>[""']?)(?<ref>[A-Za-z0-9_.\-/@:+]+)\k<q>\s*(?:#.*)?$",
+    // A block-style `uses` key, plain or in single or double quotes, optionally as a list item; the value is the rest of the line.
+    private static readonly Regex UsesKey = new(
+        @"^\s*(?:-\s+)?(?:uses|""uses""|'uses')\s*:(?<value>.*)$",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A line whose value is a flow mapping (a map written inline in braces), optionally as a list item, after a key or in a flow list.
+    private static readonly Regex FlowStart = new(
+        @"^\s*(?:-\s+)?(?:(?:""[^""]{0,200}""|'[^']{0,200}'|[A-Za-z0-9_.\-]+)\s*:\s*)?(?:\[\s*)?\{",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A `uses` key inside a flow mapping, after `{` or `,`; the value runs to the next `,`, `}` or `]`.
+    private static readonly Regex FlowUsesKey = new(
+        @"[{,]\s*(?:uses|""uses""|'uses')\s*:(?<value>[^,}\]]*)",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A value the check can read: an optional anchor (&name), then reference characters only, optionally quoted, then an optional comment.
+    private static readonly Regex ReadableValue = new(
+        @"^\s*(?:&[A-Za-z0-9_.\-]{1,100}\s+)?(?<q>[""']?)(?<ref>[A-Za-z0-9_.\-/@:+]{1,200})\k<q>\s*(?:#.*)?$",
         RegexOptions.CultureInvariant, MatchTimeout);
 
     // A block scalar opener: any key, plain or in single or double quotes (optionally a list item), whose value is | or > with an optional chomping sign or indentation digit.
@@ -147,7 +166,8 @@ public sealed class ActionPinningSkill : IReviewSkill
         try
         {
             var match = BlockOpener.Match(text);
-            return match.Success ? match.Groups["key"].Index : null;
+            // A `uses` key is never a block opener: its value is reported as unreadable instead, so its next lines are not hidden.
+            return match.Success && !IsUsesKey(match.Groups["key"].Value) ? match.Groups["key"].Index : null;
         }
         catch (RegexMatchTimeoutException)
         {
@@ -155,14 +175,17 @@ public sealed class ActionPinningSkill : IReviewSkill
         }
     }
 
+    private static bool IsUsesKey(string key) => key.Trim('"', '\'') == "uses";
+
     private static int Indent(string text) => text.Length - text.TrimStart(' ', '\t').Length;
 
     private static List<(int Number, string Text)> NumberedLines(string text) =>
         text.Split('\n').Select((t, i) => (i + 1, t.TrimEnd('\r'))).ToList();
 
     /// <summary>
-    /// One finding per unpinned reference, at most <see cref="MaxFindings"/>; the rest are counted in one Analysis limits entry. In a workflow file
-    /// that the lockfile names, only remote reusable workflow calls are reported, because the lockfile does not pin them.
+    /// One finding per unpinned reference or unreadable <c>uses</c> value, at most <see cref="MaxFindings"/>; the rest are counted in one Analysis
+    /// limits entry. In a workflow file that the lockfile names, only remote reusable workflow calls, <c>docker://</c> images and unreadable values
+    /// are reported, because the lockfile pins neither of the first two and cannot vouch for a value the check cannot read.
     /// </summary>
     private static List<Finding> ToFindings(List<(string File, int Line, string Text)> lines, IReadOnlySet<string> locked,
         IReadOnlySet<string> allowed, Severity severity, AnalysisLimits limits)
@@ -174,11 +197,11 @@ public sealed class ActionPinningSkill : IReviewSkill
         {
             if (!seen.Add((file, line)))
                 continue;
-            var reference = UnpinnedReference(TextNormaliser.StripInvisibleCharacters(text), allowed);
-            if (reference == null || (IsLockedWorkflow(file, locked) && !IsReusableWorkflowCall(reference)))
+            var finding = FindingFor(file, line, TextNormaliser.StripInvisibleCharacters(text), locked, allowed, severity);
+            if (finding == null)
                 continue;
             if (findings.Count < MaxFindings)
-                findings.Add(CreateFinding(severity, reference, file, line));
+                findings.Add(finding);
             else
                 over++;
         }
@@ -187,6 +210,26 @@ public sealed class ActionPinningSkill : IReviewSkill
                 $"More than {MaxFindings} unpinned action references; {over} more were not reported.", over);
         return findings;
     }
+
+    private static Finding? FindingFor(string file, int line, string text, IReadOnlySet<string> locked, IReadOnlySet<string> allowed, Severity severity)
+    {
+        var uses = ReadUses(text);
+        if (uses.Kind == UsesKind.Unreadable)
+            return CreateUnreadableFinding(severity, file, line);
+        var reference = uses.Kind == UsesKind.Readable ? Unpinned(uses.Reference, allowed) : null;
+        if (reference == null || (IsLockedWorkflow(file, locked) && !CheckedEvenWhenLocked(reference)))
+            return null;
+        return CreateFinding(severity, reference, file, line);
+    }
+
+    /// <summary>
+    /// True for a reference that the lockfile does not pin, so it is checked even in a workflow file the lockfile names: a call to a reusable
+    /// workflow in another repository, or a <c>docker://</c> image (the lockfile records action commits, and an image has no commit).
+    /// </summary>
+    public static bool CheckedEvenWhenLocked(string reference) =>
+        IsReusableWorkflowCall(reference) || IsDockerImage(reference);
+
+    private static bool IsDockerImage(string reference) => reference.StartsWith("docker://", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsLockedWorkflow(string file, IReadOnlySet<string> locked) =>
         locked.Count > 0 && IsWorkflowFile(file) && locked.Contains(NormaliseWorkflowPath(file));
@@ -307,27 +350,69 @@ public sealed class ActionPinningSkill : IReviewSkill
             || string.Equals(name, "action.yaml", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// The reference on a <c>uses:</c> line when it is not pinned, otherwise null. Null too for a line that is not a <c>uses:</c> line, a comment,
-    /// a local action, an action of an allowed owner, a reference longer than <see cref="MaxReferenceLength"/> or one the pattern cannot read.
-    /// </summary>
-    public static string? UnpinnedReference(string line, IReadOnlySet<string> allowedOwners)
+    /// <summary>How a line's <c>uses</c> key, if any, reads.</summary>
+    internal enum UsesKind
     {
-        Match match;
+        /// <summary>The line has no <c>uses</c> key (or is a comment).</summary>
+        None,
+        /// <summary>The value is a reference the check can read on this line.</summary>
+        Readable,
+        /// <summary>The line has a <c>uses</c> key whose value the check cannot read on this line.</summary>
+        Unreadable,
+    }
+
+    /// <summary>What a line's <c>uses</c> key holds: its kind and, when readable, the reference.</summary>
+    internal readonly record struct UsesValue(UsesKind Kind, string Reference);
+
+    /// <summary>
+    /// Reads the <c>uses</c> key of a line: block style (<c>uses:</c>, <c>"uses":</c> or <c>'uses':</c>, optionally as a list item) or inside a
+    /// flow mapping (<c>- { uses: owner/action@v1 }</c>). The value is readable when it is reference characters only, optionally quoted, after an
+    /// optional anchor (<c>&amp;name</c>), with an optional comment. Anything else (an empty value, a block scalar, an alias, an expression, a
+    /// tag, a reference over <see cref="MaxReferenceLength"/> characters) is unreadable, so it is reported rather than passed.
+    /// </summary>
+    internal static UsesValue ReadUses(string line)
+    {
         try
         {
-            match = UsesLine.Match(line);
+            var value = UsesValueText(line);
+            if (value == null)
+                return new UsesValue(UsesKind.None, "");
+            var match = ReadableValue.Match(value);
+            return match.Success ? new UsesValue(UsesKind.Readable, match.Groups["ref"].Value) : new UsesValue(UsesKind.Unreadable, "");
         }
         catch (RegexMatchTimeoutException)
         {
-            return null;
+            return new UsesValue(line.Contains("uses", StringComparison.Ordinal) ? UsesKind.Unreadable : UsesKind.None, "");
         }
-        if (!match.Success)
+    }
+
+    // The text after a `uses` key's colon, or null when the line has no `uses` key.
+    private static string? UsesValueText(string line)
+    {
+        var block = UsesKey.Match(line);
+        if (block.Success)
+            return block.Groups["value"].Value;
+        if (!FlowStart.IsMatch(line))
             return null;
-        var reference = match.Groups["ref"].Value;
-        if (reference.Length > MaxReferenceLength || reference.StartsWith("./", StringComparison.Ordinal) || reference.StartsWith("../", StringComparison.Ordinal))
+        var flow = FlowUsesKey.Match(line);
+        return flow.Success ? flow.Groups["value"].Value : null;
+    }
+
+    /// <summary>
+    /// The reference on a <c>uses</c> line when it is readable and not pinned, otherwise null. Null too for a line without a <c>uses</c> key, a
+    /// comment, a local action, an action of an allowed owner and a value the check cannot read (which <see cref="ReadUses"/> reports apart).
+    /// </summary>
+    public static string? UnpinnedReference(string line, IReadOnlySet<string> allowedOwners)
+    {
+        var uses = ReadUses(line);
+        return uses.Kind == UsesKind.Readable ? Unpinned(uses.Reference, allowedOwners) : null;
+    }
+
+    private static string? Unpinned(string reference, IReadOnlySet<string> allowedOwners)
+    {
+        if (reference.StartsWith("./", StringComparison.Ordinal) || reference.StartsWith("../", StringComparison.Ordinal))
             return null;
-        if (reference.StartsWith("docker://", StringComparison.OrdinalIgnoreCase))
+        if (IsDockerImage(reference))
             return DockerDigest.IsMatch(reference) ? null : reference;
 
         var at = reference.LastIndexOf('@');
@@ -351,10 +436,24 @@ public sealed class ActionPinningSkill : IReviewSkill
         lines.AddRange(numbered.Where(l => !inBlocks.Contains(l.Number)).Select(l => (file, l.Number, l.Text)));
     }
 
+    // The value is not echoed: it is not a readable reference, so it may hold any characters.
+    private static Finding CreateUnreadableFinding(Severity severity, string file, int line) => new()
+    {
+        Id = UnreadableId,
+        Severity = severity,
+        Rule = RuleName,
+        Message = "This uses: value cannot be read on its line (for example a multi-line value, a value on the next line, an alias or an expression), so it cannot be checked for a pinned commit.",
+        File = file,
+        Line = line,
+        Category = "Security",
+        Suggestion = "Write the uses: reference on one line, as owner/repo@<full commit SHA>, so it can be checked, for example 'uses: owner/action@<sha> # v1.2.3'.",
+        Confidence = 0.9
+    };
+
     // The reference holds only letters, digits and . _ - / @ : + (the pattern allows nothing else), so it is safe to show.
     private static Finding CreateFinding(Severity severity, string reference, string file, int line)
     {
-        var docker = reference.StartsWith("docker://", StringComparison.OrdinalIgnoreCase);
+        var docker = IsDockerImage(reference);
         return new Finding
         {
             Id = UnpinnedId,
