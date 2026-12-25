@@ -117,6 +117,8 @@ Deeper signal and the data to act on it.
 
 These are not scheduled. They are ordered by theme, not priority; each organisation adopting EIP can weigh them against its own needs.
 
+A ranked list of further candidates, from a review of comparable tools at the end of December 2026, is in [Competitor review, December 2026](competitor-review-2026-12.md).
+
 ### Context and AI
 
 | Capability | What it adds |
