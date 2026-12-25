@@ -261,7 +261,13 @@ internal static class WorkflowUsesReader
                     AddPair(alias, Unreadable);
                     break;
                 default:
-                    if (found && anchored.HoldsUses && parent != null && CouldHoldReferences(parent, key))
+                    if (!found || !anchored.HoldsUses || parent == null)
+                        break;
+                    // Mark the parent even where no step can go, so that a wrapper anchor built from this alias
+                    // (for example `l: &l [*s]` under strategy.matrix) is still known to hold a `uses` key when it is
+                    // aliased into `steps` later. The mark passes up the same way it does in OnCollectionEnd.
+                    parent.HoldsUses = true;
+                    if (CouldHoldReferences(parent, key))
                         AddReusedUses(alias);
                     break;
             }

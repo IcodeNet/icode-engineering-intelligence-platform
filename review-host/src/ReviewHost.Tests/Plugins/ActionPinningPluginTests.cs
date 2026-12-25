@@ -719,6 +719,38 @@ public class ActionPinningPluginTests : IDisposable
         Assert.Equal(ActionPinningSkill.UsesKind.Unreadable, pair.Uses.Kind);
     }
 
+    [Fact]
+    public void StepReachedThroughTwoAliases_IsUnreadable()
+    {
+        // strategy.matrix takes any maps and lists, so a wrapper anchor can be built there from another anchor.
+        var pairs = WorkflowUsesReader.Read(
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: [&s {uses: evil/x@main}]\n        l: &l [*s]\n    steps: *l\n")!;
+        var pair = Assert.Single(pairs);
+        Assert.Equal(9, pair.KeyLine);
+        Assert.Equal(ActionPinningSkill.UsesKind.Unreadable, pair.Uses.Kind);
+    }
+
+    [Fact]
+    public void StepReachedThroughAMergeKeyInAWrapper_IsUnreadable()
+    {
+        var pairs = WorkflowUsesReader.Read(
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        a: [&a {uses: evil/x@main}]\n        b: [&b {<<: *a}]\n    steps: [*b]\n")!;
+        var pair = Assert.Single(pairs);
+        Assert.Equal(9, pair.KeyLine);
+        Assert.Equal(ActionPinningSkill.UsesKind.Unreadable, pair.Uses.Kind);
+    }
+
+    [Fact]
+    public void MapHoldingAnAliasOfAStepDeeper_IsReportedAsUnreadable_FailingClosed()
+    {
+        // The uses key is one level below step level here, so GitHub would not read it; the reader still reports it,
+        // as it does for any reused map that holds a uses key at any depth: a false alarm, never a missed reference.
+        var pairs = WorkflowUsesReader.Read(
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: [&s {uses: evil/x@main}]\n        l: &l {k: *s}\n    steps: [*l]\n")!;
+        var pair = Assert.Single(pairs);
+        Assert.Equal(ActionPinningSkill.UsesKind.Unreadable, pair.Uses.Kind);
+    }
+
     // Writes the file at head and a diff that adds only the line addedLine (1-based), as a change to an existing file.
     private (ReviewContext Context, IReadOnlyList<Finding> Findings) RunWithAddedLines(string[] lines, int addedLine)
     {
