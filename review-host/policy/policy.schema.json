@@ -115,6 +115,17 @@
       },
       "additionalProperties": false
     },
+    "actionPinning": {
+      "description": "Off by default. Reports a GitHub Actions reference (uses:) on an added line of a workflow or composite action file that names a tag or branch instead of a full 40-character commit SHA.",
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Default Major.", "type": "string"},
+        "allowedOwners": {"description": "Owners (the part before the first /) whose actions may name a tag or branch, for example your own organisation. Case-insensitive. Default: none.", "type": "array", "items": {"type": "string"}},
+        "honourLockfile": {"description": "true (default): when the checkout has .github/workflows/actions.lock, the action references of the workflow files named in its workflows section are not checked. Calls to reusable workflows in other repositories, docker:// images and uses values the check cannot read in those files are still checked, because the lockfile pins action commits, neither of the first two has one, and it cannot vouch for a value the check cannot read, and every other workflow file is checked. A lockfile that cannot be read is not used. A lockfile that the pull request adds, changes or renames is not trusted: the version on the base commit is used, or nothing is skipped when there is none.", "type": ["boolean", "integer", "string"]}
+      },
+      "additionalProperties": false
+    },
     "testExpectation": {
       "type": "object",
       "properties": {
@@ -123,6 +134,18 @@
         "watchPathPrefixes": {"type": "array", "items": {"type": "string"}},
         "testPathPrefixes": {"type": "array", "items": {"type": "string"}},
         "testFileNameRegexes": {"description": "Regular expressions matched against a file name (not the path). Empty or missing: the built-in patterns for C# and other .NET, Java, Kotlin and Scala, Python, Go, JavaScript and TypeScript, and Ruby test files.", "type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "changedLineCoverage": {
+      "description": "Off by default. Reads a Cobertura XML or LCOV coverage report that the caller's test job wrote and reports the share of the pull request's added or changed executable lines (lines the report lists) that the tests ran. The Review Host never runs tests.",
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "minimumPercent": {"description": "0 to 100. The share of the changed executable lines, across the whole pull request, that the tests must run; below it, one finding at severity. Default 80.", "type": "number", "minimum": 0, "maximum": 100},
+        "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Severity of the finding for coverage below the minimum. Default Major.", "type": "string"},
+        "reports": {"description": "Globs, from the repository root, of the coverage reports to read. Default coverage/**/*cobertura*.xml and coverage/**/lcov.info. A report that the pull request adds or changes is not used.", "type": "array", "items": {"type": "string"}},
+        "exclude": {"description": "Globs of changed files whose lines are not counted, for example generated code. Default: none.", "type": "array", "items": {"type": "string"}}
       },
       "additionalProperties": false
     },

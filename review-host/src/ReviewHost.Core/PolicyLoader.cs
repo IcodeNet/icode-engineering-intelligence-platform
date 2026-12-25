@@ -190,7 +190,10 @@ public static class PolicyLoader
         ("gate", "newFindingsOnly", false),
         ("secretScan", "enabled", true),
         ("customRules", "enabled", true),
+        ("actionPinning", "enabled", false),
+        ("actionPinning", "honourLockfile", true),
         ("testExpectation", "enabled", false),
+        ("changedLineCoverage", "enabled", false),
         ("dependencyReview", "enabled", false),
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),
@@ -474,6 +477,64 @@ public static class PolicyLoader
     }
 
     /// <summary>
+    /// Load the changedLineCoverage section. A missing section or file gives the defaults (off). An unknown severity gives Major; a
+    /// <c>minimumPercent</c> that is not a number from 0 to 100 gives 80; a <c>reports</c> or <c>exclude</c> value that is not a list gives
+    /// its default. Each of these is described in <see cref="ChangedLineCoverageConfig.Warnings"/>.
+    /// </summary>
+    public static ChangedLineCoverageConfig LoadChangedLineCoverage(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new ChangedLineCoverageConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "changedLineCoverage");
+        if (section == null)
+            return new ChangedLineCoverageConfig();
+        var warnings = new List<string>();
+        return new ChangedLineCoverageConfig
+        {
+            Enabled = GetBool(section, "enabled", false),
+            Severity = CoverageSeverity(section, warnings),
+            MinimumPercent = CoverageMinimum(section, warnings),
+            Reports = CoverageGlobs(section, "reports", ChangedLineCoverageConfig.DefaultReports, warnings),
+            Exclude = CoverageGlobs(section, "exclude", Array.Empty<string>(), warnings),
+            Warnings = warnings,
+        };
+    }
+
+    private static Severity CoverageSeverity(Dictionary<object, object> section, List<string> warnings)
+    {
+        if (GetString(section, "severity") is not { } text)
+            return Severity.Major;
+        // By name only, as ReadHygieneSeverity does: a number such as "0" is not a severity name.
+        if (Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, text.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name)
+            return Enum.Parse<Severity>(name);
+        warnings.Add($"changedLineCoverage.severity: '{SanitiseForMessage(text)}' is not Info, Minor, Major or Blocker; using Major");
+        return Severity.Major;
+    }
+
+    private static double CoverageMinimum(Dictionary<object, object> section, List<string> warnings)
+    {
+        if (!section.TryGetValue("minimumPercent", out var raw) || raw == null)
+            return ChangedLineCoverageConfig.DefaultMinimumPercent;
+        if (GetDouble(section, "minimumPercent") is { } value && value >= 0 && value <= 100)
+            return value;
+        warnings.Add($"changedLineCoverage.minimumPercent: '{SanitiseForMessage(raw.ToString() ?? "")}' is not a number from 0 to 100; using {ChangedLineCoverageConfig.DefaultMinimumPercent}");
+        return ChangedLineCoverageConfig.DefaultMinimumPercent;
+    }
+
+    private static IReadOnlyList<string> CoverageGlobs(Dictionary<object, object> section, string key, IReadOnlyList<string> fallback, List<string> warnings)
+    {
+        if (!section.TryGetValue(key, out var raw) || raw == null)
+            return fallback;
+        var list = GetList(section, key);
+        if (list == null)
+        {
+            warnings.Add($"changedLineCoverage.{key}: expected a list of globs; using the default");
+            return fallback;
+        }
+        return PathExclusion.CleanGlobs(list.Select(x => x?.ToString() ?? ""), $"changedLineCoverage.{key}", warnings);
+    }
+
+    /// <summary>
     /// Load the dependencyReview section. A missing section or file gives the defaults (off). An unknown <c>severity</c> gives Major and an unknown
     /// <c>unknownLicenceSeverity</c> gives Info; a list key whose value is not a list gives an empty list. Each of these is described in
     /// <see cref="DependencyReviewConfig.Warnings"/>. Licence names and package names are trimmed, empty entries are dropped, and at most
@@ -546,6 +607,29 @@ public static class PolicyLoader
         var regexes = GetStringList(section, "testFileNameRegexes");
         var stacks = GetStringList(section, "stacks");
         return new TestExpectationConfig { Enabled = enabled, Stacks = stacks, WatchPathPrefixes = watch, TestPathPrefixes = test, TestFileNameRegexes = regexes };
+    }
+
+    /// <summary>Load the actionPinning section. A missing section or file gives the defaults (off); a severity that is not one of the names Info, Minor, Major or Blocker (a number such as 3 included) gives Major.</summary>
+    public static ActionPinningConfig LoadActionPinning(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new ActionPinningConfig();
+        var root = DeserializeRoot(policyPath);
+        var section = GetSection(root, "actionPinning");
+        if (section == null)
+            return new ActionPinningConfig();
+        // Matched by name only, as report.annotations.minSeverity is: Enum.TryParse would also take a number such as "3".
+        var severity = Severity.Major;
+        if (GetString(section, "severity") is { } sevText
+            && Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, sevText.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name)
+            severity = Enum.Parse<Severity>(name);
+        return new ActionPinningConfig
+        {
+            Enabled = GetBool(section, "enabled", false),
+            Severity = severity,
+            AllowedOwners = GetStringList(section, "allowedOwners"),
+            HonourLockfile = GetBool(section, "honourLockfile", true),
+        };
     }
 
     /// <summary>Load prRisk section.</summary>

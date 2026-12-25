@@ -1,0 +1,13 @@
+{
+  "description": "acme-orders-web: a new build workflow pins one action by commit SHA, uses a local action, and names acme-tools/setup-node by the tag v4. The tag is reported on its line as a Major finding and the Major gate fails.",
+  "skills": [
+    "ActionPinning"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    ".github/workflows/build.yml"
+  ],
+  "unifiedDiff": "diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml\nnew file mode 100644\n--- /dev/null\n+++ b/.github/workflows/build.yml\n@@ -0,0 +1,10 @@\n+name: build\n+on: pull_request\n+jobs:\n+  build:\n+    runs-on: ubuntu-latest\n+    steps:\n+      - uses: acme-tools/checkout@0123456789abcdef0123456789abcdef01234567 # v4.2.0\n+      - uses: acme-tools/setup-node@v4\n+      - uses: ./.github/actions/cache\n+      - run: npm test\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\nactionPinning:\n  enabled: true\n",
+  "expectGatePass": false
+}

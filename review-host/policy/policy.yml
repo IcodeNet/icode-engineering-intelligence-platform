@@ -92,12 +92,33 @@ secretScan:
       severity: Blocker
       regex: "(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{40,200}"
 
+# Action pinning. Off by default. A uses: reference on an added line of a workflow (.github/workflows/*.yml) or composite action (action.yml) file
+# must name a full 40-character commit SHA, because a tag or branch can be moved to other code. Local actions (./...) are not checked,
+# and a docker:// image passes only with an @sha256: digest.
+actionPinning:
+  enabled: false
+  severity: Major
+  allowedOwners: []     # owners whose actions may name a tag, for example your own organisation
+  honourLockfile: true  # with .github/workflows/actions.lock, the actions of the workflows it names are not checked; their reusable workflow calls, docker:// images and unreadable uses values still are.
+                        # A lockfile changed by the pull request is not trusted: the base version is used, or nothing is skipped
+
 testExpectation:
   enabled: false
   stacks: []  # dotnet, node, python, java, go: with a stack, a changed source file needs a changed test file of the stack, with no path prefixes
   watchPathPrefixes: []
   testPathPrefixes: []
   testFileNameRegexes: []  # empty: the built-in patterns for C#, Java, Kotlin, Scala, Python, Go, JavaScript, TypeScript and Ruby test files
+
+# Changed-line coverage. Off by default. Reads a coverage report that your test job has already written (Cobertura XML or LCOV; EIP never
+# runs tests) and reports the share of the pull request's added or changed executable lines that the tests ran. An executable line is one
+# the report lists; blank lines, comments and most declarations are not. Below minimumPercent, one finding at severity. No report, or one
+# that cannot be read, fails nothing: Analysis limits says so. A report that the pull request itself adds or changes is not used.
+changedLineCoverage:
+  enabled: false
+  minimumPercent: 80    # 0 to 100: the share of changed executable lines, across the whole pull request, that the tests must run
+  severity: Major
+  reports: ["coverage/**/*cobertura*.xml", "coverage/**/lcov.info"]  # globs from the repository root
+  exclude: []           # globs of changed files whose lines are not counted, for example "**/Migrations/**"
 
 # Dependency review. Off by default. Lists the packages that the pull request adds, removes or changes in the lockfiles it changes
 # (npm package-lock.json, NuGet packages.lock.json, pip requirements*.txt, poetry.lock and uv.lock), comparing each lockfile on the base
