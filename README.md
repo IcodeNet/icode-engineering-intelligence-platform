@@ -137,6 +137,7 @@ Built-in checks:
 * Secret detection
 * Custom rules written in policy (regex rules with a path scope, severity and suggestion)
 * Test expectations
+* Changed-line coverage (opt-in): the share of the pull request's added or changed executable lines that your tests ran, read from a coverage report your test job already wrote (Cobertura XML or LCOV), with a minimum that can gate; see [Changed-line coverage](docs/wiki/Policy-cookbook.md#changed-line-coverage)
 * API contract and interface-change risk (part of PR risk)
 * PR risk dimensions (size, complexity, blast radius, test impact and more)
 * Cross-repo boundaries

@@ -115,6 +115,18 @@
       },
       "additionalProperties": false
     },
+    "changedLineCoverage": {
+      "description": "Off by default. Reads a Cobertura XML or LCOV coverage report that the caller's test job wrote and reports the share of the pull request's added or changed executable lines (lines the report lists) that the tests ran. The Review Host never runs tests.",
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "minimumPercent": {"description": "0 to 100. The share of the changed executable lines, across the whole pull request, that the tests must run; below it, one finding at severity. Default 80.", "type": "number", "minimum": 0, "maximum": 100},
+        "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Severity of the finding for coverage below the minimum. Default Major.", "type": "string"},
+        "reports": {"description": "Globs, from the repository root, of the coverage reports to read. Default coverage/**/*cobertura*.xml and coverage/**/lcov.info. A report that the pull request adds or changes is not used.", "type": "array", "items": {"type": "string"}},
+        "exclude": {"description": "Globs of changed files whose lines are not counted, for example generated code. Default: none.", "type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "testExpectation": {
       "type": "object",
       "properties": {

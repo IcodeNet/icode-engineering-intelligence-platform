@@ -55,6 +55,32 @@ public sealed record SecretScanConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>
+/// The <c>changedLineCoverage</c> policy section: the share of the pull request's added or changed executable lines that a coverage report
+/// from the caller's own test job marks as run. Off by default, so a policy without the section changes nothing. The Review Host never runs tests.
+/// </summary>
+public sealed record ChangedLineCoverageConfig
+{
+    /// <summary>The report globs used when the policy does not set <c>reports</c>.</summary>
+    public static IReadOnlyList<string> DefaultReports { get; } = ["coverage/**/*cobertura*.xml", "coverage/**/lcov.info"];
+
+    /// <summary>The minimum used when the policy does not set a valid <c>minimumPercent</c>.</summary>
+    public const double DefaultMinimumPercent = 80;
+
+    /// <summary>Whether the check runs. Default false.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>The lowest share, from 0 to 100, of the changed executable lines that the tests must run. Below it, one finding at <see cref="Severity"/>. Default 80.</summary>
+    public double MinimumPercent { get; init; } = DefaultMinimumPercent;
+    /// <summary>Severity of the finding for coverage below the minimum. Default Major.</summary>
+    public Severity Severity { get; init; } = Severity.Major;
+    /// <summary>Globs, from the repository root, of the coverage reports to read (Cobertura XML or LCOV). Default <see cref="DefaultReports"/>.</summary>
+    public IReadOnlyList<string> Reports { get; init; } = DefaultReports;
+    /// <summary>Globs of changed files whose lines are not counted, for example generated code or database migrations. Empty by default.</summary>
+    public IReadOnlyList<string> Exclude { get; init; } = Array.Empty<string>();
+    /// <summary>Problems found while reading the section; the check still runs with the defaults for those keys.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
 public sealed record TestExpectationConfig
 {
     /// <summary>
