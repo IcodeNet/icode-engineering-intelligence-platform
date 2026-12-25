@@ -63,8 +63,8 @@ MAX_DEPTH = 64  # PolicyYamlBudget.MaxDepth: the deepest nesting of one layer
 # The top-level sections of the policy (PolicySchema.SectionNames in review-host/src/ReviewHost.Core/PolicySchema.cs);
 # without an organisation policy the Review Host takes each one whole from the repository policy. A test checks the list.
 SECTIONS = ("gate", "architecture", "paths", "secretScan", "customRules", "actionPinning", "testExpectation", "prRisk",
-            "suppressions", "inlineSuppressions", "ingest", "plugins", "ai", "persistence", "crossRepo", "businessContext", "prHygiene",
-            "incidentFeedback", "review", "report", "dashboard", "templates")
+            "suppressions", "inlineSuppressions", "ingest", "plugins", "ai", "persistence", "crossRepo", "businessContext",
+            "prHygiene", "incidentFeedback", "review", "report", "dashboard", "templates")
 # The AI secrets of eip-pr-review.yml (its workflow_call secrets), in the order the workflow lists them.
 AI_SECRETS = ("azure-ai-endpoint", "azure-ai-key", "azure-ai-deployment", "openai-api-key", "ai-api-key",
               "anthropic-api-key")
