@@ -493,4 +493,123 @@ public class ActionPinningPluginTests : IDisposable
         Assert.Equal(ActionPinningSkill.MaxFindings, findings.Count);
         Assert.Contains("3 more", Assert.Single(ctx.Limits.Snapshot()).Detail);
     }
+
+    // Runs the check on a new workflow file whose lines are both the diff and the file at head, so the file is read as YAML.
+    private IReadOnlyList<Finding> RunWithHeadFile(params string[] lines)
+    {
+        var repo = Repo();
+        Directory.CreateDirectory(Path.Combine(repo, ".github", "workflows"));
+        File.WriteAllText(Path.Combine(repo, ".github", "workflows", "ci.yml"), string.Join("\n", lines) + "\n");
+        return new ActionPinningPlugin().Run(Context(Policy(Enabled), NewFileDiff(".github/workflows/ci.yml", lines), repo));
+    }
+
+    private static readonly string[] StepsHeader = ["on: push", "jobs:", "  build:", "    runs-on: ubuntu-latest", "    steps:"];
+
+    [Fact]
+    public void TwoReferencesInOneFlowSequence_TheSecondIsRead()
+    {
+        var line = $"    steps: [ {{uses: acme-tools/checkout@{Sha}}}, {{uses: acme-tools/setup@main}} ]";
+        var head = Assert.Single(RunWithHeadFile("on: push", "jobs:", "  build:", "    runs-on: ubuntu-latest", line));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, head.Id);
+        Assert.Contains("acme-tools/setup@main", head.Message);
+        Assert.Equal(5, head.Line);
+        var text = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), NewFileDiff(".github/workflows/ci.yml", line))));
+        Assert.Contains("acme-tools/setup@main", text.Message);
+    }
+
+    [Theory]
+    [InlineData("      - !!str uses: acme-tools/setup@main")]
+    [InlineData("      - \"u\\x73es\": acme-tools/setup@main")]
+    [InlineData("      - \"\\u0075ses\": acme-tools/setup@main")]
+    public void UsesKeyWithATagOrAnEscape_IsReadAsYaml(string line)
+    {
+        var finding = Assert.Single(RunWithHeadFile([.. StepsHeader, line]));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, finding.Id);
+        Assert.Contains("acme-tools/setup@main", finding.Message);
+        Assert.Equal(6, finding.Line);
+    }
+
+    [Fact]
+    public void ExplicitUsesKey_IsReadAsYaml()
+    {
+        // `? uses` is YAML's explicit key; the value on the next line belongs to it.
+        var finding = Assert.Single(RunWithHeadFile([.. StepsHeader, "      - ? uses", "        : acme-tools/setup@main"]));
+        Assert.Equal(6, finding.Line);
+    }
+
+    [Fact]
+    public void AliasAsTheKey_IsReadAsYaml()
+    {
+        var finding = Assert.Single(RunWithHeadFile([.. StepsHeader, "      - name: &k uses", "        run: echo", "      - *k : acme-tools/setup@main"]));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, finding.Id);
+        Assert.Equal(8, finding.Line);
+    }
+
+    [Fact]
+    public void PinnedKeysInOtherForms_PassAsYaml() =>
+        Assert.Empty(RunWithHeadFile([.. StepsHeader, $"      - !!str uses: acme-tools/setup@{Sha}", $"      - \"u\\x73es\": acme-tools/setup@{Sha}"]));
+
+    [Fact]
+    public void AliasOfAStepWithUses_IsUnreadableWhereItIsUsed()
+    {
+        // The anchored step is on an unchanged line; only the alias line is added, so the reference it brings in is reported there.
+        var repo = Repo();
+        Directory.CreateDirectory(Path.Combine(repo, ".github", "workflows"));
+        File.WriteAllText(Path.Combine(repo, ".github", "workflows", "ci.yml"),
+            string.Join("\n", [.. StepsHeader, "      - &setup { uses: acme-tools/setup@main }", "      - *setup"]) + "\n");
+        var diff = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n"
+            + "@@ -6,0 +7,1 @@\n+      - *setup\n";
+        var finding = Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff, repo)));
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(7, finding.Line);
+    }
+
+    [Theory]
+    [InlineData("      - uses: >-", "          acme-tools/setup@v4")]
+    [InlineData("      - uses:", "          acme-tools/setup@v4")]
+    [InlineData("      - uses: *a", "      - name: x")]
+    [InlineData("      - uses: ${{ matrix.action }}", "      - name: x")]
+    [InlineData("      - uses: [acme-tools/setup@v4]", "      - name: x")]
+    public void UnreadableValues_AreReportedAsYaml(string first, string second)
+    {
+        string[] lines = first.Contains("*a") ? [.. StepsHeader, "      - name: &a acme-tools/setup@v4", first, second] : [.. StepsHeader, first, second];
+        var finding = Assert.Single(RunWithHeadFile(lines));
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+    }
+
+    [Fact]
+    public void RunBlockText_IsNotReadAsYaml() => Assert.Equal(13, Assert.Single(RunWithHeadFile(RunBlock)).Line);
+
+    [Theory]
+    [InlineData("      - !!str uses: acme-tools/setup@main")]
+    [InlineData("      - \"u\\x73es\": acme-tools/setup@main")]
+    [InlineData("      - \"\\u0075ses\": acme-tools/setup@main")]
+    [InlineData("      - ? uses")]
+    [InlineData("      - *k : acme-tools/setup@main")]
+    [InlineData("      - { !!str uses: acme-tools/setup@main }")]
+    public void KeyTheTextReaderCannotResolve_IsUnreadable_WhenTheFileCannotBeParsed(string line)
+    {
+        // The unclosed bracket makes the file at head fail to parse, so its added lines are read as text.
+        var lines = new[] { "on: [push", "jobs:", "  build:", "    steps:", line };
+        var finding = Assert.Single(RunWithHeadFile(lines));
+        Assert.Equal(ActionPinningSkill.UnreadableId, finding.Id);
+        Assert.Equal(5, finding.Line);
+    }
+
+    [Fact]
+    public void FileThatCannotBeParsed_IsStillCheckedAsText()
+    {
+        var finding = Assert.Single(RunWithHeadFile("on: [push", "jobs:", "  build:", "    steps:", "      - run: |", "          uses: acme-tools/script@v4", "      - uses: acme-tools/setup@v4"));
+        Assert.Equal(ActionPinningSkill.UnpinnedId, finding.Id);
+        Assert.Equal(7, finding.Line);
+        Assert.Null(WorkflowUsesReader.Read("on: [push\n"));
+    }
+
+    [Fact]
+    public void ReaderReturnsEveryUsesPair_WithItsLine()
+    {
+        var pairs = WorkflowUsesReader.Read($"jobs:\n  a:\n    uses: acme-co/acme-orders-web/.github/workflows/b.yml@main\n  b:\n    steps:\n      - uses: acme-tools/x@{Sha}\n")!;
+        Assert.Equal([3, 6], pairs.Select(p => p.KeyLine));
+        Assert.All(pairs, p => Assert.Equal(ActionPinningSkill.UsesKind.Readable, p.Uses.Kind));
+    }
 }

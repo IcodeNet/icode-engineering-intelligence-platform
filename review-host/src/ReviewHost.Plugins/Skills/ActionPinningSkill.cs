@@ -16,10 +16,12 @@ namespace ReviewHost.Skills;
 /// Reports a <c>uses:</c> reference on an added line of a workflow file (<c>.github/workflows/*.yml</c> or <c>*.yaml</c>) or a composite action file
 /// (<c>action.yml</c> or <c>action.yaml</c> anywhere) that names a tag or branch instead of a full 40-character commit SHA in lower-case hex. A tag
 /// or branch can be moved by whoever controls the other repository, so the code that runs can change with no change in this one. Local actions
-/// (<c>./</c>) are not checked; a <c>docker://</c> image passes only with an <c>@sha256:</c> digest. A <c>uses</c> key whose value cannot be read
-/// on its own line (a block scalar, a value on the next line, an alias, an expression) is reported too, so an unpinned reference cannot be hidden
-/// by the way it is written. In a workflow file that the Actions lockfile names, only calls to reusable workflows in other repositories and
-/// <c>docker://</c> images are checked, because the lockfile pins action commits but neither of those. Off by default (<c>actionPinning.enabled</c>).
+/// (<c>./</c>) are not checked; a <c>docker://</c> image passes only with an <c>@sha256:</c> digest. The file at head is read as YAML
+/// (<see cref="WorkflowUsesReader"/>), so a <c>uses</c> key is found however it is written; a file that cannot be read or parsed is read as text.
+/// A <c>uses</c> key whose value cannot be read on its own line (a block scalar, a value on the next line, an alias, an expression), or a key the
+/// text reader cannot resolve, is reported too, so an unpinned reference cannot be hidden by the way it is written. In a workflow file that the
+/// Actions lockfile names, only calls to reusable workflows in other repositories, <c>docker://</c> images and unreadable values are checked,
+/// because the lockfile pins action commits but none of those. Off by default (<c>actionPinning.enabled</c>).
 /// </summary>
 public sealed class ActionPinningSkill : IReviewSkill
 {
@@ -46,6 +48,17 @@ public sealed class ActionPinningSkill : IReviewSkill
     // A block-style `uses` key, plain or in single or double quotes, optionally as a list item; the value is the rest of the line.
     private static readonly Regex UsesKey = new(
         @"^\s*(?:-\s+)?(?:uses|""uses""|'uses')\s*:(?<value>.*)$",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A block-style key the text reader cannot resolve, optionally as a list item: a tag (`!!str uses:`), an explicit key (`? uses`), an alias
+    // as the key (`*k :`) or a double-quoted key with an escape (`"u\x73es":`). Any of them could be `uses`, so the line is unreadable.
+    private static readonly Regex UnreadableKey = new(
+        @"^\s*(?:-\s+)?(?:![^\s]*\s+[^\s:]+\s*:|\?(?:\s|$)|\*\S+?\s*:|""[^""]*\\.*:)",
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    // The same key forms inside a flow mapping, after `{` or `,`.
+    private static readonly Regex UnreadableFlowKey = new(
+        @"[{,]\s*(?:![^\s]*\s+[^\s,}:]+\s*:|\?\s|\*[^\s,}]+?\s*:|""[^""]*\\[^,}]*:)",
         RegexOptions.CultureInvariant, MatchTimeout);
 
     // A line whose value is a flow mapping (a map written inline in braces), optionally as a list item, after a key or in a flow list.
@@ -105,40 +118,56 @@ public sealed class ActionPinningSkill : IReviewSkill
         var repoRoot = context.RepoRoot.TrimEnd(Path.DirectorySeparatorChar, '/');
         var locked = config.HonourLockfile ? TrustedLockedWorkflows(context, repoRoot) : new HashSet<string>(StringComparer.Ordinal);
         var allowed = new HashSet<string>(config.AllowedOwners.Select(o => o.Trim()).Where(o => o.Length > 0), StringComparer.OrdinalIgnoreCase);
-        return ToFindings(LinesInScope(context, repoRoot), locked, allowed, config.Severity, context.Limits);
+        return ToFindings(UsesInScope(context, repoRoot), locked, allowed, config.Severity, context.Limits);
     }
 
+    /// <summary>A <c>uses</c> value found in a file, with the line it is reported on.</summary>
+    private readonly record struct UsesAt(string File, int Line, UsesValue Uses);
+
     /// <summary>
-    /// The added lines of the workflow and composite action files of the change, or each such changed file whole when there is no diff.
-    /// A file whose diff the parser could not follow is read whole, so a reference is never dropped without a finding. Lines inside a
-    /// block scalar (the text of <c>run: |</c> or <c>run: &gt;</c>) are left out, because they are script text, not keys.
+    /// The <c>uses</c> values on the added lines of the workflow and composite action files of the change, or in each such changed file whole
+    /// when there is no diff. A file whose diff the parser could not follow is read whole, so a reference is never dropped without a finding.
+    /// Each file is read as YAML at head (<see cref="WorkflowUsesReader"/>), so the key is found however it is written; when the file cannot be
+    /// read or parsed, its lines are read as text instead (<see cref="ReadAllUses"/>), leaving out the lines inside a block scalar (the text of
+    /// <c>run: |</c> or <c>run: &gt;</c>), because they are script text, not keys.
     /// </summary>
-    private static List<(string File, int Line, string Text)> LinesInScope(ReviewContext context, string repoRoot)
+    private static List<UsesAt> UsesInScope(ReviewContext context, string repoRoot)
     {
-        var lines = new List<(string File, int Line, string Text)>();
+        var found = new List<UsesAt>();
         if (string.IsNullOrEmpty(context.UnifiedDiff))
         {
             foreach (var file in context.ChangedFiles.Where(IsActionFile))
-                AddWholeFile(repoRoot, file, context.ReadSkips, lines);
-            return lines;
+                AddWholeFile(repoRoot, file, context.ReadSkips, found);
+            return found;
         }
         var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff);
         foreach (var file in added.Order.Where(IsActionFile))
-        {
-            var fileLines = added.ByFile[file].Select(l => (l.Number, l.Text)).ToList();
-            var inBlocks = BlockLinesAtHead(repoRoot, file) ?? BlockScalarLines(fileLines);
-            lines.AddRange(fileLines.Where(l => !inBlocks.Contains(l.Number)).Select(l => (file, l.Number, l.Text)));
-        }
+            AddAddedLines(repoRoot, file, added.ByFile[file].Select(l => (l.Number, l.Text)).ToList(), found);
         foreach (var file in added.UnparsedFiles.Where(IsActionFile))
-            AddWholeFile(repoRoot, file, context.ReadSkips, lines);
-        return lines;
+            AddWholeFile(repoRoot, file, context.ReadSkips, found);
+        return found;
     }
 
-    // The block scalar lines of the file as it is at head, or null when the file cannot be read (then the added lines alone are used).
-    private static HashSet<int>? BlockLinesAtHead(string repoRoot, string file)
+    // The uses values of the added lines: from the YAML of the file at head when it parses, otherwise from the text of the added lines.
+    private static void AddAddedLines(string repoRoot, string file, List<(int Number, string Text)> fileLines, List<UsesAt> found)
     {
         var read = SafeFileReader.ReadText(repoRoot, file);
-        return read.Status == SafeReadStatus.Ok ? BlockScalarLines(NumberedLines(read.Text)) : null;
+        var pairs = read.Status == SafeReadStatus.Ok ? WorkflowUsesReader.Read(read.Text) : null;
+        if (pairs != null)
+        {
+            var addedNumbers = fileLines.Select(l => l.Number).ToHashSet();
+            found.AddRange(pairs.Where(p => addedNumbers.Contains(p.KeyLine) || addedNumbers.Contains(p.ValueLine))
+                .Select(p => new UsesAt(file, p.KeyLine, p.Uses)));
+            return;
+        }
+        var inBlocks = BlockScalarLines(read.Status == SafeReadStatus.Ok ? NumberedLines(read.Text) : fileLines);
+        AddTextLines(file, fileLines.Where(l => !inBlocks.Contains(l.Number)), found);
+    }
+
+    private static void AddTextLines(string file, IEnumerable<(int Number, string Text)> lines, List<UsesAt> found)
+    {
+        foreach (var (number, text) in lines)
+            found.AddRange(ReadAllUses(TextNormaliser.StripInvisibleCharacters(text)).Select(u => new UsesAt(file, number, u)));
     }
 
     /// <summary>
@@ -183,23 +212,25 @@ public sealed class ActionPinningSkill : IReviewSkill
         text.Split('\n').Select((t, i) => (i + 1, t.TrimEnd('\r'))).ToList();
 
     /// <summary>
-    /// One finding per unpinned reference or unreadable <c>uses</c> value, at most <see cref="MaxFindings"/>; the rest are counted in one Analysis
-    /// limits entry. In a workflow file that the lockfile names, only remote reusable workflow calls, <c>docker://</c> images and unreadable values
-    /// are reported, because the lockfile pins neither of the first two and cannot vouch for a value the check cannot read.
+    /// One finding per line with an unpinned reference or unreadable <c>uses</c> value (the first such value of the line), at most
+    /// <see cref="MaxFindings"/>; the rest are counted in one Analysis limits entry. In a workflow file that the lockfile names, only remote
+    /// reusable workflow calls, <c>docker://</c> images and unreadable values are reported, because the lockfile pins neither of the first two
+    /// and cannot vouch for a value the check cannot read.
     /// </summary>
-    private static List<Finding> ToFindings(List<(string File, int Line, string Text)> lines, IReadOnlySet<string> locked,
+    private static List<Finding> ToFindings(List<UsesAt> found, IReadOnlySet<string> locked,
         IReadOnlySet<string> allowed, Severity severity, AnalysisLimits limits)
     {
         var findings = new List<Finding>();
-        var seen = new HashSet<(string, int)>();
+        var reported = new HashSet<(string, int)>();
         var over = 0;
-        foreach (var (file, line, text) in lines)
+        foreach (var (file, line, uses) in found)
         {
-            if (!seen.Add((file, line)))
+            if (reported.Contains((file, line)))
                 continue;
-            var finding = FindingFor(file, line, TextNormaliser.StripInvisibleCharacters(text), locked, allowed, severity);
+            var finding = FindingFor(file, line, uses, locked, allowed, severity);
             if (finding == null)
                 continue;
+            reported.Add((file, line));
             if (findings.Count < MaxFindings)
                 findings.Add(finding);
             else
@@ -211,9 +242,8 @@ public sealed class ActionPinningSkill : IReviewSkill
         return findings;
     }
 
-    private static Finding? FindingFor(string file, int line, string text, IReadOnlySet<string> locked, IReadOnlySet<string> allowed, Severity severity)
+    private static Finding? FindingFor(string file, int line, UsesValue uses, IReadOnlySet<string> locked, IReadOnlySet<string> allowed, Severity severity)
     {
-        var uses = ReadUses(text);
         if (uses.Kind == UsesKind.Unreadable)
             return CreateUnreadableFinding(severity, file, line);
         var reference = uses.Kind == UsesKind.Readable ? Unpinned(uses.Reference, allowed) : null;
@@ -364,38 +394,51 @@ public sealed class ActionPinningSkill : IReviewSkill
     /// <summary>What a line's <c>uses</c> key holds: its kind and, when readable, the reference.</summary>
     internal readonly record struct UsesValue(UsesKind Kind, string Reference);
 
+    private static readonly UsesValue UnreadableValue = new(UsesKind.Unreadable, "");
+
     /// <summary>
-    /// Reads the <c>uses</c> key of a line: block style (<c>uses:</c>, <c>"uses":</c> or <c>'uses':</c>, optionally as a list item) or inside a
-    /// flow mapping (<c>- { uses: owner/action@v1 }</c>). The value is readable when it is reference characters only, optionally quoted, after an
-    /// optional anchor (<c>&amp;name</c>), with an optional comment. Anything else (an empty value, a block scalar, an alias, an expression, a
-    /// tag, a reference over <see cref="MaxReferenceLength"/> characters) is unreadable, so it is reported rather than passed.
+    /// What the first <c>uses</c> key of a line holds, or the first unreadable one when the line has several (see <see cref="ReadAllUses"/>).
     /// </summary>
     internal static UsesValue ReadUses(string line)
     {
+        var all = ReadAllUses(line);
+        return all.FirstOrDefault(u => u.Kind == UsesKind.Unreadable, all.FirstOrDefault(new UsesValue(UsesKind.None, "")));
+    }
+
+    /// <summary>
+    /// Reads the <c>uses</c> keys of a line as text, for a file that cannot be read or parsed as YAML: block style (<c>uses:</c>, <c>"uses":</c>
+    /// or <c>'uses':</c>, optionally as a list item), or every one inside the flow mappings of the line (<c>- { uses: owner/action@v1 }</c>, or
+    /// <c>steps: [ {uses: a@v1}, {uses: b@v1} ]</c>). A value is readable when it is reference characters only, optionally quoted, after an
+    /// optional anchor (<c>&amp;name</c>), with an optional comment. Anything else (an empty value, a block scalar, an alias, an expression, a
+    /// tag, a reference over <see cref="MaxReferenceLength"/> characters) is unreadable, so it is reported rather than passed. A key the text
+    /// reader cannot resolve (a tag such as <c>!!str uses:</c>, an explicit key <c>? uses</c>, an alias key <c>*k :</c>, or a double-quoted key
+    /// with an escape such as <c>"u\x73es":</c>) could be a <c>uses</c> key, so the line is unreadable too.
+    /// </summary>
+    internal static IReadOnlyList<UsesValue> ReadAllUses(string line)
+    {
         try
         {
-            var value = UsesValueText(line);
-            if (value == null)
-                return new UsesValue(UsesKind.None, "");
-            var match = ReadableValue.Match(value);
-            return match.Success ? new UsesValue(UsesKind.Readable, match.Groups["ref"].Value) : new UsesValue(UsesKind.Unreadable, "");
+            if (UnreadableKey.IsMatch(line))
+                return [UnreadableValue];
+            var block = UsesKey.Match(line);
+            if (block.Success)
+                return [Classify(block.Groups["value"].Value)];
+            if (!FlowStart.IsMatch(line))
+                return [];
+            if (UnreadableFlowKey.IsMatch(line))
+                return [UnreadableValue];
+            return FlowUsesKey.Matches(line).Select(m => Classify(m.Groups["value"].Value)).ToList();
         }
         catch (RegexMatchTimeoutException)
         {
-            return new UsesValue(line.Contains("uses", StringComparison.Ordinal) ? UsesKind.Unreadable : UsesKind.None, "");
+            return line.Contains("uses", StringComparison.Ordinal) ? [UnreadableValue] : [];
         }
     }
 
-    // The text after a `uses` key's colon, or null when the line has no `uses` key.
-    private static string? UsesValueText(string line)
+    private static UsesValue Classify(string value)
     {
-        var block = UsesKey.Match(line);
-        if (block.Success)
-            return block.Groups["value"].Value;
-        if (!FlowStart.IsMatch(line))
-            return null;
-        var flow = FlowUsesKey.Match(line);
-        return flow.Success ? flow.Groups["value"].Value : null;
+        var match = ReadableValue.Match(value);
+        return match.Success ? new UsesValue(UsesKind.Readable, match.Groups["ref"].Value) : UnreadableValue;
     }
 
     /// <summary>
@@ -425,15 +468,20 @@ public sealed class ActionPinningSkill : IReviewSkill
         return reference;
     }
 
-    private static void AddWholeFile(string repoRoot, string file, SafeReadSkips skips, List<(string, int, string)> lines)
+    private static void AddWholeFile(string repoRoot, string file, SafeReadSkips skips, List<UsesAt> found)
     {
         var read = SafeFileReader.ReadText(repoRoot, file);
         skips.Record(read.Status, file);
         if (read.Status != SafeReadStatus.Ok)
             return;
+        if (WorkflowUsesReader.Read(read.Text) is { } pairs)
+        {
+            found.AddRange(pairs.Select(p => new UsesAt(file, p.KeyLine, p.Uses)));
+            return;
+        }
         var numbered = NumberedLines(read.Text);
         var inBlocks = BlockScalarLines(numbered);
-        lines.AddRange(numbered.Where(l => !inBlocks.Contains(l.Number)).Select(l => (file, l.Number, l.Text)));
+        AddTextLines(file, numbered.Where(l => !inBlocks.Contains(l.Number)), found);
     }
 
     // The value is not echoed: it is not a readable reference, so it may hold any characters.
