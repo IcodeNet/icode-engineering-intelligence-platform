@@ -136,6 +136,7 @@ Built-in checks:
 * Architecture boundary enforcement
 * Secret detection
 * Custom rules written in policy (regex rules with a path scope, severity and suggestion)
+* Dependency review (opt-in): the packages a pull request adds, removes or changes in its npm, NuGet, pip, Poetry or uv lockfiles, checked against allowed and denied licences and denied packages; see [Dependency review](docs/wiki/Policy-cookbook.md#dependency-review)
 * Test expectations
 * API contract and interface-change risk (part of PR risk)
 * PR risk dimensions (size, complexity, blast radius, test impact and more)

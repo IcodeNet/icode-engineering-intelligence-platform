@@ -18,7 +18,7 @@ public static class GoldenCaseEngine
     public static readonly string[] KnownSkills =
     [
         "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
-        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview", "PrHygiene",
+        "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview", "PrHygiene", "DependencyReview",
     ];
 
     /// <summary>The time a case's related pull requests are listed at; <see cref="GoldenHistoryCommit.DaysAgo"/> counts back from it, so output does not depend on the day.</summary>
@@ -379,6 +379,7 @@ public static class GoldenCaseEngine
         "PrHygiene" => new PrHygieneSkill().Evaluate(ctx),
         "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
         "CustomRules" => new CustomRulesSkill().Evaluate(ctx),
+        "DependencyReview" => new DependencyReviewSkill().Evaluate(ctx),
         "AICodeReview" => EvaluateAiReview(ctx),
         _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
     };

@@ -55,6 +55,37 @@ public sealed record SecretScanConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>
+/// The <c>dependencyReview</c> policy section: the packages that a pull request adds, removes or changes in the lockfiles it changes, checked against
+/// licence and package lists. Off by default, so a policy without the section changes nothing. Licences come only from what a lockfile carries;
+/// the Review Host never looks a package up on the network.
+/// </summary>
+public sealed record DependencyReviewConfig
+{
+    /// <summary>
+    /// Most entries read from each list key. A policy list is typed by people, so 500 is far more than any real allow or deny list, and the cap keeps a
+    /// policy from a pull request head from making every package check walk a very long list.
+    /// </summary>
+    public const int MaxListEntries = 500;
+
+    /// <summary>Whether the check runs. Default false.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>Severity of a finding for a denied package, a denied licence or a licence outside <see cref="AllowedLicences"/>. Default Major.</summary>
+    public Severity Severity { get; init; } = Severity.Major;
+    /// <summary>Severity of the finding that lists the packages whose licence the lockfile does not give, when <see cref="AllowedLicences"/> is set. Default Info.</summary>
+    public Severity UnknownLicenceSeverity { get; init; } = Severity.Info;
+    /// <summary>SPDX licence identifiers (for example <c>MIT</c>) that are allowed, letter case ignored. Empty: every licence that is not denied is allowed.</summary>
+    public IReadOnlyList<string> AllowedLicences { get; init; } = Array.Empty<string>();
+    /// <summary>SPDX licence identifiers that are denied, letter case ignored. Empty by default.</summary>
+    public IReadOnlyList<string> DeniedLicences { get; init; } = Array.Empty<string>();
+    /// <summary>Package names that are denied: a bare name for any ecosystem, or <c>npm:</c>, <c>nuget:</c> or <c>pip:</c> before the name for one. Empty by default.</summary>
+    public IReadOnlyList<string> DeniedPackages { get; init; } = Array.Empty<string>();
+    /// <summary>Globs of lockfiles that are not read, for example test fixtures. Empty by default.</summary>
+    public IReadOnlyList<string> Exclude { get; init; } = Array.Empty<string>();
+    /// <summary>Problems found while reading the section; the check still runs with the defaults for those keys.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
 public sealed record TestExpectationConfig
 {
     /// <summary>

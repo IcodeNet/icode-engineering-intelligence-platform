@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `dependencyReview`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -425,6 +425,30 @@ ai:
 
 `ai.autofix.ciFiles` replaces the built-in list of files that a build, test or CI step runs, which a fix never changes; leave it unset unless you have a reason. The setup, the limits and every reply are in [AI fix command](../fix-command.md).
 
+## Dependency review
+
+A lockfile is the file a package manager writes to record the exact version of every package a project installs, including the packages those packages need. A pull request that adds one line to `package.json` can add dozens of packages to `package-lock.json`, and a reviewer rarely reads that diff. The dependency review lists the packages the pull request adds, removes or changes, and checks the added and changed ones against the licences and packages your policy allows. It is off by default:
+
+```yaml
+dependencyReview:
+  enabled: true
+  severity: Major                     # Info, Minor, Major or Blocker (by name, any letter case); any other value, a number included, gives Major
+  allowedLicences: [MIT, Apache-2.0, BSD-3-Clause, ISC]   # SPDX identifiers; empty (default): any licence that is not denied
+  deniedLicences: [AGPL-3.0-only, GPL-3.0-only]
+  deniedPackages: [acme-left-pad, "npm:acme-telemetry"]   # a bare name for any ecosystem, or npm:, nuget: or pip: before it for one
+  unknownLicenceSeverity: Info        # the list of packages whose licence is not known; reported only when allowedLicences is set
+  exclude: ["test/fixtures/**"]       # lockfiles not to read
+```
+
+- **Files read.** `package-lock.json` (npm, lockfile version 2 or 3, which npm 7 and later write), `packages.lock.json` (NuGet), any file named `requirements*.txt` (pip), `poetry.lock` and `uv.lock`, in any folder, when the pull request adds, changes, renames or deletes them. `paths.exclude` does not hide a lockfile from this check, because lockfiles are often excluded from the other checks as noise and that must not hide a new package; use `dependencyReview.exclude` instead. `package.json`, `*.csproj` and `pyproject.toml` are not read: their version ranges do not say which version is installed, and the lockfile does.
+- **How changes are found.** The host reads each lockfile twice: as it is on the base commit of the pull request (with git, from the commit in `EIP_BASE_SHA`) and as it is in the checkout. A package in only the pull request's version is added, one in only the base version is removed, and one whose versions differ is upgraded, downgraded or changed (changed when the versions cannot be compared, for example a pre-release or a pip range such as `>=2.0`). npm can install several versions of one package; they are listed together. Workspace folders, linked workspace packages and NuGet project references are the project's own code, not packages, so they are not listed. A pip requirement is read as `name==version`; a range is kept as written and a bare name is `unpinned`; options (`-r`, `--hash`), URLs and local paths are skipped. Names are compared as each registry compares them: npm and NuGet with letter case ignored, pip by its normalised name (so `Acme_HTTP` and `acme-http` are one package).
+- **Licences.** Licences come only from the lockfile, and nothing is fetched from the network. npm lockfiles carry a `license` for many packages; NuGet, pip, Poetry and uv lockfiles carry none. A licence the lockfile does not give is "unknown", and so is text that is not an SPDX licence expression (an SPDX identifier is the short standard name of a licence, such as `MIT`; an expression joins them, such as `(MIT OR Apache-2.0)`). For a choice (`A OR B`) the package is as good as its best side, because you may pick either licence; for a combination (`A AND B`) it is as bad as its worst side, because both apply; `A WITH exception` is checked as `A`. Identifiers are matched exactly, letter case ignored, so list `GPL-3.0-only` and `GPL-3.0-or-later` separately if you mean both.
+- **What is reported.** One Info finding per changed lockfile, `DependencyReview-Changes`, lists the added, removed and changed packages (at most 20 names per group; the rest are counted). For each added or changed package: `DependencyReview-DeniedPackage` (category Security) when it is on `deniedPackages`, `DependencyReview-DeniedLicence` when its licence is denied, and `DependencyReview-LicenceNotAllowed` when `allowedLicences` is set and its licence is not on it, each at `severity` on the package's line in the lockfile, at most 100 per run (the rest are counted under Analysis limits). With `allowedLicences` set, one `DependencyReview-UnknownLicence` finding per lockfile, at `unknownLicenceSeverity`, lists the packages whose licence could not be checked. Removed packages are listed but never checked.
+- **When the base commit is missing.** If the base commit is not in the checkout (a shallow clone), a lockfile that the diff shows as a new file is read as all added. For any other lockfile the changes cannot be listed, so every package in the pull request's version is checked against the lists, and an Analysis limits entry says so. Use `fetch-depth: 0` in the checkout step to avoid this.
+- **Limits.** A lockfile in the checkout over 20 MiB, a symbolic link, a file outside the repository or a file that is not well-formed is not read, and an Analysis limits entry (area `DependencyReview`) names it; the run carries on. A base version over 20 MiB or not well-formed is treated like a missing base commit (above). At most 50 lockfiles and 100,000 package entries per lockfile are read. A lockfile with `lockfileVersion: 1` is not read, and the note says to update it with npm 7 or later.
+
+To start, list only `deniedPackages` and `deniedLicences` with an advisory gate, then add `allowedLicences` once you know which licences your packages use.
+
 ## Code Scanning annotations
 
 Code Scanning shows the findings of `results.sarif` as annotations on the diff. Too many low-value annotations hide the real ones, so the annotation budget keeps Info findings and pull request level signals out of Code Scanning by default. They stay in the sticky comment, `report.md` and `findings.json`, and the gate counts them as before.
@@ -763,7 +787,7 @@ plugins:
     enabled: false
 ```
 
-Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `PrHygiene`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
+Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `DependencyReview`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `PrHygiene`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
 
 ## Risk thresholds and critical paths
 

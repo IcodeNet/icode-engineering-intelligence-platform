@@ -1,0 +1,385 @@
+// Reads the package lists of the lockfiles the dependency review understands: npm package-lock.json (lockfileVersion 2 or 3), NuGet
+// packages.lock.json, pip requirements*.txt, poetry.lock and uv.lock. Offline and deterministic: only the text of the file is read.
+
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace ReviewHost.Skills.DependencyReview;
+
+/// <summary>The package ecosystem of a lockfile: the registry its names belong to.</summary>
+public enum PackageEcosystem
+{
+    /// <summary>The npm registry (JavaScript and TypeScript).</summary>
+    Npm,
+    /// <summary>NuGet (.NET).</summary>
+    NuGet,
+    /// <summary>The Python Package Index (pip, Poetry and uv).</summary>
+    Pip,
+}
+
+/// <summary>The lockfile formats the dependency review reads.</summary>
+public enum LockfileKind
+{
+    /// <summary><c>package-lock.json</c> with a <c>packages</c> map (lockfileVersion 2 or 3).</summary>
+    NpmPackageLock,
+    /// <summary>NuGet's <c>packages.lock.json</c>.</summary>
+    NuGetPackagesLock,
+    /// <summary>A pip requirements file whose name starts with <c>requirements</c> and ends with <c>.txt</c>.</summary>
+    PipRequirements,
+    /// <summary>Poetry's <c>poetry.lock</c>.</summary>
+    PoetryLock,
+    /// <summary>uv's <c>uv.lock</c>.</summary>
+    UvLock,
+}
+
+/// <summary>One package entry of a lockfile: its name as written, its version, the licence the lockfile gives (null when it gives none) and its 1-based line, when known.</summary>
+public sealed record LockedPackage(string Name, string Version, string? Licence, int? Line);
+
+/// <summary>The packages read from one lockfile, or the reason it could not be read.</summary>
+public sealed record LockfileRead(IReadOnlyList<LockedPackage> Packages, string? Problem = null, bool Truncated = false)
+{
+    /// <summary>True when the file was read; <see cref="Problem"/> is then null.</summary>
+    public bool Ok => Problem == null;
+
+    internal static LockfileRead Failed(string problem) => new([], problem);
+}
+
+/// <summary>Finds the lockfile kind of a path and reads a lockfile's packages.</summary>
+public static class DependencyLockfiles
+{
+    /// <summary>
+    /// Most package entries read from one lockfile; the rest are not read and the read is marked <see cref="LockfileRead.Truncated"/>.
+    /// The largest npm lockfiles of big monorepos hold a few tens of thousands of entries, so 100,000 reads every real file while
+    /// bounding the work a crafted file can cause.
+    /// </summary>
+    public const int MaxPackagesPerLockfile = 100_000;
+
+    /// <summary>
+    /// Deepest JSON nesting read. npm and NuGet lockfiles nest four or five levels; 64 is the .NET default and stops a crafted file
+    /// from nesting without end.
+    /// </summary>
+    public const int MaxJsonDepth = 64;
+
+    /// <summary>Longest requirements or TOML line read, in characters. A longer line is not a package entry that people write, so it is skipped.</summary>
+    public const int MaxLineLength = 4096;
+
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+
+    // A requirement: a name (PEP 508), optional extras in brackets, then the rest (version specifier, markers, options).
+    private static readonly Regex Requirement = new(@"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(\[[^\]]*\])?\s*(.*)$", RegexOptions.CultureInvariant, RegexTimeout);
+    private static readonly Regex PipSeparators = new("[-_.]+", RegexOptions.CultureInvariant, RegexTimeout);
+
+    /// <summary>The kind of lockfile at <paramref name="path"/> (repository-relative), or null when the file is not one the review reads.</summary>
+    public static LockfileKind? KindOf(string path)
+    {
+        var name = path.Replace('\\', '/');
+        var slash = name.LastIndexOf('/');
+        if (slash >= 0)
+            name = name[(slash + 1)..];
+        if (name == "package-lock.json")
+            return LockfileKind.NpmPackageLock;
+        if (name == "packages.lock.json")
+            return LockfileKind.NuGetPackagesLock;
+        if (name == "poetry.lock")
+            return LockfileKind.PoetryLock;
+        if (name == "uv.lock")
+            return LockfileKind.UvLock;
+        if (name.StartsWith("requirements", StringComparison.Ordinal) && name.EndsWith(".txt", StringComparison.Ordinal))
+            return LockfileKind.PipRequirements;
+        return null;
+    }
+
+    /// <summary>The ecosystem whose packages a lockfile of <paramref name="kind"/> lists.</summary>
+    public static PackageEcosystem EcosystemOf(LockfileKind kind) => kind switch
+    {
+        LockfileKind.NpmPackageLock => PackageEcosystem.Npm,
+        LockfileKind.NuGetPackagesLock => PackageEcosystem.NuGet,
+        _ => PackageEcosystem.Pip,
+    };
+
+    /// <summary>The name a person would use for a lockfile of <paramref name="kind"/>, for messages.</summary>
+    public static string Describe(LockfileKind kind) => kind switch
+    {
+        LockfileKind.NpmPackageLock => "npm lockfile",
+        LockfileKind.NuGetPackagesLock => "NuGet lockfile",
+        LockfileKind.PipRequirements => "pip requirements file",
+        LockfileKind.PoetryLock => "Poetry lockfile",
+        _ => "uv lockfile",
+    };
+
+    /// <summary>
+    /// The key two entries of the same package share: npm and NuGet names with letter case ignored (both registries treat names that way),
+    /// pip names normalised as PEP 503 says (lower case, runs of <c>-</c>, <c>_</c> and <c>.</c> become one <c>-</c>).
+    /// </summary>
+    public static string NameKey(PackageEcosystem ecosystem, string name) => ecosystem switch
+    {
+        PackageEcosystem.Pip => PipSeparators.Replace(name.Trim(), "-").ToLowerInvariant(),
+        _ => name.Trim().ToLowerInvariant(),
+    };
+
+    /// <summary>Reads the packages of a lockfile. Never throws for bad input: a file that cannot be read gives a <see cref="LockfileRead.Problem"/>.</summary>
+    public static LockfileRead Read(LockfileKind kind, string text)
+    {
+        if (text.Length > 0 && text[0] == '\uFEFF')
+            text = text[1..];
+        try
+        {
+            return kind switch
+            {
+                LockfileKind.NpmPackageLock => ReadNpm(text),
+                LockfileKind.NuGetPackagesLock => ReadNuGet(text),
+                LockfileKind.PipRequirements => ReadRequirements(text),
+                _ => ReadTomlPackages(text),
+            };
+        }
+        catch (JsonException)
+        {
+            return LockfileRead.Failed("it is not well-formed JSON");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return LockfileRead.Failed("a line took too long to read");
+        }
+    }
+
+    private static JsonDocument ParseJson(string text) =>
+        JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = MaxJsonDepth, CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = false });
+
+    /// <summary>
+    /// npm: every entry of the <c>packages</c> map whose key holds <c>node_modules/</c> (the name is the part after the last one, so a nested copy
+    /// counts under its own name). The root entry (<c>""</c>), workspace folders and links (<c>"link": true</c>) are the project's own code, not packages.
+    /// <c>license</c> is read when it is text, or the <c>type</c> of an old-style licence object.
+    /// </summary>
+    private static LockfileRead ReadNpm(string text)
+    {
+        using var doc = ParseJson(text);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            return LockfileRead.Failed("it is not a JSON object");
+        if (!doc.RootElement.TryGetProperty("packages", out var packages) || packages.ValueKind != JsonValueKind.Object)
+            return LockfileRead.Failed("it has no packages map (lockfileVersion 1 files are not read; npm 7 and later write version 2 or 3)");
+        var lines = KeyLines(text, key => key.Contains("node_modules/", StringComparison.Ordinal));
+        var result = new List<LockedPackage>();
+        foreach (var entry in packages.EnumerateObject())
+        {
+            var marker = entry.Name.LastIndexOf("node_modules/", StringComparison.Ordinal);
+            if (marker < 0 || entry.Value.ValueKind != JsonValueKind.Object)
+                continue;
+            if (entry.Value.TryGetProperty("link", out var link) && link.ValueKind == JsonValueKind.True)
+                continue;
+            var name = entry.Name[(marker + "node_modules/".Length)..];
+            if (name.Length == 0)
+                continue;
+            if (result.Count >= MaxPackagesPerLockfile)
+                return new LockfileRead(result, Truncated: true);
+            var version = entry.Value.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            result.Add(new LockedPackage(name, version.Length == 0 ? "unknown" : version, NpmLicence(entry.Value), lines.TryGetValue(entry.Name, out var line) ? line : null));
+        }
+        return new LockfileRead(result);
+    }
+
+    private static string? NpmLicence(JsonElement entry)
+    {
+        if (!entry.TryGetProperty("license", out var licence))
+            return null;
+        if (licence.ValueKind == JsonValueKind.String)
+            return licence.GetString();
+        if (licence.ValueKind == JsonValueKind.Object && licence.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
+            return type.GetString();
+        return null;
+    }
+
+    /// <summary>
+    /// NuGet: every package under each target framework of the <c>dependencies</c> map, with its <c>resolved</c> version. Entries of
+    /// <c>"type": "Project"</c> are other projects of the same solution, not packages. NuGet lockfiles carry no licence.
+    /// </summary>
+    private static LockfileRead ReadNuGet(string text)
+    {
+        using var doc = ParseJson(text);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            return LockfileRead.Failed("it is not a JSON object");
+        if (!doc.RootElement.TryGetProperty("dependencies", out var frameworks) || frameworks.ValueKind != JsonValueKind.Object)
+            return LockfileRead.Failed("it has no dependencies map");
+        var lines = KeyLines(text, _ => true);
+        var result = new List<LockedPackage>();
+        foreach (var framework in frameworks.EnumerateObject())
+        {
+            if (framework.Value.ValueKind != JsonValueKind.Object)
+                continue;
+            foreach (var package in framework.Value.EnumerateObject())
+            {
+                if (package.Value.ValueKind != JsonValueKind.Object)
+                    continue;
+                if (package.Value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                    && string.Equals(type.GetString(), "Project", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (result.Count >= MaxPackagesPerLockfile)
+                    return new LockfileRead(result, Truncated: true);
+                var version = package.Value.TryGetProperty("resolved", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
+                result.Add(new LockedPackage(package.Name, version.Length == 0 ? "unknown" : version, null, lines.TryGetValue(package.Name, out var line) ? line : null));
+            }
+        }
+        return new LockfileRead(result);
+    }
+
+    /// <summary>The first line of each JSON key that opens an object (<c>"key": {</c>), for the keys <paramref name="wanted"/> accepts. Lines are found by text, not by the parser.</summary>
+    private static Dictionary<string, int> KeyLines(string text, Func<string, bool> wanted)
+    {
+        var lines = new Dictionary<string, int>(StringComparer.Ordinal);
+        var number = 0;
+        foreach (var raw in text.Split('\n'))
+        {
+            number++;
+            var line = raw.AsSpan().TrimStart();
+            if (line.Length < 2 || line[0] != '"')
+                continue;
+            var close = line[1..].IndexOf('"');
+            if (close < 0)
+                continue;
+            var rest = line[(close + 2)..].TrimStart();
+            if (rest.Length < 2 || rest[0] != ':' || rest[1..].TrimStart() is not ['{', ..])
+                continue;
+            var key = line.Slice(1, close).ToString();
+            if (wanted(key))
+                lines.TryAdd(key, number);
+        }
+        return lines;
+    }
+
+    /// <summary>
+    /// pip requirements: one requirement per line (a line ending in <c>\</c> carries on to the next). Comments, blank lines and option lines
+    /// (<c>-r</c>, <c>-e</c>, <c>--hash</c> and the like) are skipped, and so are URLs and local paths, which are not registry packages.
+    /// <c>name==1.2.3</c> gives version <c>1.2.3</c>; any other specifier is kept as written (for example <c>&gt;=2.0</c>), and none gives <c>unpinned</c>.
+    /// Requirements files carry no licence.
+    /// </summary>
+    private static LockfileRead ReadRequirements(string text)
+    {
+        var result = new List<LockedPackage>();
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var start = i + 1;
+            var line = lines[i].TrimEnd('\r');
+            while (line.EndsWith('\\') && i + 1 < lines.Length && line.Length <= MaxLineLength)
+                line = line[..^1] + " " + lines[++i].TrimEnd('\r');
+            if (line.Length > MaxLineLength)
+                continue;
+            var hash = line.IndexOf('#');
+            if (hash == 0 || (hash > 0 && char.IsWhiteSpace(line[hash - 1])))
+                line = line[..hash];
+            line = line.Trim();
+            if (line.Length == 0 || line[0] == '-' || line[0] == '.' || line[0] == '/' || line.Contains("://", StringComparison.Ordinal))
+                continue;
+            var match = Requirement.Match(line);
+            if (!match.Success)
+                continue;
+            var rest = match.Groups[3].Value;
+            var marker = rest.IndexOf(';');
+            if (marker >= 0)
+                rest = rest[..marker];
+            var option = rest.IndexOf(" --", StringComparison.Ordinal);
+            if (option >= 0)
+                rest = rest[..option];
+            rest = rest.Trim();
+            if (rest.StartsWith('@'))
+                continue; // name @ url: a direct reference, not a registry package
+            if (result.Count >= MaxPackagesPerLockfile)
+                return new LockfileRead(result, Truncated: true);
+            result.Add(new LockedPackage(match.Groups[1].Value, PipVersion(rest), null, start));
+        }
+        return new LockfileRead(result);
+    }
+
+    private static string PipVersion(string specifier)
+    {
+        var compact = specifier.Replace(" ", "", StringComparison.Ordinal);
+        if (compact.Length == 0)
+            return "unpinned";
+        if (compact.StartsWith("===", StringComparison.Ordinal) && !compact.Contains(','))
+            return compact[3..];
+        if (compact.StartsWith("==", StringComparison.Ordinal) && !compact.Contains(',') && !compact.Contains('*'))
+            return compact[2..];
+        return compact;
+    }
+
+    /// <summary>
+    /// Poetry and uv: every <c>[[package]]</c> table, with the <c>name</c> and <c>version</c> keys written before its first sub-table. A package
+    /// whose <c>source</c> is <c>editable</c> or <c>virtual</c> is the project itself (uv writes one), not a package. Neither format carries a licence.
+    /// </summary>
+    private static LockfileRead ReadTomlPackages(string text)
+    {
+        var result = new List<LockedPackage>();
+        string? name = null, version = null;
+        int? line = null;
+        var inPackage = false;
+        var local = false;
+
+        bool Flush()
+        {
+            if (inPackage && !local && !string.IsNullOrEmpty(name))
+            {
+                if (result.Count >= MaxPackagesPerLockfile)
+                    return false;
+                result.Add(new LockedPackage(name, string.IsNullOrEmpty(version) ? "unknown" : version, null, line));
+            }
+            name = version = null;
+            line = null;
+            local = false;
+            return true;
+        }
+
+        var number = 0;
+        foreach (var raw in text.Split('\n'))
+        {
+            number++;
+            var trimmed = raw.Trim();
+            if (trimmed.Length > MaxLineLength)
+                continue;
+            if (trimmed == "[[package]]")
+            {
+                if (!Flush())
+                    return new LockfileRead(result, Truncated: true);
+                inPackage = true;
+                continue;
+            }
+            if (trimmed.StartsWith('['))
+            {
+                if (!Flush())
+                    return new LockfileRead(result, Truncated: true);
+                inPackage = false;
+                continue;
+            }
+            if (!inPackage)
+                continue;
+            var equals = trimmed.IndexOf('=');
+            if (equals <= 0)
+                continue;
+            var key = trimmed[..equals].Trim();
+            var value = trimmed[(equals + 1)..].Trim();
+            switch (key)
+            {
+                case "name":
+                    name = TomlString(value);
+                    line = number;
+                    break;
+                case "version":
+                    version = TomlString(value);
+                    break;
+                case "source":
+                    local = value.Contains("editable", StringComparison.Ordinal) || value.Contains("virtual", StringComparison.Ordinal);
+                    break;
+            }
+        }
+        if (!Flush())
+            return new LockfileRead(result, Truncated: true);
+        return new LockfileRead(result);
+    }
+
+    // A basic TOML string ("..." or '...'); escapes are not expanded, as package names and versions hold none.
+    private static string? TomlString(string value)
+    {
+        if (value.Length < 2 || (value[0] != '"' && value[0] != '\''))
+            return null;
+        var close = value.IndexOf(value[0], 1);
+        return close < 0 ? null : value[1..close];
+    }
+}

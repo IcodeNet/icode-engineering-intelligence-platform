@@ -57,6 +57,7 @@ public static class PolicySchema
             B("enabled"),
             Items("rules", S("id"), S("pattern"), L("include"), L("exclude"), S("severity"), S("message"), S("suggestion"), S("replacement"), B("addedLinesOnly"))),
         Obj("testExpectation", B("enabled"), L("stacks"), L("watchPathPrefixes"), L("testPathPrefixes"), L("testFileNameRegexes")),
+        Obj("dependencyReview", B("enabled"), S("severity"), S("unknownLicenceSeverity"), L("allowedLicences"), L("deniedLicences"), L("deniedPackages"), L("exclude")),
         Obj("prRisk",
             B("enabled"),
             I("warnIfChangedFilesOver"),

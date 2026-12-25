@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "DependencyReview-Changes",
+    "File": "package-lock.json",
+    "Line": null
+  },
+  {
+    "Id": "DependencyReview-DeniedLicence",
+    "File": "package-lock.json",
+    "Line": 14
+  }
+]
