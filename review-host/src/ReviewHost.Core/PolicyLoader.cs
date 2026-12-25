@@ -190,6 +190,8 @@ public static class PolicyLoader
         ("gate", "newFindingsOnly", false),
         ("secretScan", "enabled", true),
         ("customRules", "enabled", true),
+        ("actionPinning", "enabled", false),
+        ("actionPinning", "honourLockfile", true),
         ("testExpectation", "enabled", false),
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),
@@ -487,6 +489,29 @@ public static class PolicyLoader
         var regexes = GetStringList(section, "testFileNameRegexes");
         var stacks = GetStringList(section, "stacks");
         return new TestExpectationConfig { Enabled = enabled, Stacks = stacks, WatchPathPrefixes = watch, TestPathPrefixes = test, TestFileNameRegexes = regexes };
+    }
+
+    /// <summary>Load the actionPinning section. A missing section or file gives the defaults (off); a severity that is not one of the names Info, Minor, Major or Blocker (a number such as 3 included) gives Major.</summary>
+    public static ActionPinningConfig LoadActionPinning(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new ActionPinningConfig();
+        var root = DeserializeRoot(policyPath);
+        var section = GetSection(root, "actionPinning");
+        if (section == null)
+            return new ActionPinningConfig();
+        // Matched by name only, as report.annotations.minSeverity is: Enum.TryParse would also take a number such as "3".
+        var severity = Severity.Major;
+        if (GetString(section, "severity") is { } sevText
+            && Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, sevText.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name)
+            severity = Enum.Parse<Severity>(name);
+        return new ActionPinningConfig
+        {
+            Enabled = GetBool(section, "enabled", false),
+            Severity = severity,
+            AllowedOwners = GetStringList(section, "allowedOwners"),
+            HonourLockfile = GetBool(section, "honourLockfile", true),
+        };
     }
 
     /// <summary>Load prRisk section.</summary>

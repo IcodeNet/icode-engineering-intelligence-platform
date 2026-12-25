@@ -55,6 +55,22 @@ public sealed record SecretScanConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>
+/// The <c>actionPinning</c> policy section: GitHub Actions references in changed workflow and composite action files must name a full commit SHA.
+/// Off by default, so a policy without the section changes nothing.
+/// </summary>
+public sealed record ActionPinningConfig
+{
+    /// <summary>Whether the check runs. Default false.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>Severity of each finding. Default Major.</summary>
+    public Severity Severity { get; init; } = Severity.Major;
+    /// <summary>Owners (the part before the first <c>/</c>) whose actions may name a tag or branch, compared without regard to letter case. Empty by default.</summary>
+    public IReadOnlyList<string> AllowedOwners { get; init; } = Array.Empty<string>();
+    /// <summary>When true (default) and the checkout has a readable Actions lockfile (<c>.github/workflows/actions.lock</c>), the action references of the workflow files named in its <c>workflows</c> section are not checked, because the lockfile records the commit that runs. Calls to reusable workflows in other repositories, <c>docker://</c> images and <c>uses</c> values the check cannot read in those files are still checked, because the lockfile pins action commits, neither of the first two has one, and it cannot vouch for a value the check cannot read. A lockfile that the pull request adds, changes or renames is not trusted: the version on the base commit is used, or nothing is skipped when there is none.</summary>
+    public bool HonourLockfile { get; init; } = true;
+}
+
 public sealed record TestExpectationConfig
 {
     /// <summary>
