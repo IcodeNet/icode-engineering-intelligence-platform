@@ -115,6 +115,17 @@
       },
       "additionalProperties": false
     },
+    "actionPinning": {
+      "description": "Off by default. Reports a GitHub Actions reference (uses:) on an added line of a workflow or composite action file that names a tag or branch instead of a full 40-character commit SHA.",
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "severity": {"description": "Info, Minor, Major or Blocker (case-insensitive). Default Major.", "type": "string"},
+        "allowedOwners": {"description": "Owners (the part before the first /) whose actions may name a tag or branch, for example your own organisation. Case-insensitive. Default: none.", "type": "array", "items": {"type": "string"}},
+        "honourLockfile": {"description": "true (default): when the checkout has .github/workflows/actions.lock, files under .github/workflows/ are not checked.", "type": ["boolean", "integer", "string"]}
+      },
+      "additionalProperties": false
+    },
     "testExpectation": {
       "type": "object",
       "properties": {

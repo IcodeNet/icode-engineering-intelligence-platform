@@ -8,6 +8,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Added
 
+- **Action pinning check.** With `actionPinning.enabled: true` in the policy, a `uses:` reference on an added line of a workflow file (`.github/workflows/*.yml` or `*.yaml`) or a composite action file (`action.yml` or `action.yaml`) that names a tag or branch instead of a full 40-character commit SHA is reported as `ActionPinning-Unpinned` (rule `ActionPinning`, Major by default, set with `severity`), at most 100 per run. Local actions, `docker://` images with an `@sha256:` digest and the owners in `allowedOwners` pass; with `honourLockfile: true` (the default) and an Actions lockfile (`.github/workflows/actions.lock`) in the checkout, files under `.github/workflows/` are not checked. Off by default, so no existing run changes. See [Action pinning](docs/wiki/Policy-cookbook.md#action-pinning).
 - **OpenSSF Scorecard on this repository.** The workflow `scorecard.yml` runs [OpenSSF Scorecard](SECURITY.md#supply-chain-checks) (a free check of a public repository's supply-chain practices) on every push to `master`, weekly and when a branch protection rule changes. It uploads the results to Code Scanning, publishes them to the public Scorecard service for the README badge, and holds only `security-events: write` and `id-token: write` on its job, with `read-all` elsewhere.
 
 ### Fixed

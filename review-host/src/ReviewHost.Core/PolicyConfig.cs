@@ -55,6 +55,22 @@ public sealed record SecretScanConfig
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>
+/// The <c>actionPinning</c> policy section: GitHub Actions references in changed workflow and composite action files must name a full commit SHA.
+/// Off by default, so a policy without the section changes nothing.
+/// </summary>
+public sealed record ActionPinningConfig
+{
+    /// <summary>Whether the check runs. Default false.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>Severity of each finding. Default Major.</summary>
+    public Severity Severity { get; init; } = Severity.Major;
+    /// <summary>Owners (the part before the first <c>/</c>) whose actions may name a tag or branch, compared without regard to letter case. Empty by default.</summary>
+    public IReadOnlyList<string> AllowedOwners { get; init; } = Array.Empty<string>();
+    /// <summary>When true (default) and the checkout has an Actions lockfile (<c>.github/workflows/actions.lock</c>), files under <c>.github/workflows/</c> are not checked, because the lockfile records the commit that runs.</summary>
+    public bool HonourLockfile { get; init; } = true;
+}
+
 public sealed record TestExpectationConfig
 {
     /// <summary>

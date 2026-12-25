@@ -489,6 +489,27 @@ public static class PolicyLoader
         return new TestExpectationConfig { Enabled = enabled, Stacks = stacks, WatchPathPrefixes = watch, TestPathPrefixes = test, TestFileNameRegexes = regexes };
     }
 
+    /// <summary>Load the actionPinning section. A missing section or file gives the defaults (off); an unknown severity gives Major.</summary>
+    public static ActionPinningConfig LoadActionPinning(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new ActionPinningConfig();
+        var root = DeserializeRoot(policyPath);
+        var section = GetSection(root, "actionPinning");
+        if (section == null)
+            return new ActionPinningConfig();
+        var severity = Severity.Major;
+        if (GetString(section, "severity") is { } sevText && Enum.TryParse<Severity>(sevText, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+            severity = parsed;
+        return new ActionPinningConfig
+        {
+            Enabled = GetBool(section, "enabled", false),
+            Severity = severity,
+            AllowedOwners = GetStringList(section, "allowedOwners"),
+            HonourLockfile = GetBool(section, "honourLockfile", true),
+        };
+    }
+
     /// <summary>Load prRisk section.</summary>
     public static PrRiskConfig LoadPrRisk(string policyPath)
     {

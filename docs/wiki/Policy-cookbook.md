@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `actionPinning`, `testExpectation`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -424,6 +424,25 @@ ai:
 ```
 
 `ai.autofix.ciFiles` replaces the built-in list of files that a build, test or CI step runs, which a fix never changes; leave it unset unless you have a reason. The setup, the limits and every reply are in [AI fix command](../fix-command.md).
+
+## Action pinning
+
+A GitHub Actions step that names another repository's action by a tag or branch (`uses: owner/action@v4`, `@main`) runs whatever commit that tag points to when the job starts. Whoever controls the other repository can move the tag, so the code that runs in your workflow can change with no change in your repository. A full 40-character commit SHA cannot be moved. The action pinning check reports a reference on an added line that is not pinned, so a reviewer sees it on the line before the merge. It is off by default:
+
+```yaml
+actionPinning:
+  enabled: true
+  severity: Major          # Info, Minor, Major or Blocker; default Major
+  allowedOwners: [acme-co] # owners whose actions may name a tag or branch, for example your own organisation; default none
+  honourLockfile: true     # default true; see below
+```
+
+- **Files checked.** Workflow files directly under `.github/workflows/` (`.yml` or `.yaml`) and composite action files named `action.yml` or `action.yaml` in any folder. Only the lines the pull request adds are read; a file whose diff the host cannot follow is read whole. `paths.exclude` applies.
+- **What passes.** A reference whose part after the last `@` is a full 40-character commit SHA (`uses: owner/action@<sha> # v4.2.0`); a local action (`./` or `../`); a `docker://` image with an `@sha256:` digest (a digest names exactly one image); an action of an owner in `allowedOwners` (letter case ignored). A reference built from an expression (`${{ ... }}`), a commented-out line and the text of a `run:` step are not read. Reusable workflows (`uses: owner/repo/.github/workflows/build.yml@main`) are checked like actions.
+- **What is reported.** One finding per line, `ActionPinning-Unpinned` under the rule `ActionPinning`, category Security, at most 100 per run (the rest are counted under Analysis limits). The message names the reference, which holds only letters, digits and `. _ - / @ :`. A short SHA (fewer than 40 characters) is reported, because GitHub does not accept it as a pin.
+- **Actions lockfile.** GitHub can record the commit of every action a workflow uses in `.github/workflows/actions.lock`, so tags stay readable in the workflow and the lockfile decides the commit. With `honourLockfile: true` (the default) and that file in the checkout, files under `.github/workflows/` are not checked; composite action files still are, because a lockfile in this repository does not pin what another repository's workflow runs. A lockfile that the pull request itself adds counts, so review it with the change. Set `honourLockfile: false` to check every file anyway.
+
+A finding gates by its severity like any other. To start, set `severity: Minor` with an advisory gate, then raise it once the existing workflows are pinned (a tool such as `pinact` or Renovate can rewrite tags to SHAs and keep them up to date). GitHub can also require full-SHA pinning in the Actions settings of an organisation or repository; that setting fails the workflow when it runs, while this check shows the line in review.
 
 ## Code Scanning annotations
 
