@@ -48,7 +48,7 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 | Custom pattern rules | Yes (regex) | n/f | n/f | Yes [M1] | Yes, rule extensions [K1] | n/f | n/f | n/f | n/f | n/f | |
 | Learns from accepted and dismissed findings | Part (decisions, outcomes) | n/f | n/f | Yes, memories [M1] | n/f | n/f | n/f | n/f | Yes, rule deactivation [Q1] | Yes, learnings [R1] | Bugbot [B1] |
 | Server for coding agents (MCP) | No (prompt block only) | Yes [S1] | Yes [C1] | Yes [M1] | Yes [K1] | n/f | Yes [D1] | Yes [Y1] | n/f | Yes [R1] | |
-| Inventory of AI use in the code | No | n/f | n/f | n/f | Yes, AI-BOM [K1] | n/f | n/f | Yes [Y1] | n/f | n/f | |
+| Inventory of AI use in the code | No | n/f | n/f | n/f | Yes, AI-BOM (AI bill of materials: a list of the AI models and services a project uses) [K1] | n/f | n/f | Yes [Y1] | n/f | n/f | |
 | Findings and acceptance analytics | Yes (fleet view, outcomes) | n/f | n/f | Yes [M1] | n/f | n/f | n/f | n/f | Yes [Q1] | n/f | |
 | Runs in the adopter's CI with no paid review service | Yes | n/f | Part, local MCP [C1] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
 
@@ -56,7 +56,7 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 
 All read in December 2026:
 
-- [S1] SonarQube Server 2026.1 LTA, what's new: <https://www.sonarsource.com/products/sonarqube/whats-new/2026-1/>; and 2026.6 release notes (MCP sign-in, new secret shapes such as GitHub App tokens): <https://docs.sonarsource.com/sonarqube-server/2026.6/server-update-and-maintenance/release-notes>
+- [S1] SonarQube Server 2026.1 LTA (Long-Term Active, SonarSource's long-term support release), what's new: <https://www.sonarsource.com/products/sonarqube/whats-new/2026-1/>; and 2026.6 release notes (MCP sign-in, new secret shapes such as GitHub App tokens): <https://docs.sonarsource.com/sonarqube-server/2026.6/server-update-and-maintenance/release-notes>
 - [S2] SonarQube Cloud, introduction to quality gates (the default gate: coverage on new code at least 80%, duplication on new code at most 3%, ignored below 20 new lines): <https://docs.sonarsource.com/sonarqube-cloud/standards/managing-quality-gates/introduction-to-quality-gates>. The page carries no date; it is the current version.
 - [C1] CodeScene MCP and CodeHealth MCP (local server, Code Health review, hotspots, refactoring business case), © 2026: <https://codescene.io/docs/developer-tools/mcp/codescene-mcp-server.html>
 - [C2] CodeScene pull request delta analysis (gates for code health decline, hotspot goals and low health in new code; a warning for files that usually change together; a recommended review level): <https://codescene.io/docs/guides/pr-integration/integrate-codescene-with-pull-requests.html>. The page carries no date; it is the current version.
@@ -67,7 +67,7 @@ All read in December 2026:
 - [G2] GitHub Actions policy supports blocking and SHA pinning, 15 August 2025: <https://github.blog/changelog/2025-08-15-github-actions-policy-now-supports-blocking-and-sha-pinning-actions/>
 - [G3] GitHub dependency review action (fail on severity, allowed and denied licences), © 2026: <https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/configure-dependency-review-action>
 - [G4] GitHub changelog, GitHub Actions workflow lockfiles are generally available, 28 October 2026 (a lockfile that records the commits of actions and their dependencies, so a workflow runs the locked commits even if a reference moves; a "Require lockfile" policy): <https://github.blog/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available>
-- [D1] DeepSource changelog (AI review engine, SCA with reachability for Java, agentic secrets detection, MCP server with coverage and report card tools), 2025 to 2026: <https://www.deepsource.com/changelog>
+- [D1] DeepSource changelog (AI review engine, software composition analysis (SCA: checking the third-party packages a project uses) with reachability for Java, agentic secrets detection, MCP server with coverage and report card tools), 2025 to 2026: <https://www.deepsource.com/changelog>
 - [Y1] Codacy, what shipped from January 2025 to August 2026 (AI Reviewer, AI Risk Hub, AI Inventory, malicious package and licence scanning, Guardrails in the IDE over MCP): <https://www.codacy.com/shipped-since-you-left>
 - [Q1] Qodo 3.1, October 2026 (automatic deactivation of rules that teams ignore, analytics of findings and acceptance): <https://qodo.ai/blog/latest-updates-to-qodo-october-2026>
 - [R1] CodeRabbit changelog, August to December 2026 (pre-merge checks as Markdown files, learnings, autofix, hosted MCP server, triage): <https://docs.coderabbit.ai/changelog>
