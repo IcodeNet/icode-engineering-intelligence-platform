@@ -8,6 +8,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Added
 
+- **Competitor review.** [Competitor review](docs/competitor-review-2026-12.md) compares EIP with comparable code review, quality and security tools, with a source for each feature, and ranks twelve planned features by value for the effort.
 - **OpenSSF Scorecard on this repository.** The workflow `scorecard.yml` runs [OpenSSF Scorecard](SECURITY.md#supply-chain-checks) (a free check of a public repository's supply-chain practices) on every push to `master`, weekly and when a branch protection rule changes. It uploads the results to Code Scanning, publishes them to the public Scorecard service for the README badge, and holds only `security-events: write` and `id-token: write` on its job, with `read-all` elsewhere.
 
 ### Fixed
